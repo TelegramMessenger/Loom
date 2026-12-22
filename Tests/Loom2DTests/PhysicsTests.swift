@@ -393,6 +393,71 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(recycled, ids[0])
     }
 
+    func testMovingPlatformWakesItsSleepingRider() {
+        let w = P2World()
+        let platform = w.createBody(P2BodyDef(type: .kinematic))
+        w.addShape(platform, .box(4, 1))
+        let rider = w.createBody(P2BodyDef(position: V2(0, 1)))
+        w.addShape(rider, .box(1, 1))
+        for _ in 0..<120 { w.step(1 / 60) }
+        XCTAssertFalse(w.isAwake(rider))
+        w.setLinearVelocity(platform, .zero)
+        XCTAssertFalse(w.isAwake(rider))
+        w.setLinearVelocity(platform, V2(0, 1))
+        for _ in 0..<30 { w.step(1 / 60) }
+        XCTAssertTrue(w.isAwake(rider))
+        XCTAssertEqual(w.position(rider).y, w.position(platform).y + 1, accuracy: 0.03)
+    }
+
+    func testRotatingSupportWakesItsJointPartnerButNotSensors() {
+        let w = P2World()
+        let support = w.createBody(P2BodyDef(type: .kinematic))
+        w.addShape(support, .box(2, 2))
+        let partner = w.createBody(P2BodyDef(position: V2(3, 0)))
+        w.addShape(partner, .circle(0.5))
+        w.createJoint(P2JointDef(type: .revolute, bodyA: support, bodyB: partner))
+        let sensor = w.createBody(P2BodyDef())
+        var sensorShape = P2ShapeDef()
+        sensorShape.sensor = true
+        w.addShape(sensor, .circle(0.5), sensorShape)
+        w.sleep(partner)
+        w.sleep(sensor)
+        w.setAngularVelocity(support, 1)
+        XCTAssertTrue(w.isAwake(partner))
+        XCTAssertFalse(w.isAwake(sensor))
+    }
+
+    func testMovedFloorWakesOldAndNewContactsButNotBodiesInBetween() {
+        let w = P2World()
+        let floor = w.createBody(P2BodyDef(type: .static))
+        w.addShape(floor, .box(2, 1))
+        let balls = [Float(0), 5, 10].map { x in
+            let ball = w.createBody(P2BodyDef(position: V2(x, 1)))
+            w.addShape(ball, .circle(0.5))
+            w.sleep(ball)
+            return ball
+        }
+        w.setTransform(floor, position: V2(10, 0), angle: 0)
+        XCTAssertTrue(w.isAwake(balls[0]))
+        XCTAssertFalse(w.isAwake(balls[1]))
+        XCTAssertTrue(w.isAwake(balls[2]))
+    }
+
+    func testMovingHookPullsARestingCrateWhenItsSlackRopeTightens() {
+        let w = P2World()
+        _ = ground(w)
+        let crate = w.createBody(P2BodyDef(position: V2(0, 0.5)))
+        w.addShape(crate, .box(1, 1))
+        let hook = w.createBody(P2BodyDef(type: .kinematic, position: V2(2, 0.5)))
+        var rope = P2JointDef(type: .distance, bodyA: hook, bodyB: crate)
+        rope.enableSpring = true
+        rope.maxLength = 4
+        w.createJoint(rope)
+        w.setLinearVelocity(hook, V2(1, 0))
+        for _ in 0..<180 { w.step(1 / 60) }
+        XCTAssertEqual(w.position(crate).x, w.position(hook).x - 4, accuracy: 0.05)
+    }
+
     func testEnlargedTreeRebuildFindsEveryOverlap() {
         var tree = P2Tree()
         defer { tree.free() }

@@ -448,12 +448,14 @@ public final class P2World {
 
     public func setLinearVelocity(_ body: Int32, _ v: V2) {
         guard isValid(body), sims[body].type != .static, p2Valid(v) else { return }
+        wakeOnMotion(body, moving: lengthSquared(v) > 0)
         states[body].v = v
         if lengthSquared(v) > 0 { wake(body) }
     }
 
     public func setAngularVelocity(_ body: Int32, _ w: Float) {
         guard isValid(body), sims[body].type != .static, p2Valid(w), states[body].flags & BodyFlags.fixedRotation == 0 else { return }
+        wakeOnMotion(body, moving: w != 0)
         states[body].w = w
         if w != 0 { wake(body) }
     }
@@ -488,9 +490,12 @@ public final class P2World {
     public func setTransform(_ body: Int32, position: V2, angle: Float) {
         guard isValid(body), p2Valid(position), p2Valid(angle) else { return }
         let q = rotation(angle)
+        let c = position + rotate(q, sims[body].localCenter)
+        let moved = sims[body].c != c || sims[body].q != q
+        if moved { wakeDependents(of: body) }
         sims[body].q = q
-        sims[body].c = position + rotate(q, sims[body].localCenter)
-        sims[body].c0 = sims[body].c
+        sims[body].c = c
+        sims[body].c0 = c
         sims[body].q0 = q
         let xf = sims[body].transform
         let margin: Float = sims[body].type == .static ? 0 : p2AABBMargin
@@ -502,7 +507,36 @@ public final class P2World {
             markMoved(s)
             s = shapes[s].next
         }
+        if moved { wakeDependents(of: body) }
         if sims[body].type != .static { wake(body) }
+    }
+
+    private func wakeOnMotion(_ body: Int32, moving: Bool) {
+        guard moving, sims[body].type == .kinematic, states[body].v == .zero, states[body].w == 0 else { return }
+        wakeDependents(of: body)
+    }
+
+    private func wakeDependents(of body: Int32) {
+        var joint = sims[body].firstJoint
+        while joint != -1 {
+            let link = joints[joint]
+            wake(link.bodyA == body ? link.bodyB : link.bodyA)
+            joint = link.bodyA == body ? link.nextA : link.nextB
+        }
+        let xf = sims[body].transform
+        var shape = sims[body].firstShape
+        while shape != -1 {
+            if shapes[shape].flags & ShapeFlags.sensor == 0 {
+                let box = shapeAABB(shape, xf).inflated(p2SpeculativeDistance)
+                dynamicTree.visit(box, stack: &broadPhase[0].stack) { id in
+                    let other = shapes[id]
+                    guard other.flags & ShapeFlags.sensor == 0, shouldCollide(shape, id),
+                          box.overlaps(shapeAABB(id, sims[other.body].transform)) else { return }
+                    wake(other.body)
+                }
+            }
+            shape = shapes[shape].next
+        }
     }
 
     public func wake(_ body: Int32) {
@@ -1308,10 +1342,7 @@ public final class P2World {
                 if ra < rb { parent[Int(rb)] = ra } else { parent[Int(ra)] = rb }
             }
         }
-        for i in 0..<contacts.count {
-            let c = contacts[i]
-            guard c.flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching else { continue }
-            let a = c.bodyA, b = c.bodyB
+        @inline(__always) func connect(_ a: Int32, _ b: Int32) {
             let fa = st[Int(a)].flags, fb = st[Int(b)].flags
             if fa & BodyFlags.dynamic != 0 && fb & BodyFlags.dynamic != 0 {
                 union(a, b)
@@ -1321,10 +1352,15 @@ public final class P2World {
                 if lengthSquared(st[Int(b)].v) > 0 || st[Int(b)].w != 0 { sm[Int(a)].sleepTime = 0 }
             }
         }
+        for i in 0..<contacts.count {
+            let c = contacts[i]
+            guard c.flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching else { continue }
+            connect(c.bodyA, c.bodyB)
+        }
         for j in 0..<joints.count {
             let jt = joints[j]
             guard jt.alive else { continue }
-            if st[Int(jt.bodyA)].flags & BodyFlags.dynamic != 0 && st[Int(jt.bodyB)].flags & BodyFlags.dynamic != 0 { union(jt.bodyA, jt.bodyB) }
+            connect(jt.bodyA, jt.bodyB)
             if jt.type == .mouse || jt.type == .motor, jt.bodyB >= 0 { sm[Int(jt.bodyB)].sleepTime = 0 }
         }
         for i in 0..<n where parent[i] >= 0 {
