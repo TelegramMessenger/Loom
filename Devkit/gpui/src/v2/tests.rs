@@ -941,3 +941,34 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
         assert_eq!(warm.cache.pooled_pages(), 2);
     }
 }
+
+#[test]
+fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
+    let frame = |step: u32| {
+        let mut list = List::new();
+        list.quad([step as f32, 0., 4., 4.], RED);
+        list.push(66, &[]);
+        list.quad([0., 0., 128., 128.], WHITE);
+        list.push(67, &[]);
+        list.push(66, &[]);
+        list.quad([16., 16., 96., 96.], WHITE);
+        list.push(67, &[]);
+        list.quad([16., 16., 96., 96.], BLUE);
+        list.push(68, &[]);
+        list.push(68, &[]);
+        list.finish()
+    };
+    let mut s = surface(128, 128);
+    let _ = s.read(&frame(0)).unwrap();
+    let _ = s.read(&frame(1)).unwrap();
+    assert_eq!(s.cache.layer_count(), 1);
+    assert!(s.cache.pool_bytes() > 0);
+    let rasters_after_cache = s.cache.rasters;
+    for step in 2..6 {
+        let pixels = s.read(&frame(step)).unwrap();
+        check(&pixels, 128, 64, 64, [0, 0, 255, 255]);
+    }
+    assert_eq!(s.cache.rasters, rasters_after_cache);
+    assert_eq!(s.cache.pool_bytes(), 0);
+    assert_eq!(s.cache.layer_count(), 1);
+}

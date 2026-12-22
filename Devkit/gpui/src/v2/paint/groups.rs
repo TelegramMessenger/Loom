@@ -237,8 +237,13 @@ impl Painter<'_, '_> {
             } else {
                 None
             };
-            self.cache
-                .store_layer(key, padded, content.clone(), mask.clone());
+            if self.immediate > 0 {
+                self.cache
+                    .store_transient_layer(padded, content.clone(), mask.clone());
+            } else {
+                self.cache
+                    .store_layer(key, padded, content.clone(), mask.clone());
+            }
             (content, mask)
         };
         self.composite(scene, state, i, source, dest, projection, content, mask, uv, mask_offset)

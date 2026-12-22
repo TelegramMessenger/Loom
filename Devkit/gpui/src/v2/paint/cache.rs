@@ -83,7 +83,7 @@ pub(in crate::v2) struct Cache {
     layer_seen: Map<Vec<u8>, (u64, u64)>,
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
-    pool: Map<(u32, u32), Vec<GpuTexture>>,
+    pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
     pool_bytes: usize,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
@@ -111,6 +111,7 @@ const RASTER_BUDGET: usize = 256 * 1024;
 const MAX_GRADIENT_PIXELS: usize = 256 * 256;
 const LAYER_BUDGET: usize = 256 * 1024 * 1024;
 const POOL_BUDGET: usize = 128 * 1024 * 1024;
+const POOL_IDLE_FRAMES: u64 = 2;
 
 fn texture_bytes((w, h): (u32, u32)) -> usize {
     w as usize * h as usize * 4
@@ -130,6 +131,11 @@ impl Cache {
     #[cfg(test)]
     pub(in crate::v2) fn pooled_pages(&self) -> usize {
         self.pool.get(&(PAGE, PAGE)).map_or(0, Vec::len)
+    }
+
+    #[cfg(test)]
+    pub(in crate::v2) fn pool_bytes(&self) -> usize {
+        self.pool_bytes
     }
 
     pub(in crate::v2) fn begin(&mut self, reset: bool) {
@@ -182,6 +188,15 @@ impl Cache {
                 self.give((PAGE, PAGE), page.texture);
             }
         }
+        let mut freed = 0usize;
+        self.pool.retain(|size, textures| {
+            let bytes = texture_bytes(*size);
+            let before = textures.len();
+            textures.retain(|(_, returned)| frame.saturating_sub(*returned) <= POOL_IDLE_FRAMES);
+            freed += (before - textures.len()) * bytes;
+            !textures.is_empty()
+        });
+        self.pool_bytes = self.pool_bytes.saturating_sub(freed);
     }
 
     fn layer_size(layer: &Layer) -> usize {
@@ -200,12 +215,15 @@ impl Cache {
         let bytes = texture_bytes(size);
         if self.pool_bytes + bytes <= POOL_BUDGET {
             self.pool_bytes += bytes;
-            self.pool.entry(size).or_default().push(texture);
+            self.pool
+                .entry(size)
+                .or_default()
+                .push((texture, self.frame));
         }
     }
 
     pub(super) fn take(&mut self, size: (u32, u32)) -> Option<GpuTexture> {
-        let texture = self.pool.get_mut(&size)?.pop()?;
+        let (texture, _) = self.pool.get_mut(&size)?.pop()?;
         self.pool_bytes -= texture_bytes(size);
         Some(texture)
     }
@@ -284,6 +302,20 @@ impl Cache {
         let layer = self.layers.get_mut(key)?;
         layer.used = true;
         Some(layer)
+    }
+
+    pub(super) fn store_transient_layer(
+        &mut self,
+        size: (u32, u32),
+        content: GpuTexture,
+        mask: Option<GpuTexture>,
+    ) {
+        self.transient.push(Layer {
+            content,
+            mask,
+            size,
+            used: true,
+        });
     }
 
     /// Keeps a layer for later frames if it fits the budget, and otherwise
