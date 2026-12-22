@@ -230,4 +230,21 @@ final class MultilineTextFieldTests: XCTestCase {
         XCTAssertEqual(report.failed, 0, report.tests.compactMap(\.error).joined(separator: "\n"))
         XCTAssertEqual(report.passed, 1)
     }
+
+    func testTypingInAFieldWithoutABindingRunsOnChange() throws {
+        let view = try make(lines: 1, source: """
+        state seen = ""
+        VStack {
+            TextField("Name").fillWidth().onChange { seen = newValue }.id("free")
+            Spacer()
+        }
+        """)
+        let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first)
+        view.window?.makeFirstResponder(field)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Ann", replacementRange: editor.selectedRange())
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "seen"), .string("Ann"))
+        XCTAssertEqual(editor.string, "Ann")
+    }
 }
