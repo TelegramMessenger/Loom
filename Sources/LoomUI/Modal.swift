@@ -472,7 +472,8 @@ public final class LoomModalView: LoomPresentationSlot {
 
     private static func prepareMorphImage(_ source: () -> NSView?, parent: NSView, animated: Bool, style: Style) -> (view: NSView, image: CGImage)? {
         guard animated, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen, let window = parent.window else { return nil }
-        guard let view = source(), view.window === window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
+        guard let view = source(),
+              ModalMorphSource.accepts(inWindow: view.window === window, hidden: view.isHiddenOrHasHiddenAncestor, bounds: view.bounds) else { return nil }
         CATransaction.flush()
         guard let image = LoomModalMorph.controlImage(view) else { return nil }
         return (view, image)
@@ -480,7 +481,9 @@ public final class LoomModalView: LoomPresentationSlot {
 
     private func morphCandidate() -> NSView? {
         guard presentedAnimated, let morphSource, !contentBelow, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen else { return nil }
-        guard let source = morphSource(), source.window === window, source === heldSource || !source.isHiddenOrHasHiddenAncestor, source.bounds.width >= 1, source.bounds.height >= 1 else { return nil }
+        guard let source = morphSource(),
+              ModalMorphSource.accepts(inWindow: source.window === window, held: source === heldSource,
+                                       hidden: source.isHiddenOrHasHiddenAncestor, bounds: source.bounds) else { return nil }
         return source
     }
 

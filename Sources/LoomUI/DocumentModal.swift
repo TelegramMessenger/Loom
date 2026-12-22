@@ -554,15 +554,16 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private func morphCandidate() -> NSView? {
-        guard let source = morphSource?(), source.window === presentingWindow, (source === heldSource || !source.isHiddenOrHasHiddenAncestor), source.bounds.width >= 1, source.bounds.height >= 1 else {
-            return nil
-        }
+        guard let source = morphSource?(),
+              ModalMorphSource.accepts(inWindow: source.window === presentingWindow, held: source === heldSource,
+                                       hidden: source.isHiddenOrHasHiddenAncestor, bounds: source.bounds) else { return nil }
         return source
     }
 
     private func morphRegionCandidate() -> Region? {
-        guard let region = morphRegion?(), region.view.window === presentingWindow,
-              !region.view.isHiddenOrHasHiddenAncestor, region.rect.width >= 1, region.rect.height >= 1 else { return nil }
+        guard let region = morphRegion?(),
+              ModalMorphSource.accepts(inWindow: region.view.window === presentingWindow,
+                                       hidden: region.view.isHiddenOrHasHiddenAncestor, bounds: region.rect) else { return nil }
         return region
     }
 

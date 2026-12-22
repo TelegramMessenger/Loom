@@ -12,8 +12,8 @@ public enum LoomModalMorphContext {
         }
     }
 
-    public static let snapshotMaxAge: CFAbsoluteTime = 0.4
-    public static let ownerMaxAge: CFAbsoluteTime = 60
+    public static let snapshotMaxAge: CFAbsoluteTime = ModalMorphSource.snapshotMaxAge
+    public static let ownerMaxAge: CFAbsoluteTime = ModalMorphSource.ownerMaxAge
 
     public static var acceptsOwner: (NSView) -> Bool = { view in
         view is LoomAttributedText || view is LoomPresentationHost
@@ -29,11 +29,7 @@ public enum LoomModalMorphContext {
         return try action()
     }
 
-    private static var pending: Snapshot?
-    private static var pendingTime: CFAbsoluteTime = 0
-    private static var generation = 0
-    private static weak var owner: NSView?
-    private static var ownerTime: CFAbsoluteTime = 0
+    private static let handoff = ModalMorphHandoff<CGImage, NSView>()
 
     public static func withSource<Result>(_ source: (() -> AnyObject?)?, perform action: () throws -> Result) rethrows -> Result {
         let previous = current
@@ -47,44 +43,32 @@ public enum LoomModalMorphContext {
     }
 
     public static func register(image: CGImage, screenRect: CGRect) {
-        pending = Snapshot(image: image, screenRect: screenRect)
-        pendingTime = CFAbsoluteTimeGetCurrent()
-        generation += 1
-        let registered = generation
+        let registration = handoff.register(image: image, screenRect: screenRect, at: CFAbsoluteTimeGetCurrent())
         DispatchQueue.main.asyncAfter(deadline: .now() + snapshotMaxAge + 0.05) {
-            if generation == registered { pending = nil }
+            handoff.expire(registration)
         }
     }
 
     public static func clear() {
-        pending = nil
+        handoff.clear()
     }
 
-    public static var hasSnapshot: Bool { pending != nil }
+    public static var hasSnapshot: Bool { handoff.hasSnapshot }
 
     public static func consumeSnapshot() -> Snapshot? {
-        defer { pending = nil }
-        guard let pending, CFAbsoluteTimeGetCurrent() - pendingTime < snapshotMaxAge, pending.screenRect.width >= 1, pending.screenRect.height >= 1 else { return nil }
-        return pending
+        handoff.consumeSnapshot(at: CFAbsoluteTimeGetCurrent()).map { Snapshot(image: $0.image, screenRect: $0.screenRect) }
     }
 
     public static func registerOwner(_ view: NSView) {
-        guard acceptsOwner(view) else {
-            owner = nil
-            return
-        }
-        owner = view
-        ownerTime = CFAbsoluteTimeGetCurrent()
+        handoff.registerOwner(acceptsOwner(view) ? view : nil, at: CFAbsoluteTimeGetCurrent())
     }
 
     public static func clearOwner(_ view: NSView) {
-        if owner === view { owner = nil }
+        handoff.clearOwner(view)
     }
 
     public static func consumeOwner() -> NSView? {
-        defer { owner = nil }
-        guard let view = owner, CFAbsoluteTimeGetCurrent() - ownerTime < ownerMaxAge, view.window != nil, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
-        return view
+        handoff.consumeOwner(at: CFAbsoluteTimeGetCurrent()) { $0.window == nil ? nil : $0.bounds }
     }
 }
 
