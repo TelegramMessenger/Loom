@@ -153,6 +153,7 @@ final class Renderer {
     var rescaling = false
     var tracking = false
     var liveResizing = false
+    var zoomGroup: LoomZoomGroup?
     var suppressesLayoutAnimations: Bool { liveResizing || rescaling || LoomView.isReplacingAppearance }
     private var allowsTransitions: Bool { !initial && !suppressesLayoutAnimations }
     var trust: LoomTrust = .untrusted
@@ -2650,6 +2651,7 @@ final class Renderer {
         var promoted = false
         var promotedFrom: CGPoint?
         var maskOwner: LoomLayer?
+        var startedZoom: LoomZoomGroup?
 
         if wantsLayer(e, host: host) {
             if e.kind == .media, !mediaFrames.isEmpty {
@@ -2737,11 +2739,18 @@ final class Renderer {
             if e.kind == .text, s.pushesContent, (e.textLayout as? TextBox)?.string.length ?? 0 == 0 { box.size.height = 0 }
             let oldSize = l.bounds.size
             let sizeChanged = oldSize != box.size
+            let grouped = zoomGroup != nil
+            let oldVisualRoot = visualFrameInRoot(l)
+            let zooming = zoomEligible(e, layer: l, oldVisual: oldVisualRoot, newSize: box.size, animated: l.animating, created: created, still: still) && sizeChanged
             let recordsGlassMotion = l.curve != nil && !rowMotion && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
             if sizeChanged {
-                l.bounds = CGRect(origin: .zero, size: box.size)
+                if zooming || grouped {
+                    withoutLayerActions { l.bounds = CGRect(origin: .zero, size: box.size) }
+                } else {
+                    l.bounds = CGRect(origin: .zero, size: box.size)
+                }
                 noteHostGeometry(e, l, fresh: created && !promoted)
             }
             let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
@@ -2772,7 +2781,11 @@ final class Renderer {
                 counters.moved &+= 1
                 noteHostGeometry(e, l, fresh: created && !promoted)
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
-                l.position = center
+                if zooming || grouped {
+                    withoutLayerActions { l.position = center }
+                } else {
+                    l.position = center
+                }
                 if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
             }
             if recordsGlassMotion { Renderer.glassMotionRecording = previousGlassMotionRecording }
@@ -2801,6 +2814,15 @@ final class Renderer {
                 } else {
                     l.layoutContent()
                 }
+            }
+            let zoomCurve = l.curve
+            if zooming, let zoomCurve {
+                let newRoot = modelFrameInRoot(l)
+                let oldHost = root.convert(oldVisualRoot, to: host)
+                applyZoomFlip(l, from: oldHost, to: l.frame, curve: zoomCurve, anchor: anchor, compensateRadius: true)
+                startedZoom = LoomZoomGroup(scale: oldVisualRoot.width / max(newRoot.width, 0.0001), oldFrame: oldVisualRoot, newFrame: newRoot)
+            } else if grouped {
+                settleZoomDescendant(l, oldVisual: created ? nil : oldVisualRoot, host: host, curve: zoomCurve ?? (animation > 0 ? structuralCurve : nil), created: created)
             }
             if animate || recolor != nil { CATransaction.commit() }
             l.declaresMove = false
@@ -2887,7 +2909,8 @@ final class Renderer {
         }
         let children = e.kind == .scene3D && e.style.scene3d != .null ? panels3D(e) : e.children
         let fits = e.kind == .fits
-        let savedShift = pendingShift, savedRowContentID = rowContentID, savedLift = visibleLift, savedMoving = contentMoving, savedInsideRow = insideRow
+        let savedShift = pendingShift, savedRowContentID = rowContentID, savedLift = visibleLift, savedMoving = contentMoving, savedInsideRow = insideRow, savedZoom = zoomGroup
+        if let startedZoom { zoomGroup = startedZoom }
         if e.renderObject is LoomLayer {
             if e.kind == .scroll, let scroll = e.renderObject as? ScrollLayer {
                 pendingShift = rowShift(ObjectIdentifier(e)) ?? 0
@@ -2907,6 +2930,7 @@ final class Renderer {
             visibleLift = savedLift
             contentMoving = savedMoving
             insideRow = savedInsideRow
+            zoomGroup = savedZoom
         }
         var i = 0
         while i < children.count {

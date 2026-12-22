@@ -1,0 +1,72 @@
+import LoomGeometry
+import XCTest
+
+final class UniformScaleTests: XCTestCase {
+    func testUniformScaleAcceptsSquareZoomAndPixelSnap() {
+        XCTAssertTrue(LoomUniformScale.isUniform(from: LoomSize(width: 200, height: 200), to: LoomSize(width: 80, height: 80)))
+        XCTAssertTrue(LoomUniformScale.isUniform(from: LoomSize(width: 179, height: 178.5), to: LoomSize(width: 89.5, height: 89)))
+        XCTAssertFalse(LoomUniformScale.isUniform(from: LoomSize(width: 100, height: 40), to: LoomSize(width: 100, height: 80)))
+        XCTAssertFalse(LoomUniformScale.isUniform(from: LoomSize(width: 100, height: 100), to: LoomSize(width: 50, height: 80)))
+        XCTAssertFalse(LoomUniformScale.isUniform(from: LoomSize(width: 0, height: 10), to: LoomSize(width: 10, height: 10)))
+    }
+
+    func testFlipMapsNewCornersOntoTheOldFrame() {
+        let old = LoomRect(x: 10, y: 20, width: 120, height: 120)
+        let new = LoomRect(x: 40, y: 70, width: 48, height: 48)
+        let corners = [
+            LoomPoint(x: new.minX, y: new.minY),
+            LoomPoint(x: new.maxX, y: new.minY),
+            LoomPoint(x: new.minX, y: new.maxY),
+            LoomPoint(x: new.maxX, y: new.maxY),
+            LoomPoint(x: new.midX, y: new.midY)
+        ]
+        let expected = [
+            LoomPoint(x: old.minX, y: old.minY),
+            LoomPoint(x: old.maxX, y: old.minY),
+            LoomPoint(x: old.minX, y: old.maxY),
+            LoomPoint(x: old.maxX, y: old.maxY),
+            LoomPoint(x: old.midX, y: old.midY)
+        ]
+        for (point, want) in zip(corners, expected) {
+            let mapped = try! XCTUnwrap(LoomUniformScale.maps(point, from: new, to: old))
+            XCTAssertEqual(mapped.x, want.x, accuracy: 0.0001)
+            XCTAssertEqual(mapped.y, want.y, accuracy: 0.0001)
+        }
+    }
+
+    func testFlipFromAMidZoomFrameKeepsTheCurrentVisual() {
+        let mid = LoomRect(x: 16, y: 18, width: 90, height: 90)
+        let end = LoomRect(x: 30, y: 44, width: 60, height: 60)
+        let mapped = try! XCTUnwrap(LoomUniformScale.maps(LoomPoint(x: end.minX, y: end.minY), from: end, to: mid))
+        XCTAssertEqual(mapped.x, mid.minX, accuracy: 0.0001)
+        XCTAssertEqual(mapped.y, mid.minY, accuracy: 0.0001)
+        XCTAssertTrue(LoomUniformScale.framesMatch(mid, mid))
+        XCTAssertFalse(LoomUniformScale.framesMatch(mid, end))
+    }
+
+    func testNonUniformFramesStillProduceAFiniteFlip() {
+        let old = LoomRect(x: 0, y: 0, width: 80, height: 20)
+        let new = LoomRect(x: 4, y: 6, width: 40, height: 20)
+        let transform = try! XCTUnwrap(LoomUniformScale.flip(from: old, to: new))
+        XCTAssertEqual(transform.a, 2, accuracy: 0.0001)
+        XCTAssertEqual(transform.d, 1, accuracy: 0.0001)
+        XCTAssertFalse(LoomUniformScale.isUniform(from: old.size, to: new.size))
+    }
+
+    func testCornerRadiusCompensationKeepsStartAndEndVisuals() {
+        XCTAssertEqual(LoomUniformScale.modelRadius(visual: 8, scale: 2), 4)
+        XCTAssertEqual(LoomUniformScale.visualRadius(model: 4, scale: 2), 8)
+        let samples = LoomUniformScale.radiusSamples(fromVisual: 8, toVisual: 2, fromScale: 2.5, toScale: 1, count: 5)
+        XCTAssertEqual(samples.first!, 8 / 2.5, accuracy: 0.0001)
+        XCTAssertEqual(samples.last!, 2, accuracy: 0.0001)
+        XCTAssertEqual(samples.count, 5)
+        let held = LoomUniformScale.radiusSamples(fromVisual: 2, toVisual: 2, fromScale: 0.7, toScale: 1, count: 3)
+        XCTAssertEqual(held.first!, 2 / 0.7, accuracy: 0.0001)
+        XCTAssertEqual(held.last!, 2, accuracy: 0.0001)
+    }
+
+    func testDegenerateSizesRejectFlip() {
+        XCTAssertNil(LoomUniformScale.flip(from: LoomRect(x: 0, y: 0, width: 0, height: 10), to: LoomRect(x: 0, y: 0, width: 10, height: 10)))
+        XCTAssertNil(LoomUniformScale.maps(LoomPoint(x: 1, y: 1), from: LoomRect(x: 0, y: 0, width: 10, height: 10), to: .zero))
+    }
+}
