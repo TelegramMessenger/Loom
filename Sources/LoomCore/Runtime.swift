@@ -1854,6 +1854,7 @@ public final class LoomRuntime {
         row.key = rowKey(node, scope: scope, item: item)
         prepareLazyRowResources(row, list: list, item: item)
         restoreParkedTooltips(row)
+        restoreParkedPointerCensus(row)
         Element.withEach(row.children) { child in
             update(child, changed: SlotSet(), localsChanged: true)
         }
@@ -1917,6 +1918,11 @@ public final class LoomRuntime {
     private func restoreParkedTooltips(_ e: Element) {
         if !e.storedStyle.tooltip.isEmpty { realizedTooltipCount += 1 }
         Element.withEach(e.children) { restoreParkedTooltips($0) }
+    }
+
+    private func restoreParkedPointerCensus(_ e: Element) {
+        countPointerCensus(from: [], to: PointerCensus(of: e))
+        Element.withEach(e.children) { restoreParkedPointerCensus($0) }
     }
 
     private func lazyRowElementCount(_ e: Element) -> Int {
@@ -5148,13 +5154,13 @@ public final class LoomRuntime {
         }
         if !dirty.isEmpty {
             mark(e, dirty, parentChange: parentChange, paint: paint == 0 ? Element.otherPaint : paint)
-            if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
             if inherited && !e.children.isEmpty {
                 e.forEachDescendant { d in
                     if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .svg { mark(d, [.paint, .layout]) }
                 }
             }
         }
+        if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
     }
 
     private func evaluateProps(_ e: Element, node: Node, changed: SlotSet?, localsChanged: Bool = false) {
@@ -5861,8 +5867,8 @@ public final class LoomRuntime {
         }
         if !dirty.isEmpty {
             mark(e, dirty, parentChange: parentChange)
-            if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
         }
+        if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
     }
 
     private func updateRowWithPatch(_ row: Element, itemSlot: Int, fields: [String]?, changed: SlotSet) {

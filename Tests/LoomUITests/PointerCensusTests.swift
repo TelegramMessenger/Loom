@@ -108,6 +108,15 @@ final class PointerCensusTests: XCTestCase {
         XCTAssertNil(list.lazyRows?[400])
         XCTAssertEqual(view.pointerCensus, [])
         XCTAssertFalse(view.hasBusyElement)
+
+        let parked = row
+        view.scroll(scroll, toOffset: 400 * 40, animated: false)
+        view.updateNow()
+        let reused = try XCTUnwrap(list.lazyRows?[400])
+        XCTAssertTrue(reused === parked)
+        XCTAssertEqual(view.pointerCensus, [.cursor])
+        XCTAssertEqual(view.elementCursor(at: CGPoint(x: 20, y: 20)), .pointingHand)
+        XCTAssertTrue(view.hasBusyElement)
     }
 
     func testEveryBehaviorIsFoundBesideBranchesThatCannotHoldIt() throws {
