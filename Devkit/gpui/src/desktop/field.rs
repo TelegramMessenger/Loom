@@ -301,6 +301,7 @@ mod tests {
         }
         extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
 
+        let _guard = crate::desktop::media::tests::exclusive();
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
         loom_host_text_input(edited, rect, index);
         loom_host_field(1, c"aにほんb".into(), false, 2, 2, 1, 4, 0., 0., 1., 16.);

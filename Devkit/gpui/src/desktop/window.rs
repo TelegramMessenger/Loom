@@ -766,6 +766,7 @@ mod tests {
     }
 
     fn pressed(strokes: &[&'static str], is_held: bool) -> Vec<Vec<Received>> {
+        let _guard = crate::desktop::media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         PASTE.set(Some(paste));
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());

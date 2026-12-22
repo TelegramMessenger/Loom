@@ -868,6 +868,7 @@ mod painted_emoji_tests {
 
     #[test]
     fn transparent_emoji_are_not_painted() {
+        let _guard = crate::desktop::media::tests::exclusive();
         let blank = pixels(c" ", 0xff, 1.);
         assert_ne!(pixels(c"👋", 0xff, 1.), blank);
         let hidden = [pixels(c"👋", 0, 1.), pixels(c"👋", 0xff, 0.)];
