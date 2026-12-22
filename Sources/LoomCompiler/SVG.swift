@@ -424,8 +424,8 @@ struct SVGBuilder {
         if let v = p["color"], v != "inherit", let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
         if let v = p["fill"], v != "inherit" { s.fill = paint(v, current: s.color) }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
-        if let v = p["fill-rule"] { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
-        if let v = p["clip-rule"] { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
+        if let v = p["fill-rule"], v != "inherit" { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
+        if let v = p["clip-rule"], v != "inherit" { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
         if let v = p["stroke"], v != "inherit" { s.stroke = paint(v, current: s.color) }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
@@ -474,7 +474,7 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-dashoffset"], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
-        if let v = p["visibility"] {
+        if let v = p["visibility"], v != "inherit" {
             let trimmed = v.trimmingCharacters(in: .whitespaces)
             s.visible = trimmed != "hidden" && trimmed != "collapse"
         }
