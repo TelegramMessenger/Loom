@@ -1677,7 +1677,11 @@ struct Codegen {
         } catch let e as SVGError {
             throw error("\(e)", loc)
         }
-        for w in compiled.warnings { warnings.append(error("svg: \(w)", loc)) }
+        for w in compiled.warnings {
+            var warning = error("svg: \(w)", loc)
+            warning.file = scope.module == 0 ? nil : modules?.sources[scope.module]
+            warnings.append(warning)
+        }
         if let i = vectorIndex[compiled.vector.digest], vectors[i] == compiled.vector { return i }
         guard vectors.count < 4096 else { throw error("more than 4096 Svg drawings in one document", loc) }
         vectors.append(compiled.vector)
