@@ -59,63 +59,16 @@ public final class LoomMenuShadowLayer: CALayer {
     }
 }
 
-struct LoomMenuBubbleSpring {
-    let omega: Double
-    let damping: Double
-
-    static let open = LoomMenuBubbleSpring(omega: 24.5, damping: 0.84)
-
-    func remaining(at time: Double) -> CGFloat {
-        if damping < 1 {
-            let dampedOmega = omega * (1 - damping * damping).squareRoot()
-            return CGFloat(exp(-damping * omega * time) * (cos(dampedOmega * time) + damping * omega / dampedOmega * sin(dampedOmega * time)))
-        }
-        return CGFloat((1 + omega * time) * exp(-omega * time))
-    }
-
-    var settlingTime: Double {
-        let step = 1.0 / 120.0
-        let maximum = 0.7
-        var time = maximum
-        while time > 0, abs(remaining(at: time)) <= 0.002 {
-            time -= step
-        }
-        return min(maximum, max(0.2, time + step))
-    }
-}
-
-private func loomMenuSmoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
-    guard edge1 > edge0 else { return x < edge0 ? 0 : 1 }
-    let t = max(0, min(1, (x - edge0) / (edge1 - edge0)))
-    return t * t * (3 - 2 * t)
-}
-
 public struct LoomMenuMotion: Equatable {
     public var show: Double?
     public var hide: Double?
 
-    fileprivate let samples: [[Double]]
-    fileprivate let band: Double
+    fileprivate let reveal: LoomMenuReveal
 
     public init(show: Double?, hide: Double?, reveal: Value? = nil) {
         self.show = show.map { max(0, $0) }
         self.hide = hide.map { max(0, $0) }
-        if case let .record(plan)? = reveal, case let .list(frames)? = plan["frames"], (2...120).contains(frames.count),
-           let height = plan["band"]?.asFiniteDouble, (0...1).contains(height) {
-            let values = frames.compactMap { frame -> [Double]? in
-                guard case let .list(row) = frame, row.count == 4 else { return nil }
-                let numbers = row.compactMap(\.asFiniteDouble)
-                guard numbers.count == 4, numbers.allSatisfy({ (0...1).contains($0) }) else { return nil }
-                return numbers
-            }
-            if values.count == frames.count, values.last == [1, 1, 1, 1] {
-                samples = values
-                band = height
-                return
-            }
-        }
-        samples = []
-        band = 0
+        self.reveal = LoomMenuReveal(reveal)
     }
 }
 
@@ -332,8 +285,8 @@ public final class LoomMenuPanel: LoomPresentationSlot {
 
     public func animateAppearance(anchor: NSPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) {
         guard let selfLayer = layer else { return }
-        let duration = LoomMenuPanel.bubbleDuration
-        let openness = LoomMenuPanel.bubbleOpenness
+        let duration = LoomMenuBubble.duration
+        let openness = LoomMenuBubble.openness
         let count = openness.count
         let restingRadius = selfLayer.cornerRadius
         let pillRadius = max(restingRadius, floor(min(frame.width, frame.height) / 2))
@@ -366,7 +319,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             transform = CATransform3DTranslate(transform, -local.x, -local.y, 0)
             keyTimes.append(NSNumber(value: fraction))
             transforms.append(NSValue(caTransform3D: transform))
-            opacities.append(NSNumber(value: Double(loomMenuSmoothstep(0, 0.35, openness))))
+            opacities.append(NSNumber(value: Double(LoomMenuBubble.opacity(openness))))
             radii.append(NSNumber(value: Double(pillRadius + (restingRadius - pillRadius) * openness)))
         }
         selfLayer.add(LoomMenuPanel.keyframe("transform", transforms, keyTimes, duration), forKey: "bubbleScale")
@@ -392,19 +345,16 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         let pointer = NSPoint(x: anchor.x, y: bounds.height - anchor.y)
         let leading = pointer.x <= shape.midX
         let upper = pointer.y <= shape.midY
-        let samples = LoomMenuPanel.motion?.samples ?? []
-        let count = samples.isEmpty ? max(2, Int(ceil(duration * 120)) + 1) : samples.count
+        let reveal = LoomMenuPanel.motion?.reveal ?? LoomMenuReveal(nil)
+        let count = reveal.frameCount(duration: duration)
         var keyTimes: [NSNumber] = []
         var rects: [CGRect] = []
         var opacities: [Any] = []
         for index in 0 ..< count {
-            let fraction = Double(index) / Double(count - 1)
-            let sample = samples.isEmpty ? nil : samples[index]
-            let width = shape.width * CGFloat(sample?[0] ?? (0.5 + 0.5 * LoomMenuPanel.unfold(fraction, within: 0.6)))
-            let height = shape.height * CGFloat(sample?[1] ?? (0.3 + 0.7 * LoomMenuPanel.unfold(fraction, within: 0.9)))
-            rects.append(CGRect(x: leading ? shape.minX : shape.maxX - width, y: upper ? shape.minY : shape.maxY - height, width: width, height: height))
-            opacities.append(NSNumber(value: sample?[2] ?? LoomMenuPanel.unfold(fraction, within: 0.3)))
-            keyTimes.append(NSNumber(value: fraction))
+            let frame = reveal.frame(at: index, count: count, shape: shape, leading: leading, upper: upper)
+            rects.append(frame.rect)
+            opacities.append(NSNumber(value: frame.opacity))
+            keyTimes.append(NSNumber(value: frame.fraction))
         }
         let views: [NSView] = [fill, content, effect is NSVisualEffectView ? effect : nil].compactMap { $0 }
         var targets: [(layer: CALayer, size: CGSize, local: (CGRect) -> CGRect)] = views.compactMap { view in
@@ -420,12 +370,19 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         var veil: CAGradientLayer?
-        if !samples.isEmpty, let band = LoomMenuPanel.motion?.band, band > 0, let color = fill.layer?.backgroundColor {
+        if reveal.band > 0, let color = fill.layer?.backgroundColor {
             let gradient = CAGradientLayer()
             gradient.frame = shape
             gradient.colors = [color.copy(alpha: 0) ?? color, color]
-            let points = samples.map { row in NSValue(point: CGPoint(x: 0.5, y: upper ? row[3] : 1 - row[3])) }
-            let ends = samples.map { row in NSValue(point: CGPoint(x: 0.5, y: upper ? row[3] + band : 1 - row[3] - band)) }
+            var points: [NSValue] = []
+            var ends: [NSValue] = []
+            points.reserveCapacity(count)
+            ends.reserveCapacity(count)
+            for index in 0 ..< count {
+                let fade = reveal.fade(at: index, upper: upper)
+                points.append(NSValue(point: fade.start))
+                ends.append(NSValue(point: fade.end))
+            }
             gradient.startPoint = points[count - 1].pointValue
             gradient.endPoint = ends[count - 1].pointValue
             gradient.add(LoomMenuPanel.keyframe("startPoint", points, keyTimes, duration), forKey: "unfoldFade")
@@ -461,9 +418,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
     }
 
     public static func unfold(_ fraction: Double, within share: Double) -> Double {
-        guard fraction < share else { return 1 }
-        let t = fraction / share - 1
-        return (1 - t * t).squareRoot()
+        LoomMenuReveal.unfold(fraction, within: share)
     }
 
     public func animateShow(anchor: NSPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) {
@@ -473,17 +428,6 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             animateAppearance(anchor: anchor, fromScale: fromScale)
         }
     }
-
-    static let bubbleDuration = LoomMenuBubbleSpring.open.settlingTime
-
-    static let bubbleOpenness: [CGFloat] = {
-        let spring = LoomMenuBubbleSpring.open
-        let duration = bubbleDuration
-        let count = max(2, Int(ceil(duration * 120)) + 1)
-        return (0 ..< count).map { index in
-            index == count - 1 ? 1 : 1 - spring.remaining(at: Double(index) / Double(count - 1) * duration)
-        }
-    }()
 
     fileprivate static func keyframe(_ keyPath: String, _ values: [Any], _ keyTimes: [NSNumber], _ duration: Double) -> CAKeyframeAnimation {
         let animation = CAKeyframeAnimation(keyPath: keyPath)
