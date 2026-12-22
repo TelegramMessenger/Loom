@@ -1,6 +1,7 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
 import IOSurface
+import LoomGeometry
 
 struct GPUILayerGeometry {
     private final class Matrix {
@@ -91,6 +92,50 @@ struct GPUILayerDrawing {
         self.value = value
         size = value.natural(shown)
         gravity = LoomGravity(shown.contentsGravity)
+    }
+}
+
+struct GPUILayerSpill {
+    let bounds: CGRect
+    let contents: AnyObject?
+    let drawing: GPUIDrawing?
+    let gravity: LoomGravity
+    let scale: CGFloat
+    let contentsRect: CGRect
+    let drawingSize: CGSize
+    let masksToBounds: Bool
+    let cornerRadius: CGFloat
+    let transform: CATransform3D
+    let area: CGRect?
+    let contentSize: CGSize
+    let fills: Bool
+    let clips: Bool
+
+    init(_ state: GPUILayerState, bounds: CGRect, area: CGRect?, contentSize: CGSize, fills: Bool) {
+        self.bounds = bounds
+        contents = state.contents?.value
+        drawing = state.drawing?.value
+        gravity = state.drawing?.gravity ?? state.contents?.gravity ?? .resize
+        scale = state.contents?.scale ?? 1
+        contentsRect = state.contents?.rect ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        drawingSize = state.drawing?.size ?? .zero
+        masksToBounds = state.masksToBounds
+        cornerRadius = state.cornerRadius
+        transform = state.geometry.transform
+        self.area = area
+        self.contentSize = contentSize
+        self.fills = fills
+        clips = state.masksToBounds && state.cornerRadius > 0
+    }
+
+    func matches(_ state: GPUILayerState, bounds: CGRect) -> Bool {
+        self.bounds == bounds && contents === state.contents?.value && drawing === state.drawing?.value
+            && gravity == (state.drawing?.gravity ?? state.contents?.gravity ?? .resize)
+            && scale == (state.contents?.scale ?? 1)
+            && contentsRect == (state.contents?.rect ?? CGRect(x: 0, y: 0, width: 1, height: 1))
+            && drawingSize == (state.drawing?.size ?? .zero)
+            && masksToBounds == state.masksToBounds && cornerRadius == state.cornerRadius
+            && CATransform3DEqualToTransform(transform, state.geometry.transform)
     }
 }
 
@@ -265,6 +310,7 @@ final class GPUILayerState {
     private(set) var rest = GPUILayerGeometry()
     private var knownReach: LoomMotionReach?
     var knownArea: CGRect??
+    var spill: GPUILayerSpill?
 
     var cornerRadius: CGFloat { style.cornerRadius }
     var maskedCorners: CACornerMask { style.maskedCorners }
@@ -322,6 +368,7 @@ final class GPUILayerState {
         readStyle = nil
         readFilter = false
         isHidden = layer.isHidden && !isRoot
+        spill = nil
         guard !isHidden else {
             isAnimated = false
             return
@@ -367,6 +414,7 @@ final class GPUILayerState {
         guard stale.contains(.tree) else { return }
         needsChildren = true
         needsMask = true
+        spill = nil
     }
 
     private func refresh(in mirror: GPUIMirror) -> Bool {
@@ -381,6 +429,7 @@ final class GPUILayerState {
             } else {
                 geometry = own
             }
+            spill = nil
         }
         if stale.contains(.look) {
             opacity = layer.opacity
@@ -388,10 +437,12 @@ final class GPUILayerState {
             shadowOpacity = layer.shadowOpacity
             readStyle = nil
             readFilter = false
+            spill = nil
         }
         if stale.contains(.contents), kind != .native {
             contents = GPUILayerContents(layer, model: layer)
             drawing = GPUILayerDrawing(layer, shown: layer)
+            spill = nil
         }
         if tracks != nil, !animate(in: mirror) { return false }
         readTree()
@@ -449,6 +500,7 @@ final class GPUILayerState {
         guard tracks.apply(at: time(in: mirror), to: &sample) else { return false }
         mirror.keepAnimating()
         if geometry.bounds != sample.bounds || sample.cornerRadius != Double(cornerRadius) { isRedrawn = true }
+        if geometry.bounds != sample.bounds || sample.movesTransform || animatesTransform || sample.cornerRadius != Double(cornerRadius) { spill = nil }
         geometry.position = sample.position
         geometry.bounds = sample.bounds
         if sample.movesTransform || animatesTransform {
@@ -496,12 +548,14 @@ final class GPUILayerState {
         children = []
         mask = nil
         emitted = nil
+        spill = nil
     }
 
     func expire(_ parts: GPUILayerParts = .whole) {
         stale.formUnion(parts)
         if parts.contains(.look) { parent?.checksBlend = true }
         if parts.contains(.place) { parent?.checksOrder = true }
+        if !parts.isDisjoint(with: [.place, .look, .contents, .tree, .motion, .whole]) { spill = nil }
         markDirty()
     }
 
