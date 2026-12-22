@@ -1119,13 +1119,24 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         let range = selection
         guard range.length > 0 else { return [] }
         let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let text = textStorage.string as NSString
+        var paragraphEnd = 0
+        var rightToLeft = false
         var rects: [CGRect] = []
         for line in lineFragments(in: glyphs) {
             let piece = NSIntersectionRange(line.glyphs, glyphs)
             let bounds = layoutManager.boundingRect(forGlyphRange: piece, in: textContainer)
             let continues = NSMaxRange(glyphs) > NSMaxRange(line.glyphs)
-            let maxX = continues ? line.rect.maxX : bounds.maxX
-            rects.append(CGRect(x: bounds.minX + textInset.width, y: line.rect.minY + textOriginY, width: max(0, maxX - bounds.minX), height: line.rect.height))
+            if continues {
+                let character = layoutManager.characterIndexForGlyph(at: piece.location)
+                if character >= paragraphEnd {
+                    paragraphEnd = NSMaxRange(text.paragraphRange(for: NSRange(location: character, length: 0)))
+                    rightToLeft = isRightToLeftParagraph(at: character)
+                }
+            }
+            let minX = continues && rightToLeft ? min(bounds.minX, line.rect.minX) : bounds.minX
+            let maxX = continues && !rightToLeft ? line.rect.maxX : bounds.maxX
+            rects.append(CGRect(x: minX + textInset.width, y: line.rect.minY + textOriginY, width: max(0, maxX - minX), height: line.rect.height))
         }
         if endsWithNewline(), NSMaxRange(range) == textStorage.length {
             let extra = layoutManager.extraLineFragmentRect

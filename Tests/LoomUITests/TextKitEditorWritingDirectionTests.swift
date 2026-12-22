@@ -1,6 +1,6 @@
 import AppKit
 import LoomCore
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class TextKitEditorWritingDirectionTests: XCTestCase {
@@ -69,6 +69,36 @@ final class TextKitEditorWritingDirectionTests: XCTestCase {
         editor.interfaceRightToLeft = false
         editor.setAttributedText(NSAttributedString())
         XCTAssertEqual(editor.caretRect(at: 0).minX, 0, accuracy: 0.5)
+    }
+
+    func testAWrappedRightToLeftSelectionLeavesTheStartOfTheLineUnselected() throws {
+        let (editor, _, _) = makeEditor(width: 100)
+        editor.alignsParagraphsByWritingDirection = true
+        editor.setAttributedText(NSAttributedString(string: "שלום עולם שלום עולם שלום עולם", attributes: [.font: font]))
+        let firstWord = editor.accessibilityRect(for: NSRange(location: 0, length: 4))
+        editor.select(NSRange(location: 5, length: 24))
+        let rects = editor.selectionRects()
+        XCTAssertGreaterThan(rects.count, 1)
+        let firstLine = try XCTUnwrap(rects.first)
+        XCTAssertLessThanOrEqual(firstLine.minX, 0)
+        XCTAssertFalse(firstLine.contains(CGPoint(x: firstWord.midX, y: firstWord.midY)))
+        XCTAssertFalse(editor.pointInSelection(CGPoint(x: firstWord.midX, y: firstWord.midY)))
+    }
+
+    func testASelectionAcrossParagraphsExtendsEachLineInItsWritingDirection() throws {
+        let (editor, _, _) = makeEditor()
+        editor.alignsParagraphsByWritingDirection = true
+        editor.setAttributedText(NSAttributedString(string: "hello world\nשלום עולם\nhello", attributes: [.font: font]))
+        let hebrewWord = editor.accessibilityRect(for: NSRange(location: 12, length: 4))
+        editor.select(NSRange(location: 17, length: 8))
+        let hebrewLine = try XCTUnwrap(editor.selectionRects().first)
+        XCTAssertLessThanOrEqual(hebrewLine.minX, 0)
+        XCTAssertLessThan(hebrewLine.maxX, hebrewWord.midX)
+
+        editor.select(NSRange(location: 6, length: 19))
+        let englishLine = try XCTUnwrap(editor.selectionRects().first)
+        XCTAssertGreaterThan(englishLine.minX, 0)
+        XCTAssertEqual(englishLine.maxX, 320, accuracy: 0.5)
     }
 
     func testClicksAndDragsOverMixedDirectionTextSelectTheLettersUnderThePointer() throws {
