@@ -1471,7 +1471,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             bodies[i].drive = Drive(destination: destination, steps: steps)
             world.setLinearVelocity(b, delta * (config.hz / Float(steps)))
         case "p2d.steer":
-            guard let id = args.first?.asString, let i = body(named: id), bodies[i].dynamic, let x = num(1), abs(x) <= 100_000 else { return }
+            guard let id = args.first?.asString, let i = body(named: id), world.bodyType(bodies[i].id) != .static, let x = num(1), abs(x) <= 100_000 else { return }
             let y = num(2).map { min(max($0, -100_000), 100_000) }
             let speed = min(max(num(3) ?? 0, 0), 2000)
             guard speed > 0 else {

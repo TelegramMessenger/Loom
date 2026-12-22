@@ -169,6 +169,29 @@ final class ContinuousPhysicsTests: XCTestCase {
         XCTAssertEqual(p.steerCount, 0, "speed 0 stops steering")
     }
 
+    func testSteeringWalksAKinematicBodyToThePointAndSendsArrive() throws {
+        let (v, p) = try game("""
+        import p2d
+        state arrived = ""
+        on arrive(id) { arrived = id }
+        Physics(continuous: true, gravity: [0, 0], bounds: true) {
+            Rect().frame(width: 20, height: 20).offset(x: 40, y: 190).body(.kinematic).id("lift")
+        }.frame(width: 400, height: 400)
+        """)
+        p.perform("p2d.steer", [.string("lift"), .int(300), .int(100), .int(120)])
+        XCTAssertEqual(p.steerCount, 1)
+        run(p, seconds: 1)
+        let mid = p.world.position(p.bodies[0].id) * p.config.scale
+        XCTAssertGreaterThan(mid.x, 60)
+        run(p, seconds: 4)
+        let end = p.world.position(p.bodies[0].id) * p.config.scale
+        XCTAssertEqual(Double(end.x), 300, accuracy: 2)
+        XCTAssertEqual(Double(end.y), 100, accuracy: 2)
+        XCTAssertEqual(p.steerCount, 0)
+        v.updateNow()
+        XCTAssertEqual(v.runtime.value(of: "arrived"), .string("lift"))
+    }
+
     func testSeveralContainersRunSeparateWorldsUnderOneBodyCap() throws {
         let (v, p) = try game("""
         import p2d
