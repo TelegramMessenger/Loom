@@ -33,7 +33,7 @@ enum LoomLinearGray {
         return true
     }
 
-    private static func gray(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) -> UInt8 {
+    static func gray(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) -> UInt8 {
         func light(_ v: UInt8) -> Float { a == 255 ? linear[Int(v)] : decode(min(1, Float(v) / Float(a))) }
         let y = 0.2225 * light(r) + 0.7169 * light(g) + 0.0606 * light(b)
         return UInt8(max(0, min(Float(a), (encode(y) * Float(a)).rounded())))

@@ -428,7 +428,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
             let frame = mirror.frame(root: root, size: size, scale: 2, time: Double(step))
             XCTAssertTrue(frame.animates)
             if step > 0 {
-                XCTAssertEqual(mirror.statistics.visited, 2)
+                XCTAssertEqual(mirror.statistics.visited, 1)
                 XCTAssertEqual(mirror.statistics.reused, 1)
             }
         }
@@ -436,6 +436,87 @@ final class GPUIMirrorReuseTests: XCTestCase {
         CATransaction.flush()
         XCTAssertFalse(mirror.frame(root: root, size: size, scale: 2, time: 9).animates)
         XCTAssertTrue(mirror.frame(root: root, size: size, scale: 2, time: 10).isUnchanged)
+    }
+
+    func testASpinnerVisitsOnlyItsOwnLayerAmongStillSiblings() {
+        let root = makeRoot()
+        root.speed = 0
+        root.timeOffset = 4
+        for index in 0 ..< 40 {
+            box(CGRect(x: CGFloat(index % 10) * 18, y: CGFloat(index / 10) * 18, width: 16, height: 16), color(0, 0, 1), in: root)
+        }
+        let spinner = box(CGRect(x: 80, y: 80, width: 20, height: 20), color(1, 0, 0), in: root)
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = 2 * Double.pi
+        spin.beginTime = 3.5
+        spin.duration = 1
+        spin.repeatCount = .infinity
+        spinner.add(spin, forKey: "spin")
+        let mirror = GPUIMirror()
+        check(mirror, root, "spinner start")
+        for step in 1 ... 6 {
+            root.timeOffset += 0.05
+            check(mirror, root, "spinner step \(step)")
+            XCTAssertEqual(mirror.statistics.visited, 1)
+            XCTAssertEqual(mirror.statistics.reused, 40)
+        }
+        spinner.backgroundColor = color(0, 1, 0)
+        check(mirror, root, "spinner fill")
+        XCTAssertGreaterThan(mirror.statistics.visited, 1)
+        root.timeOffset += 0.05
+        check(mirror, root, "spinner after fill")
+        XCTAssertEqual(mirror.statistics.visited, 1)
+        let added = box(CGRect(x: 4, y: 4, width: 8, height: 8), color(1, 1, 0), in: root)
+        check(mirror, root, "spinner after insert")
+        XCTAssertGreaterThan(mirror.statistics.visited, 1)
+        added.removeFromSuperlayer()
+        check(mirror, root, "spinner after remove")
+        root.timeOffset += 0.05
+        check(mirror, root, "spinner resumed")
+        XCTAssertEqual(mirror.statistics.visited, 1)
+    }
+
+    func testAnimationPassFallsBackWhenClipMaskOrScrollChange() {
+        let root = makeRoot()
+        root.speed = 0
+        root.timeOffset = 2
+        let viewport = box(CGRect(x: 10, y: 10, width: 160, height: 120), color(1, 1, 1), in: root)
+        viewport.masksToBounds = true
+        let content = box(CGRect(x: 0, y: 0, width: 160, height: 240), nil, in: viewport)
+        for index in 0 ..< 8 {
+            box(CGRect(x: 4, y: CGFloat(index) * 28, width: 40, height: 20), color(0, 0, 1), in: content)
+        }
+        let spinner = box(CGRect(x: 100, y: 8, width: 18, height: 18), color(1, 0, 0), in: viewport)
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = 2 * Double.pi
+        spin.beginTime = 1.5
+        spin.duration = 1
+        spin.repeatCount = .infinity
+        spinner.add(spin, forKey: "spin")
+        let mirror = GPUIMirror()
+        check(mirror, root, "clip start")
+        root.timeOffset += 0.04
+        check(mirror, root, "clip animated")
+        XCTAssertEqual(mirror.statistics.visited, 1)
+        content.position.y -= 12
+        check(mirror, root, "scroll")
+        XCTAssertGreaterThan(mirror.statistics.visited, 1)
+        viewport.cornerRadius = 10
+        check(mirror, root, "clip radius")
+        XCTAssertGreaterThan(mirror.statistics.visited, 1)
+        let mask = CALayer()
+        mask.frame = CGRect(x: 0, y: 0, width: 160, height: 120)
+        mask.backgroundColor = color(0, 0, 0)
+        viewport.mask = mask
+        check(mirror, root, "mask")
+        XCTAssertGreaterThan(mirror.statistics.visited, 1)
+        viewport.mask = nil
+        check(mirror, root, "unmask")
+        root.timeOffset += 0.04
+        check(mirror, root, "after mask")
+        XCTAssertEqual(mirror.statistics.visited, 1)
     }
 }
 #endif

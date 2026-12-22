@@ -1,76 +1,160 @@
 import Foundation
-import LoomGeometry
-import CoreText
 import LoomCore
 
-struct ChartPalette {
-    let isDark: Bool
-    let text: CGColor
-    let secondary: CGColor
-    let accent: CGColor
-    let card: CGColor
-    let background: CGColor
-    let separator: CGColor
-    let surface: CGColor
-    let gridLine: CGColor
-    let baseLine: CGColor
-    let barGridLine: CGColor
-    let hoverLine: CGColor
-    let tooltipBackground: CGColor
-    let tooltipBorder: CGColor
-    let tooltipShadowOpacity: Float
-    let previewTint: CGColor
-    let previewFrame: CGColor
-    let previewHandle: CGColor
-    let zoomOutBackground: CGColor
-    let zoomOutBorder: CGColor
-    let skeletonBase: CGColor
-    let skeletonShine: CGColor
+protocol ChartTextRendering: AnyObject {
+    func font(size: CGFloat, weight: LoomFontWeight, rounded: Bool) -> LoomFont
+    func measureWidth(_ text: String, size: CGFloat, weight: LoomFontWeight) -> CGFloat
+    func label(
+        _ text: String,
+        size: CGFloat,
+        weight: LoomFontWeight,
+        color: LoomColor,
+        scale: CGFloat,
+        space: LoomColorSpace,
+        currencyIcon: String,
+        rounded: Bool
+    ) -> (image: LoomPixelImage, size: CGSize)?
+}
 
-    init(theme: LoomTheme) {
-        self.isDark = theme.isDark
-        self.text = theme.color(nil, default: "text")
-        self.secondary = theme.color(nil, default: "secondary")
-        self.accent = theme.color(nil, default: "accent")
-        self.card = theme.color(nil, default: "card")
-        self.background = theme.color(nil, default: "background")
-        self.separator = theme.color(nil, default: "separator")
-        self.surface = theme.color(nil, default: "surface")
-        let colors = ChartColors(dark: theme.isDark)
-        self.gridLine = LoomTheme.rgb(colors.gridLine)
-        self.baseLine = LoomTheme.rgb(colors.baseLine)
-        self.barGridLine = LoomTheme.rgb(colors.barGridLine)
-        self.hoverLine = baseLine
-        self.tooltipBackground = card.copy(alpha: CGFloat(colors.tooltipOpacity)) ?? card
-        self.tooltipBorder = LoomTheme.rgb(colors.tooltipBorder)
-        self.tooltipShadowOpacity = Float(colors.tooltipShadow.alpha)
-        let track = theme.color(nil, default: "track")
-        self.previewTint = track.copy(alpha: 0.4) ?? track
-        self.previewFrame = LoomTheme.rgb(colors.previewFrame)
-        self.previewHandle = LoomTheme.rgb(colors.previewHandle)
-        self.zoomOutBackground = LoomTheme.rgb(colors.zoomOutBackground)
-        self.zoomOutBorder = LoomTheme.rgb(colors.zoomOutBorder)
-        self.skeletonBase = LoomTheme.rgb(colors.skeletonBase)
-        self.skeletonShine = LoomTheme.rgb(colors.skeletonShine)
-    }
-
-    subscript(line: ChartAxisLine) -> CGColor {
-        switch line {
-        case .grid: return gridLine
-        case .barGrid: return barGridLine
-        case .baseline: return baseLine
+final class ChartPortableTextRenderer: ChartTextRendering {
+    func font(size: CGFloat, weight: LoomFontWeight, rounded: Bool) -> LoomFont {
+        var value = LoomFont.systemFont(ofSize: size, weight: weight)
+        if rounded, let roundedFont = value.loomRounded(size: size) {
+            value = roundedFont
         }
+        return value
     }
 
-    func seriesColor(_ s: ChartSeries, index: Int, theme: LoomTheme) -> CGColor {
-        if isDark, let dark = s.darkColor, let c = theme.colorOrNil(dark) { return c }
-        if let light = s.color, let c = theme.colorOrNil(light) { return c }
-        return LoomTheme.rgb(ChartColors.fallbackSeries(index))
+    func measureWidth(_ text: String, size: CGFloat, weight: LoomFontWeight) -> CGFloat {
+        let factor: CGFloat = weight >= .semibold ? 0.62 : weight >= .medium ? 0.58 : 0.54
+        return ceil(CGFloat(text.count) * size * factor)
+    }
+
+    func label(
+        _ text: String,
+        size: CGFloat,
+        weight: LoomFontWeight,
+        color: LoomColor,
+        scale: CGFloat,
+        space: LoomColorSpace,
+        currencyIcon: String,
+        rounded: Bool
+    ) -> (image: LoomPixelImage, size: CGSize)? {
+        guard !text.isEmpty else { return nil }
+        let width = measureWidth(text, size: size, weight: weight) + (currencyIcon.isEmpty ? 0 : 11) + 2
+        let height = ceil(size + 4)
+        #if os(macOS)
+        return nil
+        #else
+        let pixelWidth = max(1, Int(ceil(width * max(1, scale))))
+        let pixelHeight = max(1, Int(ceil(height * max(1, scale))))
+        let bytesPerRow = pixelWidth * 4
+        guard let image = LoomPixelImage(
+            width: pixelWidth,
+            height: pixelHeight,
+            bytesPerRow: bytesPerRow,
+            pixels: [UInt8](repeating: 0, count: bytesPerRow * pixelHeight)
+        ) else { return nil }
+        return (image, CGSize(width: width, height: height))
+        #endif
     }
 }
 
-private extension LoomTheme {
-    static func rgb(_ tint: ChartTint) -> CGColor { rgb(tint.rgb, CGFloat(tint.alpha)) }
+struct ChartPalette {
+    let isDark: Bool
+    let text: LoomColor
+    let secondary: LoomColor
+    let accent: LoomColor
+    let card: LoomColor
+    let background: LoomColor
+    let separator: LoomColor
+    let surface: LoomColor
+    let gridLine: LoomColor
+    let baseLine: LoomColor
+    let barGridLine: LoomColor
+    let hoverLine: LoomColor
+    let tooltipBackground: LoomColor
+    let tooltipBorder: LoomColor
+    let previewTint: LoomColor
+    let previewFrame: LoomColor
+    let previewHandle: LoomColor
+    let zoomOutBackground: LoomColor
+    let zoomOutBorder: LoomColor
+    let skeletonBase: LoomColor
+    let skeletonShine: LoomColor
+
+    static let defaultSeriesColors: [UInt32] = [
+        0x3497ED, 0xF34C44, 0x4BD964, 0xFAC737, 0xAF52DE, 0xFF9500, 0x30B0C7, 0xFF2D55
+    ]
+
+    init(
+        isDark: Bool,
+        text: LoomColor,
+        secondary: LoomColor,
+        accent: LoomColor,
+        card: LoomColor,
+        background: LoomColor,
+        separator: LoomColor,
+        surface: LoomColor,
+        track: LoomColor
+    ) {
+        self.isDark = isDark
+        self.text = text
+        self.secondary = secondary
+        self.accent = accent
+        self.card = card
+        self.background = background
+        self.separator = separator
+        self.surface = surface
+        self.gridLine = isDark ? loomChartRGB(0x8596AB, 0.20) : loomChartRGB(0x182D3B, 0.10)
+        self.baseLine = isDark ? loomChartRGB(0xBACCE1, 0.45) : loomChartRGB(0x182D3B, 0.35)
+        self.barGridLine = isDark ? loomChartRGB(0xBACCE1, 0.45) : loomChartRGB(0x252529, 0.20)
+        self.hoverLine = baseLine
+        self.tooltipBackground = card.copy(alpha: isDark ? 0.94 : 0.96) ?? card
+        self.tooltipBorder = isDark ? loomChartRGB(0xFFFFFF, 0.14) : loomChartRGB(0x000000, 0.08)
+        self.previewTint = track.copy(alpha: 0.4) ?? track
+        self.previewFrame = loomChartRGB(isDark ? 0x354659 : 0xCAD4DE)
+        self.previewHandle = isDark ? loomChartRGB(0x000000, 0.34) : loomChartRGB(0xFFFFFF, 0.94)
+        self.zoomOutBackground = isDark ? loomChartRGB(0xFFFFFF, 0.12) : loomChartRGB(0x000000, 0.06)
+        self.zoomOutBorder = isDark ? loomChartRGB(0xFFFFFF, 0.16) : loomChartRGB(0x000000, 0.08)
+        self.skeletonBase = isDark ? loomChartRGB(0xFFFFFF, 0.07) : loomChartRGB(0x000000, 0.06)
+        self.skeletonShine = isDark ? loomChartRGB(0xFFFFFF, 0.16) : loomChartRGB(0x000000, 0.12)
+    }
+
+    static var light: ChartPalette {
+        ChartPalette(
+            isDark: false,
+            text: loomChartRGB(0x000000),
+            secondary: loomChartRGB(0x8E8E93),
+            accent: loomChartRGB(0x2481CC),
+            card: loomChartRGB(0xFFFFFF),
+            background: loomChartRGB(0xFFFFFF),
+            separator: loomChartRGB(0xE3E3E8),
+            surface: loomChartRGB(0xF4F4F5),
+            track: loomChartRGB(0xE5E5EA)
+        )
+    }
+
+    static var dark: ChartPalette {
+        ChartPalette(
+            isDark: true,
+            text: loomChartRGB(0xFFFFFF),
+            secondary: loomChartRGB(0x8E8E93),
+            accent: loomChartRGB(0x3E88F7),
+            card: loomChartRGB(0x242426),
+            background: loomChartRGB(0x1C1C1E),
+            separator: loomChartRGB(0x3A3A3C),
+            surface: loomChartRGB(0x2C2C2E),
+            track: loomChartRGB(0x3A3A3C)
+        )
+    }
+
+    func seriesColor(_ s: ChartSeries, index: Int, resolvedDark: LoomColor?, resolvedLight: LoomColor?) -> LoomColor {
+        if isDark, let resolvedDark { return resolvedDark }
+        if let resolvedLight { return resolvedLight }
+        let hex = ChartPalette.defaultSeriesColors[index % ChartPalette.defaultSeriesColors.count]
+        return loomChartRGB(hex)
+    }
 }
 
 enum ChartTextCache {
@@ -78,24 +162,22 @@ enum ChartTextCache {
         let text: String
         let sizeTenths: Int
         let weightRaw: Int
-        let color: CGColor
+        let color: LoomColor
         let scaleTenths: Int
         let currencyIcon: String
-        let space: CGColorSpace
+        let space: ObjectIdentifier
     }
 
-    private static var images: [Key: (image: CGImage, size: CGSize)] = [:]
+    static var renderer: ChartTextRendering = ChartPortableTextRenderer()
+
+    private static var images: [Key: (image: LoomPixelImage, size: CGSize)] = [:]
     private static var widths: [ChartTextWidthKey: CGFloat] = [:]
 
     static func font(size: CGFloat, weight: LoomFontWeight, rounded: Bool = false) -> LoomFont {
-        let base = LoomFont.systemFont(ofSize: size, weight: weight)
-        if rounded, let f = base.loomRounded(size: size) {
-            return f
-        }
-        return base
+        renderer.font(size: size, weight: weight, rounded: rounded)
     }
 
-    private static func weightCode(_ weight: LoomFontWeight) -> Int {
+    static func weightCode(_ weight: LoomFontWeight) -> Int {
         switch weight {
         case .medium: return ChartFontWeightCode.medium.rawValue
         case .semibold: return ChartFontWeightCode.semibold.rawValue
@@ -107,9 +189,7 @@ enum ChartTextCache {
     static func measureWidth(_ text: String, size: CGFloat, weight: LoomFontWeight) -> CGFloat {
         let wk = ChartTextWidthKey(text: text, size: size, weightRaw: weightCode(weight))
         if let hit = widths[wk] { return hit }
-        let f = font(size: size, weight: weight)
-        let line = LoomCoreTextBackend.line(text, font: f)
-        let w = ceil(LoomTypesetter.lineWidth(line))
+        let w = renderer.measureWidth(text, size: size, weight: weight)
         if widths.count > 1024 { widths.removeAll(keepingCapacity: true) }
         widths[wk] = w
         return w
@@ -119,12 +199,12 @@ enum ChartTextCache {
         _ text: String,
         size: CGFloat,
         weight: LoomFontWeight,
-        color: CGColor,
+        color: LoomColor,
         scale: CGFloat,
-        space: CGColorSpace,
+        space: LoomColorSpace,
         currencyIcon: String = "",
         rounded: Bool = false
-    ) -> (image: CGImage, size: CGSize)? {
+    ) -> (image: LoomPixelImage, size: CGSize)? {
         guard !text.isEmpty else { return nil }
         let s = max(1, scale)
         let key = Key(
@@ -134,75 +214,52 @@ enum ChartTextCache {
             color: color,
             scaleTenths: Int((s * 10).rounded()),
             currencyIcon: currencyIcon,
-            space: space
+            space: ObjectIdentifier(space)
         )
         if let hit = images[key] { return hit }
-
-        let f = font(size: size, weight: weight, rounded: rounded)
-        let line = LoomCoreTextBackend.line(text, font: f, ink: color)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let rawW = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let layout = ChartAxisLabelLayout(textSize: CGSize(width: rawW, height: ascent + descent), hasIcon: !currencyIcon.isEmpty)
-        let pw = Int(ceil(layout.size.width * s))
-        let ph = Int(ceil(layout.size.height * s))
-        guard pw > 0, ph > 0, let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
-        let ctx = bitmap.context
-        ctx.translateBy(x: 0, y: CGFloat(ph))
-        ctx.scaleBy(x: s, y: -s)
-        ctx.setShouldAntialias(true)
-        ctx.setShouldSmoothFonts(true)
-
-        if !currencyIcon.isEmpty {
-            drawCurrencyIcon(currencyIcon, in: ctx, origin: layout.iconOrigin, color: color)
-        }
-        draw(line, in: ctx, at: CGPoint(x: layout.textX, y: ceil(ascent) + 0.5))
-
-        guard let img = bitmap.makeImage() else { return nil }
-        let out = (img, layout.size)
+        guard let out = renderer.label(
+            text, size: size, weight: weight, color: color, scale: s, space: space,
+            currencyIcon: currencyIcon, rounded: rounded
+        ) else { return nil }
         if images.count > 1024 { images.removeAll(keepingCapacity: true) }
         images[key] = out
         return out
     }
 
-    static func draw(_ text: String, font: LoomFont, color: CGColor, in ctx: CGContext, at baseline: CGPoint) {
-        draw(LoomCoreTextBackend.line(text, font: font, ink: color), in: ctx, at: baseline)
+    static func currencyIconLead(_ currency: String) -> CGFloat {
+        currency.isEmpty ? 0 : 11
     }
 
-    private static func draw(_ line: CTLine, in ctx: CGContext, at baseline: CGPoint) {
-        ctx.saveGState()
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        ctx.textPosition = baseline
-        CTLineDraw(line, ctx)
-        ctx.restoreGState()
-    }
-
-    static func drawCurrencyIcon(_ currency: String, in ctx: CGContext, origin: CGPoint, color: CGColor) {
-        guard let icon = ChartCurrencyIcon(currency: currency) else { return }
-        ctx.saveGState()
-        ctx.translateBy(x: origin.x, y: origin.y)
-        for outline in icon.outlines {
-            for step in outline {
-                switch step {
-                case let .move(point): ctx.move(to: point)
-                case let .line(point): ctx.addLine(to: point)
-                case let .curve(point, control): ctx.addQuadCurve(to: point, control: control)
-                case .close: ctx.closePath()
-                }
-            }
-            switch icon.paint {
-            case let .stroke(width):
-                ctx.setStrokeColor(color)
-                ctx.setLineWidth(width)
-                ctx.setLineJoin(.round)
-                ctx.strokePath()
-            case let .fill(tint):
-                ctx.setFillColor(LoomTheme.rgb(tint))
-                ctx.fillPath()
-            }
+    static func currencyIconStrokes(_ currency: String) -> [[CGPoint]] {
+        if currency == "TON" {
+            return [
+                [
+                    CGPoint(x: 1.0, y: 0.8),
+                    CGPoint(x: 7.0, y: 0.8),
+                    CGPoint(x: 7.6, y: 1.8),
+                    CGPoint(x: 4.3, y: 7.4),
+                    CGPoint(x: 3.7, y: 7.4),
+                    CGPoint(x: 0.4, y: 1.8),
+                    CGPoint(x: 1.0, y: 0.8)
+                ],
+                [CGPoint(x: 4.0, y: 1.0), CGPoint(x: 4.0, y: 7.3)]
+            ]
         }
-        ctx.restoreGState()
+        if currency == "XTR" {
+            let cx: CGFloat = 4.2
+            let cy: CGFloat = 4.2
+            let outer: CGFloat = 4.0
+            let inner: CGFloat = 1.75
+            var points: [CGPoint] = []
+            for i in 0..<10 {
+                let r = i % 2 == 0 ? outer : inner
+                let angle = -CGFloat.pi * 0.5 + CGFloat(i) * CGFloat.pi / 5.0
+                points.append(CGPoint(x: cx + cos(angle) * r, y: cy + sin(angle) * r))
+            }
+            if let first = points.first { points.append(first) }
+            return [points]
+        }
+        return []
     }
 
     static func clear() {
@@ -211,9 +268,24 @@ enum ChartTextCache {
     }
 }
 
+protocol ChartSiblingChart: AnyObject {
+    var owner: Element? { get }
+    func applyInteractiveRange(_ range: ClosedRange<Double>, dragging: Bool)
+    func applyInteractiveVisible(_ ids: [String])
+}
+
+protocol ChartSiblingPreview: AnyObject {
+    var isPieZoomed: Bool { get }
+    func beginPieZoom(data: ChartData, range: ClosedRange<Double>)
+    func endPieZoom()
+    func applyInteractiveVisible(_ ids: [String])
+}
+
+protocol ChartSiblingLegend: AnyObject {}
+
 extension ChartSiblings {
-    static func find(from element: Element) -> (chart: ChartLayer?, preview: ChartPreviewLayer?, legend: ChartLegendLayer?) {
-        find(from: element, chartLayer: { $0.renderObject as? ChartLayer }, previewLayer: { $0.renderObject as? ChartPreviewLayer },
-             legendLayer: { $0.renderObject as? ChartLegendLayer })
+    static func find(from element: Element) -> (chart: ChartSiblingChart?, preview: ChartSiblingPreview?, legend: ChartSiblingLegend?) {
+        find(from: element, chartLayer: { $0.renderObject as? ChartSiblingChart }, previewLayer: { $0.renderObject as? ChartSiblingPreview },
+             legendLayer: { $0.renderObject as? ChartSiblingLegend })
     }
 }

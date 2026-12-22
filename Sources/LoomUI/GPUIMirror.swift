@@ -1,6 +1,7 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
 import AVFoundation
+import LoomCore
 import LoomGeometry
 
 struct GPUIMirrorFrame {
@@ -336,6 +337,7 @@ final class GPUIMirror {
             : CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -bounds.origin.x, ty: bounds.origin.y + bounds.size.height)
         let space = GPUIMirrorSpace(local: local, clip: CGRect(origin: .zero, size: size), flipped: flipped)
         paint(GPUIMirrorNode(state: rootState, space: space), sublayers: children(of: rootState))
+        rootState.gatherMotion()
         let inverse = local.inverted()
         shownNatives = natives.map { $0.applying(inverse) }
     }
@@ -483,7 +485,21 @@ final class GPUIMirror {
                     state.checksOrder = false
                 }
             }
+            let targeting = onlyChild.isEmpty && LoomLayerPass.targetsOnlyLivePaths(opacity: min(opacity, state.opacity), delay: self.delay,
+                                                                                  flattened: flattened != nil, projects: space.projection != nil,
+                                                                                  reorders: state.checksOrder && ordered.count > 1, masked: mask(of: state) != nil)
+                && ordered.allSatisfy { !$0.isDirty || $0.isAnimated || $0.holdsMotion }
             for sublayer in ordered {
+                if targeting, LoomLayerPass.canSplice(dirty: sublayer.isDirty, stale: sublayer.isStale, animated: sublayer.isAnimated, holdsMotion: sublayer.holdsMotion,
+                                                     hostedGlass: sublayer.isHostedGlass, hidden: sublayer.isHidden, redrawn: sublayer.isRedrawn,
+                                                     opacity: sublayer.opacity, emittedOpacity: sublayer.emittedOpacity, cached: sublayer.emitted != nil) {
+                    let placed = space.child(sublayer.geometry, of: state.geometry)
+                    if !placed.facesAway, reuse(sublayer, in: placed.space) {
+                        sublayer.holdsMotion = false
+                        if sublayer === flattened { items.append(.popLayer) }
+                        continue
+                    }
+                }
                 visit(sublayer, parent: state, space: space)
                 if sublayer === flattened { items.append(.popLayer) }
             }
@@ -578,6 +594,7 @@ final class GPUIMirror {
         var next = known
         next.reuse(in: sequence, depth: pushes, items: start, natives: native, local: space.local, surface: space.surface, clip: space.clip, extent: moved)
         state.emitted = next
+        state.holdsMotion = state.isAnimated
         extent = extent.union(moved)
         isSnapped = isSnapped || known.isSnapped
         emitted.append(state)
@@ -628,6 +645,7 @@ final class GPUIMirror {
         next.reuse(in: sequence, depth: pushes, items: start, natives: natives.count, local: space.local, surface: space.surface, clip: space.clip, extent: moved)
         state.emitted = next
         state.emittedOpacity = state.opacity
+        state.holdsMotion = true
         extent = extent.union(moved)
         isSnapped = isSnapped || known.isSnapped
         emitted.append(state)
@@ -645,6 +663,7 @@ final class GPUIMirror {
                          local: space.local, surface: space.surface, clip: space.clip, flipped: known.flipped, unsupported: 0, drawn: 0)
         }
         state.emitted = next
+        state.holdsMotion = state.isAnimated
         extent = extent.union(moved)
         isSnapped = isSnapped || known.isSnapped
         emitted.append(state)
@@ -711,20 +730,30 @@ final class GPUIMirror {
         let before = volatile
         let waits = state.isAnimated && !state.isStale && !state.isHostedGlass
         if !waits { refresh(state) }
-        guard !state.isHidden else { return }
+        guard !state.isHidden else {
+            state.holdsMotion = false
+            return
+        }
         statistics.visited += 1
         if state.isAnimated, staysOutside(state, of: parent, in: space) {
             statistics.skipped += 1
             animates = true
             state.isDirty = false
             state.emitted = nil
+            state.holdsMotion = true
             volatile = before
             return
         }
         if waits { refresh(state) }
-        guard state.opacity > 0.001, state.kind != .backdrop else { return }
+        guard state.opacity > 0.001, state.kind != .backdrop else {
+            state.holdsMotion = state.isAnimated
+            return
+        }
         let placed = space.child(state.geometry, of: parent.geometry)
-        guard !placed.facesAway else { return }
+        guard !placed.facesAway else {
+            state.holdsMotion = state.isAnimated
+            return
+        }
         let redrawn = state.takeRedraw()
         if clean, !redrawn, state.opacity == state.emittedOpacity ? reuse(state, in: placed.space) || rewrap(state, in: placed.space) : rewrap(state, in: placed.space) { return }
         let start = items.count, native = natives.count
@@ -742,6 +771,7 @@ final class GPUIMirror {
         }
         state.emitted = nil
         emit(state, space: placed.space)
+        state.gatherMotion()
         guard volatile == before + (state.isAnimated ? 1 : 0), delay == 0, placed.space.projection == nil else { return }
         state.emittedOpacity = state.opacity
         state.emitted = .init(frame: sequence, opened: sequence, depth: pushes, items: start ..< items.count, natives: native ..< natives.count, extent: extent, isSnapped: isSnapped,
@@ -819,7 +849,7 @@ final class GPUIMirror {
         var node = target
         node.state.pushesTransform = false
         if node.kind == .transform {
-            grouped(opacity) { children(of: node, sublayers: sublayers) }
+            grouped(opacity) { children(of: node, opacity: opacity, sublayers: sublayers) }
             return
         }
         guard needsPush(node) || node.state.animatesTransform && !sublayers.isEmpty else {
@@ -1060,7 +1090,7 @@ final class GPUIMirror {
             }
             if let contents { self.image(contents, in: inner, rounded: false) }
             if let drawing = state.drawing { self.draw(drawing, in: inner) }
-            if hasChildren { self.children(of: inner, sublayers: sublayers, flattened: flattened) }
+            if hasChildren { self.children(of: inner, opacity: state.opacity, sublayers: sublayers, flattened: flattened) }
         }
         if clips, !inner.space.clip.isEmpty {
             if !hasChildren, state.drawing == nil, let contents, image(contents, in: inner, rounded: true) {} else {

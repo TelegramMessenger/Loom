@@ -81,14 +81,6 @@ final class VectorPrepared {
     }
 }
 
-struct VectorRasterKey: Hashable {
-    let digest: UInt64
-    let width: Int
-    let height: Int
-    let current: UInt32
-    let tint: UInt32
-}
-
 enum LoomVectorRender {
     static let cache = LoomImageCache<VectorRasterKey>(byteLimit: 32 << 20, countLimit: 512)
     static let srgb = LoomRasterSpace.sRGB

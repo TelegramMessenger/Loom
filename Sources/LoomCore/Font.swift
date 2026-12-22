@@ -116,6 +116,24 @@ extension LoomSymbolAvailability {
     static let system: LoomSymbolCache? = nil
 }
 
+public struct LoomFontWeight: Hashable, Comparable {
+    public let rawValue: CGFloat
+
+    public init(rawValue: CGFloat) { self.rawValue = rawValue }
+
+    public static let ultraLight = LoomFontWeight(rawValue: -0.8)
+    public static let thin = LoomFontWeight(rawValue: -0.6)
+    public static let light = LoomFontWeight(rawValue: -0.4)
+    public static let regular = LoomFontWeight(rawValue: 0)
+    public static let medium = LoomFontWeight(rawValue: 0.23)
+    public static let semibold = LoomFontWeight(rawValue: 0.3)
+    public static let bold = LoomFontWeight(rawValue: 0.4)
+    public static let heavy = LoomFontWeight(rawValue: 0.56)
+    public static let black = LoomFontWeight(rawValue: 0.62)
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
 public final class LoomFont: Hashable {
     public let fontName: String
     public let pointSize: CGFloat
@@ -123,7 +141,12 @@ public final class LoomFont: Hashable {
     public let descender: CGFloat
     public let leading: CGFloat
     public let capHeight: CGFloat
-    public let isMonospaced: Bool
+    public let xHeight: CGFloat
+    public let weight: LoomFontWeight
+    public let italic: Bool
+    public let monospaced: Bool
+    public let digits: Bool
+    public let features: String?
 
     public convenience init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat) {
         self.init(name: name, size: size, ascender: ascender, descender: descender, leading: leading, capHeight: capHeight, isMonospaced: false)
@@ -136,7 +159,68 @@ public final class LoomFont: Hashable {
         self.descender = descender
         self.leading = leading
         self.capHeight = capHeight
-        self.isMonospaced = isMonospaced
+        xHeight = capHeight * 0.7
+        weight = .regular
+        italic = false
+        monospaced = isMonospaced
+        digits = false
+        features = nil
+    }
+
+    public init(pointSize: CGFloat, weight: LoomFontWeight = .regular, italic: Bool = false, monospaced: Bool = false, digits: Bool = false, fontName: String = "system", features: String? = nil) {
+        self.pointSize = pointSize
+        self.weight = weight
+        self.italic = italic
+        self.monospaced = monospaced
+        self.digits = digits
+        self.fontName = fontName
+        self.features = features
+        ascender = pointSize * 0.95
+        descender = -pointSize * 0.25
+        leading = 0
+        capHeight = pointSize * 0.7
+        xHeight = pointSize * 0.5
+    }
+
+    public static var systemFontSize: CGFloat { 13 }
+
+    public static func systemFont(ofSize size: CGFloat) -> LoomFont { LoomFont(pointSize: size) }
+    public static func systemFont(ofSize size: CGFloat, weight: LoomFontWeight) -> LoomFont { LoomFont(pointSize: size, weight: weight) }
+    public static func boldSystemFont(ofSize size: CGFloat) -> LoomFont { LoomFont(pointSize: size, weight: .bold) }
+    public static func monospacedDigitSystemFont(ofSize size: CGFloat, weight: LoomFontWeight) -> LoomFont {
+        LoomFont(pointSize: size, weight: weight, digits: true)
+    }
+    public static func monospacedSystemFont(ofSize size: CGFloat, weight: LoomFontWeight) -> LoomFont {
+        LoomFont(pointSize: size, weight: weight, monospaced: true)
+    }
+    public static func named(_ name: String, size: CGFloat) -> LoomFont? { LoomFont(pointSize: size, fontName: name) }
+    public static func loomMonospaced(ofSize size: CGFloat, weight: LoomFontWeight) -> LoomFont {
+        LoomFont(pointSize: size, weight: weight, monospaced: true, fontName: weight >= .semibold ? "Menlo-Bold" : "Menlo-Regular")
+    }
+
+    public var familyName: String? { fontName }
+    public var isBold: Bool { weight >= .semibold }
+    public var isItalic: Bool { italic }
+    public var isMonospaced: Bool { monospaced }
+
+    public func italicized() -> LoomFont {
+        LoomFont(pointSize: pointSize, weight: weight, italic: true, monospaced: monospaced, digits: digits, fontName: fontName, features: features)
+    }
+
+    public func designed(_ design: String, size: CGFloat) -> LoomFont {
+        LoomFont(pointSize: size, weight: weight, italic: italic, monospaced: design == "monospaced" || monospaced, digits: digits, fontName: design, features: features)
+    }
+
+    public func featured(_ features: String, size: CGFloat) -> LoomFont {
+        LoomFont(pointSize: size, weight: weight, italic: italic, monospaced: monospaced, digits: digits || features.contains("tnum"), fontName: fontName, features: features)
+    }
+
+    public func resized(_ size: CGFloat) -> LoomFont {
+        LoomFont(pointSize: size, weight: weight, italic: italic, monospaced: monospaced, digits: digits, fontName: fontName, features: features)
+    }
+
+    public func loomRounded(size: CGFloat) -> LoomFont? {
+        LoomFont(pointSize: size, weight: weight, italic: italic, monospaced: monospaced, digits: digits, fontName: "rounded", features: features)
     }
 
     static var hasNativeBaselineReference: Bool { false }
@@ -146,13 +230,18 @@ public final class LoomFont: Hashable {
 
     public static func == (lhs: LoomFont, rhs: LoomFont) -> Bool {
         lhs.fontName == rhs.fontName && lhs.pointSize == rhs.pointSize && lhs.ascender == rhs.ascender && lhs.descender == rhs.descender
-            && lhs.leading == rhs.leading && lhs.capHeight == rhs.capHeight && lhs.isMonospaced == rhs.isMonospaced
+            && lhs.leading == rhs.leading && lhs.capHeight == rhs.capHeight && lhs.weight == rhs.weight && lhs.italic == rhs.italic
+            && lhs.monospaced == rhs.monospaced && lhs.digits == rhs.digits && lhs.features == rhs.features
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(fontName)
         hasher.combine(pointSize)
-        hasher.combine(isMonospaced)
+        hasher.combine(weight)
+        hasher.combine(italic)
+        hasher.combine(monospaced)
+        hasher.combine(digits)
+        hasher.combine(features)
     }
 }
 #endif

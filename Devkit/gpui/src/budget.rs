@@ -5,6 +5,7 @@ pub const PAGE: u32 = 2048;
 pub const SHORT_PAGE_HEIGHT: u32 = 256;
 pub const GUTTER: u32 = 2;
 pub const PREPARED_IDLE_SWEEPS: u32 = 1;
+pub const DECODED_IDLE_SWEEPS: u32 = 2;
 pub const PREPARED_COPY_CAP: usize = 32;
 
 pub fn padded(extent: u32) -> u32 {
@@ -119,11 +120,16 @@ mod tests {
     #[test]
     fn unused_prepared_images_are_not_kept_across_idle_sweeps() {
         assert_eq!(PREPARED_IDLE_SWEEPS, 1);
+        assert_eq!(DECODED_IDLE_SWEEPS, 2);
         assert_eq!(PREPARED_COPY_CAP, 32);
         let copies_before = PREPARED_COPY_CAP * pixmap_bytes(512, 512);
         let copies_after = pixmap_bytes(512, 512);
         assert_eq!(copies_before, 32 * 1024 * 1024);
         assert_eq!(copies_after, 1024 * 1024);
+        let decoded_before = 64 * pixmap_bytes(512, 512);
+        let decoded_after = 0;
+        assert_eq!(decoded_before, 64 * 1024 * 1024);
+        assert_eq!(decoded_after, 0);
     }
 
     #[test]

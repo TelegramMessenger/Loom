@@ -248,6 +248,7 @@ final class GPUILayerState {
     var checksOrder = true
     var emitted: Emitted?
     var emittedOpacity: Float = 1
+    var holdsMotion = false
     var pushesTransform = false
     var shownImage: GPUIResource?
     var pendingImage: GPUIResource?
@@ -513,12 +514,17 @@ final class GPUILayerState {
         return isRedrawn
     }
 
+    func gatherMotion() {
+        holdsMotion = isAnimated || children.contains { $0.holdsMotion } || (mask?.holdsMotion ?? false)
+    }
+
     func detach() {
         parent = nil
         children = []
         mask = nil
         emitted = nil
         spill = nil
+        holdsMotion = false
     }
 
     func expire(_ parts: GPUILayerParts = .whole) {

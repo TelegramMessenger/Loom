@@ -156,7 +156,9 @@ pub fn wait() -> bool {
 
 #[derive(Default)]
 struct Media {
+    path: String,
     handle: u64,
+    opening: bool,
     failed: bool,
     duration: f64,
     size: (u32, u32),
@@ -262,6 +264,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                         loom_media_close(media.handle);
                     }
                     media.handle = handle;
+                    media.opening = false;
                     media.failed = handle == 0;
                     media.duration = loom_media_duration(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
@@ -308,6 +311,15 @@ fn retire_idle(store: &mut Store) {
                 store
                     .retired
                     .extend(media.prepared.drain().map(|(_, image)| image));
+            }
+            if media.idle >= crate::budget::DECODED_IDLE_SWEEPS && media.wanted.is_none() {
+                media.pixels = None;
+                media.tick = 0;
+                if media.handle != 0 {
+                    loom_media_close(media.handle);
+                    media.handle = 0;
+                }
+                media.opening = false;
             }
         }
         media.used.clear();
@@ -374,7 +386,11 @@ fn open_path(path: &str) -> u32 {
             return id + 1;
         }
         let id = s.items.len() as u32;
-        s.items.push(Media::default());
+        s.items.push(Media {
+            path: path.to_owned(),
+            opening: true,
+            ..Media::default()
+        });
         s.paths.insert(path.to_owned(), id);
         submit(Job::Open(s.generation, id, path.to_owned()));
         id + 1
@@ -392,7 +408,13 @@ fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
 
 #[ffi_export]
 pub fn loom_image_state(id: u32) -> u32 {
-    read(id, |m| if m.failed { 2 } else { u32::from(m.handle != 0) })
+    read(id, |m| {
+        if m.failed {
+            2
+        } else {
+            u32::from(m.handle != 0 || m.size.0 != 0)
+        }
+    })
 }
 
 #[ffi_export]
@@ -447,6 +469,12 @@ pub fn loom_image_paint(
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
         if media.handle == 0 {
+            if !media.failed && !media.opening && !media.path.is_empty() {
+                media.opening = true;
+                submit(Job::Open(s.generation, index, media.path.clone()));
+            }
+            media.painted = true;
+            media.idle = 0;
             return None;
         }
         let tick = playback_tick(time, media.duration);
@@ -784,6 +812,80 @@ pub mod tests {
         STORE.with_borrow_mut(retire_idle);
         assert_eq!(cpu_bytes(), 8 * 8 * 4);
         STORE.with_borrow(|s| assert!(s.items[0].prepared.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn idle_media_releases_decoded_pixels_and_handles() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture("sample.png"));
+        assert_ne!(id, 0);
+        wait_until(|| loom_image_state(id) == 1);
+        STORE.with_borrow_mut(|s| {
+            let media = &s.items[0];
+            submit(Job::Frame(s.generation, 0, media.handle, 0));
+        });
+        wait_until(|| STORE.with_borrow(|s| s.items[0].pixels.is_some()));
+        let handle = STORE.with_borrow(|s| s.items[0].handle);
+        let width = loom_image_width(id);
+        let height = loom_image_height(id);
+        assert!(cpu_bytes() > 0);
+        STORE.with_borrow_mut(|s| {
+            s.items[0].painted = true;
+        });
+        STORE.with_borrow_mut(retire_idle);
+        assert!(STORE.with_borrow(|s| s.items[0].pixels.is_some()));
+        STORE.with_borrow_mut(retire_idle);
+        assert!(STORE.with_borrow(|s| s.items[0].pixels.is_some()));
+        assert_eq!(STORE.with_borrow(|s| s.items[0].handle), handle);
+        STORE.with_borrow_mut(retire_idle);
+        assert!(STORE.with_borrow(|s| s.items[0].pixels.is_none()));
+        assert_eq!(STORE.with_borrow(|s| s.items[0].handle), 0);
+        assert_eq!(cpu_bytes(), 0);
+        assert_eq!(loom_media_width(handle), 0);
+        assert_eq!(loom_image_state(id), 1);
+        assert_eq!(loom_image_width(id), width);
+        assert_eq!(loom_image_height(id), height);
+        reset();
+    }
+
+    #[test]
+    fn painting_reopens_media_after_decoded_pixels_are_released() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture("sample.png"));
+        assert_ne!(id, 0);
+        wait_until(|| loom_image_state(id) == 1);
+        wait_until(|| {
+            let _ = loom_image_paint(
+                id, 0., 0., 0., 8., 8., 0., 0., 8., 8., 0., 0., 0., 0., 0, 1.,
+            );
+            STORE.with_borrow(|s| s.items[0].pixels.is_some())
+        });
+        assert!(loom_image_paint(
+            id, 0., 0., 0., 8., 8., 0., 0., 8., 8., 0., 0., 0., 0., 0, 1.,
+        ));
+        STORE.with_borrow_mut(retire_idle);
+        for _ in 0..crate::budget::DECODED_IDLE_SWEEPS {
+            STORE.with_borrow_mut(retire_idle);
+        }
+        assert_eq!(cpu_bytes(), 0);
+        assert_eq!(loom_image_state(id), 1);
+        assert!(!loom_image_paint(
+            id, 0., 0., 0., 8., 8., 0., 0., 8., 8., 0., 0., 0., 0., 0, 1.,
+        ));
+        wait_until(|| STORE.with_borrow(|s| s.items[0].handle != 0));
+        wait_until(|| {
+            let _ = loom_image_paint(
+                id, 0., 0., 0., 8., 8., 0., 0., 8., 8., 0., 0., 0., 0., 0, 1.,
+            );
+            STORE.with_borrow(|s| s.items[0].pixels.is_some())
+        });
+        assert!(loom_image_paint(
+            id, 0., 0., 0., 8., 8., 0., 0., 8., 8., 0., 0., 0., 0., 0, 1.,
+        ));
+        assert!(cpu_bytes() > 0);
         reset();
     }
 

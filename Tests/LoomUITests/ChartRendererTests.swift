@@ -167,7 +167,7 @@ final class ChartRendererTests: XCTestCase {
         let sample = sampleData(count: 48)
         let data = ChartData.parse(x: sample.x, series: sample.series)
         for type in [ChartType.bars, .stackedBars] {
-            let geometry = ChartPlotGeometry()
+            let geometry = ChartNativePlotGeometry()
             let size = CGSize(width: 23, height: 100)
             func input(_ index: Int?, range: ClosedRange<Double> = 0...1, weights: [Double] = [1, 0, 0.5], replacement: ChartData? = nil) -> ChartPlotInput {
                 ChartPlotInput(data: replacement ?? data, type: type, size: size, scale: 1, range: range, left: 0...350, right: nil,
@@ -178,7 +178,7 @@ final class ChartRendererTests: XCTestCase {
                                                  maxBuckets: Int(size.width), stepInterval: data.stepInterval)
             let sampleIndex = try XCTUnwrap(buckets.first?.index)
             let hovered = geometry.makePaths(input(sampleIndex))
-            let builtFromScratch = ChartPlotGeometry().makePaths(input(sampleIndex))
+            let builtFromScratch = ChartNativePlotGeometry().makePaths(input(sampleIndex))
             XCTAssertEqual(hovered.map(\.seriesIndex), [0, 2])
             XCTAssertTrue(zip(original, hovered).allSatisfy { $0.path === $1.path })
             XCTAssertTrue(hovered.allSatisfy { $0.highlight != nil })
@@ -249,7 +249,7 @@ final class ChartRendererTests: XCTestCase {
         for type in [ChartType.bars, .stackedBars] {
             for (width, scale) in [(CGFloat(23), CGFloat(1)), (23, 2), (240, 1)] {
                 for (range, weights) in [(0.0...1.0, [1.0, 0, 0.5]), (0.2...0.8, [0.3, 1, 1])] {
-                    let geometry = ChartPlotGeometry()
+                    let geometry = ChartNativePlotGeometry()
                     func input(_ index: Int?) -> ChartPlotInput {
                         ChartPlotInput(data: data, type: type, size: CGSize(width: width, height: 100), scale: scale, range: range,
                                        left: 0...350, right: nil, weights: weights, hoveredIndex: index)
@@ -293,7 +293,7 @@ final class ChartRendererTests: XCTestCase {
                     ChartPlotInput(data: data, type: type, size: CGSize(width: 23, height: 110), scale: 2,
                                    range: range, left: 0...45, right: nil, weights: weights)
                 }
-                let geometry = ChartPlotGeometry()
+                let geometry = ChartNativePlotGeometry()
                 let combined = geometry.makePaths(input([1, 0, 1]))
                 let independent = geometry.makePaths(input([1, 0, 0])) + geometry.makePaths(input([0, 0, 1]))
                 XCTAssertEqual(combined.map(\.seriesIndex), [0, 2])

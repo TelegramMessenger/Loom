@@ -118,8 +118,44 @@ if portableOnly {
     let linuxTargets: Set<String> = []
     #endif
     let portableTargets = linuxTargets.union(["LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomTiledImport", "LoomCore", "LoomCompiler", "LoomBenchScenes", "loom-plans", "LoomPlans", "LoomLayoutPlans"])
-package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" }
+    package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" }
+    #if os(Linux)
+    package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomGeometry", "LoomCoreAnimation", "LoomLayoutPlans"], path: "Sources/LoomUI", sources: [
+        "Portable/AudioHooks.swift", "Portable/BidiLine.swift", "Portable/BlurKernel.swift", "Portable/BusyAnnouncement.swift",
+        "Portable/CardFlipCurve.swift",
+        "Portable/ChartInteractiveModel.swift",
+        "Portable/ChartLayouts.swift", "Portable/ChartLegendChipLayout.swift", "Portable/ChartLegendState.swift", "Portable/ChartPlotState.swift",
+        "Portable/ChartPreviewChrome.swift", "Portable/ChartPreviewState.swift", "Portable/ColorFilter.swift", "Portable/ColorHex.swift", "Portable/CubeState.swift",
+        "Portable/DocumentEvents.swift", "Portable/DocumentModalLifecycle.swift", "Portable/DocumentModalMotionPlan.swift", "Portable/DocumentModalPlan.swift", "Portable/EditorAccessibility.swift",
+        "Portable/EffectBudget.swift",
+        "Portable/ElementInspection.swift", "Portable/ElementRasterPolicy.swift", "Portable/FireTimerTiming.swift", "Portable/FrameClock.swift",
+        "Portable/FrameCommit.swift", "Portable/FramePacing.swift", "Portable/GlassMetrics.swift", "Portable/GlassPlacementCurve.swift",
+        "Portable/GlassPlacementFrame.swift", "Portable/GlassPressHierarchy.swift", "Portable/GlassSegmentsLayout.swift", "Portable/GlassTouchPlan.swift",
+        "Portable/GlassWaveLayout.swift", "Portable/GlideFollow.swift", "Portable/GlideTrace.swift", "Portable/GlyphPacking.swift",
+        "Portable/GradientSpace.swift", "Portable/HapticGate.swift", "Portable/HitPose.swift", "Portable/IconRasterPolicy.swift",
+        "Portable/IconSet.swift", "Portable/ImageCache.swift", "Portable/ImageGeometry.swift", "Portable/ImageSource.swift",
+        "Portable/LayerTransaction.swift", "Portable/LinearGray.swift", "Portable/MediaData.swift", "Portable/MediaScrollGeometry.swift",
+        "Portable/MenuEventPolicy.swift", "Portable/MenuPoint.swift", "Portable/MenuSubtree.swift", "Portable/MetalGlassTextureCache.swift",
+        "Portable/ModalMorphOrigin.swift",
+        "Portable/ModalOverlayRegistry.swift", "Portable/MotionReach.swift", "Portable/OverrideSigning.swift", "Portable/Paging.swift", "Portable/PanelContents.swift",
+        "Portable/PickedImages.swift", "Portable/PieChartSimulation.swift", "Portable/RadialProgressModel.swift", "Portable/RaisedPlacement.swift",
+        "Portable/RenderedTextSnapshot.swift", "Portable/ResidualCurve.swift", "Portable/RevealAlignment.swift", "Portable/RevealGeometry.swift",
+        "Portable/RevealText.swift", "Portable/RippleGeometry.swift", "Portable/RowRaster.swift", "Portable/ScreenFrames.swift", "Portable/ScrollGestureVelocityModel.swift",
+        "Portable/ScrollGlidePlan.swift", "Portable/ScrollMomentumModel.swift", "Portable/ScrollRubberBandModel.swift", "Portable/SearchChromeState.swift",
+        "Portable/SearchFieldGeometry.swift", "Portable/SearchState.swift",
+        "Portable/ShaderClock.swift", "Portable/ShaderInstanceMotion.swift", "Portable/ShaderTrails.swift", "Portable/SoftwareBlur.swift", "Portable/StepSliderGeometry.swift",
+        "Portable/SymbolImageModel.swift", "Portable/TextLineGeometry.swift", "Portable/TextMorphDiff.swift", "Portable/TextQuoteLayout.swift",
+        "Portable/TextRollModel.swift",
+        "Portable/TextUnits.swift", "Portable/ThemeImages.swift", "Portable/WaveformModel.swift",
+        "Glass.swift", "GlassGroup.swift", "GlassSegments.swift",
+        "GlassWave.swift",
+        "IconRaster.swift", "IconRasterLinux.swift", "IconSetLinux.swift", "LinearProgress.swift",
+        "Theme.swift", "ThemeLinux.swift", "ThemeReader.swift",
+        "ChartLayer.swift", "ChartLegendLayer.swift", "ChartPlotGeometry.swift", "ChartPreviewLayer.swift", "ChartTextCache.swift",
+    ], swiftSettings: [.define("LOOM_PORTABLE")]))
+    #else
     package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomUI/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
+    #endif
     package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler"], path: "Sources/LoomTools/Portable"))
     package.targets.append(.target(name: "LoomAudio", dependencies: ["LoomSIMD", "LoomCore", "LoomAudioPayload"], path: "Sources/LoomAudio/Portable"))
     package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomGame", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]))
@@ -128,11 +164,21 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
                                    sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift"]))
     package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
     #if os(Linux)
+    package.targets = package.targets.map { target in
+        if target.name == "LoomTests" {
+            target.dependencies.append("LoomUI")
+        }
+        return target
+    }
+    package.products.append(.library(name: "LoomUI", targets: ["LoomUI"]))
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
     package.targets.first { $0.name == "LoomTiledImport" }?.dependencies.append("LoomZlib")
     package.targets.append(.systemLibrary(name: "LoomZlib"))
     package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire"],
                                        exclude: ["AssetPagingTests.swift", "AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))
+    package.targets.append(.testTarget(name: "LoomUITests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler", "LoomGeometry"], path: "Tests/LoomUITests", sources: [
+        "GlassPortableTests.swift", "PortableIconThemeTests.swift", "ChartPortableTests.swift",
+    ]))
     #endif
 }
 

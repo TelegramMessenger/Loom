@@ -1,63 +1,102 @@
-import LoomGeometry
 import Foundation
 import LoomCore
 
-typealias ChartPlotGeometry = ChartPlotLayout<CoreGraphicsChartPaths>
-typealias ChartPlotPath = ChartSeriesPath<CGPath>
-
-enum CoreGraphicsChartPaths: ChartPathBuilder {
-    static func polyline(_ points: [CGPoint], closed: Bool) -> CGPath {
-        let path = CGMutablePath()
-        path.addLines(between: points)
-        if closed { path.closeSubpath() }
-        return path
+struct ChartPortablePath: Equatable {
+    enum Kind: Equatable {
+        case polyline
+        case outline
+        case underlay
+        case rectangles
+        case rectangle
     }
 
-    static func outline(_ line: CGPath, step: Bool) -> CGPath {
-        line.copy(strokingWithWidth: ChartSeriesPaint.lineWidth, lineCap: step ? .butt : .round,
-                  lineJoin: step ? .miter : .round, miterLimit: 10)
+    var kind: Kind
+    var points: [CGPoint]
+    var rects: [CGRect]
+    var closed: Bool
+    var step: Bool
+
+    static func polyline(_ points: [CGPoint], closed: Bool) -> ChartPortablePath {
+        ChartPortablePath(kind: .polyline, points: points, rects: [], closed: closed, step: false)
     }
 
-    static func underlay(_ line: CGPath, end: CGPoint, start: CGPoint) -> CGPath? {
-        guard let fill = line.mutableCopy() else { return nil }
-        fill.addLine(to: end)
-        fill.addLine(to: start)
-        fill.closeSubpath()
-        return fill
+    static func outline(step: Bool) -> ChartPortablePath {
+        ChartPortablePath(kind: .outline, points: [], rects: [], closed: false, step: step)
     }
 
-    static func rectangles(_ rects: [CGRect]) -> CGPath {
-        let path = CGMutablePath()
-        path.addRects(rects)
-        return path
+    static func underlay(_ points: [CGPoint]) -> ChartPortablePath {
+        ChartPortablePath(kind: .underlay, points: points, rects: [], closed: true, step: false)
     }
 
-    static func rectangle(_ rect: CGRect) -> CGPath {
-        CGPath(rect: rect, transform: nil)
+    static func rectangles(_ rects: [CGRect]) -> ChartPortablePath {
+        ChartPortablePath(kind: .rectangles, points: [], rects: rects, closed: true, step: false)
+    }
+
+    static func rectangle(_ rect: CGRect) -> ChartPortablePath {
+        ChartPortablePath(kind: .rectangle, points: [], rects: [rect], closed: true, step: false)
     }
 }
 
-extension ChartPlotLayout where Builder == CoreGraphicsChartPaths {
-    func preview(_ input: ChartPlotInput, colors: [CGColor], space: CGColorSpace) -> CGImage? {
+enum ChartPortablePaths: ChartPathBuilder {
+    static func polyline(_ points: [CGPoint], closed: Bool) -> ChartPortablePath {
+        .polyline(points, closed: closed)
+    }
+
+    static func outline(_ line: ChartPortablePath, step: Bool) -> ChartPortablePath {
+        var path = ChartPortablePath.outline(step: step)
+        path.points = line.points
+        path.closed = line.closed
+        return path
+    }
+
+    static func underlay(_ line: ChartPortablePath, end: CGPoint, start: CGPoint) -> ChartPortablePath? {
+        guard line.kind == .polyline, !line.closed else { return nil }
+        return .underlay(line.points + [end, start])
+    }
+
+    static func rectangles(_ rects: [CGRect]) -> ChartPortablePath {
+        .rectangles(rects)
+    }
+
+    static func rectangle(_ rect: CGRect) -> ChartPortablePath {
+        .rectangle(rect)
+    }
+}
+
+typealias ChartPlotGeometry = ChartPlotLayout<ChartPortablePaths>
+typealias ChartPlotPath = ChartSeriesPath<ChartPortablePath>
+
+protocol ChartPreviewRasterizing: AnyObject {
+    func preview(_ input: ChartPlotInput, colors: [LoomColor], space: LoomColorSpace) -> LoomPixelImage?
+}
+
+enum ChartPreviewRasterizer {
+    static var shared: ChartPreviewRasterizing = ChartPortablePreviewRasterizer()
+}
+
+final class ChartPortablePreviewRasterizer: ChartPreviewRasterizing {
+    func preview(_ input: ChartPlotInput, colors: [LoomColor], space: LoomColorSpace) -> LoomPixelImage? {
         let width = input.size.width * input.scale
         let height = input.size.height * input.scale
-        guard width > 0, height > 0, width <= 16_384, height <= 16_384,
-              let bitmap = LoomBitmap(width: Int(ceil(width)), height: Int(ceil(height)), space: space) else { return nil }
-        let ctx = bitmap.context
-        ctx.translateBy(x: 0, y: height)
-        ctx.scaleBy(x: input.scale, y: -input.scale)
-        ctx.setLineWidth(ChartSeriesPaint.previewLineWidth(input.type))
-        ctx.setLineJoin(input.type == .step ? .miter : .round)
-        for part in makePaths(input) {
-            ctx.addPath(part.path)
-            if part.stroke {
-                ctx.setStrokeColor(colors[part.seriesIndex])
-                ctx.strokePath()
-            } else {
-                ctx.setFillColor(colors[part.seriesIndex])
-                ctx.fillPath()
-            }
-        }
-        return bitmap.makeImage()
+        guard width > 0, height > 0, width <= 16_384, height <= 16_384 else { return nil }
+        #if os(macOS)
+        return nil
+        #else
+        let pixelWidth = Int(ceil(width))
+        let pixelHeight = Int(ceil(height))
+        let bytesPerRow = pixelWidth * 4
+        return LoomPixelImage(
+            width: pixelWidth,
+            height: pixelHeight,
+            bytesPerRow: bytesPerRow,
+            pixels: [UInt8](repeating: 0, count: bytesPerRow * pixelHeight)
+        )
+        #endif
+    }
+}
+
+extension ChartPlotLayout where Builder == ChartPortablePaths {
+    func preview(_ input: ChartPlotInput, colors: [LoomColor], space: LoomColorSpace) -> LoomPixelImage? {
+        ChartPreviewRasterizer.shared.preview(input, colors: colors, space: space)
     }
 }

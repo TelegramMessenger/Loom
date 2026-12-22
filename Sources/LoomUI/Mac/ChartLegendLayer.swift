@@ -1,7 +1,7 @@
 import AppKit
 import LoomCore
 
-final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
+final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying, ChartSiblingLegend {
     private final class ChipLayer: CALayer {
         let sheen = CAGradientLayer()
         let label = CALayer()
