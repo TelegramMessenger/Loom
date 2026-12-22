@@ -65,6 +65,10 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(LoomPixelArt.decode("A1B2CBA", width: 3, height: 2, colors: 3), [0, 1, 2, 2, 1, 0])
         XCTAssertNil(LoomPixelArt.decode("A1B2CBD", width: 3, height: 2, colors: 3))
         XCTAssertNil(LoomPixelArt.decode("A1B2CBAA", width: 3, height: 2, colors: 3))
+        XCTAssertNil(LoomPixelArt.decode("0A", width: 1, height: 1, colors: 2))
+        XCTAssertNil(LoomPixelArt.decode("00A", width: 1, height: 1, colors: 2))
+        XCTAssertNil(LoomPixelArt.decode("A0", width: 1, height: 1, colors: 2))
+        XCTAssertNil(LoomPixelArt.decode("2A00", width: 2, height: 1, colors: 2))
     }
 
     func testPixelArtPremultipliesPaletteChannelsIndependently() {
