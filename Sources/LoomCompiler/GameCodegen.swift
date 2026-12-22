@@ -186,7 +186,7 @@ extension Codegen {
                 var events: [LoomSpriteEvent] = []
                 if case let .record(ev)? = clip["events"] {
                     for k in ev.keys {
-                        guard let f = Int32(k), let n = ev[k]?.asString else { throw error("clip \(name) events: maps a frame position \"0\", \"1\", … to an event name", loc) }
+                        guard let f = Int32(k), f >= 0, f < frames.count, let n = ev[k]?.asString else { throw error("clip \(name) events: maps a frame position \"0\"…\"\(frames.count - 1)\" to an event name", loc) }
                         events.append(LoomSpriteEvent(frame: f, name: n))
                     }
                 } else if let ev = clip["events"] {

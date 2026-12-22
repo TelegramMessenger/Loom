@@ -901,6 +901,21 @@ final class GameCoreTests: XCTestCase {
             XCTAssertThrowsError(try LoomCompiler.compile(source(wrong)), wrong)
         }
     }
+
+    func testSpriteEventsOutsideTheClipAreRejected() {
+        func source(_ position: String) -> String {
+            GameCoreTests.art + """
+
+            spritesheet runner(image: "heroArt", frame: 8, clips: ["run": ["frames": [0, 1], "events": ["\(position)": "step"]]])
+            import p2d
+            Physics { Sprite("runner") }
+            """
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(source("1")))
+        for wrong in ["2", "-1"] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source(wrong)), wrong)
+        }
+    }
 }
 
 private extension Value {
