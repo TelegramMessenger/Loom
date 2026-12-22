@@ -15,8 +15,8 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     }
 
     struct Composition {
-        let text: NSAttributedString
-        let selection: NSRange
+        var text: NSAttributedString
+        var selection: NSRange
         let attributes: [NSAttributedString.Key: Any]
     }
 

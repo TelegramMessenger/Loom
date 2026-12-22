@@ -67,13 +67,24 @@ extension LoomTextKitEditor {
                 head = follow(head)
             }
             lastEditLocation = lastEditLocation.map(follow)
-            if composition != nil, NSIntersectionRange(markedRange, replaced).length > 0 {
+            let insideMarked = NSIntersectionRange(markedRange, replaced).length > 0 || (replaced.location > markedRange.location && replaced.location < NSMaxRange(markedRange))
+            if composition != nil, insideMarked {
                 composition = nil
                 markedRange = NSRange(location: NSNotFound, length: 0)
                 compositionWasReplaced = true
-            } else if markedRange.location != NSNotFound {
-                let start = follow(markedRange.location)
-                markedRange = NSRange(location: start, length: max(0, follow(NSMaxRange(markedRange)) - start))
+            } else if var original = composition {
+                let text = NSMutableAttributedString(attributedString: original.text)
+                let precedes = replacedEnd <= markedRange.location
+                let location = precedes ? range.location : range.location + text.length - (length - delta)
+                let start = min(max(0, location), text.length)
+                text.replaceCharacters(in: NSRange(location: start, length: min(replaced.length, text.length - start)), with: textStorage.attributedSubstring(from: range))
+                if original.selection.location > start || (precedes && original.selection.location == start) {
+                    original.selection.location = max(start, original.selection.location + delta)
+                }
+                original.selection.length = min(original.selection.length, text.length - original.selection.location)
+                if precedes { markedRange.location += delta }
+                original.text = text
+                composition = original
             }
             if let drop = dropCaretIndex { dropCaretIndex = follow(drop) }
             upstreamIndex = nil

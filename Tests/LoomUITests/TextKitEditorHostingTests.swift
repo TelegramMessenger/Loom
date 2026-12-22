@@ -123,6 +123,19 @@ final class TextKitEditorHostingTests: XCTestCase {
         XCTAssertEqual(editor.string, "")
     }
 
+    func testCancellingACompositionKeepsHostEditsAroundIt() {
+        let (editor, view, _) = makeEditor()
+        view.insertText("ab", replacementRange: notFound)
+        view.setMarkedText("k", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+        editor.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "> ")
+        editor.textStorage.replaceCharacters(in: NSRange(location: 5, length: 0), with: "!")
+        XCTAssertEqual(view.markedRange(), NSRange(location: 4, length: 1))
+        view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        XCTAssertEqual(editor.string, "> ab!")
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 0))
+        flushMainQueue()
+    }
+
     func testAHostContainerKeepsItsSizeWhenItDoesNotTrackTheView() {
         let container = NSTextContainer(size: CGSize(width: 120, height: 500))
         let (editor, view, _) = makeEditor(container: container)
