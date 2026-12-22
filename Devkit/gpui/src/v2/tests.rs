@@ -1446,6 +1446,28 @@ fn unchanged_frame_skips_redraw_until_resize_or_change() {
 }
 
 #[test]
+fn large_surfaces_use_two_drawables_after_resize_settles() {
+    let layer = CAMetalLayer::new();
+    let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
+    let mut surface = Surface::new(renderer, 2048, 2048, 1.).unwrap();
+    assert_eq!(layer.maximumDrawableCount(), 2);
+    for width in 2049..2052 {
+        surface.resize(width, 2048, 1.).unwrap();
+        assert_eq!(layer.maximumDrawableCount(), 3);
+    }
+    for x in 0..12 {
+        let mut list = List::new();
+        list.quad([x as f32, 0., 40., 40.], BLUE);
+        surface.prepare(&list.finish()).unwrap();
+        surface.draw_if_needed();
+    }
+    assert_eq!(layer.maximumDrawableCount(), 2);
+    surface.resize(2047, 2048, 1.).unwrap();
+    assert_eq!(layer.maximumDrawableCount(), 3);
+    assert_eq!(surface.resize_frames, 0);
+}
+
+#[test]
 fn failed_draw_is_retried_on_next_identical_frame() {
     use gpui_renderer_metal::FrameEvent;
     use objc2_quartz_core::CAMetalLayer;
