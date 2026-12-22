@@ -65,6 +65,15 @@ func checkBoundary() -> CaseResult {
     result.expect(replica.state(at: 2, start: 0, copyIndex: 0), .finished(phase: 1, reversed: false), "exact end")
     result.expect(replica.state(at: 1_000_000, start: 0, copyIndex: 0), .finished(phase: 1, reversed: false), "large skip past end")
 
+    if let delayed = ReplicaPhase(duration: 0.4, delay: 0.25, repeatCount: 1.5, autoreverses: true) {
+        let first = 0.1 + delayed.delay
+        result.check(delayed.state(at: first, start: 0.1, copyIndex: 1) == .active(elapsed: 0, cycle: 0, phase: 0, reversed: false), "delayed first frame")
+        let end = first + delayed.activeDuration
+        result.expect(delayed.state(at: end.nextDown, start: 0.1, copyIndex: 1), .active(elapsed: 1.2, cycle: 1, phase: 1, reversed: false), "before the final turn")
+    } else {
+        result.check(false, "delayed replica rejected")
+    }
+
     if let partial = ReplicaPhase(duration: 2, repeatCount: 1.25) {
         result.expect(partial.state(at: 10, start: 0, copyIndex: 0), .finished(phase: 0.25, reversed: false), "fractional final phase")
     } else {

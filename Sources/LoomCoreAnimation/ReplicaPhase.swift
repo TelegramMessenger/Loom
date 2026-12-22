@@ -36,46 +36,58 @@ public struct ReplicaPhase: Equatable, Sendable {
     }
 
     public func localElapsed(at timestamp: Double, start: Double, copyIndex: Int) -> Double? {
+        sampleTime(at: timestamp, start: start, copyIndex: copyIndex)?.local
+    }
+
+    private func sampleTime(at timestamp: Double, start: Double, copyIndex: Int) -> (local: Double, copyStart: Double?)? {
         guard timestamp.isFinite, start.isFinite, copyIndex >= 0 else { return nil }
-        let local = timestamp - start - Double(copyIndex) * delay
-        return local.isFinite ? local : nil
+        let offset = Double(copyIndex) * delay
+        let copyStart = start + offset
+        if copyStart != start, timestamp == copyStart { return (0, copyStart) }
+        let useCopyStart = copyStart.isFinite && (offset == 0 || abs(offset) >= start.ulp)
+        let local = useCopyStart ? timestamp - copyStart : timestamp - start - offset
+        guard local.isFinite else { return nil }
+        return (local, useCopyStart ? copyStart : nil)
     }
 
     public func state(at timestamp: Double, start: Double, copyIndex: Int) -> State? {
-        guard let local = localElapsed(at: timestamp, start: start, copyIndex: copyIndex) else { return nil }
+        guard let (local, copyStart) = sampleTime(at: timestamp, start: start, copyIndex: copyIndex) else { return nil }
         if local < 0 {
             return .inactive(untilStart: -local)
         }
-        if local >= activeDuration {
-            let whole = repeatCount.rounded(.down)
-            let fraction = repeatCount - whole
-            let endTime = fraction == 0 ? cycleDuration : fraction * cycleDuration
-            let end = directed(cyclePosition(endTime), copyIndex: copyIndex)
+
+        func since(_ elapsed: Double) -> Double {
+            guard let copyStart else { return local - elapsed }
+            let boundary = copyStart + elapsed
+            return boundary > copyStart && duration >= boundary.ulp ? timestamp - boundary : local - elapsed
+        }
+
+        if local > 0, since(activeDuration) >= 0 {
+            let fraction = repeatCount - repeatCount.rounded(.down)
+            let last = fraction == 0 ? 1 : fraction
+            let phase = autoreverses ? 2 * min(last, 1 - last) : last
+            let end = directed((phase, autoreverses && last > 0.5), copyIndex: copyIndex)
             return .finished(phase: end.phase, reversed: end.reversed)
         }
 
         let cycles = (local / cycleDuration).rounded(.down)
         guard cycles < Double(Int.max) else { return nil }
         var cycle = Int(cycles)
-        if cycle > 0, local < cycles * cycleDuration {
+        if cycle > 0, since(cycles * cycleDuration) < 0 {
             cycle -= 1
-        } else if Double(cycle + 1) > cycles, local >= Double(cycle + 1) * cycleDuration {
+        } else if Double(cycle + 1) > cycles, since(Double(cycle + 1) * cycleDuration) >= 0 {
             cycle += 1
         }
-        let time = cycle == 0 ? local : max(0, local - Double(cycle) * cycleDuration)
-        let position = directed(cyclePosition(time), copyIndex: copyIndex)
+        let cycleTime = cycle == 0 ? local : max(0, since(Double(cycle) * cycleDuration))
+        let turn = (Double(cycle) * 2 + 1) * duration
+        let sinceTurn = autoreverses && duration >= turn.ulp ? since(turn) : cycleTime - duration
+        let phase = autoreverses && sinceTurn >= 0 ? max(0, 1 - sinceTurn / duration) : min(1, cycleTime / duration)
+        let position = directed((phase, autoreverses && sinceTurn > 0), copyIndex: copyIndex)
         return .active(elapsed: local, cycle: cycle, phase: position.phase, reversed: position.reversed)
     }
 
     public static func reversed(_ phase: Double) -> Double {
         1 - phase
-    }
-
-    private func cyclePosition(_ time: Double) -> (phase: Double, reversed: Bool) {
-        if autoreverses && time > duration {
-            return (ReplicaPhase.reversed((time - duration) / duration), true)
-        }
-        return (min(1, time / duration), false)
     }
 
     private func directed(_ position: (phase: Double, reversed: Bool), copyIndex: Int) -> (phase: Double, reversed: Bool) {
