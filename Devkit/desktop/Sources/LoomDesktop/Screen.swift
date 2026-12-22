@@ -434,6 +434,7 @@ final class Screen: LoomRuntimeDelegate {
             if !menu.frame.contains(p) { painter.menu = nil }
             return loom_host_redraw()
         }
+        guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
         pressedAt = p
         pressedChild = child(p)
         for other in nested.values where other !== pressedChild { other.blur() }
