@@ -166,10 +166,10 @@ final class GPUIMirrorResources {
         }
         let entry = TextEntry(text: text, resource: Self.makeHandle(), lastFrame: frame)
         texts[key] = entry
-        for spot in text.spots {
-            if (glyphs[ObjectIdentifier(spot.glyph)]?.uses += 1) == nil {
-                glyphs[ObjectIdentifier(spot.glyph)] = (spot.glyph, 1)
-                newGlyphs.append(spot.glyph)
+        for glyph in text.glyphs {
+            if (glyphs[ObjectIdentifier(glyph)]?.uses += 1) == nil {
+                glyphs[ObjectIdentifier(glyph)] = (glyph, 1)
+                newGlyphs.append(glyph)
             }
         }
         newTexts.append((text, entry.resource))
@@ -187,12 +187,12 @@ final class GPUIMirrorResources {
             texts[key] = nil
             released = true
             sink.release(text: entry.resource)
-            for spot in entry.text.spots {
-                let key = ObjectIdentifier(spot.glyph)
+            for glyph in entry.text.glyphs {
+                let key = ObjectIdentifier(glyph)
                 glyphs[key]?.uses -= 1
-                if !spot.glyph.reusable, glyphs[key]?.uses == 0 {
+                if !glyph.reusable, glyphs[key]?.uses == 0 {
                     glyphs[key] = nil
-                    sink.release(glyph: spot.glyph.resource)
+                    sink.release(glyph: glyph.resource)
                 }
             }
         }
@@ -228,6 +228,13 @@ final class GPUIMirrorResources {
         last.frame = frame
         latest[ObjectIdentifier(layer)] = last
         return last.shown.flatMap(shown)
+    }
+
+    func picture(_ image: CGImage, in layer: CALayer) -> Shown? {
+        let key = Key.object(ObjectIdentifier(image))
+        guard let entry = known(key, image) ?? added(image, as: key, of: layer) else { return nil }
+        entry.lastFrame = frame
+        return shown(entry)
     }
 
     private func known(_ key: Key, _ object: AnyObject) -> Entry? {
@@ -300,7 +307,7 @@ final class GPUIMirrorResources {
         guard width > 0, height > 0, wide <= Self.maximumSide, tall <= Self.maximumSide, wide * tall <= 4_000_000 else { return nil }
         return made(key, owner: image, width: wide, height: tall) {
             guard let context = Self.context(wide, tall) else { return nil }
-            let tint = CGColor(srgbRed: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
+            let tint = CGColor.loomSRGB(red: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
             context.setShadow(offset: CGSize(width: 2 * wide, height: 0), blur: 2 * blur, color: tint)
             context.draw(image, in: CGRect(x: padding - 2 * wide, y: padding, width: width, height: height))
             return context.makeImage()?.dataProvider?.data as Data?

@@ -14,6 +14,19 @@ struct GPUIRadii: Equatable {
     var bottomRight: Float = 0
     var bottomLeft: Float = 0
 
+    init(topLeft: Float = 0, topRight: Float = 0, bottomRight: Float = 0, bottomLeft: Float = 0) {
+        self.topLeft = topLeft
+        self.topRight = topRight
+        self.bottomRight = bottomRight
+        self.bottomLeft = bottomLeft
+    }
+
+    init(all radius: Float) { self.init(topLeft: radius, topRight: radius, bottomRight: radius, bottomLeft: radius) }
+
+    func scaled(by ratio: Float) -> GPUIRadii {
+        GPUIRadii(topLeft: topLeft * ratio, topRight: topRight * ratio, bottomRight: bottomRight * ratio, bottomLeft: bottomLeft * ratio)
+    }
+
     var isZero: Bool { topLeft == 0 && topRight == 0 && bottomRight == 0 && bottomLeft == 0 }
 }
 
@@ -148,7 +161,7 @@ enum GPUIColor {
 
     static func unpacked(_ color: UInt32) -> CGColor {
         func channel(_ shift: UInt32) -> CGFloat { CGFloat(color >> shift & 0xFF) / 255 }
-        return CGColor(srgbRed: channel(24), green: channel(16), blue: channel(8), alpha: channel(0))
+        return CGColor.loomSRGB(red: channel(24), green: channel(16), blue: channel(8), alpha: channel(0))
     }
 
     static func faded(_ color: UInt32, _ opacity: Float) -> UInt32 {
