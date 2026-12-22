@@ -1731,7 +1731,7 @@ final class TextLayer: LoomLayer {
         dropStream()
         guard !TextLayer.reducesMotion(), let old, let new, let shown, let parent = superlayer, mask == nil,
               !hasTiles, selection == nil, roll == nil, shader == nil, letters == nil, !revealed else { return }
-        if interrupted == nil, TextStream.isNumericUpdate(old.string as String, new.string as String) {
+        if interrupted == nil, LoomStreamedText.isNumericUpdate(old.string as String, new.string as String) {
             let fade = TextLayer.contentTransition("fade")
             fade.duration = 0.14
             add(fade, forKey: kCATransition)

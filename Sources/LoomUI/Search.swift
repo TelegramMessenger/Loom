@@ -2,10 +2,8 @@ import AppKit
 import LoomCore
 
 public final class LoomSearchField: NSObject, NSTextViewDelegate {
-    public enum State: Equatable {
-        case none
-        case focus
-    }
+    public typealias State = LoomSearchFieldState
+    public typealias Snapshot = LoomSearchFieldSnapshot
 
     public struct Style {
         public var background: CGColor
@@ -28,18 +26,6 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             self.font = font
             self.cornerRadius = cornerRadius
             self.imageScale = imageScale
-        }
-    }
-
-    public struct Snapshot: Equatable {
-        public var state: State
-        public var query: String
-        public var responder: Bool
-
-        public init(state: State, query: String, responder: Bool) {
-            self.state = state
-            self.query = query
-            self.responder = responder
         }
     }
 
@@ -148,14 +134,14 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         presentation.hostHitTest = { [weak self, weak presentation] point, fallback in
             let hit = fallback()
             guard let self, let presentation, let hit else { return hit }
-            if !showsText, let scroll, hit === scroll || hit.isDescendant(of: scroll) {
+            if !model.showsText, let scroll, hit === scroll || hit.isDescendant(of: scroll) {
                 return presentation.bounds.contains(presentation.convert(point, from: presentation.superview)) ? presentation : nil
             }
             return hit
         }
         presentation.hostAccessibilityChildren = { [weak self, weak presentation] defaults in
             guard let self, let presentation else { return defaults() }
-            if !showsText {
+            if !model.showsText {
                 accessibilityField.setAccessibilityParent(presentation)
                 return [accessibilityField]
             }
@@ -214,18 +200,18 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             "focused": .bool(state == .focus), "leftOriented": .bool(isLeftOriented),
             "hasText": .bool(!query.isEmpty), "hasTokens": .bool(hasTokens),
             "loading": .bool(isLoading), "clearHidden": .bool(isClearHidden),
-            "tokensWidth": .double(tokensWidth), "inset": .double(inset), "leftInset": .double(leftInset),
+            "tokensWidth": .double(tokensWidth), "inset": .double(LoomSearchFieldLayout.inset), "leftInset": .double(LoomSearchFieldLayout.inset),
             "placeholder": .string(loomImages?.placeholder ?? ""),
             "placeholderW": .double(placeholderSize.width), "placeholderH": .double(placeholderSize.height),
-            "icon": .string(loomImages?.search ?? ""), "iconW": .double(CGFloat(style.searchImage.width) / max(1, style.imageScale)),
-            "iconH": .double(CGFloat(style.searchImage.height) / max(1, style.imageScale)),
+            "icon": .string(loomImages?.search ?? ""), "iconW": .double(searchImageSize.width),
+            "iconH": .double(searchImageSize.height),
             "clear": .string(loomImages?.clear ?? ""), "clearW": .double(clearSize.width), "clearH": .double(clearSize.height),
             "background": .string(LoomSearchImages.color(style.background)), "radius": .double(style.cornerRadius),
             "spinnerColor": .string(LoomSearchImages.color(style.textColor.native.usingColorSpace(.sRGB)?.cgColor ?? style.textColor)),
         ])
         guard value != loomFacts else { return }
         loomFacts = value
-        input?.isHidden = !showsText
+        input?.isHidden = !model.showsText
         _ = loomPresentation.handle("searchChrome", [value, .bool(animated)])
     }
 
@@ -255,21 +241,17 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     var isBare: Bool { bareInsets != nil }
     private lazy var clearElement = LoomSearchClearElement(field: self)
 
-    let inset: CGFloat = 10
-    let leftInset: CGFloat = 10
-    let iconSize = NSSize(width: 20, height: 20)
-
     lazy var holder = CALayer()
     lazy var icon = CALayer()
     lazy var placeholder = CALayer()
     lazy var clear = CALayer()
     lazy var spinner = CALayer()
-    let spinnerSize = NSSize(width: 18, height: 18)
     private(set) var scroll: NSClipView?
     private(set) var input: NSTextView?
     private let editor = LoomSingleLineEditor()
     private var placeholderSize = NSSize.zero
-    private var clearSize = NSSize.zero
+    private var searchImageSize: NSSize { imageSize(style.searchImage) }
+    private var clearSize: NSSize { imageSize(style.clearImage) }
     private var lock = false
     private var becoming = false
     private var pressedClear: Bool?
@@ -384,8 +366,6 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         let image = LoomSearchField.placeholderImage(style.placeholder, font: style.font, color: style.placeholderColor, scale: scale)
         if let loomImages {
             placeholderSize = image.size
-            let imageScale = max(1, style.imageScale)
-            clearSize = NSSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
             loomImages.update(search: style.searchImage, clear: style.clearImage, placeholder: image.image)
             input?.textColor = style.textColor.native
             input?.insertionPointColor = style.textColor.native
@@ -403,8 +383,6 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         icon.contentsScale = scale
         clear.contents = isBare ? nil : style.clearImage
         clear.contentsScale = scale
-        let imageScale = max(1, style.imageScale)
-        clearSize = NSSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
         input?.textColor = style.textColor.native
         input?.insertionPointColor = style.textColor.native
         input?.setAccessibilityLabel(style.placeholder)
@@ -416,20 +394,16 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
 
     private var spinnerKey: SpinnerLayer.SpinnerKey?
 
-    var spinnerFrame: NSRect {
-        NSRect(x: bounds.width - inset - spinnerSize.width + 2, y: ((bounds.height - spinnerSize.height) / 2).rounded(), width: spinnerSize.width, height: spinnerSize.height)
-    }
-
-    var showsSpinner: Bool { isLoading && state == .focus && !isBare }
+    var spinnerFrame: NSRect { layout.spinnerFrame }
 
     private func updateLoading() {
         if editorOnly {
             if !loomStateChanging { publishLoomChrome(animated: false) }
             return
         }
-        let loading = showsSpinner
+        let model = self.model, loading = model.showsSpinner
         spinner.isHidden = !loading
-        clear.isHidden = !showsText || loading || isClearHidden
+        clear.isHidden = !model.showsClear
         guard loading else {
             spinner.removeAnimation(forKey: "spin")
             spinner.contents = nil
@@ -437,7 +411,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             return
         }
         let color = style.textColor.native.usingColorSpace(.sRGB)?.cgColor ?? style.textColor
-        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: spinnerSize.width, height: spinnerSize.height, scale: scale)
+        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: LoomSearchFieldLayout.spinnerSize.width, height: LoomSearchFieldLayout.spinnerSize.height, scale: scale)
         if key == spinnerKey, spinner.animation(forKey: "spin") != nil { return }
         spinnerKey = key
         spinner.contentsScale = scale
@@ -457,8 +431,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     private func report() {
-        let query = state == .none ? "" : self.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let next = Snapshot(state: state, query: query, responder: isResponder)
+        let next = Snapshot.reported(state: state, text: query, responder: isResponder)
         guard next != snapshot else { return }
         snapshot = next
         onSnapshot?(next)
@@ -491,36 +464,22 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         return (ctx.makeImage(), size)
     }
 
-    var holderSize: NSSize {
-        NSSize(width: placeholderSize.width + textInset, height: max(21, iconSize.height))
+    private func imageSize(_ image: CGImage) -> NSSize {
+        let scale = max(1, style.imageScale)
+        return NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
     }
 
-    var textInset: CGFloat { iconSize.width + inset / 2 + tokensWidth }
-
-    func holderFrame(_ state: State) -> NSRect {
-        let size = holderSize
-        let y = ((bounds.height - size.height) / 2).rounded()
-        if isLeftOriented || state == .focus || !query.isEmpty {
-            return NSRect(origin: NSPoint(x: leftInset, y: y), size: size)
-        }
-        return NSRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: y), size: size)
+    private var model: LoomSearchFieldModel {
+        LoomSearchFieldModel(state: state, hasText: !query.isEmpty, hasTokens: hasTokens, isLoading: isLoading, isClearHidden: isClearHidden, isBare: isBare)
     }
 
-    var clearFrame: NSRect { clearFrame(scale: scale) }
-
-    func clearFrame(scale: CGFloat) -> NSRect {
-        let y = ((bounds.height - clearSize.height) / 2 * scale).rounded() / scale
-        return NSRect(x: bounds.width - inset - clearSize.width, y: y, width: clearSize.width, height: clearSize.height)
+    private var layout: LoomSearchFieldLayout {
+        LoomSearchFieldLayout(size: bounds.size, placeholderSize: placeholderSize, searchImageSize: searchImageSize, clearSize: clearSize, tokensWidth: tokensWidth,
+                              alignsLeft: isLeftOriented || model.showsText, bareInsets: bareInsets.map { .init(left: $0.left, right: $0.right) })
     }
 
-    var inputFrame: NSRect {
-        if let bareInsets {
-            let y = ((bounds.height - holderSize.height) / 2).rounded()
-            return NSRect(x: bareInsets.left - 2, y: y + 2, width: max(0, bounds.width - bareInsets.left - bareInsets.right + 2), height: holderSize.height)
-        }
-        let h = holderFrame(state)
-        return NSRect(x: h.minX + textInset - 2, y: h.minY + 2, width: bounds.width - inset * 3 - clearSize.width * 2 - 5, height: h.height)
-    }
+    func clearFrame(scale: CGFloat) -> NSRect { layout.clearFrame(scale: scale) }
+    var inputFrame: NSRect { layout.inputFrame }
 
     public func setSize(_ size: NSSize, animated: Bool) {
         if editorOnly {
@@ -552,18 +511,15 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             return
         }
         if layer.bounds.size != frame.size { layer.bounds = bounds }
-        let h = holderFrame(state)
-        let iconFrame = NSRect(x: 0, y: ((h.height - iconSize.height) / 2).rounded() - 1, width: iconSize.width, height: iconSize.height)
-        let imageScale = max(1, style.imageScale)
-        let imageSize = NSSize(width: CGFloat(style.searchImage.width) / imageScale, height: CGFloat(style.searchImage.height) / imageScale)
-        icon.frame = NSRect(x: iconFrame.minX + ((iconFrame.width - imageSize.width) / 2).rounded(), y: iconFrame.minY + ((iconFrame.height - imageSize.height) / 2).rounded(), width: imageSize.width, height: imageSize.height)
-        placeholder.frame = NSRect(x: textInset, y: ((h.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
+        let layout = self.layout, h = layout.holderFrame
+        icon.frame = layout.iconFrame
+        placeholder.frame = layout.placeholderFrame
         let moves = holder.frame.minX != h.minX
         let slides = animated && moves
         let previousX = slides ? (holder.presentation()?.frame.minX ?? holder.frame.minX) : h.minX
         holder.frame = h
-        clear.frame = clearFrame
-        spinner.frame = spinnerFrame
+        clear.frame = layout.clearFrame(scale: scale)
+        spinner.frame = layout.spinnerFrame
         placeParts()
         if slides {
             let slide = CABasicAnimation(keyPath: "transform.translation.x")
@@ -693,7 +649,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
                 clear.opacity = 0
             }
         }
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = LoomSearchFieldText.query(query)
         updateLoading()
         onState?(state, state == .none ? nil : text, animated)
         report()
@@ -717,7 +673,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
 
     public func setString(_ string: String) {
         if string.isEmpty, input == nil { return }
-        makeInput().string = string.trimmingCharacters(in: CharacterSet(charactersIn: "\n\r"))
+        makeInput().string = LoomSearchFieldText.singleLine(string)
         textDidChange(Notification(name: NSText.didChangeNotification))
     }
 
@@ -731,10 +687,9 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
 
     public func cancelSearch() {
         if routeLoomEditor(.cancel) { return }
-        if query.isEmpty {
-            change(state: .none, animated: true)
-        } else {
-            setString("")
+        switch model.cancellation {
+        case .close: change(state: .none, animated: true)
+        case .clear: setString("")
         }
     }
 
@@ -744,18 +699,11 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        if let policy = loomEditorPolicy {
-            let insertsAtStart = affectedCharRange.location == 0 && affectedCharRange.length == 0
-            let hasOnlyWhitespace = replacementString.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
-            let empty = textView.textStorage.map { $0.length == 0 } ?? textView.string.isEmpty
-            guard policy.handle("searchValidateReplacement", [.bool(insertsAtStart), .bool(hasOnlyWhitespace), .bool(replacementString == "\n"), .bool(empty)]),
-                  case let .bool(allowed)? = policy.value(of: "allowsReplacement") else { return false }
-            return allowed
-        }
-        if let r = replacementString, r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, affectedCharRange.location == 0, affectedCharRange.length == 0, textView.string.isEmpty {
-            return false
-        }
-        return replacementString != "\n"
+        let replacement = LoomSearchFieldReplacement(replacementString, range: affectedCharRange, fieldIsEmpty: textView.textStorage.map { $0.length == 0 } ?? textView.string.isEmpty)
+        guard let policy = loomEditorPolicy else { return replacement.isAccepted }
+        guard policy.handle("searchValidateReplacement", [.bool(replacement.insertsAtStart), .bool(replacement.isBlank), .bool(replacement.isNewline), .bool(replacement.fieldIsEmpty)]),
+              case let .bool(allowed)? = policy.value(of: "allowsReplacement") else { return false }
+        return allowed
     }
 
     public func textDidChange(_ notification: Notification) {
@@ -770,7 +718,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             setString(trimmed)
             return
         }
-        onText?(trimmed.trimmingCharacters(in: .whitespacesAndNewlines))
+        onText?(LoomSearchFieldText.query(trimmed))
         report()
         showTypedText()
     }
@@ -790,8 +738,6 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             layoutInput()
         }
     }
-
-    private var showsText: Bool { state == .focus || !query.isEmpty }
 
     private func showUnfocusedText() {
         let shown = !isEmpty
@@ -813,19 +759,12 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         let full = NSRange(location: 0, length: storage.length)
         guard let line = LoomTextKitEditor.bidiLine(storage, range: full, full: full) else { return false }
         let extending = command == #selector(NSResponder.moveLeftAndModifySelection(_:)) || command == #selector(NSResponder.moveRightAndModifySelection(_:))
-        let selection = input.selectedRange()
-        let forward = right != line.rightToLeftBase
-        let anchor = selectionAnchor ?? (forward ? selection.location : NSMaxRange(selection))
-        let head = anchor == selection.location ? NSMaxRange(selection) : selection.location
-        let target: Int
-        if !extending, selection.length > 0 {
-            target = forward ? NSMaxRange(selection) : selection.location
-        } else {
-            target = line.neighbor(of: head, right: right, text: storage.string as NSString) ?? head
+        let move = LoomSearchFieldCaretMove(from: input.selectedRange(), anchor: selectionAnchor, forward: right != line.rightToLeftBase, extending: extending) {
+            line.neighbor(of: $0, right: right, text: storage.string as NSString)
         }
-        input.setSelectedRange(NSRange(location: extending ? min(anchor, target) : target, length: extending ? abs(target - anchor) : 0))
-        selectionAnchor = extending ? anchor : nil
-        input.scrollRangeToVisible(NSRange(location: target, length: 0))
+        input.setSelectedRange(move.selection)
+        selectionAnchor = move.anchor
+        input.scrollRangeToVisible(NSRange(location: move.head, length: 0))
         return true
     }
 
@@ -859,30 +798,21 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
 
     public func mouseDown(at p: NSPoint) {
         guard isEnabled, !editorOnly else { return }
-        pressedClear = showsText && !showsSpinner && !isClearHidden && clearZone.contains(p)
-    }
-
-    private var clearZone: NSRect {
-        guard let bareInsets else { return clear.frame.insetBy(dx: -4, dy: -4) }
-        return NSRect(x: bounds.width - bareInsets.right, y: 0, width: bareInsets.right, height: bounds.height)
+        pressedClear = model.pressesClear(at: p, in: layout, scale: scale)
     }
 
     public func mouseUp(at p: NSPoint) {
         guard let pressedClear else { return }
         self.pressedClear = nil
-        guard bounds.contains(p) else { return }
-        if showsSpinner, spinner.frame.contains(p) {
-            requestCancel()
-        } else if pressedClear, clearZone.contains(p) {
-            requestCancel()
-        } else if state != .focus {
-            change(state: .focus, animated: true)
-        } else if !isResponder {
-            window?.makeFirstResponder(makeInput())
+        switch model.release(at: p, pressedClear: pressedClear, isResponder: isResponder, in: layout, scale: scale) {
+        case .ignore: break
+        case .cancel: requestCancel()
+        case .focus: change(state: .focus, animated: true)
+        case .refocus: window?.makeFirstResponder(makeInput())
         }
     }
 
-    public var accessibilityShowsField: Bool { editorOnly ? !showsText : scroll?.isHidden != false }
+    public var accessibilityShowsField: Bool { editorOnly ? !model.showsText : scroll?.isHidden != false }
 
     public func accessibilityPress() -> Bool {
         guard isEnabled else { return false }
@@ -901,7 +831,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     var showsClearForAccessibility: Bool {
-        isEnabled && !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || showsSpinner)
+        isEnabled && !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || model.showsSpinner)
     }
 
     public func accessibilityClearChildren(parent: Any) -> [Any] {
@@ -927,7 +857,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             return window.convertToScreen(loomPresentation.convert(frame, to: nil))
         }
         guard let host else { return .zero }
-        return window.convertToScreen(host.convert(hostRect(showsSpinner ? spinner.frame : clear.frame), to: nil))
+        return window.convertToScreen(host.convert(hostRect(model.showsSpinner ? spinner.frame : clear.frame), to: nil))
     }
 
     var screenFrame: NSRect {

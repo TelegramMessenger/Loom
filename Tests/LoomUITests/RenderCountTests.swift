@@ -234,17 +234,17 @@ final class RenderCountTests: XCTestCase {
     @MainActor func testCountsPerEventInALayerBackedListWithRowLayers() throws {
         let deltas = try compareSkipping(boxed: true, flat: false, rtl: false)
         XCTAssertEqual(deltas.map(\.description), [
-            "walked 8 painted 1 moved 0 flatPainted 0 liveText 1 skipped 4",
+            "walked 8 painted 1 moved 0 flatPainted 0 liveText 1 skipped 5",
             "walked 25 painted 1 moved 12 flatPainted 0 liveText 0 skipped 12",
             "walked 27 painted 3 moved 14 flatPainted 0 liveText 1 skipped 12",
-            "walked 14 painted 1 moved 3 flatPainted 0 liveText 1 skipped 1",
+            "walked 14 painted 1 moved 3 flatPainted 0 liveText 1 skipped 2",
             "walked 28 painted 7 moved 20 flatPainted 0 liveText 3 skipped 13",
-            "walked 9 painted 0 moved 7 flatPainted 0 liveText 0 skipped 7",
+            "walked 9 painted 0 moved 7 flatPainted 0 liveText 0 skipped 14",
             "walked 15 painted 0 moved 13 flatPainted 0 liveText 0 skipped 13",
-            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 0",
+            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 1",
             "walked 102 painted 45 moved 44 flatPainted 0 liveText 23 skipped 13",
             "walked 22 painted 0 moved 13 flatPainted 0 liveText 0 skipped 20",
-            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 0",
+            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 3",
             "walked 33 painted 22 moved 24 flatPainted 0 liveText 1 skipped 20",
             "walked 33 painted 22 moved 24 flatPainted 0 liveText 1 skipped 20",
         ])
@@ -253,17 +253,17 @@ final class RenderCountTests: XCTestCase {
     @MainActor func testCountsPerEventInAFlatList() throws {
         let deltas = try compareSkipping(boxed: true, flat: true, rtl: false)
         XCTAssertEqual(deltas.map(\.description), [
-            "walked 3 painted 0 moved 0 flatPainted 1 liveText 0 skipped 0",
+            "walked 3 painted 0 moved 0 flatPainted 1 liveText 0 skipped 1",
             "walked 15 painted 0 moved 9 flatPainted 1 liveText 0 skipped 0",
             "walked 15 painted 0 moved 9 flatPainted 1 liveText 0 skipped 0",
-            "walked 3 painted 0 moved 0 flatPainted 1 liveText 0 skipped 0",
+            "walked 3 painted 0 moved 0 flatPainted 1 liveText 0 skipped 1",
             "walked 16 painted 0 moved 14 flatPainted 1 liveText 0 skipped 0",
-            "walked 9 painted 0 moved 7 flatPainted 0 liveText 0 skipped 0",
+            "walked 9 painted 0 moved 7 flatPainted 0 liveText 0 skipped 7",
             "walked 15 painted 0 moved 13 flatPainted 0 liveText 0 skipped 0",
-            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 0",
+            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 1",
             "walked 22 painted 0 moved 7 flatPainted 7 liveText 0 skipped 0",
             "walked 22 painted 0 moved 13 flatPainted 0 liveText 0 skipped 0",
-            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 0",
+            "walked 2 painted 0 moved 0 flatPainted 0 liveText 0 skipped 3",
             "walked 22 painted 1 moved 21 flatPainted 20 liveText 0 skipped 0",
             "walked 22 painted 1 moved 21 flatPainted 20 liveText 0 skipped 0",
         ])

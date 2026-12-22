@@ -15,7 +15,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
     let search: LoomSearchField
     let view: NSView
     private let changed: (Value) -> Void
-    private var reported = ""
+    private var binding = LoomSearchFieldBinding()
     private var key: Key?
     var onSubmit: ((String) -> Void)?
     var onFocus: ((_ focused: Bool, _ responder: Bool, _ animated: Bool) -> Void)?
@@ -52,9 +52,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
     }
 
     private func report(_ text: String) {
-        guard text != reported else { return }
-        reported = text
-        changed(.string(text))
+        if binding.edited(text) { changed(.string(text)) }
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
@@ -74,10 +72,10 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
             search.layer.borderColor = color
         }
         let text = element.style.text
-        if text != reported {
-            reported = text
-            if search.query.trimmingCharacters(in: .whitespacesAndNewlines) != text { search.setString(text) }
-            if text.isEmpty, !search.isResponder, search.state == .focus { search.change(state: .none, animated: animated) }
+        if text != binding.text {
+            let received = binding.received(text, fieldText: search.query, state: search.state, isResponder: search.isResponder)
+            if received.replaces { search.setString(text) }
+            if received.closes { search.change(state: .none, animated: animated) }
         }
         search.isEnabled = !element.style.disabled
         if search.isLoading != element.style.loading { search.isLoading = element.style.loading }
@@ -148,34 +146,5 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
             preconditionFailure("failed to render search glyph")
         }
         return rendered
-    }
-}
-
-public enum SearchFieldState {
-    case None
-    case Focus
-}
-
-public struct SearchState: Equatable {
-    public let state: SearchFieldState
-    public let request: String
-    public let responder: Bool
-
-    public init(state: SearchFieldState, request: String?, responder: Bool = false) {
-        self.state = state
-        self.request = request ?? ""
-        self.responder = responder
-    }
-}
-
-public final class SearchInteractions {
-    public let stateModified: (SearchState, Bool) -> Void
-    public let textModified: (SearchState) -> Void
-    public let responderModified: (SearchState) -> Void
-
-    public init(_ state: @escaping (SearchState, Bool) -> Void, _ text: @escaping (SearchState) -> Void, responderModified: @escaping (SearchState) -> Void = { _ in }) {
-        stateModified = state
-        textModified = text
-        self.responderModified = responderModified
     }
 }

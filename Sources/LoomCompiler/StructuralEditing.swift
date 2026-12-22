@@ -179,7 +179,8 @@ extension LoomElementSource {
             guard matches.count == 1, let match = matches.first else { throw problem("Expected a unique modifier " + modifier) }
             start = match.loc.offset
         }
-        guard let index = tokens.firstIndex(where: { $0.loc.offset == start }), index + 1 < tokens.count else { throw problem("No call") }
+        let qualifier = modifier == nil && target.name.contains(".") ? 2 : 0
+        guard let index = tokens.firstIndex(where: { $0.loc.offset == start }).map({ $0 + qualifier }), index + 1 < tokens.count else { throw problem("No call") }
         let positional = Int(label)
         let addition = try positional == nil ? identifier(label) + ": " + (value ?? "") : value ?? ""
         let open = index + 1
@@ -226,16 +227,32 @@ extension LoomElementSource {
 
     private func rename(_ old: String, _ new: String) throws -> String {
         let parameters = file.components.values.flatMap { $0.params.map { $0.0 } } + file.handlers.flatMap(\.params) + file.actionFunctions.values.flatMap(\.params)
-        guard file.state.contains(where: { $0.0 == old }), !parameters.contains(old), !parameters.contains(new),
+        let isAnnotatedParameter = file.functionTypes.values.contains { $0.parameters[old] != nil }
+        guard file.state.contains(where: { $0.0 == old }), file.components[old] == nil, !isAnnotatedParameter, !parameters.contains(old), !parameters.contains(new),
               !tokens.contains(where: { $0.kind == .ident(new) }) else { throw problem("Unknown state, shadowing or name conflict") }
+        let declared = declaredNameOffsets()
         var changes = [(Range<Int>, String)]()
         for (index, token) in tokens.enumerated() {
             if try interpolation(token, refersTo: old) { throw problem("Rename would leave an interpolation unresolved") }
-            guard index > 0, index + 1 < tokens.count, refers(to: old, tokens, at: index) else { continue }
+            guard index > 0, index + 1 < tokens.count, !declared.contains(token.loc.offset), refers(to: old, tokens, at: index) else { continue }
             guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }
         return try replace(changes)
+    }
+
+    private func declaredNameOffsets() -> Set<Int> {
+        var offsets = Set(file.handlers.map(\.loc.offset))
+        offsets.formUnion(file.meta.map(\.loc.offset))
+        let typeNames = Set(file.types.values.map(\.loc.offset))
+        var isInsideType = false
+        for (index, token) in tokens.enumerated().dropFirst() {
+            if typeNames.contains(token.loc.offset) { isInsideType = true }
+            if token.kind == .symbol("}") { isInsideType = false }
+            let previous = tokens[index - 1].kind
+            if isInsideType, previous == .symbol("{") || previous == .symbol(",") { offsets.insert(token.loc.offset) }
+        }
+        return offsets
     }
 
     private func refers(to name: String, _ tokens: [Token], at index: Int) -> Bool {

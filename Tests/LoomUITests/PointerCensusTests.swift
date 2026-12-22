@@ -115,7 +115,7 @@ final class PointerCensusTests: XCTestCase {
         let reused = try XCTUnwrap(list.lazyRows?[400])
         XCTAssertTrue(reused === parked)
         XCTAssertEqual(view.pointerCensus, [.cursor])
-        XCTAssertEqual(view.elementCursor(at: CGPoint(x: 20, y: 20)), .pointingHand)
+        XCTAssertNil(view.elementCursor(at: CGPoint(x: 20, y: 20)), "a busy row takes no pointer")
         XCTAssertTrue(view.hasBusyElement)
     }
 

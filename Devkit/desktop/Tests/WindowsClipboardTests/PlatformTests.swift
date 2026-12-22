@@ -63,6 +63,17 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(opened, [first.standardizedFileURL.deletingLastPathComponent().path])
     }
 
+    func testDrivePathDoesNotAdvertiseURL() {
+        let owner = FakeOwner()
+        let board = WindowsPlatform(owner).pasteboard
+        let path = #"C:\Users\A\report.txt"#
+        XCTAssertTrue(Clipboard(owner).copy(path))
+        XCTAssertEqual(board.types, [.string])
+        XCTAssertEqual(board.availableType(from: [.url, .string]), .string)
+        XCTAssertNil(board.string(forType: .url))
+        XCTAssertEqual(board.string(forType: .string), path)
+    }
+
     func testFormatPriorityAndOwnershipChange() throws {
         let owner = FakeOwner()
         let board = WindowsPlatform(owner).pasteboard

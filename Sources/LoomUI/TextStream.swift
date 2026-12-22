@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import LoomCore
 
 final class TextStream {
@@ -21,45 +20,15 @@ final class TextStream {
     }
 
     static func sharedPrefix(_ old: TextBox, _ new: TextBox, aligned: Bool) -> Int {
-        guard aligned, [old, new].allSatisfy({ box in
-            guard let line = box.lines.first else { return true }
-            return (CTLineGetGlyphRuns(line) as NSArray).allSatisfy { run in
-                !CTRunGetStatus(run as! CTRun).contains(.rightToLeft)
-            }
-        }) else { return 0 }
-        let previous = Array((old.string as String).utf16)
-        let next = Array((new.string as String).utf16)
-        var prefix = 0
-        while prefix < min(previous.count, next.count), previous[prefix] == next[prefix] {
-            prefix += 1
-        }
-        if prefix < previous.count {
-            while prefix > 0, next[prefix - 1] != 32 { prefix -= 1 }
-        }
-        return prefix
+        guard aligned, ![old, new].contains(where: { $0.lines.first?.containsRightToLeft == true }) else { return 0 }
+        return LoomStreamedText.sharedPrefix(old.string as String, new.string as String)
     }
 
     static func advance(in box: TextBox, to prefix: Int, bounds: CGRect, inset: Insets, align: Align) -> CGFloat {
         guard prefix > 0, let line = box.lines.first, let origin = box.origins.first else { return -TextLayer.outset.width }
-        let offset = CTLineGetOffsetForStringIndex(line, prefix, nil)
+        let offset = line.caret(at: prefix).primary
         let x = TextLayer.origin(box, bounds: bounds, inset: inset, align: align).x + origin.x + offset
         return min(bounds.width, max(0, x))
-    }
-
-    static func isNumericUpdate(_ old: String, _ new: String) -> Bool {
-        func outline(_ text: String) -> [UInt16] {
-            var result: [UInt16] = []
-            var inNumber = false
-            for unit in text.utf16 {
-                let isNumber = (48...57).contains(unit) || (0x660...0x669).contains(unit) || (0x6F0...0x6F9).contains(unit)
-                    || unit == 46 || unit == 44 || unit == 58
-                if !isNumber { result.append(unit) }
-                else if !inNumber { result.append(0) }
-                inNumber = isNumber
-            }
-            return result
-        }
-        return old != new && outline(old) == outline(new)
     }
 
     static func outgoing(_ image: CGImage, in frame: CGRect, prefix: CGFloat, scale: CGFloat) -> CALayer {

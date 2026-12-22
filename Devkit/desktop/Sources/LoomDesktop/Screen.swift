@@ -71,14 +71,15 @@ final class Screen: LoomRuntimeDelegate {
     private var runtime: LoomRuntime { session.runtime }
 
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
+        guard let screenURL = options.screen else { throw Failure(Options.usage) }
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try Scenario(options.mock, name: options.scenario)
         theme = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
-        let source = try String(contentsOf: options.screen, encoding: .utf8)
-        let file = options.screen.standardizedFileURL.resolvingSymlinksInPath()
+        let source = try String(contentsOf: screenURL, encoding: .utf8)
+        let file = screenURL.standardizedFileURL.resolvingSymlinksInPath()
         let folder = file.deletingLastPathComponent()
         do {
             document = try LoomCompiler.compile(source, prelude: prelude.text.isEmpty ? nil : prelude.text, libraries: prelude.libraries,
@@ -98,7 +99,7 @@ final class Screen: LoomRuntimeDelegate {
         rightToLeft = scenario.rightToLeft
         updates = scenario.update
         shade = options.background ?? document.meta["background"]?.asString
-        title = options.title ?? (document.title.isEmpty ? options.screen.deletingPathExtension().lastPathComponent : document.title)
+        title = options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title)
         initialSize = options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700)
         size = initialSize
         dress(nil)
@@ -771,7 +772,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func chip(_ e: Element, _ p: CGPoint) -> Int? {
-        type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames.firstIndex { $0.contains(p) }
+        ChartLegendLayout.hit(at: p, frames: type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames)
     }
 
     private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {

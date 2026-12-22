@@ -25,6 +25,19 @@ final class DropTests: XCTestCase {
         XCTAssertTrue(owner.offers.isEmpty)
     }
 
+    func testDrivePathsStayPlainText() {
+        let board = Clipboard(FakeOwner())
+        for path in [#"C:\Users\A\report.txt"#, "d:/photos/東京.png"] {
+            XCTAssertTrue(board.copy(path))
+            XCTAssertNil(board.url)
+            XCTAssertEqual(board.text, path)
+        }
+        XCTAssertTrue(board.copy("x://example.org/path"))
+        XCTAssertEqual(board.url, "x://example.org/path")
+        XCTAssertTrue(board.copyURL("x:/resource"))
+        XCTAssertEqual(board.url, "x:/resource")
+    }
+
     func testDropOrderAndCorruptLists() throws {
         let owner = FakeOwner()
         let board = Clipboard(owner)

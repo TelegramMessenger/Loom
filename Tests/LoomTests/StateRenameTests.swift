@@ -1,0 +1,53 @@
+import XCTest
+@testable import LoomCompiler
+
+final class StateRenameTests: XCTestCase {
+    private func rename(_ name: String, in source: String) throws -> String {
+        let result = try LoomElementSource.edit(source, ["op": "rename", "from": name, "toName": "renamed"])
+        _ = try LoomCompiler.compile(result)
+        return result
+    }
+
+    func testFunctionCallsKeepTheirName() throws {
+        let source = "state items = [1, 2]\nstate count = 3\nText(str(count(items) + count))"
+        XCTAssertEqual(try rename("count", in: source), "state items = [1, 2]\nstate renamed = 3\nText(str(count(items) + renamed))")
+        let interpolated = "state items = [1, 2]\nstate count = 3\nText(\"\\(count(items))\").opacity(count)"
+        XCTAssertEqual(try rename("count", in: interpolated), "state items = [1, 2]\nstate renamed = 3\nText(\"\\(count(items))\").opacity(renamed)")
+        XCTAssertThrowsError(try rename("count", in: "state count = 3\nText(\"\\(count)\")"))
+    }
+
+    func testHandlersAndMetaKeepTheirNameWhileRequirementsFollowTheState() throws {
+        for handler in ["on refresh", "on refresh()"] {
+            let source = "state refresh = 0\n\(handler) { refresh += 1 }\nText(str(refresh))"
+            XCTAssertEqual(try rename("refresh", in: source), "state renamed = 0\n\(handler) { renamed += 1 }\nText(str(renamed))")
+        }
+        XCTAssertEqual(try rename("button", in: "meta button = \"Done\"\nstate button = 1\nText(str(button))"),
+                       "meta button = \"Done\"\nstate renamed = 1\nText(str(renamed))")
+        XCTAssertEqual(try rename("camera", in: "requires camera\nstate camera = 1\nText(str(camera))"),
+                       "requires renamed\nstate renamed = 1\nText(str(renamed))")
+    }
+
+    func testEnumCasesKeepTheirName() throws {
+        let source = "enum Tab { all, unread }\nstate unread = 3\nstate tab: Tab = .unread\nText(tab == Tab.unread ? str(unread) : \"\")"
+        XCTAssertEqual(try rename("unread", in: source),
+                       "enum Tab { all, unread }\nstate renamed = 3\nstate tab: Tab = .unread\nText(tab == Tab.unread ? str(renamed) : \"\")")
+    }
+
+    func testTypeWithTheNameOfTheStateIsRenamedWithItsAnnotations() throws {
+        XCTAssertEqual(try rename("tab", in: "enum tab { all, unread }\nstate tab: tab = .all\nText(tab == .all ? \"a\" : \"b\")"),
+                       "enum renamed { all, unread }\nstate renamed: renamed = .all\nText(renamed == .all ? \"a\" : \"b\")")
+        XCTAssertEqual(try rename("item", in: "type item { note: string }\ntype pair { first: item, item: int }\nstate item: item = [\"note\": \"a\"]\nText(item.note)"),
+                       "type renamed { note: string }\ntype pair { first: renamed, item: int }\nstate renamed: renamed = [\"note\": \"a\"]\nText(renamed.note)")
+    }
+
+    func testComponentWithTheNameOfTheStateRefusesTheRename() {
+        XCTAssertThrowsError(try rename("badge", in: "component badge { Text(\"new\") }\nstate badge = 1\nVStack { badge(); Text(str(badge)) }"))
+    }
+
+    func testAnnotatedFunctionParameterIsNotTurnedIntoTheState() throws {
+        let source = "state count = 3\nfunc twice(count: int) = count * 2\nText(str(twice(4) + count))"
+        XCTAssertThrowsError(try rename("count", in: source))
+        XCTAssertEqual(try rename("count", in: "state count = 3\nfunc twice(count) = count * 2\nText(str(twice(4) + count))"),
+                       "state renamed = 3\nfunc twice(renamed) = renamed * 2\nText(str(twice(4) + renamed))")
+    }
+}

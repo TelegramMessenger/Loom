@@ -464,6 +464,13 @@ public final class Element {
         get { scroll?.reflowThrough ?? -1 }
         set { if newValue != -1 || scroll != nil { scrollState.reflowThrough = newValue } }
     }
+
+    func requestReflow(from first: Int, through last: Int, countChanged: Bool) {
+        let shiftsPending = countChanged && reflowFrom != Int.max
+        reflowFrom = Swift.min(reflowFrom, first)
+        reflowThrough = shiftsPending ? Int.max : Swift.max(reflowThrough, last)
+    }
+
     public internal(set) var stickyRows: [Int]? {
         get { scroll?.stickyRows }
         set { if newValue != nil || scroll != nil { scrollState.stickyRows = newValue } }
@@ -1893,7 +1900,7 @@ public final class LoomRuntime {
         remove(row)
         dropGeometryTargets(in: row)
         let id = ObjectIdentifier(list)
-        var pool = parkedLazyRows[id] ?? []
+        var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(row)
         let limit = parkedLazyRowLimit(for: list)
         if pool.count > limit {
@@ -1928,19 +1935,17 @@ public final class LoomRuntime {
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
         let id = ObjectIdentifier(list)
-        guard var pool = parkedLazyRows[id], !pool.isEmpty else { return nil }
-        let planned = plannedLazyRowStructure(list, node: node, item: item, index: index)
-        let match: Int
-        if let planned {
-            guard let found = pool.lastIndex(where: { lazyRowStructure($0) == planned }) else { return nil }
-            match = found
-        } else {
-            match = pool.count - 1
-        }
-        let row = pool.remove(at: match)
-        if pool.isEmpty { parkedLazyRows[id] = nil } else { parkedLazyRows[id] = pool }
+        guard let match = parkedLazyRowIndex(list, node: node, item: item, index: index),
+              let row = parkedLazyRows[id]?.remove(at: match) else { return nil }
+        if parkedLazyRows[id]?.isEmpty == true { parkedLazyRows[id] = nil }
         rebindLazyRow(row, list: list, node: node, item: item, index: index)
         return row
+    }
+
+    private func parkedLazyRowIndex(_ list: Element, node: Node, item: Value, index: Int) -> Int? {
+        guard let pool = parkedLazyRows[ObjectIdentifier(list)], !pool.isEmpty else { return nil }
+        guard let planned = plannedLazyRowStructure(list, node: node, item: item, index: index) else { return pool.count - 1 }
+        return pool.lastIndex { lazyRowStructure($0) == planned }
     }
 
     private func rebindLazyRow(_ row: Element, list: Element, node: Node, item: Value, index: Int) {
@@ -2035,6 +2040,7 @@ public final class LoomRuntime {
     }
 
     private func dropGeometryTargets(in root: Element) {
+        guard !geometryTargets.isEmpty else { return }
         var ids = Set<ObjectIdentifier>()
         func collect(_ e: Element) {
             ids.insert(ObjectIdentifier(e))
@@ -6504,8 +6510,7 @@ public final class LoomRuntime {
         }
 
         if dirtyLo <= newCount {
-            e.reflowFrom = Swift.min(e.reflowFrom, dirtyLo)
-            e.reflowThrough = Swift.max(e.reflowThrough, dirtyHi)
+            e.requestReflow(from: dirtyLo, through: dirtyHi, countChanged: newCount != oldCount)
         }
         if insertedLo <= insertedHi {
             let span = e.realizedSpan
@@ -7534,8 +7539,7 @@ public final class LoomRuntime {
             e.rowOffsets.replaceSubrange(p..<oldEnd, with: repeatElement(CGFloat(0), count: newEnd - p))
         }
         if newEnd > p || oldEnd > p {
-            e.reflowFrom = min(e.reflowFrom, p)
-            e.reflowThrough = max(e.reflowThrough, newEnd - 1)
+            e.requestReflow(from: p, through: newEnd - 1, countChanged: delta != 0)
         }
         let hasHeaders = e.sectionRows != nil || e.stickyRows != nil
         if hasHeaders || hasHeightHint(e) {

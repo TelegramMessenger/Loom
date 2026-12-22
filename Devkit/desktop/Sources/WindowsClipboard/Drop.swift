@@ -10,6 +10,11 @@ extension WindowsFormat {
         return value
     }
 
+    static func inferredURL(_ text: String) -> String? {
+        if hasDriveRoot(text[...]), !text.dropFirst(2).hasPrefix("//") { return nil }
+        return url(text)
+    }
+
     static func validPath(_ path: String) -> Bool {
         guard path.utf16.count < 32768, !path.utf8.contains(where: { $0 < 32 || $0 == 47 }) else { return false }
         if path.hasPrefix("\\\\") {
@@ -65,8 +70,9 @@ extension Clipboard {
     var url: String? {
         snapshot { read in
             for kind: Format in [.url, .text] {
+                let parse = kind == .url ? WindowsFormat.url : WindowsFormat.inferredURL
                 if let bytes = read(kind), bytes.count <= Format.url.limit,
-                   let string = WindowsFormat.string(bytes), let url = WindowsFormat.url(string) { return url }
+                   let string = WindowsFormat.string(bytes), let url = parse(string) { return url }
             }
             return nil
         }

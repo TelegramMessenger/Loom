@@ -97,4 +97,34 @@ public extension LoomFont {
     var native: NSFont { self as NSFont }
     func with(_ descriptor: NSFontDescriptor, size: CGFloat) -> LoomFont { NSFont(descriptor: descriptor, size: size).map { $0 as LoomFont } ?? self }
 }
+#else
+import Foundation
+
+public final class LoomFont: Hashable {
+    public let fontName: String
+    public let pointSize: CGFloat
+    public let ascender: CGFloat
+    public let descender: CGFloat
+    public let leading: CGFloat
+    public let capHeight: CGFloat
+
+    public init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat) {
+        fontName = name
+        pointSize = size
+        self.ascender = ascender
+        self.descender = descender
+        self.leading = leading
+        self.capHeight = capHeight
+    }
+
+    public static func == (lhs: LoomFont, rhs: LoomFont) -> Bool {
+        lhs.fontName == rhs.fontName && lhs.pointSize == rhs.pointSize && lhs.ascender == rhs.ascender && lhs.descender == rhs.descender
+            && lhs.leading == rhs.leading && lhs.capHeight == rhs.capHeight
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(fontName)
+        hasher.combine(pointSize)
+    }
+}
 #endif

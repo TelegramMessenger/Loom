@@ -22,6 +22,8 @@ public enum LoomTextBaseline {
         floor(CTFontGetAscent(font) + CTFontGetDescent(font))
     }
 
+    public static func capHeight(_ font: LoomFont) -> CGFloat { CTFontGetCapHeight(font) }
+
     public static func first(_ font: LoomFont) -> CGFloat {
         let height = lineHeight(font)
         let gap = spacing(lineHeight: height)
@@ -51,5 +53,12 @@ public enum LoomTextBaseline {
         lock.unlock()
         return value
     }
+}
+#else
+public enum LoomTextBaseline {
+    public static func spacing(lineHeight: CGFloat) -> CGFloat { floor(lineHeight * 0.12) }
+    public static func lineHeight(_ font: LoomFont) -> CGFloat { floor(font.ascender - font.descender) }
+    public static func capHeight(_ font: LoomFont) -> CGFloat { font.capHeight }
+    public static func lift(_ font: LoomFont, lineHeight: CGFloat, spacing: CGFloat) -> CGFloat { 0 }
 }
 #endif

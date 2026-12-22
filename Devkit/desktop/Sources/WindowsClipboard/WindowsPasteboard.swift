@@ -36,11 +36,13 @@ final class WindowsPasteboard: PlatformPasteboard {
         var paths: [String]?
         var hasPNG = false
 
+        var url: String? { link ?? text.flatMap(WindowsFormat.inferredURL) }
+
         func has(_ kind: Kind) -> Bool {
             switch kind {
             case .fileURL, .fileNames: return paths != nil
             case .string: return text != nil || link != nil
-            case .url: return link != nil || text.flatMap(WindowsFormat.url) != nil
+            case .url: return url != nil
             case .png: return hasPNG
             default: return false
             }
@@ -72,7 +74,7 @@ final class WindowsPasteboard: PlatformPasteboard {
         read([type]) { offer in
             switch type {
             case .string: return offer.text ?? offer.link
-            case .url: return offer.link ?? offer.text.flatMap(WindowsFormat.url)
+            case .url: return offer.url
             case .fileURL: return offer.paths?.first.flatMap(WindowsFormat.fileURL)?.absoluteString
             default: return nil
             }

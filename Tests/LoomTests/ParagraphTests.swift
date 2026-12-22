@@ -1,0 +1,166 @@
+import Foundation
+import XCTest
+@testable import LoomCore
+
+final class ParagraphTests: XCTestCase {
+    private final class FixedShaper: LoomTextShaper {
+        func clusters(of text: String, font: LoomFont, kern: CGFloat) -> [LoomGlyphCluster] {
+            var location = 0
+            return text.map { character in
+                let length = character.utf16.count
+                defer { location += length }
+                let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
+                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10 + kern, rightToLeft: isRightToLeft)
+            }
+        }
+    }
+
+    private let shaper = FixedShaper()
+
+    #if canImport(AppKit) && canImport(CoreText)
+    private let font = LoomFont.systemFont(ofSize: 13)
+    #else
+    private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
+    #endif
+
+    private func content(_ text: String, kern: CGFloat = 0) -> LoomClusterText {
+        LoomClusterText([.init(text, style: LoomClusterStyle(font: font, kern: kern))], shaper: shaper)
+    }
+
+    private func block(_ location: Int, _ length: Int, id: Int = 0) -> LoomParagraphBlock {
+        LoomParagraphBlock(range: NSRange(location: location, length: length), padding: 4, trailingInset: 20, id: id)
+    }
+
+    private func breaks(_ text: String, width: CGFloat) -> [String] {
+        let content = content(text)
+        let breaker = content.breaker()
+        var result: [String] = []
+        var start = 0
+        while start < content.length {
+            let count = breaker.suggestedCount(at: start, width: width)
+            guard count > 0 else { break }
+            result.append((text as NSString).substring(with: NSRange(location: start, length: count)))
+            start += count
+        }
+        return result
+    }
+
+    func testBlockLookupMatchesForManyOrUnorderedBlocks() {
+        let ordered = (0 ..< 50).map { block($0 * 10, 7, id: $0) }
+        let shuffled = ordered.reversed() as [LoomParagraphBlock]
+        let fast = LoomParagraphBlocks(ordered)
+        let slow = LoomParagraphBlocks(shuffled)
+        for location in 0 ..< 510 {
+            XCTAssertEqual(fast.block(at: location)?.id, slow.block(at: location)?.id)
+            let range = NSRange(location: location, length: 4)
+            XCTAssertEqual(fast.lastIndex(intersecting: range), ordered.lastIndex { NSIntersectionRange($0.range, range).length > 0 })
+        }
+        let overlapping = LoomParagraphBlocks([block(0, 20, id: 1), block(5, 5, id: 2)])
+        XCTAssertEqual(overlapping.block(at: 6)?.id, 1)
+        XCTAssertEqual(overlapping.lastIndex(intersecting: NSRange(location: 6, length: 2)), 1)
+    }
+
+    func testLinesBreakAfterSpacesHyphensAndHardBreaks() {
+        XCTAssertEqual(breaks("one two three", width: 75), ["one two ", "three"])
+        XCTAssertEqual(breaks("one two", width: 70), ["one two"])
+        XCTAssertEqual(breaks("well-known", width: 60), ["well-", "known"])
+        XCTAssertEqual(breaks("a\n\nb", width: 100), ["a\n", "\n", "b"])
+        XCTAssertEqual(breaks("a\u{A0}b c", width: 35), ["a\u{A0}b ", "c"])
+    }
+
+    func testLongWordsAndIdeographsBreakBetweenClusters() {
+        XCTAssertEqual(breaks("abcdef", width: 25), ["ab", "cd", "ef"])
+        XCTAssertEqual(breaks("👨‍👩‍👧‍👦👨‍👩‍👧‍👦", width: 5), ["👨‍👩‍👧‍👦", "👨‍👩‍👧‍👦"])
+        XCTAssertEqual(breaks("ab漢字", width: 35), ["ab漢", "字"])
+        XCTAssertEqual(breaks("abc", width: 0), [])
+    }
+
+    func testTrailingSpacesDoNotCountAsInk() {
+        let line = content("ab  ").breaker().rest(at: 0)
+        XCTAssertEqual(line.metrics.width, 40)
+        XCTAssertEqual(line.metrics.inkWidth, 20)
+        XCTAssertEqual(line.pen(flush: 1, width: 100), 80)
+        XCTAssertEqual(line.pen(flush: 1, width: 10), 0)
+    }
+
+    func testCaretsAndHitsFollowRightToLeftRuns() {
+        let line = content("ab שלו").breaker().rest(at: 0)
+        XCTAssertFalse(line.startsRightToLeft)
+        XCTAssertTrue(line.containsRightToLeft)
+        XCTAssertEqual(line.glyphs.map(\.range.location), [0, 1, 2, 5, 4, 3])
+        XCTAssertEqual(line.caret(at: 1).primary, 10)
+        XCTAssertEqual(line.caret(at: 3), LoomLineCaret(primary: 60, secondary: 30))
+        XCTAssertEqual(line.caret(at: 6).primary, 30)
+        XCTAssertEqual(line.character(at: CGPoint(x: 2, y: 0)), 0)
+        XCTAssertEqual(line.character(at: CGPoint(x: 8, y: 0)), 1)
+        XCTAssertEqual(line.character(at: CGPoint(x: 58, y: 0)), 3)
+        XCTAssertEqual(line.character(at: CGPoint(x: 32, y: 0)), 6)
+        XCTAssertEqual(line.glyphExtent(of: NSRange(location: 3, length: 2)), LoomLineExtent(minX: 40, maxX: 60))
+        XCTAssertNil(line.glyphExtent(of: NSRange(location: 9, length: 2)))
+    }
+
+    func testRightToLeftParagraphsKeepNumbersInOrder() {
+        let line = content("שלו 12 אב").breaker().rest(at: 0)
+        XCTAssertTrue(line.startsRightToLeft)
+        XCTAssertEqual(line.glyphs.map(\.range.location), [8, 7, 6, 4, 5, 3, 2, 1, 0])
+        let wrapped = content("שלו ab").breaker().line(at: 4, count: 2)
+        XCTAssertEqual(wrapped.glyphs.map(\.range.location), [4, 5])
+    }
+
+    func testTruncationKeepsTheAskedEnd() {
+        let content = content("abcdefgh")
+        let line = content.breaker().rest(at: 0)
+        #if canImport(CoreGraphics)
+        let ink = LoomColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        #else
+        let ink = LoomColor.black
+        #endif
+        func shown(_ truncation: LoomTextTruncation, width: CGFloat, reserve: CGFloat = 0) -> [Int] {
+            let result = line.truncated(maxWidth: width, reserve: reserve, truncation: truncation) { content.mark("…", font: font, color: ink) }
+            XCTAssertEqual(result.line.characterRange, NSRange(location: 0, length: 8))
+            return result.line.glyphs.map { $0.isToken ? -1 : $0.range.location }
+        }
+        XCTAssertEqual(shown(.end, width: 81), [0, 1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(shown(.end, width: 80), [0, 1, 2, 3, 4, 5, 6, -1])
+        XCTAssertEqual(shown(.end, width: 50, reserve: 20), [0, 1, -1])
+        XCTAssertEqual(shown(.start, width: 50), [-1, 4, 5, 6, 7])
+        XCTAssertEqual(shown(.middle, width: 50), [0, 1, -1, 6, 7])
+        XCTAssertEqual(shown(.end, width: 1), [-1])
+        let cut = line.truncated(maxWidth: 50, reserve: 0, truncation: .end) { content.mark("…", font: font, color: ink) }.line
+        XCTAssertEqual(cut.caret(at: 4).primary, 40)
+        XCTAssertEqual(cut.caret(at: 6).primary, 0)
+        XCTAssertEqual(cut.caret(at: 8).primary, 0)
+    }
+
+    func testKerningAndStylesReachTheClusters() {
+        XCTAssertEqual(content("ab", kern: 2).breaker().rest(at: 0).metrics.width, 24)
+        var struck = LoomClusterStyle(font: font)
+        struck.strikethrough = true
+        let text = LoomClusterText([.init("ab", style: LoomClusterStyle(font: font)), .init("", style: struck), .init("cd", style: struck)], shaper: shaper)
+        var ranges: [NSRange] = []
+        text.forEachStyle(in: NSRange(location: 1, length: 2)) { range, _ in ranges.append(range) }
+        XCTAssertEqual(ranges, [NSRange(location: 1, length: 1), NSRange(location: 2, length: 1)])
+        var effective = NSRange()
+        XCTAssertEqual(text.style(at: 3, effectiveRange: &effective)?.strikethrough, true)
+        XCTAssertEqual(effective, NSRange(location: 2, length: 2))
+    }
+
+    #if !(canImport(AppKit) && canImport(CoreText))
+    func testParagraphsWrapLimitAndDecorateWithoutCoreText() {
+        var struck = LoomClusterStyle(font: font)
+        struck.strikethrough = true
+        let text = LoomClusterText([.init("one two ", style: LoomClusterStyle(font: font)), .init("three", style: struck)], shaper: shaper)
+        let paragraph = LoomParagraph(text, shaped: text, hasDecorations: true)
+        let shape = paragraph.shape(width: 75)
+        XCTAssertEqual(shape.lines.map(\.range), [NSRange(location: 0, length: 8), NSRange(location: 8, length: 5)])
+        XCTAssertEqual(shape.lines.map(\.frame.width), [70, 50])
+        XCTAssertEqual(shape.size, CGSize(width: 70, height: 32))
+        XCTAssertEqual(shape.decorations.map(\.frame), [CGRect(x: 0, y: 0, width: 50, height: 9)])
+        var options = LoomParagraphOptions()
+        options.lineLimit = 1
+        let limited = paragraph.shape(width: 75, options: options)
+        XCTAssertTrue(limited.truncated)
+        XCTAssertEqual(limited.lines[0].line.glyphs.last?.isToken, true)
+    }
+    #endif
+}

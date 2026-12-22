@@ -1071,16 +1071,9 @@ extension LoomCoreTextBackend.Label {
     }
 }
 
-extension LoomCoreTextBackend.Label {
+extension LoomCoreTextBackend.Label: LoomParagraphText {
     public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
         TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
-    }
-
-    struct DecorationRun {
-        let font: LoomFont?
-        let color: CGColor?
-        let strikethrough: Bool
-        let underline: Bool
     }
 
     func hidingGlyphs(in ranges: [NSRange]) -> Self {
@@ -1113,14 +1106,22 @@ extension LoomCoreTextBackend.Label {
         return (strikethrough, underline)
     }
 
-    func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> CGColor? {
+    public func lineBreaker(offset: Double) -> LoomLineBreaking {
+        LoomTypesetter.Breaker(typesetter, length: length, offset: offset)
+    }
+
+    public func ellipsis(font: LoomFont, color: CGColor) -> CTLine {
+        LoomCoreTextBackend.ellipsis(font: font, color: color)
+    }
+
+    public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> CGColor? {
         (storage.attribute(.foregroundColor, at: location, effectiveRange: &effectiveRange) as? NSColor)?.cgColor
     }
 
-    func forEachDecorationRun(in range: NSRange, _ body: (NSRange, DecorationRun) -> Void) {
+    public func forEachDecorationRun(in range: NSRange, _ body: (NSRange, LoomDecorationRun) -> Void) {
         storage.enumerateAttributes(in: range, options: []) { attributes, range, _ in
-            body(range, DecorationRun(font: LoomFont.attribute(attributes[.font]), color: (attributes[.foregroundColor] as? NSColor)?.cgColor,
-                                      strikethrough: attributes[.strikethroughStyle] != nil, underline: attributes[.underlineStyle] != nil))
+            body(range, LoomDecorationRun(font: LoomFont.attribute(attributes[.font]), color: (attributes[.foregroundColor] as? NSColor)?.cgColor,
+                                          strikethrough: attributes[.strikethroughStyle] != nil, underline: attributes[.underlineStyle] != nil))
         }
     }
 }

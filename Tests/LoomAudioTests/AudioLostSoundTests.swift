@@ -89,6 +89,25 @@ final class AudioLostSoundTests: XCTestCase {
         XCTAssertEqual(loops, ["small"])
     }
 
+    func testOnlyLatePositionalEffectsExpireDuringASharedLoad() throws {
+        try open("VStack { Text(\"Hero\").id(\"hero\") }")
+        view.updateNow()
+        func playEffects(volume: Double) {
+            call("audio.playAt", .string("big"), .list([.int(100), .int(50)]), .double(volume))
+            call("audio.playOn", .string("hero"), .string("big"), .double(volume))
+        }
+
+        playEffects(volume: 0.25)
+        call("audio.start", .string("engine"), .string("big"))
+        XCTAssertTrue(engine.pump(frames: 24_000))
+        playEffects(volume: 0.75)
+        settle()
+
+        let effects = plugin.session.voices.filter { $0.active && !$0.loop }
+        XCTAssertEqual(effects.map(\.volume), [0.75, 0.75])
+        XCTAssertEqual(loops, ["big"])
+    }
+
     func testAnEmitterThatFinishesLoadingUsesItsCurrentVolume() throws {
         try open("state v = 0.9\nText(\"Engine\").sound(\"big\", loop: true, volume: v, pitch: 2 - v, spatial: false)")
         view.updateNow()

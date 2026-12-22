@@ -1,20 +1,20 @@
-import AppKit
+import Foundation
 
-struct AttributedParagraphBlocks {
-    private let blocks: [TextSystem.AttributedParagraphBlock]
+struct LoomParagraphBlocks {
+    private let blocks: [LoomParagraphBlock]
     private let areOrdered: Bool
 
-    init(_ blocks: [TextSystem.AttributedParagraphBlock]) {
+    init(_ blocks: [LoomParagraphBlock]) {
         self.blocks = blocks
         areOrdered = blocks.allSatisfy { $0.range.length > 0 }
             && zip(blocks, blocks.dropFirst()).allSatisfy { NSMaxRange($0.range) <= $1.range.location }
     }
 
-    subscript(index: Int) -> TextSystem.AttributedParagraphBlock {
+    subscript(index: Int) -> LoomParagraphBlock {
         blocks[index]
     }
 
-    func block(at location: Int) -> TextSystem.AttributedParagraphBlock? {
+    func block(at location: Int) -> LoomParagraphBlock? {
         guard areOrdered else { return blocks.first { NSLocationInRange(location, $0.range) } }
         let index = blocks.orderedFirstIndex { NSMaxRange($0.range) > location }
         return index < blocks.count && blocks[index].range.location <= location ? blocks[index] : nil

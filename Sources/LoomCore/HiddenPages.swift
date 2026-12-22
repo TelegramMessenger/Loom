@@ -96,6 +96,24 @@ extension LayoutEngine {
         }
     }
 
+    public func layOutHiddenPages(around element: Element, _ layout: () -> Void) {
+        var pagers: [Element] = []
+        var node = element
+        while let parent = node.layoutParent {
+            if parent.isPager, !parent.measuresPages, !parent.showsPage(node) {
+                releaseHeldLayouts(in: node)
+                pagers.append(parent)
+            }
+            node = parent
+        }
+        for pager in pagers {
+            pager.measuresPages = true
+            pager.invalidateLayout()
+        }
+        layout()
+        for pager in pagers { pager.measuresPages = false }
+    }
+
     public func holdsLayout(in container: Element) -> Bool {
         container.topmostParent.heldLayouts.contains { e in
             var ancestor: Element? = e

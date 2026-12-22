@@ -244,6 +244,49 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(track.translations, [0, 0, 0, 0, 0, 0, 1, 0, 0])
     }
 
+    private func sampler(_ times: [Float], _ interpolation: GLTFInterpolation) -> GLTFSamplerData {
+        GLTFSamplerData(times: times, values: [], interpolation: interpolation, comps: 1)
+    }
+
+    func testStepOneULPAfterLinearKeyKeepsStepValue() throws {
+        let linearKey = Float(31) / 30
+        let stepKey = linearKey.nextUp
+        var w = triangleWriter()
+        let moveTimes = w.floats([0, linearKey, 3], type: "SCALAR")
+        let positions = w.floats([0, 0, 0, 1, 0, 0, 2, 0, 0], type: "VEC3")
+        let scaleTimes = w.floats([0, stepKey], type: "SCALAR")
+        let scales = w.floats([1, 1, 1, 3, 3, 3], type: "VEC3")
+        w.animations = [[
+            "samplers": [
+                ["input": moveTimes, "output": positions, "interpolation": "LINEAR"],
+                ["input": scaleTimes, "output": scales, "interpolation": "STEP"],
+            ],
+            "channels": [
+                ["sampler": 0, "target": ["node": 0, "path": "translation"]],
+                ["sampler": 1, "target": ["node": 0, "path": "scale"]],
+            ],
+        ]]
+        var options = GLTFImportOptions.standard
+        options.limits.maxTotalKeyframes = 4
+        let payload = try GLTFImporter.payload(from: w.glb(), options: options)
+        let track = try XCTUnwrap(payload.animations.first?.tracks.first)
+        XCTAssertEqual(track.times, [0, stepKey - 1e-4, stepKey, 3])
+        XCTAssertEqual(track.scales, [1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3])
+        XCTAssertEqual(track.translations[6], 1, accuracy: 1e-6)
+    }
+
+    func testStepMergePreservesNeighbouringKeysAndHolds() {
+        let step = 1 + 6 * Float.ulpOfOne
+        let next = 1 + 12 * Float.ulpOfOne
+        let late = Float(1).nextUp
+        let chained = [sampler([0, 1, next, 3], .linear), sampler([0, step], .step)]
+        let closeSteps = [sampler([0, 1, late], .step)]
+        let lateStart = [sampler([0, 3], .linear), sampler([1, late], .step)]
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(chained, maxKeys: 8), [0, step - 1e-4, step, next, 3])
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(closeSteps, maxKeys: 8), [0, Float(1) - 1e-4, late])
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(lateStart, maxKeys: 8), [0, 1, 3])
+    }
+
     func testCappedAnimationSamplingSkipsSourceKeys() throws {
         var w = triangleWriter()
         let input = w.floats((0 ... 12).map(Float.init), type: "SCALAR")
@@ -288,6 +331,27 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(Array(payload.meshes[0].positions[0 ..< 6]), [0, 2, 0, -1, 2, 0])
         XCTAssertEqual(payload.meshes[0].indices, [0, 2, 1])
         XCTAssertTrue(payload.meshes[0].normals.isEmpty)
+    }
+
+    func testSmallNodeScalesKeepRigidBindingAndNormals() throws {
+        for scale in [0.1, 0.001, 0.0001] {
+            var w = triangleWriter()
+            let normal = w.floats([1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0], type: "VEC3")
+            w.meshes = [["primitives": [["attributes": ["POSITION": 0, "NORMAL": normal]]]]]
+            w.nodes = [["children": [1], "scale": [0.1, 0.1, 0.1]], ["mesh": 0, "scale": [scale, scale / 2, scale]]]
+            let input = w.floats([0, 1], type: "SCALAR")
+            let output = w.floats([0, 0, 0, 1, 0, 0], type: "VEC3")
+            w.animations = [["samplers": [["input": input, "output": output]], "channels": [["sampler": 0, "target": ["node": 1, "path": "translation"]]]]]
+            let payload = try GLTFImporter.payload(from: w.glb())
+            let mesh = payload.meshes[0]
+            let joint = try XCTUnwrap(payload.skeleton?.joints[Int(mesh.jointIndices[4])])
+            let local = joint.inverseBindMatrix * SIMD4(mesh.positions[3], mesh.positions[4], mesh.positions[5], 1)
+            XCTAssertEqual(local.x, 1, accuracy: 1e-4, "\(scale)")
+            XCTAssertEqual(mesh.normals[0], 0.4472136, accuracy: 1e-5, "\(scale)")
+            XCTAssertEqual(mesh.normals[1], 0.8944272, accuracy: 1e-5, "\(scale)")
+        }
+        let flat = simd_float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 0, 0), SIMD4(0, 0, 0, 1)))
+        XCTAssertEqual(GLTFMath.safeInverse(flat), matrix_identity_float4x4)
     }
 
     func testMatrixNodesDecompose() throws {

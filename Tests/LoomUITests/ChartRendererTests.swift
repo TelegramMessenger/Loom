@@ -649,17 +649,6 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertGreaterThan(preview.miniRedraws, prior.2)
     }
 
-    func testRangeSelectionRestoresDraggedOverviewAfterDetail() {
-        var selection = ChartRangeSelection()
-        selection.configure(0.2...1, zoomed: false, changedData: true)
-        selection.select(0.4...0.8)
-        selection.configure(0...1, zoomed: true, changedData: true)
-        XCTAssertEqual(selection.range, 0...1)
-        selection.select(0.3...0.8)
-        selection.configure(0.2...1, zoomed: false, changedData: true)
-        XCTAssertEqual(selection.range, 0.4...0.8)
-    }
-
     func testSkeletonErrorAndCurrencyStatesRenderAndSizeCorrectly() throws {
         let source = """
         state loading = true

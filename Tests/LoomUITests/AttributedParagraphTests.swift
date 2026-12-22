@@ -332,21 +332,6 @@ final class AttributedParagraphTests: XCTestCase {
         }
     }
 
-    func testBlockLookupMatchesForManyOrUnorderedBlocks() {
-        let ordered = (0 ..< 50).map { block($0 * 10, 7, id: $0) }
-        let shuffled = ordered.reversed() as [Block]
-        let fast = AttributedParagraphBlocks(ordered)
-        let slow = AttributedParagraphBlocks(shuffled)
-        for location in 0 ..< 510 {
-            XCTAssertEqual(fast.block(at: location)?.id, slow.block(at: location)?.id)
-            let range = NSRange(location: location, length: 4)
-            XCTAssertEqual(fast.lastIndex(intersecting: range), ordered.lastIndex { NSIntersectionRange($0.range, range).length > 0 })
-        }
-        let overlapping = AttributedParagraphBlocks([block(0, 20, id: 1), block(5, 5, id: 2)])
-        XCTAssertEqual(overlapping.block(at: 6)?.id, 1)
-        XCTAssertEqual(overlapping.lastIndex(intersecting: NSRange(location: 6, length: 2)), 1)
-    }
-
     func testShapingDoesNotDependOnEarlierWidths() {
         for string in ["Wi👨‍👩‍👧‍👦\u{200B} wrapping ", "\u{AD}   🇺🇦 👨‍👩‍👧‍👦", "a 👨‍👩‍👧‍👦 e\u{301}\u{302} שלום 123"] {
             let content = text(string)

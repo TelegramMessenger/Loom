@@ -1,10 +1,8 @@
-import AppKit
-import CoreText
-import LoomCore
+import Foundation
 
-struct AttributedParagraphShaper {
-    private typealias Block = TextSystem.AttributedParagraphBlock
-    private typealias Shape = TextSystem.AttributedParagraphShape
+struct LoomParagraphShaper {
+    private typealias Block = LoomParagraphBlock
+    private typealias Shape = LoomParagraphShape
 
     private struct Slot {
         let baseline: CGFloat
@@ -14,9 +12,9 @@ struct AttributedParagraphShaper {
         let minimumWidth: CGFloat
     }
 
-    private let paragraph: TextSystem.AttributedParagraph
-    private let breaker: LoomTypesetter.Breaker
-    private let options: TextSystem.AttributedParagraphOptions
+    private let paragraph: LoomParagraph
+    private let breaker: LoomLineBreaking
+    private let options: LoomParagraphOptions
     private let width: CGFloat
     private let font: LoomFont
     private let height: CGFloat
@@ -27,16 +25,16 @@ struct AttributedParagraphShaper {
     private var breakInset: CGFloat = 0
     private var openBlockID: Int?
     private var lineBlocks: [Shape.Block] = []
-    private var decorations = AttributedParagraphDecorations()
+    private var decorations = LoomParagraphDecorations()
     private var result: Shape
 
-    init(paragraph: TextSystem.AttributedParagraph, width: CGFloat, font: LoomFont, options: TextSystem.AttributedParagraphOptions) {
+    init(paragraph: LoomParagraph, width: CGFloat, font: LoomFont, options: LoomParagraphOptions) {
         self.paragraph = paragraph
-        breaker = LoomTypesetter.Breaker(paragraph.shaped.typesetter, length: paragraph.shaped.length, offset: 100)
+        breaker = paragraph.shaped.lineBreaker(offset: 100)
         self.options = options
         self.width = width
         self.font = font
-        height = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+        height = LoomTextBaseline.lineHeight(font)
         spacing = options.lineSpacing ?? floor(height * 0.12)
         lift = LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing)
         matchesTextView = options.rules == .textView
@@ -44,7 +42,7 @@ struct AttributedParagraphShaper {
         result.lineHeight = height
     }
 
-    mutating func shape() -> TextSystem.AttributedParagraphShape {
+    mutating func shape() -> LoomParagraphShape {
         while cursor < paragraph.label.length, appendLine() {}
         if matchesTextView, cursor == paragraph.label.length { _ = openBlock(paragraph.blocks.block(at: cursor - 1)) }
         let endsAtLimit = result.lines.last?.isLastAllowedLine ?? false
@@ -64,10 +62,10 @@ struct AttributedParagraphShaper {
         let count = isLast && slot.breakWidth > 0 ? 1 : breaker.suggestedCount(at: cursor, width: slot.breakWidth)
         guard count > 0 else { return false }
 
-        let line = isLast ? lastLine(in: slot) : breaker.line(at: cursor, count: count)
+        let line = isLast ? lastLine(in: slot) : breaker.line(at: cursor, count: count, offset: nil)
         let range = isLast ? sourceRange(of: line) : NSRange(location: cursor, length: count)
-        let isRightToLeft = Self.isRightToLeft(line, inAnyRun: isLast)
-        let frame = CGRect(x: slot.leading, y: slot.baseline, width: ceil(Self.measuredWidth(line)), height: height)
+        let isRightToLeft = isLast ? line.containsRightToLeft : line.startsRightToLeft
+        let frame = CGRect(x: slot.leading, y: slot.baseline, width: ceil(line.metrics.inkWidth), height: height)
         let shaped = Shape.Line(line: line, range: range, frame: frame,
                                 flush: flush(isRightToLeft: isRightToLeft), isLastAllowedLine: isLast,
                                 isRightToLeft: isRightToLeft, startsInBlock: block != nil)
@@ -120,18 +118,17 @@ struct AttributedParagraphShaper {
         return slot
     }
 
-    private mutating func lastLine(in slot: Slot) -> CTLine {
+    private mutating func lastLine(in slot: Slot) -> LoomShapedLine {
         let tail = breaker.rest(at: cursor, offset: 0)
-        let fitted = LoomTypesetter.truncate(tail, maxWidth: width, reserve: options.cutouts.bottomTrailing?.width ?? 0, truncation: options.truncation) {
-            LoomCoreTextBackend.ellipsis(font: font, color: options.truncationColor ?? visibleColor(near: truncationIndex(in: slot)))
+        let fitted = breaker.truncated(tail, maxWidth: width, reserve: options.cutouts.bottomTrailing?.width ?? 0, truncation: options.truncation) {
+            paragraph.label.ellipsis(font: font, color: options.truncationColor ?? visibleColor(near: truncationIndex(in: slot)))
         }
         if fitted.truncated { result.truncated = true }
         return fitted.line
     }
 
-    private func sourceRange(of line: CTLine) -> NSRange {
-        let range = CTLineGetStringRange(line)
-        return NSIntersectionRange(NSRange(location: range.location, length: range.length), NSRange(location: 0, length: paragraph.label.length))
+    private func sourceRange(of line: LoomShapedLine) -> NSRange {
+        NSIntersectionRange(line.characterRange, NSRange(location: 0, length: paragraph.label.length))
     }
 
     private func truncationIndex(in slot: Slot) -> Int {
@@ -139,10 +136,10 @@ struct AttributedParagraphShaper {
         return breaker.clusterEnd(at: cursor, width: slot.breakWidth)
     }
 
-    private func visibleColor(near index: Int) -> CGColor {
+    private func visibleColor(near index: Int) -> LoomColor {
         let text = paragraph.label
-        func visibleColor(_ location: Int, range: inout NSRange) -> CGColor? {
-            let value = text.foregroundColor(at: location, effectiveRange: &range) ?? .black
+        func visibleColor(_ location: Int, range: inout NSRange) -> LoomColor? {
+            let value = text.foregroundColor(at: location, effectiveRange: &range) ?? .fallbackInk
             return value.alpha > 0 ? value : nil
         }
         let start = min(max(index, 0), text.length - 1)
@@ -158,7 +155,7 @@ struct AttributedParagraphShaper {
             if let color = visibleColor(location, range: &range) { return color }
             location = NSMaxRange(range)
         }
-        return .black
+        return .fallbackInk
     }
 
     private func flush(isRightToLeft: Bool) -> CGFloat {
@@ -191,15 +188,5 @@ struct AttributedParagraphShaper {
         }
         for index in merged.indices { merged[index].frame.size.width = width }
         return merged
-    }
-
-    private static func measuredWidth(_ line: CTLine) -> CGFloat {
-        LoomTypesetter.lineWidth(line)
-    }
-
-    private static func isRightToLeft(_ line: CTLine, inAnyRun: Bool) -> Bool {
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-        let isRightToLeft: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
-        return inAnyRun ? runs.contains(where: isRightToLeft) : runs.first.map(isRightToLeft) ?? false
     }
 }

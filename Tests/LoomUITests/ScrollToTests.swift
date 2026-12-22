@@ -87,6 +87,36 @@ final class ScrollToTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, before, "nearest leaves a visible row in place")
     }
 
+    func testScrollToARowRealisedForTheScrollKeepsThatRow() throws {
+        let view = try make("""
+        import scroll
+        state rows = [["id": 1, "h": 2600], ["id": 28, "h": 400]]
+        ScrollView {
+            List(spacing: 0) { for r in rows key r.id { Rect().frame(height: r.h).fillWidth().id("r-\\(r.id)") } }
+        }.fillWidth().fillHeight().id("s")
+        on row(id) { scroll.to("r-\\(id)", "top", false) }
+        on replace() { rows = [["id": 2, "h": 2600], ["id": 29, "h": 400]] }
+        on grow() { rows = map(range(300), i => ["id": i + 100, "h": 40]) }
+        """)
+        let scroll = try XCTUnwrap(view.element(id: "s"))
+        XCTAssertNil(view.element(id: "r-28"))
+        view.handle("row", [.int(28)])
+        view.updateNow()
+        XCTAssertNotNil(view.element(id: "r-28"))
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset)
+        view.handle("replace")
+        view.handle("row", [.int(2)])
+        view.updateNow()
+        XCTAssertNotNil(view.element(id: "r-2"))
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        view.handle("grow")
+        view.handle("row", [.int(250)])
+        view.updateNow()
+        let shown = try XCTUnwrap(view.element(id: "r-250"))
+        XCTAssertEqual(view.absoluteFrame(shown).minY, view.absoluteFrame(scroll).minY)
+        XCTAssertLessThan(view.runtime.lazyForEaches.reduce(0) { $0 + $1.children.count }, 80)
+    }
+
     func testScrollToRowWithOffsetAndScrollByAreClamped() throws {
         let view = try make(chat)
         let scroll = try XCTUnwrap(view.element(id: "s"))

@@ -22,7 +22,7 @@ struct Options {
                        [--bench scenario --json out.json] [--frames 240]
     """
 
-    var screen: URL
+    let screen: URL?
     var mock: URL?
     var prelude: URL?
     var scenario: String?
@@ -102,10 +102,10 @@ struct Options {
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
             case "--theme":
-                if let mark = value.range(of: ".json:") {
-                    theme = URL(fileURLWithPath: String(value[..<mark.lowerBound]) + ".json")
+                if let mark = value.range(of: ".json:", options: .caseInsensitive) {
+                    theme = URL(fileURLWithPath: String(value[..<mark.upperBound].dropLast()))
                     explicitThemeName = String(value[mark.upperBound...])
-                } else if value.hasSuffix(".json") {
+                } else if value.lowercased().hasSuffix(".json") {
                     theme = URL(fileURLWithPath: value)
                 } else {
                     explicitThemeName = value
@@ -130,10 +130,11 @@ struct Options {
             case "--preedit":
                 steps.append(Self.preedit(value))
             case "--drag", "--drop":
-                let parts = value.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-                guard parts.count == 3, !parts[2].isEmpty else { throw Failure("\(argument) needs x,y,path") }
+                let parts = value.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                let paths = parts.dropFirst(2)
+                guard !paths.isEmpty, !paths.contains("") else { throw Failure("\(argument) needs x,y,path") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
-                steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
+                steps.append(.files(v[0], v[1], Array(paths), released: argument == "--drop"))
             case "--bench": bench = value
             case "--json": report = URL(fileURLWithPath: value)
             case "--frames":
@@ -143,15 +144,17 @@ struct Options {
             default: throw Failure("unknown option \(argument)\n" + Self.usage)
             }
         }
-        home = screen == nil
+        home = screen == nil && bench == nil
         if let screen {
             self.screen = URL(fileURLWithPath: screen)
-        } else if let page = Self.start() {
-            self.screen = page
+        } else if bench != nil {
+            self.screen = nil
+            return
         } else {
-            throw Failure(Self.usage)
+            self.screen = Self.start()
         }
-        let folder = self.screen.deletingLastPathComponent()
+        guard let file = self.screen else { throw Failure(Self.usage) }
+        let folder = file.deletingLastPathComponent()
         func find(_ name: String) -> URL? {
             var base = folder
             for _ in 0..<4 {
@@ -160,9 +163,9 @@ struct Options {
             }
             return nil
         }
-        let beside = self.screen.deletingPathExtension().appendingPathExtension("mock.json")
+        let beside = file.deletingPathExtension().appendingPathExtension("mock.json")
         let shared = folder.appendingPathComponent("desktop.json")
-        if let own = try Self.defaults(shared)[self.screen.deletingPathExtension().lastPathComponent] {
+        if let own = try Self.defaults(shared)[file.deletingPathExtension().lastPathComponent] {
             title = own.title
             if mock == nil {
                 if let name = own.mock, scenario == nil { mock = folder.appendingPathComponent(name) }

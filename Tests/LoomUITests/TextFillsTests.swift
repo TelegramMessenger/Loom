@@ -38,7 +38,7 @@ final class TextFillsTests: XCTestCase {
                 context.scaleBy(x: scale, y: -scale)
                 context.translateBy(x: shift.x, y: shift.y)
                 for fill in fills where fill.radius * 2 <= fill.rect.width {
-                    if LoomTextFills.solidParts(of: fill.rect, radius: fill.radius, under: context.ctm) != nil { solid += 1 }
+                    if LoomFillGeometry.solidParts(of: fill.rect, radius: fill.radius, under: context.ctm) != nil { solid += 1 }
                     context.setFillColor(fill.color)
                     tool.roundedRect(fill.rect, radius: fill.radius, in: context)
                 }

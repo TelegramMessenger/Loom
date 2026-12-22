@@ -17,7 +17,8 @@ extension Desktop {
     #endif
 
     static func start(_ options: Options) throws -> Screen {
-        let base = options.screen.deletingLastPathComponent().deletingLastPathComponent()
+        guard let screenURL = options.screen else { throw Failure(Options.usage) }
+        let base = screenURL.deletingLastPathComponent().deletingLastPathComponent()
         let screens = try DemoScreens.list(base)
         let made = try Screen(options, state: ["screens": DemoScreens.value(screens)])
         made.emitted = { name, args in
