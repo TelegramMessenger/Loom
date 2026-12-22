@@ -112,7 +112,7 @@ enum TiledCollision {
         return nil
     }
 
-    private static func clip(_ points: [Point]) -> [Point] {
+    static func clip(_ points: [Point]) -> [Point] {
         var result = points
         for axis in 0...1 {
             for boundary in [0.0, 1.0] {
