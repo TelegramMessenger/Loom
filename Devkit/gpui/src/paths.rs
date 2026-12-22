@@ -83,20 +83,60 @@ impl Edge {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Contour {
+    start: f32,
+    end: f32,
+    closed: bool,
+}
+
+fn close_retained(
+    out: &mut PathBuilder,
+    contour: Option<usize>,
+    contours: &[Contour],
+    start: f32,
+    end: f32,
+    tolerance: f32,
+) {
+    if let Some(index) = contour {
+        let contour = contours[index];
+        if contour.closed && start <= contour.start + tolerance && end + tolerance >= contour.end {
+            out.close();
+        }
+    }
+}
+
 fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
     let mut edges = Vec::with_capacity(path.len());
+    let mut contours = Vec::new();
     let mut total = 0.;
+    let mut contour_start = 0.;
+    let mut in_contour = false;
     let mut pos = Point::default();
     let mut first = pos;
-    let mut moved = true;
     for segment in path.segments() {
-        let edge = match segment {
-            PathSegment::MoveTo(p) => {
-                first = p;
-                pos = p;
-                moved = true;
-                continue;
+        if let PathSegment::MoveTo(p) = segment {
+            if in_contour {
+                contours.push(Contour {
+                    start: contour_start,
+                    end: total,
+                    closed: false,
+                });
             }
+            in_contour = true;
+            contour_start = total;
+            first = p;
+            pos = p;
+            continue;
+        }
+        if !in_contour {
+            in_contour = true;
+            contour_start = total;
+            first = pos;
+        }
+        let close = matches!(segment, PathSegment::Close);
+        let edge = match segment {
+            PathSegment::MoveTo(_) => unreachable!(),
             PathSegment::LineTo(p) => Edge::Line(pos, p),
             PathSegment::QuadTo(c, p) => {
                 Edge::Cubic(pos, lerp(pos, c, 2. / 3.), lerp(p, c, 2. / 3.), p)
@@ -108,15 +148,31 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
         pos = p;
         let length = edge.length(10);
         if length > 0. {
-            edges.push((edge, length, moved));
+            edges.push((edge, length, contours.len()));
             total += length;
-            moved = false;
+        }
+        if close {
+            contours.push(Contour {
+                start: contour_start,
+                end: total,
+                closed: true,
+            });
+            in_contour = false;
         }
     }
+    if in_contour {
+        contours.push(Contour {
+            start: contour_start,
+            end: total,
+            closed: false,
+        });
+    }
     let (start, end) = (total * from, total * to);
+    let tolerance = total * f32::EPSILON * 2.;
     let mut offset = 0.;
     let mut out = PathBuilder::new();
-    for (edge, length, moved) in edges {
+    let mut output_contour = None;
+    for (edge, length, contour) in edges {
         if offset >= end {
             break;
         }
@@ -125,10 +181,16 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
             let t1 = ((end - offset) / length).min(1.);
             let part = if t1 < 1. { edge.split(t1).0 } else { edge };
             let part = if t0 > 0. { part.split(t0 / t1).1 } else { part };
-            part.append(&mut out, moved);
+            let starts_contour = output_contour != Some(contour);
+            if starts_contour {
+                close_retained(&mut out, output_contour, &contours, start, end, tolerance);
+                output_contour = Some(contour);
+            }
+            part.append(&mut out, starts_contour);
         }
         offset += length;
     }
+    close_retained(&mut out, output_contour, &contours, start, end, tolerance);
     out.finish()
 }
 
@@ -296,6 +358,125 @@ mod tests {
             part.points(),
             &[Point::from_xy(0., 20.), Point::from_xy(0., 0.)]
         );
+    }
+
+    #[test]
+    fn trim_keeps_a_fully_retained_contour_closed() {
+        let mut path = PathBuilder::new();
+        path.move_to(16., 16.);
+        path.line_to(36., 16.);
+        path.line_to(36., 36.);
+        path.line_to(16., 36.);
+        path.close();
+        path.move_to(20., 50.);
+        path.line_to(100., 50.);
+        let part = trim(&path.finish().unwrap(), 0., 0.5).unwrap();
+        assert!(
+            part.segments()
+                .any(|segment| matches!(segment, PathSegment::Close))
+        );
+    }
+
+    #[test]
+    fn trim_keeps_a_complete_middle_contour_closed() {
+        let mut path = PathBuilder::new();
+        path.move_to(10., 50.);
+        path.line_to(90., 50.);
+        path.move_to(16., 16.);
+        path.line_to(36., 16.);
+        path.line_to(36., 36.);
+        path.line_to(16., 36.);
+        path.close();
+        path.move_to(10., 60.);
+        path.line_to(90., 60.);
+        let part = trim(&path.finish().unwrap(), 1. / 3., 2. / 3.).unwrap();
+        assert!(
+            part.segments()
+                .any(|segment| matches!(segment, PathSegment::Close))
+        );
+    }
+
+    #[test]
+    fn trim_leaves_a_partially_retained_closed_contour_open() {
+        let path =
+            PathBuilder::from_rect(tiny_skia_path::Rect::from_xywh(0., 0., 20., 20.).unwrap());
+        let part = trim(&path, 0., 0.5).unwrap();
+        assert!(
+            !part
+                .segments()
+                .any(|segment| matches!(segment, PathSegment::Close))
+        );
+    }
+
+    #[test]
+    fn trim_keeps_explicit_return_to_start_closed_only_when_the_contour_is_closed() {
+        let make = |closed| {
+            let mut path = PathBuilder::new();
+            path.move_to(16., 16.);
+            path.line_to(36., 16.);
+            path.line_to(36., 36.);
+            path.line_to(16., 36.);
+            path.line_to(16., 16.);
+            if closed {
+                path.close();
+            }
+            path.finish().unwrap()
+        };
+        let closed = trim(&make(true), 0., 1.).unwrap();
+        assert!(
+            closed
+                .segments()
+                .any(|segment| matches!(segment, PathSegment::Close))
+        );
+        let open = trim(&make(false), 0., 1.).unwrap();
+        assert!(
+            !open
+                .segments()
+                .any(|segment| matches!(segment, PathSegment::Close))
+        );
+    }
+
+    #[test]
+    fn raster_of_fully_retained_closed_contour_matches_untrimmed_stroke() {
+        use tiny_skia::{FillRule, Paint, Pixmap, Stroke, Transform};
+        use tiny_skia_path::{LineCap, LineJoin};
+
+        let mut square = PathBuilder::new();
+        square.move_to(16., 16.);
+        square.line_to(36., 16.);
+        square.line_to(36., 36.);
+        square.line_to(16., 36.);
+        square.close();
+        let original = square.finish().unwrap();
+        let mut combined = PathBuilder::new();
+        combined.move_to(16., 16.);
+        combined.line_to(36., 16.);
+        combined.line_to(36., 36.);
+        combined.line_to(16., 36.);
+        combined.close();
+        combined.move_to(20., 50.);
+        combined.line_to(100., 50.);
+        let trimmed = trim(&combined.finish().unwrap(), 0., 0.5).unwrap();
+        let stroke = Stroke {
+            width: 8.,
+            line_cap: LineCap::Butt,
+            line_join: LineJoin::Miter,
+            miter_limit: 4.,
+            dash: None,
+        };
+        let rasterize = |path: &Path| {
+            let outline = path.stroke(&stroke, 1.).unwrap();
+            let mut pixmap = Pixmap::new(120, 60).unwrap();
+            pixmap.fill_path(
+                &outline,
+                &Paint::default(),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            pixmap.data().to_vec()
+        };
+        assert_eq!(rasterize(&trimmed), rasterize(&original));
     }
 
     #[test]
