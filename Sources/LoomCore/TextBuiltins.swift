@@ -289,12 +289,19 @@ public enum LoomText {
     @inline(__always)
     static func space(_ byte: UInt8) -> Bool { byte == 32 || (byte >= 9 && byte <= 13) }
 
+    static func whitespaceTrimmed(_ text: String) -> String {
+        var slice = text[...]
+        while slice.first?.isWhitespace == true { slice = slice.dropFirst() }
+        while slice.last?.isWhitespace == true { slice = slice.dropLast() }
+        return String(slice)
+    }
+
     static func trim(_ value: Value) -> Value {
-        guard case let .string(text) = value else { return VM.string(value.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard case let .string(text) = value else { return VM.string(whitespaceTrimmed(value.text)) }
         let bytes = text.utf8
         guard let first = bytes.first, let last = bytes.last else { return value }
         if first > 32, first < 0x7F, last > 32, last < 0x7F { return same(value, text) }
-        guard isASCII(text) else { return VM.string(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard isASCII(text) else { return VM.string(whitespaceTrimmed(text)) }
         var lo = bytes.startIndex
         var hi = bytes.endIndex
         while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
