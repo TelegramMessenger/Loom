@@ -57,6 +57,45 @@ final class TextInputResponderTests: XCTestCase {
         XCTAssertNil(field.currentEditor())
     }
 
+    func testContextRefreshLeavesFocusAndScrollWhereTheUserPutThem() throws {
+        let doc = try LoomCompiler.compile("""
+        state taps = 0
+        ScrollView {
+            VStack {
+                Button("Top") { taps += 1 }
+                Rect().frame(width: 100, height: 600)
+            }
+        }.id("scroll")
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let container = NSView(frame: frame)
+        window.contentView = container
+        let view = LoomView(document: doc, frame: frame)
+        let other = NSTextView(frame: .zero)
+        container.addSubview(view)
+        container.addSubview(other)
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        view.moveFocus(forward: true)
+        XCTAssertTrue(window.firstResponder === view)
+        view.scroll(scroll, by: 300)
+        view.updateNow()
+        let offset = scroll.scrollOffset
+        XCTAssertGreaterThan(offset.y, 0)
+
+        view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
+        XCTAssertTrue(window.firstResponder === view)
+        XCTAssertEqual(scroll.scrollOffset, offset)
+
+        XCTAssertTrue(window.makeFirstResponder(other))
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }))
+        XCTAssertTrue(window.firstResponder === other)
+        XCTAssertEqual(scroll.scrollOffset, offset)
+    }
+
     func testFirstTextInputResponderIsTheFirstFieldInDocumentOrder() throws {
         let doc = try LoomCompiler.compile("""
         state a = ""

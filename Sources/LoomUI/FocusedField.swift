@@ -21,7 +21,7 @@ extension LoomView {
         runtime.set(LoomView.focusedFieldSlot, .string(id))
     }
 
-    private var focusedInputElement: Element? {
+    var focusedInputElement: Element? {
         guard let window else {
             guard let e = focused, e.kind == .textField || e.kind.isFieldInput else { return nil }
             return e

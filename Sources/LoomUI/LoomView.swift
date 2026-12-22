@@ -1362,6 +1362,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func refresh(context: LoomUIContext) {
+        let restored = focused.flatMap { holdsFirstResponder(for: $0) ? $0 : nil }
         if let r = reorder, r.landing { landReorder(r, emit: true) } else { cancelReorder(revert: true) }
         recycleNatives()
         renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(media != nil ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
@@ -1382,7 +1383,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         syncShaderLibrary()
         themeStats.contextRefreshes += 1
         setTheme(context.theme, force: true, rebuilds: true)
-        if let e = focused { focus(e) }
+        guard let e = focused else { return }
+        if e === restored { _ = takeFirstResponder(for: e) }
+        if !focusRing.isHidden { drawFocusRing(around: e) }
     }
 
     func syncShaderLibrary() {

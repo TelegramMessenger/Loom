@@ -86,17 +86,29 @@ extension LoomView {
             focusRing.isHidden = true
             return
         }
-        if e.kind == .textField || e.kind.isFieldInput, let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
-            window?.makeFirstResponder(responder)
+        guard takeFirstResponder(for: e) else {
             focusRing.isHidden = true
             focusRing.removeFromSuperlayer()
             return
-        } else if e.kind == .textField, let field = textField(for: e) {
+        }
+        revealFocused()
+    }
+
+    func holdsFirstResponder(for e: Element) -> Bool {
+        e.kind == .textField || e.kind.isFieldInput ? focusedInputElement === e : window?.firstResponder === self
+    }
+
+    func takeFirstResponder(for e: Element) -> Bool {
+        if e.kind == .textField || e.kind.isFieldInput, let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
+            window?.makeFirstResponder(responder)
+            return false
+        }
+        if e.kind == .textField, let field = textField(for: e) {
             window?.makeFirstResponder(field)
         } else {
             window?.makeFirstResponder(self)
         }
-        revealFocused()
+        return true
     }
 
     func revealFocused() {
@@ -116,6 +128,10 @@ extension LoomView {
             }
             parent = ancestor.layoutParent
         }
+        drawFocusRing(around: e)
+    }
+
+    func drawFocusRing(around e: Element) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         focusRing.borderColor = theme.color(nil, default: "accent").copy(alpha: 0.6)
