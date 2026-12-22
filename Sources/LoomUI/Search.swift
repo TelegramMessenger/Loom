@@ -771,6 +771,11 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         }
         onText?(trimmed.trimmingCharacters(in: .whitespacesAndNewlines))
         report()
+        showTypedText()
+    }
+
+    private func showTypedText() {
+        guard let input else { return }
         if editorOnly {
             layoutInput()
             if !loomStateChanging { publishLoomChrome(animated: false) }
@@ -797,6 +802,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         selectionAnchor = nil
+        if input?.hasMarkedText() == true { showTypedText() }
     }
 
     private func moveVisually(_ input: NSTextView, command: Selector) -> Bool {

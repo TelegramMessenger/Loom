@@ -170,6 +170,16 @@ final class TokenizedInputTests: XCTestCase {
         XCTAssertEqual(v.query, "Hello")
     }
 
+    func testComposedTextHidesThePlaceholderUntilItIsCancelled() {
+        let (w, v) = make()
+        defer { w.close() }
+        let notFound = NSRange(location: NSNotFound, length: 0)
+        v.input.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+        XCTAssertTrue(v.placeholder.isHidden)
+        v.input.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        XCTAssertFalse(v.placeholder.isHidden)
+    }
+
     func testAnimatedChangesUseLegacyTimings() {
         let (_, v) = make()
         v.addTokens(tokens(["Alice", "Bob"]), animated: false)

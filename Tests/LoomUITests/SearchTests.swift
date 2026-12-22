@@ -151,6 +151,40 @@ final class SearchTests: XCTestCase {
         w.close()
     }
 
+    func testComposedTextHidesThePlaceholderUntilItIsCancelled() {
+        let (w, v) = make()
+        defer { w.close() }
+        v.change(state: .focus, animated: false)
+        let input = v.textInput
+        let notFound = NSRange(location: NSNotFound, length: 0)
+        input.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+        XCTAssertTrue(v.placeholder.isHidden)
+        input.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        XCTAssertFalse(v.placeholder.isHidden)
+    }
+
+    func testComposedTextReachesTheDocumentChrome() throws {
+        let document = try Document(data: LoomCompiler.compile("""
+        state facts = [:]
+        on searchChrome(value, animated) { facts = value }
+        Rect().frame(width: 80, height: 30)
+        """).encoded())
+        let (w, styled) = make()
+        defer { w.close() }
+        let field = LoomSearchField(frame: styled.frame, style: styled.style, editorOnly: true)
+        let presentation = field.makeLoomPresentation(document: document)
+        func hasText() -> Value? {
+            guard case let .record(facts)? = presentation.runtime.value(of: "facts") else { return nil }
+            return facts["hasText"]
+        }
+        let notFound = NSRange(location: NSNotFound, length: 0)
+        XCTAssertEqual(hasText(), .bool(false))
+        field.textInput.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+        XCTAssertEqual(hasText(), .bool(true))
+        field.textInput.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        XCTAssertEqual(hasText(), .bool(false))
+    }
+
     func testEscapeClearsAndCloses() {
         let (w, v) = make()
         v.change(state: .focus, animated: false)

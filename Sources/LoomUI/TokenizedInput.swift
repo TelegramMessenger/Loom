@@ -761,7 +761,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         return true
     }
 
-    private func textChanged() {
+    private func showPlaceholder() {
         let hidden = !input.string.isEmpty
         if placeholder.isHidden != hidden {
             CATransaction.begin()
@@ -769,6 +769,10 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
             placeholder.isHidden = hidden
             CATransaction.commit()
         }
+    }
+
+    private func textChanged() {
+        showPlaceholder()
         if input.window?.firstResponder === input { setFocused(true) }
         onText?(input.string)
         selectedIndex = nil
@@ -788,6 +792,10 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public func textDidChange(_ notification: Notification) {
         LoomSingleLineEditor.normalize(input)
         textChanged()
+    }
+
+    public func textViewDidChangeSelection(_ notification: Notification) {
+        if input.hasMarkedText() { showPlaceholder() }
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
