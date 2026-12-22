@@ -145,17 +145,17 @@ final class Reorder {
             index = reached
         }
         guard index != hole else { return }
-        var before: [ObjectIdentifier: CGPoint] = [:]
+        var before: [ObjectIdentifier: (link: ElementLink, origin: CGPoint)] = [:]
         for other in loop.children where other !== row {
             let at = Self.slot(other).origin, shift = slide(of: other, at: time)
-            before[ObjectIdentifier(other)] = CGPoint(x: at.x + shift.x, y: at.y + shift.y)
+            before[ObjectIdentifier(other)] = (other.link, CGPoint(x: at.x + shift.x, y: at.y + shift.y))
         }
         let left = gapSlide(at: time), old = CGPoint(x: slot.minX + left.x, y: slot.minY + left.y)
         guard shift(to: index, in: size) else { return }
         slides = [:]
         for other in loop.children {
             let id = ObjectIdentifier(other)
-            if let start = before[id] { slides[id] = slide(from: start, to: Self.slot(other).origin, at: time) }
+            if let start = before[id], start.link === other.link { slides[id] = slide(from: start.origin, to: Self.slot(other).origin, at: time) }
         }
         gapSliding = slide(from: old, to: slot.origin, at: time)
     }

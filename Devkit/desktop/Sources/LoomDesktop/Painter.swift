@@ -159,20 +159,21 @@ final class Painter {
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
-        let swipe = swipes.swipe(e)
-        if let swipe { paint(swipe, under: e, canvas) }
-        defer { if let swipe { paint(swipe, beside: e, canvas) } }
         var c = canvas
-        let shown = animated(e)
+        let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
+        var beside = c
         if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
         let frame = shown?.frame ?? e.frame
-        if let shown {
-            c.t = Affine.translation(swipe == nil ? 0 : Double(swipes.offset(e)), 0).then(shown.turn.pose(frame)).then(canvas.t)
+        if shown != nil || swipe != nil || look.moves(e) {
+            beside.t = (shown?.turn.pose(frame) ?? Self.pose(e)).then(canvas.t)
+            c.t = swipe == nil ? beside.t : Affine.translation(Double(swipes.offset(e)), 0).then(beside.t)
         } else {
-            c.t = swipe != nil || look.moves(e) ? pose(e).then(canvas.t) : canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
+            c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
+        if let swipe { paint(swipe, under: e, on: beside, at: c.t) }
+        defer { if let swipe { paint(swipe, beside) } }
         if let press = presses.current(e, at: time) {
             let x = Double(frame.width) / 2, y = Double(frame.height) / 2
             c.t = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(c.t)
@@ -460,7 +461,7 @@ final class Painter {
         }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
         guard let shown = look.changes else { return draw(placed, e, c) }
-        if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, at: time) { contentSteps += 1 }
+        if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), at: time) { contentSteps += 1 }
         if let roll = shown.roll {
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
         } else if let swap = shown.swap {
@@ -845,7 +846,7 @@ final class Painter {
         func icon(_ name: String) {
             guard let size = images.size(name) else { return }
             let x = ((d - size.width) / 2).rounded() + s.iconOffset.x, y = ((d - size.height) / 2).rounded() + s.iconOffset.y
-            image(e, name, c, CGRect(origin: CGPoint(x: x, y: y), size: size), Radii())
+            image(e, face(e, name), c, CGRect(origin: CGPoint(x: x, y: y), size: size), Radii())
         }
         func ring() {
             let progress = max(0, min(1, Double(s.progress ?? s.value))), shown = s.twist ? max(progress, 0.05) : progress

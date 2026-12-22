@@ -32,10 +32,11 @@ final class ShownContent {
         return follows
     }
 
-    func show(_ next: Typesetter.Placed, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, at time: Double) -> Bool {
-        let s = e.style, follows = follows(e, turn), old = text
-        let count = old?.placed.block === next.block ? old?.count : s.counterCount
+    func show(_ next: Typesetter.Placed, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, at time: Double) -> Bool {
+        let s = e.style, follows = follows(e, turn), before = text
+        let count = before?.placed.block === next.block ? before?.count : s.counterCount
         let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY))
+        let old = moves ? before.map { Text(placed: $0.placed, count: $0.count, frame: shown.frame) } : before
         text = shown
         if !follows || swap?.isRunning(at: time) == false { swap = nil }
         if !follows || roll?.isRunning(at: time) == false { roll = nil }

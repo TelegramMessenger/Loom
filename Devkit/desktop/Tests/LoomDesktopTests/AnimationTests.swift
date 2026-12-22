@@ -138,6 +138,25 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(resized.wake)
     }
 
+    func testARecycledRowStartsWithItsOwnLook() throws {
+        let stage = try Stage("""
+        ScrollView { List(spacing: 0) { for row in range(400) key row {
+            ZStack(alignment: row % 2 == 0 ? .leading : .trailing) {
+                Rect().fill(row % 2 == 0 ? "#ff0000" : "#0000ff").frame(width: 20, height: 20).animation(duration: 1, curve: "linear")
+            }.frame(height: 20).fillWidth().opacity(row % 3 == 0 ? 0.5 : 1).animation(duration: 1, curve: "linear").id("\\(row)")
+        } } }.fillWidth().fillHeight().id("scroll")
+        """)
+        XCTAssertNil(stage.draw(0))
+        let scroll = try XCTUnwrap(stage.find("scroll"))
+        var names: [ObjectIdentifier: Set<String>] = [:]
+        for frame in 1...20 {
+            scroll.scrollOffset.y = CGFloat(frame) * 210
+            XCTAssertNil(stage.draw(Double(frame) / 60), "\(frame)")
+            scroll.forEachDescendant { if $0.kind == .zstack, !$0.style.id.isEmpty { names[ObjectIdentifier($0), default: []].insert($0.style.id) } }
+        }
+        XCTAssertTrue(names.values.contains { $0.count > 1 })
+    }
+
     func testRowsMovedTogetherWithTheScrollOffsetStayInPlace() throws {
         let stage = try Stage("""
         state lead = 0

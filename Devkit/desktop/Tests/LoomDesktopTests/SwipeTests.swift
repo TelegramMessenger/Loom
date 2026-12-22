@@ -13,8 +13,13 @@ final class SwipeTests: XCTestCase {
     trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "color": .red]]
     """
 
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
+    private let reportsLift = Screen.reportsLift
+
+    override func setUp() { Screen.reportsLift = true }
+    override func tearDown() { Screen.reportsLift = reportsLift }
+
+    private func open(_ source: String, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
         (events, now) = ([], 0)
         screen.clock.uptime = { [unowned self] in self.now }
         screen.emitted = { name, arguments in
@@ -61,7 +66,59 @@ final class SwipeTests: XCTestCase {
         return stride(from: CGFloat(0), to: 300, by: 1).first { x in screen.hit(CGPoint(x: x + 0.5, y: CGFloat(row) * 50 + 25)) { $0.style.id == id } != nil } ?? 300
     }
 
+    private func edge(_ screen: Screen) -> CGFloat {
+        stride(from: CGFloat(299), through: 0, by: -1).first { x in screen.hit(CGPoint(x: x + 0.5, y: 25)) { $0.style.id == "row0" } != nil } ?? -1
+    }
+
     private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
+
+    func testReducedMotionOpensTheRowAtOnce() throws {
+        let source = "VStack(spacing: 0) { Rect().frame(height: 50).fillWidth().opacity(env.reduceMotion ? 1 : 0.9).id(\"row0\").reveal(\(Self.options)) { emit(\"swipe\", action) } Spacer() }"
+        for reduced in [false, true] {
+            let screen = try open(source, state: ["env.reduceMotion": .bool(reduced)])
+            swipe(screen, by: -100)
+            let atOnce = left(screen, 0), right = edge(screen)
+            pass(screen, 3)
+            XCTAssertEqual(atOnce, left(screen, 0))
+            XCTAssertEqual(right == edge(screen), reduced)
+        }
+    }
+
+    func testARowsOptionsFollowItsAnimatedPlace() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), icons = folder.appendingPathComponent("icons")
+        try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path d=\"M0 0h24v24H0z\"/></svg>".write(to: icons.appendingPathComponent("pin.svg"), atomically: true, encoding: .utf8)
+        let file = folder.appendingPathComponent("row.loom")
+        try """
+        state gone = false
+        VStack(spacing: 0) {
+            Rect().frame(height: gone ? 0 : 100).fillWidth()
+            Rect().frame(height: 50).fillWidth().animation(duration: 1, curve: "linear")
+                .reveal(trailing: [["id": "pin", "title": "Pin", "icon": "pin"]]) { emit("swipe", action) }
+            Spacer()
+        }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let screen = try Screen(Options([file.path, "--icons", icons.path, "--size", "300x200"]))
+        var drawn = CGRect.null
+        now = 0
+        screen.clock.uptime = { [unowned self] in self.now }
+        screen.draw { name, canvas, rect in
+            if name == "pin" { drawn = canvas.t.bounds(rect) }
+            return true
+        }
+        pass(screen, 0)
+        swipe(screen, 125, by: -100)
+        pass(screen, 3)
+        let rest = drawn
+        XCTAssertFalse(rest.isNull)
+        screen.change(0) { $0.set("gone", .bool(true)) }
+        pass(screen, 0)
+        pass(screen, 0.5)
+        XCTAssertEqual(drawn.minY, rest.minY - 50, accuracy: 0.5)
+        pass(screen, 1)
+        XCTAssertEqual(drawn.minY, rest.minY - 100, accuracy: 0.5)
+    }
 
     func testASwipeShowsTheOptionsAndAClickRunsOneOnce() throws {
         let screen = try list()

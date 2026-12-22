@@ -33,6 +33,7 @@ final class ReorderTests: XCTestCase {
 
     private func open(_ source: String, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
+        screen.clock.uptime = { 0 }
         screen.emitted = { name, args in
             self.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
@@ -277,6 +278,44 @@ final class ReorderTests: XCTestCase {
             XCTAssertEqual(scroll.scrollOffset.y, 2400, list)
             XCTAssertEqual(ids(screen, [CGPoint(x: 100, y: 20), CGPoint(x: 100, y: 140)]), "610", list)
         }
+    }
+
+    func testARecycledRowDoesNotFlyAcrossTheList() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            ScrollView { List(spacing: 0) { for row in range(400) key row { Rect().frame(width: 200, height: 40).id("\\(row)") }.onMove { emit("move", from, to) } } }.frame(width: 200, height: 160)
+            Rect().frame(width: 200, height: 40)
+        }
+        """)
+        press(screen, 100, 20)
+        var names: [ObjectIdentifier: Set<String>] = [:]
+        for _ in 1...60 {
+            drag(screen, 100, 200)
+            time += 0.01
+            screen.frame(size, scale: 1, time: time)
+            let reorder = try XCTUnwrap(screen.reorder)
+            for row in reorder.loop.children {
+                XCTAssertLessThanOrEqual(abs(reorder.slide(of: row, at: time).y), 80)
+                if let rect = row.layoutChildren.first { names[ObjectIdentifier(row), default: []].insert(rect.style.id) }
+            }
+        }
+        XCTAssertTrue(names.values.contains { $0.count > 1 })
+    }
+
+    func testADragInsideAHeldChipKeepsTheDragWhenTheHoldIsDue() throws {
+        let screen = try open("""
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) { for chip in ["a", "b"] key chip { Rect().frame(width: 50, height: 40).id(chip).onDrag { emit("drag", ended) } }.onMove(hold: true) { emit("move", from, to) } }
+            Spacer()
+        }
+        """)
+        press(screen, 25, 20)
+        drag(screen, 35, 20)
+        XCTAssertNil(screen.reorder)
+        settle(screen)
+        XCTAssertNil(screen.reorder)
+        release(screen, 35, 20)
+        XCTAssertEqual(events, ["drag false", "drag true"])
     }
 
     func testEscapeInAScrolledLazyListKeepsItsPlace() throws {

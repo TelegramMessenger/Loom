@@ -156,6 +156,7 @@ final class Screen: LoomRuntimeDelegate {
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
+        painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         made.runtime.activateSources()
         return made
     }
@@ -443,6 +444,14 @@ final class Screen: LoomRuntimeDelegate {
         window(e).inverse?.apply(p).applying(.init(translationX: painter.swipes.offset(e), y: 0))
     }
 
+    static var reportsLift: Bool = {
+        #if os(Windows)
+        return false
+        #else
+        return true
+        #endif
+    }()
+
     private func swipe(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         let swipes = painter.swipes, now = clock.now
         if precise, swipes.tracks || scrollRouter.isClaimed(at: now) {
@@ -451,7 +460,7 @@ final class Screen: LoomRuntimeDelegate {
             return true
         }
         if dy != 0, abs(dy) >= abs(dx) { swipes.close() }
-        guard precise, abs(dx) > abs(dy), painter.reorder?.isLifted != true, !scrollRouter.isLocked(at: now) else { return false }
+        guard precise, Self.reportsLift, abs(dx) > abs(dy), painter.reorder?.isLifted != true, !scrollRouter.isLocked(at: now) else { return false }
         let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
         let strip = hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 }?.element
         let row = held ?? hit(runtime.root, p) { e, local in
@@ -646,6 +655,10 @@ final class Screen: LoomRuntimeDelegate {
         gesture = g
         guard let values else { return }
         cancelLongPress()
+        if let reorder = painter.reorder, reorder.isPending {
+            reorder.cancelHold?()
+            painter.reorder = nil
+        }
         painter.pressed = nil
         painter.presses.end(at: clock.now)
         runtime.perform(action: action, on: e, arguments: values)

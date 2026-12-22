@@ -122,6 +122,7 @@ final class RowSwipes {
     private let images: Images
     private let clock: Clock
     var perform: (Int32, Element, [Value]) -> Void = { _, _, _ in }
+    var reducesMotion: () -> Bool = { false }
     private(set) var open: RowSwipe?
     private var closing: [RowSwipe] = []
     private var gesture: Gesture?
@@ -187,7 +188,7 @@ final class RowSwipes {
             swipe.catchUp(to: now)
             swipe.samples.add(swipe.samples.translation + dx, at: now)
             swipe.motion.change(translation: Double(swipe.samples.translation * swipe.direction), velocity: Double(swipe.samples.velocity(at: now) * swipe.direction),
-                                distanceFromCommitEdge: .greatestFiniteMagnitude)
+                                distanceFromCommitEdge: .greatestFiniteMagnitude, reduceMotion: reducesMotion())
         case .drag(let e, var samples):
             samples.add(samples.translation + dx, at: now)
             gesture = .drag(e, samples)
@@ -207,7 +208,7 @@ final class RowSwipes {
             guard let swipe = open else { return }
             swipe.catchUp(to: now)
             let translation = Double(swipe.samples.translation * swipe.direction), velocity = Double(swipe.samples.velocity(at: now) * swipe.direction)
-            if swipe.motion.end(translation: translation, velocity: velocity, cancelled: cancelled), let option = swipe.primary { deliver(swipe, option) }
+            if swipe.motion.end(translation: translation, velocity: velocity, cancelled: cancelled, animated: !reducesMotion()), let option = swipe.primary { deliver(swipe, option) }
         case let .drag(e, samples): report(e, samples, cancelled ? "cancelled" : "ended", now)
         case let .view(e, moved):
             guard !cancelled, abs(moved) > 50, !e.style.disabled, let action = e.style.onSwipe else { return }
@@ -269,7 +270,7 @@ final class RowSwipes {
                 swipe.layout = layout(options, swipe.direction, size: swipe.layout.size, pills: fields["style"]?.asString == "pills")
                 swipe.motion.configure(swipe.layout.parameters(isDestructive: swipe.primary?.destructive ?? false))
                 if swipe.motion.state == .open || swipe.motion.state == .settling(open: true) {
-                    swipe.motion.settle(to: swipe.motion.parameters.openDistance, velocity: swipe.motion.body.velocity, animated: true)
+                    swipe.motion.settle(to: swipe.motion.parameters.openDistance, velocity: swipe.motion.body.velocity, animated: !reducesMotion())
                 }
             }
             if swipe.awaitsUpdate { settle(swipe) }
@@ -324,7 +325,7 @@ final class RowSwipes {
         swipe.catchUp(to: clock.now)
         swipe.pressed = nil
         swipe.awaitsUpdate = false
-        swipe.motion.settle(to: 0, velocity: swipe.filling ? 0 : swipe.motion.body.velocity, animated: true)
+        swipe.motion.settle(to: 0, velocity: swipe.filling ? 0 : swipe.motion.body.velocity, animated: !reducesMotion())
         loom_host_redraw()
     }
 
@@ -333,7 +334,7 @@ final class RowSwipes {
         swipe.delivered = true
         if option.fill {
             swipe.refills = false
-            swipe.motion.settle(to: Double(swipe.layout.size.width + 74), velocity: swipe.motion.body.velocity, animated: true, filling: true)
+            swipe.motion.settle(to: Double(swipe.layout.size.width + 74), velocity: swipe.motion.body.velocity, animated: !reducesMotion(), filling: true)
         } else if option.closeOnUpdate {
             swipe.awaitsUpdate = true
             clock.schedule(0.5) { [weak self, weak swipe] in
@@ -373,23 +374,21 @@ final class RowSwipes {
 }
 
 extension Painter {
-    func paint(_ swipe: RowSwipe, under e: Element, _ canvas: Canvas) {
+    func paint(_ swipe: RowSwipe, under e: Element, on canvas: Canvas, at row: Affine) {
         let header = swipe.layout.header(swipe.motion)
         guard header.surfaceOpacity > 0, let fields = SwipeOption.fields(e), let ink = palette.ink(fields["surface"].flatMap { ColorRef($0) }) else { return }
         let inset = CGFloat(fields["surfaceInset"]?.asDouble ?? 3), bounds = CGRect(origin: .zero, size: swipe.layout.size)
         guard bounds.width > 2 * inset, bounds.height > 2 * inset else { return }
         var c = canvas
-        c.t = pose(e).then(canvas.t)
+        c.t = row
         c.alpha *= Double(header.surfaceOpacity)
         c.fill(bounds.insetBy(dx: inset, dy: inset), Radii(fields["surfaceRadius"]?.asDouble ?? 14).clamped(bounds.size), ink)
     }
 
-    func paint(_ swipe: RowSwipe, beside e: Element, _ canvas: Canvas) {
+    func paint(_ swipe: RowSwipe, _ canvas: Canvas) {
         let layout = swipe.layout, header = layout.header(swipe.motion)
         guard header.distance > 0 else { return }
-        var base = canvas
-        base.t = Self.pose(e).then(canvas.t)
-        base.clipping(header.strip, Radii()) { strip in
+        canvas.clipping(header.strip, Radii()) { strip in
             for index in swipe.direction > 0 ? Array(swipe.options.indices.reversed()) : Array(swipe.options.indices) {
                 let frame = layout.buttonFrame(swipe.motion, index, distance: header.distance)
                 guard frame.opacity > 0 else { continue }

@@ -105,6 +105,17 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(try push.shown().swap?.entering(at: 1), LoomContentPose(opacity: 0))
     }
 
+    func testChangedTextDoesNotMoveTwiceInsideAnAnimatedFrame() throws {
+        for (modifier, moves) in [("", true), (".animation(duration: 1)", false)] {
+            let stage = try Stage("state text = \"a long line\"\nVStack { Text(text).contentTransition(\"fade\")\(modifier) }.fillWidth()")
+            XCTAssertNil(stage.paint(at: 0))
+            stage.set("text", "x")
+            XCTAssertNotNil(stage.paint(at: 1))
+            let shown = try stage.shown(), leaving = try XCTUnwrap(shown.swap?.leaving(at: 1).first)
+            XCTAssertEqual(leaving.content.origin != shown.frame.origin, moves, modifier)
+        }
+    }
+
     func testTextThatWasNotOnTheScreenDoesNotAnimate() throws {
         let stage = try Stage("state n = 1\nstate shown = true\nVStack { Text(\"\\(n)\").counter().opacity(shown ? 1 : 0) }")
         XCTAssertNil(stage.paint(at: 0))

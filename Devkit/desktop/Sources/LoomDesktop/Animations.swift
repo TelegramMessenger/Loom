@@ -121,6 +121,7 @@ struct Shown {
 final class Animations {
     private final class Motion {
         weak var element: Element?
+        let link: ElementLink
         let host: ObjectIdentifier?
         var paint = 0
         var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
@@ -128,6 +129,7 @@ final class Animations {
 
         init(_ e: Element, _ look: Shown) {
             element = e
+            link = e.link
             host = e.layoutParent.map(ObjectIdentifier.init)
             center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
             size = Track(look.frame.size)
@@ -173,6 +175,8 @@ final class Animations {
         carried = false
     }
 
+    func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running } ?? false }
+
     func scrolled(_ e: Element) -> Bool {
         guard !nodes.isEmpty else { return false }
         let id = ObjectIdentifier(e)
@@ -182,7 +186,7 @@ final class Animations {
 
     func shown(_ e: Element, _ look: Shown) -> (look: Shown, running: Bool) {
         let id = ObjectIdentifier(e), s = e.style
-        guard let motion = motions[id], motion.element === e, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
+        guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
             let made = Motion(e, look)
             made.paint = paint
             motions[id] = made
