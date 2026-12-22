@@ -166,6 +166,55 @@ final class LoomPageTransitionTests: XCTestCase {
         XCTAssertTrue(header.superview === stage)
     }
 
+    func testHeaderShownAgainDuringItsDismissalStaysOnTheStage() {
+        assertHeaderSurvivesItsDismissal { header, frame in
+            header.frame = frame
+        }
+    }
+
+    func testHeaderShownAgainWithItsOwnPositionAnimationStaysOnTheStage() {
+        assertHeaderSurvivesItsDismissal { header, frame in
+            XCTAssertNotNil(header.layer?.animation(forKey: "position"))
+            header.frame = frame
+            let show = CABasicAnimation(keyPath: "position")
+            show.fromValue = NSValue(point: NSPoint(x: frame.minX, y: -frame.height))
+            show.duration = LoomNavigationStage.headerMotion.duration
+            header.layer?.add(show, forKey: "position")
+        }
+    }
+
+    private func assertHeaderSurvivesItsDismissal(place: (NSView, NSRect) -> Void, file: StaticString = #filePath, line: UInt = #line) {
+        let stage = LoomNavigationStage(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let window = NSWindow(contentRect: stage.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = stage
+        window.orderFront(nil)
+        defer { window.close() }
+        let shown = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 40))
+        let dismissed = NSView(frame: NSRect(x: 0, y: 40, width: 800, height: 40))
+        for header in [shown, dismissed] {
+            header.wantsLayer = true
+            stage.addSubview(header)
+        }
+        CATransaction.flush()
+        for header in [shown, dismissed] {
+            LoomNavigationStage.dismissHeader(header, height: 40, animated: true)
+        }
+        CATransaction.flush()
+
+        let headers = [LoomNavigationStage.Header(view: shown, height: 40, realHeight: 40)]
+        stage.layoutHeaders(headers, x: 0, width: 800, place: place)
+        stage.raiseHeaders(headers)
+        let deadline = Date().addingTimeInterval(5)
+        while dismissed.superview != nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        XCTAssertNil(dismissed.superview, file: file, line: line)
+        XCTAssertTrue(shown.superview === stage, file: file, line: line)
+    }
+
     private func expected(incomingFrom: CGFloat, incomingTo: CGFloat, outgoingFrom: CGFloat, outgoingTo: CGFloat) -> LoomTransitionPlan {
         LoomTransitionPlan(incomingFrom: incomingFrom, incomingTo: incomingTo, outgoingFrom: outgoingFrom, outgoingTo: outgoingTo)
     }

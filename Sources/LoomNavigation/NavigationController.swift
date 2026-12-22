@@ -223,14 +223,14 @@ public final class LoomNavigationStage: NSView {
     public static var headerMotion = standardHeaderMotion
 
     private final class AnimationCompletion: NSObject, CAAnimationDelegate {
-        private let completion: (Bool) -> Void
+        var completion: ((Bool) -> Void)?
 
         init(_ completion: @escaping (Bool) -> Void) {
             self.completion = completion
         }
 
         func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
-            completion(flag)
+            completion?(flag)
         }
     }
 
@@ -279,10 +279,15 @@ public final class LoomNavigationStage: NSView {
         var bottom: CGFloat = 0
         for header in headers {
             let top = max(reserved, bottom)
+            let dismissal = header.view.layer?.animation(forKey: Self.positionKey)?.delegate as? AnimationCompletion
+            dismissal?.completion = nil
             if header.view.superview !== self {
                 addSubview(header.view)
             }
             place(header.view, NSRect(x: x, y: top, width: width, height: header.realHeight))
+            if let dismissal, header.view.layer?.animation(forKey: Self.positionKey)?.delegate === dismissal {
+                header.view.layer?.removeAnimation(forKey: Self.positionKey)
+            }
             bottom = top + header.realHeight
             reserved += header.height
         }
