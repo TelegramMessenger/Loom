@@ -122,6 +122,7 @@ final class GPUIColors {
 final class GPUILayerStyle {
     var cornerRadius: CGFloat = 0
     var maskedCorners = CACornerMask(rawValue: 15)
+    var isContinuous = false
     var background: UInt32 = 0
     var borderWidth: CGFloat = 0
     var border: UInt32 = 0
@@ -129,7 +130,10 @@ final class GPUILayerStyle {
 
     init(_ shown: CALayer, casts: Bool, colors: GPUIColors) {
         cornerRadius = shown.cornerRadius
-        if cornerRadius > 0 { maskedCorners = shown.maskedCorners }
+        if cornerRadius > 0 {
+            maskedCorners = shown.maskedCorners
+            isContinuous = shown.loomContinuousCorners
+        }
         background = colors.color(shown.backgroundColor)
         borderWidth = shown.borderWidth
         if borderWidth > 0 { border = colors.color(shown.borderColor) }
@@ -268,6 +272,7 @@ final class GPUILayerState {
 
     var cornerRadius: CGFloat { style.cornerRadius }
     var maskedCorners: CACornerMask { style.maskedCorners }
+    var isContinuous: Bool { style.isContinuous }
     var background: UInt32 { style.background }
     var borderWidth: CGFloat { style.borderWidth }
     var border: UInt32 { style.border }
@@ -459,6 +464,7 @@ final class GPUILayerState {
         if sample.cornerRadius != Double(cornerRadius) {
             readStyle?.cornerRadius = CGFloat(sample.cornerRadius)
             readStyle?.maskedCorners = sample.cornerRadius > 0 ? layer.maskedCorners : CACornerMask(rawValue: 15)
+            readStyle?.isContinuous = sample.cornerRadius > 0 && layer.loomContinuousCorners
         }
         return true
     }
@@ -470,7 +476,7 @@ final class GPUILayerState {
             && geometry.position == other.geometry.position && geometry.anchor == other.geometry.anchor && geometry.zPosition == other.geometry.zPosition
             && geometry.isFlipped == other.geometry.isFlipped && CATransform3DEqualToTransform(geometry.transform, other.geometry.transform)
             && CATransform3DEqualToTransform(geometry.sublayerTransform, other.geometry.sublayerTransform)
-            && masksToBounds == other.masksToBounds && cornerRadius == other.cornerRadius && maskedCorners == other.maskedCorners
+            && masksToBounds == other.masksToBounds && cornerRadius == other.cornerRadius && maskedCorners == other.maskedCorners && isContinuous == other.isContinuous
             && background == other.background && borderWidth == other.borderWidth && border == other.border
             && contents?.value === other.contents?.value && drawing?.value === other.drawing?.value
             && contents?.rect == other.contents?.rect && contents?.center == other.contents?.center

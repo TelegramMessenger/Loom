@@ -1,6 +1,6 @@
 use super::frame::{Glyph, Record, Texture, floats, scalar, word};
 use anyhow::{Context, Result, ensure};
-use gpui::{DevicePixels, Size};
+use gpui::{CornerCurve, DevicePixels, Size};
 use std::rc::Rc;
 use tiny_skia::Transform;
 
@@ -14,6 +14,7 @@ pub(super) struct Item {
     pub op: u32,
     at: usize,
     len: usize,
+    curve: Option<CornerCurve>,
     pub end: usize,
     pub split: usize,
     pub image: Option<Rc<Texture>>,
@@ -161,6 +162,7 @@ impl List {
         &mut self,
         op: u32,
         raw: &[u8],
+        curve: Option<CornerCurve>,
         image: Option<Rc<Texture>>,
         path: Option<Rc<[u8]>>,
         text: Option<Rc<[Glyph]>>,
@@ -170,6 +172,7 @@ impl List {
             op,
             at: self.bytes.len(),
             len: raw.len(),
+            curve,
             end: 0,
             split: 0,
             local: local_area(op, &raw[8..], path.as_ref()),
@@ -285,7 +288,8 @@ impl List {
             .iter()
             .map(|item| Record {
                 op: item.op,
-                p: &self.bytes[item.at + 8..item.at + item.len],
+                p: &self.bytes[item.at + 8..item.at + item.len - 4 * item.curve.is_some() as usize],
+                curve: item.curve.unwrap_or_default(),
                 end: item.end,
                 split: item.split,
                 image: item.image.as_ref(),

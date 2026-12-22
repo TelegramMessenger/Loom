@@ -120,7 +120,7 @@ fn outline<'a>(item: &Record<'a>) -> Option<&'a [u8]> {
     }
 }
 
-fn panel(items: &[Record], range: Range<usize>) -> Option<Vec<u8>> {
+fn panel(items: &[Record], range: Range<usize>) -> Option<(Vec<u8>, CornerCurve)> {
     let first = &items[range.start];
     let shape = outline(first)?;
     let base = if first.op == 7 {
@@ -128,18 +128,18 @@ fn panel(items: &[Record], range: Range<usize>) -> Option<Vec<u8>> {
     } else {
         first
     };
-    let covers = |inner: &[u8]| {
+    let covers = |base: &Record, inner: &[u8]| {
         let [x, y, w, h] = floats(shape, 0);
         let [bx, by, bw, bh] = floats(inner, 0);
         let square = floats::<4>(inner, 16) == [0.; 4];
-        (inner == shape || square) && bx <= x && by <= y && bx + bw >= x + w && by + bh >= y + h
+        (inner == shape && base.curve == first.curve || square) && bx <= x && by <= y && bx + bw >= x + w && by + bh >= y + h
     };
-    if base.op != 3 || word(base.p, 32) & 255 != 255 || !covers(outline(base)?) {
+    if base.op != 3 || word(base.p, 32) & 255 != 255 || !covers(base, outline(base)?) {
         return None;
     }
     let mut i = range.start;
     while i < range.end {
-        if outline(&items[i])? != shape {
+        if outline(&items[i])? != shape || items[i].curve != first.curve {
             return None;
         }
         i = items[i].end + 1;
@@ -147,7 +147,7 @@ fn panel(items: &[Record], range: Range<usize>) -> Option<Vec<u8>> {
     let mut quad = vec![0; 64];
     quad[..32].copy_from_slice(shape);
     quad[32..36].fill(255);
-    Some(quad)
+    Some((quad, first.curve))
 }
 
 impl Painter<'_, '_> {
@@ -355,7 +355,7 @@ impl Painter<'_, '_> {
                 uv,
                 mask_offset,
                 opacity: state.alpha,
-                rounded: (item.op == 7).then(|| state.shape(item.p)),
+                rounded: (item.op == 7).then(|| state.shape(item)),
                 style: if item.op == 72 {
                     gpu::Style::Blend(word(item.p, 0))
                 } else {
@@ -391,7 +391,12 @@ impl Painter<'_, '_> {
             return Ok(());
         }
         let panel = panel(self.items, i + 1..item.end);
-        let panel = panel.as_deref().map(|quad| [Record::leaf(3, quad)]);
+        let panel = panel.as_ref().map(|(quad, curve)| {
+            [Record {
+                curve: *curve,
+                ..Record::leaf(3, quad)
+            }]
+        });
         let (items, range) = match &panel {
             Some(quad) => (&quad[..], 0..1),
             None => (self.items, i + 1..item.end),
@@ -472,16 +477,11 @@ impl Painter<'_, '_> {
             };
         match item.op {
             7 => {
-                let (bounds, radii) = state.shape(item.p);
-                state = state.with_content_mask(bounds);
-                if radii != Radii::default() {
-                    if simple
-                        && state
-                            .shape(&single.p[if single.op == 5 { 16 } else { 0 }..])
-                            .0
-                            == bounds
-                    {
-                        state.rounded = Some((bounds, radii));
+                let clip = state.shape(item);
+                state = state.with_content_mask(clip.bounds);
+                if clip.is_rounded() {
+                    if simple && state.shape(single).fits_inside_corners_of(&clip) {
+                        state.rounded = Some(clip);
                     } else {
                         return self.isolate(scene, state, i);
                     }

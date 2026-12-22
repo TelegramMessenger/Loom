@@ -1,8 +1,9 @@
 use super::*;
 use frame::*;
 use gpui::{
-    AtlasTextureKind, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, MonochromeSprite, PolychromeSprite, Quad,
-    ScaledPixels as Px, Shadow, SpriteAnimationId, linear_color_stop, linear_gradient, point, rgba,
+    AtlasTextureKind, AtlasTile, Background, Bounds, ContentMask, CornerCurve, Corners, Edges,
+    MonochromeSprite, PolychromeSprite, Quad, ScaledPixels as Px, Shadow, SpriteAnimationId,
+    linear_color_stop, linear_gradient, point, rgba,
 };
 use std::ops::Range;
 use tiny_skia::Transform;
@@ -18,6 +19,23 @@ pub(super) use groups::shadow_sigma;
 type Rect = Bounds<Px>;
 type Radii = Corners<Px>;
 
+#[derive(Clone, Copy)]
+struct Shape {
+    bounds: Rect,
+    radii: Radii,
+    curve: CornerCurve,
+}
+
+impl Shape {
+    fn is_rounded(&self) -> bool {
+        self.radii != Radii::default()
+    }
+
+    fn fits_inside_corners_of(&self, clip: &Shape) -> bool {
+        self.bounds == clip.bounds && (self.curve == clip.curve || !self.is_rounded())
+    }
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Bounds::new(point(Px(x), Px(y)), size(Px(w), Px(h)))
 }
@@ -27,7 +45,7 @@ struct State {
     matrix: Transform,
     clip: Rect,
     alpha: f32,
-    rounded: Option<(Rect, Radii)>,
+    rounded: Option<Shape>,
 }
 
 impl State {
@@ -42,56 +60,52 @@ impl State {
         }
     }
 
-    fn shape(self, p: &[u8]) -> (Rect, Radii) {
+    fn shape(self, item: &Record) -> Shape {
+        let p = &item.p[if item.op == 5 { 16 } else { 0 }..];
         let m = self.matrix;
         let [x, y, w, h] = floats(p, 0);
         let bounds = rect(m.sx * x + m.tx, m.sy * y + m.ty, m.sx * w, m.sy * h);
         let [tl, tr, br, bl] = floats(p, 16);
         let scale = m.sx.min(m.sy);
-        let inherited = self
-            .rounded
-            .filter(|(b, _)| *b == bounds)
-            .map(|(_, r)| r)
-            .unwrap_or_default();
+        let clip = self.rounded.filter(|clip| clip.bounds == bounds);
+        let inherited = clip.map(|clip| clip.radii).unwrap_or_default();
+        let curve = clip.map_or(item.curve, |clip| clip.curve);
         let radius = |v: f32, other: Px| Px((v * scale).max(other.0));
-        let corners = Radii {
+        let radii = Radii {
             top_left: radius(tl, inherited.top_left),
             top_right: radius(tr, inherited.top_right),
             bottom_right: radius(br, inherited.bottom_right),
             bottom_left: radius(bl, inherited.bottom_left),
         }
         .clamp_radii_for_quad_size(bounds.size);
-        (bounds, corners)
+        Shape {
+            bounds,
+            radii,
+            curve,
+        }
     }
 
-    fn sprite(
-        self,
-        scene: &mut Scene,
-        tile: AtlasTile,
-        bounds: Rect,
-        corner_radii: Radii,
-        opacity: f32,
-    ) {
+    fn sprite(self, scene: &mut Scene, tile: AtlasTile, shape: Shape, opacity: f32) {
         let sprite = PolychromeSprite {
             order: 0,
+            corner_curve: shape.curve,
             pad: 0,
-            corner_curve: Default::default(),
             tile,
             grayscale: false.into(),
             opacity: opacity * self.alpha,
-            bounds,
+            bounds: shape.bounds,
             content_mask: self.mask(),
-            corner_radii,
+            corner_radii: shape.radii,
         };
         scene.insert_primitive(sprite.with_premultiplied_alpha());
     }
 
     fn image(self, scene: &mut Scene, item: &Record, retained: &mut Vec<Rc<Texture>>) {
         let p = item.p;
-        let (bounds, radii) = self.shape(&p[16..]);
+        let shape = self.shape(item);
         let [x, y, w, h] = floats(p, 48);
         let opacity = scalar(p, 64).clamp(0., 1.);
-        if bounds.is_empty() || w <= 0. || h <= 0. || opacity <= 0. {
+        if shape.bounds.is_empty() || w <= 0. || h <= 0. || opacity <= 0. {
             return;
         }
         let image = item.image.unwrap();
@@ -120,8 +134,8 @@ impl State {
                 let to = part.end as f32 - if part.end < full as usize { 0.5 } else { 0. };
                 (place(from), place(to))
             };
-            let (x0, x1) = edges(&kept.x, full[0], left, width, bounds.left(), bounds.size.width);
-            let (y0, y1) = edges(&kept.y, full[1], top, height, bounds.top(), bounds.size.height);
+            let (x0, x1) = edges(&kept.x, full[0], left, width, shape.bounds.left(), shape.bounds.size.width);
+            let (y0, y1) = edges(&kept.y, full[1], top, height, shape.bounds.top(), shape.bounds.size.height);
             state = self.with_content_mask(rect(x0, y0, x1 - x0, y1 - y0));
             if state.clip.is_empty() {
                 return;
@@ -130,7 +144,7 @@ impl State {
         tile.bounds.origin.x.0 += left;
         tile.bounds.origin.y.0 += top;
         tile.bounds.size = size(DevicePixels(width), DevicePixels(height));
-        state.sprite(scene, tile, bounds, radii, opacity);
+        state.sprite(scene, tile, shape, opacity);
         retained.push(image.clone());
     }
 
@@ -159,7 +173,12 @@ impl State {
                 continue;
             }
             if tile.texture_id.kind == AtlasTextureKind::Polychrome {
-                self.sprite(scene, tile, bounds, Default::default(), glyph.color.a * opacity);
+                let shape = Shape {
+                    bounds,
+                    radii: Default::default(),
+                    curve: Default::default(),
+                };
+                self.sprite(scene, tile, shape, glyph.color.a * opacity);
             } else {
                 scene.insert_primitive(MonochromeSprite {
                     order: 0,
@@ -176,7 +195,7 @@ impl State {
         retained.push(glyphs.clone());
     }
 
-    fn paint_drop_shadows(self, scene: &mut Scene, bounds: Rect, radii: Radii, p: &[u8]) {
+    fn paint_drop_shadows(self, scene: &mut Scene, shape: Shape, p: &[u8]) {
         let color = word(p, 60);
         if color & 255 == 0 {
             return;
@@ -185,7 +204,7 @@ impl State {
         let m = self.matrix;
         let scale = m.sx.min(m.sy);
         let shape_bounds =
-            (bounds + point(Px(dx * m.sx), Px(dy * m.sy))).dilate(Px(spread * scale));
+            (shape.bounds + point(Px(dx * m.sx), Px(dy * m.sy))).dilate(Px(spread * scale));
         if shape_bounds.is_empty() {
             return;
         }
@@ -194,9 +213,9 @@ impl State {
         if blur_radius.0 == 0. {
             scene.insert_primitive(Quad {
                 order: 0,
-                corner_curve: Default::default(),
                 bounds: shape_bounds,
-                corner_radii: radii,
+                corner_radii: shape.radii,
+                corner_curve: shape.curve,
                 content_mask: self.mask(),
                 background: Background::from(color),
                 border_style: Default::default(),
@@ -206,26 +225,27 @@ impl State {
         } else {
             scene.insert_primitive(Shadow {
                 order: 0,
-                corner_curve: Default::default(),
                 blur_radius,
                 bounds: shape_bounds.dilate(blur_radius * 3.),
                 corner_radii: Default::default(),
                 content_mask: self.mask(),
                 color,
                 shape_bounds,
-                shape_corner_radii: radii,
+                shape_corner_radii: shape.radii,
                 inset: false.into(),
+                corner_curve: shape.curve,
                 pad: 0,
             });
         }
     }
 
-    fn paint_quad(self, scene: &mut Scene, p: &[u8]) {
-        let (bounds, corner_radii) = self.shape(p);
-        if bounds.is_empty() {
+    fn paint_quad(self, scene: &mut Scene, item: &Record) {
+        let p = item.p;
+        let shape = self.shape(item);
+        if shape.bounds.is_empty() {
             return;
         }
-        self.paint_drop_shadows(scene, bounds, corner_radii, p);
+        self.paint_drop_shadows(scene, shape, p);
         let (fill, border) = (word(p, 32), word(p, 40));
         let width = scalar(p, 36).max(0.) * self.matrix.sx.min(self.matrix.sy);
         if fill & 255 == 0 && (width == 0. || border & 255 == 0) {
@@ -233,9 +253,9 @@ impl State {
         }
         scene.insert_primitive(Quad {
             order: 0,
-            corner_curve: Default::default(),
-            bounds,
-            corner_radii,
+            bounds: shape.bounds,
+            corner_radii: shape.radii,
+            corner_curve: shape.curve,
             content_mask: self.mask(),
             background: rgba(fill).opacity(self.alpha).into(),
             border_style: Default::default(),
@@ -266,13 +286,13 @@ impl Painter<'_, '_> {
         while i < range.end {
             let item = &self.items[i];
             match item.op {
-                3 => state.paint_quad(scene, item.p),
+                3 => state.paint_quad(scene, item),
                 4 => {
                     // Diagonal multi-stop gradients would otherwise need one
                     // quad per pixel row and stop.
                     let [x, y, x2, y2] = floats(item.p, 32);
                     if word(item.p, 48) <= 2 || x == x2 || y == y2 {
-                        state.gradient(scene, item.p)?
+                        state.gradient(scene, item)?
                     } else {
                         self.gradient(scene, state, item)?
                     }
@@ -286,7 +306,7 @@ impl Painter<'_, '_> {
                 }
                 21 => state.text(scene, item, &mut self.cache.retained_texts),
                 64 | 65 => self.gradient(scene, state, item)?,
-                69 => gpu::backdrop(self.renderer, scene, state, item.p)?,
+                69 => gpu::backdrop(self.renderer, scene, state, item)?,
                 _ => self.group(scene, state, i)?,
             }
             i = item.end + 1;
@@ -297,7 +317,8 @@ impl Painter<'_, '_> {
 
 impl Painter<'_, '_> {
     fn gradient(&mut self, scene: &mut Scene, state: State, item: &Record) -> Result<()> {
-        let (bounds, radii) = state.shape(item.p);
+        let shape = state.shape(item);
+        let bounds = shape.bounds;
         if bounds.is_empty() || !bounds.intersects(&state.clip) || state.alpha <= 0. {
             return Ok(());
         }
@@ -327,19 +348,13 @@ impl Painter<'_, '_> {
                 bounds.size.height.0,
             ],
         )? {
-            state.sprite(scene, tile, bounds, radii, 1.);
+            state.sprite(scene, tile, shape, 1.);
             return Ok(());
         }
-        if !gpu::gradient(
-            self.renderer,
-            scene,
-            state,
-            item.op,
-            item.p,
-            &mut self.cache.uniforms,
-        )? && item.op == 4
+        if !gpu::gradient(self.renderer, scene, state, item, &mut self.cache.uniforms)?
+            && item.op == 4
         {
-            state.gradient(scene, item.p)?;
+            state.gradient(scene, item)?;
         }
         Ok(())
     }

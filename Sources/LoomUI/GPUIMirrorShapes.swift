@@ -183,6 +183,7 @@ private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CAL
     sample.borderWidth = base.borderWidth
     sample.cornerRadius = base.cornerRadius
     sample.maskedCorners = base.maskedCorners
+    sample.loomCopyCornerCurve(from: base)
     sample.masksToBounds = base.masksToBounds
     sample.shadowColor = base.shadowColor
     sample.shadowOpacity = base.shadowOpacity

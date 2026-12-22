@@ -13,20 +13,23 @@ struct GPUIRadii: Equatable {
     var topRight: Float = 0
     var bottomRight: Float = 0
     var bottomLeft: Float = 0
+    var continuous = false
 
-    init(topLeft: Float = 0, topRight: Float = 0, bottomRight: Float = 0, bottomLeft: Float = 0) {
+    init(topLeft: Float = 0, topRight: Float = 0, bottomRight: Float = 0, bottomLeft: Float = 0, continuous: Bool = false) {
         self.topLeft = topLeft
         self.topRight = topRight
         self.bottomRight = bottomRight
         self.bottomLeft = bottomLeft
+        self.continuous = continuous
     }
 
     init(all radius: Float) { self.init(topLeft: radius, topRight: radius, bottomRight: radius, bottomLeft: radius) }
 
     func scaled(by ratio: Float) -> GPUIRadii {
-        GPUIRadii(topLeft: topLeft * ratio, topRight: topRight * ratio, bottomRight: bottomRight * ratio, bottomLeft: bottomLeft * ratio)
+        GPUIRadii(topLeft: topLeft * ratio, topRight: topRight * ratio, bottomRight: bottomRight * ratio, bottomLeft: bottomLeft * ratio, continuous: continuous)
     }
 
+    var curveBytes: Int { continuous ? 4 : 0 }
     var isZero: Bool { topLeft == 0 && topRight == 0 && bottomRight == 0 && bottomLeft == 0 }
 }
 
@@ -371,6 +374,10 @@ private struct GPUIDisplayListWriter {
         scalar(value.bottomLeft)
     }
 
+    private mutating func curve(_ value: GPUIRadii) {
+        if value.continuous { word(1) }
+    }
+
     private mutating func resource(_ value: GPUIResource) {
         wide(value.handle)
         wide(value.generation)
@@ -385,7 +392,7 @@ private struct GPUIDisplayListWriter {
         words.removeAll(keepingCapacity: true)
         record(.begin, 24)
         word(2)
-        word(1)
+        word(2)
         wide(sequence)
         wide(time.bitPattern)
     }
@@ -461,7 +468,7 @@ private struct GPUIDisplayListWriter {
     mutating func draw(_ item: GPUIItem) {
         switch item {
         case let .quad(quad):
-            record(.quad, 64)
+            record(.quad, 64 + quad.radii.curveBytes)
             rect(quad.rect)
             radii(quad.radii)
             word(quad.fill)
@@ -472,9 +479,10 @@ private struct GPUIDisplayListWriter {
             scalar(quad.shadow.blur)
             scalar(quad.shadow.spread)
             word(quad.shadow.color)
+            curve(quad.radii)
         case let .gradient(gradient):
             let opcode: Opcode = gradient.kind == .linear ? .linearGradient : gradient.kind == .radial ? .radialGradient : .sweepGradient
-            record(opcode, 52 + gradient.stops.count * 8)
+            record(opcode, 52 + gradient.stops.count * 8 + gradient.radii.curveBytes)
             rect(gradient.rect)
             radii(gradient.radii)
             point(gradient.start)
@@ -484,13 +492,15 @@ private struct GPUIDisplayListWriter {
                 scalar(stop.location)
                 word(stop.color)
             }
+            curve(gradient.radii)
         case let .image(image):
-            record(.image, 68)
+            record(.image, 68 + image.radii.curveBytes)
             resource(image.resource)
             rect(image.rect)
             radii(image.radii)
             rect(image.source)
             scalar(image.opacity)
+            curve(image.radii)
         case let .path(path):
             record(.path, 60 + path.dashes.count * 4)
             resource(path.resource)
@@ -514,9 +524,10 @@ private struct GPUIDisplayListWriter {
             scalar(run.size.height)
             scalar(run.opacity)
         case let .pushClip(clip, corners):
-            record(.pushClip, 32)
+            record(.pushClip, 32 + corners.curveBytes)
             rect(clip)
             radii(corners)
+            curve(corners)
         case .popClip: record(.popClip)
         case let .pushOpacity(opacity):
             record(.pushOpacity, 4)
@@ -535,7 +546,7 @@ private struct GPUIDisplayListWriter {
         case .maskContent: record(.maskContent)
         case .endMask: record(.endMask)
         case let .backdrop(backdrop):
-            record(.backdrop, 68)
+            record(.backdrop, 68 + backdrop.radii.curveBytes)
             rect(backdrop.rect)
             radii(backdrop.radii)
             scalar(backdrop.look.blur)
@@ -547,6 +558,7 @@ private struct GPUIDisplayListWriter {
             word(backdrop.fallback)
             word(backdrop.isLinear ? 1 : 0)
             scalar(backdrop.look.rim)
+            curve(backdrop.radii)
         case let .beginShadow(shadow):
             record(.beginShadow, 20)
             scalar(shadow.x)
