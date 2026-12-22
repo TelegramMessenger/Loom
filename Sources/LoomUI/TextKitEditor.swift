@@ -594,10 +594,19 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
                 if right != editor.isRightToLeftParagraph(at: editor.head) { return editor.lineEnd(at: editor.head) }
                 return editor.lineRange(at: editor.head, upstream: editor.isUpstream(at: editor.head)).location
             }
-        case "moveToBeginningOfParagraph:", "moveParagraphBackward:":
+        case "moveToBeginningOfParagraph:":
             return Movement(vertical: false) { editor in editor.paragraphRange(at: editor.head).location }
-        case "moveToEndOfParagraph:", "moveParagraphForward:":
+        case "moveToEndOfParagraph:":
             return Movement(vertical: false) { editor in editor.paragraphEnd(at: editor.head) }
+        case "moveParagraphBackward:":
+            return Movement(vertical: false) { editor in
+                editor.paragraphRange(at: editor.horizontalTarget(forward: false, extending: true)).location
+            }
+        case "moveParagraphForward:":
+            return Movement(vertical: false) { editor in
+                let end = editor.paragraphEnd(at: editor.head)
+                return end > editor.head ? end : editor.paragraphEnd(at: NSMaxRange(editor.paragraphRange(at: end)))
+            }
         case "moveToBeginningOfDocument:", "pageUp:":
             return Movement(vertical: false) { _ in 0 }
         case "moveToEndOfDocument:", "pageDown:":
@@ -1020,10 +1029,10 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
 
     func paragraphEnd(at index: Int) -> Int {
         let text = textStorage.string as NSString
-        let paragraph = paragraphRange(at: index)
-        var end = NSMaxRange(paragraph)
-        if end > paragraph.location, text.character(at: end - 1) == 10 { end -= 1 }
-        return max(end, min(index, text.length))
+        let location = min(index, text.length)
+        var end = 0
+        text.getParagraphStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: location, length: 0))
+        return max(end, location)
     }
 
     func wordRange(at index: Int) -> NSRange {
