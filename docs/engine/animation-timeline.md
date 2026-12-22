@@ -62,13 +62,19 @@ state to its renderer. Frame batches contain only changed presentation values.
 
 ## Reproduce the offscreen comparison
 
-Use a Mac with Metal and macOS 10.15 or later, Swift 5.9 or later and Python 3.
+Use a Mac with Metal and macOS 10.15 or later, Swift 5.9 or later.
 Run from the repository root, without concurrent builds.
 
 ```sh
 swift build --build-system native -c release --product loombench
 bin="$(swift build --build-system native -c release --show-bin-path)/loombench"
-python3 scripts/animation-bench.py "$bin" --pairs 20 > animation-results.json
+for layers in 1 64; do
+  for fps in 60 120; do
+    for mode in verify apple loom; do
+      "$bin" animation "$mode" "$layers" "$fps"
+    done
+  done
+done
 ```
 
 Each 512 × 512 sRGB scene has 1 or 64 squares, each 12 × 12 pixels.
@@ -76,8 +82,8 @@ Over one second each moves 120 pixels horizontally and fades from 0.25 to 1.
 Native `CABasicAnimation` uses a linear cubic with evenly spaced control
 points. The portable timeline samples linear progress at the same times.
 Both paths drive a paused layer tree through `CARenderer` on the same Metal
-device. The runner checks the GPU identifier across all processes and omits it
-from the saved report. The verification run reads every BGRA pixel including both endpoints
+device. Each run prints JSON with the GPU identifier; compare only runs from the same
+device. The verification run reads every BGRA pixel including both endpoints
 at 60 and 120 samples per second. It checks visible area, horizontal extent
 and opacity, and fails above a one-level channel difference. The JSON records
 the actual maximum and differing pixel count.
@@ -91,8 +97,5 @@ measures serialized offscreen cost, with no display refresh or dropped-frame
 measurement. CPU covers user and system time in the benchmark process.
 Peak RSS spans the process lifetime including warmup.
 
-The runner alternates Apple-first and Loom-first order in fresh processes.
-It reports per-mode medians across trials and the median of each pair's
-percentage change, computed as `100 * (loom / apple - 1)`. Positive changes
-mean higher cost. The raw trials include the frame median, nearest-rank p95,
-mean wall time, CPU per frame, peak RSS, setup and first-frame times.
+For paired results, repeat the `apple` and `loom` runs in fresh processes,
+alternate which goes first and compare medians across pairs.
