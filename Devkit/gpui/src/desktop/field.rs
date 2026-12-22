@@ -90,6 +90,11 @@ pub fn start(root: &FocusHandle) {
     NATIVE.with_borrow_mut(|n| *n = Native { root: Some(root.clone()), ..Default::default() });
 }
 
+pub fn reset() {
+    FIELD.with_borrow_mut(|f| *f = Field::default());
+    NATIVE.with_borrow_mut(|n| *n = Native::default());
+}
+
 pub fn track(div: Div) -> Stateful<Div> {
     let div = div.id("field");
     match NATIVE.with_borrow(|n| n.focus.clone()) {

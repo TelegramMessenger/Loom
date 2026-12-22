@@ -1,9 +1,9 @@
-use super::{field, media, stage, text};
+use super::{field, media, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, ScrollDelta, ScrollEvent, Styled, TaskExt, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div,
-    px, size,
+    Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    canvas, div, px, size,
 };
 use futures::StreamExt;
 use safer_ffi::prelude::*;
@@ -95,7 +95,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if pending.quit {
         cx.quit();
     }
-    if pending.redraw {
+    if pending.redraw && surface::request_redraw() {
         window.refresh();
     }
     let Some(delay) = pending.wake else { return };
@@ -103,7 +103,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     GENERATION.set(generation);
     if delay <= 0.02 {
         window.on_next_frame(move |window, _| {
-            if GENERATION.get() == generation {
+            if GENERATION.get() == generation && surface::request_redraw() {
                 window.refresh();
             }
         });
@@ -112,15 +112,22 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(Duration::from_secs_f64(delay.min(3600.))).await;
-            if GENERATION.get() == generation {
+            if GENERATION.get() == generation && surface::request_redraw() {
                 let _ = cx.update(|window, _| window.refresh());
             }
         })
         .detach();
 }
 
-struct Screen {
+pub struct Screen {
     focus: FocusHandle,
+    _visibility: Subscription,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        surface::closed();
+    }
 }
 
 const NAMED: [&str; 17] = [
@@ -161,8 +168,15 @@ impl Render for Screen {
                         text::install(window.text_system().clone());
                         stage::begin(bounds);
                         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                        hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), now()));
-                        stage::end()
+                        surface::set_visible(window.is_visible());
+                        if surface::measure(w, h) {
+                            hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), now()));
+                            let scene = stage::end();
+                            surface::painted(scene.len());
+                            scene
+                        } else {
+                            stage::end()
+                        }
                     },
                     |_, scene, window, cx| {
                         scene.paint(window);
@@ -222,7 +236,7 @@ fn listen(window: &mut Window) {
 }
 
 #[cfg(target_os = "linux")]
-fn load_fonts(cx: &mut App) {
+pub fn load_fonts(cx: &mut App) {
     let fonts: [&'static [u8]; 4] = [
         include_bytes!("../../fonts/IBMPlexSans-Regular.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Italic.ttf"),
@@ -235,14 +249,25 @@ fn load_fonts(cx: &mut App) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn load_fonts(_: &mut App) {}
+pub fn load_fonts(_: &mut App) {}
 
-fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
-    let view = cx.new(|cx| Screen { focus: cx.focus_handle() });
-    let focus = view.read(cx).focus.clone();
+pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
+    surface::opened();
+    surface::set_visible(window.is_visible());
+    let focus = cx.focus_handle();
     field::start(&focus);
     window.focus(&focus, cx);
-    view
+    let visibility = window.observe_window_visibility(|visibility, window, _| {
+        surface::set_visible(visibility.is_visible());
+        if visibility.is_visible() {
+            window.refresh();
+        }
+    });
+    Screen { focus, _visibility: visibility }
+}
+
+pub fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
+    cx.new(|cx| screen_view(window, cx))
 }
 
 #[ffi_export]
@@ -273,12 +298,21 @@ pub fn loom_host_run(
             cx.spawn(async move |cx| {
                 let window = window.await?;
                 while ready.next().await.is_some() {
-                    window.update(cx, |_, window, _| window.refresh())?;
+                    window.update(cx, |_, window, _| {
+                        if surface::request_redraw() {
+                            window.refresh();
+                        }
+                    })?;
                 }
                 gpui::Result::<()>::Ok(())
             })
             .detach_and_log_err(cx);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            cx.on_window_closed(|cx, _| {
+                if surface::live() == 0 {
+                    cx.quit();
+                }
+            })
+            .detach();
             cx.activate(true);
         });
     })
@@ -349,6 +383,7 @@ pub fn loom_host_capture(
         image::save_buffer(path.to_str(), &pixels, extent.width.0 as u32, extent.height.0 as u32, image::ColorType::Rgba8)?;
         Ok(())
     })();
+    surface::recycle();
     if let Err(e) = &result {
         eprintln!("Loom capture: {e:#}");
     }
@@ -409,9 +444,65 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
     true
 }
 
+#[cfg(feature = "capture")]
+pub fn install_hooks(
+    frame: extern "C" fn(f32, f32, f32, f64),
+    mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
+    scroll: extern "C" fn(f32, f32, f32, f32, bool),
+    key: extern "C" fn(u32, u32, u32),
+) {
+    HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
+}
+
+#[cfg(feature = "capture")]
+pub fn request_redraw() {
+    let _ = surface::request_redraw();
+}
+
+#[cfg(feature = "capture")]
+pub fn paint_probe(width: f32, height: f32) {
+    let radius = width.min(height) * 0.28;
+    super::stage::loom_quad(0., 0., width, height, 0., 0., 0., 0., 0x1b1f2a, 0., 0);
+    super::stage::loom_quad(
+        width * 0.5 - radius,
+        height * 0.5 - radius,
+        radius * 2.,
+        radius * 2.,
+        radius,
+        radius,
+        radius,
+        radius,
+        0xf4a12a,
+        0.,
+        0,
+    );
+}
+
+#[cfg(feature = "capture")]
+pub fn retain_probe_text() {
+    text::loom_text_begin();
+    text::loom_text_span(
+        c"Loom".into(),
+        c"IBM Plex Sans".into(),
+        16.,
+        400.,
+        0,
+        0xffffffff,
+        0,
+        0.,
+    );
+    let _ = text::loom_text_end(200., 1, 0, 0.);
+}
+
 #[ffi_export]
 pub fn loom_host_redraw() {
     PENDING.with_borrow_mut(|p| p.redraw = true);
+}
+
+#[cfg(not(feature = "capture"))]
+#[ffi_export]
+pub fn loom_host_lifecycle() -> bool {
+    false
 }
 
 #[ffi_export]

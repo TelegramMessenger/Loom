@@ -69,6 +69,19 @@ pub fn block(id: u32) -> Option<Rc<Block>> {
     STATE.with_borrow(|s| s.blocks.get(&id).cloned())
 }
 
+pub fn count() -> u32 {
+    STATE.with_borrow(|s| s.blocks.len() as u32)
+}
+
+pub fn reset() {
+    STATE.with_borrow_mut(|s| {
+        s.blocks.clear();
+        s.text.clear();
+        s.spans.clear();
+        s.next = 0;
+    });
+}
+
 pub fn finite(v: f32) -> f32 {
     if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0. }
 }

@@ -65,6 +65,16 @@ pub fn end() -> Scene {
     STAGE.with_borrow_mut(|s| Scene { items: Rc::new(take(&mut s.items)), cursor: s.cursor })
 }
 
+pub fn reset() {
+    STAGE.with_borrow_mut(|s| *s = Stage::default());
+}
+
+impl Scene {
+    pub fn len(&self) -> u32 {
+        self.items.len() as u32
+    }
+}
+
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(finite(x)), px(finite(y))), size(px(finite(w).max(0.)), px(finite(h).max(0.))))
 }

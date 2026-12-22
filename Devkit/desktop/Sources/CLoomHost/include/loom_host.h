@@ -104,5 +104,6 @@ void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_open_url(const char *_Nonnull url);
 void loom_host_quit(void);
+bool loom_host_lifecycle(void);
 
 #endif

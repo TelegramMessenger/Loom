@@ -143,6 +143,18 @@ impl Draw {
     }
 }
 
+pub fn count() -> u32 {
+    STORE.with_borrow(|s| s.items.len() as u32)
+}
+
+pub fn reset() {
+    STORE.with_borrow_mut(|s| {
+        s.items.clear();
+        s.paths.clear();
+        s.retired.clear();
+    });
+}
+
 pub fn sweep(cx: &mut App, window: &mut Window) {
     let done = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
     let retired = STORE.with_borrow_mut(|s| {
