@@ -71,6 +71,32 @@ impl Edge {
         }
     }
 
+    fn parameter_at_length(self, mut distance: f32, length: f32) -> f32 {
+        let fraction = (distance / length).clamp(0., 1.);
+        if fraction == 0. || fraction == 1. || matches!(self, Self::Line(..)) {
+            return fraction;
+        }
+        let mut edge = self;
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..24 {
+            let mid = (lo + hi) * 0.5;
+            let (left, right) = edge.split(0.5);
+            let half = left.length(9);
+            if distance == half {
+                return mid;
+            }
+            if distance < half {
+                hi = mid;
+                edge = left;
+            } else {
+                lo = mid;
+                edge = right;
+                distance -= half;
+            }
+        }
+        (lo + hi) * 0.5
+    }
+
     fn append(self, out: &mut PathBuilder, moved: bool) {
         if moved || out.is_empty() {
             let (Self::Line(p, _) | Self::Cubic(p, ..)) = self;
@@ -121,8 +147,8 @@ fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
             break;
         }
         if offset + length > start {
-            let t0 = ((start - offset) / length).max(0.);
-            let t1 = ((end - offset) / length).min(1.);
+            let t0 = edge.parameter_at_length(start - offset, length);
+            let t1 = edge.parameter_at_length(end - offset, length);
             let part = if t1 < 1. { edge.split(t1).0 } else { edge };
             let part = if t0 > 0. { part.split(t0 / t1).1 } else { part };
             part.append(&mut out, moved);
@@ -275,6 +301,27 @@ mod tests {
                 Point::from_xy(70., 30.)
             ]
         );
+    }
+
+    #[test]
+    fn trim_measures_distance_along_a_cubic() {
+        let mut path = PathBuilder::new();
+        path.move_to(0., 0.);
+        path.cubic_to(0., 0., 0., 0., 100., 0.);
+        let part = trim(&path.finish().unwrap(), 0.25, 0.75).unwrap();
+        assert!((part.points().first().unwrap().x - 25.).abs() < 0.01);
+        assert!((part.points().last().unwrap().x - 75.).abs() < 0.01);
+    }
+
+    #[test]
+    fn trim_cuts_a_curved_edge_at_the_requested_distance() {
+        let mut path = PathBuilder::new();
+        path.move_to(0., 0.);
+        path.cubic_to(0., 100., 100., 100., 100., 0.);
+        let part = trim(&path.finish().unwrap(), 0., 0.296875).unwrap();
+        let end = part.points().last().unwrap();
+        assert!((end.x - 15.625).abs() < 0.02);
+        assert!((end.y - 56.25).abs() < 0.02);
     }
 
     #[test]

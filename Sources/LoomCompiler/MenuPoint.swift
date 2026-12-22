@@ -95,9 +95,12 @@ extension Codegen {
             switch s {
             case let .assign(_, e, _), let .compound(_, _, e, _), let .append(_, e, _), let .remove(_, e, _):
                 collectFree(names, e, bound: bound, into: &found)
-            case let .setField(_, a, _, b, _), let .setIndex(_, a, b, _):
+            case let .setIndex(_, a, b, _):
                 collectFree(names, a, bound: bound, into: &found)
                 collectFree(names, b, bound: bound, into: &found)
+            case let .setField(_, index, _, value, _):
+                if let index { collectFree(names, index, bound: bound, into: &found) }
+                collectFree(names, value, bound: bound, into: &found)
             case let .emit(_, args), let .host(_, args, _), let .callAction(_, args, _):
                 for a in args { collectFree(names, a, bound: bound, into: &found) }
             case let .awaitStmt(_, args, timeout, _):

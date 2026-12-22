@@ -1,6 +1,6 @@
 import XCTest
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomGeometry
 
 final class LazyRowRecycleTests: XCTestCase {
@@ -24,6 +24,42 @@ final class LazyRowRecycleTests: XCTestCase {
         var out = [e.frame]
         for child in e.children { out.append(contentsOf: frames(child)) }
         return out
+    }
+
+    private struct Transient: Equatable {
+        var kind: NodeKind
+        var scrollOffset: CGPoint
+        var contentSize: CGSize
+        var fitsChoice: Int
+        var pagerOffset: CGFloat
+        var pagerKeep: Int
+        var revealed: String
+        var sticksToBottom: Bool
+        var awaitsMeasure: Bool
+        var rendered: Bool
+        var children: [Transient]
+    }
+
+    private func transient(_ e: Element) -> Transient {
+        Transient(kind: e.kind, scrollOffset: e.scrollOffset, contentSize: e.contentSize, fitsChoice: e.fitsChoice,
+                  pagerOffset: e.pagerOffset, pagerKeep: e.pagerKeep, revealed: e.revealed.id ?? "",
+                  sticksToBottom: e.sticksToBottom, awaitsMeasure: e.awaitsMeasure, rendered: e.rendered,
+                  children: e.children.map(transient))
+    }
+
+    private func first(_ kind: NodeKind, _ root: Element) -> Element? {
+        if root.kind == kind { return root }
+        for child in root.children {
+            if let found = first(kind, child) { return found }
+        }
+        return nil
+    }
+
+    private func paint(_ e: Element) {
+        e.rendered = true
+        e.renderObject = NSObject()
+        e.textLayout = NSObject()
+        for child in e.children { paint(child) }
     }
 
     private func runtime(_ source: String, state: [String: Value] = [:], trust: LoomTrust = .app) throws -> LoomRuntime {
@@ -332,5 +368,181 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(grid.children.count, 120)
         let sample = try XCTUnwrap(grid.lazyRows?[top + 115] ?? nil)
         XCTAssertEqual(sample.locals.last, .int(top + 115))
+    }
+
+    func testReboundRowResetsInnerScrollAndTransientState() throws {
+        let source = """
+        state items = []
+        ScrollView { List { for it in items key it.id {
+            VStack { ScrollView(.horizontal) { Rect().frame(width: 900, height: 20) } }
+        } } }
+        """
+        let items = (0..<20).map { Value.record(["id": .int($0)]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        realizeWindow(rt, rows, 0..<4)
+        layout(rt)
+        let firstRow = try XCTUnwrap(rows.lazyRows?[0] ?? nil)
+        let inner = try XCTUnwrap(first(.hscroll, firstRow))
+        inner.scrollOffset.x = 300
+        inner.fitsChoice = 2
+        inner.pagerOffset = 40
+        inner.pagerKeep = 1
+        inner.revealed = ("keep", 12)
+        inner.elasticOffsets = true
+        paint(firstRow)
+        XCTAssertEqual(inner.scrollOffset.x, 300)
+        for i in 0..<4 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 10..<14)
+        layout(rt)
+        let recycled = try XCTUnwrap(rows.lazyRows?[10] ?? nil)
+        let recycledInner = try XCTUnwrap(first(.hscroll, recycled))
+        let (fresh, _) = try freshRow(source, state: ["items": .list(items)], row: 10)
+        let freshInner = try XCTUnwrap(first(.hscroll, fresh))
+        XCTAssertEqual(recycledInner.scrollOffset.x, 0)
+        XCTAssertEqual(freshInner.scrollOffset.x, 0)
+        XCTAssertEqual(recycledInner.scrollOffset, freshInner.scrollOffset)
+        XCTAssertEqual(transient(recycled), transient(fresh))
+        XCTAssertEqual(snapshot(recycled), snapshot(fresh))
+        XCTAssertNil(recycledInner.textLayout)
+        XCTAssertFalse(recycledInner.rendered)
+        XCTAssertEqual(recycledInner.fitsChoice, 0)
+        XCTAssertEqual(recycledInner.pagerOffset, 0)
+        XCTAssertEqual(recycledInner.pagerKeep, -1)
+        XCTAssertNil(recycledInner.revealed.id)
+        XCTAssertFalse(recycledInner.elasticOffsets)
+    }
+
+    func testReboundRowMatchesFreshNestedPagerFitsAndLazyStrip() throws {
+        let source = """
+        state items = []
+        state page = 1
+        ScrollView {
+            List {
+                for it in items key it.id {
+                    VStack {
+                        ScrollView(.horizontal) { Rect().frame(width: 900, height: 20) }
+                        Pager(selection: $page) {
+                            Text("a")
+                            Text("b")
+                            Text("c")
+                        }.frame(height: 20)
+                        ViewThatFits {
+                            Text(it.name)
+                            Text("fallback")
+                        }
+                        ScrollView(.horizontal) {
+                            List(.horizontal, spacing: 0) {
+                                for n in range(8) key n { Text("\\(it.id)-\\(n)").frame(width: 40, height: 16) }
+                            }
+                        }.frame(height: 16)
+                    }
+                }
+            }
+        }
+        """
+        let items = (0..<16).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items), "page": .int(1)])
+        let rows = try list(rt)
+        realizeWindow(rt, rows, 0..<3)
+        layout(rt)
+        let row = try XCTUnwrap(rows.lazyRows?[0] ?? nil)
+        row.forEachDescendant { element in
+            if element.kind.isScroll {
+                element.scrollOffset.x = 300
+                element.pagerOffset = 24
+                element.pagerKeep = 2
+            }
+            if element.kind == .fits { element.fitsChoice = 1 }
+        }
+        paint(row)
+        for i in 0..<3 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 8..<11)
+        layout(rt)
+        for i in 8..<11 {
+            let recycled = try XCTUnwrap(rows.lazyRows?[i] ?? nil)
+            let (fresh, _) = try freshRow(source, state: ["items": .list(items), "page": .int(1)], row: i)
+            XCTAssertEqual(transient(recycled), transient(fresh), "row \(i)")
+            XCTAssertEqual(snapshot(recycled), snapshot(fresh), "row \(i)")
+            XCTAssertEqual(try XCTUnwrap(first(.hscroll, recycled)).scrollOffset.x, 0, "row \(i)")
+        }
+    }
+
+    func testParkedPoolHoldsOneRealizedWindowOfRows() throws {
+        let source = """
+        state items = []
+        ScrollView {
+            List {
+                for it in items key it.id { Text(it.name) }
+            }
+        }
+        """
+        let items = (0..<400).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        realizeWindow(rt, rows, 0..<200)
+        layout(rt)
+        let created = rt.stats.elements
+        for i in 0..<200 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 200..<400)
+        layout(rt)
+        XCTAssertEqual(rt.stats.elements, created)
+        XCTAssertEqual(rows.children.count, 200)
+        let recycled = try XCTUnwrap(rows.lazyRows?[200] ?? nil)
+        let (fresh, _) = try freshRow(source, state: ["items": .list(items)], row: 200)
+        XCTAssertEqual(snapshot(recycled), snapshot(fresh))
+        XCTAssertEqual(transient(recycled), transient(fresh))
+    }
+
+    func testParkedPoolFollowsTheRealizedWindow() throws {
+        let source = """
+        state items = []
+        ScrollView {
+            List {
+                for it in items key it.id { Text(it.name) }
+            }
+        }
+        """
+        let items = (0..<80).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        realizeWindow(rt, rows, 0..<20)
+        layout(rt)
+        let created = rt.stats.elements
+        for i in 0..<20 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 20..<40)
+        layout(rt)
+        XCTAssertEqual(rt.stats.elements, created)
+        for i in 20..<40 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 40..<80)
+        layout(rt)
+        XCTAssertEqual(rt.stats.elements - created, 20 * 2)
+    }
+
+    func testSameFrameRecycleKeepsRenderObjectUntilRendererDetaches() throws {
+        let source = """
+        state items = []
+        ScrollView { List { for it in items key it.id { Text(it.name) } } }
+        """
+        let items = (0..<8).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        let first = try XCTUnwrap(rt.realize(rows, row: 0))
+        _ = rt.flush()
+        paint(first)
+        let held = first.renderObject
+        rt.unrealize(rows, row: 0)
+        let rebound = try XCTUnwrap(rt.realize(rows, row: 4))
+        _ = rt.flush()
+        XCTAssertTrue(rebound === first)
+        XCTAssertTrue(rebound.renderObject === held)
+        rt.unrealize(rows, row: 4)
+        _ = rt.flush()
+        rebound.renderObject = nil
+        rebound.rendered = false
+        let later = try XCTUnwrap(rt.realize(rows, row: 6))
+        _ = rt.flush()
+        XCTAssertTrue(later === first)
+        XCTAssertNil(later.renderObject)
     }
 }

@@ -77,6 +77,7 @@ public enum LoomLayerSnapshot {
             renderAlone(layer, in: context)
             return
         }
+        if let text = layer as? TextLayer, text.showingOneImage({ draw(text, in: context, scale: scale, documentOrigin: documentOrigin) }) { return }
         context.saveGState()
         if layer.masksToBounds {
             if layer.cornerRadius > 0 {

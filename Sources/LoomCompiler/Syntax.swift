@@ -530,7 +530,7 @@ indirect enum ExprAST {
     case literal(Value)
     case ident(String, Location)
     case binding(String, Location)
-    case enumCase(String)
+    case enumCase(String, Location)
     case interpolation([ExprAST])
     case list([ExprAST])
     case record([(String, ExprAST)])
@@ -550,7 +550,7 @@ indirect enum StmtAST {
     case toggle(String, Location)
     case append(String, ExprAST, Location)
     case remove(String, ExprAST, Location)
-    case setField(String, ExprAST, String, ExprAST, Location)
+    case setField(String, ExprAST?, String, ExprAST, Location)
     case setIndex(String, ExprAST, ExprAST, Location)
     case emit(String, [ExprAST])
     case animate(Double, [StmtAST])
@@ -598,6 +598,7 @@ struct ComponentAST {
     var params: [(String, ExprAST?)]
     var body: [ViewAST]
     var paramTypes: [String: LoomType] = [:]
+    var loc: Location
 }
 
 struct ActionFuncAST {

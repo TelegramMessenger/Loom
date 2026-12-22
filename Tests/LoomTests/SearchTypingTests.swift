@@ -177,6 +177,20 @@ final class SearchTypingTests: XCTestCase {
         }
     }
 
+    func testUniqueSpellingClassificationOnSpanAndUTF8View() throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("requires Span") }
+        let queries = ["", "station", "п", "при", "привет", "аЙ", "й", "и\u{306}",
+                       "K", "K", ";", ";", "`", "\r", "\n", "é", "e\u{301}", "🇵🇱"]
+        for q in queries {
+            XCTAssertEqual(LoomText.hasOneSpelling(q.utf8.span), LoomText.hasOneSpelling(q.utf8), q)
+        }
+        for q in ["station", "при", "привет"] {
+            XCTAssertTrue(LoomText.contains("👍🏽 " + q + " tomorrow", q))
+            XCTAssertFalse(LoomText.contains(String(repeating: "ab", count: 100), q))
+        }
+        XCTAssertFalse(LoomText.contains("s\u{301}tation", "s"))
+    }
+
     func testLowerCacheKeepsByteDistinctSpellings() {
         let composed = LoomText.lower(.string("Café"))
         let decomposed = LoomText.lower(.string("Cafe\u{301}"))

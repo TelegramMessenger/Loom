@@ -69,6 +69,7 @@ mod tests {
 
     #[test]
     fn reset_clears_active_pinch_scale_on_surface_recycle() {
+        let _guard = crate::desktop::media::tests::exclusive();
         super::SCALE.set(2.5);
         crate::desktop::surface::recycle();
         assert_eq!(super::SCALE.get(), 1.);

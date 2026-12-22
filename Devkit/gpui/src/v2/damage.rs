@@ -151,7 +151,7 @@ mod tests {
 
     fn list(body: &[u8]) -> List {
         let renderer = MetalRenderer::new_headless(Default::default()).unwrap();
-        let mut frame = enc(1, &[2, 1, 1, 0, 0, 0]);
+        let mut frame = enc(1, &[2, 2, 1, 0, 0, 0]);
         frame.extend_from_slice(body);
         frame.extend(enc(2, &[]));
         let mut list = List::default();

@@ -26,8 +26,10 @@ extension Codegen {
             return true
         case let .local(_, e, _, _, _), let .assign(_, e, _), let .compound(_, _, e, _), let .append(_, e, _), let .remove(_, e, _):
             return containsAwait(e)
-        case let .setIndex(_, i, e, _), let .setField(_, i, _, e, _):
+        case let .setIndex(_, i, e, _):
             return containsAwait(i) || containsAwait(e)
+        case let .setField(_, i, _, e, _):
+            return i.map(containsAwait) == true || containsAwait(e)
         case let .emit(_, args), let .host(_, args, _):
             return args.contains(where: containsAwait)
         case let .animate(_, inner):
@@ -271,7 +273,7 @@ extension Codegen {
     mutating func compileLoweredLocal(_ name: String, _ mutable: Bool, _ declaredType: LoomType?, _ steps: [StmtAST], _ value: ExprAST, _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext, _ loc: Location) throws -> [ActionOp] {
         guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
         let after = Scope(parent: scope)
-        after.bindLocal(name, mutable: mutable)
+        after.bindLocal(name, mutable: mutable, isLet: !mutable)
         if let declaredType { after.localTypes[name] = declaredType }
         var inner = ctx
         inner.nextAction = try compileTail(tail, after, ctx)
@@ -301,7 +303,7 @@ extension Codegen {
                 guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
                 let inner = Scope(parent: scope)
                 let resSlot = inner.localCount
-                inner.bindLocal(name, mutable: mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 if isAwaitGroup(fnName) {
                     let resume = try compileTail(tail, inner, ctx)
@@ -381,6 +383,7 @@ extension Codegen {
                     guard !mutable else { throw error("a closure needs an immutable let binding", loc) }
                     let inner = Scope(parent: scope)
                     inner.params[name] = (target.expression, target.scope)
+                    inner.lets.insert(name)
                     scope = inner
                     continue
                 }
@@ -393,7 +396,7 @@ extension Codegen {
                 let slotIdx = scope.localCount
                 ops.append(.setLocal(index: slotIdx, expr: try exprRef(e, scope)))
                 let inner = Scope(parent: scope)
-                inner.bindLocal(name, mutable: mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 else if checksTypes { inner.localTypes[name] = typeOf(e, scope) }
                 scope = inner
@@ -468,12 +471,14 @@ extension Codegen {
                 ops.append(.setIndex(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
 
             case let .setField(name, i, f, e, loc):
-                if containsAwait(i) || containsAwait(e) {
-                    let (pre, values) = try lowerOperands([i, e])
-                    ops += try compileLowered(pre + [.setField(name, values[0], f, values[1], loc)], scope, tail, ctx, mutationChecked: true)
+                if i.map(containsAwait) == true || containsAwait(e) {
+                    let (pre, values) = try lowerOperands(i.map { [$0, e] } ?? [e])
+                    let loweredIndex = i.map { _ in values[0] }
+                    let loweredValue = values[values.count - 1]
+                    ops += try compileLowered(pre + [.setField(name, loweredIndex, f, loweredValue, loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
-                ops.append(.setField(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
+                ops.append(.setField(slot: try changedSlot(name, loc, scope: scope), index: try fieldIndexRef(i, scope), field: f, expr: try exprRef(e, scope)))
 
             case let .emit(name, args):
                 if args.contains(where: containsAwait) {

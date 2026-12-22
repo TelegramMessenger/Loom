@@ -299,6 +299,21 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(editor.attributedText, original)
     }
 
+    func testCutDuringACompositionCommitsItFirst() {
+        let (editor, view, _) = makeEditor()
+        editor.pasteboard = NSPasteboard.withUniqueName()
+        defer { editor.pasteboard.releaseGlobally() }
+        view.insertText("hi", replacementRange: notFound)
+        view.setMarkedText("かな", selectedRange: NSRange(location: 0, length: 2), replacementRange: notFound)
+        view.cut(nil)
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(editor.string, "hi")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "hiかな")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "hi")
+    }
+
     func testTypingCoalescesUntilTheSelectionMoves() {
         let (editor, view, _) = makeEditor()
         for letter in ["a", "b", "c"] { view.insertText(letter, replacementRange: notFound) }
@@ -444,6 +459,16 @@ final class TextKitEditorTests: XCTestCase {
         editor.setAttributedText(NSAttributedString())
         view.insertText("next", replacementRange: notFound)
         XCTAssertEqual(editor.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, font)
+    }
+
+    func testShouldChangeTextSeesTheTextBeforeACommittedComposition() {
+        let (editor, view, _) = makeEditor()
+        view.insertText("abc", replacementRange: notFound)
+        editor.shouldChangeText = { range, text in editor.textStorage.length - range.length + text.length <= 6 }
+        view.setMarkedText("def", selectedRange: NSRange(location: 3, length: 0), replacementRange: notFound)
+        view.unmarkText()
+        XCTAssertEqual(editor.string, "abcdef")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 6, length: 0))
     }
 
     func testCommandHandlerRunsFirst() {

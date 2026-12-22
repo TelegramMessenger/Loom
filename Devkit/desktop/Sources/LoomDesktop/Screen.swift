@@ -5,6 +5,7 @@ import LoomCore
 
 final class Screen: LoomRuntimeDelegate {
     private lazy var session = open()
+    private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     private let document: Document
     private let state: [String: Value]
     private let libraries: LoomLibraries
@@ -13,9 +14,12 @@ final class Screen: LoomRuntimeDelegate {
     private let mock: Mock
     private let environment: Environment
     let type: Typesetter
-    private let images: Images
+    let images: Images
     private let painter: Painter
-    private var background: Ink
+    private var theme: Palette
+    private var tokenState: Value?
+    private let shade: String?
+    private(set) var background = Ink.clear
     private var updates: [String: Value]
     private var size: CGSize
     private var pointer: CGPoint?
@@ -24,6 +28,7 @@ final class Screen: LoomRuntimeDelegate {
     var files: [String] = []
     private var dropTargets: [Element] = []
     private var pressStart = CGPoint.zero
+    private var buttonPressCancelled = false
     private weak var pinched: Element?
     private weak var pinchedChild: Screen?
     private(set) var pressedAt = CGPoint.zero
@@ -42,7 +47,7 @@ final class Screen: LoomRuntimeDelegate {
     private var shown = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
-    private var requestedMore = Set<ObjectIdentifier>()
+    private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
     private var nested: [String: Screen] = [:]
     private weak var parent: Screen?
@@ -65,7 +70,7 @@ final class Screen: LoomRuntimeDelegate {
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try Scenario(options.mock, name: options.scenario)
-        var palette = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
+        theme = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
@@ -78,11 +83,10 @@ final class Screen: LoomRuntimeDelegate {
         } catch let error as CompileError {
             throw Failure("\(error.file ?? file.path):\(error.line):\(error.column): \(error.message)")
         }
-        palette.apply(tokens: document.meta["tokens"])
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
-        type = Typesetter(palette: palette, images: images)
+        type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images)
         let images = images
         environment.sizes = { images.size($0) }
@@ -90,25 +94,26 @@ final class Screen: LoomRuntimeDelegate {
         libraries = (host ?? mock).libraries(prelude.libraries, for: document)
         rightToLeft = scenario.rightToLeft
         updates = scenario.update
-        let shade = options.background ?? document.meta["background"]?.asString
-        background = shade == "clear" ? palette.ink(.token("background"), "background") : palette.ink(shade.flatMap { ColorRef(string: $0) }, "background")
+        shade = options.background ?? document.meta["background"]?.asString
         title = options.title ?? (document.title.isEmpty ? options.screen.deletingPathExtension().lastPathComponent : document.title)
         initialSize = options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700)
         size = initialSize
+        dress(nil)
     }
 
     init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false) throws {
-        let palette = try Palette(file: nil, name: "Day")
+        theme = try Palette(file: nil, name: "Day")
         images = try Images(icons: nil, media: nil)
         environment = try Environment(nil)
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
-        type = Typesetter(palette: palette, images: images)
+        type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images)
-        background = palette.ink(.token("background"), "background")
+        shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
+        dress(nil)
     }
 
     func change(_ animation: Double, _ body: (LoomRuntime) -> Void) {
@@ -120,8 +125,16 @@ final class Screen: LoomRuntimeDelegate {
 
     func repaint(dark: Bool) {
         guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
+        theme = palette
+        dress(tokenState)
+    }
+
+    private func dress(_ state: Value?) {
+        tokenState = state
+        var palette = theme
+        palette.apply(tokens: [document.meta["tokens"], state])
         type.palette = palette
-        background = palette.ink(.token("background"), "background")
+        background = shade == "clear" ? palette.ink(.token("background"), "background") : palette.ink(shade.flatMap { ColorRef(string: $0) }, "background")
     }
 
     private func open() -> LoomLayoutSession {
@@ -183,6 +196,11 @@ final class Screen: LoomRuntimeDelegate {
             root = session.layout(in: size)
         }
         if let e = drag, e.kind == .colorPicker, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e) { drag = nil }
+        if let pressed = painter.pressed, pressed.kind == .button, pressed.style.disabled {
+            cancelLongPress()
+            painter.pressed = nil
+            buttonPressCancelled = true
+        }
         if let pointer, session.rowGeneration != rowGeneration { hover(pointer) }
         if let selection = painter.selection {
             let e = selection.element
@@ -195,6 +213,8 @@ final class Screen: LoomRuntimeDelegate {
                 onFieldSync?(field, false)
             }
         }
+        let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
+        if tokens != tokenState { dress(tokens) }
         painter.time = time
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -205,6 +225,7 @@ final class Screen: LoomRuntimeDelegate {
         if hoveredChild == nil, pointer != nil { cursor() }
         publish()
         if parent == nil { describe() }
+        loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
@@ -289,7 +310,7 @@ final class Screen: LoomRuntimeDelegate {
         if s.disabled && s.onTap == nil { return false }
         switch e.kind {
         case .toggle, .slider: return s.binding != nil || s.onTap != nil || s.onChange != nil
-        case .stepSlider, .segments, .button: return !s.disabled
+        case .stepSlider, .segments, .button, .chart, .chartPreview, .chartLegend: return !s.disabled
         default: return s.onTap != nil || s.onLongPress != nil || s.onDoubleTap != nil || s.onPress != nil
         }
     }
@@ -303,18 +324,28 @@ final class Screen: LoomRuntimeDelegate {
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
+    private func takesText(_ e: Element) -> Bool {
+        Self.enabledText(e) || !e.style.id.isEmpty && e.style.id == document.meta["textInteractionOccluder"]?.asString
+    }
+
     private func link(_ e: Element, at local: CGPoint) -> String? {
-        type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+        guard e.kind == .text else { return nil }
+        return type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+    }
+
+    private func link(at p: CGPoint) -> (Element, String)? {
+        guard let (e, local) = hit(p, takesText), let target = link(e, at: local) else { return nil }
+        return (e, target)
     }
 
     private func spoiler(at p: CGPoint) -> Element? {
-        guard let (e, local) = hit(p, { Self.enabledText($0) || Self.interactive($0) }), e.kind == .text,
+        guard let (e, local) = hit(p, { takesText($0) || Self.interactive($0) }), e.kind == .text,
               type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
         return e
     }
 
     private func uncover(_ e: Element) {
-        type.spoilers.reveal(e, e.textRuns.string)
+        type.spoilers.reveal(e)
         var p: Element? = e
         while let x = p {
             if let action = x.style.onTextAction {
@@ -342,8 +373,9 @@ final class Screen: LoomRuntimeDelegate {
         var name = ""
         let field = hit(runtime.root, p) { e, local in
             if Field.takes(e), !e.style.disabled { return true }
-            if firstText == nil, Self.enabledText(e) { firstText = (e, local) }
+            if firstText == nil, takesText(e) { firstText = (e, local) }
             if name.isEmpty { name = e.style.cursor }
+            if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
             return false
         }
         if field != nil { return loom_cursor(2) }
@@ -357,7 +389,9 @@ final class Screen: LoomRuntimeDelegate {
     private func hover(_ p: CGPoint?) {
         pointer = p
         tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
-        painter.hovered = p.flatMap { hit($0, { !$0.kind.isTransparent })?.element }
+        let top = p.flatMap { hit($0, { !$0.kind.isTransparent }) }
+        painter.hovered = top?.element
+        if let top, top.element.kind == .chart { painter.chartPointer = top.local }
         let found = p.flatMap { point in
             runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
         }
@@ -406,7 +440,9 @@ final class Screen: LoomRuntimeDelegate {
         hoveredChild?.exit()
         hoveredChild = nil
         if held { pressedPoint = p }
-        if held, let e = drag { slide(e, p) }
+        if held, let e = drag {
+            if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
+        }
         if held, selecting, let field = painter.field, let e = field.element {
             field.place(spot(e, field, p), extending: true)
             reveal(field)
@@ -502,6 +538,7 @@ final class Screen: LoomRuntimeDelegate {
         if modifiers & 2 != 0 { return menu(p) }
         #endif
         cancelLongPress()
+        buttonPressCancelled = false
         release(at: pressedPoint)
         pressedPoint = p
         pressStart = p
@@ -512,7 +549,7 @@ final class Screen: LoomRuntimeDelegate {
             return focus(nil)
         }
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
-        if !selectingText, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil { grab(at: p) }
+        if !selectingText, link(at: p) == nil { grab(at: p) }
         guard let (e, local) = hit(p, Self.interactive) else {
             focus(nil)
             return
@@ -523,7 +560,7 @@ final class Screen: LoomRuntimeDelegate {
             return change(e, .string(ColorPicker.of(e).press(local, in: e.frame.size)))
         }
         painter.pressed = e
-        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle].contains(e.kind) { gesture = nil }
+        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         if Field.takes(e) {
             focus(e, notify: false)
             if let field = painter.field {
@@ -550,11 +587,24 @@ final class Screen: LoomRuntimeDelegate {
             slide(e, p)
             return
         }
+        if e.kind == .chartPreview {
+            drag = e
+            if let range = ChartState.of(e).press(at: local, in: e.frame.size, clicks: clicks) { choose(range, in: e) }
+            return
+        }
+        if e.kind == .chartLegend, let i = chip(e, local) {
+            longPress = clock.schedule(0.4) { [weak self, weak e] in
+                guard let self, let e, self.painter.pressed === e else { return }
+                self.painter.pressed = nil
+                self.toggleSeries(e, i, alone: true)
+            }
+            return
+        }
         if e.style.onPress != nil {
             pressing = e
             press(e, true, at: p)
         }
-        if let action = e.style.onLongPress {
+        if let action = e.style.onLongPress, link(at: p) == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
                 self.painter.pressed = nil
@@ -592,22 +642,23 @@ final class Screen: LoomRuntimeDelegate {
         let pressed = painter.pressed
         painter.pressed = nil
         release(at: p)
-        if drop(at: p, modifiers: modifiers) { return }
+        if drop(at: p, modifiers: modifiers) || buttonPressCancelled { return }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
-           let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
-            return open(e, target)
+           let (e, target) = link(at: p) {
+            if clicks == 1 { open(e, target) }
+            return
         }
-        guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
+        guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
+        if e.kind == .chart, hypot(p.x - pressStart.x, p.y - pressStart.y) >= 4 { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
             runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: true)
-            return
         }
         activate(e, local, p, modifiers)
     }
 
     private func select(_ p: CGPoint, clicks: Int, extending: Bool) -> Bool {
-        let found = hit(p) { Self.enabledText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
+        let found = hit(p) { takesText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
         guard let (e, local) = found else {
             painter.selection = nil
             return false
@@ -655,6 +706,11 @@ final class Screen: LoomRuntimeDelegate {
             if let action = s.onTap { runtime.perform(action: action, on: e, arguments: [.int(i)], directInput: true) }
             return
         }
+        if e.kind == .chartLegend, !s.disabled {
+            if let i = chip(e, local), let start = window(e).inverse?.apply(pressStart), chip(e, start) == i { toggleSeries(e, i, alone: false) }
+            return
+        }
+        if e.kind == .chart, !s.disabled, zoomChart(e, local) { return }
         if e.kind == .toggle, !s.disabled {
             let value = Value.bool(currentValue(s) == 0)
             if s.binding != nil {
@@ -666,6 +722,61 @@ final class Screen: LoomRuntimeDelegate {
         guard let action = s.onTap else { return }
         let arguments: [Value] = s.tapPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), Self.modifiers(modifiers)] : []
         runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
+    }
+
+    private func chip(_ e: Element, _ p: CGPoint) -> Int? {
+        type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames.firstIndex { $0.contains(p) }
+    }
+
+    private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {
+        guard let ids = ChartState.of(e).toggled(index, alone: alone) else { return }
+        ChartState.of(e).select(ids)
+        for kind in [NodeKind.chart, .chartPreview] where e.style.chartVisibleBinding == nil {
+            if let other = ChartState.neighbour(e, kind) { ChartState.of(other).select(ids) }
+        }
+        runtime.writeChartVisible(e, ids)
+        loom_host_redraw()
+    }
+
+    private func slideChart(_ e: Element, _ p: CGPoint) {
+        guard !e.style.disabled, let local = window(e).inverse?.apply(p), let range = ChartState.of(e).drag(to: local, in: e.frame.size) else { return }
+        choose(range, in: e)
+    }
+
+    private func choose(_ range: ClosedRange<Double>, in e: Element) {
+        let state = ChartState.of(e), chart = ChartState.neighbour(e, .chart)
+        state.select(range)
+        if let chart, state.zoom != nil || chart.style.chartRangeBinding == e.style.chartRangeBinding { ChartState.of(chart).select(range) }
+        if state.zoom == nil { runtime.writeChartRange(e, range) }
+        loom_host_redraw()
+    }
+
+    private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
+        let state = ChartState.of(e), options = state.options, preview = ChartState.neighbour(e, .chartPreview).map(ChartState.of)
+        guard !options.loading, options.error.isEmpty, !state.data.isEmpty else { return false }
+        if state.isZoomed, state.zoomOut.insetBy(dx: -6, dy: -6).contains(p) {
+            guard state.zoom != nil else {
+                runtime.performChartZoomOut(e)
+                return true
+            }
+            state.zoom(nil)
+            preview?.zoom(nil)
+            return true
+        }
+        guard !state.isZoomed, let index = state.plot(e.frame.size).target(at: p) else { return false }
+        if state.shownType == .percent, options.zoomToPie {
+            let days = ChartMath.pieZoomWindow(around: index, count: state.data.count)
+            let data = ChartData(x: Array(state.data.x[days]), series: state.data.series.map {
+                ChartSeries(id: $0.id, name: $0.name, color: $0.color, darkColor: $0.darkColor, values: Array($0.values[days]))
+            })
+            let range = ChartMath.pagedRange(index: index - days.lowerBound, count: data.count)
+            state.zoom(data, range)
+            preview?.zoom(data, range)
+            return true
+        }
+        guard options.zoomable else { return false }
+        runtime.performChartZoom(e, x: state.data.x[index], index: index)
+        return true
     }
 
     private func change(_ e: Element, _ value: Value) {
@@ -713,8 +824,14 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         let s = e.style
-        let raw = s.vertical ? 1 - Double(local.y / max(1, e.frame.height)) : Double((local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16))
-        let f = max(0, min(1, raw))
+        let fraction: CGFloat
+        if s.vertical {
+            let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
+            fraction = travel > 0 ? (e.frame.height - s.padding.bottom - 8 - local.y) / travel : 1 - local.y / max(1, e.frame.height)
+        } else {
+            fraction = (local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16)
+        }
+        let f = max(0, min(1, Double(fraction)))
         if e.kind == .stepSlider {
             let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
             if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
@@ -726,7 +843,12 @@ final class Screen: LoomRuntimeDelegate {
     private func menu(_ p: CGPoint) {
         guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled }) else { return }
         guard let action = e.style.onMenu else { return editMenu(e, p) }
-        runtime.perform(action: action, on: e, arguments: e.style.menuPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y))] : [], directInput: true)
+        var arguments: [Value] = []
+        if e.style.menuPoint {
+            let segment = e.kind == .segments ? Painter.segmentFrames(e, type).firstIndex { local.x >= $0.minX && local.x < $0.maxX } : nil
+            arguments = [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), .int(segment ?? -1)]
+        }
+        runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
         loom_host_redraw()
     }
 
@@ -809,7 +931,6 @@ final class Screen: LoomRuntimeDelegate {
                 e.scrollOffset.y = CGFloat(step.newOffset)
                 e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
                 painter.scrolled = (e, painter.time)
-                more(e)
             } else {
                 e.scrollOffset.x = CGFloat(step.newOffset)
             }
@@ -838,29 +959,6 @@ final class Screen: LoomRuntimeDelegate {
         return e
     }
 
-    private func more(_ scroll: Element) {
-        let withinThreshold = scroll.maxScrollOffset - scroll.scrollOffset.y < 400
-        scroll.forEachDescendant { e in
-            guard let fields = e.style.loadMore.fields else { return }
-            let id = ObjectIdentifier(e)
-            let loading = fields["loading"]?.isTruthy == true
-            let enabled = fields["enabled"]?.isTruthy != false
-            if !withinThreshold || !enabled {
-                self.requestedMore.remove(id)
-                return
-            }
-            guard ScrollRouter.loadMoreNeeded(
-                offset: Double(scroll.scrollOffset.y),
-                maxOffset: Double(scroll.maxScrollOffset),
-                threshold: 400,
-                alreadyRequested: self.requestedMore.contains(id),
-                loading: loading
-            ) else { return }
-            self.requestedMore.insert(id)
-            _ = self.runtime.handle("loadMore", [fields["id"] ?? .string("list")])
-        }
-    }
-
     private func window(_ e: Element) -> Affine {
         var pose = Painter.pose(e), parent = e.parent
         while let x = parent {
@@ -872,10 +970,11 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func focus(_ e: Element?, notify: Bool = true) {
-        guard painter.field?.element !== e else { return }
+        guard e == nil ? painter.field != nil : painter.field?.element !== e else { return }
         painter.menu = nil
         if let old = painter.field {
             if old.editor.endSession().committed { save(old) }
+            if let slot = focusedFieldSlot { runtime.set(slot: slot, .string("")) }
             if let element = old.element, let action = element.style.onFocus {
                 runtime.perform(action: action, on: element, arguments: [.bool(false), .bool(false), .bool(true)])
             }
@@ -883,6 +982,11 @@ final class Screen: LoomRuntimeDelegate {
         painter.field = e.map {
             Self.sessions = Self.sessions == .max ? 1 : Self.sessions + 1
             return Field($0, texts: painter.texts, session: Self.sessions, since: clock.now)
+        }
+        if let e, let slot = focusedFieldSlot {
+            var owner: Element? = e
+            while let field = owner, field.style.id.isEmpty { owner = field.parent }
+            runtime.set(slot: slot, .string(owner?.style.id ?? ""))
         }
         if let e, let action = e.style.onFocus { runtime.perform(action: action, on: e, arguments: [.bool(true), .bool(true), .bool(true)]) }
         publish()

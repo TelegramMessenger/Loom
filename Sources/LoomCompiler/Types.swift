@@ -159,24 +159,39 @@ extension Codegen {
     }
 
     func validateDeclarations() throws {
-        for (_, entry) in file.types.sorted(by: { $0.key < $1.key }) {
-            if case let .record(fields) = entry.shape {
-                for (_, fieldType) in fields.sorted(by: { $0.key < $1.key }) { try validateType(fieldType, entry.loc) }
+        for (name, entry) in file.types.sorted(by: { $0.key < $1.key }) {
+            let module = name.hasPrefix("@") ? Int(name.dropFirst().prefix { $0 != "." }) ?? 0 : 0
+            try locating(in: module) {
+                if case let .record(fields) = entry.shape {
+                    for (_, fieldType) in fields.sorted(by: { $0.key < $1.key }) { try validateType(fieldType, entry.loc) }
+                }
+                for type in entry.payloads.values { try validateType(type, entry.loc) }
             }
-            for type in entry.payloads.values { try validateType(type, entry.loc) }
         }
         for (name, _, loc) in file.state {
             if let type = file.stateTypes[name] { try validateType(type, loc) }
         }
         for function in file.functions {
             guard let types = file.functionTypes[function.name] else { continue }
-            for name in function.params {
-                if let type = types.parameters[name] { try validateType(type, function.loc, generics: types.generics) }
+            try locating(in: modules?.origins[function.name] ?? 0) {
+                for name in function.params {
+                    if let type = types.parameters[name] { try validateType(type, function.loc, generics: types.generics) }
+                }
+                if let result = types.result { try validateType(result, function.loc, generics: types.generics) }
             }
-            if let result = types.result { try validateType(result, function.loc, generics: types.generics) }
         }
-        for component in file.components.values {
-            for type in component.paramTypes.values { try validateType(type, nil) }
+        for (name, component) in file.components {
+            try locating(in: modules?.origins[name] ?? 0) {
+                for type in component.paramTypes.values { try validateType(type, component.loc) }
+            }
+        }
+    }
+
+    private func locating(in module: Int, _ body: () throws -> Void) throws {
+        do {
+            try body()
+        } catch let error as CompileError {
+            throw Codegen.located(error, in: module, of: modules)
         }
     }
 
@@ -259,7 +274,7 @@ extension Codegen {
                     if let missing { throw error("missing field \(missing) on \(expected)", loc) }
                 }
                 return
-            case let (.enumeration(cases), .enumCase(name)):
+            case let (.enumeration(cases), .enumCase(name, _)):
                 guard cases.contains(name) else { throw error("unknown case \(name) on \(expected)", loc) }
                 if case let .named(type) = expected, file.types[type]?.payloads[name] != nil { throw error("\(type).\(name) requires a payload", loc) }
                 return

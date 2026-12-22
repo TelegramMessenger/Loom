@@ -933,6 +933,9 @@ public enum LoomStandardLibrary {
             return .string(formatDuration(n))
         }
         l.implement("format.number") { args in
+            if case let .int(integer)? = args.first {
+                return integer.magnitude < 1_000_000_000_000_000_000 ? .string(formatNumber(Int64(integer))) : .null
+            }
             guard let n = args.first?.asDouble, n.isFinite, abs(n) < 1e18 else { return .null }
             return .string(formatNumber(Int64(n.rounded())))
         }

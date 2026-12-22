@@ -31,7 +31,7 @@ impl List {
             1,
             &[
                 2,
-                1,
+                2,
                 seq as u32,
                 (seq >> 32) as u32,
                 time as u32,

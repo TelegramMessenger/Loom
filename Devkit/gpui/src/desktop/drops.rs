@@ -96,6 +96,7 @@ mod tests {
 
     #[test]
     fn surface_recycle_clears_active_drop_state() {
+        let _guard = crate::desktop::media::tests::exclusive();
         PATH_CALLS.store(0, Ordering::Relaxed);
         let hooks = Hooks { path: record_path, change: ignore_change };
         let paths = [PathBuf::from("/tmp/photo.png")];

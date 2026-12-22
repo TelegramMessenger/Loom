@@ -31,6 +31,10 @@ extension VectorContent {
         }
     }
 
+    func clipsAll(_ n: VectorNode) -> Bool {
+        n.clip >= 0 && clips[Int(n.clip)].start == clips[Int(n.clip)].end
+    }
+
     func box(_ n: VectorNode) -> CGRect? {
         var x: (Double, Double)?, y: (Double, Double)?
         steps(n) { _, points in
@@ -59,17 +63,19 @@ extension VectorContent {
 
 extension Canvas {
     func trace(_ c: VectorContent, _ n: VectorNode) {
-        var last = (x: 0.0, y: 0.0)
+        var last = (x: 0.0, y: 0.0), start = last
         c.steps(n) { verb, p in
             switch verb {
-            case .move: move(p[0].x, p[0].y)
+            case .move:
+                move(p[0].x, p[0].y)
+                start = p[0]
             case .line: line(p[0].x, p[0].y)
             case .quad:
                 cubic(last.x + (p[0].x - last.x) * 2 / 3, last.y + (p[0].y - last.y) * 2 / 3, p[1].x + (p[0].x - p[1].x) * 2 / 3, p[1].y + (p[0].y - p[1].y) * 2 / 3, p[1].x, p[1].y)
             case .cubic: cubic(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y)
             case .close: loom_path_close()
             }
-            last = p.last ?? last
+            last = p.last ?? start
         }
     }
 
@@ -85,6 +91,10 @@ extension Canvas {
         var i = from
         while i < to {
             let n = c.nodes[i]
+            if c.clipsAll(n) {
+                i = n.group ? Int(n.end) : i + 1
+                continue
+            }
             var inner = self
             inner.t = c.affine(n.transform).then(t)
             inner.alpha *= Double(n.opacity)
@@ -112,8 +122,10 @@ extension Canvas {
         guard outlines.count == 1, let outline = outlines.first.map({ c.clipNodes[$0] }), outline.verbCount > 5 else { return false }
         var path = Affine(), opacity = 1.0, painted: VectorNode?
         var stack: [(end: Int, at: Affine)] = []
+        var hidden = index
         for i in index..<(n.group ? Int(n.end) : index + 1) {
             let node = c.nodes[i]
+            if c.clipsAll(node) { hidden = max(hidden, node.group ? Int(node.end) : i + 1) }
             while let last = stack.last, last.end <= i { stack.removeLast() }
             let at = i == index ? t : c.affine(node.transform).then(stack.last?.at ?? t)
             if node.group {
@@ -121,7 +133,7 @@ extension Canvas {
                 if i != index { opacity *= Double(node.opacity) }
                 continue
             }
-            guard painted == nil, node.stroke.isNone, !node.fill.isNone, let box = c.box(node), at.bounds(box).insetBy(dx: -1, dy: -1).contains(area) else { return false }
+            guard painted == nil, i >= hidden, node.stroke.isNone, !node.fill.isNone, let box = c.box(node), at.bounds(box).insetBy(dx: -1, dy: -1).contains(area) else { return false }
             painted = node
             path = at
         }

@@ -61,7 +61,7 @@ extension Codegen {
         case let .local(name, mutable):
             guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
             let inner = Scope(parent: scope)
-            inner.bindLocal(name, mutable: mutable)
+            inner.bindLocal(name, mutable: mutable, isLet: !mutable)
             scope = inner
             target = .bind
         case let .assign(name):

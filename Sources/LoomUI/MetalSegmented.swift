@@ -302,6 +302,10 @@ final class LoomGlassSegmentedRenderer {
         platter.elements[0].frame = [Double(pr.minX), Double(pr.minY), Double(pr.width), Double(pr.height)]
         platter.elements[0].cornerRadius = Double(pr.height) / 2
         platter.renderOptions.targetGamma = gamma
+        let edge = MetalGlassRecipe.edgeHighlight(scale: scale)
+        platter.inputs.numbers["KeyFillHighlightHeight"] = edge
+        platter.inputs.numbers["KeyFillHighlightEffectOffset"] = -edge
+        if scale > 2 { platter.inputs.numbers["KeyFillHighlightColorBias"] = (platter.inputs.numbers["KeyFillHighlightColorBias"] ?? 0) * 1.2 }
         var fixed = platter
         let rest = CGRect(origin: f.origin, size: size)
         fixed.elements[0].frame = [Double(rest.minX), Double(rest.minY), Double(rest.width), Double(rest.height)]
@@ -712,7 +716,7 @@ extension LoomMetalGlassPipelines {
                        content: @escaping (MTLCommandBuffer, MTLTexture) -> Bool, completion: ((Bool, Double) -> Void)? = nil) -> MTLTexture? {
         guard let cb = queue.makeCommandBuffer() else { return nil }
         let w = backdrop.width, h = backdrop.height
-        guard let out = keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(w, h)) : cached("control.composite.\(ObjectIdentifier(backdrop).hashValue)", w, h, .bgra8Unorm),
+        guard let out = keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(w, h)) : cached("control.composite", w, h, .bgra8Unorm),
               copy(cb, from: backdrop, to: out), content(cb, out) else { return nil }
         if let overlay, !diff(cb, composite: out, backdrop: backdrop, into: overlay) { return nil }
         if let completion {

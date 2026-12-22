@@ -43,7 +43,6 @@ final class GPUIMirrorResources {
         var registered = false
         var converting = false
         var firstFrame: UInt64?
-        var prepared: Conversion?
         var named = false
         var animates = false
         var looped = false
@@ -176,7 +175,7 @@ final class GPUIMirrorResources {
     private var loops: [Key: Entry] = [:]
     private var loopedBytes = 0
     private var paths: [ObjectIdentifier: Entry] = [:]
-    private var prepared: [Key: Entry] = [:]
+    private var prepared: [Key: Conversion] = [:]
     private var slots: [Entry?] = []
     private var freeSlots: [Int] = []
     private var conversions: [Conversion] = []
@@ -370,11 +369,11 @@ final class GPUIMirrorResources {
             entry.lastFrame = frame
             return entry
         }
-        if let entry = prepared.removeValue(forKey: key) {
+        if let conversion = prepared.removeValue(forKey: key) {
+            let entry = conversion.entry
             entry.lastFrame = frame
             images[key] = entry
-            if let conversion = entry.prepared { conversions.append(conversion) }
-            entry.prepared = nil
+            conversions.append(conversion)
             entry.firstFrame = frame
             return entry
         }
@@ -389,9 +388,8 @@ final class GPUIMirrorResources {
     func prepare(_ image: CGImage) {
         let key = Key.of(image)
         guard image.width * image.height <= asynchronousPixels, known(key, image) == nil, prepared[key] == nil, let entry = makeEntry(image, as: key) else { return }
-        prepared[key] = entry
         let conversion = Conversion(entry: entry, image: image)
-        entry.prepared = conversion
+        prepared[key] = conversion
         ahead.add(conversion)
         if ahead.isFull { startAhead() }
     }
@@ -624,9 +622,9 @@ final class GPUIMirrorResources {
             sink.release(path: entry.resource)
         }
         if frame % (Self.preparedFrames / 4) == 0 {
-            for (key, entry) in prepared where frame - entry.lastFrame >= Self.preparedFrames {
+            for (key, conversion) in prepared where frame - conversion.entry.lastFrame >= Self.preparedFrames {
                 prepared[key] = nil
-                remove(entry)
+                remove(conversion.entry)
             }
         }
         hasPendingWork = waiting || images.values.contains { $0.converting }

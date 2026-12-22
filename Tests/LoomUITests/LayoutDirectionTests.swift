@@ -200,6 +200,23 @@ final class LayoutDirectionTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(rtl.element(id: "kept")?.renderObject as? CALayer).transform.m11, 1)
     }
 
+    func testNamedCornersKeepTheirLeadingAndTrailingSides() throws {
+        let source = """
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().fill("blue").frame(width: 30, height: 20).cornerRadius(bottomLeading: 4).id("c")
+            Rect().fill("blue").frame(width: 30, height: 20).cornerRadius(bottomLeading: 4).flipsForRightToLeft().id("f")
+        }
+        """
+        func corners(_ view: LoomView, _ id: String) throws -> CACornerMask {
+            try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer).maskedCorners
+        }
+        let ltr = try view(source, rtl: false)
+        XCTAssertEqual(try corners(ltr, "c"), .layerMinXMaxYCorner)
+        let rtl = try view(source, rtl: true)
+        XCTAssertEqual(try corners(rtl, "c"), .layerMaxXMaxYCorner)
+        XCTAssertEqual(try corners(rtl, "f"), .layerMinXMaxYCorner)
+    }
+
     func testDocumentsReadTheDirection() throws {
         let source = """
         VStack { Text(env.rtl ? "right" : "left").id("t") }

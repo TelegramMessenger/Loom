@@ -25,7 +25,28 @@ public enum ColorRef: Hashable {
         s.utf8.count <= maxLength || (s.utf8.count <= maxMixedLength && (s.hasPrefix("mix") || s.contains("|mix")))
     }
 
+    private static func packedHex(_ text: String) -> UInt32? {
+        let bytes = text.utf8
+        guard bytes.first == UInt8(ascii: "#"), bytes.count == 9 else { return nil }
+        var packed: UInt32 = 0
+        for byte in bytes.dropFirst() {
+            let digit: UInt8
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - UInt8(ascii: "0")
+            case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = byte - UInt8(ascii: "A") + 10
+            case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = byte - UInt8(ascii: "a") + 10
+            default: return nil
+            }
+            packed = packed << 4 | UInt32(digit)
+        }
+        return packed
+    }
+
     public init?(string s: String) {
+        if let packed = ColorRef.packedHex(s) {
+            self = .rgba(packed)
+            return
+        }
         guard !s.isEmpty, s != "clear", s != "none", ColorRef.fits(s) else { return nil }
         if let bar = s.utf8.firstIndex(of: UInt8(ascii: "|")) {
             let rest = s[s.utf8.index(after: bar)...]
