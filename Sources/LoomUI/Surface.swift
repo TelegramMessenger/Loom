@@ -545,7 +545,7 @@ extension Renderer {
         if l.speed != 1 { l.speed = 1 }
         if l.timeOffset != 0 { l.timeOffset = 0 }
         if l.beginTime != 0 { l.beginTime = 0 }
-        if !CATransform3DIsIdentity(l.sublayerTransform) { l.sublayerTransform = CATransform3DIdentity }
+        if l.modelHasSublayerTransform { l.sublayerTransform = CATransform3DIdentity }
     }
 }
 
