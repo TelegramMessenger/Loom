@@ -36,6 +36,10 @@ final class RegexCountedTests: XCTestCase {
         XCTAssertEqual(LoomRegex.extract("bz", pattern: #"(a?|.)*"#), "")
         XCTAssertEqual(LoomRegex.extract("0z", pattern: #"(a?|.)*z"#), "0z")
         XCTAssertNil(LoomRegex.extract("0", pattern: #"(a?|.)*z"#))
+        for pattern in ["^(a?|b?)$", "^(a?|b?)*$"] {
+            XCTAssertNil(LoomRegex.extract("x", pattern: pattern), pattern)
+            XCTAssertEqual(LoomRegex.matches("x", pattern: pattern), false, pattern)
+        }
     }
 
     func testRejectsIncompleteReversedAndOversizedCounts() {
