@@ -95,12 +95,33 @@ final class VectorTests: XCTestCase {
         let h = try host(view, id: "icon")
         XCTAssertTrue(h.builtLayers)
         XCTAssertNil(h.contents)
+        XCTAssertFalse(h.masksToBounds)
         let shapes = h.sublayers?.compactMap { $0 as? CAShapeLayer } ?? []
         XCTAssertEqual(shapes.count, 2)
         XCTAssertEqual(shapes[0].strokeColor, LoomTheme.light.colors["accent"])
         XCTAssertEqual(shapes[0].lineWidth, 4, accuracy: 0.001)
         XCTAssertEqual(shapes[1].path?.boundingBoxOfPath.width ?? 0, 12, accuracy: 0.01)
         _ = window
+    }
+
+    func testDrawingsAreClippedToTheirFrameInBothRenderingModes() throws {
+        let drawings = [
+            ##"<svg viewBox="0 0 10 10"><path d="M0 5H20" fill="none" stroke="#ff0000" stroke-width="4"/></svg>"##,
+            ##"<svg viewBox="0 0 20 10" preserveAspectRatio="xMinYMid slice"><rect width="20" height="10" fill="#ff0000"/></svg>"##,
+        ]
+        for svg in drawings {
+            for rasterize in [false, true] {
+                let (view, window) = try render("VStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 40, height: 40).rasterize(\(rasterize)).id(\"icon\") }")
+                let icon = try host(view, id: "icon")
+                XCTAssertEqual(icon.builtLayers, !rasterize)
+                let context = try XCTUnwrap(LoomRasterSpace.context(width: 80, height: 40))
+                icon.render(in: context)
+                let image = try XCTUnwrap(context.makeImage())
+                XCTAssertEqual(pixel(image, 30, 20)[3], 255)
+                XCTAssertEqual(pixel(image, 50, 20)[3], 0)
+                _ = window
+            }
+        }
     }
 
     func testStrokeModifierDrawsEveryStroke() throws {

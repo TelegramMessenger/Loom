@@ -415,6 +415,7 @@ struct VectorLayerBuilder {
     let lineJoin: String
     let dash: Value
     var strokes: [CAShapeLayer] = []
+    var ink = CGRect.null
     var count = 0
     var failed = false
 
@@ -494,7 +495,9 @@ struct VectorLayerBuilder {
             alpha = 1
         }
         let box = userPath.boundingBoxOfPath
+        let outline = path.boundingBoxOfPath
         if !n.fill.isNone {
+            ink = ink.union(outline)
             let a = alpha * CGFloat(n.fillOpacity)
             if let col = paintColor(n.fill, alpha: a) {
                 let l = VectorShapeLayer()
@@ -510,7 +513,7 @@ struct VectorLayerBuilder {
                 mask.path = path
                 mask.fillRule = n.evenOdd ? .evenOdd : .nonZero
                 mask.fillColor = LoomTheme.rgb(0)
-                gradient(Int(g), user: box, t: t, extent: path.boundingBoxOfPath, mask: mask, alpha: a, into: target)
+                gradient(Int(g), user: box, t: t, extent: outline, mask: mask, alpha: a, into: target)
             }
         }
         if !n.stroke.isNone, n.strokeWidth > 0 {
@@ -532,6 +535,8 @@ struct VectorLayerBuilder {
                 l.lineDashPhase = CGFloat(n.dashOffset) * s
             }
             strokes.append(l)
+            let reach = l.lineWidth / 2 * max(l.lineJoin == .miter ? l.miterLimit : 1, CGFloat(2).squareRoot())
+            ink = ink.union(outline.insetBy(dx: -reach, dy: -reach))
             if let col = paintColor(n.stroke, alpha: a) {
                 l.strokeColor = col
                 target.addSublayer(l)
@@ -618,6 +623,7 @@ extension Renderer {
                 var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)
                 if b.build(into: host, fit: LoomVectorRender.fit(v.content, host.bounds.size)) {
                     host.builtLayers = true
+                    host.masksToBounds = !host.bounds.insetBy(dx: -0.01, dy: -0.01).contains(b.ink)
                     host.strokeLayers = b.strokes
                     host.layerCount = b.count
                     host.builtKey = key
