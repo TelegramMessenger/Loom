@@ -545,6 +545,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             if composition != nil { _ = view.inputContext?.handleEvent(event) }
             if let pending = pendingDrag {
                 pendingDrag = nil
+                pendingUpstream = hitIsUpstream(view.convert(pending.event.locationInWindow, from: nil), pending.index)
                 moveHead(to: pending.index, extending: false)
             }
             stopAutoscrolling()

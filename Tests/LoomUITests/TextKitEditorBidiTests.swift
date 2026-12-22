@@ -111,4 +111,28 @@ final class TextKitEditorBidiTests: XCTestCase {
         view.doCommand(by: #selector(NSResponder.moveDown(_:)))
         XCTAssertGreaterThan(editor.caretRect(at: view.selectedRange().location).minY, firstLine.maxY - 0.5)
     }
+
+    func testClickPastASoftWrappedLineInsideTheSelectionKeepsTheCaretOnThatLine() throws {
+        let (editor, view, window) = makeEditor(width: 90)
+        set("aaaa bbbb cccc", in: editor)
+        let firstLine = editor.caretRect(at: 0)
+        editor.select(NSRange(location: 0, length: 0))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        let end = view.selectedRange().location
+        let lineEnd = editor.caretRect(at: end)
+        let point = NSPoint(x: lineEnd.midX, y: lineEnd.midY)
+        editor.select(NSRange(location: 0, length: editor.textStorage.length))
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: editor.textStorage.length))
+        view.mouseUp(with: try event(.leftMouseUp))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: end, length: 0))
+        XCTAssertTrue(editor.caretIsUpstream)
+        XCTAssertEqual(editor.caretRect(at: end).minY, firstLine.minY, accuracy: 0.5)
+        view.doCommand(by: #selector(NSResponder.moveToBeginningOfLine(_:)))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+    }
 }
