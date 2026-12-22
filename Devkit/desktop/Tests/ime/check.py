@@ -48,6 +48,13 @@ def replay(app):
         blurred = [match[2] for match in last if match[1] == "1"][-1] == '"かな"' and last[-1].group(2, 4) == ("secure", "2")
         failed |= not blurred
         print("same" if blurred else "DIFFERENT", "blur and secure field")
+        start = ["--click", "200,133"]
+        place = ["--commit", "e\u0301W", "--key", "left"]
+        cold = draw(start + place, 1)[-1]
+        warm = draw(start + ["--commit", "\u00e9W", "--key", "backspace", "--key", "backspace", *place], 1)[-1]
+        same = cold.group(2, 3, 4, 7) == warm.group(2, 3, 4, 7)
+        failed |= not same
+        print("same" if same else "DIFFERENT", "caret after retyping equivalent text")
         for scale in (1, 1.25, 1.5, 2):
             for steps in (["--click", "200,133", "--commit", "東京", "--preedit", "にほん@1,1"],
                           ["--click", "200,175", "--commit", "one", "--key", "enter", "--preedit", "に"]):

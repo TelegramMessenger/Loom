@@ -10,6 +10,11 @@ struct Span: Hashable {
     var background = Ink.clear
     var kern = 0.0
     var attachment: Double?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.face == rhs.face && lhs.flags == rhs.flags && lhs.ink == rhs.ink && lhs.background == rhs.background
+            && lhs.kern == rhs.kern && lhs.attachment == rhs.attachment && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+    }
 }
 
 struct Mark {
