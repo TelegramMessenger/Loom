@@ -5842,6 +5842,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let row: Int
         let offset: CGFloat
         let horizontal: Bool
+        let trailing: CGFloat?
     }
 
     private func lazyAnchors() -> [LazyAnchor] {
@@ -5849,7 +5850,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         for fe in runtime.lazyForEaches {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.offsetsValid, fe.rowOffsets.count == fe.rowCount else { continue }
             let horizontal = list.kind == .hlist
-            guard horizontal, !list.rightToLeft else { continue }
+            guard horizontal else { continue }
             var offsetY = horizontal ? list.style.logicalPadding.leading : list.style.padding.top
             var node = list
             var scroller: Element?
@@ -5861,14 +5862,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             guard let scroll = scroller else { continue }
             let offsets = fe.rowOffsets
-            let top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offsetY
+            var top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offsetY
+            if list.rightToLeft { top = list.frame.width - 2 * list.style.logicalPadding.leading - top - scroll.frame.width }
             var a = 0, b = offsets.count
             while a < b {
                 let m = (a + b) / 2
                 if offsets[m] <= top { a = m + 1 } else { b = m }
             }
             let row = max(0, a - 1)
-            anchors.append(LazyAnchor(rows: fe, scroll: scroll, row: row, offset: offsets[row], horizontal: horizontal))
+            let trailing: CGFloat? = list.rightToLeft ? scroll.contentSize.width - scroll.scrollOffset.x : nil
+            anchors.append(LazyAnchor(rows: fe, scroll: scroll, row: row, offset: offsets[row], horizontal: horizontal, trailing: trailing))
         }
         return anchors
     }
@@ -5883,7 +5886,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let s = a.scroll
             if a.horizontal {
                 let maxX = max(0, s.contentSize.width - s.frame.width)
-                let x = min(max(0, s.scrollOffset.x + offsets[a.row] - a.offset), maxX)
+                let shift = offsets[a.row] - a.offset
+                let x = min(max(0, a.trailing.map { s.contentSize.width - $0 - shift } ?? s.scrollOffset.x + shift), maxX)
                 guard x != s.scrollOffset.x else { continue }
                 s.scrollOffset.x = x
                 shifted = true

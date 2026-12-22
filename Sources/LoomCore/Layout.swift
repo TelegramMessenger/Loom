@@ -1702,7 +1702,8 @@ public final class LayoutEngine {
 
     private func fastLazy(_ c: Element, spacing: CGFloat, proposal: CGSize, width: CGFloat, place: Bool, origin: CGPoint, horizontal: Bool, band: (lo: CGFloat, hi: CGFloat)? = nil) -> Bool {
         let s = c.lazyState
-        let full = c.estimatedRowHeight == 0 || !s.rowsPlaced || s.placedProposal != proposal || (place && (s.placedOrigin != origin || s.placedWidth != width))
+        let extent = c.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil } ?? width
+        let full = c.estimatedRowHeight == 0 || !s.rowsPlaced || s.placedProposal != proposal || (place && (s.placedOrigin != origin || s.placedWidth != extent))
         let count = s.lazyRows?.count ?? 0
         guard s.rowHeights.count == count, s.rowOffsets.count == count else { return false }
         if full { s.invalidateCreatedRange() }
@@ -1756,7 +1757,7 @@ public final class LayoutEngine {
                 if place {
                     let offsets = s.rowOffsets
                     for (rc, i, y, h) in placements { self.place(rc, LayoutEngine.listRect(origin, main: offsets[i] + y, length: h, cross: width.isFinite ? width : (horizontal ? rc.measured.height : rc.measured.width), horizontal: horizontal)) }
-                    finishPlacement(s, processed, origin: origin, width: width, proposal: proposal)
+                    finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
                 } else {
                     s.rowsPlaced = false
                 }
@@ -1814,7 +1815,7 @@ public final class LayoutEngine {
                     }
                 }
             }
-            finishPlacement(s, processed, origin: origin, width: width, proposal: proposal)
+            finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
         }
         return true
     }
