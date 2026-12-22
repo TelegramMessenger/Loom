@@ -136,7 +136,8 @@ final class LoomGPUIWindowSurface {
             submitSeconds = CACurrentMediaTime() - started
             guard accepted else {
                 NSLog("Loom GPUI: the renderer refused a frame of %d bytes", frame.data.count)
-                last = nil
+                _ = LoomGPUIRenderer.call(["destroy", handle])
+                self.handle = nil
                 mirror.reset()
                 if driven == nil { keepRunning() }
                 return
@@ -172,6 +173,7 @@ final class LoomGPUIWindowSurface {
             guard let made, made.uint64Value != 0 else {
                 NSLog("Loom GPUI: no surface for a window, it stays on Core Animation")
                 failed = true
+                mask.remove()
                 surfaceLayer.removeFromSuperlayer()
                 return false
             }

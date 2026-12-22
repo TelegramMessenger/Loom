@@ -8,11 +8,13 @@ import XCTest
 
 private final class RecordingRenderer: ValueTransformer {
     var calls: [[Any]] = []
+    var refuses = false
+    var handle: UInt64 = 7
 
     override func transformedValue(_ value: Any?) -> Any? {
         guard let call = value as? [Any], let name = call.first as? String else { return nil }
         calls.append(call)
-        return name == "create" ? NSNumber(value: UInt64(7)) : NSNumber(value: true)
+        return name == "create" ? NSNumber(value: handle) : NSNumber(value: !(refuses && name == "submit"))
     }
 
     func count(_ name: String) -> Int { calls.filter { $0.first as? String == name }.count }
@@ -112,6 +114,49 @@ final class GPUIHostTests: XCTestCase {
         window.close()
         XCTAssertEqual(renderer.count("destroy"), 1)
         XCTAssertNil(root.mask)
+    }
+
+    func testARefusedFrameReplacesTheSurfaceAndWhatItHolds() throws {
+        let renderer = RecordingRenderer()
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        LoomGPUIRenderer.shared = renderer
+        LoomGPUIHost.enabled = true
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        window.orderFrontRegardless()
+        LoomGPUIHost.attach(window)
+        let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+        surface.pass(at: 1)
+        content.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        surface.pass(at: 2)
+        let box = CALayer()
+        box.frame = CGRect(x: 10, y: 10, width: 32, height: 32)
+        box.backgroundColor = NSColor.red.cgColor
+        content.layer?.addSublayer(box)
+        renderer.refuses = true
+        surface.pass(at: 3)
+        XCTAssertEqual(renderer.count("destroy"), 1)
+        renderer.refuses = false
+        surface.pass(at: 4)
+        XCTAssertEqual(renderer.count("create"), 2)
+        XCTAssertTrue(surface.showsFrames)
+        XCTAssertNotNil(content.layer?.mask)
+        let other = CALayer()
+        other.frame = CGRect(x: 60, y: 10, width: 32, height: 32)
+        other.backgroundColor = NSColor.blue.cgColor
+        content.layer?.addSublayer(other)
+        renderer.refuses = true
+        surface.pass(at: 5)
+        renderer.handle = 0
+        surface.pass(at: 6)
+        XCTAssertFalse(surface.showsFrames)
+        XCTAssertNil(content.layer?.mask)
     }
 
     func testAFrameWithPixelsIsReleasedOnceItIsSubmitted() throws {
