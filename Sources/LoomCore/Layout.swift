@@ -315,7 +315,7 @@ public final class LayoutEngine {
 
     public func size(_ e: Element, _ p: CGSize) -> CGSize {
         if rightToLeft || e.storedDirection != 0 { resolveDirection(e) }
-        if e.bit(Element.measuredBit) {
+        if e.bit(Element.measuredBit), !LoomRuntime.baselineReachable(e) {
             let m = e.storedProposal
             if m == p || LayoutEngine.answers(e, m, e.measured, e.widthRange, p) { return e.measured }
             if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p) { return e.measured }
