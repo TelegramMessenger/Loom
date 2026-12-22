@@ -702,4 +702,10 @@ final class CompilerDiagnosticsTests: XCTestCase {
         let short = (0..<200).map { "  if x == \($0) { return \($0) }\n" }.joined()
         XCTAssertNoThrow(try LoomCompiler.compile("func f(x) {\n" + short + "  return 0\n}\nText(str(f(1)))"))
     }
+
+    func testNavGridShapesMustBeAListOfShapes() {
+        let error = compileError("Scene3D { NavGrid(size: [10, 10], blocked: [1, 2, 0.5]) }")
+        XCTAssertTrue(error?.message.contains("list of shapes") == true, "\(String(describing: error))")
+        XCTAssertNil(compileError("Scene3D { NavGrid(size: [10, 10], blocked: [[1, 2, 0.5]]) }"))
+    }
 }
