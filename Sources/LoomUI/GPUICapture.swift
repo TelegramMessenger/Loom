@@ -112,9 +112,9 @@ public enum LoomHeadless {
         guard !layer.isHidden, layer.opacity > 0.001, depth < 60 else { return }
         let owner = layer.delegate.map { " @\(type(of: $0))" } ?? ""
         let contents = layer.contents.map { " contents=\(CFCopyTypeIDDescription(CFGetTypeID($0 as AnyObject)) as String? ?? "?")" } ?? ""
-        let marks = (layer.masksToBounds ? " clips" : "") + (layer.mask.map { " mask=\(type(of: $0))" } ?? "") + (layer.isGeometryFlipped ? " flipped" : "")
-            + (layer.filters?.isEmpty == false ? " filters=\(layer.filters ?? [])" : "") + (layer.compositingFilter.map { " blend=\($0)" } ?? "")
-            + (layer.cornerRadius > 0 ? " r=\(layer.cornerRadius)" : "") + (layer.opacity < 1 ? " a=\(layer.opacity)" : "") + (layer.zPosition != 0 ? " z=\(layer.zPosition)" : "")
+        var marks = (layer.masksToBounds ? " clips" : "") + (layer.mask.map { " mask=\(type(of: $0))" } ?? "") + (layer.isGeometryFlipped ? " flipped" : "")
+        marks += (layer.filters?.isEmpty == false ? " filters=\(layer.filters ?? [])" : "") + (layer.compositingFilter.map { " blend=\($0)" } ?? "")
+        marks += (layer.cornerRadius > 0 ? " r=\(layer.cornerRadius)" : "") + (layer.opacity < 1 ? " a=\(layer.opacity)" : "") + (layer.zPosition != 0 ? " z=\(layer.zPosition)" : "")
         let animations = layer.animationKeys().map { " anim=\($0.joined(separator: ","))" } ?? ""
         let fill = layer.backgroundColor.map { " bg=\(String(kinds.color($0), radix: 16))" } ?? ""
         let frame = layer.frame
