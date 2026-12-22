@@ -3,6 +3,54 @@ import Foundation
 public struct simd_float3x3: Sendable {
     public var columns: (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)
 
+    @inlinable public init(columns: (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)) {
+        self.columns = columns
+    }
+
+    public init(rows: [SIMD3<Float>]) {
+        precondition(rows.count == 3)
+        self = Self(rows[0], rows[1], rows[2]).transpose
+    }
+
+    @inlinable public init(diagonal d: SIMD3<Float>) {
+        self.init(SIMD3(d.x, 0, 0), SIMD3(0, d.y, 0), SIMD3(0, 0, d.z))
+    }
+
+    @inlinable public init(_ scalar: Float) {
+        self.init(diagonal: SIMD3(repeating: scalar))
+    }
+
+    @inlinable public subscript(column: Int) -> SIMD3<Float> {
+        switch column {
+        case 0: return columns.0
+        case 1: return columns.1
+        case 2: return columns.2
+        default: preconditionFailure("Column index is out of range")
+        }
+    }
+
+    public var determinant: Float { simd_determinant(self) }
+
+    @inlinable public static func + (a: Self, b: Self) -> Self {
+        Self(a[0] + b[0], a[1] + b[1], a[2] + b[2])
+    }
+
+    @inlinable public static func += (a: inout Self, b: Self) { a = a + b }
+
+    @inlinable public static func - (a: Self, b: Self) -> Self {
+        Self(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+    }
+
+    @inlinable public static func * (a: Self, b: Float) -> Self {
+        Self(a[0] * b, a[1] * b, a[2] * b)
+    }
+
+    @inlinable public static func * (a: Float, b: Self) -> Self { b * a }
+
+    @inlinable public static func * (a: Self, b: Self) -> Self {
+        Self(a * b[0], a * b[1], a * b[2])
+    }
+
     @inlinable public init(_ column0: SIMD3<Float>, _ column1: SIMD3<Float>, _ column2: SIMD3<Float>) {
         columns = (column0, column1, column2)
     }

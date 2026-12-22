@@ -1,5 +1,5 @@
 import XCTest
-import simd
+import LoomSIMD
 @testable import Loom3DPhysics
 
 final class Loom3DPhysicsTests: XCTestCase {
@@ -854,6 +854,7 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertFalse(w.isAwake(b[0]))
     }
 
+    #if canImport(Darwin)
     func testNoAllocationsOnceWarm() {
         for workers in [1, 4] {
             var d = P3WorldDef()
@@ -876,6 +877,7 @@ final class Loom3DPhysicsTests: XCTestCase {
             XCTAssertLessThanOrEqual(Int(after.blocks_in_use) - Int(before.blocks_in_use), 0, "workers \(workers)")
         }
     }
+    #endif
 
     func testLimitsAndWatchdog() {
         var d = P3WorldDef()
