@@ -190,4 +190,33 @@ final class EditorAssistantSupportTests: XCTestCase {
         itemCell.setState(selected: false, hovered: false, dark: true)
         XCTAssertFalse(itemCell.isShowingSecondaryText)
     }
+
+    func testBrowserReopensAnUnsavedDraftAsUnsaved() throws {
+        var stored = source
+        let items = [
+            LoomEditorBrowserItem(title: "Alpha", subtitle: "alpha.loom", section: "First") {
+                LoomEditorConfiguration(title: "Alpha", source: stored, context: LoomUIContext(theme: .light, localize: { $0 }), save: { stored = $0 })
+            },
+        ]
+        let browser = LoomEditorBrowserView(items: items)
+        defer { browser.releaseAllEditors() }
+        func reopen() throws -> LoomEditorView {
+            browser.closeTab(at: 0)
+            browser.select(0)
+            let editor = try XCTUnwrap(browser.editor)
+            let deadline = Date().addingTimeInterval(10)
+            while editor.compilation == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return editor
+        }
+        let first = try XCTUnwrap(browser.editor)
+        first.codeView.insertText("// draft\n", replacementRange: NSRange(location: 0, length: 0))
+
+        let unsaved = try reopen()
+        XCTAssertTrue(unsaved.source.hasPrefix("// draft"))
+        XCTAssertTrue(unsaved.statusLineText.hasSuffix("edited, ⌘S applies"), unsaved.statusLineText)
+
+        unsaved.save()
+        let saved = try reopen()
+        XCTAssertTrue(saved.statusLineText.hasSuffix("· applied"), saved.statusLineText)
+    }
 }

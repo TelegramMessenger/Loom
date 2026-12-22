@@ -268,8 +268,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         compile(immediately: true)
     }
 
-    init(_ config: LoomEditorConfiguration, frame: NSRect, backgroundCompilation: Bool, startsCompilation: Bool = false) {
+    init(_ config: LoomEditorConfiguration, frame: NSRect, backgroundCompilation: Bool, startsCompilation: Bool = false, unsaved: Bool = false) {
         self.backgroundCompilation = backgroundCompilation
+        self.dirty = unsaved
         self.layoutStore = config.layoutStore
         self.config = config
         self.config.completion.enableDocumentSymbolCaching()
