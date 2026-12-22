@@ -569,7 +569,7 @@ public final class LayoutEngine {
         return CGRect(x: LayoutEngine.mirrorWidth(p) - frame.maxX, y: frame.minY, width: frame.width, height: frame.height)
     }
 
-    static func mirrorWidth(_ p: Element) -> CGFloat {
+    package static func mirrorWidth(_ p: Element) -> CGFloat {
         p.kind == .hscroll ? max(p.contentSize.width, p.frame.width) : p.frame.width
     }
 

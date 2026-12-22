@@ -169,8 +169,9 @@ extension LoomView {
     private func localSlot(_ group: Element, in container: Element, horizontal: Bool) -> (top: CGFloat, bottom: CGFloat)? {
         var top = CGFloat.infinity, bottom = -CGFloat.infinity
         for c in group.layoutChildren {
-            top = min(top, horizontal ? c.frame.minX : c.frame.minY)
-            bottom = max(bottom, horizontal ? c.frame.maxX : c.frame.maxY)
+            let left = c.mirroredInParent ? LayoutEngine.mirrorWidth(container) - c.frame.maxX : c.frame.minX
+            top = min(top, horizontal ? left : c.frame.minY)
+            bottom = max(bottom, horizontal ? left + c.frame.width : c.frame.maxY)
         }
         return top <= bottom ? (top, bottom) : nil
     }
@@ -350,9 +351,11 @@ extension LoomView {
         guard let fe = r.forEach, let container = r.container else { return }
         let origin = contentOrigin(container)
         var index = r.hole
-        let y = r.horizontal ? p.x - origin.x : p.y - origin.y
+        let mirrored = r.group?.layoutChildren.first?.mirroredInParent == true
+        let x = mirrored ? LayoutEngine.mirrorWidth(container) - (p.x - origin.x) : p.x - origin.x
+        let y = r.horizontal ? x : p.y - origin.y
         if r.lazy {
-            let local = CGPoint(x: p.x - origin.x - container.style.logicalPadding.leading, y: p.y - origin.y - container.style.padding.top)
+            let local = CGPoint(x: x - container.style.logicalPadding.leading, y: p.y - origin.y - container.style.padding.top)
             guard let i = r.grid ? fe.gridIndex(at: local) : fe.lazyIndex(atMain: r.horizontal ? local.x : local.y) else { return }
             index = i
         } else if r.slots.isEmpty {

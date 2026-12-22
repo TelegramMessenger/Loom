@@ -477,6 +477,31 @@ final class LazyGridTests: XCTestCase {
         XCTAssertEqual(moves, ["move:0,4"])
     }
 
+    func testDraggingACellInARightToLeftGridTakesTheColumnUnderThePointer() throws {
+        let view = try make("""
+        state items = []
+        ScrollView {
+            LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
+                for item in items key item.id {
+                    Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\\(item.id)")
+                }.onMove { emit("move", from, to) }
+            }
+        }
+        """, keys: Array(0..<9))
+        view.userInterfaceLayoutDirection = .rightToLeft
+        view.updateNow()
+        XCTAssertEqual(frame(view, 0)?.origin, CGPoint(x: 238, y: 0))
+        let start = try center(view, 0)
+        let target = try center(view, 5)
+        view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x - 6, y: start.y), in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, target, in: view))
+        let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        XCTAssertEqual(fe.displayOrder, [1, 2, 3, 4, 5, 0, 6, 7, 8])
+        XCTAssertEqual(frame(view, 0)?.origin, CGPoint(x: 0, y: 110))
+        view.cancelReorder(revert: true)
+    }
+
     func testDragStaysInsideItsSection() throws {
         let view = try make("""
         state items = []

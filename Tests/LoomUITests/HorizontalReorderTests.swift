@@ -27,9 +27,10 @@ final class HorizontalReorderTests: XCTestCase {
     }.background(.background)
     """
 
-    private func makeView(width: CGFloat = 400) throws -> LoomView {
-        let doc = try LoomCompiler.compile(HorizontalReorderTests.source)
+    private func makeView(_ source: String = HorizontalReorderTests.source, width: CGFloat = 400, rtl: Bool = false) throws -> LoomView {
+        let doc = try LoomCompiler.compile(source)
         let view = LoomView(document: try Document(data: doc.encoded()), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         view.onEmit = { [weak self] name, args in self?.events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
@@ -96,6 +97,27 @@ final class HorizontalReorderTests: XCTestCase {
         XCTAssertNil(lift(view))
         XCTAssertEqual(events, ["move:1,3"])
         XCTAssertEqual(view.rect(of: a).minX, view.rect(of: try chip(view, "c")).maxX + 8)
+    }
+
+    func testAChipDragsToTheLeftInARightToLeftStrip() throws {
+        let list = HorizontalReorderTests.source.replacingOccurrences(of: "HStack(spacing: 8)", with: "List(.horizontal, spacing: 8)")
+        for source in [HorizontalReorderTests.source, list] {
+            events = []
+            let view = try makeView(source, rtl: true)
+            let start = try center(view, "a")
+            let b = try center(view, "b")
+            let c = try center(view, "c")
+            XCTAssertLessThan(c.x, start.x)
+            view.mouseDown(with: event(.leftMouseDown, start, in: view))
+            view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: start.x - 35, y: start.y), in: view))
+            view.mouseDragged(with: event(.leftMouseDragged, b, in: view))
+            XCTAssertEqual(view.reorder?.hole, 2)
+            view.mouseDragged(with: event(.leftMouseDragged, c, in: view))
+            XCTAssertEqual(view.reorder?.hole, 3)
+            view.mouseUp(with: event(.leftMouseUp, c, in: view))
+            waitUntil { self.lift(view) == nil }
+            XCTAssertEqual(events, ["move:1,3"])
+        }
     }
 
     func testTheFixedChipsNeitherLiftNorTakeTheHole() throws {
