@@ -118,50 +118,12 @@ extension LoomView {
     }
 
     func reorderItem(containing e: Element) -> (forEach: Element, group: Element)? {
-        var x: Element? = e
-        while let g = x {
-            if g.kind == .group, let fe = g.parent, fe.kind == .forEach, fe.style.onMove != nil { return (fe, g) }
-            x = g.parent
-        }
-        return nil
+        e.reorderableRow.map { (forEach: $0.loop, group: $0.row) }
     }
 
-    func movable(_ group: Element) -> Bool {
-        !group.style.moveDisabled && !group.children.contains {
-            switch $0.kind {
-            case .conditional, .group, .bind: !movable($0)
-            default: $0.style.moveDisabled
-            }
-        }
-    }
+    func reorderIndex(_ fe: Element, _ group: Element) -> Int? { fe.reorderIndex(of: group) }
 
-    func reorderIndex(_ fe: Element, _ group: Element) -> Int? {
-        fe.isLazy ? group.locals.last?.asInt : fe.children.firstIndex(where: { $0 === group })
-    }
-
-    func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? {
-        if fe.isLazy {
-            guard index >= 0, index < fe.rowCount, let row = fe.lazyRows?[index], movable(row) else { return nil }
-            let (start, header) = fe.gridSectionStart(index)
-            guard !header else { return nil }
-            var end = fe.rowCount - 1
-            if let s = fe.sectionRows, let next = s.first(where: { $0 > index }) { end = next - 1 }
-            var lo = start, hi = end
-            if let rows = fe.lazyRows {
-                var k = index
-                while k > start, let r = rows[k - 1] { if !movable(r) { lo = k; break }; k -= 1 }
-                k = index
-                while k < end, let r = rows[k + 1] { if !movable(r) { hi = k; break }; k += 1 }
-            }
-            return lo...hi
-        }
-        let rows = fe.children
-        guard rows.indices.contains(index), movable(rows[index]) else { return nil }
-        var lo = index, hi = index
-        while lo > 0, movable(rows[lo - 1]) { lo -= 1 }
-        while hi < rows.count - 1, movable(rows[hi + 1]) { hi += 1 }
-        return lo...hi
-    }
+    func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? { fe.movableRange(around: index) }
 
     func slotRect(_ group: Element) -> CGRect? {
         var r: CGRect?
@@ -172,19 +134,7 @@ extension LoomView {
         return r
     }
 
-    private func localSlot(_ group: Element, in container: Element) -> CGRect? {
-        var slot = CGRect.null
-        for c in group.layoutChildren {
-            var f = c.frame
-            if c.mirroredInParent { f.origin.x = LayoutEngine.mirrorWidth(container) - f.maxX }
-            slot = slot.union(f)
-        }
-        return slot.isNull ? nil : slot
-    }
-
-    static func lineIsHorizontal(_ container: Element) -> Bool {
-        container.kind == .hstack || container.kind == .hscroll || container.kind == .hlist
-    }
+    static func lineIsHorizontal(_ container: Element) -> Bool { container.rowLineIsHorizontal }
 
     func reorderMouseDown(_ p: CGPoint) {
         reorder?.holding?.cancel()
@@ -256,14 +206,7 @@ extension LoomView {
 
     private func beginReorder(_ r: LoomReorder) -> Bool {
         guard let fe = r.forEach, let group = r.group, let container = r.container, let rect = slotRect(group) else { return false }
-        if !r.lazy {
-            var end: CGFloat = 0
-            r.slots = fe.children.map { row in
-                let slot = localSlot(row, in: container) ?? CGRect(x: r.horizontal ? end : 0, y: r.horizontal ? 0 : end, width: 0, height: 0)
-                end = r.main(slot).1
-                return slot
-            }
-        }
+        if !r.lazy { r.slots = fe.rowSlots(in: container) }
         let lift = LoomLift(host: raisedLayerHost(forLift: true))
         lift.plateFrame = rect
         r.startOrigin = lift.plate.position
@@ -358,38 +301,15 @@ extension LoomView {
     }
 
     private func updateHole(_ r: LoomReorder, _ p: CGPoint) {
-        guard let fe = r.forEach, let container = r.container else { return }
+        guard let fe = r.forEach, let group = r.group, let container = r.container else { return }
         let origin = contentOrigin(container)
-        var index = r.hole
-        let mirrored = r.group?.layoutChildren.first?.mirroredInParent == true
-        let x = mirrored ? LayoutEngine.mirrorWidth(container) - (p.x - origin.x) : p.x - origin.x
-        let y = r.horizontal ? x : p.y - origin.y
-        if r.lazy {
-            let local = CGPoint(x: x - container.style.logicalPadding.leading, y: p.y - origin.y - container.style.padding.top)
-            guard let i = r.grid ? fe.gridIndex(at: local) : fe.lazyIndex(atMain: r.horizontal ? local.x : local.y) else { return }
-            index = i
-        } else if r.slots.isEmpty {
-            return
-        } else if r.grid {
-            guard let i = r.slots.firstIndex(where: { $0.contains(CGPoint(x: x, y: y)) }) else { return }
-            index = i
-        } else if y < r.main(r.slots[0]).0 {
-            index = 0
-        } else if y >= r.main(r.slots[r.slots.count - 1]).1 {
-            index = r.slots.count - 1
-        } else {
-            var a = 0, b = r.slots.count
-            while a < b {
-                let m = (a + b) / 2
-                if r.main(r.slots[m]).1 <= y { a = m + 1 } else { b = m }
-            }
-            if a < r.slots.count, y >= r.main(r.slots[a]).0 { index = a }
-        }
+        let point = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+        guard var index = fe.reorderTarget(at: point, moving: group, from: r.hole, slots: r.slots, in: container, grid: r.grid) else { return }
         index = min(max(index, r.range.lowerBound), r.range.upperBound)
         if r.lazy {
             let step = index < r.hole ? -1 : 1
             var reached = r.hole
-            while reached != index, let row = runtime.realize(fe, row: reached + step), movable(row) { reached += step }
+            while reached != index, let row = runtime.realize(fe, row: reached + step), row.isMovableRow { reached += step }
             index = reached
         }
         guard index != r.hole, runtime.moveRow(fe, from: r.hole, to: index) else { return }

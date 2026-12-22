@@ -21,6 +21,9 @@ final class Painter {
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
+    var reorder: Reorder?
+    private var liftedCanvas: Canvas?
+    private var hidesDividers = false
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -46,7 +49,9 @@ final class Painter {
         window = canvas.t.bounds(bounds)
         canvas.fill(bounds, background)
         let look = look(root)
+        liftedCanvas = nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
+        if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
         if let menu { paint(menu, on: canvas) }
         return wake
     }
@@ -87,6 +92,20 @@ final class Painter {
         return Affine.translation(-x, -y).then(.rotation(Double(s.rotation) * .pi / 180)).then(.scale(sx, sy)).then(.translation(x + Double(s.offsetX), y + Double(s.offsetY))).then(frame)
     }
 
+    static func window(_ e: Element) -> Affine {
+        var pose = pose(e), parent = e.parent
+        while let x = parent {
+            if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
+            if !x.kind.isTransparent { pose = pose.then(self.pose(x)) }
+            parent = x.parent
+        }
+        return pose
+    }
+
+    static func content(_ e: Element) -> Affine {
+        e.kind.isScroll ? Affine.translation(-Double(e.scrollOffset.x), -Double(e.scrollOffset.y)).then(window(e)) : window(e)
+    }
+
     static func children(_ e: Element) -> [Element] {
         func shown(_ c: Element) -> Bool { !c.style.hidden && !c.style.maskContent && e.hostsChosenAlternative(c) }
         var children = e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.children
@@ -105,13 +124,32 @@ final class Painter {
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        if let reorder, reorder.isLifted {
+            if e === reorder.container { gap(reorder, canvas) }
+            if e === reorder.loop { return drawRows(reorder, canvas, visible) }
+        }
         forEachShown(e) { child, look in
             draw(child, look, canvas, visible)
             return true
         }
     }
 
+    private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
+        forEachShown(reorder.loop) { row, look in
+            if row === reorder.row {
+                liftedCanvas = canvas
+            } else {
+                var slid = canvas
+                let shift = reorder.slide(of: row, at: time)
+                slid.t = canvas.t.moved(Double(shift.x), Double(shift.y))
+                draw(row, look, slid, visible)
+            }
+            return true
+        }
+    }
+
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
+        if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
         c.alpha *= look.opacity
@@ -143,6 +181,52 @@ final class Painter {
             drawChildren(e, inner, visible.shared(area))
         }
         if scrolls { scroller(e, c) }
+    }
+
+    private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
+        var node = e
+        while let x = node {
+            if let color = x.style.background { return (x, color) }
+            node = x.parent
+        }
+        return nil
+    }
+
+    private func card(_ reorder: Reorder) -> (rect: CGRect, radii: Radii)? {
+        var node: Element? = reorder.container
+        while let x = node {
+            if x.style.clip, x.style.cornerRadius > 0 {
+                guard let back = Self.content(reorder.container).inverse else { return nil }
+                return (Self.window(x).then(back).bounds(CGRect(origin: .zero, size: x.frame.size)), Radii(x.style, x.frame.size))
+            }
+            node = x.parent
+        }
+        return nil
+    }
+
+    private func gap(_ reorder: Reorder, _ canvas: Canvas) {
+        if reorder.isMoving(at: time) { again(0) }
+        guard reorder.hasPlate, let own = Self.background(of: reorder.container) else { return }
+        let shift = reorder.gapSlide(at: time), slot = reorder.slot.offsetBy(dx: shift.x, dy: shift.y)
+        let ink = palette.ink(Self.background(of: own.element.parent)?.color ?? .token("background"), "background")
+        guard let card = card(reorder) else { return canvas.fill(slot, ink) }
+        canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
+    }
+
+    private func lift(_ reorder: Reorder, _ canvas: Canvas) {
+        let slot = reorder.slot, at = reorder.position(at: time)
+        var canvas = canvas
+        canvas.clip = nil
+        canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
+        func body(_ canvas: Canvas) {
+            if reorder.hasPlate { canvas.fill(slot, palette.ink(Self.background(of: reorder.container)?.color ?? .token("background"), "background")) }
+            hidesDividers = true
+            drawChildren(reorder.row, canvas, Area(window))
+            hidesDividers = false
+        }
+        canvas.clipping(slot, Radii()) { inner in
+            if reorder.hasPlate, let card = card(reorder) { inner.clipping(card.rect, card.radii, body) } else { body(inner) }
+        }
     }
 
     private func fillInk(_ e: Element) -> Ink? {
