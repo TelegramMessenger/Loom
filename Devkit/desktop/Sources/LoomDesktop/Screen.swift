@@ -277,7 +277,7 @@ final class Screen: LoomRuntimeDelegate {
         if s.disabled && s.onTap == nil { return false }
         switch e.kind {
         case .toggle, .slider: return s.binding != nil || s.onTap != nil || s.onChange != nil
-        case .stepSlider, .segments, .button: return !s.disabled
+        case .stepSlider, .segments, .button, .chart, .chartPreview, .chartLegend: return !s.disabled
         default: return s.onTap != nil || s.onLongPress != nil || s.onDoubleTap != nil || s.onPress != nil
         }
     }
@@ -323,6 +323,7 @@ final class Screen: LoomRuntimeDelegate {
             if Field.takes(e), !e.style.disabled { return true }
             if firstText == nil, Self.enabledText(e) { firstText = (e, local) }
             if name.isEmpty { name = e.style.cursor }
+            if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
             return false
         }
         if field != nil { return loom_cursor(2) }
@@ -335,7 +336,9 @@ final class Screen: LoomRuntimeDelegate {
     private func hover(_ p: CGPoint?) {
         pointer = p
         tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
-        painter.hovered = p.flatMap { hit($0, { !$0.kind.isTransparent })?.element }
+        let top = p.flatMap { hit($0, { !$0.kind.isTransparent }) }
+        painter.hovered = top?.element
+        if let top, top.element.kind == .chart { painter.chartPointer = top.local }
         let found = p.flatMap { point in
             runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
         }
@@ -384,7 +387,9 @@ final class Screen: LoomRuntimeDelegate {
         hoveredChild?.exit()
         hoveredChild = nil
         if held { pressedPoint = p }
-        if held, let e = drag { slide(e, p) }
+        if held, let e = drag {
+            if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
+        }
         if held, selecting, let field = painter.field, let e = field.element {
             field.place(spot(e, field, p), extending: true)
             reveal(field)
@@ -496,7 +501,7 @@ final class Screen: LoomRuntimeDelegate {
             return change(e, .string(ColorPicker.of(e).press(local, in: e.frame.size)))
         }
         painter.pressed = e
-        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle].contains(e.kind) { gesture = nil }
+        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         if Field.takes(e) {
             focus(e, notify: false)
             if let field = painter.field {
@@ -521,6 +526,19 @@ final class Screen: LoomRuntimeDelegate {
         if e.kind == .slider || e.kind == .stepSlider {
             drag = e
             slide(e, p)
+            return
+        }
+        if e.kind == .chartPreview {
+            drag = e
+            if let range = ChartState.of(e).press(at: local, in: e.frame.size, clicks: clicks) { choose(range, in: e) }
+            return
+        }
+        if e.kind == .chartLegend, let i = chip(e, local) {
+            longPress = clock.schedule(0.4) { [weak self, weak e] in
+                guard let self, let e, self.painter.pressed === e else { return }
+                self.painter.pressed = nil
+                self.toggleSeries(e, i, alone: true)
+            }
             return
         }
         if e.style.onPress != nil {
@@ -565,7 +583,8 @@ final class Screen: LoomRuntimeDelegate {
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
             return open(e, target)
         }
-        guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
+        guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
+        if e.kind == .chart, hypot(p.x - pressStart.x, p.y - pressStart.y) >= 4 { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
             runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: true)
@@ -623,6 +642,11 @@ final class Screen: LoomRuntimeDelegate {
             if let action = s.onTap { runtime.perform(action: action, on: e, arguments: [.int(i)], directInput: true) }
             return
         }
+        if e.kind == .chartLegend, !s.disabled {
+            if let i = chip(e, local), let start = window(e).inverse?.apply(pressStart), chip(e, start) == i { toggleSeries(e, i, alone: false) }
+            return
+        }
+        if e.kind == .chart, !s.disabled, zoomChart(e, local) { return }
         if e.kind == .toggle, !s.disabled {
             let value = Value.bool(currentValue(s) == 0)
             if s.binding != nil {
@@ -634,6 +658,61 @@ final class Screen: LoomRuntimeDelegate {
         guard let action = s.onTap else { return }
         let arguments: [Value] = s.tapPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), Self.modifiers(modifiers)] : []
         runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
+    }
+
+    private func chip(_ e: Element, _ p: CGPoint) -> Int? {
+        type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames.firstIndex { $0.contains(p) }
+    }
+
+    private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {
+        guard let ids = ChartState.of(e).toggled(index, alone: alone) else { return }
+        ChartState.of(e).select(ids)
+        for kind in [NodeKind.chart, .chartPreview] where e.style.chartVisibleBinding == nil {
+            if let other = ChartState.neighbour(e, kind) { ChartState.of(other).select(ids) }
+        }
+        runtime.writeChartVisible(e, ids)
+        loom_host_redraw()
+    }
+
+    private func slideChart(_ e: Element, _ p: CGPoint) {
+        guard !e.style.disabled, let local = window(e).inverse?.apply(p), let range = ChartState.of(e).drag(to: local, in: e.frame.size) else { return }
+        choose(range, in: e)
+    }
+
+    private func choose(_ range: ClosedRange<Double>, in e: Element) {
+        let state = ChartState.of(e), chart = ChartState.neighbour(e, .chart)
+        state.select(range)
+        if let chart, state.zoom != nil || chart.style.chartRangeBinding == e.style.chartRangeBinding { ChartState.of(chart).select(range) }
+        if state.zoom == nil { runtime.writeChartRange(e, range) }
+        loom_host_redraw()
+    }
+
+    private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
+        let state = ChartState.of(e), options = state.options, preview = ChartState.neighbour(e, .chartPreview).map(ChartState.of)
+        guard !options.loading, options.error.isEmpty, !state.data.isEmpty else { return false }
+        if state.isZoomed, state.zoomOut.insetBy(dx: -6, dy: -6).contains(p) {
+            guard state.zoom != nil else {
+                runtime.performChartZoomOut(e)
+                return true
+            }
+            state.zoom(nil)
+            preview?.zoom(nil)
+            return true
+        }
+        guard !state.isZoomed, let index = state.plot(e.frame.size).target(at: p) else { return false }
+        if state.shownType == .percent, options.zoomToPie {
+            let days = ChartMath.pieZoomWindow(around: index, count: state.data.count)
+            let data = ChartData(x: Array(state.data.x[days]), series: state.data.series.map {
+                ChartSeries(id: $0.id, name: $0.name, color: $0.color, darkColor: $0.darkColor, values: Array($0.values[days]))
+            })
+            let range = ChartMath.pagedRange(index: index - days.lowerBound, count: data.count)
+            state.zoom(data, range)
+            preview?.zoom(data, range)
+            return true
+        }
+        guard options.zoomable else { return false }
+        runtime.performChartZoom(e, x: state.data.x[index], index: index)
+        return true
     }
 
     private func change(_ e: Element, _ value: Value) {

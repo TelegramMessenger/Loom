@@ -271,6 +271,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
             let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
             return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, height + Field.margin * 2))
+        case .chart, .chartLegend: return measureChart(element, width: maxWidth)
         default:
             return nil
         }

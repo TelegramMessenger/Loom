@@ -12,6 +12,7 @@ final class Painter {
     var field: Field?
     var selection: TextSelection?
     let texts = FieldTexts()
+    var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
@@ -23,7 +24,7 @@ final class Painter {
         self.images = images
     }
 
-    private func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
+    func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
@@ -260,7 +261,10 @@ final class Painter {
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
-        case .chart, .chartPreview, .chartLegend, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .chart: chart(e, c, bounds)
+        case .chartPreview: chartPreview(e, c, bounds)
+        case .chartLegend: chartLegend(e, c, bounds)
+        case .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
