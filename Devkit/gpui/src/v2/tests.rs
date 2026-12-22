@@ -938,5 +938,6 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
         // faded over white.
         check(&pixels, 96, 48, 48, [64, 255, 64, 255]);
         assert_eq!(warm.cache.layer_count(), 0);
+        assert_eq!(warm.cache.pooled_pages(), 2);
     }
 }

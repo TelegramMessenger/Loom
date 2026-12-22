@@ -50,6 +50,7 @@ pub(super) const GUTTER: u32 = 2;
 pub(super) struct Page {
     pub level: u32,
     pub texture: GpuTexture,
+    owns_texture: bool,
     pub scene: Scene,
     x: u32,
     y: u32,
@@ -126,6 +127,11 @@ impl Cache {
         self.layers.len()
     }
 
+    #[cfg(test)]
+    pub(in crate::v2) fn pooled_pages(&self) -> usize {
+        self.pool.get(&(PAGE, PAGE)).map_or(0, Vec::len)
+    }
+
     pub(in crate::v2) fn begin(&mut self, reset: bool) {
         self.retained.clear();
         if reset {
@@ -172,7 +178,9 @@ impl Cache {
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
-            self.give((PAGE, PAGE), page.texture);
+            if page.owns_texture {
+                self.give((PAGE, PAGE), page.texture);
+            }
         }
     }
 
@@ -230,12 +238,22 @@ impl Cache {
         if w + 2 * GUTTER > PAGE || h + 2 * GUTTER > PAGE {
             return Ok(None);
         }
-        if let Some(index) = self.pages.iter().rposition(|page| page.level == level)
+        let last = self.pages.iter().rposition(|page| page.level == level);
+        if let Some(index) = last
             && let Some((x, y)) = self.pages[index].alloc(w, h)
         {
             return Ok(Some((index, x, y)));
         }
-        let texture = match self.take((PAGE, PAGE)) {
+        let shared = if last.is_none() && level >= 2 {
+            self.pages
+                .iter()
+                .find(|page| page.level == level - 2)
+                .map(|page| page.texture.clone())
+        } else {
+            None
+        };
+        let owns_texture = shared.is_none();
+        let texture = match shared.or_else(|| self.take((PAGE, PAGE))) {
             Some(texture) => texture,
             None => {
                 // Rendering an empty scene allocates a private render target.
@@ -251,6 +269,7 @@ impl Cache {
         let mut page = Page {
             level,
             texture,
+            owns_texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
             x: 0,
             y: 0,
