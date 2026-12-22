@@ -24,6 +24,8 @@ python3 sync-fixtures.py <telegram checkout>
 
 This fills `assets`. To see the Telegram screens in a downloaded package, copy `assets` next to the program.
 
+Run `python3 Tests/fixtures/check.py <telegram checkout>` with Python 3.10 or later to compare the generated files with Python UTF-8 mode off and on. Both runs use temporary directories.
+
 ## Build
 
 ```sh
