@@ -350,6 +350,7 @@ extension Codegen {
                     return substitute(type, generics: types.generics, bindings: bindings)
                 }
             }
+            if pureDeclaration(symbol) != nil { return .unknown }
             switch name {
             case "mergeRecord":
                 return arguments.first.map(infer) ?? .named("record")
@@ -362,33 +363,30 @@ extension Codegen {
             case "parseInt": return .optional(.named("int"))
             case "parseDouble": return .optional(.named("double"))
             case "dateDayRange": return .optional(.list(.named("date")))
-            case "indexOf" where pureDeclaration(symbol) == nil: return .named("int")
-            case "oklch" where pureDeclaration(symbol) == nil: return .optional(.list(.named("double")))
-            case "oklchToRGB" where pureDeclaration(symbol) == nil: return .optional(.list(.named("double")))
-            case "luma" where pureDeclaration(symbol) == nil: return .optional(.named("double"))
-            case "log" where pureDeclaration(symbol) == nil: return .optional(.named("double"))
-            case "darker" where pureDeclaration(symbol) == nil, "lighter" where pureDeclaration(symbol) == nil,
-                 "mix" where pureDeclaration(symbol) == nil:
-                return .optional(.named("string"))
-            case "mixColors" where pureDeclaration(symbol) == nil: return .optional(.named("string"))
-            case "textRuns" where pureDeclaration(symbol) == nil: return .optional(.list(.named("record")))
+            case "indexOf": return .named("int")
+            case "oklch": return .optional(.list(.named("double")))
+            case "oklchToRGB": return .optional(.list(.named("double")))
+            case "luma": return .optional(.named("double"))
+            case "log": return .optional(.named("double"))
+            case "darker", "lighter", "mix", "mixColors": return .optional(.named("string"))
+            case "textRuns": return .optional(.list(.named("record")))
             case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight", "wrapMul", "hash32":
-                return pureDeclaration(symbol) == nil ? .optional(.named("int")) : .unknown
-            case "percentEncode" where pureDeclaration(symbol) == nil: return .optional(.named("string"))
-            case "placeDisc" where pureDeclaration(symbol) == nil: return .optional(.list(.named("double")))
-            case "capitalize" where pureDeclaration(symbol) == nil: return .named("string")
-            case "symbolAvailable" where pureDeclaration(symbol) == nil: return .named("bool")
-            case "imageSize" where pureDeclaration(symbol) == nil: return .optional(.list(.named("double")))
-            case "splitWhitespace" where pureDeclaration(symbol) == nil: return .list(.named("string"))
-            case "codepoints" where pureDeclaration(symbol) == nil: return .list(.named("int"))
-            case "fromCodepoints" where pureDeclaration(symbol) == nil: return .optional(.named("string"))
+                return .optional(.named("int"))
+            case "percentEncode": return .optional(.named("string"))
+            case "placeDisc": return .optional(.list(.named("double")))
+            case "capitalize": return .named("string")
+            case "symbolAvailable": return .named("bool")
+            case "imageSize": return .optional(.list(.named("double")))
+            case "splitWhitespace": return .list(.named("string"))
+            case "codepoints": return .list(.named("int"))
+            case "fromCodepoints": return .optional(.named("string"))
             case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize":
-                return pureDeclaration(symbol) == nil ? .named("string") : .unknown
-            case "dateParts" where pureDeclaration(symbol) == nil: return .optional(.named("record"))
-            case "uses12HourClock" where pureDeclaration(symbol) == nil: return .optional(.named("bool"))
+                return .named("string")
+            case "dateParts": return .optional(.named("record"))
+            case "uses12HourClock": return .optional(.named("bool"))
             case "shortTime", "datePattern", "formatPercent", "currencyName", "formatUnits", "formatCompactNumber", "formatDatePattern":
-                return pureDeclaration(symbol) == nil ? .optional(.named("string")) : .unknown
-            case "removeAt" where pureDeclaration(symbol) == nil:
+                return .optional(.named("string"))
+            case "removeAt":
                 return arguments.first.map(infer) ?? .unknown
             case "filter", "sort", "sortBy", "reverse", "slice", "unique":
                 let type = arguments.first.map(infer) ?? .unknown

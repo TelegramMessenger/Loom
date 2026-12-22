@@ -70,6 +70,24 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testDocumentFunctionsDoNotTakeTheTypeOfTheBuiltinTheyReplace() throws {
+        let document = try compile("""
+        func format(n) = n * 2
+        func parseInt(text) = text + "!"
+        func unique(list) = count(list)
+        func twice(n: int) -> int = format(n)
+        func loud(text: string) -> string = parseInt(text)
+        func size(list: [string]) -> int = unique(list)
+        VStack {
+            Text(str(twice(2)))
+            Text(loud("hey"))
+            Text(str(size(["a", "a"])))
+        }
+        """)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["4", "hey!", "2"])
+        XCTAssertThrowsError(try LoomCompiler.compile("func twice(n: string) -> int = format(n)\nText(str(twice(\"a\")))"))
+    }
+
     func testNamedSlotsUseTheirLexicalScopeAndDefaults() throws {
         let document = try compile("""
         state number = 4
