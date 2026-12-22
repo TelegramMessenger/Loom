@@ -27,9 +27,12 @@ final class TextBlock {
     let height: Double
     let ascent: Double
     let descent: Double
+    private let indent: Double
     var stamp = 0
 
     fileprivate init(_ key: Typesetter.Key) {
+        let indent = min(key.indent, max(0, key.width - 1))
+        self.indent = indent
         loom_text_begin()
         for span in key.spans {
             if let width = span.attachment {
@@ -39,14 +42,14 @@ final class TextBlock {
                                span.ink.packed, span.background.packed, Float(span.kern))
             }
         }
-        id = loom_text_end(Float(key.width), UInt32(max(0, key.limit)), key.truncation, Float(key.indent))
+        id = loom_text_end(Float(key.width), UInt32(max(0, key.limit)), key.truncation, Float(indent))
         ascent = Double(loom_text_ascent(id))
         descent = Double(loom_text_descent(id))
         lines = Int(loom_text_lines(id))
         truncated = loom_text_truncated(id)
         let id = id, ascent = ascent, descent = descent
         widths = (0..<lines).map { Double(loom_text_line_width(id, UInt32($0))) }
-        let widest = (widths.max() ?? 0).rounded(.up)
+        let widest = max(indent + (widths.first ?? 0), widths.dropFirst().max() ?? 0).rounded(.up)
         if let line = key.lineHeight {
             height = line
             let first: Double = (line - ascent - descent) / 2 + ascent
@@ -75,10 +78,11 @@ final class TextBlock {
 
     func lead(_ line: Int, width: Double, align: Align) -> Double {
         guard widths.indices.contains(line) else { return 0 }
+        let start = line == 0 ? indent : 0
         switch align {
-        case .center: return max(0, ((width - widths[line]) / 2).rounded())
-        case .end: return max(0, width - widths[line])
-        default: return 0
+        case .center: return start + max(0, ((width - start - widths[line]) / 2).rounded())
+        case .end: return max(start, width - widths[line])
+        default: return start
         }
     }
 

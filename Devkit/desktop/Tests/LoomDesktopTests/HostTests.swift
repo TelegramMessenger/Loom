@@ -600,4 +600,28 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
         XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
     }
+
+    func testAFirstLineIndentMovesOnlyTheFirstLine() throws {
+        let screen = try open("""
+        VStack {
+            for side in ["start", "center", "end"] {
+                Text(spans: [["image": side + "1", "text": "*"], ["text": "\\n"], ["image": side + "2", "text": "*"]])
+                    .firstLineIndent(40).textAlign(side).fillWidth()
+            }
+            HStack { Text(spans: [["image": "fit", "text": "*"]]).firstLineIndent(40); Text(spans: [["image": "next", "text": "*"]]); Spacer() }.spacing(0)
+        }
+        """)
+        var pictures: [String: CGRect] = [:]
+        screen.draw { name, canvas, rect in pictures[name] = canvas.t.bounds(rect); return true }
+        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: shot) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["indent.loom", "--shot", shot.path])))
+        XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 0)
+        XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 20 + size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["center2"]).midX, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end1"]).maxX, size.width, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(pictures["fit"]).minX, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures["next"]).minX, try XCTUnwrap(pictures["fit"]).maxX, accuracy: 1)
+    }
 }
