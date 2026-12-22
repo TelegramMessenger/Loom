@@ -4116,6 +4116,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseDown(with event: NSEvent) {
+        if let r = reorder, r.landing {
+            landReorder(r, emit: true)
+            updateNow()
+        }
         let p = convert(event.locationInWindow, from: nil)
         if colorPickerMouseDown(p) || timePickerMouseDown(p) || codeFieldMouseDown(p) || keyEntryMouseDown(event, p) || tokenFieldMouseDown(p) || searchFieldMouseDown(p) { return }
         if renderer.scrolls.values.contains(where: { ($0.renderObject as? ScrollLayer)?.activeNavigation != nil }),
