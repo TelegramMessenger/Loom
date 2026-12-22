@@ -12,9 +12,6 @@ LoomSurface loom_gpui_v2_create(uintptr_t metalLayer, uint32_t widthPx, uint32_t
 bool loom_gpui_v2_resize(LoomSurface surface, uint32_t widthPx, uint32_t heightPx, float scale);
 void loom_gpui_v2_destroy(LoomSurface surface);
 bool loom_gpui_v2(LoomSurface surface, LoomBytes frame);
-static inline bool loom_gpui_v2_submit(LoomSurface surface, const uint8_t *bytes, size_t length) {
-    return loom_gpui_v2(surface, (LoomBytes){bytes, length});
-}
 
 enum LoomOpcode {
     LoomBegin = 1, LoomEnd = 2, LoomQuad = 3, LoomLinearGradient = 4, LoomImage = 5, LoomPath = 6,

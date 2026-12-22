@@ -18,6 +18,21 @@ private final class RecordingRenderer: ValueTransformer {
     func count(_ name: String) -> Int { calls.filter { $0.first as? String == name }.count }
 }
 
+private final class FrameWatcher: ValueTransformer {
+    weak var frame: AnyObject?
+    var sizes: [Int] = []
+
+    override func transformedValue(_ value: Any?) -> Any? {
+        guard let call = value as? [Any], let name = call.first as? String else { return nil }
+        if name == "submit" {
+            let data = call[2] as AnyObject
+            frame = data
+            sizes.append((data as? Data)?.count ?? 0)
+        }
+        return name == "create" ? NSNumber(value: UInt64(7)) : NSNumber(value: true)
+    }
+}
+
 final class GPUIHostTests: XCTestCase {
     private func pixels(_ root: CALayer, side: Int) throws -> [UInt8] {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
@@ -97,6 +112,42 @@ final class GPUIHostTests: XCTestCase {
         window.close()
         XCTAssertEqual(renderer.count("destroy"), 1)
         XCTAssertNil(root.mask)
+    }
+
+    func testAFrameWithPixelsIsReleasedOnceItIsSubmitted() throws {
+        let renderer = FrameWatcher()
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        LoomGPUIRenderer.shared = renderer
+        LoomGPUIHost.enabled = true
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 256,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let layer = CALayer()
+        layer.frame = CGRect(x: 10, y: 10, width: 32, height: 32)
+        layer.contents = context.makeImage()
+        content.layer?.addSublayer(layer)
+        window.orderFrontRegardless()
+        LoomGPUIHost.attach(window)
+        let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+        surface.pass(at: 1)
+        content.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        autoreleasepool {
+            surface.pass(at: 2)
+            XCTAssertEqual(renderer.sizes.count, 1)
+            XCTAssertNil(renderer.frame)
+            surface.pass(at: 3)
+            surface.pass(at: 4)
+        }
+        XCTAssertEqual(renderer.sizes.count, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(renderer.sizes.first), 64 * 64 * 4)
+        XCTAssertLessThan(try XCTUnwrap(renderer.sizes.last), 64 * 64 * 4)
     }
 
     func testDestroyedSurfacesReleaseTheirMetalLayersBeforeTheNextCreateReturns() throws {

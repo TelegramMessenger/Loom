@@ -601,9 +601,29 @@ final class GPUIMirrorTests: XCTestCase {
         encoder.release(path: resource)
         encoder.release(image: resource)
         encoder.end()
-        XCTAssertEqual(try opcodes(encoder.data), [1, 15, 6, 65, 16, 14, 2])
+        XCTAssertEqual(try opcodes(encoder.take()), [1, 15, 6, 65, 16, 14, 2])
         let frame = mirror.frame(root: root, size: root.bounds.size, scale: 2, time: 1)
         XCTAssertEqual(try opcodes(frame.data), [1, 13, 11, 9, 3, 5, 10, 12, 2])
+    }
+
+    func testEncoderKeepsPixelsBetweenTheirRecords() throws {
+        let encoder = GPUIDisplayEncoder()
+        let first = Data((0 ..< 16).map { UInt8($0) }), second = Data((0 ..< 8).map { UInt8(200 + $0) })
+        for _ in 0 ..< 2 {
+            encoder.begin(sequence: 1, time: 2)
+            XCTAssertFalse(encoder.hasPixels)
+            encoder.register(GPUIImageUpload(resource: .init(handle: 1), width: 2, height: 2, bytesPerRow: 8, bgra: first))
+            encoder.register(GPUIImageUpload(resource: .init(handle: 2), width: 2, height: 1, bytesPerRow: 8, bgra: second))
+            encoder.draw(.popClip)
+            encoder.end()
+            XCTAssertTrue(encoder.hasPixels)
+            let data = encoder.take()
+            XCTAssertFalse(encoder.hasPixels)
+            XCTAssertEqual(try opcodes(data), [1, 13, 13, 8, 2])
+            XCTAssertEqual(data.count, 32 + 36 + 16 + 36 + 8 + 8 + 8)
+            XCTAssertEqual(data.subdata(in: 68 ..< 84), first)
+            XCTAssertEqual(data.subdata(in: 120 ..< 128), second)
+        }
     }
 
     private func opcodes(_ data: Data) throws -> [UInt32] {

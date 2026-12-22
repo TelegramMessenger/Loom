@@ -102,9 +102,8 @@ private final class MetalThread {
             let remaining = (pending[surface] ?? 1) - 1
             pending[surface] = remaining > 0 ? remaining : nil
             condition.unlock()
-            let bytes = [UInt8](data)
-            let ok = remaining == 0 ? loom_gpui_v2_submit(surface, bytes, bytes.count)
-                                    : loom_gpui_v2_resources(surface, bytes, bytes.count)
+            let ok = remaining == 0 ? loom_gpui_v2_submit(surface, data as CFData)
+                                    : loom_gpui_v2_resources(surface, data as CFData)
             if !ok {
                 condition.lock()
                 failed.insert(surface)

@@ -133,7 +133,8 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
     }
 
     private var bytes: [UInt8] = []
-    private(set) var data = Data()
+    private var pixels: [(offset: Int, data: Data)] = []
+    var hasPixels: Bool { !pixels.isEmpty }
 
     private func word(_ value: UInt32) {
         bytes.append(UInt8(truncatingIfNeeded: value))
@@ -181,6 +182,7 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
 
     func begin(sequence: UInt64, time: Double) {
         bytes.removeAll(keepingCapacity: true)
+        pixels.removeAll()
         record(.begin, 24)
         word(2)
         word(1)
@@ -194,7 +196,7 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         word(UInt32(image.width))
         word(UInt32(image.height))
         word(UInt32(image.bytesPerRow))
-        bytes.append(contentsOf: image.bgra)
+        pixels.append((bytes.count, image.bgra))
     }
 
     func register(path: GPUIResource, commands: [GPUIPathCommand]) {
@@ -291,9 +293,20 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         }
     }
 
-    func end() {
-        record(.end)
-        data = Data(bytes)
+    func end() { record(.end) }
+
+    func take() -> Data {
+        guard hasPixels else { return Data(bytes) }
+        var data = Data(capacity: pixels.reduce(bytes.count) { $0 + $1.data.count })
+        var start = 0
+        for image in pixels {
+            data.append(contentsOf: bytes[start..<image.offset])
+            data.append(image.data)
+            start = image.offset
+        }
+        data.append(contentsOf: bytes[start...])
+        pixels.removeAll()
+        return data
     }
 }
 #endif

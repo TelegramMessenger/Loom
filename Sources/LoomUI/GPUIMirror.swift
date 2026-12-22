@@ -4,6 +4,7 @@ import AVFoundation
 
 struct GPUIMirrorFrame {
     let data: Data
+    let hasPixels: Bool
     let natives: [CGRect]
     let animates: Bool
 }
@@ -53,7 +54,8 @@ final class GPUIMirror {
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double) -> GPUIMirrorFrame {
         let result = frame(root: root, size: size, scale: scale, time: time, sink: encoder)
-        return GPUIMirrorFrame(data: encoder.data, natives: result.natives, animates: result.animates)
+        let hasPixels = encoder.hasPixels
+        return GPUIMirrorFrame(data: encoder.take(), hasPixels: hasPixels, natives: result.natives, animates: result.animates)
     }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double, sink: GPUIDisplaySink) -> (natives: [CGRect], animates: Bool) {

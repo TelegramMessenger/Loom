@@ -106,7 +106,9 @@ final class LoomGPUIWindowSurface {
     private(set) var submitSeconds = 0.0
     var statistics: GPUIMirror.Statistics { mirror.statistics }
 
-    func pass(at driven: Double? = nil) {
+    func pass(at driven: Double? = nil) { autoreleasepool { present(at: driven) } }
+
+    private func present(at driven: Double?) {
         submitSeconds = 0
         guard !failed, let window, window.isVisible, !window.isMiniaturized, LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible),
               let content = window.contentView, let root = content.layer else { return }
@@ -140,7 +142,7 @@ final class LoomGPUIWindowSurface {
                 return
             }
             submissions += 1
-            last = frame.data
+            last = frame.hasPixels ? nil : frame.data
         }
         mask.apply(frame.natives, to: root)
         guard driven == nil else { return }
