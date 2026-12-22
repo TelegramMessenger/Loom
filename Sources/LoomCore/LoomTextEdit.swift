@@ -225,7 +225,15 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public mutating func delete(_ ranges: [Range<Int>]) {
         let old = snapshot
-        for range in ranges.map(snapped).sorted(by: { $0.lowerBound > $1.lowerBound }) where !range.isEmpty {
+        var merged: [Range<Int>] = []
+        for range in ranges.map(snapped).sorted(by: { $0.lowerBound < $1.lowerBound }) where !range.isEmpty {
+            if let last = merged.last, range.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        for range in merged.reversed() {
             func moved(_ offset: Int) -> Int { offset >= range.upperBound ? offset - range.count : min(offset, range.lowerBound) }
             splice(range, "")
             anchor = snapped(moved(anchor))
