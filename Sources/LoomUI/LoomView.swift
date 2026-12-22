@@ -1168,8 +1168,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             runtime.perform(action: a, on: e, arguments: [value])
             return
         }
-        if e.kind == .toggle, let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: tapPointArguments(e, nil))
+        if e.kind == .toggle || e.kind == .segments, let a = e.style.onTap {
+            runtime.perform(action: a, on: e, arguments: e.kind == .toggle ? tapPointArguments(e, nil) : [value])
             return
         }
         var p = e.parent
@@ -2229,7 +2229,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         placeFocusRing()
         if raisedView != nil || !renderer.raised.isEmpty || !scrollRaisedViews.isEmpty { syncRaisedView(animation: animation) }
         if belowView != nil || !renderer.lowered.isEmpty { syncRaisedView(animation: animation, below: true) }
-        if inactivePaused { syncInactivePause() }
         if resizedContainers == nil { syncFields(animation: animation, resizeOnly: result.changed.isEmpty && isLiveResizing) }
         if !renderer.presentations.isEmpty { syncPresentationHostFrames(animation: reorderAnimation == nil ? result.animation : 0, curve: result.animationCurve) }
         if runtime.dropTargets, dropShield != nil || !renderer.raised.isEmpty { syncDropShield() }
@@ -2242,6 +2241,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 if liftsMoves { liftListMoves(result.lazyRowMoves) }
             }
         }
+        if inactivePaused { syncInactivePause() }
         if groupsControls { CATransaction.commit() }
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
@@ -4548,16 +4548,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
         firedOnPress = false
         guard activatesOnRelease else { return }
-        let disabledButton = e.kind == .button && e.style.disabled
+        let disabled = e.style.disabled
         if let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if !disabledButton, l.isOn != (t.style.value != 0) {
+            if !disabled, l.isOn != (t.style.value != 0) {
                 activate(e, directInput: true)
                 updateNow()
             }
-            if disabledButton || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
+            if disabled || t.style.disabled || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
-        guard !disabledButton, windowPress?.hasDragged != true else { return }
+        guard !disabled, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
         if let windowPress, windowPress.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
@@ -4582,7 +4582,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func activate(_ e: Element, flipping t: Element, directInput: Bool = false, at local: CGPoint? = nil) {
         if runtime.hasBusy, e.isInBusySubtree || t.isInBusySubtree { return }
-        guard let l = t.renderObject as? ToggleLayer, !t.style.controlled, !t.style.disabled else {
+        guard let l = t.renderObject as? ToggleLayer, !t.style.controlled, !t.style.disabled, !e.style.disabled else {
             activate(e, directInput: directInput, at: local)
             return
         }
@@ -4605,7 +4605,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 layer.markAccessibilitySelection(options[index].id)
             }
         }
-        if changed { nativeChanged(e, .int(index)) }
+        if changed, e.style.binding != nil || e.style.onChange != nil || e.style.onTap == nil { nativeChanged(e, .int(index)) }
         if let a = e.style.onTap { runtime.perform(action: a, on: e, arguments: [.int(index)]) }
         onSegmentPick?(e, index)
     }
@@ -4619,9 +4619,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil) {
-        if runtime.hasBusy, e.isInBusySubtree { return }
+        if e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
         activeElement = e
-        if e.kind == .toggle, !e.style.disabled {
+        if e.kind == .toggle {
             let newValue = Value.bool(e.style.value == 0)
             if e.style.binding != nil {
                 runtime.writeBinding(e, newValue)

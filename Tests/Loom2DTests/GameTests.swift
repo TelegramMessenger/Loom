@@ -64,6 +64,23 @@ final class GameTests: XCTestCase {
         XCTAssertNoThrow(try LoomCompiler.compile("state t = \"a\"\nPhysics { Rect().body(.dynamic).joint(to: t, kind: .rope, links: 8, width: 3, color: .accent) }"))
     }
 
+    func testTogglingBoundsFromStateAddsAndRemovesTheWalls() throws {
+        let v = try view("""
+        state walls = false
+        Physics(gravity: [0, 1000], bounds: walls) {
+            Rect().frame(width: 40, height: 40).offset(x: 100, y: 100).body(.dynamic).id("box")
+        }.frame(width: 400, height: 600)
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
+        for walls in [true, false, true] {
+            v.runtime.set("walls", .bool(walls))
+            v.updateNow()
+            XCTAssertEqual(p.boundsBody >= 0, walls)
+        }
+        run(p, seconds: 3)
+        XCTAssertLessThanOrEqual(center(p, "box").y, 600)
+    }
+
     func testSpringAttachedElementReturnsToItsPlace() throws {
         let v = try view("""
         import p2d
