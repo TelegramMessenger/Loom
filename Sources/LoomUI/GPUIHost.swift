@@ -19,6 +19,12 @@ enum LoomGPUIRenderer {
 
 final class LoomGPUISurfaceLayer: CAMetalLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
+
+    override func nextDrawable() -> CAMetalDrawable? {
+        let drawable = super.nextDrawable()
+        if let onPresent = LoomBenchDriver.onPresent { drawable?.addPresentedHandler { onPresent($0.presentedTime) } }
+        return drawable
+    }
 }
 
 final class LoomGPUIPlainLayer: CALayer {

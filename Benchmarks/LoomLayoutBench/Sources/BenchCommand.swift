@@ -23,6 +23,7 @@ public struct BenchCommand {
     swift run LoomLayoutBench [--backend ca|gpui] [--scenario name[,name]] [--json out.json] [--compare base.json]
                               [--runs 5] [--frames 240] [--check base.json] [--snapshots folder]
                               [--loop seconds] [--work-only] [--unpaced] [--list]
+                              [--present inertia|touches]
     """
 
     private func value(_ name: String) -> String? {
@@ -42,6 +43,7 @@ public struct BenchCommand {
         let backend = value("--backend") ?? "ca"
         guard ["ca", "gpui"].contains(backend) else { Self.complain(Self.usage); return 2 }
         do {
+            if let fling = value("--present") { return try presentTimes(fling, backend: backend) }
             let scenarios = try value("--scenario").map { try $0.split(separator: ",").map { try Scenario.named(String($0)) } } ?? Scenario.all
             if arguments.contains("--child") { return try measureChild(scenarios) }
             return try measureAll(scenarios, backend: backend)
@@ -49,6 +51,14 @@ public struct BenchCommand {
             Self.complain("\(error)")
             return 1
         }
+    }
+
+    private func presentTimes(_ name: String, backend: String) throws -> Int32 {
+        guard let fling = PresentFling(rawValue: name) else { Self.complain(Self.usage); return 2 }
+        if backend == "gpui", !LayoutBench.usesMirror { throw LayoutBenchError.unavailable("the GPUI renderer did not load") }
+        let report = try PresentBench().measure(fling, runs: options.runs)
+        print(String(decoding: try JSONEncoder().encode(report), as: UTF8.self))
+        return 0
     }
 
     private func relaunchOptimized() -> Int32 {

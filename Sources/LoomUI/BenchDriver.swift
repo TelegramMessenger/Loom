@@ -13,6 +13,7 @@ import AppKit
 @_spi(LoomBench) public final class LoomBenchDriver {
     private let view: LoomView
     private let clock: LoomFrameClock
+    public static var onPresent: ((CFTimeInterval) -> Void)?
 
     public init(view: LoomView, framesPerSecond: Int, from start: CFTimeInterval) {
         self.view = view

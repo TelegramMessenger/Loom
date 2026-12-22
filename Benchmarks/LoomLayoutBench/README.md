@@ -58,6 +58,23 @@ Each frame index takes its median over the runs, and the percentiles are over th
 
 Not measured: the window server's time to composite Core Animation layers, which belongs to another process. `effectLayers` is the hint; use Instruments' Animation Hitches for the rest.
 
+## Present times
+
+`frameMs` is work, not what the display showed. On a Mac with a 120 Hz built-in display, this scrolls a chat list and a chat history in a real window on both backends:
+
+```sh
+LOOM_BENCH=1 swift build -c release --scratch-path .build/bench --product LoomLayoutBench
+bash Devkit/gpui/build.sh
+python3 Benchmarks/LoomLayoutBench/present.py
+```
+
+It prints p50, p95, p99, the longest interval and the intervals over 9 ms for two flings: `inertia` (one touch, then momentum) and `touches` (ten short touches that interrupt the momentum). Leave the Mac alone while the window is up. It needs Xcode, and it stops when the built-in display is not at 120 Hz.
+
+- **`MTLDrawable.presentedTime`**: when a GPUI drawable reached the display. A skipped update shows as a long interval.
+- **display swaps**: when the built-in display took a new frame, read from the kernel events of a short `Core Animation Server` trace. Core Animation has no presented time in the process. Each run checks the event against GPUI's presented times and stops when they differ. A swap can come from anything on that display, so it does not prove that the list moved in that frame. On GPUI the hidden layer tree also animates and causes swaps, so read `presentedTime` there.
+
+The wheel events are synthetic and go straight to the view, with gesture and momentum phases. They do not pass through the trackpad driver or the window server, so they cannot show a rate drop that a physical touch causes.
+
 ## Regression test
 
 `LoomLayoutBenchTests` runs in the normal `swift test`. It compiles every scenario and checks its counters (commits, layers, evaluations, measures, texts) against `Baselines/work.json` with a ceiling of twice the baseline plus a margin. Times are checked on request, because the test then builds the bench in Release and runs for several minutes:
