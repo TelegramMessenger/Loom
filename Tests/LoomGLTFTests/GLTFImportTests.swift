@@ -290,6 +290,27 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertTrue(payload.meshes[0].normals.isEmpty)
     }
 
+    func testSmallNodeScalesKeepRigidBindingAndNormals() throws {
+        for scale in [0.1, 0.001, 0.0001] {
+            var w = triangleWriter()
+            let normal = w.floats([1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0], type: "VEC3")
+            w.meshes = [["primitives": [["attributes": ["POSITION": 0, "NORMAL": normal]]]]]
+            w.nodes = [["children": [1], "scale": [0.1, 0.1, 0.1]], ["mesh": 0, "scale": [scale, scale / 2, scale]]]
+            let input = w.floats([0, 1], type: "SCALAR")
+            let output = w.floats([0, 0, 0, 1, 0, 0], type: "VEC3")
+            w.animations = [["samplers": [["input": input, "output": output]], "channels": [["sampler": 0, "target": ["node": 1, "path": "translation"]]]]]
+            let payload = try GLTFImporter.payload(from: w.glb())
+            let mesh = payload.meshes[0]
+            let joint = try XCTUnwrap(payload.skeleton?.joints[Int(mesh.jointIndices[4])])
+            let local = joint.inverseBindMatrix * SIMD4(mesh.positions[3], mesh.positions[4], mesh.positions[5], 1)
+            XCTAssertEqual(local.x, 1, accuracy: 1e-4, "\(scale)")
+            XCTAssertEqual(mesh.normals[0], 0.4472136, accuracy: 1e-5, "\(scale)")
+            XCTAssertEqual(mesh.normals[1], 0.8944272, accuracy: 1e-5, "\(scale)")
+        }
+        let flat = simd_float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 0, 0), SIMD4(0, 0, 0, 1)))
+        XCTAssertEqual(GLTFMath.safeInverse(flat), matrix_identity_float4x4)
+    }
+
     func testMatrixNodesDecompose() throws {
         var w = triangleWriter()
         let q = simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1))
