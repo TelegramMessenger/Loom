@@ -49,6 +49,27 @@ extension LoomElementSource {
         return bounds + [isOnItsOwnLine ? lineEnd(node.range.upperBound) : node.range.upperBound]
     }
 
+    func insertingModifier(at index: Int, of prior: Node, from old: LoomElementSource, into target: Node) throws -> String {
+        var following = Dictionary(grouping: prior.modifiers.dropFirst(index + 1), by: \.name).mapValues(\.count)
+        var position = target.modifiers.count
+        for i in target.modifiers.indices.reversed() {
+            let name = target.modifiers[i].name
+            guard let count = following[name], count > 0 else { continue }
+            following[name] = count - 1
+            position = i
+        }
+        let previous = try old.modifierBounds(prior)
+        let item = old.text(previous[index]..<previous[index + 1])
+        let point = try modifierBounds(target)[position]
+        let prefix = target.range.lowerBound..<point
+        let line = source.lineRange(for: NSRange(location: point, length: 0))
+        let padding = indent(prefix.lowerBound)
+        let view = separating(text(prefix), from: item, indent: padding + "    ") + item
+        let next = text(point..<(line.location + line.length))
+        let closed = separating(view, from: next, indent: position < target.modifiers.count ? padding + "    " : padding)
+        return try replace([(prefix, closed)])
+    }
+
     private func separating(_ code: String, from next: String, indent: String) -> String {
         guard let comment = LoomSyntax.lexed(code).comments.last, comment.1 == code.utf16.count, !code.hasSuffix("*/"),
               !next.prefix(while: { !$0.isNewline }).allSatisfy(\.isWhitespace) else { return code }

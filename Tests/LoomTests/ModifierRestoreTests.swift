@@ -1,0 +1,50 @@
+import XCTest
+import LoomCompiler
+import LoomCore
+
+final class ModifierRestoreTests: XCTestCase {
+    private func restore(_ property: String, in current: String, from prior: String) throws -> String {
+        try LoomElementSource.edit(current, ["op": "restore", "element": "t", "property": property, "prior": prior])
+    }
+
+    func testRestoredPaddingKeepsTheCurrentTopOverride() throws {
+        let prior = #"Rect().id("t").padding(4).paddingTop(12)"#
+        let current = #"Rect().id("t").paddingTop(20)"#
+        let restored = try restore("padding", in: current, from: prior)
+        let padding = LoomRuntime(document: try LoomCompiler.compile(restored)).root.style.padding
+        XCTAssertEqual(padding.top, 20, restored)
+        XCTAssertEqual(padding.bottom, 4, restored)
+    }
+
+    func testRestoreUsesTheNextSurvivingModifierAfterOtherEdits() throws {
+        let prior = #"Text("Old").id("t").padding(4).color(.red).paddingTop(12)"#
+        let current = #"Text("New").font(.title).id("t").opacity(0.5).paddingTop(20)"#
+        XCTAssertEqual(try restore("padding", in: current, from: prior),
+                       #"Text("New").font(.title).id("t").opacity(0.5).padding(4).paddingTop(20)"#)
+    }
+
+    func testRemoveAndRestoreBetweenRepeatedModifiersKeepsTheirLines() throws {
+        let prior = """
+        Text("🍓").id("t")
+            .frame(width: 80)
+            .padding(4)
+            .frame(height: 30)
+        """
+        let current = try LoomElementSource.edit(prior, ["op": "removeModifier", "element": "t", "modifier": "padding"])
+        XCTAssertEqual(try restore("padding", in: current, from: prior), prior)
+    }
+
+    func testRestoringALineCommentKeepsTheFollowingModifierActive() throws {
+        let prior = "Rect().id(\"t\").padding(4) // inset\r\n    .paddingTop(12)\r\n"
+        let current = "Rect().id(\"t\").paddingTop(20)\r\n"
+        let restored = try restore("padding", in: current, from: prior)
+        XCTAssertEqual(restored, prior.replacingOccurrences(of: "12", with: "20"))
+    }
+
+    func testRestoreKeepsAmbiguousPropertiesAnError() {
+        let once = #"Rect().id("t").padding(4)"#
+        let twice = once + ".padding(6)"
+        XCTAssertThrowsError(try restore("padding", in: #"Rect().id("t")"#, from: twice))
+        XCTAssertThrowsError(try restore("padding", in: twice, from: once))
+    }
+}
