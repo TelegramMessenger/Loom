@@ -30,8 +30,8 @@ final class Character3DTests: XCTestCase {
     }.frame(height: 300)
     """
 
-    func make() throws -> LoomScenePlugin {
-        let doc = try LoomCompiler.compile(Character3DTests.course)
+    func make(_ source: String = Character3DTests.course) throws -> LoomScenePlugin {
+        let doc = try LoomCompiler.compile(source)
         let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .user)
         v.startSources()
         v.updateNow()
@@ -71,6 +71,23 @@ final class Character3DTests: XCTestCase {
         XCTAssertGreaterThan(pos(p, "rider").x, 3)
         XCTAssertEqual(pos(p, "rider").y, 1.1, accuracy: 0.08)
         XCTAssertEqual(p.query("g3d.grounded", [.string("floor")]), .null)
+    }
+
+    func testCharacterWithLayerJumpsFromStanding() throws {
+        let p = try make("""
+        import g3d
+        Scene3D(layers: ["hero", "ground"]) {
+            Mesh(.plane).size([40, 1, 40]).body3d(.static, layer: "ground")
+            Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 1, 0]).body3d(.character, layer: "hero").id("hero")
+        }.frame(height: 300)
+        """)
+        run(p, 1.5)
+        XCTAssertEqual(p.query("g3d.grounded", [.string("hero")]), .bool(true))
+        XCTAssertEqual(pos(p, "hero").y, 0.9, accuracy: 0.06)
+        p.perform("g3d.jump", [.string("hero")])
+        run(p, 0.3)
+        XCTAssertGreaterThan(pos(p, "hero").y, 1.6)
+        XCTAssertEqual(p.query("g3d.grounded", [.string("hero")]), .bool(false))
     }
 
     func testGalleryCharacterPageRuns() throws {
