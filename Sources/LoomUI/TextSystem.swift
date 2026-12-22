@@ -993,15 +993,17 @@ final class TextBox {
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
-            let x0 = o.x + max(0, min(start, end))
-            let x1 = o.x + min(width, max(start, end))
+            let (x0, x1) = horizontalSpan(of: line, at: o, from: lo, to: hi)
             let w = ceil(max(0, x1 - x0)) + pad * 2
             let top = o.y - (glyphHeight - spacing * 2) - 2
             rects.append(CGRect(x: (x0 + x1) / 2 - w / 2, y: top, width: w, height: glyphHeight + 5))
         }
         return rects
+    }
+
+    private func horizontalSpan(of line: CTLine, at origin: CGPoint, from lo: Int, to hi: Int) -> (CGFloat, CGFloat) {
+        let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
+        return (origin.x + max(0, min(start, end)), origin.x + min(LoomTypesetter.lineWidth(line), max(start, end)))
     }
 
     private func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat, ends: [Int]?) -> [CGRect] {
@@ -1014,9 +1016,7 @@ final class TextBox {
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = LoomTypesetter.lineWidth(line)
-            let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-            let x1 = min(o.x + CTLineGetOffsetForStringIndex(line, hi, nil), o.x + width)
+            let (x0, x1) = horizontalSpan(of: line, at: o, from: lo, to: hi)
             rects.append(CGRect(x: x0, y: o.y - top, width: max(0, x1 - x0), height: height))
         }
         return TextBox.blockShape(rects)
