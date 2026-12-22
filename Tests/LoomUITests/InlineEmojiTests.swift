@@ -115,6 +115,80 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertEqual(batch[4], expected[9])
     }
 
+    func testWholeLinesGiveTheRectsOfTheCheckedLookup() {
+        let pieces = ["⭐", "🤡", "👩‍👩‍👧‍👧", "🇺🇦", "a", "fi", " ", "word", "12", "בג", "שלום", "مرحبا", "لا", "e\u{301}", "中", "(", "\u{200F}", "\u{200E}"]
+        var state: UInt64 = 7
+        func next(_ limit: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        let rounds = ProcessInfo.processInfo.environment["LOOM_RECT_ROUNDS"].flatMap(Int.init) ?? 300
+        var compared = 0, found = 0
+        for round in 0..<rounds {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.baseWritingDirection = [.leftToRight, .rightToLeft, .natural][round % 3]
+            let text = NSMutableAttributedString()
+            var ranges: [NSRange] = []
+            for _ in 0..<(1 + next(14)) {
+                let piece = pieces[next(pieces.count)], location = text.length
+                text.append(NSAttributedString(string: piece, attributes: [
+                    .font: NSFont.systemFont(ofSize: CGFloat(12 + next(3) * 2), weight: next(2) == 0 ? .regular : .bold),
+                    .paragraphStyle: paragraph, .kern: CGFloat(next(3)) - 1
+                ]))
+                ranges.append(NSRange(location: location, length: text.length - location))
+            }
+            let typesetter = CTTypesetterCreateWithAttributedString(text)
+            var lines: [CTLine] = [], origins: [CGPoint] = [], location = 0
+            while location < text.length {
+                let length = max(1, CTTypesetterSuggestLineBreak(typesetter, location, Double(30 + next(200))))
+                lines.append(CTTypesetterCreateLine(typesetter, CFRange(location: location, length: length)))
+                origins.append(CGPoint(x: CGFloat(next(8)) / 2, y: CGFloat(20 * lines.count)))
+                location += length
+            }
+            let checked = TextBox.embeddedRects(ranges, lines: lines, origins: origins, truncated: true)
+            let whole = TextBox.embeddedRects(ranges, lines: lines, origins: origins, truncated: false)
+            for (index, rect) in checked.enumerated() {
+                compared += 1
+                if let rect {
+                    found += 1
+                    XCTAssertEqual(whole[index], rect, text.string)
+                } else if whole[index] != nil {
+                    let line = lines.first { NSLocationInRange(ranges[index].location, NSRange(location: CTLineGetStringRange($0).location, length: CTLineGetStringRange($0).length)) }
+                    XCTAssertEqual(line.map { CTLineGetOffsetForStringIndex($0, ranges[index].location, nil) }, 0, text.string)
+                }
+            }
+        }
+        XCTAssertGreaterThan(found, compared * 3 / 4)
+    }
+
+    func testAnEmojiRightAfterALeadingRightToLeftWordIsShown() throws {
+        for word in ["שלום", "مرحبا"] {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.baseWritingDirection = .leftToRight
+            let text = NSAttributedString(string: word + "🤡 hello", attributes: [.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: paragraph])
+            let line = CTLineCreateWithAttributedString(text)
+            let start = (word as NSString).length
+            let rect = try XCTUnwrap(TextBox.embeddedRects([NSRange(location: start, length: 2)], lines: [line], origins: [.zero], truncated: false)[0], word)
+            let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text.attributedSubstring(from: NSRange(location: 0, length: start))), nil, nil, nil)
+            XCTAssertEqual(rect.minX, width, accuracy: 3)
+
+            let (view, window) = try render("VStack { Text { Span(\"Hello there \(word)\"); Span(\"🤡\").emoji(\"5\"); Span(\" hello\") }.frame(width: 90) }", images: EmojiSource())
+            defer { window.close() }
+            let box = try XCTUnwrap(self.text(view)?.textLayout as? TextBox)
+            XCTAssertFalse(box.truncated)
+            XCTAssertEqual(CTLineGetStringRange(box.lines[1]).location, 12, "the second line starts with the word")
+            XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
+        }
+    }
+
+    func testTruncatedLinesHideTheEmojiTheyCut() throws {
+        let (view, window) = try render("VStack { Text { Span(\"One two three \"); Span(\"🤡\").emoji(\"5\"); Span(\" four five six seven \"); Span(\"👍\").emoji(\"6\") }.lineLimit(1).frame(width: 130) }", images: EmojiSource())
+        defer { window.close() }
+        let box = try XCTUnwrap(text(view)?.textLayout as? TextBox)
+        XCTAssertTrue(box.truncated)
+        XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
+    }
+
     func testAnEmojiNamingAThemeImageDrawsItInTheEmojiBox() throws {
         let source = EmojiSource()
         let ctx = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!

@@ -741,10 +741,10 @@ final class TextBox {
     }
 
     func embeddedRects(_ ranges: [NSRange]) -> [CGRect?] {
-        Self.embeddedRects(ranges, lines: lines, origins: origins)
+        Self.embeddedRects(ranges, lines: lines, origins: origins, truncated: truncated)
     }
 
-    static func embeddedRects(_ ranges: [NSRange], lines: [CTLine], origins: [CGPoint]) -> [CGRect?] {
+    static func embeddedRects(_ ranges: [NSRange], lines: [CTLine], origins: [CGPoint], truncated: Bool = true) -> [CGRect?] {
         var out = [CGRect?](repeating: nil, count: ranges.count)
         var indices: [CFIndex] = []
         var positions: [CGPoint] = []
@@ -760,9 +760,6 @@ final class TextBox {
             for (n, range) in ranges.enumerated() where out[n] == nil {
                 let start = range.location, end = NSMaxRange(range)
                 guard NSIntersectionRange(lineRange, range) == range else { continue }
-                var secondary: CGFloat = 0
-                let rawLeft = CTLineGetOffsetForStringIndex(line, start, &secondary)
-                if lineRange.location != start, rawLeft == 0 { continue }
                 if runs.isEmpty { runs = CTLineGetGlyphRuns(line) as! [CTRun] }
                 var extent: (CGFloat, CGFloat)?
                 for run in runs {
@@ -786,6 +783,11 @@ final class TextBox {
                         let lo = positions[g].x, hi = positions[g].x + advances[g].width
                         extent = extent.map { (min($0.0, lo), max($0.1, hi)) } ?? (lo, hi)
                     }
+                }
+                var secondary: CGFloat = 0
+                if truncated || (extent?.0 ?? 0) <= 0 {
+                    let rawLeft = CTLineGetOffsetForStringIndex(line, start, &secondary)
+                    if lineRange.location != start, rawLeft == 0 { continue }
                 }
                 let left: CGFloat, right: CGFloat
                 if let extent {
