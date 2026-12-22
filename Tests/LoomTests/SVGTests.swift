@@ -655,6 +655,10 @@ final class SVGTests: XCTestCase {
         XCTAssertNil(SVGBuilder.fraction("infinity"))
         XCTAssertNil(SVGBuilder.fraction("infinity%"))
         XCTAssertNil(SVGBuilder.fraction("-infinity%"))
+        var builder = SVGBuilder(limits: .app)
+        XCTAssertNil(builder.length("nan%", axis: 0))
+        XCTAssertNil(builder.length("infinity%", axis: 0))
+        XCTAssertNil(builder.length("-infinity%", axis: 1))
 
         XCTAssertEqual(SVGBuilder.absoluteLength(" 12px ") ?? -1, 12, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("9pt") ?? -1, 12, accuracy: 0.0001)
