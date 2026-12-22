@@ -15,7 +15,7 @@ public struct LoomEditorConfiguration {
     public var themes: [(name: String, theme: LoomTheme)]
     public var widths: [CGFloat]
     public var validate: ((Document) -> String?)?
-    public var save: ((String) -> Void)?
+    public var save: ((String) throws -> Void)?
     public var revertSource: (() -> String?)?
     public var trust: LoomTrust = .user
     public var isolatedCompiler: ((String) throws -> Document)?
@@ -35,7 +35,7 @@ public struct LoomEditorConfiguration {
     public var consentKey: String?
     public var trustedSource: String?
 
-    public init(title: String, source: String, context: LoomUIContext, prelude: String? = nil, completion: LoomCompletionData = LoomCompletionData(), initialState: [String: Value] = [:], themes: [(name: String, theme: LoomTheme)] = [], widths: [CGFloat] = [380, 480, 640], validate: ((Document) -> String?)? = nil, save: ((String) -> Void)? = nil, revertSource: (() -> String?)? = nil) {
+    public init(title: String, source: String, context: LoomUIContext, prelude: String? = nil, completion: LoomCompletionData = LoomCompletionData(), initialState: [String: Value] = [:], themes: [(name: String, theme: LoomTheme)] = [], widths: [CGFloat] = [380, 480, 640], validate: ((Document) -> String?)? = nil, save: ((String) throws -> Void)? = nil, revertSource: (() -> String?)? = nil) {
         self.title = title
         self.source = source
         self.context = context
@@ -2596,7 +2596,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         guard let save = config.save else { return }
         guard config.compilesSource else {
             guard config.plainStatus?(source) == nil else { return }
-            save(source)
+            do { try save(source) } catch { showSaveFailure("\(error)") }
             return
         }
         let problem: String?
@@ -2612,17 +2612,26 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             problem = "\(error)"
         }
         if let problem = problem {
-            statusLineText = "not applied: \(problem)"
-            builtInToolbarState.install = .failed
-            syncChromeBars()
-            NSSound.beep()
+            showSaveFailure(problem)
             return
         }
-        save(codeView.string)
+        do {
+            try save(codeView.string)
+        } catch {
+            showSaveFailure("\(error)")
+            return
+        }
         dirty = false
         statusLineText = "✓ applied to the running screen"
         builtInToolbarState.install = .passed
         syncChromeBars()
+    }
+
+    private func showSaveFailure(_ reason: String) {
+        statusLineText = "not applied: \(reason)"
+        builtInToolbarState.install = .failed
+        syncChromeBars()
+        NSSound.beep()
     }
 
     func format() {
