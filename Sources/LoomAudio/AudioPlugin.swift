@@ -328,9 +328,11 @@ public final class LoomAudioPlugin: LoomViewPlugin {
     func load(_ name: String, key: String = "", volume: Float, pitch: Float, _ play: @escaping (LoomAudioClip, Loading) -> Void) {
         nextLoading += 1
         let ticket = nextLoading
+        let oneShotRequestedAt = key.isEmpty ? session.engine.now : nil
         loading[ticket] = Loading(key: key, name: name, volume: volume, pitch: pitch)
         resolve(name) { [weak self] clip in
             guard let self, let wanted = self.loading.removeValue(forKey: ticket), let clip else { return }
+            if let oneShotRequestedAt, self.session.engine.now - oneShotRequestedAt >= 0.35 { return }
             play(clip, wanted)
             self.schedule()
         }
@@ -361,11 +363,9 @@ public final class LoomAudioPlugin: LoomViewPlugin {
 
     func playEmitterOnce(_ e: Element, _ r: LoomRecord, name: String) {
         let o = voiceOptions(e, r)
-        let requested = session.engine.now
         load(name, volume: o.volume, pitch: o.pitch) { [weak self, weak e] clip, _ in
-            guard let self, self.session.engine.now - requested < 0.35 else { return }
-            self.session.play(clip, volume: o.volume, pan: o.pan, pitch: o.pitch, limit: o.limit,
-                              element: o.spatial ? e : nil, spatial3D: o.is3D && e != nil, range: o.range, pitched: o.pitched)
+            self?.session.play(clip, volume: o.volume, pan: o.pan, pitch: o.pitch, limit: o.limit,
+                               element: o.spatial ? e : nil, spatial3D: o.is3D && e != nil, range: o.range, pitched: o.pitched)
         }
     }
 
@@ -471,10 +471,8 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         switch name {
         case "audio.play":
             let vol = args.finiteFloat(at: 1) ?? 1, pan = args.finiteFloat(at: 2) ?? 0, pitch = args.finiteFloat(at: 3) ?? 1
-            let requested = session.engine.now
             load(text(0), volume: vol, pitch: pitch) { [weak self] clip, _ in
-                guard let self, self.session.engine.now - requested < 0.35 else { return }
-                self.session.play(clip, volume: vol, pan: pan, pitch: pitch, limit: 4)
+                self?.session.play(clip, volume: vol, pan: pan, pitch: pitch, limit: 4)
             }
         case "audio.playAt":
             guard args.count > 1, case let .list(items) = args[1], items.count >= 2 else { return }
