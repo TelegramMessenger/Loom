@@ -2336,6 +2336,7 @@ final class ImageLayer: LoomLayer {
     private static let iconFadeKey = "loomIconFadeIn"
 
     weak var imageRenderer: Renderer?
+    var postponed: (key: SourceKey, resized: Bool)?
 
     func updateViewportPriority(_ visible: Bool) -> Bool {
         request?.setViewportPriority(visible) == true
@@ -2372,8 +2373,8 @@ final class ImageLayer: LoomLayer {
     }
     struct SourceKey: Hashable {
         let name: String
-        let width: CGFloat
-        let height: CGFloat
+        var width: CGFloat
+        var height: CGFloat
         let scale: CGFloat
         let options: LoomImageOptions?
         var space: CGColorSpace? = nil
@@ -2382,6 +2383,17 @@ final class ImageLayer: LoomLayer {
         var greyTint = false
 
         var hasBakedBlur: Bool { (options?.blur ?? 0) > 0 }
+
+        func resized(to size: CGSize) -> SourceKey {
+            var key = self
+            key.width = size.width
+            key.height = size.height
+            return key
+        }
+
+        func differsOnlyInSize(from other: SourceKey) -> Bool {
+            self != other && self == other.resized(to: CGSize(width: width, height: height))
+        }
     }
     private var plainKey: RenderKey?
     private(set) var sourceKey: SourceKey?
@@ -2431,6 +2443,7 @@ final class ImageLayer: LoomLayer {
 
     func reset(keepContents: Bool = false) {
         endRequest()
+        postponed = nil
         firstName = nil
         kept = nil
         if plainKey != nil, contentsCenter != ImageLayer.fullCenter { contentsCenter = ImageLayer.fullCenter }
@@ -2556,7 +2569,11 @@ final class ImageLayer: LoomLayer {
         }
         let space = sourceRasterSpace(e, source)
         let k = SourceKey(name: name, width: size.width, height: size.height, scale: scale, options: transforms ? options : nil, space: space, tint: tint.map(ImageLayer.colorKey), gray: e.style.linearGray, greyTint: e.style.greyTint)
-        guard k != sourceKey else { return }
+        guard k != sourceKey else {
+            postponed = nil
+            return
+        }
+        guard !postpones(k, from: source, tint: tint) else { return }
         let recoloured = sourceKey.map { $0.gray != k.gray || $0.tint != k.tint || $0.greyTint != k.greyTint } ?? false
         offersShown = sourceKey.map { $0.gray == k.gray && $0.greyTint == k.greyTint } ?? true
         defer { offersShown = true }
@@ -2618,6 +2635,26 @@ final class ImageLayer: LoomLayer {
         (LoomImageLoad.loading, LoomImageLoad.offered) = outer
         if request?.tracksViewportPriority == true { imageRenderer?.trackImagePriority(self) }
         if !deliveredNow, handedOff == nil, !sameContent, fade == 0, generation == g, contents != nil { contents = nil }
+    }
+
+    private func postpones(_ k: SourceKey, from source: LoomImageSource, tint: CGColor?) -> Bool {
+        guard let renderer = imageRenderer, renderer.postponesImages, k.space == nil, k.width > 0, k.height > 0 else { return false }
+        if k == postponed?.key { return true }
+        if let shown = sourceKey {
+            guard !released, k.differsOnlyInSize(from: shown) else { return false }
+        } else if contents != nil {
+            return false
+        } else if let previous = renderer.handedOffResize(for: k, source: source) {
+            contents = previous.contents
+            firstName = k.name
+            sourceKey = previous.key.resized(to: .zero)
+            sourceTint = tint
+        } else {
+            guard renderer.distantImagesResize, renderer.handedOffImage(for: k, source: source) == nil else { return false }
+        }
+        if postponed == nil { renderer.postpone(self) }
+        postponed = (k, resized: sourceKey != nil)
+        return true
     }
 
     private func hostedSwapFade(_ e: Element, to name: String, sameContent: Bool) -> Double {
@@ -3990,6 +4027,14 @@ final class ScrollLayer: LoomLayer {
                 if let a = content.animation(forKey: key) { ScrollLayer.counter(a, key: key, on: l) }
             }
         }
+    }
+
+    func presentedRect(offset: CGPoint, size: CGSize) -> CGRect {
+        var rect = CGRect(origin: offset, size: size)
+        if let from = revealFrom { rect = rect.union(CGRect(origin: from, size: size)) }
+        if let trail = activeTrail { rect = rect.union(CGRect(x: offset.x, y: trail.lowerBound, width: size.width, height: trail.upperBound - trail.lowerBound + size.height)) }
+        if hasResiduals { rect = rect.union(CGRect(x: offset.x, y: offset.y + residualOffsetY(), width: size.width, height: size.height)) }
+        return rect
     }
 
     func glideAhead(at y: CGFloat) -> ClosedRange<CGFloat>? {
