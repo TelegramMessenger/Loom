@@ -356,7 +356,6 @@ extension VM {
         switch value {
         case let .int(i): return i
         case let .double(d): return Int(exactly: d)
-        case let .bool(b): return b ? 1 : 0
         default: return nil
         }
     }
