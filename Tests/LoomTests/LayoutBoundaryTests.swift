@@ -115,6 +115,30 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(try frame("bottom").height, 150)
     }
 
+    func testDividerKeepsItsCrossAxisFrame() throws {
+        let document = try LoomCompiler.compile("""
+        VStack(spacing: 0) {
+            Divider().id("full")
+            Divider().frame(width: 40).id("fixed")
+            Divider().frame(maxWidth: 60).id("capped")
+            Divider().frame(width: "50%").id("half")
+            HStack(spacing: 0) {
+                Divider().id("tall")
+                Divider().frame(height: 16).id("short")
+            }.frame(height: 44)
+        }.frame(width: 300)
+        """)
+        let runtime = LoomRuntime(document: document)
+        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
+        func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
+        XCTAssertEqual(try size("full").width, 300)
+        XCTAssertEqual(try size("fixed").width, 40)
+        XCTAssertEqual(try size("capped").width, 60)
+        XCTAssertEqual(try size("half").width, 150)
+        XCTAssertEqual(try size("tall").height, 44)
+        XCTAssertEqual(try size("short").height, 16)
+    }
+
     func testPixelSharesSplitFreeSpaceAtDevicePixels() throws {
         let document = try LoomCompiler.compile("""
         VStack(spacing: 0) {

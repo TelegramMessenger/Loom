@@ -590,6 +590,12 @@ public final class LayoutEngine {
         c.kind == .spacer && (vertical ? c.storedStyle.height : c.storedStyle.width)?.isFinite == true
     }
 
+    private func limitsCross(_ c: Element, vertical: Bool) -> Bool {
+        let s = c.storedStyle
+        if vertical { return s.width?.isFinite == true || s.widthPercent != nil || s.maxWidth != nil }
+        return s.height?.isFinite == true || s.heightPercent != nil || s.maxHeight != nil
+    }
+
     private func isFlexible(_ c: Element, vertical: Bool) -> Bool {
         if isFixedSpacer(c, vertical: vertical) { return false }
         if c.kind == .spacer || c.storedStyle.grow > 0 { return true }
@@ -1529,7 +1535,7 @@ public final class LayoutEngine {
                     return
                 }
                 let own = c.storedStyle.alignSelfValue.map { Align($0, axis: vertical ? 0 : 1) } ?? align
-                let fill = own == .stretch || (vertical ? c.storedStyle.maxWidth : c.storedStyle.maxHeight) == .infinity || c.kind == .divider
+                let fill = own == .stretch || (vertical ? c.storedStyle.maxWidth : c.storedStyle.maxHeight) == .infinity || c.kind == .divider && !limitsCross(c, vertical: vertical)
                 if vertical {
                     if fill { s.width = crossBox }
                     let x = offset(own, crossBox - s.width, pixel: pixel, round: roundCenter, exact: fractionalFrames && c.storedStyle.fractionalFrame, overflow: overflow)
