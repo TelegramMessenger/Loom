@@ -334,6 +334,16 @@ package enum LoomRegex {
         return compiled
     }
 
+    private static func saveCapture(_ slot: Int, position: Int, groupStartSlot: Int, slots: inout CaptureSlots) {
+        if slot < 2 {
+            slots[slot] = Int16(position)
+        } else if slot == groupStartSlot {
+            slots[2] = Int16(position)
+        } else if slot == groupStartSlot + 1 {
+            slots[3] = Int16(position)
+        }
+    }
+
     private static func addThread(
         _ thread: Thread,
         position: Int,
@@ -355,7 +365,8 @@ package enum LoomRegex {
                 switch program[t.pc] {
                 case let .loop(_, exit):
                     stack.append(Thread(pc: exit, slots: t.slots))
-                case let .save(_, continuation):
+                case let .save(slot, continuation):
+                    saveCapture(slot, position: position, groupStartSlot: groupStartSlot, slots: &t.slots)
                     stack.append(Thread(pc: continuation, slots: t.slots))
                 case let .assertion(test, continuation):
                     let left = position > 0 ? scalars[position - 1].value : nil
@@ -384,13 +395,7 @@ package enum LoomRegex {
                     stack.append(t)
                 }
             case let .save(slot, continuation):
-                if slot < 2 {
-                    t.slots[slot] = Int16(position)
-                } else if slot == groupStartSlot {
-                    t.slots[2] = Int16(position)
-                } else if slot == groupStartSlot + 1 {
-                    t.slots[3] = Int16(position)
-                }
+                saveCapture(slot, position: position, groupStartSlot: groupStartSlot, slots: &t.slots)
                 t.pc = continuation
                 stack.append(t)
             case .accept, .character:
