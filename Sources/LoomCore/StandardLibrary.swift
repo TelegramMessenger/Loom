@@ -192,7 +192,12 @@ extension VM {
             guard let value = first.asDouble, value > 0 else { return .null }
             guard args.count > 1 else { return .double(Foundation.log(value)) }
             guard let base = second.asDouble, base > 0, base != 1 else { return .null }
-            let result = Foundation.log(value) / Foundation.log(base)
+            let result: Double
+            switch base {
+            case 2: result = Foundation.log2(value)
+            case 10: result = Foundation.log10(value)
+            default: result = Foundation.log(value) / Foundation.log(base)
+            }
             return result.isFinite ? .double(result) : .null
         case .indexOf:
             let start = args.count > 2 ? Swift.max(0, args[2].asInt ?? 0) : 0

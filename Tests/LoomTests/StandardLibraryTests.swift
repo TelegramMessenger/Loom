@@ -47,6 +47,12 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertNoThrow(try LoomCompiler.compile("func log(x) = x\nText(str(log(1)))"))
     }
 
+    func testLogInBaseTenAndTwoIsExactForWholePowers() throws {
+        XCTAssertEqual(try eval("log(1000, 10)"), .double(3))
+        XCTAssertEqual(try eval("floor(log(1000000, 10))"), .int(6))
+        XCTAssertEqual(try eval("ceil(log(536870912, 2))"), .int(29))
+    }
+
     func testDarkerLighterAndMixDeriveColourValues() throws {
         XCTAssertEqual(try eval("darker(\"#ff8000\", 0.5)"), .string("#804000ff"))
         XCTAssertEqual(try eval("lighter(\"#804000\", 1)"), .string("#ff8000ff"))
