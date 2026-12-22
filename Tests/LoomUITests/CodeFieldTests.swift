@@ -163,6 +163,19 @@ final class CodeFieldTests: XCTestCase {
         w.close()
     }
 
+    func testShiftTabMovesLeftWithoutSubmitting() throws {
+        let (w, view) = try make(count: 4, code: "1234")
+        defer { w.close() }
+        let f = try field(view)
+        f.focus(3)
+        for expected in [2, 1, 0, 3] {
+            key(48, f, modifiers: .shift)
+            XCTAssertEqual(f.focusedCell, expected)
+        }
+        view.updateNow()
+        XCTAssertEqual(submits(view), [])
+    }
+
     func testReturnSubmitsOrShakesTheFirstEmptyCell() throws {
         let (w, view) = try make(count: 4, code: "12")
         let f = try field(view)

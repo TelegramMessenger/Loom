@@ -26,8 +26,8 @@ final class TimePickerTests: XCTestCase {
         try XCTUnwrap(view.element(id: "t")?.renderObject as? TimePickerLayer)
     }
 
-    func key(_ code: UInt16, _ picker: TimePickerLayer) {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: picker.view?.window?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    func key(_ code: UInt16, _ picker: TimePickerLayer, modifiers: NSEvent.ModifierFlags = []) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: picker.view?.window?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
         picker.responder.keyDown(with: event)
     }
 
@@ -187,6 +187,17 @@ final class TimePickerTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 4, 3))
         w.close()
+    }
+
+    func testShiftTabMovesToThePreviousField() throws {
+        let (w, view) = try make("[\"hours\": 9, \"minutes\": 5, \"seconds\": 7]")
+        defer { w.close() }
+        let p = try picker(view)
+        p.focus(2)
+        for expected in [1, 0, 2] {
+            key(48, p, modifiers: .shift)
+            XCTAssertEqual(p.focusedField, expected)
+        }
     }
 
     func testWithoutSecondsLeftFromHoursAndRightFromMinutesWrap() throws {
