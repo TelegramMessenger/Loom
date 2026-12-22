@@ -452,7 +452,9 @@ final class Screen: LoomRuntimeDelegate {
                 elements[id] = e
             } else if e.kind == .hscroll {
                 let id = String(describing: ObjectIdentifier(e))
-                targets.append(ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width))))
+                var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
+                target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel
+                targets.append(target)
                 elements[id] = e
             }
             node = e.parent

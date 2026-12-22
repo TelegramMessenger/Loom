@@ -10,6 +10,7 @@ public struct ScrollTarget: Equatable, Sendable {
     public let axis: ScrollAxis
     public var offset: Double
     public let maxOffset: Double
+    var mapsVerticalWheel = false
 
     public init(id: String, axis: ScrollAxis, offset: Double, maxOffset: Double) {
         self.id = id
@@ -70,7 +71,6 @@ public struct ScrollRouter: Equatable, Sendable {
     ) -> ScrollRouteResult {
         let safeDX = dx.isFinite ? dx : 0
         let safeDY = dy.isFinite ? dy : 0
-        let dominant: ScrollAxis = abs(safeDX) > abs(safeDY) ? .horizontal : .vertical
 
         let withinGesture: Bool
         if precise, time.isFinite, let prev = lastEventTime, time >= prev, (time - prev) <= gestureTimeout {
@@ -79,11 +79,14 @@ public struct ScrollRouter: Equatable, Sendable {
             withinGesture = false
         }
 
+        let captured = withinGesture ? ownerID : nil
+        let strip = chain.first { $0.axis == .horizontal && $0.maxOffset > 0 && (captured == nil || $0.id == captured) }
+        let redirect = strip?.mapsVerticalWheel == true && !(withinGesture && lockedAxis == .vertical)
         let axis: ScrollAxis
         if withinGesture, let locked = lockedAxis {
             axis = locked
         } else {
-            axis = dominant
+            axis = redirect || abs(safeDX) > abs(safeDY) ? .horizontal : .vertical
             if precise {
                 lockedAxis = axis
                 ownerID = nil
@@ -97,7 +100,7 @@ public struct ScrollRouter: Equatable, Sendable {
             lastEventTime = time
         }
 
-        let matchingIndices = chain.indices.filter { chain[$0].axis == axis }
+        let matchingIndices = chain.indices.filter { redirect ? chain[$0].id == strip?.id : chain[$0].axis == axis }
         guard !matchingIndices.isEmpty else {
             if let currentOwner = ownerID, !chain.contains(where: { $0.id == currentOwner }) {
                 ownerID = nil
@@ -118,7 +121,8 @@ public struct ScrollRouter: Equatable, Sendable {
         }
 
         let candidateIndices = matchingIndices.filter { $0 >= startIdx }
-        var remaining = axis == .horizontal ? -safeDX : -safeDY
+        let horizontalDelta = redirect && safeDY != 0 ? safeDY : safeDX
+        var remaining = axis == .horizontal ? -horizontalDelta : -safeDY
         var steps: [ScrollStep] = []
 
         if abs(remaining) <= 1e-6 {

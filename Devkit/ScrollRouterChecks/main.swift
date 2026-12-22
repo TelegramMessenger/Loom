@@ -48,6 +48,40 @@ private func checkAxisLockAndDiagonal() -> CaseResult {
     return r
 }
 
+private func checkDefaultStripWheel() -> CaseResult {
+    var r = CaseResult(name: "default_strip_wheel")
+    var router = ScrollRouter()
+    var strip = ScrollTarget(id: "strip", axis: .horizontal, offset: 0, maxOffset: 80)
+    strip.mapsVerticalWheel = true
+    let list = ScrollTarget(id: "list", axis: .vertical, offset: 0, maxOffset: 500)
+    let wheel = router.route(chain: [strip, list], dx: 0, dy: -40, precise: false, time: 0)
+    r.check(wheel.steps.count == 1 && wheel.steps.first?.targetID == "strip", "the strip takes the wheel")
+    r.checkApprox(wheel.steps.first?.newOffset ?? -1, 40, "wheel moves the strip")
+    strip.offset = 40
+    let diagonal = router.route(chain: [strip], dx: 50, dy: -10, precise: true, time: 1)
+    r.checkApprox(diagonal.steps.first?.newOffset ?? -1, 50, "vertical delta takes precedence")
+    strip.offset = 50
+    let edge = router.route(chain: [strip, list], dx: 0, dy: -70, precise: true, time: 1.01)
+    r.check(edge.steps.count == 1 && edge.steps.first?.newOffset == 80, "no spill into the list")
+    strip.offset = 80
+    let reverse = router.route(chain: [strip], dx: 20, dy: 0, precise: true, time: 1.02)
+    r.checkApprox(reverse.steps.first?.newOffset ?? -1, 60, "horizontal delta still works")
+
+    var inner = ScrollTarget(id: "inner", axis: .horizontal, offset: 0, maxOffset: 80)
+    inner.mapsVerticalWheel = true
+    strip.offset = 60
+    let nested = router.route(chain: [inner, strip], dx: 0, dy: 10, precise: true, time: 1.03)
+    r.check(nested.steps.first?.targetID == "strip" && nested.steps.first?.newOffset == 50, "the outer strip keeps its gesture")
+
+    var fitting = ScrollTarget(id: "strip", axis: .horizontal, offset: 0, maxOffset: 0)
+    fitting.mapsVerticalWheel = true
+    let start = router.route(chain: [fitting, list], dx: 0, dy: -10, precise: true, time: 2)
+    r.check(start.steps.first?.targetID == "list", "a fitting strip yields to its list")
+    let continued = router.route(chain: [strip, list], dx: 0, dy: -10, precise: true, time: 2.01)
+    r.check(continued.steps.first?.targetID == "list", "the captured list keeps the gesture")
+    return r
+}
+
 private func checkParentHandoffNoDoubling() -> CaseResult {
     var r = CaseResult(name: "parent_handoff_no_doubling")
     var router = ScrollRouter()
@@ -157,6 +191,7 @@ private func checkHighVolumeReplayLatency() -> CaseResult {
 
 private let results = [
     checkAxisLockAndDiagonal(),
+    checkDefaultStripWheel(),
     checkParentHandoffNoDoubling(),
     checkShrunkTargetHandoff(),
     checkRemovedChildAndReset(),
