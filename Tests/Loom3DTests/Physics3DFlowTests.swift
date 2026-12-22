@@ -153,6 +153,42 @@ final class Physics3DFlowTests: XCTestCase {
         XCTAssertGreaterThan(ball.worldPosition.x, -1, "the kinematic paddle, tweened by the document, pushes the ball")
     }
 
+    func testStaticBodiesFollowTheirAnimatedNode() throws {
+        let (v, p) = try view("""
+        state wall = 0
+        Scene3D(camera: .ortho(size: 10), gravity: [0, 0, 0]) {
+            Mesh(.box).size([1, 2, 4]).position([wall, 1, 0]).animation(0.5).body3d(.static).id("wall")
+        }.frame(height: 300)
+        """)
+        let wall = try XCTUnwrap(p.scene.node("wall"))
+        let world = try XCTUnwrap(p.physics).world
+        v.runtime.set("wall", .int(5))
+        v.updateNow()
+        run(p, seconds: 0.25)
+        XCTAssertGreaterThan(wall.worldPosition.x, 0.5)
+        XCTAssertLessThan(wall.worldPosition.x, 4.5)
+        XCTAssertEqual(world.position(wall.body).x, wall.worldPosition.x, accuracy: 1e-3, "the collider moves with the drawn node")
+        run(p, seconds: 0.75)
+        XCTAssertEqual(wall.worldPosition.x, 5, accuracy: 1e-3)
+        XCTAssertEqual(world.position(wall.body).x, 5, accuracy: 1e-3, "the collider ends where the node ends")
+        XCTAssertEqual(try XCTUnwrap(p.physics).staticTweens, 0)
+    }
+
+    func testStaticBodyRecreatedDuringAnimationFollowsItsNode() throws {
+        let (v, p) = try view("""
+        state open = false
+        Scene3D(camera: .ortho(size: 10), gravity: [0, 0, 0]) {
+            Mesh(.box).size([1, 2, open ? 6 : 4]).position([open ? 5 : 0, 1, 0]).animation(0.5).body3d(.static).id("door")
+        }.frame(height: 300)
+        """)
+        v.runtime.set("open", .bool(true))
+        v.updateNow()
+        run(p, seconds: 1)
+        let door = try XCTUnwrap(p.scene.node("door"))
+        XCTAssertEqual(door.worldPosition.x, 5, accuracy: 1e-3)
+        XCTAssertEqual(try XCTUnwrap(p.physics).world.position(door.body).x, 5, accuracy: 1e-3)
+    }
+
     func testPositiveMotorsAndLimitsMoveTheBodyAlongItsOwnAxis() throws {
         let (_, p) = try view("""
         import g3d

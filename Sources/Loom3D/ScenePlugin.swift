@@ -784,6 +784,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         scene.time += step
         if let ph = physics, physicsAwake || ph.followers > 0 || game.fixedTicking || !ph.navAgents.isEmpty { _ = ph.advance(step) }
         scene.update(dt: Float(step))
+        if let ph = physics, ph.staticTweens > 0 { ph.placeStaticTweens() }
         if ticking { runTick(step, view) }
         if !scene.modelEvents.isEmpty { dispatchModelEvents(view) }
         render(dt: step, updated: true)

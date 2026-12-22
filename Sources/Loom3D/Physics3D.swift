@@ -41,6 +41,7 @@ final class ScenePhysics {
     var generation = 0
     var wasAwake = false
     var followers = 0
+    var staticTweens = 0
     var wantsContacts = false
     var wantsSensors = false
     var contacts: [ContactNote] = []
@@ -152,12 +153,12 @@ final class ScenePhysics {
             if n.body < 0 {
                 if create(n, scene) { created = true }
                 n.bodyDirty = false
-                n.poseDirty = false
+                n.poseDirty = n.body >= 0 && n.bodyType == .static && n.tweenStart >= 0
                 continue
             }
             n.bodyDirty = false
             if n.poseDirty {
-                n.poseDirty = false
+                n.poseDirty = n.bodyType == .static && n.tweenStart >= 0
                 if n.bodyType == .static {
                     place(n, docPose(n))
                     for model in deformables { wakeDeformable(model) }
@@ -182,6 +183,7 @@ final class ScenePhysics {
         if created || live.contains(where: { $0.jointsPending }) { buildJoints(scene) }
         attachWheels(scene)
         followers = live.reduce(0) { $0 + ($1.follows ? 1 : 0) }
+        staticTweens = live.reduce(0) { $0 + ($1.poseDirty ? 1 : 0) }
         stats.bodies = world.bodyCount + deformables.count
         stats.joints = world.jointCount + couplings.count
     }
@@ -651,6 +653,16 @@ final class ScenePhysics {
         world.setTransform(n.body, position: pose.p, rotation: pose.q)
         n.bodyPos = pose.p
         n.bodyRot = pose.q
+    }
+
+    func placeStaticTweens() {
+        staticTweens = 0
+        for n in live where n.poseDirty {
+            place(n, docPose(n))
+            n.poseDirty = n.tweenStart >= 0
+            if n.poseDirty { staticTweens += 1 }
+        }
+        for model in deformables { wakeDeformable(model) }
     }
 
     func follow(_ h: Float) {
