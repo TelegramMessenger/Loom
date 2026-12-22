@@ -336,6 +336,19 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(session.musicVolumes, [0, 0])
     }
 
+    func testMusicFadingInAtZeroVolumeStaysCurrent() {
+        let a = LoomAudioClip.mono(name: "a", samples: [Float](repeating: 0.25, count: 4800))
+        let b = LoomAudioClip.mono(name: "b", samples: [Float](repeating: 0.25, count: 4800))
+        session.playMusic(a, fade: 0)
+        session.playMusic(b, fade: 0.2, volume: 0)
+        _ = render(0.3)
+        XCTAssertEqual(session.currentMusic, "b")
+        XCTAssertTrue(session.decks[session.deck].active)
+        session.playMusic(b, fade: 0, volume: 1)
+        let out = render(0.1)
+        XCTAssertGreaterThan(rms(out, channel: 0), 0.1)
+    }
+
     func testMusicThatDoesNotLoopEndsWithoutUpdates() {
         let clip = tone(0.3)
         session.playMusic(clip, fade: 0, loop: false)

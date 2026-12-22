@@ -857,7 +857,7 @@ public final class LoomAudioSession {
             }
             if k >= 1 {
                 musicFade = nil
-                for (i, d) in decks.enumerated() where fade.to[i] == 0 {
+                for (i, d) in decks.enumerated() where fade.to[i] == 0 && (i != deck || musicName.isEmpty) {
                     d.halt()
                     d.active = false
                     d.clip = nil
