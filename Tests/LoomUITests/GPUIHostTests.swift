@@ -114,6 +114,35 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertEqual(Array(bytes.prefix(4)), [0, 255, 0, 255])
     }
 
+    func testAClosedWindowReleasesItsSurfaceLayer() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
+        let before = (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        LoomGPUIHost.enabled = true
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        weak var layer: CALayer?
+        try autoreleasepool {
+            window.contentView?.wantsLayer = true
+            window.orderFrontRegardless()
+            window.displayIfNeeded()
+            LoomGPUIHost.attach(window)
+            let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+            surface.pass(at: 0)
+            layer = window.contentView?.layer?.superlayer?.sublayers?.first { $0 is LoomGPUISurfaceLayer }
+            XCTAssertNotNil(layer)
+            window.setContentSize(CGSize(width: 260, height: 160))
+            surface.pass(at: 1)
+            XCTAssertEqual(surface.submissions, 2)
+            window.close()
+        }
+        let barrier = try XCTUnwrap(LoomGPUIRenderer.call(["create", LoomGPUISurfaceLayer(), 1, 1, 1.0]) as? NSNumber)
+        CATransaction.flush()
+        XCTAssertNil(layer)
+        XCTAssertTrue(LoomGPUIRenderer.succeeds(["destroy", barrier]))
+    }
+
     func testARealFrameMatchesCoreAnimationOffscreen() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
         let before = (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
