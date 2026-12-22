@@ -31,6 +31,26 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(field.edit.text, "ab")
     }
 
+    func testWrappedFieldEdgesUseOriginalTextOffsets() throws {
+        let typesetter = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        for secure in [false, true] {
+            let (session, field) = try open("""
+            VStack { TextField("Message").secure(\(secure)).lineLimit(5).frame(width: 96) }
+            """)
+            let element = try XCTUnwrap(field.element)
+            let text = String(repeating: secure ? "👩‍👧a" : "ab", count: 48)
+            type(text, into: field, session)
+            let layout = FieldLayout(element, typesetter, field: field, texts: FieldTexts())
+            let block = layout.block
+            guard block.lines > 1 else { return XCTFail("Expected wrapped text") }
+            let stride = secure ? "•".utf8.count : 1
+            let firstEnd = text.prefix(block.end(0) / stride).utf16.count
+            let lastStart = text.prefix(block.start(block.lines - 1) / stride).utf16.count
+            XCTAssertEqual(layout.edge(0, end: true).offset, firstEnd)
+            XCTAssertEqual(layout.edge(text.utf16.count, end: false).offset, lastStart)
+        }
+    }
+
     func testBoundFieldShowsAValueRestoredByItsAction() throws {
         let (session, field) = try open("""
         state code = ""

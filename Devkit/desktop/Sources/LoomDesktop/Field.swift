@@ -177,7 +177,9 @@ struct FieldLayout {
     func edge(_ offset: Int, end: Bool) -> FieldSpot {
         guard block.lines > 1 else { return FieldSpot(offset: end ? edit.length : 0, line: 0) }
         let line = line(offset, byte(offset))
-        return FieldSpot(offset: edit.offset(byte: end ? block.end(line) : block.start(line)), line: line)
+        let boundary = end ? block.end(line) : block.start(line)
+        let position = secure ? edit.offset(character: boundary / 3) : edit.offset(byte: boundary)
+        return FieldSpot(offset: position, line: line)
     }
 
     func step(_ offset: Int, lines: Int) -> FieldSpot {
