@@ -507,6 +507,7 @@ final class TextBox {
         let recolored = inkColors != nil
         if let piece {
             drawPiece(piece, recolored: recolored, color: color, in: ctx)
+            if underlined { drawUnderlines(height: height, color: color, in: ctx) }
             if restore { ctx.restoreGState() }
             return
         }
@@ -526,11 +527,7 @@ final class TextBox {
             }
         }
         if !legacyStrikes.isEmpty { drawLegacyStrikes(color: color, in: ctx) }
-        if underlined {
-            ctx.translateBy(x: 0, y: height)
-            ctx.scaleBy(x: 1, y: -1)
-            for (line, o) in zip(lines, origins) { drawUnderlines(line, at: o, height: height, color: color, in: ctx) }
-        }
+        if underlined { drawUnderlines(height: height, color: color, in: ctx) }
         if restore { ctx.restoreGState() }
         if !images.isEmpty { drawImages(in: ctx, spoiler: spoiler) }
     }
@@ -725,17 +722,43 @@ final class TextBox {
         return !key.spans.isNull && LoomSpans.hasUnderline(key.spans)
     }
 
-    private func drawUnderlines(_ line: CTLine, at o: CGPoint, height: CGFloat, color: CGColor, in ctx: CGContext) {
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-        for run in runs {
+    private func underlines(_ line: CTLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [(minX: CGFloat, maxX: CGFloat)]?)] {
+        (CTLineGetGlyphRuns(line) as! [CTRun]).compactMap { run in
             let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { continue }
+            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { return nil }
             let range = CTRunGetStringRange(run)
             let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
             let upper = ceil(CTLineGetOffsetForStringIndex(line, range.location + range.length, nil))
-            let fill = runInk(attributes) ?? color
-            ctx.setFillColor(fill)
-            ctx.fill(CGRect(x: o.x + min(lower, upper), y: height - o.y - 2, width: abs(upper - lower), height: 1))
+            let slabs = piece.map { piece in
+                if attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil {
+                    return piece.from <= -1 && -1 < piece.to ? [(minX: -TextBox.pieceEdge, maxX: TextBox.pieceEdge)] : []
+                }
+                return pieceSlabs(run, piece, anyDirection: true) ?? []
+            }
+            return (min(lower, upper), max(lower, upper), attributes, slabs)
+        }
+    }
+
+    private func drawUnderlines(height: CGFloat, color: CGColor, in ctx: CGContext) {
+        ctx.translateBy(x: 0, y: height)
+        ctx.scaleBy(x: 1, y: -1)
+        for (line, o) in zip(lines, origins) {
+            for underline in underlines(line) {
+                ctx.setFillColor(runInk(underline.attributes) ?? color)
+                let rect = CGRect(x: o.x + underline.minX, y: height - o.y - 2, width: underline.maxX - underline.minX, height: 1)
+                guard let slabs = underline.slabs else {
+                    ctx.fill(rect)
+                    continue
+                }
+                for slab in slabs {
+                    let minX = pieceDevice(o.x + slab.minX, x: slab.minX, in: ctx), maxX = pieceDevice(o.x + slab.maxX, x: slab.maxX, in: ctx)
+                    guard maxX > minX else { continue }
+                    ctx.saveGState()
+                    ctx.clip(to: CGRect(x: minX, y: rect.minY, width: maxX - minX, height: rect.height))
+                    ctx.fill(rect)
+                    ctx.restoreGState()
+                }
+            }
         }
         ctx.setFillColor(color)
     }
@@ -2719,8 +2742,14 @@ extension TextBox {
 
     static let pieceEdge: CGFloat = 100_000
 
-    func pieceSlabs(_ run: CTRun, _ range: (from: Int, to: Int)) -> [(minX: CGFloat, maxX: CGFloat)]? {
-        guard CTRunGetStatus(run).contains(.rightToLeft) else { return nil }
+    private func pieceDevice(_ position: CGFloat, x: CGFloat, in ctx: CGContext) -> CGFloat {
+        guard abs(x) < TextBox.pieceEdge else { return position }
+        let d = ctx.convertToDeviceSpace(CGPoint(x: position, y: 0))
+        return ctx.convertToUserSpace(CGPoint(x: d.x.rounded(), y: d.y)).x
+    }
+
+    func pieceSlabs(_ run: CTRun, _ range: (from: Int, to: Int), anyDirection: Bool = false) -> [(minX: CGFloat, maxX: CGFloat)]? {
+        guard anyDirection || CTRunGetStatus(run).contains(.rightToLeft) else { return nil }
         let n = CTRunGetGlyphCount(run)
         guard n > 0 else { return [] }
         var indices = [CFIndex](repeating: 0, count: n)
@@ -2817,6 +2846,17 @@ extension TextBox {
                     }
                 } else {
                     out = out.union(CGRect(x: o.x + ink.minX, y: o.y - ink.maxY, width: ink.width, height: ink.height))
+                }
+            }
+        }
+        if underlined {
+            for (line, o) in zip(lines, origins) {
+                for underline in underlines(line) {
+                    for slab in underline.slabs ?? [] {
+                        let minX = max(underline.minX, slab.minX), maxX = min(underline.maxX, slab.maxX)
+                        guard maxX > minX else { continue }
+                        out = out.union(CGRect(x: o.x + minX, y: o.y + 1, width: maxX - minX, height: 1))
+                    }
                 }
             }
         }
