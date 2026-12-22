@@ -248,6 +248,7 @@ final class GPUILayerState {
     var pushesTransform = false
     var shownImage: GPUIResource?
     var pendingImage: GPUIResource?
+    var preparedImage: GPUIResource?
 
     private(set) var shown: CALayer
     private(set) var kind = GPUIMirrorKind.plain

@@ -522,6 +522,33 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertNil(held)
     }
 
+    func testAPicturePlayingOutOfSightKeepsOnlyItsLastPreparedImage() throws {
+        let layer = box(0, 2000, 40, 40), pictures = try (0 ..< 6).map { _ in try image(4, 4) }
+        for picture in pictures {
+            layer.contents = picture
+            record()
+        }
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+        XCTAssertEqual(sink.uploads.count, 0)
+        layer.frame.origin.y = 0
+        record()
+        XCTAssertEqual(sink.uploads.count, 1)
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+    }
+
+    func testALayerShowsAnImageAnotherLayerStoppedWaitingFor() throws {
+        let first = box(0, 2000, 40, 40), second = box(0, 2100, 40, 40), shared = try image(4, 4)
+        first.contents = shared
+        second.contents = shared
+        record()
+        first.contents = try image(4, 4)
+        record()
+        second.frame.origin.y = 0
+        record()
+        XCTAssertEqual(sink.uploads.count, 1)
+        XCTAssertEqual(mirror.resources.imageCount, 2)
+    }
+
     func testSpareTexturesStayWithinTheirBudgetAndDropTheOldestFirst() throws {
         let side = 512, count = 12
         let pictures = try (0 ..< count).map { _ in try image(side, side) }

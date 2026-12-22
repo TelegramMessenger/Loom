@@ -812,7 +812,7 @@ final class GPUIMirror {
     private func prepare(_ state: GPUILayerState) {
         guard let contents = state.contents, !contents.isPrepared, let image = contents.image else { return }
         contents.isPrepared = true
-        resources.prepare(image)
+        state.preparedImage = resources.prepare(image, replacing: state.preparedImage)
     }
 
     private func placed(_ target: GPUIMirrorNode, opacity: Float, sublayers: [GPUILayerState]) {
