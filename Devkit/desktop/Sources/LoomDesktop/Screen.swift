@@ -1275,11 +1275,11 @@ final class Screen: LoomRuntimeDelegate {
         switch name {
         case "enter":
             if e.kind == .codeField || !e.style.secretField.isEmpty { return submit(e, edit.text) }
-            if let action = e.style.onTap {
+            if let action = e.style.onTap, modifiers & 5 == 0 || !Field.multiline(e) {
                 if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
                 return
             }
-            if e.style.lineLimit > 1 { edited(field) { $0.replace(with: "\n") } }
+            if Field.multiline(e) { edited(field) { $0.replace(with: "\n") } }
         case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
         case "left": move(steps ? left() : selection.lowerBound)
