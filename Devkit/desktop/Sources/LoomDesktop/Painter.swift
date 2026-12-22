@@ -305,7 +305,7 @@ final class Painter {
         case .chart: chart(e, c, bounds)
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
-        case .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .timePicker, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }

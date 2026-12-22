@@ -133,7 +133,7 @@ struct Access {
         let s = e.style
         var allowed: Allowed = [.reveal]
         if s.onMenu != nil { allowed.insert(.menu) }
-        if Field.takes(e), !s.disabled { return allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
+        if Field.takes(e) { return s.disabled ? allowed : allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
         if s.onAccessibilityPress != nil ? !s.disabled : Screen.interactive(e) && e.kind != .slider { allowed.insert(.press) }
         let slides = e.kind == .stepSlider || (e.kind == .slider && (s.binding != nil || s.onChange != nil))
         if !s.disabled, slides || s.onAccessibilityAdjust != nil { allowed.insert(.adjust) }
@@ -157,6 +157,7 @@ struct Access {
         case .textField: return Field.secret(e) ? .secret : Field.multiline(e) ? .area : .field
         case .searchField: return .search
         case .tokenField, .codeField: return Field.secret(e) ? .secret : .field
+        case .keyEntry: return .field
         default: return s.onTap != nil || s.onAccessibilityPress != nil ? .button : s.onAccessibilityAdjust != nil ? .slider : nil
         }
     }
@@ -215,6 +216,9 @@ struct Access {
         case .textField, .searchField, .tokenField, .codeField:
             if node.label.isEmpty { node.label = s.placeholder }
             if !Field.secret(e) { node.value = field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
+        case .keyEntry:
+            if !node.value.isEmpty { node.help = node.value }
+            node.value = s.text
         default:
             gather(e, &node)
         }
