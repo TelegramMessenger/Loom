@@ -324,7 +324,9 @@ extension Codegen {
         case let .binary(op, left, right):
             let a = infer(left), b = infer(right)
             switch op {
-            case .eq, .ne, .lt, .le, .gt, .ge, .and, .or: return .named("bool")
+            case .eq, .ne, .lt, .le, .gt, .ge: return .named("bool")
+            case .and: return a == b ? a : .unknown
+            case .or: return a == b || a.unwrapped == b ? b : .unknown
             case .coalesce: return a.unwrapped == b ? b : .unknown
             case .add where a == .named("string") || b == .named("string"): return .named("string")
             case .div: return .named("double")

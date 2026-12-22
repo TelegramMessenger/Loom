@@ -44,6 +44,32 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testLogicalOperatorsKeepTheTypeOfTheirOperands() throws {
+        let document = try compile("""
+        type User { nick: string?, name: string }
+        state user: User = ["nick": "", "name": "Ada"]
+        state retries: int = 0
+        func label(user: User) -> string = user.nick || user.name || "Anonymous"
+        func shown(user: User) -> string = user.name && "Hi, " + user.name
+        func attempts(n: int) -> int = n || 3
+        func ready(n: int, user: User) -> bool = n > 1 && user.name != "" || n == 0
+        VStack {
+            Text(label(user))
+            Text(shown(user))
+            Text(str(attempts(retries)))
+            Text(str(ready(retries, user)))
+        }
+        """)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["Ada", "Hi, Ada", "3", "true"])
+        for source in [
+            "func size(a: string, b: string) -> int = a || b\nText(str(size(\"a\", \"b\")))",
+            "func size(a: bool, b: bool) -> int = a && b\nText(str(size(true, false)))",
+            "func flag(a: int, b: int) -> bool = a || b\nText(str(flag(1, 2)))"
+        ] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source), source)
+        }
+    }
+
     func testNamedSlotsUseTheirLexicalScopeAndDefaults() throws {
         let document = try compile("""
         state number = 4
