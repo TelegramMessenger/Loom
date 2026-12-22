@@ -322,4 +322,14 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual(LoomStepSliderGeometry.index(of: 2.4, count: 4), 2)
         XCTAssertEqual(LoomStepSliderGeometry.index(of: 7, count: 0), 0)
     }
+
+    func testCancelTrackingRestoresHostCurrentAndThumbPosition() throws {
+        let (_, _, layer) = try makeView(value: 0)
+        let geometry = try XCTUnwrap(layer.geometry)
+        layer.press(at: CGPoint(x: geometry.center(2), y: 47))
+        XCTAssertEqual(layer.current, 2)
+        layer.cancelTracking()
+        XCTAssertEqual(layer.current, 0)
+        XCTAssertEqual(layer.thumb.frame.midX, geometry.center(0), accuracy: 0.5)
+    }
 }

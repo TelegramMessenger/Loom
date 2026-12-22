@@ -584,6 +584,7 @@ final class StepSliderLayer: LoomLayer {
         tracking = false
         lifted = false
         dragPosition = nil
+        current = hostCurrent
         stopPositionAnimation()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
