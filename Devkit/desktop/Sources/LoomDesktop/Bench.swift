@@ -39,6 +39,7 @@ final class Bench: SceneStage {
         self.frames = frames
         self.output = output
         screen = try Screen(document: try scenario.document(), title: name, size: scenario.size, state: scenario.state(&data))
+        screen.clock.uptime = { 0 }
     }
 
     func frame(_ scale: Double) {

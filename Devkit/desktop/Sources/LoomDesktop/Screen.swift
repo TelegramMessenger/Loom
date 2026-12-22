@@ -9,7 +9,7 @@ final class Screen: LoomRuntimeDelegate {
     private let state: [String: Value]
     private let libraries: LoomLibraries
     private let rightToLeft: Bool
-    private let clock: Clock
+    let clock: Clock
     private let mock: Mock
     private let environment: Environment
     private let type: Typesetter

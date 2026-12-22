@@ -66,7 +66,10 @@ final class Clock {
         }
     }
 
-    private(set) var now = 0.0
+    var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    private var advanced = 0.0
+    private var advancedAt: Double?
+    var now: Double { advanced + (advancedAt.map { uptime() - $0 } ?? 0) }
     private var entries: [Entry] = []
     private var order = 0
 
@@ -84,9 +87,10 @@ final class Clock {
     }
 
     func advance(to time: Double) {
-        now = max(now, time)
-        let due = entries.filter { $0.due <= now }.sorted { ($0.due, $0.order) < ($1.due, $1.order) }
-        entries.removeAll { $0.due <= now }
+        advanced = max(advanced, time)
+        advancedAt = uptime()
+        let due = entries.filter { $0.due <= advanced }.sorted { ($0.due, $0.order) < ($1.due, $1.order) }
+        entries.removeAll { $0.due <= advanced }
         for entry in due { entry.work?() }
     }
 
