@@ -264,6 +264,19 @@ public final class Element {
         get { scroll?.scrollOffset ?? CGPoint.zero }
         set { scrollState.scrollOffset = newValue }
     }
+
+    func resetRecycledScroll() {
+        guard let scroll else { return }
+        scroll.scrollOffset = CGPoint.zero
+        scroll.revealed = nil
+        scroll.revealedWidth = 0
+        scroll.revealFromX = .nan
+        scroll.pagerOffset = 0
+        scroll.pagerShown = -1
+        scroll.pagerKeep = -1
+        scroll.pagerShift = 0
+        scroll.sticksToBottom = true
+    }
     fileprivate var revealRowLookup: RevealRowLookup? {
         get { scroll?.revealRowLookup }
         set { scrollState.revealRowLookup = newValue }
@@ -1556,9 +1569,49 @@ public final class LoomRuntime {
     private var markCounter: UInt32 = 0
     public var lazyAllowed = true
     public var rowHeightHint: ((_ list: Element, _ item: Value) -> CGFloat?)?
+    private struct ParkedLazyPool {
+        var buckets: [[Bool]: [Element]] = [:]
+        var count = 0
+
+        var isEmpty: Bool { count == 0 }
+
+        mutating func push(_ row: Element, key: [Bool], limit: Int) {
+            if count >= limit {
+                if let largest = buckets.max(by: { $0.value.count < $1.value.count })?.key,
+                   var list = buckets[largest], !list.isEmpty {
+                    list.removeFirst()
+                    if list.isEmpty { buckets.removeValue(forKey: largest) } else { buckets[largest] = list }
+                    count -= 1
+                }
+            }
+            buckets[key, default: []].append(row)
+            count += 1
+        }
+
+        mutating func pop(matching key: [Bool]?) -> Element? {
+            if let key {
+                guard var list = buckets[key], let row = list.popLast() else { return nil }
+                if list.isEmpty { buckets.removeValue(forKey: key) } else { buckets[key] = list }
+                count -= 1
+                return row
+            }
+            guard let anyKey = buckets.keys.first, var list = buckets[anyKey], let row = list.popLast() else { return nil }
+            if list.isEmpty { buckets.removeValue(forKey: anyKey) } else { buckets[anyKey] = list }
+            count -= 1
+            return row
+        }
+    }
+
+    private enum LazyRowStructureKind {
+        case plain
+        case dynamic
+        case conditional
+    }
+
     private var lazyRowResources: LazyRowResources?
     private var lazyLists: [Element] = []
-    private var parkedLazyRows: [ObjectIdentifier: [Element]] = [:]
+    private var parkedLazyRows: [ObjectIdentifier: ParkedLazyPool] = [:]
+    private var lazyRowStructureKinds: [Int32: LazyRowStructureKind] = [:]
     private let parkedLazyRowLimit = 512
     private var storedLazyListGeneration = 0
     public var lazyListGeneration: Int { storedLazyListGeneration }
@@ -1810,14 +1863,16 @@ public final class LoomRuntime {
     private func parkLazyRow(_ row: Element, list: Element) {
         remove(row)
         dropGeometryTargets(in: row)
-        let id = ObjectIdentifier(list)
-        var pool = parkedLazyRows[id] ?? []
-        pool.append(row)
-        if pool.count > parkedLazyRowLimit {
-            pool.removeFirst(pool.count - parkedLazyRowLimit)
+        guard list.rowCount > 0 else {
+            discardParkedLazyRows(list)
+            return
         }
+        let id = ObjectIdentifier(list)
+        let listNode = nodes[Int(list.node)]
+        let key: [Bool] = lazyRowStructureKind(list.node, listNode) == .conditional ? lazyRowStructure(row) : []
+        var pool = parkedLazyRows.removeValue(forKey: id) ?? ParkedLazyPool()
+        pool.push(row, key: key, limit: parkedLazyRowLimit)
         parkedLazyRows[id] = pool
-        if list.rowCount == 0 { discardParkedLazyRows(list) }
     }
 
     private func discardParkedLazyRows(_ list: Element) {
@@ -1826,17 +1881,19 @@ public final class LoomRuntime {
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
         let id = ObjectIdentifier(list)
-        guard var pool = parkedLazyRows[id], !pool.isEmpty else { return nil }
-        let planned = plannedLazyRowStructure(list, node: node, item: item, index: index)
-        let match: Int
-        if let planned {
-            guard let found = pool.lastIndex(where: { lazyRowStructure($0) == planned }) else { return nil }
-            match = found
-        } else {
-            match = pool.count - 1
+        guard var pool = parkedLazyRows.removeValue(forKey: id), !pool.isEmpty else { return nil }
+        let planned: [Bool]?
+        switch lazyRowStructureKind(list.node, node) {
+        case .plain:
+            planned = []
+        case .dynamic:
+            planned = nil
+        case .conditional:
+            planned = plannedLazyRowStructure(list, node: node, item: item, index: index)
         }
-        let row = pool.remove(at: match)
-        if pool.isEmpty { parkedLazyRows[id] = nil } else { parkedLazyRows[id] = pool }
+        let row = pool.pop(matching: planned)
+        if !pool.isEmpty { parkedLazyRows[id] = pool }
+        guard let row else { return nil }
         rebindLazyRow(row, list: list, node: node, item: item, index: index)
         return row
     }
@@ -1844,7 +1901,7 @@ public final class LoomRuntime {
     private func rebindLazyRow(_ row: Element, list: Element, node: Node, item: Value, index: Int) {
         cancelParkedLazyRowRemoval(row)
         dropPendingRemoved(row)
-        liveElements += lazyRowElementCount(row)
+        restoreParkedSubtree(row)
         row.parent = list
         let scope = row.scope
         let base = Int(node.locals)
@@ -1853,14 +1910,10 @@ public final class LoomRuntime {
         scope.set(base + 1, .int(index))
         row.key = rowKey(node, scope: scope, item: item)
         prepareLazyRowResources(row, list: list, item: item)
-        restoreParkedTooltips(row)
-        restoreParkedPointerCensus(row)
         Element.withEach(row.children) { child in
             update(child, changed: SlotSet(), localsChanged: true)
         }
-        recomputeSubtree(row)
         refreshReboundLazyRow(row)
-        row.invalidateSubtreeLayout()
         recomputeSubtree(row)
     }
 
@@ -1881,6 +1934,7 @@ public final class LoomRuntime {
     }
 
     private func dropPendingRemoved(_ row: Element) {
+        guard !pending.removed.isEmpty else { return }
         var list: [Element] = []
         swap(&list, &pending.removed)
         list.removeAll { $0 === row }
@@ -1892,7 +1946,10 @@ public final class LoomRuntime {
             e.dirty.formUnion([.created, .paint, .layout])
             e.rendered = false
             e.touched = true
+            e.needsLayout = true
+            e.subtreeNeedsLayout = true
             e.measuredFor = nil
+            e.cullPlain = 0
             e.textLayout = nil
             if e.kind == .scroll { registerScrollTarget(e) }
             if e.isLazy, !lazyLists.contains(where: { $0 === e }) { editLazyLists { $0.append(e) } }
@@ -1902,12 +1959,17 @@ public final class LoomRuntime {
             if e.kind == .forEach, let binding = forEachBinding(e.node) {
                 boundLists[binding.target, default: [:]][ObjectIdentifier(e)] = e
             }
-            var keys: [(slot: Int, key: Value)] = []
-            swap(&keys, &e.selectorKeys)
-            for k in keys { removeSelector(e, from: &selectors[k.slot, default: [:]][k.key]) }
-            swap(&keys, &e.selectorKeys)
-            for selector in propPlan(Int(e.node)).selectors {
-                register(e, slot: selector.slot, key: selector.key.value(slots, e.locals))
+            if !e.selectorKeys.isEmpty {
+                var keys: [(slot: Int, key: Value)] = []
+                swap(&keys, &e.selectorKeys)
+                for k in keys { removeSelector(e, from: &selectors[k.slot, default: [:]][k.key]) }
+                swap(&keys, &e.selectorKeys)
+            }
+            let planSelectors = propPlan(Int(e.node)).selectors
+            if !planSelectors.isEmpty {
+                for selector in planSelectors {
+                    register(e, slot: selector.slot, key: selector.key.value(slots, e.locals))
+                }
             }
             if !isBuildingInitialTree { notePendingChanged(e) }
             Element.withEach(e.children) { visit($0) }
@@ -1915,23 +1977,24 @@ public final class LoomRuntime {
         visit(row)
     }
 
-    private func restoreParkedTooltips(_ e: Element) {
-        if !e.storedStyle.tooltip.isEmpty { realizedTooltipCount += 1 }
-        Element.withEach(e.children) { restoreParkedTooltips($0) }
-    }
-
-    private func restoreParkedPointerCensus(_ e: Element) {
-        countPointerCensus(from: [], to: PointerCensus(of: e))
-        Element.withEach(e.children) { restoreParkedPointerCensus($0) }
-    }
-
-    private func lazyRowElementCount(_ e: Element) -> Int {
-        var count = 1
-        Element.withEach(e.children) { count += lazyRowElementCount($0) }
-        return count
+    private func restoreParkedSubtree(_ root: Element) {
+        var count = 0
+        func visit(_ e: Element) {
+            count += 1
+            if !e.storedStyle.tooltip.isEmpty { realizedTooltipCount += 1 }
+            let census = PointerCensus(of: e)
+            if !census.isEmpty { countPointerCensus(from: [], to: census) }
+            if e.kind == .scroll || e.kind == .hscroll {
+                e.resetRecycledScroll()
+            }
+            Element.withEach(e.children) { visit($0) }
+        }
+        visit(root)
+        liveElements += count
     }
 
     private func dropGeometryTargets(in root: Element) {
+        guard !geometryTargets.isEmpty else { return }
         var ids = Set<ObjectIdentifier>()
         func collect(_ e: Element) {
             ids.insert(ObjectIdentifier(e))
@@ -1942,6 +2005,29 @@ public final class LoomRuntime {
             guard let element = target.element else { return true }
             return ids.contains(ObjectIdentifier(element))
         }
+    }
+
+    private func lazyRowStructureKind(_ nodeId: Int32, _ node: Node) -> LazyRowStructureKind {
+        if let cached = lazyRowStructureKinds[nodeId] { return cached }
+        var hasConditional = false
+        var isDynamic = false
+        func walk(_ id: Int32) {
+            guard !isDynamic else { return }
+            let child = nodes[Int(id)]
+            switch child.kind {
+            case .bind, .forEach:
+                isDynamic = true
+            case .conditional:
+                hasConditional = true
+                for grandchild in child.children { walk(grandchild) }
+            default:
+                for grandchild in child.children { walk(grandchild) }
+            }
+        }
+        for child in node.children { walk(child) }
+        let kind: LazyRowStructureKind = isDynamic ? .dynamic : (hasConditional ? .conditional : .plain)
+        lazyRowStructureKinds[nodeId] = kind
+        return kind
     }
 
     private func lazyRowStructure(_ row: Element) -> [Bool] {

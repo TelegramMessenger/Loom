@@ -333,4 +333,45 @@ final class LazyRowRecycleTests: XCTestCase {
         let sample = try XCTUnwrap(grid.lazyRows?[top + 115] ?? nil)
         XCTAssertEqual(sample.locals.last, .int(top + 115))
     }
+
+    func testRecycledRowResetsNestedScrollViewOffset() throws {
+        let source = """
+        state items = []
+        ScrollView {
+            List(spacing: 4) {
+                for it in items key it.id {
+                    HStack {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 4) {
+                                Text(it.title).frame(width: 400, height: 24)
+                            }
+                        }.frame(width: 120, height: 24).id("inner-scroll")
+                    }.frame(height: 30)
+                }
+            }
+        }
+        """
+        let items = (0..<20).map { Value.record(["id": .int($0), "title": .string("row-\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        let first = try XCTUnwrap(rt.realize(rows, row: 0))
+        layout(rt)
+        let inner = try XCTUnwrap(findKind(.hscroll, in: first) ?? findKind(.scroll, in: first))
+        inner.scrollOffset = CGPoint(x: 300, y: 0)
+        XCTAssertEqual(inner.scrollOffset.x, 300)
+
+        rt.unrealize(rows, row: 0)
+        let recycled = try XCTUnwrap(rt.realize(rows, row: 5))
+        XCTAssertTrue(recycled === first)
+        let recycledInner = try XCTUnwrap(findKind(.hscroll, in: recycled) ?? findKind(.scroll, in: recycled))
+        XCTAssertEqual(recycledInner.scrollOffset, .zero)
+    }
+
+    private func findKind(_ kind: NodeKind, in root: Element) -> Element? {
+        if root.kind == kind { return root }
+        for child in root.children {
+            if let found = findKind(kind, in: child) { return found }
+        }
+        return nil
+    }
 }
