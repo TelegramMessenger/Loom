@@ -30,6 +30,28 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(parsed.links.map(\.target), [#"file:\server\share)x"#])
     }
 
+    func testRichLinkLabelsEscapeASCIIPunctuationWithoutChangingCode() {
+        let source = #"📦 [release\! 1\.0](u)"#
+        let basic = LoomMarkdown.parse(source)
+        let rich = LoomRichMarkdown.parse(source)
+        XCTAssertEqual(basic.string, "📦 release! 1.0")
+        XCTAssertEqual(rich.string, basic.string)
+        XCTAssertEqual(rich.links.map(\.range), [NSRange(location: 3, length: 12)])
+        XCTAssertEqual(rich.links.map(\.target), ["u"])
+
+        let path = LoomRichMarkdown.parse(#"[C:\Users\me](file)"#)
+        XCTAssertEqual(path.string, #"C:\Users\me"#)
+        XCTAssertEqual(path.links.map(\.range), [NSRange(location: 0, length: 11)])
+
+        let code = LoomRichMarkdown.parse(#"[`\!` \*literal\*](u)"#)
+        XCTAssertEqual(code.string, #"\! *literal*"#)
+        XCTAssertEqual(code.runs.filter(\.code).map(\.range), [NSRange(location: 0, length: 2)])
+        XCTAssertTrue(code.runs.allSatisfy { !$0.italic && $0.weight == nil })
+        XCTAssertEqual(code.links.map(\.range), [NSRange(location: 0, length: 12)])
+
+        XCTAssertEqual(LoomRichMarkdown.parse(#"Plain\!"#).string, #"Plain\!"#)
+    }
+
     func testEscapedOpeningBracketsDoNotStartLinks() {
         for source in [#"\[x](y)"#, #"a\[x](y)"#] {
             let escaped = LoomMarkdown.parse(source)
