@@ -94,6 +94,20 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(compileError(source(#""kept": "four""#))?.message, "expected int, got string")
     }
 
+    func testTypedRecordSpreadChecksMissingRequiredFieldsForLiteralSegments() throws {
+        let missing = try XCTUnwrap(compileError("""
+        type User { name: string, age: int }
+        state u: User = [...["name": "Ada"], "name": "Grace"]
+        Text("\\(u.age)")
+        """))
+        XCTAssertEqual(missing.message, "missing field age on User")
+        XCTAssertNoThrow(try LoomCompiler.compile("""
+        type User { name: string, age: int }
+        state u: User = [...["name": "Ada"], "age": 36]
+        Text("\\(u.age)")
+        """))
+    }
+
     func testForwardingChainsResolvePureFunctionsWithoutPromotingActions() throws {
         let source = #"""
         import probe

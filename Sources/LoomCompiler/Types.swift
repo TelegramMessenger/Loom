@@ -234,18 +234,29 @@ extension Codegen {
                 }
                 return
             case let (.record(fields), .call("mergeRecord", arguments, _)):
+                var found = Set<String>()
+                var allLiterals = true
                 for argument in arguments {
                     if case let .record(values) = argument {
                         for (name, expr) in values {
+                            found.insert(name)
                             guard let type = fields[name] else { throw error("unknown field \(name) on \(expected)", loc) }
                             try requireType(expr, type, scope: scope, loc: loc, depth: depth + 1)
                         }
                     } else {
+                        allLiterals = false
                         let baseType = typeOf(argument, scope, depth: depth + 1)
                         guard compatible(baseType, with: expected) || baseType == .named("record") else {
                             throw error("expected \(expected), got \(baseType)", loc)
                         }
                     }
+                }
+                if allLiterals && found.count != fields.count {
+                    let missing = fields.lazy.filter { name, fieldType in
+                        if case .optional = fieldType { return false }
+                        return !found.contains(name)
+                    }.map(\.key).min()
+                    if let missing { throw error("missing field \(missing) on \(expected)", loc) }
                 }
                 return
             case let (.enumeration(cases), .enumCase(name)):
