@@ -14,6 +14,8 @@ struct Parser {
     var depth = 0
     static let maxDepth = 128
     static let gameAssetKeywords: Set<String> = ["pixels", "tilemap", "spritesheet"]
+    static let maxConditionalChain = 1024
+    var conditionalChain = 0
 
     mutating func enter() throws {
         depth += 1
@@ -775,6 +777,9 @@ struct Parser {
     mutating func expr() throws -> ExprAST {
         let c = try binary(0)
         if consume("?") {
+            conditionalChain += 1
+            defer { conditionalChain -= 1 }
+            guard conditionalChain <= Parser.maxConditionalChain else { throw error("more than \(Parser.maxConditionalChain) chained conditionals in one expression") }
             let a = try expr()
             try expect(":")
             let b = try expr()
