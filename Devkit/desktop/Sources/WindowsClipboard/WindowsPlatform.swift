@@ -12,6 +12,7 @@ public final class WindowsPlatform: PlatformServicing {
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
     public let workspace: PlatformWorkspace
+    public let userVerification: PlatformUserVerification
     public let filePanels: PlatformFilePanels
     public let mediaControls: PlatformMediaControls
     public var accessibility: PlatformAccessibility { base.accessibility }
@@ -25,24 +26,26 @@ public final class WindowsPlatform: PlatformServicing {
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public var location: PlatformLocation { base.location }
-    public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
     public var compositor: PlatformCompositor { base.compositor }
     public var geocoder: PlatformGeocoder { base.geocoder }
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
+    public var network: PlatformNetwork { base.network }
 
     init(_ owner: ClipboardOwner) {
         base = Platform.current
         pasteboard = WindowsPasteboard(Clipboard(owner))
         workspace = WindowsWorkspace(base: base.workspace)
         #if os(Windows)
-        screens = WindowsScreens()
+        screens = WindowsClipboard.WindowsScreens()
+        userVerification = WindowsUserVerification(host: NativeHello(), onMain: Self.onMain)
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         #else
         screens = base.screens
+        userVerification = base.userVerification
         filePanels = base.filePanels
         mediaControls = base.mediaControls
         #endif

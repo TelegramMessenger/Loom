@@ -115,6 +115,10 @@ Run `swift test` here with the desktop GPUI library on the library search path. 
 
 LoomDesktop installs the sandboxed process backend of the PlatformIsolation package, which must be next to PlatformServices, as `Platform.current.isolatedService`. It starts `<helper>.exe` from the program's folder in an AppContainer without capabilities. The container must be able to read that folder. Program Files allows it, any other place needs `icacls <folder> /grant *S-1-15-2-1:(OI)(CI)(RX)`. A helper that is missing, unreadable or can't be confined answers `.unavailable`, and nothing is parsed in the program instead. No parser helper is built for Windows yet.
 
+## Windows Hello
+
+LoomDesktop installs Windows Hello as `Platform.current.userVerification`. The Rust host asks `UserConsentVerifier` over the foreground window of the program, and refuses when another program is in front. Which sensors exist and which are enrolled comes from the Windows Biometric Framework, `winbio.dll`, which is loaded at run time. Without it only a device owner check is offered. Windows also accepts a PIN in the same dialog.
+
 ## Windows displays
 
 LoomDesktop also installs the Windows monitors as `Platform.current.screens`. The Rust host lists them in physical pixels with their work area, DPI and refresh rate, and `WindowsDisplayLayout` maps them to logical screens. `main` is the screen under the foreground window, or the primary one without such a window. The process must be DPI aware for physical values, which the LoomDesktop manifest declares.

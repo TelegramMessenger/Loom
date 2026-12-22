@@ -108,6 +108,9 @@ typedef struct {
     bool next, previous;
 } LoomTransport;
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
+bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
+bool loom_hello_verify(uint32_t id, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
+void loom_hello_cancel(uint32_t id);
 void loom_displays_observe(void (*_Nonnull changed)(void));
 void loom_displays_list(void (*_Nonnull display)(const char *_Nonnull path, LoomDisplay display));
 bool loom_dialog_show(uint32_t id, bool save, uint64_t owner, uint32_t options, const char *_Nonnull title, const char *_Nonnull button,

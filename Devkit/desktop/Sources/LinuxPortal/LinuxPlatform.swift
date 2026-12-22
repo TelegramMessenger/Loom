@@ -27,6 +27,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var geocoder: PlatformGeocoder { base.geocoder }
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
+    public var network: PlatformNetwork { base.network }
 
     init(portal: (PortalBus & PortalWorkspaceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?) {
         base = Platform.current

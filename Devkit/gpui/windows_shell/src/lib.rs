@@ -1,5 +1,8 @@
 #![allow(unsafe_code)]
 
+pub mod hello;
+mod library;
+
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 
