@@ -156,6 +156,7 @@ extension LoomTextKitEditor {
 
     func transformWords(_ transform: (String) -> String) -> Bool {
         guard isEditable else { return false }
+        unmark()
         let range = selection.length > 0 ? selection : wordRange(at: head)
         guard range.length > 0 else { return false }
         let original = textStorage.attributedSubstring(from: range)
@@ -175,6 +176,7 @@ extension LoomTextKitEditor {
 
     func replaceInSelection(_ types: NSTextCheckingTypes) -> Bool {
         guard isEditable, textStorage.length > 0 else { return false }
+        unmark()
         let range = selection.length > 0 ? selection : NSRange(location: 0, length: textStorage.length)
         let results = textChecker(textStorage.string, range, types, documentTag)
             .compactMap { result -> (NSRange, String)? in

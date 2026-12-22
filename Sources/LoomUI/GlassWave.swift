@@ -35,13 +35,15 @@ enum LoomGlassWaveDrawing {
     }
 
     static func uniforms(colors: [Float], size: CGSize, slot: Slot, mode: LoomGlassWaveMode, dark: Bool, crests: Int, disc: Bool = false) -> [Float] {
-        colors + (disc ? style.dropLast() + [dark ? 0.82 : 0.685] : style) + (disc ? discRim : rim) + [
+        let surface: [Float] = disc ? style.dropLast() + [dark ? 0.82 : 0.685] : style
+        let parameters: [Float] = [
             Float(size.width), Float(size.height), Float(slot.width), Float(slot.height),
             Float(size.width * 2), Float(size.width / CGFloat(sampleCount - 1)), disc && mode != .glass ? 0 : 0.07, Float(LoomGlassWaveSpec.shadowBlur),
             Float(LoomGlassWaveSpec.shadowDrop), dark ? 0.45 : 1, Float(LoomGlassWaveSpec.rimWidth), 20,
             10, displacementAmount, mode.rawValue, Float(3 - crests),
             Float(slot.x), Float(slot.y), disc ? 1 : 0, 0,
         ]
+        return colors + surface + (disc ? discRim : rim) + parameters
     }
 
     static func encode(_ buffer: MTLCommandBuffer, pipelines: LoomGlassWavePipelines, heights: MTLBuffer, parameters: [Float], disc: Bool = false, texture: MTLTexture, fresh: Bool,

@@ -139,6 +139,31 @@ final class LayoutWorkFuzzTests: XCTestCase {
         return nil
     }
 
+    func testVisibleColumnKeepsVerticalAlignmentAfterLiveResize() throws {
+        let document = try LoomCompiler.compile("""
+            ScrollView {
+                VStack {
+                    Text("wrapping title")
+                    Rectangle().frame(width: 128, height: 30)
+                }
+            }
+            """)
+        let live = Side(document)
+        let full = Side(document)
+        let original = CGSize(width: 160, height: 40)
+        let resized = CGSize(width: 90, height: 40)
+        live.layout(original)
+        live.engine.visibleResizeOnly = true
+        live.layout(resized)
+        live.engine.visibleResizeOnly = false
+        XCTAssertFalse(live.engine.takeDeferredResize())
+        full.layout(resized)
+        let liveTitle = try XCTUnwrap(live.scroll?.layoutChildren.first?.layoutChildren.first)
+        let fullTitle = try XCTUnwrap(full.scroll?.layoutChildren.first?.layoutChildren.first)
+        XCTAssertGreaterThan(fullTitle.frame.minY, 0)
+        XCTAssertEqual(liveTitle.frame, fullTitle.frame)
+    }
+
     func testVisibleOnlyLiveResizeOfColumnsEndsLikeFullLayout() {
         let env = ProcessInfo.processInfo.environment
         let seeds = Int(env["LAYOUT_WORK_FUZZ_SEEDS"] ?? "") ?? 150

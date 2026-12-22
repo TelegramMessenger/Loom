@@ -12,6 +12,9 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+const CURRENT_DESKTOP: &str = "_NET_CURRENT_DESKTOP";
+const NET_WORKAREA: &str = "_NET_WORKAREA";
+
 pub struct Screen {
     connection: Arc<RustConnection>,
     root: Window,
@@ -76,9 +79,14 @@ impl Screen {
         Ok(self.connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
     }
 
-    fn cardinals(&self, name: &str) -> Result<Vec<u32>, ReplyError> {
-        let reply = self.connection.get_property(false, self.root, self.atom(name)?, AtomEnum::CARDINAL, 0, 1024)?.reply()?;
+    fn cardinals(&self, property: Atom) -> Result<Vec<u32>, ReplyError> {
+        let reply = self.connection.get_property(false, self.root, property, AtomEnum::CARDINAL, 0, 1024)?.reply()?;
         Ok(reply.value32().map(Iterator::collect).unwrap_or_default())
+    }
+
+    fn gtk_work_area(&self, current_desktop: Atom) -> Result<(u32, Atom), ReplyError> {
+        let desktop = self.cardinals(current_desktop)?.first().copied().unwrap_or(0);
+        Ok((desktop, self.atom(&format!("_GTK_WORKAREAS_D{desktop}"))?))
     }
 
     fn scale(&self, monitors: &[MonitorInfo]) -> f64 {
@@ -110,9 +118,9 @@ impl Screen {
         let found = self.connection.randr_get_monitors(self.root, true)?.reply()?.monitors;
         let modes = self.connection.randr_get_screen_resources_current(self.root)?.reply()?.modes;
         let scale = self.scale(&found);
-        let desktop = self.cardinals("_NET_CURRENT_DESKTOP")?.first().copied().unwrap_or(0);
-        let own = areas(&self.cardinals(&format!("_GTK_WORKAREAS_D{desktop}"))?);
-        let shared = areas(&self.cardinals("_NET_WORKAREA")?).get(desktop as usize).copied();
+        let (desktop, gtk) = self.gtk_work_area(self.atom(CURRENT_DESKTOP)?)?;
+        let own = areas(&self.cardinals(gtk)?);
+        let shared = areas(&self.cardinals(self.atom(NET_WORKAREA)?)?).get(desktop as usize).copied();
         let bounds: Vec<_> = found.iter().map(|m| area(m.x, m.y, m.width, m.height)).collect();
         let mut monitors = Vec::new();
         for (index, info) in found.iter().enumerate() {
@@ -134,13 +142,22 @@ impl Screen {
         self.connection.randr_select_input(self.root, mask)?.check()?;
         let events = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY);
         self.connection.change_window_attributes(self.root, &events)?.check()?;
-        let watched = [self.atom("_NET_WORKAREA")?, self.atom("_NET_CURRENT_DESKTOP")?, AtomEnum::RESOURCE_MANAGER.into()];
-        let (connection, changes) = (Arc::clone(&self.connection), changes.clone());
+        let desktop = self.atom(CURRENT_DESKTOP)?;
+        let (_, mut gtk) = self.gtk_work_area(desktop)?;
+        let watched = [self.atom(NET_WORKAREA)?, AtomEnum::RESOURCE_MANAGER.into()];
+        let screen = Self { connection: Arc::clone(&self.connection), root: self.root };
+        let changes = changes.clone();
         let follow = move || {
-            while let Ok(event) = connection.wait_for_event() {
+            while let Ok(event) = screen.connection.wait_for_event() {
                 let relevant = match event {
                     Event::RandrNotify(_) | Event::RandrScreenChangeNotify(_) | Event::ConfigureNotify(_) => true,
-                    Event::PropertyNotify(e) => watched.contains(&e.atom),
+                    Event::PropertyNotify(e) if e.atom == desktop => {
+                        if let Ok((_, atom)) = screen.gtk_work_area(desktop) {
+                            gtk = atom;
+                        }
+                        true
+                    }
+                    Event::PropertyNotify(e) => e.atom == gtk || watched.contains(&e.atom),
                     _ => false,
                 };
                 if relevant && changes.unbounded_send(()).is_err() {
@@ -168,8 +185,21 @@ pub fn connect(changes: Changes) -> Option<Screen> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoomArea, ModeInfo, MonitorInfo, areas, density, largest, logical, rate, work};
-    use x11rb::protocol::randr::ModeFlag;
+    use super::{LoomArea, ModeInfo, MonitorInfo, area, areas, connect, density, largest, logical, rate, work};
+    use futures::channel::mpsc::{self, TryRecvError};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    use x11rb::{
+        connection::Connection,
+        protocol::{
+            randr::ModeFlag,
+            xproto::{AtomEnum, ConnectionExt as _, PropMode},
+        },
+        rust_connection::RustConnection,
+        wrapper::ConnectionExt as _,
+    };
 
     const LEFT: LoomArea = LoomArea { x: 0., y: 0., width: 1920., height: 1080. };
     const RIGHT: LoomArea = LoomArea { x: 1920., y: 0., width: 2560., height: 1440. };
@@ -225,5 +255,68 @@ mod tests {
         assert_eq!(sized(3840, 2160, (597, 336)), Some(1.6666666666666667));
         assert_eq!(sized(1920, 1080, (600, 340)), Some(1.));
         assert_eq!(sized(1920, 1080, (0, 0)), None);
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn only_the_current_desktops_gtk_work_area_is_observed() {
+        assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        let (writer, index) = RustConnection::connect(None).unwrap();
+        let root = writer.setup().roots[index].root;
+        let atom = |name: &[u8]| writer.intern_atom(false, name).unwrap().reply().unwrap().atom;
+        let set = |property, values: &[u32]| {
+            writer.change_property32(PropMode::REPLACE, root, property, AtomEnum::CARDINAL, values).unwrap().check().unwrap();
+        };
+        let desktop = atom(b"_NET_CURRENT_DESKTOP");
+        let first = atom(b"_GTK_WORKAREAS_D0");
+        writer.delete_property(root, desktop).unwrap().check().unwrap();
+        set(first, &[0, 20, 800, 600]);
+
+        let (sender, mut changes) = mpsc::unbounded();
+        let screen = connect(sender).unwrap();
+        let mut changed_within = |timeout| {
+            let deadline = Instant::now() + timeout;
+            loop {
+                match changes.try_recv() {
+                    Ok(()) => break true,
+                    Err(TryRecvError::Empty) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                    Err(TryRecvError::Empty) => break false,
+                    Err(TryRecvError::Closed) => panic!("X11 monitor watcher stopped"),
+                }
+            }
+        };
+        let check_area = |top| {
+            let monitor = screen.monitors().unwrap()[0].1;
+            assert_eq!(monitor.work, logical(area(0, top, 800, 600), monitor.scale));
+        };
+        let notification_timeout = Duration::from_secs(2);
+        let idle_timeout = Duration::from_millis(100);
+
+        check_area(20);
+        set(first, &[0, 40, 800, 600]);
+        assert!(changed_within(notification_timeout), "no notification for the default desktop's GTK work area");
+        check_area(40);
+
+        let unrelated = atom(b"_LOOM_TEST_UNRELATED");
+        set(unrelated, &[1]);
+        assert!(!changed_within(idle_timeout), "unrelated property woke the watcher");
+
+        set(desktop, &[2]);
+        assert!(changed_within(notification_timeout), "no notification for the desktop switch");
+        let second = atom(b"_GTK_WORKAREAS_D2");
+        set(first, &[0, 60, 800, 600]);
+        assert!(!changed_within(idle_timeout), "inactive desktop's work area woke the watcher");
+
+        set(second, &[0, 80, 800, 600]);
+        assert!(changed_within(notification_timeout), "no notification for the new desktop's GTK work area");
+        check_area(80);
+
+        writer.delete_property(root, second).unwrap().check().unwrap();
+        assert!(changed_within(notification_timeout), "no notification for deletion of the current desktop's GTK work area");
+        let monitor = screen.monitors().unwrap()[0].1;
+        assert_eq!(monitor.work, monitor.bounds);
+        for property in [desktop, first, unrelated] {
+            writer.delete_property(root, property).unwrap().check().unwrap();
+        }
     }
 }

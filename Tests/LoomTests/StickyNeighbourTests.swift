@@ -61,6 +61,48 @@ final class StickyNeighbourTests: XCTestCase {
         XCTAssertEqual(live.stickyFixed, fresh.stickyFixed, file: file, line: line)
     }
 
+    func testOffscreenPageSkipsBranchesWithoutHeaders() throws {
+        let page = (1_000..<1_040).map { cell($0, head: $0 % 40 == 0) }
+        let ops = page.enumerated().map { LoomListOp.insert(at: 1_000 + $0.offset, record: $0.element) }
+        func append(_ body: String) throws -> Int {
+            let source = """
+            state items = []
+            ScrollView { List { for item in items key item.id {
+                if item.head { Text("Header").sticky() } else { \(body) }
+            } } }
+            """
+            let (rt, engine) = try runtime(source, items: (0..<1_000).map { cell($0, head: $0 % 40 == 0) })
+            let before = rt.stats.evaluations
+            XCTAssertTrue(rt.applyListOps("items", ops))
+            _ = rt.flush()
+            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+            let work = rt.stats.evaluations - before
+            XCTAssertEqual(try forEach(rt).stickyRows, Array(stride(from: 0, through: 1_000, by: 40)))
+            return work
+        }
+        let simple = try append("Text(item.day)")
+        let mixed = try append(#"if item.day == "link" { Text(item.day) } else if item.day == "media" { Text(item.id) } else { Text(item.day) }"#)
+        XCTAssertEqual(mixed, simple)
+    }
+
+    func testConditionalHeadersStayDynamicInBothBranches() throws {
+        let source = """
+        state items = []
+        state show = true
+        ScrollView { List { for item in items key item.id {
+            if item.head { Text("Sticky").sticky(show) } else { Text("Section").section(!show) }
+        } } }
+        """
+        let (rt, _) = try runtime(source, items: [cell(0, head: true), cell(1)])
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.stickyRows ?? [], [0])
+        XCTAssertEqual(rows.sectionRows ?? [], [0])
+        rt.set("show", .bool(false))
+        _ = rt.flush()
+        XCTAssertEqual(rows.stickyRows ?? [], [])
+        XCTAssertEqual(rows.sectionRows ?? [], [1])
+    }
+
     func testNeighbourHeadersFollowOpsAndReplacement() throws {
         let conditions = [
             "i == 0 || item.day != items[i - 1].day",

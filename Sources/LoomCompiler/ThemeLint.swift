@@ -41,7 +41,7 @@ extension Codegen {
 
     static func themeLeaves(_ e: ExprAST) -> [String] {
         switch e {
-        case let .enumCase(name): return [name]
+        case let .enumCase(name, _): return [name]
         case let .literal(.string(s)): return [s]
         case let .ternary(_, a, b): return themeLeaves(a) + themeLeaves(b)
         case let .binary(.coalesce, a, b): return themeLeaves(a) + themeLeaves(b)
@@ -113,7 +113,7 @@ extension Codegen {
     static func literalColorToken(_ m: Modifier) -> String? {
         guard case let .expr(e)? = m.args.first?.value else { return nil }
         switch e {
-        case let .enumCase(s): return s
+        case let .enumCase(s, _): return s
         case let .literal(.string(s)): return s
         default: return nil
         }
@@ -144,7 +144,7 @@ extension Codegen {
             let name: String
             switch e {
             case let .literal(.string(s)): name = s
-            case let .enumCase(s): name = s
+            case let .enumCase(s, _): name = s
             default: continue
             }
             guard Codegen.textTransitions.contains(name) else { continue }

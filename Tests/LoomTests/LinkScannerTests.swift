@@ -56,6 +56,23 @@ final class LinkScannerTests: XCTestCase {
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
     }
 
+    func testDecomposedDomainLabelsKeepTheirOriginalUTF16Ranges() {
+        let hosts = ["bücher.de", "bu\u{308}cher.de", "cafe\u{301}.com", "か\u{3099}.jp"]
+        for host in hosts {
+            let text = "🌍 (\(host)/docs)."
+            let expected = NSRange(location: "🌍 (".utf16.count, length: (host + "/docs").utf16.count)
+            XCTAssertEqual(LoomLinkScanner.ranges(in: Array(text.utf16)), [expected], text)
+            #if !canImport(ObjectiveC)
+            XCTAssertEqual(detectedTextLinks(in: text).map(\.range), [expected], text)
+            #endif
+        }
+        XCTAssertEqual(scanned("\u{308}example.com"), ["example.com"])
+        XCTAssertEqual(scanned("example.\u{308}com"), [])
+        XCTAssertEqual(scanned("cafe\u{FE0F}.com"), [])
+        XCTAssertEqual(scanned("slack://bu\u{308}cher.de"), [])
+        XCTAssertEqual(scanned("first.last+tag@bu\u{308}cher.de"), ["first.last+tag@bu\u{308}cher.de"])
+    }
+
     func testPunctuationAroundALinkStaysOutside() {
         let cases: [(String, [String])] = [
             ("Go to https://example.com.", ["https://example.com"]),

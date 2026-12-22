@@ -101,6 +101,7 @@ typedef struct {
     uint32_t dpi, refresh;
     bool primary, active;
 } LoomDisplay;
+bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 void loom_displays_observe(void (*_Nonnull changed)(void));
 void loom_displays_list(void (*_Nonnull display)(const char *_Nonnull path, LoomDisplay display));
 size_t loom_clipboard_size(uint32_t kind);

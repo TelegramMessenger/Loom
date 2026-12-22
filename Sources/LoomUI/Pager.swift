@@ -116,12 +116,14 @@ extension LoomView {
             if e.pagerKeep != neighbor {
                 e.pagerKeep = neighbor
                 touchPages(e)
-                let resized = pages[neighbor].resizeDeferred
-                if resized { pages[neighbor].invalidateLayout() }
-                if layoutEngine.holdsLayout(in: pages[neighbor]) {
+                let neighborPage = pages[neighbor]
+                let resized = neighborPage.resizeDeferred
+                if resized { neighborPage.invalidateLayout() }
+                let pending = neighborPage.awaitsLayout || layoutEngine.holdsLayout(in: neighborPage)
+                if pending {
                     layOutHeldChanges()
                     if e.selectedPage == selected, e.pageCount == pages.count { e.pagerOffset = offset }
-                    if !pages[neighbor].rendered { applyScroll(e) }
+                    if !neighborPage.rendered { applyScroll(e) }
                     return
                 }
                 e.pagerOffset = offset

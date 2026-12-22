@@ -184,6 +184,7 @@ final class PieChartLayer: LoomLayer {
         leaving?.removeFromSuperlayer()
         tooltip = nil
         leaving = nil
+        hoverPoint = nil
         hovered = nil
         hoverIds = []
         hoverSel = []
@@ -223,7 +224,7 @@ final class PieChartLayer: LoomLayer {
         model = m
         startCountUp(from: previous)
         redraw()
-        if tooltip != nil { updateTooltip(animated: false) }
+        if let hoverPoint { hover(hoverPoint, animated: false) }
     }
 
     override func layoutContent() {
@@ -312,13 +313,21 @@ final class PieChartLayer: LoomLayer {
                 changed = true
             }
         }
+        let countsChanged = changed
         let frame = hoverFrame(at: time)
         if frame != shownHoverFrame { changed = true }
         let done = counting.isEmpty && frame >= hoverCount - 1
         if changed, done || isOnScreen {
             layoutSections(size: bounds.size, scale: max(1, contentsScale), time: time)
+            if countsChanged, let hoverPoint {
+                if item(at: hoverPoint)?.id != hovered {
+                    hover(hoverPoint)
+                } else if let tooltip, let hovered, let point = tooltipOrigin(hovered) {
+                    tooltip.position = point
+                }
+            }
         }
-        if done { stopTicking() }
+        if done, shownHoverFrame >= hoverCount - 1 { stopTicking() }
     }
 
     var isOnScreen: Bool {
@@ -402,6 +411,7 @@ final class PieChartLayer: LoomLayer {
     static let hoverRate: CGFloat = 120
     static let hoverStep: CGFloat = 0.016 * 8 * 60 / hoverRate
 
+    private var hoverPoint: CGPoint?
     private(set) var hovered: String?
     private var hoverIds: [String] = []
     private var hoverSel: [CGFloat] = []
@@ -491,12 +501,9 @@ final class PieChartLayer: LoomLayer {
         let distance = hypot(center.x - point.x, center.y - point.y)
         if distance > radius || distance < innerRadius { return nil }
         let angle = atan2(center.y - point.y, center.x - point.x) + .pi
-        let total = model.items.reduce(0) { $0 + CGFloat($1.count) }
-        var start = PieChartLayer.initialAngle
         for item in model.items {
-            let end = start + 2 * .pi * (CGFloat(item.count) / total)
-            if angle >= start && angle <= end || angle + .pi * 2 >= start && angle + .pi * 2 <= end { return item }
-            start = end
+            guard let slice = sections[item.id]?.key else { continue }
+            if angle >= slice.start && angle <= slice.end || angle + .pi * 2 >= slice.start && angle + .pi * 2 <= slice.end { return item }
         }
         return nil
     }
@@ -512,19 +519,21 @@ final class PieChartLayer: LoomLayer {
     }
 
     func click(at point: CGPoint) -> String? {
+        hoverPoint = nil
         let id = item(at: point)?.id
         hideTooltip()
         return id
     }
 
-    func hover(_ point: CGPoint?) {
+    func hover(_ point: CGPoint?, animated: Bool = true) {
+        hoverPoint = point
         let id = point.flatMap { item(at: $0)?.id }
         if id != hovered {
             hovered = id
             resimulateHover(at: convertTime(CACurrentMediaTime(), from: nil))
             if !isTicking { layoutSections(size: bounds.size, scale: max(1, contentsScale)) }
         }
-        updateTooltip(animated: true)
+        updateTooltip(animated: animated)
     }
 
     final class Tooltip: CALayer {
@@ -539,7 +548,6 @@ final class PieChartLayer: LoomLayer {
             cornerRadius = 10
             loomContinuousCorners = true
             masksToBounds = true
-            anchorPoint = .zero
             text.anchorPoint = .zero
             addSublayer(material.root)
             addSublayer(text)
@@ -562,18 +570,10 @@ final class PieChartLayer: LoomLayer {
         let fraction = CGFloat.pi / 4
         let offset = diagramRadius / 2 + diagramRadius / 2 * (1 - fraction) + 15
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let total = model.items.reduce(0) { $0 + CGFloat($1.count) }
-        var start = PieChartLayer.initialAngle
-        for item in model.items {
-            let end = start + 2 * .pi * (CGFloat(item.count) / total)
-            if item.id == id {
-                let angle = (start + end) / 2
-                let vector = CGPoint(x: cos(angle), y: sin(angle))
-                return CGPoint(x: floor(vector.x * offset + center.x + vector.x * 5), y: floor(vector.y * offset + center.y + vector.y * 5))
-            }
-            start = end
-        }
-        return nil
+        guard let slice = sections[id]?.key else { return nil }
+        let angle = (slice.start + slice.end) / 2
+        let vector = CGPoint(x: cos(angle), y: sin(angle))
+        return CGPoint(x: floor(vector.x * offset + center.x + vector.x * 5), y: floor(vector.y * offset + center.y + vector.y * 5))
     }
 
     private func updateTooltip(animated: Bool) {
@@ -606,7 +606,8 @@ final class PieChartLayer: LoomLayer {
                 current.material.configure(key: LoomMaterialKey(material: material.rawValue, dark: model.dark), tint: tint)
             }
         }
-        current.frame = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+        current.bounds.size = size
+        current.position = point
         current.text.position = CGPoint(x: ((size.width - line.labelSize.width) / 2).rounded(), y: ((size.height - line.labelSize.height) / 2).rounded())
         current.material.layout(size: CGSize(width: size.width + 20, height: size.height + 10), radius: 0, curve: nil)
         if current.material.root.position != CGPoint(x: -10, y: -5) { current.material.root.position = CGPoint(x: -10, y: -5) }

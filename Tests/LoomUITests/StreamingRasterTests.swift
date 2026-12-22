@@ -7,6 +7,8 @@ final class StreamingRasterTests: XCTestCase {
     private typealias Span = (text: String, style: [String: Value])
     private let color = CGColor(srgbRed: 0.1, green: 0.2, blue: 0.3, alpha: 1)
     private var shown: CGImage?
+    private let banded = StreamedText()
+    private var boxes: [TextBox] = []
     private let word: Span = ("Some longer text привет 日本語 مرحبا gjpqy ", [:])
 
     private func box(_ system: TextSystem, _ spans: [Span], width: CGFloat = 340) throws -> TextBox {
@@ -22,10 +24,14 @@ final class StreamingRasterTests: XCTestCase {
         return TextRasterizer.plan(box, color: color ?? self.color, size: size, scale: scale, inset: Insets(top: 6, leading: 10, bottom: 6, trailing: 10), align: align, space: LoomRasterSpace.sRGB)
     }
 
-    private func pixels(_ image: CGImage) throws -> [UInt8] {
+    private func pixels(_ image: CGImage) throws -> Data {
         let row = image.width * 4
         let data = try XCTUnwrap(image.dataProvider?.data) as Data
-        return (0..<image.height).flatMap { data[($0 * image.bytesPerRow)..<($0 * image.bytesPerRow + row)] }
+        return (0..<image.height).reduce(into: Data(capacity: row * image.height)) { $0.append(data[($1 * image.bytesPerRow)..<($1 * image.bytesPerRow + row)]) }
+    }
+
+    private func pixels(_ images: [CGImage]) throws -> Data {
+        try images.reduce(into: Data()) { $0.append(try pixels($1)) }
     }
 
     private func check(_ streamed: StreamedText, _ box: TextBox, _ plan: TextRasterizer.Plan) throws {
@@ -35,6 +41,11 @@ final class StreamingRasterTests: XCTestCase {
         XCTAssertEqual(kept.height, full.height)
         XCTAssertTrue(try pixels(kept) == pixels(full))
         shown = kept
+        if box.drawsInBands {
+            let bands = try XCTUnwrap(banded.drawBands(box, plan))
+            XCTAssertEqual(bands.map(\.top), Array(stride(from: 0, to: full.height, by: StreamedText.bandHeight)))
+            XCTAssertTrue(try pixels(bands.map(\.image)) == pixels(full))
+        }
     }
 
     func testGrowingAnswerMatchesFullDrawing() throws {
@@ -125,6 +136,106 @@ final class StreamingRasterTests: XCTestCase {
         try check(streamed, first, plan(first))
     }
 
+    private func streamedLayer(_ system: TextSystem) throws -> (layer: TextLayer, grow: () throws -> TextBox) {
+        let layer = TextLayer()
+        layer.contentsScale = 2
+        layer.inset = Insets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        layer.color = color
+        let code: Span = ("inline code ", ["code": .bool(true), "background": .string("#8040c080")])
+        var spans = (0..<90).map { $0.isMultiple(of: 9) ? code : word }
+        let grow = { [self] in
+            spans.append(("next words ", [:]))
+            let next = try box(system, spans)
+            boxes.append(next)
+            layer.box = next
+            layer.bounds = CGRect(x: 0, y: 0, width: 360, height: next.size.height + 12)
+            layer.refresh()
+            return next
+        }
+        return (layer, grow)
+    }
+
+    private func picture(_ layer: TextLayer) throws -> Data {
+        let outset = TextLayer.outset, width = 2 * Int(layer.bounds.width + outset.width * 2), height = 2 * Int(layer.bounds.height + outset.height * 2)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
+        context.interpolationQuality = .none
+        let images = layer.bands.isEmpty ? [(layer.image, layer.bounds.insetBy(dx: -outset.width, dy: -outset.height))] : layer.bands.map { ($0.contents, $0.frame) }
+        for (contents, frame) in images {
+            let image = try XCTUnwrap(contents) as! CGImage
+            let left = layer.bands.isEmpty ? (layer.contentsGravity == .left ? 0 : frame.minX) : frame.minX
+            context.draw(image, in: CGRect(x: (left + outset.width) * 2, y: CGFloat(height) - (frame.minY + outset.height) * 2 - CGFloat(image.height), width: CGFloat(image.width), height: CGFloat(image.height)))
+        }
+        return try pixels(XCTUnwrap(context.makeImage()))
+    }
+
+    private func rendered(_ layer: TextLayer) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(layer.bounds.width), height: Int(layer.bounds.height), bitsPerComponent: 8, bytesPerRow: Int(layer.bounds.width) * 4, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
+        layer.render(in: context)
+        return try pixels(XCTUnwrap(context.makeImage()))
+    }
+
+    func testALongStreamedLayerKeepsItsFinishedBands() throws {
+        let (layer, grow) = try streamedLayer(TextSystem(theme: .light))
+        _ = try grow()
+        XCTAssertNotNil(layer.image)
+        XCTAssertTrue(layer.bands.isEmpty)
+        var before: [CGImage] = [], kept = 0
+        for _ in 0..<12 {
+            TextRasterizer.shared.purge()
+            let box = try grow()
+            XCTAssertNil(layer.image)
+            XCTAssertEqual(TextRasterizer.shared.cacheBytes, layer.bands.reduce(0) { $0 + ($1.contents as! CGImage).bytesPerRow * ($1.contents as! CGImage).height })
+            XCTAssertGreaterThan(layer.bands.count, 2)
+            XCTAssertTrue(layer.hasGlyphs)
+            XCTAssertTrue(layer.displayedBox === box)
+            let images = layer.bands.map { $0.contents as! CGImage }
+            if let old = before.first, old.width == images[0].width {
+                for (old, new) in zip(before, images).dropLast(2) { XCTAssertTrue(old === new) }
+                kept += 1
+            }
+            before = images
+            let whole = TextLayer()
+            whole.contentsScale = 2
+            whole.inset = layer.inset
+            whole.color = color
+            whole.box = box
+            whole.bounds = layer.bounds
+            whole.refresh()
+            XCTAssertTrue(whole.bands.isEmpty)
+            XCTAssertTrue(try picture(layer) == picture(whole))
+            XCTAssertTrue(try rendered(layer) == rendered(whole))
+            XCTAssertNil(layer.contents)
+            XCTAssertTrue(layer.bands.allSatisfy { !$0.isHidden })
+        }
+        XCTAssertGreaterThan(kept, 8)
+    }
+
+    func testBandsGiveWayToOneImageWhenTheTextIsSelectedReplacedOrReset() throws {
+        let system = TextSystem(theme: .light)
+        for step in 0..<3 {
+            let (layer, grow) = try streamedLayer(system)
+            _ = try grow()
+            let last = try grow()
+            XCTAssertFalse(layer.bands.isEmpty)
+            let bands = layer.bands
+            switch step {
+            case 0:
+                layer.selection = (NSRange(location: 0, length: 20), color)
+                XCTAssertTrue(layer.hasGlyphs)
+                XCTAssertTrue(layer.displayedBox === last)
+            case 1:
+                layer.box = try box(system, [("another short text", ["background": .string("#8040c080")])])
+                layer.refresh()
+                XCTAssertNotNil(layer.image)
+            default:
+                layer.reset()
+                XCTAssertFalse(layer.hasGlyphs)
+            }
+            XCTAssertTrue(layer.bands.isEmpty)
+            XCTAssertTrue(bands.allSatisfy { $0.superlayer == nil })
+        }
+    }
+
     func testALayerShowsTheFullDrawingOfEveryVersion() throws {
         let system = TextSystem(theme: .light)
         let layer = TextLayer()
@@ -144,7 +255,7 @@ final class StreamingRasterTests: XCTestCase {
             layer.refresh()
             let plan = TextRasterizer.plan(box, color: color, size: layer.bounds.size, scale: 2, inset: layer.inset, align: .start, space: layer.rasterSpace)
             let full = try XCTUnwrap(TextRasterizer.raster(plan, box: box, color: color, scale: 2))
-            let shown = try XCTUnwrap(layer.image) as! CGImage
+            let shown = try layer.bands.isEmpty ? [XCTUnwrap(layer.image) as! CGImage] : layer.bands.map { $0.contents as! CGImage }
             XCTAssertTrue(try pixels(shown) == pixels(full))
             XCTAssertLessThanOrEqual(TextRasterizer.shared.cacheBytes - before, 2 * full.bytesPerRow * full.height)
         }

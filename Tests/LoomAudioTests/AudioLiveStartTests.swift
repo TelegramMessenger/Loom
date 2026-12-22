@@ -23,7 +23,11 @@ final class AudioLiveStartTests: XCTestCase {
     }
 
     func tone() -> LoomAudioClip {
-        .mono(name: "tone", samples: (0..<24000).map { Float(sin(Double($0) * 2 * .pi * 440 / 48000)) * 0.2 })
+        let samples = (0..<24000).map { index -> Float in
+            let phase = Double(index) * 2 * Double.pi * 440 / 48000
+            return Float(sin(phase)) * 0.2
+        }
+        return .mono(name: "tone", samples: samples)
     }
 
     func wait(timeout: Double, until condition: () -> Bool) -> Bool {

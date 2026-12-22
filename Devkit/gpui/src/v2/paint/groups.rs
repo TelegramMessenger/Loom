@@ -111,6 +111,16 @@ pub(in crate::v2) fn shadow_sigma(radius: f32) -> f32 {
     if radius > 3. { radius - 0.4 } else { radius }
 }
 
+/// The scale a shadow is blurred at. A scale in motion rounds up to a quarter
+/// octave, so that growing content reuses one texture.
+pub(in crate::v2) fn shadow_scale(scale: f32) -> f32 {
+    let quarters = (scale * 4.).round();
+    if quarters > 0. && (scale * 4. - quarters).abs() < 0.001 {
+        return quarters / 4.;
+    }
+    ((scale.log2() * 4.).ceil() / 4.).exp2()
+}
+
 fn outline<'a>(item: &Record<'a>) -> Option<&'a [u8]> {
     match item.op {
         3 if word(item.p, 60) & 255 == 0 => Some(&item.p[..32]),
@@ -120,7 +130,7 @@ fn outline<'a>(item: &Record<'a>) -> Option<&'a [u8]> {
     }
 }
 
-fn panel(items: &[Record], range: Range<usize>) -> Option<Vec<u8>> {
+fn panel(items: &[Record], range: Range<usize>) -> Option<(Vec<u8>, CornerCurve)> {
     let first = &items[range.start];
     let shape = outline(first)?;
     let base = if first.op == 7 {
@@ -128,18 +138,18 @@ fn panel(items: &[Record], range: Range<usize>) -> Option<Vec<u8>> {
     } else {
         first
     };
-    let covers = |inner: &[u8]| {
+    let covers = |base: &Record, inner: &[u8]| {
         let [x, y, w, h] = floats(shape, 0);
         let [bx, by, bw, bh] = floats(inner, 0);
         let square = floats::<4>(inner, 16) == [0.; 4];
-        (inner == shape || square) && bx <= x && by <= y && bx + bw >= x + w && by + bh >= y + h
+        (inner == shape && base.curve == first.curve || square) && bx <= x && by <= y && bx + bw >= x + w && by + bh >= y + h
     };
-    if base.op != 3 || word(base.p, 32) & 255 != 255 || !covers(outline(base)?) {
+    if base.op != 3 || word(base.p, 32) & 255 != 255 || !covers(base, outline(base)?) {
         return None;
     }
     let mut i = range.start;
     while i < range.end {
-        if outline(&items[i])? != shape {
+        if outline(&items[i])? != shape || items[i].curve != first.curve {
             return None;
         }
         i = items[i].end + 1;
@@ -147,13 +157,12 @@ fn panel(items: &[Record], range: Range<usize>) -> Option<Vec<u8>> {
     let mut quad = vec![0; 64];
     quad[..32].copy_from_slice(shape);
     quad[32..36].fill(255);
-    Some(quad)
+    Some((quad, first.curve))
 }
 
 impl Painter<'_, '_> {
-    /// Renders children into a private texture on the GPU. The command buffer
-    /// is committed to the queue that later draws the frame, so the frame sees
-    /// the finished texture without the CPU waiting for it.
+    /// Renders children into a private texture on the GPU, in the command
+    /// buffer of the frame that samples it.
     /// The children are clipped to the area inset by the gutter.
     fn raster(&mut self, range: Range<usize>, area: Rect, m: Transform) -> Result<GpuTexture> {
         let (w, h) = extent(area);
@@ -172,13 +181,12 @@ impl Painter<'_, '_> {
         drawn?;
         scene.finish();
         self.cache.rasters += 1;
-        let previous = self.renderer.take_scene_texture();
-        self.renderer.set_scene_texture(self.cache.take((w, h)));
-        let result = self.renderer.render_scene(&scene, size);
-        let texture = self.renderer.take_scene_texture();
-        self.renderer.set_scene_texture(previous);
-        result?;
-        texture.context("missing offscreen target")
+        let texture = match self.cache.take((w, h)) {
+            Some(texture) => texture,
+            None => self.renderer.new_scene_texture(size)?,
+        };
+        self.renderer.encode_offscreen(&scene, &texture)?;
+        Ok(texture)
     }
 
     fn isolate(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
@@ -355,7 +363,7 @@ impl Painter<'_, '_> {
                 uv,
                 mask_offset,
                 opacity: state.alpha,
-                rounded: (item.op == 7).then(|| state.shape(item.p)),
+                rounded: (item.op == 7).then(|| state.shape(item)),
                 style: if item.op == 72 {
                     gpu::Style::Blend(word(item.p, 0))
                 } else {
@@ -374,12 +382,14 @@ impl Painter<'_, '_> {
         if color & 255 == 0 || scale <= 0. {
             return Ok(());
         }
-        let sigma = shadow_sigma(blur * scale);
+        let drawn = shadow_scale(scale);
+        let stretch = scale / drawn;
+        let sigma = shadow_sigma(blur * drawn);
         let reach = (3. * sigma).ceil() + GUTTER as f32;
-        let local = Transform::from_scale(scale, scale);
+        let local = Transform::from_scale(drawn, drawn);
         let bounds = measure(self.items, i + 1..item.end, local);
         let offset = point(Px(m.tx + dx * scale), Px(m.ty + dy * scale));
-        let visible = state.clip - offset;
+        let visible = (state.clip - offset).map(|v| Px(v.0 / stretch));
         let mut source = cover(bounds);
         if source.size.width.0 * source.size.height.0 > MAX_SHADOW_PIXELS
             || source.size.width.0.max(source.size.height.0) > MAX_SHADOW_SIDE
@@ -391,13 +401,18 @@ impl Painter<'_, '_> {
             return Ok(());
         }
         let panel = panel(self.items, i + 1..item.end);
-        let panel = panel.as_deref().map(|quad| [Record::leaf(3, quad)]);
+        let panel = panel.as_ref().map(|(quad, curve)| {
+            [Record {
+                curve: *curve,
+                ..Record::leaf(3, quad)
+            }]
+        });
         let (items, range) = match &panel {
             Some(quad) => (&quad[..], 0..1),
             None => (self.items, i + 1..item.end),
         };
-        let key = cache::shadow_key(&items[range.clone()], scale, sigma, source);
-        let dest = shape + offset;
+        let key = cache::shadow_key(&items[range.clone()], drawn, sigma, source);
+        let dest = shape.map(|v| Px(v.0 * stretch)) + offset;
         let (l, t, r, b) = (dest.left().0, dest.top().0, dest.right().0, dest.bottom().0);
         let placement = [l, t, r - l, b - t];
         let damage_start = self.cache.gradient_damage().len();
@@ -414,7 +429,9 @@ impl Painter<'_, '_> {
                 .raster(range, shape, local)?;
                 let texture = self.renderer.blur(&sharp, sigma)?;
                 self.cache.blurs += 1;
-                self.cache.give(extent(shape), sharp);
+                if !std::ptr::eq(&*texture, &*sharp) {
+                    self.cache.give(extent(shape), sharp);
+                }
                 let size = (texture.width() as u32, texture.height() as u32);
                 let has_gradient = self.cache.gradient_damage().len() > damage_start;
                 self.cache.store_layer(key, size, texture.clone(), None, has_gradient);
@@ -445,14 +462,8 @@ impl Painter<'_, '_> {
     pub(super) fn flush(&mut self) -> Result<()> {
         self.cache.pages.sort_by_key(|page| std::cmp::Reverse(page.level));
         for page in &mut self.cache.pages {
-            let size = dimensions(PAGE, page.height)?;
             page.scene.finish();
-            let previous = self.renderer.take_scene_texture();
-            self.renderer.set_scene_texture(Some(page.texture.clone()));
-            let result = self.renderer.render_scene(&page.scene, size);
-            self.renderer.take_scene_texture();
-            self.renderer.set_scene_texture(previous);
-            result?;
+            self.renderer.encode_offscreen(&page.scene, &page.texture)?;
         }
         Ok(())
     }
@@ -472,16 +483,11 @@ impl Painter<'_, '_> {
             };
         match item.op {
             7 => {
-                let (bounds, radii) = state.shape(item.p);
-                state = state.with_content_mask(bounds);
-                if radii != Radii::default() {
-                    if simple
-                        && state
-                            .shape(&single.p[if single.op == 5 { 16 } else { 0 }..])
-                            .0
-                            == bounds
-                    {
-                        state.rounded = Some((bounds, radii));
+                let clip = state.shape(item);
+                state = state.with_content_mask(clip.bounds);
+                if clip.is_rounded() {
+                    if simple && state.shape(single).fits_inside_corners_of(&clip) {
+                        state.rounded = Some(clip);
                     } else {
                         return self.isolate(scene, state, i);
                     }
@@ -490,7 +496,11 @@ impl Painter<'_, '_> {
             9 => {
                 let opacity = scalar(item.p, 0).clamp(0., 1.);
                 state.alpha *= opacity;
-                if opacity > 0. && opacity < 1. && !simple {
+                let bordered_fill = single.op == 3
+                    && word(single.p, 32) & 255 != 0
+                    && scalar(single.p, 36) > 0.
+                    && word(single.p, 40) & 255 != 0;
+                if opacity > 0. && opacity < 1. && (!simple || bordered_fill) {
                     return self.isolate(scene, state, i);
                 }
             }

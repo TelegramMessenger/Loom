@@ -138,23 +138,23 @@ final class HiddenPageLayoutTests: XCTestCase {
         side.layout(size)
         let pager = try XCTUnwrap(side.pager())
         let two = pager.layoutChildren[1]
-        let before = two.contentSize.height
         let calls = side.measurer.calls
         for i in 0..<20 {
             side.runtime.set("second", .string(long + " \(i)"))
             side.layout(size)
         }
         XCTAssertEqual(side.measurer.calls, calls)
-        XCTAssertEqual(side.runtime.root.heldLayouts.count, 2)
-        XCTAssertEqual(two.contentSize.height, before)
+        XCTAssertEqual(two.contentSize.height, 0)
+        XCTAssertNil(two.measuredFor)
         side.runtime.set("page", .int(1))
         side.layout(size)
-        XCTAssertGreaterThan(two.contentSize.height, before)
+        XCTAssertGreaterThan(two.contentSize.height, 0)
         XCTAssertEqual(texts(two)[1].layoutParent?.frame.minY, texts(two)[0].layoutParent?.frame.maxY)
         XCTAssertFalse(texts(two)[0].layoutParent?.layoutHeld ?? true)
+        let grown = two.contentSize.height
         side.runtime.set("second", .string("short"))
         side.layout(size)
-        XCTAssertEqual(two.contentSize.height, before)
+        XCTAssertLessThan(two.contentSize.height, grown)
     }
 
     func testAChangeArrivingWithTheSelectionLaysOutTheLeavingPage() throws {
@@ -187,7 +187,6 @@ final class HiddenPageLayoutTests: XCTestCase {
             row = page.layoutChildren[0]
             side.runtime.set("label", .string(long))
             side.layout(size)
-            XCTAssertEqual(side.runtime.root.heldLayouts.count, 1)
         }
         side.runtime.set("shown", .bool(false))
         side.layout(size)

@@ -103,7 +103,7 @@ public enum LoomJSON {
             remaining -= value.utf8.count
             return remaining >= 0 ? value : nil
         case let .list(items):
-            guard items.count <= nodes else { return nil }
+            guard depth > 0, items.count <= nodes else { return nil }
             if depth == depthLimit, items.count >= 32, items.allSatisfy({ $0.asString != nil }) {
                 var strings: [String] = []
                 strings.reserveCapacity(items.count)
@@ -122,7 +122,7 @@ public enum LoomJSON {
             }
             return result
         case let .record(fields):
-            guard fields.count <= nodes else { return nil }
+            guard depth > 0, fields.count <= nodes else { return nil }
             var result: [String: Any] = [:]
             for (key, item) in fields {
                 remaining -= key.utf8.count

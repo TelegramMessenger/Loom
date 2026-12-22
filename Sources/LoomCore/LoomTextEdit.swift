@@ -83,7 +83,7 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public func word(from offset: Int, forward: Bool) -> Int {
         let characters = Array(text)
-        var at = self.characters(before: offset)
+        var at = forward ? self.characters(before: offset) : text[..<index(offset)].count
         func skip(_ letters: Bool) {
             while forward ? at < characters.count : at > 0 {
                 let c = characters[forward ? at : at - 1]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import colorsys, json, math, pathlib, re, shutil, struct, sys, zlib
+from posixpath import normpath
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCREENS = {
@@ -132,20 +133,36 @@ def peer_preview(text):
     return json.dumps(mock, ensure_ascii=False, indent=1) + "\n"
 
 
-def closure(root, screens):
-    found = {}
-    queue = [(root / folder, pathlib.PurePosixPath(f"{name}.loom")) for name, folder in screens.items()]
+def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    sources: dict[str, pathlib.Path] = {}
+    queue = []
+    for name, folder in screens.items():
+        base = (root / folder).resolve()
+        path = pathlib.PurePosixPath(f"{name}.loom")
+        queue.append((base, path, path))
     while queue:
-        folder, path = queue.pop()
-        name = path.as_posix()
-        if name in found:
+        folder, source, path = queue.pop()
+        file = (folder / source).resolve()
+        if not file.is_relative_to(folder) or file == folder:
             continue
-        text = (folder / path).read_text(encoding="utf-8")
+        name = path.as_posix()
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"Импорт {name} выходит за каталог фикстур")
+        if name in sources:
+            if sources[name] != file:
+                raise ValueError(f"Два источника для {name}: {sources[name]} и {file}")
+            continue
+        sources[name] = file
+        text = file.read_text(encoding="utf-8")
         found[name] = text
-        for value in re.findall(r'^import .*?"\./([\w.-]+(?:/[\w.-]+)*)"', text, re.M):
-            module = pathlib.PurePosixPath(value)
-            if module.name and ".." not in module.parts:
-                queue.append((folder, path.parent / module))
+        parent = pathlib.PurePosixPath(file.parent.relative_to(folder))
+        for value in re.findall(
+            r'^import [^"\r\n]*"(\.{1,2}/[^"\\:\x00-\x1f]+\.loom)"', text, re.MULTILINE
+        ):
+            module = pathlib.PurePosixPath(normpath(parent / value))
+            target = pathlib.PurePosixPath(normpath(path.parent / value))
+            queue.append((folder, module, target))
     for name, folder in screens.items():
         mock = root / folder / f"{name}.mock.json"
         if mock.exists():

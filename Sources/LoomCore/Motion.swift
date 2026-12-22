@@ -419,7 +419,7 @@ public struct LoomKeyframes: Hashable {
         }
         var curves: [LoomTiming]?
         if let list = r["curves"]?.asList, !list.isEmpty {
-            curves = list.prefix(64).map { LoomTiming.parse($0) ?? .named("linear") }
+            curves = list.prefix(maxFrames).map { LoomTiming.parse($0) ?? .named("linear") }
         }
         var k = LoomKeyframes(values: values, times: times, duration: max(0.01, min(60, r["duration"]?.asDouble ?? 1)), repeatCount: repeatCount, autoreverse: r["autoreverse"]?.isTruthy ?? false, delay: max(0, r["delay"]?.asDouble ?? 0), timing: LoomTiming.parse(r["curve"]) ?? .named("linear"), curves: curves)
         k.colors = colors

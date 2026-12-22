@@ -73,8 +73,8 @@ final class IntegerBitsTests: XCTestCase {
     }
 
     func testNonIntegersGiveNilAndArityIsChecked() throws {
-        let out = try run("[bitAnd(1.5, 1), bitXor(\"a\", 1), bitOr(2.0, 1), shiftRight(-8, 1)]", inputs: [[0]])
-        XCTAssertEqual(out.first, .list([.null, .null, .int(3), .int(-4)]))
+        let out = try run("[bitAnd(1.5, 1), bitXor(\"a\", 1), bitOr(2.0, 1), shiftRight(-8, 1), bitAnd(true, 1), hash32(false, 1)]", inputs: [[0]])
+        XCTAssertEqual(out.first, .list([.null, .null, .int(3), .int(-4), .null, .null]))
         XCTAssertThrowsError(try LoomCompiler.compile("Text(str(bitXor(1)))"))
     }
 }

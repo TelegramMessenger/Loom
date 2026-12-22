@@ -37,6 +37,13 @@ extension LoomView {
     }
 
     public func renderedFrame(_ e: Element) -> CGRect {
+        if e.kind.isTransparent {
+            let drawn = e.layoutChildren.reduce(CGRect.null) { union, child in
+                let frame = renderedFrame(child)
+                return frame.isEmpty ? union : union.union(frame)
+            }
+            if !drawn.isNull { return drawn }
+        }
         if let layer = e.renderObject as? CALayer, layer.superlayer != nil, layer.isDescendant(of: content) {
             let source = layer.presentation() ?? layer
             let target = content.presentation() ?? content

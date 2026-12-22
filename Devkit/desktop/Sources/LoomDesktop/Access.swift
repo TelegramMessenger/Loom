@@ -187,7 +187,11 @@ struct Access {
         var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, value: Self.explicit(e), help: s.accessibilityHelp, enabled: !s.disabled)
         switch e.kind {
         case .text:
-            if node.label.isEmpty { node.label = words(e) }
+            if s.accessibilityRole == "staticTextValue" {
+                if node.value.isEmpty { node.value = words(e) }
+            } else if node.label.isEmpty {
+                node.label = words(e)
+            }
         case .toggle:
             node.on = s.value != 0
         case .image where !s.checkmark.isEmpty:
@@ -205,6 +209,10 @@ struct Access {
         default:
             gather(e, &node)
         }
+        if node.role == .text, !node.value.isEmpty {
+            node.label = node.label.isEmpty || node.label == node.value ? node.value : "\(node.label), \(node.value)"
+            node.value = ""
+        }
         return node
     }
 
@@ -213,7 +221,7 @@ struct Access {
         var state: (role: Role, on: Bool)?
         var help = ""
         func walk(_ x: Element) {
-            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && c.style.accessibilityRole != "none" {
+            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && !["none", "sensitive"].contains(c.style.accessibilityRole) {
                 let s = c.style
                 if state == nil {
                     if let role = Role(named: s.accessibilityRole), role.holdsState {

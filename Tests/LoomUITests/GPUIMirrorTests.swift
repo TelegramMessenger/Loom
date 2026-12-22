@@ -232,6 +232,108 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.quads.first?.rect, rect(0, 60, 40, 40))
     }
 
+    func testContinuousCornersReachQuadsClipsAndImages() throws {
+        let layer = box(0, 0, 40, 40, red)
+        layer.cornerRadius = 10
+        layer.loomContinuousCorners = true
+        layer.masksToBounds = true
+        layer.contents = try image(4, 4)
+        record()
+        let radii = GPUIRadii(topLeft: 10, topRight: 10, bottomRight: 10, bottomLeft: 10, continuous: true)
+        XCTAssertEqual(sink.quads.map(\.radii), [radii])
+        XCTAssertEqual(sink.images.map(\.radii), [radii])
+        box(0, 0, 20, 20, blue, in: layer)
+        record()
+        XCTAssertTrue(sink.items.contains(.pushClip(rect(0, 0, 40, 40), radii)))
+        layer.cornerRadius = 0
+        record()
+        XCTAssertEqual(sink.quads.first?.radii, .zero)
+        layer.cornerRadius = 10
+        layer.loomContinuousCorners = false
+        record()
+        XCTAssertEqual(sink.quads.first?.radii, .init(topLeft: 10, topRight: 10, bottomRight: 10, bottomLeft: 10))
+    }
+
+    func testLoomLayersKeepTheirCornerCurve() {
+        let layer = LoomLayer()
+        layer.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        layer.backgroundColor = color(red)
+        layer.cornerRadius = 10
+        root.addSublayer(layer)
+        for setCurve in [{ layer.loomContinuousCorners = $0 }, layer.setCornerCurve(continuous:)] as [(Bool) -> Void] {
+            for continuous in [true, false] {
+                setCurve(continuous)
+                record()
+                XCTAssertEqual(sink.quads.first?.radii.continuous, continuous)
+            }
+        }
+    }
+
+    func testAnAnimatedRadiusKeepsTheCornerCurve() throws {
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        root.speed = 0
+        root.timeOffset = 100
+        let layer = box(0, 0, 40, 40, red)
+        layer.loomContinuousCorners = true
+        let animation = basic("cornerRadius", 0, 12)
+        animation.beginTime = 99
+        animation.duration = 4
+        layer.add(animation, forKey: "radius")
+        for (time, radius) in [(100, 3), (101, 6)] as [(Double, Float)] {
+            root.timeOffset = time
+            CATransaction.flush()
+            record()
+            let radii = try XCTUnwrap(sink.quads.first).radii
+            XCTAssertEqual(radii.topLeft, radius, accuracy: 0.01)
+            XCTAssertTrue(radii.continuous)
+        }
+    }
+
+    func testARoundedMaskKeepsItsCornerCurve() {
+        let layer = box(0, 0, 40, 40, red)
+        let mask = CALayer()
+        mask.frame = layer.bounds
+        mask.backgroundColor = color(blue)
+        mask.cornerRadius = 10
+        layer.mask = mask
+        for continuous in [true, false] {
+            mask.loomContinuousCorners = continuous
+            record()
+            let radii = GPUIRadii(topLeft: 10, topRight: 10, bottomRight: 10, bottomLeft: 10, continuous: continuous)
+            XCTAssertTrue(sink.items.contains(.pushClip(rect(0, 0, 40, 40), radii)))
+        }
+    }
+
+    func testSquaresAlmostWithoutStraightSidesLoseThem() throws {
+        let layer = box(0, 0, 48, 48, red)
+        layer.cornerRadius = 16
+        record()
+        XCTAssertEqual(sink.quads.first?.radii.topLeft, 16)
+        layer.loomContinuousCorners = true
+        record()
+        XCTAssertEqual(try XCTUnwrap(sink.quads.first).radii.topLeft, 15.7, accuracy: 0.001)
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        record()
+        XCTAssertEqual(sink.quads.first?.radii.topLeft, 16)
+        layer.maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        layer.frame.size.width = 49
+        record()
+        XCTAssertEqual(sink.quads.first?.radii.topLeft, 16)
+    }
+
+    func testCircularShadowPathStaysCircular() {
+        let layer = box(10, 10, 40, 40, red)
+        layer.cornerRadius = 10
+        layer.loomContinuousCorners = true
+        layer.shadowOpacity = 1
+        record()
+        XCTAssertEqual(sink.quads.map(\.radii.continuous), [true])
+        layer.shadowPath = CGPath(roundedRect: layer.bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        record()
+        XCTAssertEqual(sink.quads.map(\.radii.continuous), [false, true])
+    }
+
     func testBorderIsDrawnAboveSublayers() {
         let layer = box(0, 0, 40, 40, red)
         layer.borderWidth = 2
@@ -404,6 +506,20 @@ final class GPUIMirrorTests: XCTestCase {
         record()
         XCTAssertEqual(sink.uploads.count, 0)
         XCTAssertEqual(sink.images.map(\.resource), [first.resource])
+    }
+
+    func testResetReleasesAnUnusedPreparedImage() throws {
+        let resources = GPUIMirrorResources()
+        weak var held: CGImage?
+        try autoreleasepool {
+            let source = try image(4, 4)
+            held = source
+            resources.prepare(source)
+        }
+        XCTAssertEqual(resources.imageCount, 1)
+        XCTAssertNotNil(held)
+        resources.reset()
+        XCTAssertNil(held)
     }
 
     func testSpareTexturesStayWithinTheirBudgetAndDropTheOldestFirst() throws {
@@ -1395,6 +1511,7 @@ final class GPUIMirrorTests: XCTestCase {
         encoder.release(image: resource)
         encoder.end()
         XCTAssertEqual(try opcodes(encoder.take()), [1, 15, 6, 65, 69, 70, 71, 72, 73, 74, 75, 16, 14, 2])
+        XCTAssertEqual(encodedSizes(continuous: true), encodedSizes(continuous: false).map { $0 + 4 })
         let frame = mirror.frame(root: root, size: root.bounds.size, scale: 2, time: 1)
         XCTAssertEqual(try opcodes(frame.data), [1, 13, 11, 9, 3, 5, 10, 12, 2])
     }
@@ -1428,6 +1545,25 @@ final class GPUIMirrorTests: XCTestCase {
             return capacity
         }
         XCTAssertEqual(Set(sizes), [8 << 20, 12 << 20, 16 << 20])
+    }
+
+    private func encodedSizes(continuous: Bool) -> [Int] {
+        let radii = GPUIRadii(topLeft: 4, continuous: continuous)
+        let items: [GPUIItem] = [
+            .quad(.init(rect: .zero, radii: radii)), .pushClip(.zero, radii), .image(.init(resource: .init(handle: 1), rect: .zero, radii: radii)),
+            .gradient(.init(rect: .zero, radii: radii, start: .zero, end: .zero, stops: [.init(location: 0, color: red), .init(location: 1, color: blue)])),
+            .backdrop(.init(rect: .zero, radii: radii, fallback: red)),
+        ]
+        return items.map { item in
+            let encoder = GPUIDisplayEncoder()
+            encoder.begin(sequence: 1, time: 0)
+            encoder.draw(item)
+            encoder.end()
+            let data = encoder.take()
+            let length = data[36 ..< 40].enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+            XCTAssertEqual(data.count, 32 + length + 8)
+            return length
+        }
     }
 
     private func opcodes(_ data: Data) throws -> [UInt32] {

@@ -381,6 +381,7 @@ mod tests {
 
     #[test]
     fn resize_updates_dimensions_and_keeps_coverage() {
+        let _guard = crate::desktop::media::tests::exclusive();
         reset_probe();
         install_hooks();
         resize_keeps_layout();
@@ -389,6 +390,7 @@ mod tests {
 
     #[test]
     fn minimize_does_not_redraw_while_hidden() {
+        let _guard = crate::desktop::media::tests::exclusive();
         reset_probe();
         install_hooks();
         minimize_skips_redraws();
@@ -397,6 +399,7 @@ mod tests {
 
     #[test]
     fn a_redraw_that_changes_nothing_is_not_drawn() {
+        let _guard = crate::desktop::media::tests::exclusive();
         reset_probe();
         install_hooks();
         unchanged_frames_are_not_drawn();
@@ -405,6 +408,7 @@ mod tests {
 
     #[test]
     fn restore_recovers_surface_at_restored_size() {
+        let _guard = crate::desktop::media::tests::exclusive();
         reset_probe();
         install_hooks();
         restore_renders_at_size();
@@ -413,6 +417,7 @@ mod tests {
 
     #[test]
     fn lost_surface_resets_resources_and_live_count() {
+        let _guard = crate::desktop::media::tests::exclusive();
         reset_probe();
         install_hooks();
         lost_surface_recycles();

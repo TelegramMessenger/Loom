@@ -19,10 +19,30 @@ struct LoomOut {
     float2 local;
 };
 
-static float loom_rrect(float2 p, float4 r, float4 radii) {
+constant float LOOM_CONTINUOUS_REACH = 1.528665;
+
+static float loom_continuous_corner(float2 d, float2 h, float rad) {
+    const float extension = LOOM_CONTINUOUS_REACH - 1.;
+    float2 circle = d / rad + 1.;
+    float2 bend = saturate((1.14 - extension - circle) / 1.14);
+    float2 bend_squared = bend * bend;
+    float2 curve = max(0., circle + bend_squared * (0.28182 + bend * (0.672913 - 0.426068 * bend_squared)));
+    float2 curve_slope = 1. - bend * (0.494421 + bend * (1.770824 - 1.868719 * bend_squared));
+    float2 arc = max(0., circle);
+    float2 blend = saturate((h / rad - 1.) / extension);
+    float2 squares = mix(arc * arc, curve * curve, blend);
+    float2 slopes = mix(arc, curve * curve_slope, blend) / rad;
+    float square = squares.x + squares.y;
+    return square == 0. ? max(d.x, d.y) : (square - sqrt(square)) / (slopes.x + slopes.y);
+}
+
+static float loom_rrect(float2 p, float4 r, float4 radii, bool continuous) {
     float2 h = r.zw * 0.5;
     float2 q = p - (r.xy + h);
     float rad = q.x < 0. ? (q.y < 0. ? radii.x : radii.w) : (q.y < 0. ? radii.y : radii.z);
+    if (continuous && rad > 0.) {
+        return saturate(0.5 - loom_continuous_corner(abs(q) - h, h, rad));
+    }
     float2 d = abs(q) - h + rad;
     float dist = length(max(d, 0.)) + min(max(d.x, d.y), 0.) - rad;
     float2 n = rad > 0. && d.x > 0. && d.y > 0. ? normalize(d) : float2(1., 0.);
@@ -39,17 +59,17 @@ vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *v [[buff
     return o;
 }
 
-static float loom_rim(float2 p, float4 r, float4 radii, float width) {
+static float loom_rim(float2 p, float4 r, float4 radii, bool continuous, float width) {
     float2 h = r.zw * 0.5;
     float2 q = p - (r.xy + h);
     float rad = q.x < 0. ? (q.y < 0. ? radii.x : radii.w) : (q.y < 0. ? radii.y : radii.z);
     float2 d = abs(q) - h + rad;
-    float dist = length(max(d, 0.)) + min(max(d.x, d.y), 0.) - rad;
+    float dist = continuous && rad > 0. ? loom_continuous_corner(d - rad, h, rad) : length(max(d, 0.)) + min(max(d.x, d.y), 0.) - rad;
     float up = d.x > 0. && d.y > 0. && rad > 0. ? d.y / length(d) : float(d.y >= d.x);
     return saturate(0.5 + dist + width) * up;
 }
 
-// u: opacity, mask, rounded, clip x y w h, radii tl tr br bl, mask uv offset.
+// u: opacity, mask, rounded (2 when continuous), clip x y w h, radii tl tr br bl, mask uv offset.
 fragment float4 loom_layer_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         texture2d<float> a [[texture(0)]], texture2d<float> b [[texture(1)]], sampler s [[sampler(0)]]) {
     float4 c = a.sample(s, in.uv) * u[0];
@@ -57,7 +77,7 @@ fragment float4 loom_layer_fragment(LoomOut in [[stage_in]], constant float *u [
         c *= b.sample(s, in.uv + float2(u[11], u[12])).a;
     }
     if (u[2] > 0.5) {
-        c *= loom_rrect(in.local, float4(u[3], u[4], u[5], u[6]), float4(u[7], u[8], u[9], u[10]));
+        c *= loom_rrect(in.local, float4(u[3], u[4], u[5], u[6]), float4(u[7], u[8], u[9], u[10]), u[2] > 1.5);
     }
     return c;
 }
@@ -71,7 +91,7 @@ vertex LoomOut loom_gradient_vertex(uint id [[vertex_id]], constant float *u [[b
     return o;
 }
 
-// u: kind, alpha, w, h, start x y, end x y, radii tl tr br bl, count,
+// u: kind, alpha, w, h, start x y, end x y, radii tl tr br bl, count, continuous,
 // then count stops of [location, r, g, b, a] with straight alpha.
 fragment float4 loom_gradient_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]]) {
     float2 p = in.uv - float2(u[4], u[5]);
@@ -89,7 +109,7 @@ fragment float4 loom_gradient_fragment(LoomOut in [[stage_in]], constant float *
         t = (a - tau * floor(a / tau)) / tau;
     }
     int n = int(u[12]);
-    constant float *stops = u + 13;
+    constant float *stops = u + 14;
     int upper = 0;
     while (upper < n && stops[upper * 5] <= t) {
         upper++;
@@ -100,7 +120,7 @@ fragment float4 loom_gradient_fragment(LoomOut in [[stage_in]], constant float *
     constant float *b = stops + hi * 5;
     float f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0.;
     float4 c = mix(float4(a[1], a[2], a[3], a[4]), float4(b[1], b[2], b[3], b[4]), f);
-    float cover = loom_rrect(in.local, float4(0., 0., u[2], u[3]), float4(u[8], u[9], u[10], u[11]));
+    float cover = loom_rrect(in.local, float4(0., 0., u[2], u[3]), float4(u[8], u[9], u[10], u[11]), u[13] > 0.5);
     return float4(c.rgb * c.a, c.a) * (u[1] * cover);
 }
 
@@ -136,9 +156,9 @@ fragment float4 loom_backdrop_fragment(LoomOut in [[stage_in]], constant float *
     float4 bounds = float4(u[13], u[14], u[15], u[16]);
     float4 radii = float4(u[17], u[18], u[19], u[20]);
     if (u[21] > 0.) {
-        color = mix(color, float3(1.), u[21] * c.a * loom_rim(p, bounds, radii, u[22]));
+        color = mix(color, float3(1.), u[21] * c.a * loom_rim(p, bounds, radii, u[23] > 0.5, u[22]));
     }
-    float cover = loom_rrect(p, bounds, radii);
+    float cover = loom_rrect(p, bounds, radii, u[23] > 0.5);
     return float4(color, 1.) * (u[0] * cover);
 }
 
@@ -147,7 +167,7 @@ fragment float4 loom_blend_fragment(LoomOut in [[stage_in]], constant float *u [
         texture2d<float> a [[texture(1)]], sampler s [[sampler(0)]]) {
     float4 c = a.sample(s, in.uv) * u[0];
     if (u[2] > 0.5) {
-        c *= loom_rrect(in.local, float4(u[3], u[4], u[5], u[6]), float4(u[7], u[8], u[9], u[10]));
+        c *= loom_rrect(in.local, float4(u[3], u[4], u[5], u[6]), float4(u[7], u[8], u[9], u[10]), u[2] > 1.5);
     }
     float4 d = area.z > 0. ? below.sample(s, (in.position.xy - area.xy) / area.zw) : float4(0.);
     if (c.a <= 0. || d.a <= 0.) {
@@ -190,7 +210,7 @@ static SHADERS: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| 
 });
 
 /// The largest stop count that fits the custom pass uniform limit.
-pub(super) const MAX_GPU_STOPS: usize = (1023 - 13) / 5;
+pub(super) const MAX_GPU_STOPS: usize = (1023 - 14) / 5;
 
 fn ndc(bounds: Rect, x: f32, y: f32) -> [f32; 2] {
     [
@@ -211,7 +231,7 @@ pub(super) struct Layer<'a> {
     pub uv: [f32; 4],
     pub mask_offset: [f32; 2],
     pub opacity: f32,
-    pub rounded: Option<(Rect, Radii)>,
+    pub rounded: Option<Shape>,
     pub style: Style,
 }
 
@@ -240,9 +260,14 @@ pub(super) fn layer(
     uniforms[11..13].copy_from_slice(&layer.mask_offset);
     uniforms[0] = layer.opacity;
     uniforms[1] = layer.mask.is_some() as u32 as f32;
-    if let Some((clip, r)) = layer.rounded {
+    if let Some(Shape {
+        bounds: clip,
+        radii: r,
+        curve,
+    }) = layer.rounded
+    {
         uniforms[2..11].copy_from_slice(&[
-            1.,
+            1. + curve as u32 as f32,
             clip.left().0,
             clip.top().0,
             clip.size.width.0,
@@ -296,16 +321,21 @@ pub(super) fn backdrop(
     renderer: &mut MetalRenderer,
     scene: &mut Scene,
     state: State,
-    p: &[u8],
+    item: &Record,
 ) -> Result<()> {
-    let (bounds, radii) = state.shape(p);
+    let p = item.p;
+    let Shape {
+        bounds,
+        radii,
+        curve,
+    } = state.shape(item);
     if bounds.is_empty() || !bounds.intersects(&state.clip) || state.alpha <= 0. {
         return Ok(());
     }
     let [blur, chroma, level, slope, bend] = floats(p, 32);
     let linear = word(p, 60) != 0;
     let scale = state.matrix.sx.min(state.matrix.sy);
-    let mut uniforms = [0f32; 23];
+    let mut uniforms = [0f32; 24];
     uniforms[..6].copy_from_slice(&[
         state.alpha,
         chroma,
@@ -327,6 +357,7 @@ pub(super) fn backdrop(
         radii.bottom_left.0,
         floats::<1>(p, 64)[0],
         scale,
+        curve as u32 as f32,
     ]);
     renderer.paint_backdrop(
         scene,
@@ -354,21 +385,25 @@ pub(super) fn gradient(
     renderer: &mut MetalRenderer,
     scene: &mut Scene,
     state: State,
-    op: u32,
-    p: &[u8],
+    item: &Record,
     uniforms: &mut Vec<f32>,
 ) -> Result<bool> {
+    let p = item.p;
     let count = word(p, 48) as usize;
     if count > MAX_GPU_STOPS {
         return Ok(false);
     }
-    let (bounds, radii) = state.shape(p);
+    let Shape {
+        bounds,
+        radii,
+        curve,
+    } = state.shape(item);
     if bounds.is_empty() || !bounds.intersects(&state.clip) || state.alpha <= 0. {
         return Ok(true);
     }
     uniforms.clear();
     uniforms.extend([
-        op as f32,
+        item.op as f32,
         state.alpha,
         bounds.size.width.0,
         bounds.size.height.0,
@@ -380,6 +415,7 @@ pub(super) fn gradient(
         radii.bottom_right.0,
         radii.bottom_left.0,
         count as f32,
+        curve as u32 as f32,
     ]);
     for stop in p[52..].as_chunks::<8>().0 {
         let [r, g, b, a] = word(stop, 4).to_be_bytes();

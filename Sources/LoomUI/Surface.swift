@@ -368,9 +368,13 @@ extension Renderer {
         emitter.emitterShape = CAEmitterLayerEmitterShape(rawValue: LoomSurfaceValues.field(v, "shape")?.text ?? "point")
         emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: LoomSurfaceValues.field(v, "mode")?.text ?? "volume")
         emitter.renderMode = CAEmitterLayerRenderMode(rawValue: LoomSurfaceValues.field(v, "renderMode")?.text ?? "unordered")
-        let tint = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
         let playing = LoomSurfaceValues.field(v, "playing")?.isTruthy ?? true
-        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .string(String(describing: tint.components ?? []))])
+        var specs: [Value] = [v]
+        if case let .list(list)? = LoomSurfaceValues.field(v, "cells"), !list.isEmpty { specs = list }
+        let colors = specs.map { cellColor($0, defaults: v, e) }
+        let keyframes = LoomParticleColors.keyframes(v, theme: theme)
+        let resolved = String(describing: (colors.map { $0.components ?? [] }, keyframes))
+        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .string(resolved)])
         guard emitter.signature != signature else {
             if emitter.playing != playing {
                 emitter.playing = playing
@@ -379,9 +383,7 @@ extension Renderer {
             return
         }
         emitter.signature = signature
-        var specs: [Value] = [v]
-        if case let .list(list)? = LoomSurfaceValues.field(v, "cells"), !list.isEmpty { specs = list }
-        let cells = specs.map { cell($0, defaults: v, e) }
+        let cells = zip(specs, colors).map { cell($0, defaults: v, color: $1, e) }
         if let budget = effectBudget {
             let longest = Float(budget.emitterLifetime)
             for c in cells {
@@ -397,7 +399,6 @@ extension Renderer {
             let k = cap / live
             for c in cells { c.birthRate *= k }
         }
-        let keyframes = LoomParticleColors.keyframes(v, theme: theme)
         if LoomParticleColors.apply(keyframes, to: emitter) {
             LoomParticleColors.start(keyframes, on: cells)
         } else {
@@ -471,7 +472,12 @@ extension Renderer {
         dust.cut(rects)
     }
 
-    private func cell(_ v: Value, defaults: Value, _ e: Element) -> CAEmitterCell {
+    private func cellColor(_ v: Value, defaults: Value, _ e: Element) -> CGColor {
+        let value = LoomSurfaceValues.field(v, "color") ?? LoomSurfaceValues.field(defaults, "color")
+        return theme.color(value.flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
+    }
+
+    private func cell(_ v: Value, defaults: Value, color: CGColor, _ e: Element) -> CAEmitterCell {
         func n(_ name: String, _ d: CGFloat) -> CGFloat {
             LoomSurfaceValues.number(v, name, default: LoomSurfaceValues.number(defaults, name, default: d))
         }
@@ -492,8 +498,7 @@ extension Renderer {
         c.alphaRange = Float(n("alphaRange", 0))
         c.xAcceleration = n("xAcceleration", 0)
         c.yAcceleration = n("yAcceleration", 0)
-        let colorValue = LoomSurfaceValues.field(v, "color") ?? LoomSurfaceValues.field(defaults, "color")
-        c.color = theme.color(colorValue.flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
+        c.color = color
         let range = Float(n("colorRange", 0))
         c.redRange = range
         c.greenRange = range
