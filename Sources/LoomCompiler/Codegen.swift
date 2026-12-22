@@ -2648,7 +2648,7 @@ struct Codegen {
         }
     }
 
-    private mutating func internExpr(_ code: [Instr]) -> Int32 {
+    mutating func internExpr(_ code: [Instr]) -> Int32 {
         let entry = IndexedExpression(code: code, index: Int32(exprs.count))
         let (inserted, expression) = exprIndex.insert(entry)
         if inserted { exprs.append(Expr(code: code)) }

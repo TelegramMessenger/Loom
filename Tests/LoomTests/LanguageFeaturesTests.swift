@@ -294,6 +294,26 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testFunctionsThatTakeAClosureKeepTheirLetBindings() throws {
+        let document = try compile("""
+        state name = "Hi"
+        state shown = "state"
+        func decorate(label: string, format: fn) {
+            let shown: string = label + "!"
+            return format(shown)
+        }
+        VStack {
+            Text(decorate(name, x => "[" + x + "]"))
+            Text(decorate("Bye", x => x + x))
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        XCTAssertEqual(text(runtime), ["[Hi!]", "Bye!Bye!"])
+        runtime.set("name", .string("Hello"))
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["[Hello!]", "Bye!Bye!"])
+    }
+
     func testStandardLibraryValuesAndRegexBounds() throws {
         let document = try compile("""
         state grouped = groupBy([1, 2, 3], x => x % 2)
