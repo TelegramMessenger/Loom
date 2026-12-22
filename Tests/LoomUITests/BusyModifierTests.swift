@@ -91,6 +91,27 @@ final class BusyModifierTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
     }
 
+    func testArrowKeysDoNotMoveSlidersInABusyView() throws {
+        let view = try makeView("""
+        state level = 0.5
+        state step = 1
+        VStack {
+            Slider(value: $level).frame(width: 200, height: 30).id("slider")
+            StepSlider(value: step, steps: ["A", "B", "C"]).frame(width: 200, height: 40).onChange { step = newValue }.id("steps")
+        }.busy(pending)
+        """)
+        let slider = try XCTUnwrap(view.element(id: "slider"))
+        let steps = try XCTUnwrap(view.element(id: "steps"))
+        set(view, "pending", .bool(true))
+        for element in [slider, steps] {
+            view.focus(element)
+            key(view, "\u{F703}", 124)
+        }
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.5))
+        XCTAssertEqual(view.runtime.value(of: "step"), .int(1))
+    }
+
     func testVoiceOverActionsRecheckTheBusyParentWhenInvoked() throws {
         let view = try makeView("""
         VStack {
