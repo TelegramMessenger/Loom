@@ -353,6 +353,7 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
             if event.keyCode == 48 { view?.moveFocus(from: self, forward: !event.modifierFlags.contains(.shift)) }
             return true
         }
+        if isBusy, event.keyCode != 48 { return true }
         if !event.modifierFlags.intersection([.command, .control]).isEmpty { return false }
         if let d = CodeFieldLayer.digitKeys[event.keyCode] {
             type(d)
@@ -436,7 +437,7 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
     }
 
     func paste() {
-        guard !locked, let items = NSPasteboard.general.pasteboardItems else { return }
+        guard !locked, !isBusy, let items = NSPasteboard.general.pasteboardItems else { return }
         for item in items {
             let digits = (item.string(forType: .string) ?? "").compactMap { $0.wholeNumberValue }
             guard !digits.isEmpty else { continue }

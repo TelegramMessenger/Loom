@@ -179,6 +179,10 @@ jobs:
         shell: bash
         working-directory: Devkit/desktop
         run: python3 Tests/drop/check.py dist/LoomDesktop
+      - name: Select and copy text
+        shell: bash
+        working-directory: Devkit/desktop
+        run: python3 Tests/selection/check.py dist/LoomDesktop
       - name: Open a window and press the button on Linux
         if: runner.os == 'Linux'
         working-directory: Devkit/desktop/dist

@@ -24,7 +24,7 @@ final class LoomGPUISurfaceLayer: CAMetalLayer {
 
     override func nextDrawable() -> CAMetalDrawable? {
         let drawable = super.nextDrawable()
-        if let onPresent = LoomBenchDriver.onPresent { drawable?.addPresentedHandler { onPresent($0.presentedTime) } }
+        if #available(macOS 10.15.4, *), let onPresent = LoomBenchDriver.onPresent { drawable?.addPresentedHandler { onPresent($0.presentedTime) } }
         return drawable
     }
 }
@@ -191,6 +191,7 @@ final class LoomGPUIWindowSurface {
                 failed = true
                 mask.remove()
                 surfaceLayer.removeFromSuperlayer()
+                if let content = window?.contentView { DispatchQueue.main.async { LoomGPUIHost.returnToPictures(content) } }
                 return false
             }
             handle = made
@@ -219,6 +220,19 @@ enum LoomGPUIHost {
             guard let window = note.object as? NSWindow else { return }
             surfaces[ObjectIdentifier(window)]?.release()
         }
+    }
+
+    static func returnToPictures(_ content: NSView) {
+        GPUIText.enabled = false
+        GPUIFlatScene.enabled = false
+        func visit(_ view: NSView) {
+            if let view = view as? LoomView {
+                view.renderer.rescale(view.runtime.root)
+                view.update(force: true)
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(content)
     }
 
     static func surface(for window: NSWindow) -> LoomGPUIWindowSurface? { surfaces[ObjectIdentifier(window)] }
