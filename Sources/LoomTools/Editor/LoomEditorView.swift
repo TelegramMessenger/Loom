@@ -1638,10 +1638,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let sameNodes = selection == caretNodes
         caretNodes = selection
         refreshOutlines(reusingCaretElements: sameNodes)
-        if codeView.popup.isVisible {
-            let r = codeView.popup.range
-            if caret < r.location || caret > NSMaxRange(r) + 1 { codeView.popup.hide() }
-        }
+        codeView.hideCompletionIfCaretLeft()
         let isLargeFile = (codeView.string as NSString).length > 16_000
         pendingSignature?.cancel()
         if isLargeFile {
