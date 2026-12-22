@@ -13,7 +13,10 @@ use std::{
     collections::HashMap,
     panic::AssertUnwindSafe,
     rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 fn dimensions(w: u32, h: u32) -> Result<Size<DevicePixels>> {
@@ -33,6 +36,7 @@ struct Surface {
     scene: Scene,
     last: Option<Vec<u8>>,
     last_damage: damage::Damage,
+    needs_draw: bool,
 }
 
 impl Surface {
@@ -47,6 +51,7 @@ impl Surface {
             scene: Scene::default(),
             last: None,
             last_damage: damage::Damage::Full,
+            needs_draw: true,
         };
         surface.resize(w, h, scale)?;
         Ok(surface)
@@ -62,6 +67,7 @@ impl Surface {
         self.renderer.update_drawable_size(self.viewport);
         self.last = None;
         self.last_damage = damage::Damage::Full;
+        self.needs_draw = true;
         Ok(())
     }
 
@@ -79,6 +85,7 @@ impl Surface {
             self.resources = resources;
             self.last = None;
             self.last_damage = damage::Damage::Full;
+            self.needs_draw = true;
         }
         Ok(())
     }
@@ -116,13 +123,37 @@ impl Surface {
         if let Some(resources) = pending {
             self.resources = resources;
             self.last_damage = damage::Damage::Full;
+            self.needs_draw = true;
         } else {
             self.last_damage = computed_damage;
+            if computed_damage != damage::Damage::None {
+                self.needs_draw = true;
+            }
             last.clear();
             last.extend_from_slice(body);
             self.last = Some(last);
         }
         Ok(())
+    }
+
+    fn draw_if_needed(&mut self) {
+        if !self.needs_draw && self.last_damage == damage::Damage::None {
+            self.renderer.observer = None;
+            return;
+        }
+        let encoded = Arc::new(AtomicBool::new(false));
+        let previous = self.renderer.observer.take();
+        let encoded_flag = encoded.clone();
+        self.renderer.observer = Some(Arc::new(move |event| {
+            if matches!(event, gpui_renderer_metal::FrameEvent::Encoded { .. }) {
+                encoded_flag.store(true, Ordering::Release);
+            }
+            if let Some(observer) = &previous {
+                observer(event);
+            }
+        }));
+        self.renderer.draw(&self.scene);
+        self.needs_draw = !encoded.load(Ordering::Acquire);
     }
 
     fn read(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
@@ -192,9 +223,7 @@ pub fn loom_gpui_v2_stage(id: u64, frame: c_slice::Ref<'_, u8>) -> bool {
 pub fn loom_gpui_v2(id: u64, frame: c_slice::Ref<'_, u8>) -> bool {
     with_surface(id, |surface| {
         surface.prepare(&frame)?;
-        if surface.last_damage != damage::Damage::None {
-            surface.renderer.draw(&surface.scene);
-        }
+        surface.draw_if_needed();
         Ok(())
     })
 }
