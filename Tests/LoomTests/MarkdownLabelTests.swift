@@ -64,6 +64,46 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(target.links.map(\.target), [#"a\"#])
     }
 
+    func testRichCodeBracketsDoNotChangeLinkLabelDepth() {
+        let source = "📦 [`[x`](open)"
+        let rich = LoomRichMarkdown.parse(source)
+        XCTAssertEqual(rich.string, "📦 [x")
+        XCTAssertEqual(rich.runs.filter(\.code).map(\.range), [NSRange(location: 3, length: 2)])
+        XCTAssertEqual(rich.links.map(\.range), [NSRange(location: 3, length: 2)])
+        XCTAssertEqual(rich.links.map(\.target), ["open"])
+
+        let withDestination = LoomRichMarkdown.parse("[show `](ignored)` here](close)")
+        XCTAssertEqual(withDestination.string, "show ](ignored) here")
+        XCTAssertEqual(withDestination.runs.filter(\.code).map(\.range), [NSRange(location: 5, length: 10)])
+        XCTAssertEqual(withDestination.links.map(\.range), [NSRange(location: 0, length: 20)])
+        XCTAssertEqual(withDestination.links.map(\.target), ["close"])
+
+        let basic = LoomMarkdown.parse(source)
+        XCTAssertEqual(basic.string, "📦 [`x`")
+        XCTAssertEqual(basic.links.map(\.range), [NSRange(location: 5, length: 2)])
+        XCTAssertEqual(basic.links.map(\.target), ["open"])
+    }
+
+    func testRichLinkScanRespectsEscapedAndUnmatchedBackticks() {
+        let escaped = LoomRichMarkdown.parse(#"[a \`b](one) `"#)
+        XCTAssertEqual(escaped.string, "a `b `")
+        XCTAssertEqual(escaped.links.map(\.range), [NSRange(location: 0, length: 4)])
+        XCTAssertEqual(escaped.links.map(\.target), ["one"])
+        XCTAssertTrue(escaped.runs.filter(\.code).isEmpty)
+
+        let even = LoomRichMarkdown.parse(#"[\\`[x`](two)"#)
+        XCTAssertEqual(even.string, #"\[x"#)
+        XCTAssertEqual(even.runs.filter(\.code).map(\.range), [NSRange(location: 1, length: 2)])
+        XCTAssertEqual(even.links.map(\.range), [NSRange(location: 0, length: 3)])
+        XCTAssertEqual(even.links.map(\.target), ["two"])
+
+        let unmatched = LoomRichMarkdown.parse("[a `b](one) [after](two)")
+        XCTAssertEqual(unmatched.string, "a `b after")
+        XCTAssertTrue(unmatched.runs.filter(\.code).isEmpty)
+        XCTAssertEqual(unmatched.links.map(\.range), [NSRange(location: 0, length: 4), NSRange(location: 5, length: 5)])
+        XCTAssertEqual(unmatched.links.map(\.target), ["one", "two"])
+    }
+
     func testInnerLinkWinsWithoutCapturingSurroundingText() {
         let source = "[broken [outer [ok](a[b]) tail](b) [end](c)"
         for keep in [true, false] {
