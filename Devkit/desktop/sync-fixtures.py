@@ -77,6 +77,9 @@ def mapping(root):
     source = (root / INSTALL).read_text()
     source = source[source.index("private let loomBaseDirectIcons"):source.index("private var bundledIconsTheme")]
     upright = source[source.index("loomBaseUprightIcons"):source.index("private let loomBaseAssets")]
+    icon_key = r'\("(icon\.[\w.]+)", (?:TelegramIconsTheme\.Key)?\.(\w+)(?=[,)])'
+    inline_upright = re.findall(r'\bin\s*\[([^]]*)\]\s*\{\s*table\[name\]\s*=\s*\.uprightIcon\(key\)', source)
+    upright_keys = set(re.findall(icon_key, "\n".join([upright, *inline_upright])))
     icons = {}
 
     def add(name, recipe, turned):
@@ -93,9 +96,9 @@ def mapping(root):
             entry["flip"] = True
         icons[name] = entry
 
-    for name, key in re.findall(r'\("(icon\.[\w.]+)", (?:TelegramIconsTheme\.Key)?\.(\w+)(?=[,)])', source):
+    for name, key in re.findall(icon_key, source):
         if key in themed:
-            add(name, themed[key], f'("{name}", .{key})' in upright or "Key.callOutgoing" in name)
+            add(name, themed[key], (name, key) in upright_keys)
         elif key in assets:
             add(name, {"image": key}, False)
     rows = (root / ROWS).read_text()
