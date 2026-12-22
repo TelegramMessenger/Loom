@@ -1111,7 +1111,10 @@ public final class P3World {
         let c = contacts[i]
         if report && c.flags & P3ContactFlags.touching != 0 && c.flags & P3ContactFlags.events != 0 {
             let e = P3ContactEvent(shapeA: c.shapeA, shapeB: c.shapeB, bodyA: c.bodyA, bodyB: c.bodyB, point: sims[c.bodyA].c + c.manifold.p0.anchorA, normal: c.manifold.normal, speed: 0)
-            if c.flags & P3ContactFlags.sensor != 0 { sensorEndEvents.append(e) } else { endEvents.append(e) }
+            let cap = def.limits.maxEventsPerStep
+            if c.flags & P3ContactFlags.sensor != 0 {
+                if sensorEndEvents.count < cap { sensorEndEvents.append(e) }
+            } else if endEvents.count < cap { endEvents.append(e) }
         }
         pairs.remove(pairKey(c.shapeA, c.shapeB))
         let last = contacts.count - 1

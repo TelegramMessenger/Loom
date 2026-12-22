@@ -766,6 +766,30 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(sensorEnds, 1)
     }
 
+    func testContactAndSensorEndEventsRespectThePerStepLimit() {
+        let w = world()
+        w.def.gravity = .zero
+        w.def.limits.maxEventsPerStep = 1
+        let sensor = w.createBody(.init(type: .static))
+        w.addShape(sensor, .box(halfExtents: V3(1.5, 1.5, 1.5)), P3ShapeDef(isSensor: true))
+        let solid = w.createBody(.init(type: .static, position: V3(10, 0, 0)))
+        w.addShape(solid, .box(halfExtents: V3(1.5, 1.5, 1.5)), P3ShapeDef(enableEvents: true))
+        for x: Float in [-1, 0, 1] {
+            let a = w.createBody(.init(position: V3(x, 0, 0)))
+            w.addShape(a, .sphere(radius: 0.2))
+            let b = w.createBody(.init(position: V3(10 + x, 0, 0)))
+            w.addShape(b, .sphere(radius: 0.2))
+        }
+        w.step(1 / 60.0)
+        XCTAssertEqual(w.sensorBeginEventsList.count, 1)
+        XCTAssertEqual(w.beginContactEvents.count, 1)
+        w.setTransform(sensor, position: V3(100, 0, 0), rotation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1))
+        w.setTransform(solid, position: V3(100, 0, 0), rotation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1))
+        w.step(1 / 60.0)
+        XCTAssertEqual(w.sensorEndEventsList.count, 1)
+        XCTAssertEqual(w.endContactEvents.count, 1)
+    }
+
     func testMovingPlatformWakesItsSleepingRider() {
         let w = world()
         let platform = w.createBody(.init(type: .kinematic))
