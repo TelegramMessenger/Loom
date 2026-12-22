@@ -408,6 +408,27 @@ final class HostTests: XCTestCase {
         XCTAssertNil(child.openMenu)
     }
 
+    func testTabScrollsTheFocusedFieldIntoView() throws {
+        let screen = try open("""
+        ScrollView { VStack { TextField("First"); Rect().frame(height: 300); TextField("Last") } }
+        """)
+        var focused: Element?
+        screen.onFieldSync = { field, _ in focused = field?.element }
+        func offset() -> CGFloat? {
+            var node = focused?.parent
+            while let e = node, e.kind != .scroll { node = e.parent }
+            return node?.scrollOffset.y
+        }
+        screen.frame(size, scale: 1, time: 0)
+        screen.key("tab", modifiers: 0)
+        screen.key("tab", modifiers: 0)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertGreaterThan(try XCTUnwrap(offset()), 200)
+        screen.key("tab", modifiers: 1)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(offset(), 0)
+    }
+
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {
         let screen = try open("""
         VStack { TextField("Password").secretField("password").frame(width: 200, height: 100).onChange { emit("changed", newValue.length) } }
