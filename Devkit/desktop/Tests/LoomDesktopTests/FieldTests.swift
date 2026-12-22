@@ -75,6 +75,21 @@ final class FieldTests: XCTestCase {
         XCTAssertNil(field.spot)
     }
 
+    func testFieldRejectsTextItsAllowPatternDoesNotMatch() throws {
+        let (session, field) = try open("""
+        state amount = ""
+        VStack { TextField("Amount", text: $amount).allow("[0-9.,]") }
+        """)
+        type("12", into: field, session)
+        field.edit.select(0..<2)
+        type("abc", into: field, session)
+        field.edit.replace(with: "abc")
+        field.edit.mark(with: "abc")
+        field.edit.unmark()
+        XCTAssertEqual(field.edit.text, "12")
+        XCTAssertEqual(field.edit.selection, 0..<2)
+    }
+
     func testBoundFieldShowsAValueRestoredByItsAction() throws {
         let (session, field) = try open("""
         state code = ""

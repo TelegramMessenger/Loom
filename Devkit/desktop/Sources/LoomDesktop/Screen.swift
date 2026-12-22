@@ -49,6 +49,7 @@ final class Screen: LoomRuntimeDelegate {
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
     private let loadMore = LoomLoadMoreTracker()
+    private var unrevealed: Element?
     private var nested: [String: Screen] = [:]
     private weak var parent: Screen?
     private weak var hoveredChild: Screen?
@@ -184,6 +185,13 @@ final class Screen: LoomRuntimeDelegate {
         let rowGeneration = session.rowGeneration
         session.keptElements = [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, hoverTarget].compactMap { $0 } + dropTargets
         var root = session.layout(in: size)
+        if let e = unrevealed {
+            unrevealed = nil
+            if e === painter.field?.element {
+                reveal(e, pages: false)
+                root = session.layout(in: size)
+            }
+        }
         for _ in 0..<4 {
             let appeared = session.runAppearanceHandlers(), measured = measure()
             guard appeared || measured else { break }
@@ -1456,11 +1464,11 @@ final class Screen: LoomRuntimeDelegate {
         switch name {
         case "enter":
             if e.kind == .codeField || !e.style.secretField.isEmpty { return submit(e, edit.text) }
-            if let action = e.style.onTap {
+            if let action = e.style.onTap, modifiers & 5 == 0 || !Field.multiline(e) {
                 if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
                 return
             }
-            if e.style.lineLimit > 1 { edited(field) { $0.replace(with: "\n") } }
+            if Field.multiline(e) { edited(field) { $0.replace(with: "\n") } }
         case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
         case "left": move(steps ? left() : selection.lowerBound)
@@ -1501,6 +1509,7 @@ final class Screen: LoomRuntimeDelegate {
         guard !fields.isEmpty else { return }
         let at = fields.firstIndex { $0 === painter.field?.element }
         focus(fields[((at ?? (back ? 0 : -1)) + (back ? -1 : 1) + fields.count) % fields.count])
+        unrevealed = painter.field?.element
         if selectAll, let field = painter.field { edited(field) { $0.select(0..<$0.length) } }
     }
 
@@ -1564,11 +1573,11 @@ final class Screen: LoomRuntimeDelegate {
         }
     }
 
-    private func reveal(_ e: Element) {
+    private func reveal(_ e: Element, pages: Bool = true) {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
-            guard scroll.kind.isScroll else { continue }
+            guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
             let frame = window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), port = window(scroll).bounds(CGRect(origin: .zero, size: scroll.frame.size))
             func step(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat { low < from ? low - from : high > to ? min(high - to, low - from) : 0 }
             if scroll.kind == .hscroll {

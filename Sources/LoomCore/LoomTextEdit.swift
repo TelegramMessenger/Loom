@@ -13,6 +13,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     public private(set) var marked: Range<Int>?
     public var limit: Int
     public var multiline: Bool
+    public var allow = ""
     private var origin: Snapshot?
     private var groupStart: Snapshot?
     private var undo: [Snapshot] = []
@@ -208,10 +209,15 @@ public struct LoomTextEdit: Equatable, Sendable {
         origin = nil
     }
 
-    public mutating func replace(_ range: Range<Int>? = nil, with raw: String) {
-        guard let insert = normalizedInput(raw) else { return }
+    @discardableResult
+    public mutating func replace(_ range: Range<Int>? = nil, with raw: String) -> Bool {
+        guard let insert = normalizedInput(raw) else { return false }
         let target = range.map(snapped) ?? marked ?? selection
         let old = snapshot
+        guard LoomTextFilter.allows(allow, insert) else {
+            if let origin, range == nil || target == marked { restore(origin) }
+            return false
+        }
         if let range, let kept = marked, !range.isEmpty || !insert.isEmpty, target.upperBound <= kept.lowerBound || target.lowerBound >= kept.upperBound {
             let made = fitted(insert, target)
             splice(target, made)
@@ -220,16 +226,17 @@ public struct LoomTextEdit: Equatable, Sendable {
             if target.upperBound <= kept.lowerBound { marked = kept.lowerBound + shift..<kept.upperBound + shift }
             anchor = snapped(moved(anchor))
             caret = snapped(moved(caret))
-            return
+            return true
         }
         let made = fitted(insert, target)
-        guard marked != nil || !made.isEmpty || insert.isEmpty else { return }
+        guard marked != nil || !made.isEmpty || insert.isEmpty else { return true }
         let far = made.isEmpty && range != nil && !target.contains(caret)
         let shift = caret >= target.upperBound ? target.count : 0
         splice(target, made)
         caret = snapped(far ? caret - shift : target.lowerBound + made.utf16.count)
         anchor = caret
         if marked != nil { finish() } else { record(old) }
+        return true
     }
 
     public mutating func mark(_ range: Range<Int>? = nil, with raw: String, selected: Range<Int>? = nil) {
@@ -260,6 +267,7 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public mutating func unmark() {
         guard let range = marked else { return }
+        if let origin, !origin.text.utf16.elementsEqual(text.utf16), !LoomTextFilter.allows(allow, self[range]) { return restore(origin) }
         let end = range.lowerBound + fitted(self[range], range).utf16.count
         if end < range.upperBound { erase(end..<range.upperBound) }
         finish()

@@ -39,6 +39,7 @@ final class Field {
         self.since = since
         synced = texts.text(element)
         editor = LoomFieldEditor(text: synced, multiline: Self.multiline(element), limit: Self.limit(element), sessionID: UInt64(session))
+        editor.edit.allow = element.style.allow
     }
 
     static let kinds: Set<NodeKind> = [.textField, .searchField, .tokenField, .codeField]
@@ -76,6 +77,7 @@ final class Field {
         guard let element else { return false }
         edit.limit = Self.limit(element)
         edit.multiline = Self.multiline(element)
+        edit.allow = element.style.allow
         guard element.style.binding != nil || FieldTexts.key(element) != nil else { return false }
         return sync(text: texts.text(element))
     }

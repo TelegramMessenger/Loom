@@ -107,8 +107,8 @@ def replay(app):
         failed |= help_arguments(program, folder, pathlib.Path(work))
         trace, image = pathlib.Path(work, "trace.log"), pathlib.Path(work, "shot.png")
 
-        def draw(steps, scale):
-            command = [program, folder / "demo/input.loom", "--verbose", "--size", "420x560", "--scale", str(scale), *steps, "--shot", image]
+        def draw(steps, scale, document=folder / "demo/input.loom"):
+            command = [program, document, "--verbose", "--size", "420x560", "--scale", str(scale), *steps, "--shot", image]
             done = subprocess.run(command, stderr=subprocess.PIPE, timeout=120, check=True)
             trace.write_bytes(done.stderr)
             return [match for match in map(FIELD.search, lines(trace)) if match]
@@ -157,6 +157,13 @@ def replay(app):
             found = last[2], int(last[3]), int(last[4])
             failed |= found != (text, anchor, caret_at)
             print("same" if found == (text, anchor, caret_at) else "DIFFERENT", name, *found)
+        composer = pathlib.Path(work, "composer.loom")
+        composer.write_text('state note = ""\nVStack { TextField(text: $note).lineLimit(5).onTap { note = "" } }\n', encoding="utf-8")
+        steps = ["--key", "tab", "--type", "a", "--key", "shift-enter", "--type", "b", "--key", "alt-enter", "--type", "c", "--key", "enter", "--type", "d"]
+        typed = [match[2] for match in draw(steps, 1, composer)]
+        sent = r'"a\nb\nc"' in typed and typed[-1] == '"d"'
+        failed |= not sent
+        print("same" if sent else "DIFFERENT", "new line and send", typed[-1])
         for scale in (1, 1.25, 1.5, 2):
             for keys in ([], ["up"] * 11, ["up"] * 11 + ["down"] * 7):
                 draw([*note, "\n".join(["abcd"] * 12), *(v for key in keys for v in ("--key", key))], scale)
