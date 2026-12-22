@@ -160,7 +160,7 @@ public enum LoomLayerSnapshot {
         let shadow = document && layer.shadowPath == nil && layer.shadowOpacity > 0
         if shadow, let color = layer.shadowColor {
             let offset = CGSize(width: layer.shadowOffset.width * scale, height: -layer.shadowOffset.height * scale)
-            context.setShadow(offset: offset, blur: layer.shadowRadius * scale, color: color.copy(alpha: color.alpha * CGFloat(layer.shadowOpacity)))
+            context.setShadow(offset: offset, blur: 2 * layer.shadowRadius * scale, color: color.copy(alpha: color.alpha * CGFloat(layer.shadowOpacity)))
         }
         let grouped = layer.opacity < 1 || cutout || (shadow && (layer as? TextLayer)?.snapshotParagraph == nil)
         if grouped {

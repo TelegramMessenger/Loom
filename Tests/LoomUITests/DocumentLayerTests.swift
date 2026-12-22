@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import XCTest
 import LoomCore
 import LoomCompiler
@@ -31,7 +32,7 @@ final class DocumentLayerTests: XCTestCase {
             let snapshot = try bitmap()
             LoomLayerSnapshot.render(host, in: snapshot, at: origin)
             let reference = try bitmap()
-            reference.setShadow(offset: CGSize(width: 0, height: -scale), blur: 2 * scale, color: NSColor.black.withAlphaComponent(0.4).cgColor)
+            reference.setShadow(offset: CGSize(width: 0, height: -scale), blur: 4 * scale, color: NSColor.black.withAlphaComponent(0.4).cgColor)
             paragraph.draw(in: reference, at: origin)
             XCTAssertEqual(try XCTUnwrap(snapshot.makeImage()?.dataProvider?.data) as Data, try XCTUnwrap(reference.makeImage()?.dataProvider?.data) as Data)
         }
@@ -53,6 +54,46 @@ final class DocumentLayerTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 12 * scale, y: 6 * scale)).alphaComponent, 0)
             XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 12 * scale, y: 12 * scale)).redComponent, 1)
         }
+    }
+
+    func testContentShadowSpreadsAsFarAsInCoreAnimation() throws {
+        let source = """
+        ZStack {
+            ZStack {
+                Rect().fill("#ffffff").frame(width: 80, height: 80)
+            }.shadow(color: "#000000", radius: 12, x: 0, y: 0, opacity: 0.5, path: false)
+        }.frame(width: 160, height: 160)
+        """
+        let doc = try Document(data: LoomCompiler.compile(source).encoded())
+        let host = LoomLayerHost(document: doc, size: CGSize(width: 160, height: 160), trust: .user, scale: 1)
+        let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(LoomLayerSnapshot.image(of: host)))
+        let expected = try coreAnimationImage(of: host.layer)
+        for distance in stride(from: 0, through: 28, by: 4) {
+            let a = try XCTUnwrap(actual.colorAt(x: 120 + distance, y: 80)).alphaComponent
+            let b = try XCTUnwrap(expected.colorAt(x: 120 + distance, y: 80)).alphaComponent
+            XCTAssertEqual(a, b, accuracy: 0.04, "\(distance) px from the edge")
+        }
+    }
+
+    private func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw XCTSkip("no Metal device") }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(layer.bounds.width), height: Int(layer.bounds.height), mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue])
+        renderer.layer = layer
+        renderer.bounds = layer.bounds
+        CATransaction.flush()
+        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+        renderer.addUpdate(layer.bounds)
+        renderer.render()
+        renderer.endFrame()
+        let done = try XCTUnwrap(queue.makeCommandBuffer())
+        done.commit()
+        done.waitUntilCompleted()
+        let image = try XCTUnwrap(CIImage(mtlTexture: texture, options: [.colorSpace: space]))
+        return NSBitmapImageRep(cgImage: try XCTUnwrap(CIContext().createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: space)))
     }
 
     func testOriginalPathKeepsLocalPointsAndRoundCaps() throws {
