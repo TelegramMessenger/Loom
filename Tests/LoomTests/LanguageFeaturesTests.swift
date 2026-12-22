@@ -194,6 +194,28 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testComponentDefaultLambdasKeepTheLocalsOfTheLoopAroundTheCall() throws {
+        let document = try compile("""
+        enum Badge { number(int), none }
+        state rows = [["id": "a", "max": 3], ["id": "b", "max": 1]]
+        component Row(row, badge: Badge = Badge.none,
+                      below = filter([0, 1, 2, 3], x => x < row.max),
+                      label = match(badge, Badge.number, n => "\\(row.id)\\(n)", row.id)) {
+            Text(join(below, ","))
+            Text(label)
+        }
+        VStack {
+            for row, index in rows key row.id { Row(row: row, badge: Badge.number(index)) }
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["0,1,2", "a0", "0", "b1"])
+        runtime.set("rows", .list([.record(["id": .string("c"), "max": .int(2)])]))
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["0,1", "c0"])
+    }
+
     func testTypedRecordsAndEnumCases() throws {
         let document = try compile("""
         type Message { id: string, text: string, date: int? }

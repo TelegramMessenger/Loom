@@ -312,6 +312,7 @@ final class Scope {
             return Self.constantScope
         default:
             let scope = Scope(parent: nil, module: module)
+            scope.localCount = localCount
             scope.params = params
             scope.localTypes = localTypes
             return scope
