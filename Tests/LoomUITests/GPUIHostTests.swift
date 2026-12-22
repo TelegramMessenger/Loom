@@ -104,6 +104,7 @@ final class GPUIHostTests: XCTestCase {
         let siblings = try XCTUnwrap(root.superlayer?.sublayers)
         let index = try XCTUnwrap(siblings.firstIndex { $0 === root })
         XCTAssertTrue(siblings[index - 1] is LoomGPUISurfaceLayer)
+        XCTAssertEqual((siblings[index - 1] as? LoomGPUISurfaceLayer)?.colorspace, CGColorSpace(name: CGColorSpace.sRGB))
         XCTAssertNotNil(root.mask)
         XCTAssertTrue(content.superview?.hitTest(CGPoint(x: 30, y: 30)) === button)
         XCTAssertEqual(renderer.count("create"), 1)

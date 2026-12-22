@@ -89,6 +89,7 @@ final class LoomGPUIWindowSurface {
         let layer = LoomGPUISurfaceLayer()
         layer.isOpaque = false
         layer.anchorPoint = .zero
+        layer.colorspace = LoomRasterSpace.sRGB
         return layer
     }
 
