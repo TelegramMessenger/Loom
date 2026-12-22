@@ -241,6 +241,7 @@ final class CharacterRig3D {
         var previous: [F3] = []
         var rootWorld = F3.zero
         var spec: RigSpring
+        var source: Int
     }
 
     struct GroundHit {
@@ -310,7 +311,7 @@ final class CharacterRig3D {
             || next.locomotion?.run != spec.locomotion?.run || next.locomotion?.idle != spec.locomotion?.idle || next.locomotion?.leanJoint != spec.locomotion?.leanJoint
         spec = next
         if rebind { boundAsset = nil }
-        for i in chains.indices where i < spec.springs.count { chains[i].spec = spec.springs[i] }
+        for i in chains.indices where chains[i].source < spec.springs.count { chains[i].spec = spec.springs[chains[i].source] }
     }
 
     func bind(_ asset: Model3DAsset) {
@@ -377,7 +378,7 @@ final class CharacterRig3D {
                 eyeForward.append(bindRotation(j).inverse.act(F3(0, 0, 1)))
             }
         }
-        for s in spec.springs {
+        for (source, s) in spec.springs.enumerated() {
             var list: [Int] = []
             for name in s.joints {
                 guard let j = named(name) else { break }
@@ -395,7 +396,7 @@ final class CharacterRig3D {
                 lengths.append(length)
             }
             guard !axes.isEmpty else { continue }
-            chains.append(Chain(joints: Array(list.prefix(axes.count + 1)), axes: axes, lengths: lengths, spec: s))
+            chains.append(Chain(joints: Array(list.prefix(axes.count + 1)), axes: axes, lengths: lengths, spec: s, source: source))
         }
         pelvisOffset = 0
         feetReady = false
