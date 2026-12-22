@@ -40,7 +40,11 @@ enum LoomLinkScanner {
             let link: Range<Int>?
             if hasSchemeMark(units, at: atom.upperBound, before: word.upperBound) {
                 link = schemeLink(units, atom, word)
-                if link == nil { return }
+                if link == nil {
+                    cursor = tailEnd(units, from: atom.upperBound + 3, before: word.upperBound)
+                    free = cursor
+                    continue
+                }
             } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 58,
                       atom.count >= 6, text(units, (atom.upperBound - 6) ..< atom.upperBound) == "mailto" {
                 link = mailtoLink(units, at: atom.upperBound, before: word.upperBound)
