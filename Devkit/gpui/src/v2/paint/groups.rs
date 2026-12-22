@@ -217,15 +217,16 @@ impl Painter<'_, '_> {
                 self.level -= 1;
                 self.cache.pages[page].scene = target;
                 drawn?;
-                let side = PAGE as f32;
+                let width = PAGE as f32;
+                let height = self.cache.pages[page].height as f32;
                 uv = [
-                    x as f32 / side,
-                    y as f32 / side,
-                    (x + sw) as f32 / side,
-                    (y + sh) as f32 / side,
+                    x as f32 / width,
+                    y as f32 / height,
+                    (x + sw) as f32 / width,
+                    (y + sh) as f32 / height,
                 ];
                 if masked {
-                    mask_offset = [(sw + 2 * GUTTER) as f32 / side, 0.];
+                    mask_offset = [(sw + 2 * GUTTER) as f32 / width, 0.];
                 }
                 let texture = self.cache.pages[page].texture.clone();
                 (texture.clone(), masked.then_some(texture))
@@ -295,9 +296,9 @@ impl Painter<'_, '_> {
     /// Renders this frame's scratch pages, one pass each, before the frame
     /// that samples them.
     pub(super) fn flush(&mut self) -> Result<()> {
-        let size = dimensions(PAGE, PAGE)?;
         self.cache.pages.sort_by_key(|page| std::cmp::Reverse(page.level));
         for page in &mut self.cache.pages {
+            let size = dimensions(PAGE, page.height)?;
             page.scene.finish();
             let previous = self.renderer.take_scene_texture();
             self.renderer.set_scene_texture(Some(page.texture.clone()));

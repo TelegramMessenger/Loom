@@ -1008,8 +1008,43 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
         // faded over white.
         check(&pixels, 96, 48, 48, [64, 255, 64, 255]);
         assert_eq!(warm.cache.layer_count(), 0);
-        assert_eq!(warm.cache.pooled_pages(), 2);
+        assert_eq!(warm.cache.pooled_pages(256), 2);
+        assert_eq!(warm.cache.pool_bytes(), 4 * 1024 * 1024);
     }
+}
+
+#[test]
+fn tall_group_after_short_group_keeps_its_bottom_edge() {
+    let mut surface = surface(128, 600);
+    for step in 0..6 {
+        let mut list = List::new();
+        list.quad([0., 0., 128., 600.], WHITE);
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., 60., 32.], RED);
+        list.quad([step as f32, 20., 48., 12.], BLUE);
+        list.push(10, &[]);
+        list.push(9, &[F(0.5)]);
+        for _ in 0..2 {
+            list.push(66, &[]);
+            list.quad([64., 0., 60., 580.], WHITE);
+            list.push(67, &[]);
+        }
+        list.quad([64., 0., 60., 580.], RED);
+        list.quad([64. + step as f32, 568., 48., 12.], BLUE);
+        list.push(68, &[]);
+        list.push(68, &[]);
+        list.push(10, &[]);
+        let pixels = surface.read(&list.finish()).unwrap();
+        check(&pixels, 128, 24, 28, [128, 128, 255, 255]);
+        check(&pixels, 128, 88, 578, [128, 128, 255, 255]);
+        check(&pixels, 128, 88, 582, [255, 255, 255, 255]);
+        if step == 0 {
+            assert_eq!(surface.cache.pooled_pages(256), 1);
+            assert_eq!(surface.cache.pooled_pages(2048), 2);
+        }
+    }
+    assert_eq!(surface.cache.pooled_pages(2048), 2);
+    assert_eq!(surface.cache.pool_bytes(), 32 * 1024 * 1024);
 }
 
 #[test]

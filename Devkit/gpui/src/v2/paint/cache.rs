@@ -42,13 +42,13 @@ pub(super) struct Layer {
     used: bool,
 }
 
-/// Side of a scratch page. Groups whose children change every frame are
-/// packed into shared pages that render in one pass per page.
 pub(super) const PAGE: u32 = 2048;
+const SHORT_PAGE_HEIGHT: u32 = 256;
 pub(super) const GUTTER: u32 = 2;
 
 pub(super) struct Page {
     pub level: u32,
+    pub height: u32,
     pub texture: GpuTexture,
     owns_texture: bool,
     pub scene: Scene,
@@ -65,7 +65,7 @@ impl Page {
             self.x = 0;
             self.shelf = 0;
         }
-        if self.x + w > PAGE || self.y + h > PAGE {
+        if self.x + w > PAGE || self.y + h > self.height {
             return None;
         }
         let at = (self.x + GUTTER, self.y + GUTTER);
@@ -131,8 +131,8 @@ impl Cache {
     }
 
     #[cfg(test)]
-    pub(in crate::v2) fn pooled_pages(&self) -> usize {
-        self.pool.get(&(PAGE, PAGE)).map_or(0, Vec::len)
+    pub(in crate::v2) fn pooled_pages(&self, height: u32) -> usize {
+        self.pool.get(&(PAGE, height)).map_or(0, Vec::len)
     }
 
     #[cfg(test)]
@@ -199,7 +199,7 @@ impl Cache {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
             if page.owns_texture {
-                self.give((PAGE, PAGE), page.texture);
+                self.give((PAGE, page.height), page.texture);
             }
         }
         let mut freed = 0usize;
@@ -267,7 +267,8 @@ impl Cache {
         w: u32,
         h: u32,
     ) -> Result<Option<(usize, u32, u32)>> {
-        if w + 2 * GUTTER > PAGE || h + 2 * GUTTER > PAGE {
+        let padded_height = h + 2 * GUTTER;
+        if w + 2 * GUTTER > PAGE || padded_height > PAGE {
             return Ok(None);
         }
         let last = self.pages.iter().rposition(|page| page.level == level);
@@ -279,19 +280,27 @@ impl Cache {
         let shared = if last.is_none() && level >= 2 {
             self.pages
                 .iter()
-                .find(|page| page.level == level - 2)
-                .map(|page| page.texture.clone())
+                .find(|page| page.level == level - 2 && page.height >= padded_height)
         } else {
             None
         };
         let owns_texture = shared.is_none();
-        let texture = match shared.or_else(|| self.take((PAGE, PAGE))) {
+        let (height, texture) = if let Some(page) = shared {
+            (page.height, Some(page.texture.clone()))
+        } else if let Some(texture) = self.take((PAGE, PAGE)) {
+            (PAGE, Some(texture))
+        } else if last.is_none() && padded_height <= SHORT_PAGE_HEIGHT {
+            (SHORT_PAGE_HEIGHT, self.take((PAGE, SHORT_PAGE_HEIGHT)))
+        } else {
+            (PAGE, None)
+        };
+        let texture = match texture {
             Some(texture) => texture,
             None => {
                 // Rendering an empty scene allocates a private render target.
                 let previous = renderer.take_scene_texture();
                 renderer.set_scene_texture(None);
-                let result = renderer.render_scene(&Scene::default(), dimensions(PAGE, PAGE)?);
+                let result = renderer.render_scene(&Scene::default(), dimensions(PAGE, height)?);
                 let texture = renderer.take_scene_texture();
                 renderer.set_scene_texture(previous);
                 result?;
@@ -300,6 +309,7 @@ impl Cache {
         };
         let mut page = Page {
             level,
+            height,
             texture,
             owns_texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
