@@ -215,4 +215,33 @@ import XCTest
         XCTAssertNil(drawer.view.hitTest(NSPoint(x: 600, y: 100)))
         XCTAssertNil(drawer.view.hitTest(NSPoint(x: 100, y: 100)))
     }
+
+    func testKeyMonitorSwallowsPlainKeysAndEscapeInsteadOfForwardingThem() throws {
+        final class RecordingWindow: NSWindow {
+            var seenKeyCodes: [UInt16] = []
+            override var canBecomeKey: Bool { true }
+            override func sendEvent(_ event: NSEvent) {
+                if event.type == .keyDown { seenKeyCodes.append(event.keyCode) }
+                super.sendEvent(event)
+            }
+        }
+        LoomDrawer.reducesMotion = { true }
+        let window = RecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        window.contentView = root
+        window.makeKeyAndOrderFront(nil)
+        windows.append(window)
+        let drawer = LoomDrawer(content: try page())
+        drawer.present(in: root)
+        defer { drawer.removeImmediately() }
+        let plain = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        let command = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        NSApp.sendEvent(plain)
+        NSApp.sendEvent(command)
+        NSApp.sendEvent(escape)
+        XCTAssertEqual(window.seenKeyCodes, [40])
+        XCTAssertNil(drawer.view.superview)
+    }
 }

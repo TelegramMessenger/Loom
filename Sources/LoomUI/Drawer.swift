@@ -180,7 +180,8 @@ public final class LoomDrawer {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            self?.handleKeyDown(event) ?? event
+            guard let self else { return event }
+            return self.handleKeyDown(event)
         }
     }
 
