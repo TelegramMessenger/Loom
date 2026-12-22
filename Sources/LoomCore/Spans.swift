@@ -40,15 +40,24 @@ public struct LoomRun: Hashable {
             customWeight == nil && color == nil && background == nil && link == nil && emoji == nil && image == nil && quote == nil && backgroundPadding == nil && style == nil && fontName == nil && kern == nil
         }
 
+        private static func sameLink(_ a: String?, _ b: String?) -> Bool {
+            switch (a, b) {
+            case let (a?, b?): return LoomText.identical(a, b)
+            case (nil, nil): return true
+            default: return false
+            }
+        }
+
         @usableFromInline static func == (a: Rare, b: Rare) -> Bool {
-            a === b || (a.customWeight == b.customWeight && a.color == b.color && a.background == b.background && a.link == b.link && a.emoji == b.emoji && a.image == b.image && a.quote == b.quote && a.backgroundPadding == b.backgroundPadding && a.style == b.style && a.fontName == b.fontName && a.kern == b.kern)
+            a === b || (a.customWeight == b.customWeight && a.color == b.color && a.background == b.background && sameLink(a.link, b.link) && a.emoji == b.emoji && a.image == b.image && a.quote == b.quote && a.backgroundPadding == b.backgroundPadding && a.style == b.style && a.fontName == b.fontName && a.kern == b.kern)
         }
 
         @usableFromInline func hash(into h: inout Hasher) {
             h.combine(customWeight)
             h.combine(color)
             h.combine(background)
-            h.combine(link)
+            h.combine(link?.utf8.count)
+            if let link { for byte in link.utf8 { h.combine(byte) } }
             h.combine(emoji)
             h.combine(image)
             h.combine(quote)
