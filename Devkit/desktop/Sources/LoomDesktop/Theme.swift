@@ -238,7 +238,9 @@ enum Log {
     static var verbose = false
     private static var seen = Set<String>()
 
-    static func missing(_ kind: String, _ name: String) { note("missing \(kind): \(name)") }
+    static func missing(_ kind: String, _ name: String) {
+        if verbose { note("missing \(kind): \(name)") }
+    }
 
     static func note(_ text: String) {
         guard verbose, seen.insert(text).inserted else { return }

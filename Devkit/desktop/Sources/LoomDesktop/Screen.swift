@@ -274,21 +274,36 @@ final class Screen: LoomRuntimeDelegate {
         return found
     }
 
-    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
-        let s = e.style
-        if s.hidden { return nil }
-        if e.kind.isTransparent {
-            for c in Painter.children(e).reversed() { if let found = hit(c, p, match) { return found } }
-            return nil
+    private func hitChildren(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        var found: (element: Element, local: CGPoint)?
+        painter.forEachShown(e, backwards: true) { child, look in
+            found = hit(child, look, p, match)
+            return found == nil
         }
-        guard let back = Painter.pose(e).inverse else { return nil }
-        let local = back.apply(p)
-        let inside = CGRect(origin: .zero, size: e.frame.size).contains(local)
-        if !inside && (e.kind.isScroll || s.clip) { return nil }
-        let within = e.kind.isScroll ? CGPoint(x: local.x + e.scrollOffset.x, y: local.y + e.scrollOffset.y) : local
-        for c in Painter.children(e).reversed() { if let found = hit(c, within, match) { return found } }
+        return found
+    }
+
+    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        let look = painter.look(e)
+        return look.hidden ? nil : hit(e, look, p, match)
+    }
+
+    private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        if e.kind.isTransparent { return hitChildren(e, p, match) }
+        let frame = e.frame, local: CGPoint
+        if look.moves(e) {
+            guard let back = Painter.pose(e).inverse else { return nil }
+            local = back.apply(p)
+        } else {
+            local = CGPoint(x: p.x.native - frame.origin.x.native, y: p.y.native - frame.origin.y.native)
+        }
+        let x = local.x.native, y = local.y.native
+        let inside = x >= 0 && y >= 0 && x < frame.size.width.native && y < frame.size.height.native
+        if !inside && look.bounded { return nil }
+        let within = e.kind.isScroll ? CGPoint(x: x + e.scrollOffset.x.native, y: y + e.scrollOffset.y.native) : local
+        if let found = hitChildren(e, within, match) { return found }
         guard inside else { return nil }
-        if s.roundHit {
+        if e.style.roundHit {
             let radius = min(e.frame.width, e.frame.height) / 2
             guard hypot(local.x - e.frame.width / 2, local.y - e.frame.height / 2) <= radius else { return nil }
         }

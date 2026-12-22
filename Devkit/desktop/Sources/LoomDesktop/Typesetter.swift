@@ -121,7 +121,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var lineHeight: Double?
     }
 
-    var palette: Palette
+    var palette: Palette { didSet { generation += 1 } }
+    private(set) var generation = 0
     let images: Images
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
@@ -154,6 +155,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         blocks[key] = made
         return made
     }
+
+    func keep(_ block: TextBlock) { block.stamp = frame }
 
     func line(_ text: String, _ face: Face, _ ink: Ink, width: Double = .infinity) -> TextBlock {
         block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1))
