@@ -68,7 +68,7 @@ public struct SpringRest: Equatable, Sendable {
 
         let root = difference.squareRoot()
         let fast = -decay - root
-        let slow = -decay + root
+        let slow = (stiffness / mass) / fast
         let c1 = (v0 - fast * x0) / (slow - fast)
         let c2 = x0 - c1
         return SpringRest.search(from: 0, scale: 1 / -slow) { t in
