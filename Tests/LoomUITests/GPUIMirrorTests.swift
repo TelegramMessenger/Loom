@@ -785,6 +785,37 @@ final class GPUIMirrorTests: XCTestCase {
         }
     }
 
+    func testOpaqueDisplayImagesUploadTheirStoredPixels() throws {
+        let format = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        func picture() throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 100, height: 64, bitsPerComponent: 8, bytesPerRow: 448,
+                                                  space: LoomRasterSpace.sRGB, bitmapInfo: format))
+            context.setFillColor(CGColor(srgbRed: 1, green: 0.5, blue: 0.25, alpha: 1))
+            context.fill(rect(10, 10, 40, 30))
+            return try XCTUnwrap(context.makeImage())
+        }
+        let source = try picture()
+        let images = GPUIDisplayImages()
+        let display = images.matching(source)
+        XCTAssertTrue(images.matching(display) === display)
+        XCTAssertTrue(images.matching(try picture()) === display)
+        XCTAssertEqual(display.alphaInfo, .noneSkipFirst)
+        let layer = box(0, 0, 40, 40)
+        func upload(_ image: CGImage) throws -> (stride: Int, rows: [UInt8]) {
+            layer.contents = image
+            record()
+            let upload = try XCTUnwrap(sink.uploads.first)
+            let pixels = [UInt8](upload.bgra)
+            let rows = (0 ..< upload.height).flatMap { pixels[($0 * upload.bytesPerRow) ..< ($0 * upload.bytesPerRow + upload.width * 4)] }
+            return (upload.bytesPerRow, rows)
+        }
+        let drawn = try upload(source), stored = try upload(display)
+        XCTAssertEqual(drawn.stride, 400)
+        XCTAssertEqual(stored.stride, 448)
+        XCTAssertEqual(stored.rows, drawn.rows)
+        XCTAssertTrue(stride(from: 3, to: stored.rows.count, by: 4).allSatisfy { stored.rows[$0] == 255 })
+    }
+
     func testDisplayImageLookupDoesNotRetainImages() throws {
         let images = GPUIDisplayImages()
         weak var released: CGImage?
