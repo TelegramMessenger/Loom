@@ -149,6 +149,14 @@ public final class LoomLayoutSession {
         let scroll: Element
         let offset: CGFloat
         var rows: [PlacedRow]
+        var needsSorting = false
+
+        mutating func append(_ row: PlacedRow, top: CGFloat) {
+            if !needsSorting, let previous = rows.last, top < previous.position + previous.translation {
+                needsSorting = true
+            }
+            rows.append(row)
+        }
     }
 
     private struct RowAnchor {
@@ -184,14 +192,16 @@ public final class LoomLayoutSession {
             guard offset > 0.5 || placed.scroll.anchorsBottom, placed.height > 0.5,
                   top + placed.height > offset + 0.5, top < offset + placed.scroll.frame.height else { continue }
             if let index = known[ObjectIdentifier(placed.scroll)] {
-                visible[index].rows.append(placed)
+                visible[index].append(placed, top: top)
             } else {
                 known[ObjectIdentifier(placed.scroll)] = visible.count
                 visible.append(VisibleRows(scroll: placed.scroll, offset: offset, rows: [placed]))
             }
         }
         for index in visible.indices {
-            visible[index].rows.sort { $0.position + $0.translation < $1.position + $1.translation }
+            if visible[index].needsSorting {
+                visible[index].rows.sort { $0.position + $0.translation < $1.position + $1.translation }
+            }
             visible[index].rows.removeLast(max(0, visible[index].rows.count - Self.anchorCandidateLimit))
         }
         return visible
@@ -199,20 +209,25 @@ public final class LoomLayoutSession {
 
     private func stableAnchors(among visible: [VisibleRows], in viewport: CGSize) -> [RowAnchor] {
         guard !visible.isEmpty else { return [] }
-        let lists = Set(visible.flatMap { $0.rows.map { ObjectIdentifier($0.rows) } })
+        var lists = Set<ObjectIdentifier>()
+        for group in visible {
+            for placed in group.rows { lists.insert(ObjectIdentifier(placed.rows)) }
+        }
         var windows: [ObjectIdentifier: RowWindow] = [:]
         for rows in runtime.lazyForEaches where lists.contains(ObjectIdentifier(rows)) && !rows.isConcealed {
             windows[ObjectIdentifier(rows)] = RowWindow(rows, in: viewport)
         }
         return visible.compactMap { visible in
-            let survivors = visible.rows.compactMap { placed -> (placed: PlacedRow, index: Int, position: CGFloat)? in
+            func survivingRow(_ candidate: Int) -> (index: Int, position: CGFloat)? {
+                let placed = visible.rows[candidate]
                 guard let window = windows[ObjectIdentifier(placed.rows)], window.scroll === visible.scroll,
                       let index = placed.rows.index(ofRealizedRow: placed.row) else { return nil }
-                return (placed, index, window.position(of: index) + placed.translation)
+                return (index, window.position(of: index) + placed.translation)
             }
-            guard let stable = LoomListAnchor.stablePosition(count: survivors.count, at: { survivors[$0].position }) else { return nil }
-            let (placed, index, _) = survivors[stable]
-            return RowAnchor(rows: placed.rows, scroll: visible.scroll, element: placed.row, row: index, distance: 0, position: placed.position, offset: visible.offset)
+            guard let stable = LoomListAnchor.stablePosition(count: visible.rows.count, at: { survivingRow($0)?.position }),
+                  let row = survivingRow(stable) else { return nil }
+            let placed = visible.rows[stable]
+            return RowAnchor(rows: placed.rows, scroll: visible.scroll, element: placed.row, row: row.index, distance: 0, position: placed.position, offset: visible.offset)
         }
     }
 
