@@ -15,6 +15,30 @@ final class HostTests: XCTestCase {
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
     }
 
+    func testControlClickUsesThePlatformContextMenuGesture() throws {
+        let screen = try open("""
+        Rect().fillWidth().fillHeight()
+            .onTap { emit("tap", contains(modifiers, "ctrl")) }
+            .onMenu { emit("menu") }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(name + (args.first.map { " " + $0.text } ?? ""))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        screen.down(point, button: 0, clicks: 1, modifiers: 2)
+        screen.up(point, button: 0, clicks: 1, modifiers: 2)
+        screen.down(point, button: 1, clicks: 1, modifiers: 2)
+        screen.up(point, button: 1, clicks: 1, modifiers: 2)
+        #if os(macOS)
+        XCTAssertEqual(events, ["tap false", "menu", "menu"])
+        #else
+        XCTAssertEqual(events, ["tap false", "tap true", "menu"])
+        #endif
+    }
+
     func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("""
         VStack {
@@ -118,10 +142,13 @@ final class HostTests: XCTestCase {
         screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
         screen.frame(size, scale: 1, time: 0)
         let end = CGPoint(x: 150, y: 50)
+        let start = CGPoint(x: 8, y: 50)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.move(end, held: true)
-        screen.up(end, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(edits, [["1", "1"], ["3", "3"]])
+        screen.move(end, held: true)
+        screen.move(start, held: true)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
     }
 
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {
@@ -134,7 +161,21 @@ final class HostTests: XCTestCase {
         screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         screen.frame(size, scale: 1, time: 0)
         click(screen)
-        XCTAssertEqual(events, ["changed 0 0", "tap"])
+        click(screen)
+        XCTAssertEqual(events, ["changed 0 0", "tap", "tap"])
+    }
+
+    func testBoundToggleTakesBothClicksBeforeRedraw() throws {
+        let screen = try open("""
+        state enabled = false
+        Toggle(isOn: $enabled).frame(width: 200, height: 100).onChange { emit("changed", enabled) }
+        """)
+        var events: [String] = []
+        screen.emitted = { _, args in events.append(args.first?.text ?? ""); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        click(screen)
+        XCTAssertEqual(events, ["true", "false"])
     }
 
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
