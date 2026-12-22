@@ -163,6 +163,10 @@ extension LoomScenePlugin {
                 hasher.combine(v.z.bitPattern)
                 hasher.combine(v.w.bitPattern)
             }
+            hasher.combine(n.mesh === box)
+            hasher.combine(n.mesh === plane)
+            hasher.combine(n.lo)
+            hasher.combine(n.hi)
         }
         hasher.combine(count)
         let signature = hasher.finalize()
