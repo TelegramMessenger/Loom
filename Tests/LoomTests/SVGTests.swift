@@ -4,6 +4,15 @@ import LoomGeometry
 @testable import LoomCore
 
 final class SVGTests: XCTestCase {
+    func testMalformedAttributesAreRejected() {
+        XCTAssertThrowsError(try LoomSVG.compile(#"<svg viewBox="0 0 1 1" viewBox="0 0 2 2"></svg>"#)) { error in
+            XCTAssertEqual((error as? SVGError)?.message, "duplicate attribute viewBox")
+        }
+        XCTAssertThrowsError(try LoomSVG.compile(#"<svg viewBox></svg>"#)) { error in
+            XCTAssertEqual((error as? SVGError)?.message, "unquoted attribute viewBox")
+        }
+    }
+
     func vector(_ svg: String, limits: VectorLimits = .app) throws -> (VectorContent, [String]) {
         let (v, w) = try LoomSVG.compile(svg, limits: limits)
         return (v.content, w)

@@ -151,8 +151,9 @@ struct XMLReader {
                     if bytes[i] == UInt8(ascii: ">") { i += 1; break }
                     if starts("/>") { i += 2; closed = true; break }
                     let key = try name()
+                    guard attrs[key] == nil else { throw SVGError(message: "duplicate attribute \(key)") }
                     skipSpace()
-                    guard i < bytes.count, bytes[i] == UInt8(ascii: "=") else { attrs[key] = ""; continue }
+                    guard i < bytes.count, bytes[i] == UInt8(ascii: "=") else { throw SVGError(message: "unquoted attribute \(key)") }
                     i += 1
                     skipSpace()
                     guard i < bytes.count, bytes[i] == UInt8(ascii: "\"") || bytes[i] == UInt8(ascii: "'") else { throw SVGError(message: "unquoted attribute \(key)") }
