@@ -51,11 +51,11 @@ public enum LoomShaderCode {
                 }
             case 117:
                 if let index = scanner.matchArgsSubscript(at: i) {
-                    count = max(count, index + 1)
+                    count = max(count, min(index, 7) + 1)
                 }
             case 108:
                 if let index = scanner.matchLoomArg(at: i) {
-                    count = max(count, index + 1)
+                    count = max(count, min(index, 7) + 1)
                 } else if let index = scanner.matchLoomColor(at: i) {
                     colors.insert(index)
                 }
