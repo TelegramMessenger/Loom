@@ -1,6 +1,8 @@
 import AppKit
 import QuartzCore
 import LoomCore
+@_exported import struct LoomCore.LoomMenuEntry
+@_exported import enum LoomCore.LoomMenuNavigation
 
 public final class LoomMenuShadowLayer: CALayer {
     static let inset: CGFloat = 40
@@ -562,130 +564,46 @@ public enum LoomMenuLayout {
     }
 }
 
-public struct LoomMenuEntry {
-    public var title: String
-    public var enabled: Bool
-    public var separator: Bool
-    public var key: String
-    public var submenu: [LoomMenuEntry]
-    public var data: Value
-    public var menuHeightLimit: CGFloat?
-    public var hovers: Bool
-    public var source: AnyObject?
-    public var inert = false
-    public var picksWithSubmenu = false
-    public var loadSubmenu: ((@escaping ([LoomMenuEntry]) -> Void) -> Void)?
-
-    public init(title: String, enabled: Bool = true, separator: Bool = false, key: String = "", submenu: [LoomMenuEntry] = [], data: Value = .null, hovers: Bool = false, source: AnyObject? = nil, loadSubmenu: ((@escaping ([LoomMenuEntry]) -> Void) -> Void)? = nil) {
-        self.title = title
-        self.enabled = enabled
-        self.separator = separator
-        self.key = key
-        self.submenu = submenu
-        self.data = data
-        self.hovers = hovers
-        self.source = source
-        self.loadSubmenu = loadSubmenu
+private extension LoomMenuNavigation.ReturnKey {
+    init(_ flags: NSEvent.ModifierFlags) {
+        self.init(control: flags.contains(.control), option: flags.contains(.option),
+                  shift: flags.contains(.shift), command: flags.contains(.command))
     }
 
-    public var selectable: Bool { !separator && !inert }
-
-    public var hasSubmenu: Bool { !submenu.isEmpty || loadSubmenu != nil }
-
-    func opensSubmenu(titled title: String, from source: AnyObject?) -> Bool {
-        hasSubmenu && self.source === source && (source != nil || self.title == title)
-    }
-
-    public var searchable: String {
-        String(String.UnicodeScalarView(title.lowercased().unicodeScalars.filter { !$0.properties.isEmojiPresentation })).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    public static func purify(_ entries: [LoomMenuEntry]) -> [LoomMenuEntry] {
-        var result: [LoomMenuEntry] = []
-        result.reserveCapacity(entries.count)
-        for entry in entries {
-            if entry.separator, result.last?.separator ?? true { continue }
-            result.append(entry)
-        }
-        if result.last?.separator == true { result.removeLast() }
-        return result
+    init?(_ event: NSEvent) {
+        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76 else { return nil }
+        self.init(event.modifierFlags)
     }
 }
 
-public enum LoomMenuNavigation {
-    public static func next(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
-        step(entries, from: selected, forward: true, wrap: false)
-    }
-
-    public static func previous(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
-        step(entries, from: selected, forward: false, wrap: false)
-    }
-
-    static func step(_ entries: [LoomMenuEntry], from selected: Int?, forward: Bool, wrap: Bool) -> Int? {
-        var index = selected ?? (forward ? -1 : entries.count)
-        for _ in entries.indices {
-            index += forward ? 1 : -1
-            if !entries.indices.contains(index) {
-                guard wrap else { return selected }
-                index = forward ? 0 : entries.count - 1
-            }
-            if entries[index].selectable && (!wrap || entries[index].enabled) { return index }
-        }
-        return nil
-    }
-
-    public static func search(_ entries: [LoomMenuEntry], query: String, enabledOnly: Bool = false) -> Int? {
-        let query = query.lowercased()
-        return entries.firstIndex(where: { $0.selectable && (!enabledOnly || $0.enabled) && $0.searchable.hasPrefix(query) })
-    }
-
-    public static func keyEquivalent(_ entries: [LoomMenuEntry], key: String) -> Int? {
-        entries.lastIndex(where: { $0.selectable && $0.key == key })
-    }
-
+extension LoomMenuNavigation {
     public static func returnKeyEquivalent(key: String, modifiers: NSEvent.ModifierFlags) -> String? {
-        guard key == "\r" || key == "\u{3}" else { return nil }
-        var result = ""
-        for (flag, symbol): (NSEvent.ModifierFlags, String) in [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")] {
-            if modifiers.contains(flag) { result += symbol }
-        }
-        return result + (key == "\r" ? "↩" : "⌤")
+        ReturnKey(modifiers).label(for: key)
     }
 
     static func returnKeyEquivalent(_ entries: [LoomMenuEntry], for event: NSEvent) -> Int? {
-        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
-              let key = returnKeyEquivalent(key: "\r", modifiers: event.modifierFlags) else { return nil }
-        return entries.firstIndex { entry in
-            entry.selectable && entry.enabled && !entry.hasSubmenu
-                && (entry.key == key || entry.key == String(key.dropLast()) + "⌤")
-        }
+        ReturnKey(event)?.match(in: entries)
     }
 
     static func returnKeySelection(_ entries: [LoomMenuEntry], selected: Int?, event: NSEvent) -> Int? {
-        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76 else { return nil }
-        if let row = returnKeyEquivalent(entries, for: event) { return event.isARepeat ? nil : row }
-        guard event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
-              let selected, entries.indices.contains(selected), entries[selected].selectable, entries[selected].enabled else { return nil }
-        return selected
+        ReturnKey(event)?.selection(in: entries, selected: selected, isRepeat: event.isARepeat)
     }
 
     public static func keyEquivalent(for event: NSEvent) -> String? {
         guard event.modifierFlags.contains(.command) else { return nil }
-        let character = event.characters?.lowercased() ?? ""
-        if let scalar = character.unicodeScalars.first, ("!"..."~").contains(scalar) {
-            return ["s", "c", "r", "e"].contains(character) ? "⌘" + character.uppercased() : nil
-        }
+        let fallback: String?
         switch event.keyCode {
-        case 1: return "⌘S"
-        case 8: return "⌘C"
-        case 15: return "⌘R"
-        case 14: return "⌘E"
-        default: return nil
+        case 1: fallback = "⌘S"
+        case 8: fallback = "⌘C"
+        case 15: fallback = "⌘R"
+        case 14: fallback = "⌘E"
+        default: fallback = nil
         }
+        return commandKey(characters: event.characters ?? "", fallback: fallback)
     }
 
     public static func typed(_ event: NSEvent) -> String {
-        (event.characters ?? "").trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        typed(event.characters ?? "")
     }
 }
 

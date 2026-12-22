@@ -1,0 +1,129 @@
+import Foundation
+
+public struct LoomMenuEntry {
+    public var title: String
+    public var enabled: Bool
+    public var separator: Bool
+    public var key: String
+    public var submenu: [LoomMenuEntry]
+    public var data: Value
+    public var menuHeightLimit: CGFloat?
+    public var hovers: Bool
+    public var source: AnyObject?
+    public var inert = false
+    public var picksWithSubmenu = false
+    public var loadSubmenu: ((@escaping ([LoomMenuEntry]) -> Void) -> Void)?
+
+    public init(title: String, enabled: Bool = true, separator: Bool = false, key: String = "", submenu: [LoomMenuEntry] = [], data: Value = .null, hovers: Bool = false, source: AnyObject? = nil, loadSubmenu: ((@escaping ([LoomMenuEntry]) -> Void) -> Void)? = nil) {
+        self.title = title
+        self.enabled = enabled
+        self.separator = separator
+        self.key = key
+        self.submenu = submenu
+        self.data = data
+        self.hovers = hovers
+        self.source = source
+        self.loadSubmenu = loadSubmenu
+    }
+
+    public var selectable: Bool { !separator && !inert }
+
+    public var hasSubmenu: Bool { !submenu.isEmpty || loadSubmenu != nil }
+
+    package func opensSubmenu(titled title: String, from source: AnyObject?) -> Bool {
+        hasSubmenu && self.source === source && (source != nil || self.title == title)
+    }
+
+    public var searchable: String {
+        String(String.UnicodeScalarView(title.lowercased().unicodeScalars.filter { !$0.properties.isEmojiPresentation })).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func purify(_ entries: [LoomMenuEntry]) -> [LoomMenuEntry] {
+        var result: [LoomMenuEntry] = []
+        result.reserveCapacity(entries.count)
+        for entry in entries {
+            if entry.separator, result.last?.separator ?? true { continue }
+            result.append(entry)
+        }
+        if result.last?.separator == true { result.removeLast() }
+        return result
+    }
+}
+
+public enum LoomMenuNavigation {
+    public static func next(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
+        step(entries, from: selected, forward: true, wrap: false)
+    }
+
+    public static func previous(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
+        step(entries, from: selected, forward: false, wrap: false)
+    }
+
+    package static func step(_ entries: [LoomMenuEntry], from selected: Int?, forward: Bool, wrap: Bool) -> Int? {
+        var index = selected ?? (forward ? -1 : entries.count)
+        for _ in entries.indices {
+            index += forward ? 1 : -1
+            if !entries.indices.contains(index) {
+                guard wrap else { return selected }
+                index = forward ? 0 : entries.count - 1
+            }
+            if entries[index].selectable && (!wrap || entries[index].enabled) { return index }
+        }
+        return nil
+    }
+
+    public static func search(_ entries: [LoomMenuEntry], query: String, enabledOnly: Bool = false) -> Int? {
+        let query = query.lowercased()
+        return entries.firstIndex(where: { $0.selectable && (!enabledOnly || $0.enabled) && $0.searchable.hasPrefix(query) })
+    }
+
+    public static func keyEquivalent(_ entries: [LoomMenuEntry], key: String) -> Int? {
+        entries.lastIndex(where: { $0.selectable && $0.key == key })
+    }
+
+    package struct ReturnKey {
+        private let prefix: String
+
+        package init(control: Bool, option: Bool, shift: Bool, command: Bool) {
+            var prefix = ""
+            if control { prefix += "⌃" }
+            if option { prefix += "⌥" }
+            if shift { prefix += "⇧" }
+            if command { prefix += "⌘" }
+            self.prefix = prefix
+        }
+
+        package func label(for key: String) -> String? {
+            switch key {
+            case "\r": return prefix + "↩"
+            case "\u{3}": return prefix + "⌤"
+            default: return nil
+            }
+        }
+
+        package func match(in entries: [LoomMenuEntry]) -> Int? {
+            let enter = prefix + "⌤"
+            let returnKey = prefix + "↩"
+            return entries.firstIndex { entry in
+                entry.selectable && entry.enabled && !entry.hasSubmenu && (entry.key == returnKey || entry.key == enter)
+            }
+        }
+
+        package func selection(in entries: [LoomMenuEntry], selected: Int?, isRepeat: Bool) -> Int? {
+            if let row = match(in: entries) { return isRepeat ? nil : row }
+            guard prefix.isEmpty, let selected, entries.indices.contains(selected),
+                  entries[selected].selectable, entries[selected].enabled else { return nil }
+            return selected
+        }
+    }
+
+    package static func commandKey(characters: String, fallback: String?) -> String? {
+        let character = characters.lowercased()
+        guard let scalar = character.unicodeScalars.first, ("!"..."~").contains(scalar) else { return fallback }
+        return ["s", "c", "r", "e"].contains(character) ? "⌘" + character.uppercased() : nil
+    }
+
+    package static func typed(_ characters: String) -> String {
+        characters.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    }
+}
