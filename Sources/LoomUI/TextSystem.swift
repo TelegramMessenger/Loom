@@ -491,7 +491,7 @@ final class TextBox {
         return self
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, below top: CGFloat = -.infinity) {
+    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, within visible: ClosedRange<CGFloat>? = nil) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
             return
@@ -524,9 +524,9 @@ final class TextBox {
             if restore { ctx.restoreGState() }
             return
         }
-        let spans = top > -.infinity ? inkSpans() : []
+        let spans = visible != nil ? inkSpans() : []
         for (i, (line, o)) in zip(lines, origins).enumerated() {
-            if i < spans.count, spans[i].bottom < top { continue }
+            if let visible, i < spans.count, spans[i].bottom < visible.lowerBound || spans[i].top > visible.upperBound { continue }
             ctx.textPosition = o
             if recolored {
                 drawRuns(line, at: o, color: color, in: ctx)
@@ -548,6 +548,10 @@ final class TextBox {
     private var drawsLineByLine: Bool {
         key.host == nil && piece == nil && inkColors == nil && spoilers.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty
             && !underlined && !backgrounds.contains { $0.badge }
+    }
+
+    var drawsInBands: Bool {
+        drawsLineByLine && !backgrounds.contains { $0.pill || $0.block }
     }
 
     private func inkSpans(reusing known: ArraySlice<(top: CGFloat, bottom: CGFloat)> = []) -> [(top: CGFloat, bottom: CGFloat)] {

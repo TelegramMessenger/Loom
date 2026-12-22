@@ -713,7 +713,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         return (live == nil ? "raster" : "live", identity?.id, identity?.generation, identity?.paletteIdentity,
                 box.lines, box.origins, box.size, box.string as String, submitted,
-                live.map { $0.contents != nil } ?? (layer.image != nil || layer.hasTiles), layer.contentsScale)
+                live.map { $0.contents != nil } ?? (layer.image != nil || layer.hasTiles || !layer.bands.isEmpty), layer.contentsScale)
     }
     #endif
     private let contextInk: LoomContextInk.DisplayList?
