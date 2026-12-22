@@ -213,6 +213,7 @@ extension TextBox {
 final class LoomTextSelection {
     weak var element: Element?
     var range = NSRange(location: NSNotFound, length: 0)
+    var string: NSString = ""
     weak var anchorElement: Element?
     var anchor: CGPoint?
     var downLocation: CGPoint?
@@ -290,6 +291,7 @@ extension LoomView {
         let previous = textSelection.element
         textSelection.element = range.location == NSNotFound ? nil : e
         textSelection.range = textSelection.element == nil ? NSRange(location: NSNotFound, length: 0) : range
+        textSelection.string = textSelection.element.flatMap { textBox($0)?.string } ?? ""
         renderer.selectionHolder = textSelection.element
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -300,6 +302,11 @@ extension LoomView {
         if let e = textSelection.element {
             (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
         }
+    }
+
+    func dropStaleTextSelection() {
+        guard let box = textSelection.element?.textLayout as? TextBox, !box.string.isEqual(textSelection.string) else { return }
+        setTextSelection(nil, NSRange(location: NSNotFound, length: 0))
     }
 
     func preservesSelection(on target: Element) -> Bool {

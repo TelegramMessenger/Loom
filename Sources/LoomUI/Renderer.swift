@@ -1605,6 +1605,7 @@ final class Renderer {
 
     func renderScroll(_ scroll: Element, host: CALayer, offset: CGPoint = .zero, removed: [Element] = [], asyncText: Bool) {
         (hostView as? LoomView)?.invalidateRenderedText()
+        (hostView as? LoomView)?.dropStaleTextSelection()
         scopedRenders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1710,6 +1711,7 @@ final class Renderer {
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
         (hostView as? LoomView)?.invalidateRenderedText()
+        (hostView as? LoomView)?.dropStaleTextSelection()
         renders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1834,6 +1836,7 @@ final class Renderer {
             if !outer, !l.motionActionless { outer = true }
         }
         (hostView as? LoomView)?.invalidateRenderedText()
+        (hostView as? LoomView)?.dropStaleTextSelection()
         motionRenders &+= 1
         animation = 0
         animatesEverything = false
