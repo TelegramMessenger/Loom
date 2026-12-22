@@ -128,6 +128,13 @@ typedef struct {
     bool next, previous;
 } LoomTransport;
 typedef struct { uint32_t connectivity, cost; bool known; } LoomNetwork;
+bool loom_notify_icon_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code));
+void loom_notify_icon_icon(const char *_Nonnull name);
+void loom_notify_icon_tooltip(const char *_Nonnull text);
+void loom_notify_icon_item(uint32_t depth, uint32_t command, uint32_t flags, const char *_Nonnull title);
+bool loom_notify_icon_add(uint32_t id);
+bool loom_notify_icon_modify(uint32_t id);
+void loom_notify_icon_remove(uint32_t id);
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);

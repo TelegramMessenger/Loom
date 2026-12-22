@@ -20,13 +20,13 @@ public final class WindowsPlatform: PlatformServicing {
     public let mediaControls: PlatformMediaControls
     public let input: PlatformInput
     public let network: PlatformNetwork
+    public let application: PlatformApplication
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var cursor: PlatformCursor { base.cursor }
     public var haptics: PlatformHaptics { base.haptics }
     public var sounds: PlatformSounds { base.sounds }
     public var notifications: PlatformNotifications { base.notifications }
     public var sharing: PlatformSharing { base.sharing }
-    public var application: PlatformApplication { base.application }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public var capturePermissions: PlatformCapturePermissions { base.capturePermissions }
@@ -39,9 +39,12 @@ public final class WindowsPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(_ owner: ClipboardOwner, idle: (() -> TimeInterval)? = nil) {
+    init(_ owner: ClipboardOwner, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil) {
         base = Platform.current
         input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
+        application = tray.map { [base] in
+            WindowsStatusApplication(base: base.application, makeStatusItem: StatusItems(owner: $0, title: ProcessInfo.processInfo.processName).make)
+        } ?? base.application
         pasteboard = WindowsPasteboard(Clipboard(owner))
         workspace = WindowsWorkspace(base: base.workspace)
         #if os(Windows)
@@ -84,7 +87,7 @@ public final class WindowsPlatform: PlatformServicing {
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
         loom_input_observe { WindowsPlatform.idle?.inputReceived() }
-        let platform = WindowsPlatform(NativeOwner(), idle: { idle.current })
+        let platform = WindowsPlatform(NativeOwner(), idle: { idle.current }, tray: NativeTray.shared)
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

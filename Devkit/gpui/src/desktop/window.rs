@@ -469,6 +469,8 @@ pub fn loom_host_run(
             load_fonts(cx);
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
+            #[cfg(target_os = "windows")]
+            super::notify_icon::watch(cx);
             #[cfg(target_os = "linux")]
             super::monitors::watch(cx);
             super::idle::watch(cx);
