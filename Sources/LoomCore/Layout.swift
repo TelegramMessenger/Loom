@@ -40,6 +40,7 @@ public final class LayoutEngine {
     }
     private var bandsStacks = false
     public var visibleReflowOnly = false
+    public var measuresVisibleLazyRowsOnly = false
     public var resizeMargin: CGFloat = 250
     private var storedRightToLeft = false
     public var rightToLeft: Bool {
@@ -51,6 +52,8 @@ public final class LayoutEngine {
     private var deferredResize: [Element] = []
     public var holdsHiddenPages = false
     var hiddenPagesWithScrollWork: [Element] = []
+    private var parkedPagers: [Element] = []
+    private var parkedPagerIDs: Set<ObjectIdentifier> = []
 
     public var hasDeferredResize: Bool { !deferredResize.isEmpty }
 
@@ -188,10 +191,12 @@ public final class LayoutEngine {
     }
 
     func visibleBand(_ list: Element, horizontal: Bool, lazyRows: Bool = false) -> (lo: CGFloat, hi: CGFloat)? {
-        let tight = lazyRows && visibleReflowOnly && !horizontal
-        guard visibleResizeOnly || tight else { return nil }
+        let visibleOnly = lazyRows && measuresVisibleLazyRowsOnly
+        let tight = lazyRows && visibleReflowOnly && !horizontal && !visibleOnly
+        guard visibleResizeOnly || tight || visibleOnly else { return nil }
         let active = horizontal ? activeScrollH : activeScrollV
         guard let (scroll, viewport) = active, viewport > 0 else { return nil }
+        if measuresVisibleLazyRowsOnly, (horizontal ? scroll.frame.width : scroll.frame.height) <= 0 { return nil }
         var offset = horizontal ? list.storedStyle.padding.leading : list.storedStyle.padding.top
         var node = list
         while true {
@@ -203,7 +208,7 @@ public final class LayoutEngine {
         }
         var top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offset
         if horizontal, list.storedDirection & Element.directionRTL != 0 { top = list.frame.width - 2 * list.storedStyle.padding.leading - top - viewport }
-        let margin = tight ? 0 : max(resizeMargin, viewport * 0.35)
+        let margin = visibleOnly ? viewport * 0.25 : (tight ? 0 : max(resizeMargin, viewport * 0.35))
         return (top - margin, top + viewport + margin)
     }
 
@@ -212,6 +217,7 @@ public final class LayoutEngine {
     public func layout(_ root: Element, in size: CGSize) {
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
         holdHiddenPages(root)
+        if holdsHiddenPages { revealPendingPagerPages(in: root) }
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
@@ -315,7 +321,7 @@ public final class LayoutEngine {
 
     public func size(_ e: Element, _ p: CGSize) -> CGSize {
         if rightToLeft || e.storedDirection != 0 { resolveDirection(e) }
-        if e.bit(Element.measuredBit) {
+        if e.bit(Element.measuredBit), !LoomRuntime.baselineReachable(e) {
             let m = e.storedProposal
             if m == p || LayoutEngine.answers(e, m, e.measured, e.widthRange, p) { return e.measured }
             if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p) { return e.measured }
@@ -528,8 +534,13 @@ public final class LayoutEngine {
             markMoved(e, to: frame.origin)
         }
         if !e.subtreeNeedsLayout && !e.needsLayout && e.frame.size == frame.size {
-            e.frame = frame
-            return
+            let pendingPage = e.isPager && e.layoutChildren.contains { page in
+                e.pageAttached(page) && (page.measuredFor == nil || page.needsLayout || page.subtreeNeedsLayout || page.resizeDeferred)
+            }
+            if !pendingPage {
+                e.frame = frame
+                return
+            }
         }
         let previousWidth = e.frame.width
         e.frame = frame
@@ -590,6 +601,12 @@ public final class LayoutEngine {
         c.kind == .spacer && (vertical ? c.storedStyle.height : c.storedStyle.width)?.isFinite == true
     }
 
+    private func limitsCross(_ c: Element, vertical: Bool) -> Bool {
+        let s = c.storedStyle
+        if vertical { return s.width?.isFinite == true || s.widthPercent != nil || s.maxWidth != nil }
+        return s.height?.isFinite == true || s.heightPercent != nil || s.maxHeight != nil
+    }
+
     private func isFlexible(_ c: Element, vertical: Bool) -> Bool {
         if isFixedSpacer(c, vertical: vertical) { return false }
         if c.kind == .spacer || c.storedStyle.grow > 0 { return true }
@@ -608,6 +625,21 @@ public final class LayoutEngine {
         case .image, .toggle, .spinner, .circle, .media, .segments, .svg, .radialProgress, .infiniteProgress, .voiceBlob, .fireTimer, .timePicker, .codeField: return true
         default: return c.storedStyle.width?.isFinite == true || c.storedStyle.widthPercent != nil
         }
+    }
+
+    package func asksNaturalWidth(_ e: Element, within root: Element? = nil) -> Bool {
+        var child = e
+        while child !== root, let parent = child.layoutParent {
+            let style = child.storedStyle
+            if style.width?.isFinite == true || style.maxWidth?.isFinite == true { return false }
+            switch parent.kind {
+            case .hlist, .hscroll: return true
+            case .hstack, .button: if !isFlexible(child, vertical: false), !isRigid(child) { return true }
+            default: break
+            }
+            child = parent
+        }
+        return false
     }
 
     static func isBaseline(_ v: Value) -> Bool {
@@ -662,6 +694,9 @@ public final class LayoutEngine {
             case .zstack:
                 childSize = self.size(c, inner)
             case .hstack, .button, .vstack:
+                if rowBaseline, isFlexible(e, vertical: false) || children.contains(where: { isFlexible($0, vertical: false) }) {
+                    return allocatedRowBaseline(e, children, inner, depth: depth).map { top + $0 }
+                }
                 if !e.baselineAligned {
                     var range = MeasureWidthRange.exact
                     _ = arrange(e, inner, place: false, range: &range)
@@ -683,6 +718,39 @@ public final class LayoutEngine {
         default:
             return nil
         }
+    }
+
+    private struct RowProposal: Hashable {
+        let row: ObjectIdentifier
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    private var baselineSlots: [RowProposal: [CGSize]]?
+
+    private func allocatedRowBaseline(_ e: Element, _ children: [Element], _ inner: CGSize, depth: Int) -> CGFloat? {
+        let key = RowProposal(row: ObjectIdentifier(e), width: inner.width, height: inner.height)
+        let sizes: [CGSize]
+        if let saved = baselineSlots?[key], saved.count == children.count {
+            sizes = saved
+        } else {
+            var scratch = takeStackScratch(children.count)
+            defer { scratchBuffers.append(scratch) }
+            var range = MeasureWidthRange.exact
+            let spacing = e.storedStyle.spacing ?? (e.kind == .button ? 6 : 8)
+            _ = stack(e, children, inner, vertical: false, spacing: spacing, pass: .childSizes, origin: .zero,
+                      range: &range, sizes: &scratch.sizes, indices: &scratch.indices)
+            sizes = Array(scratch.sizes.prefix(children.count))
+            baselineSlots?[key] = sizes
+        }
+        let first = children.firstIndex { $0.storedStyle.alignSelfValue == nil } ?? 0
+        guard let baseline = firstBaseline(children[first], sizes[first], depth: depth + 1) else { return nil }
+        var ascent = max(0, baseline)
+        for i in children.indices where i != first && children[i].storedStyle.alignSelfValue == nil {
+            let size = sizes[i]
+            ascent = max(ascent, firstBaseline(children[i], size, depth: depth + 1) ?? size.height)
+        }
+        return ascent
     }
 
     private func justifiedStart(_ e: Element, _ free: CGFloat) -> CGFloat {
@@ -775,7 +843,7 @@ public final class LayoutEngine {
             return CGSize(width: count * 68 + 6, height: e.storedStyle.compact ? 30 : 40)
         case .scroll:
             let prevScrollV = activeScrollV
-            if visibleResizeOnly || visibleReflowOnly, inner.height.isFinite { activeScrollV = (e, inner.height) }
+            if visibleResizeOnly || visibleReflowOnly || measuresVisibleLazyRowsOnly, inner.height.isFinite { activeScrollV = (e, inner.height) }
             defer { activeScrollV = prevScrollV }
             let children = e.layoutChildren
             let p = CGSize(width: inner.width, height: .infinity)
@@ -826,7 +894,7 @@ public final class LayoutEngine {
             return pager(e, inner, place: place, origin: origin)
         case .hscroll:
             let prevScrollH = activeScrollH
-            if visibleResizeOnly, inner.width.isFinite { activeScrollH = (e, inner.width) }
+            if visibleResizeOnly || measuresVisibleLazyRowsOnly, inner.width.isFinite { activeScrollH = (e, inner.width) }
             defer { activeScrollH = prevScrollH }
             let children = e.layoutChildren
             let p = CGSize(width: .infinity, height: inner.height)
@@ -1059,7 +1127,12 @@ public final class LayoutEngine {
         for (i, c) in pages.enumerated() {
             let index = LayoutEngine.pageSlot(i, selected: selected)
             let slot = CGRect(origin: CGPoint(x: origin.x + CGFloat(rtl ? last - index : index) * w, y: origin.y), size: proposal)
+            if holdsHiddenPages, !e.measuresPages, !e.pageAttached(c) {
+                parkHiddenPage(e, c, slot)
+                continue
+            }
             if visibleResizeOnly, !e.pageAttached(c), deferDetachedPage(c, slot) { continue }
+            if c.resizeDeferred { c.resizeDeferred = false }
             _ = size(c, proposal)
             self.place(c, slot)
         }
@@ -1067,6 +1140,53 @@ public final class LayoutEngine {
         let maxX = max(0, e.contentSize.width - e.frame.width)
         e.scrollOffset = CGPoint(x: min(max(0, LayoutEngine.pagerScroll(e, page: selected, offset: e.pagerOffset, width: w)), maxX), y: 0)
         return CGSize(width: w, height: h)
+    }
+
+    private func noteParkedPager(_ pager: Element) {
+        let id = ObjectIdentifier(pager)
+        guard parkedPagerIDs.insert(id).inserted else { return }
+        parkedPagers.append(pager)
+    }
+
+    private func revealPendingPagerPages(in root: Element) {
+        guard !parkedPagers.isEmpty else { return }
+        parkedPagers.removeAll { pager in
+            let id = ObjectIdentifier(pager)
+            guard pager.topmostParent === root, pager.isPager, !pager.measuresPages else {
+                parkedPagerIDs.remove(id)
+                return true
+            }
+            if pager.layoutChildren.contains(where: { page in
+                pager.pageAttached(page) && (page.measuredFor == nil || page.needsLayout || page.subtreeNeedsLayout || page.resizeDeferred)
+            }) {
+                pager.invalidateLayout()
+            }
+            let parked = pager.layoutChildren.contains { !pager.pageAttached($0) }
+            if !parked { parkedPagerIDs.remove(id) }
+            return !parked
+        }
+    }
+
+    private func parkHiddenPage(_ pager: Element, _ c: Element, _ slot: CGRect) {
+        noteParkedPager(pager)
+        let target = c.storedStyle.margin.map { m in CGRect(x: slot.minX + m.leading, y: slot.minY + m.top, width: max(0, slot.width - m.horizontal), height: max(0, slot.height - m.vertical)) } ?? slot
+        if c.frame.size != target.size {
+            c.needsLayout = true
+            c.subtreeNeedsLayout = true
+            c.measuredFor = nil
+            if c.frame.size != .zero { c.resizeDeferred = true }
+        }
+        if c.frame != target {
+            if c.frame.origin != target.origin { noteMove(c, to: target.origin) }
+            c.frame = target
+            c.touched = true
+            c.dirty.insert(.moved)
+            var p = c.parent
+            while let x = p, x.kind.isTransparent || !x.touched {
+                x.touched = true
+                p = x.parent
+            }
+        }
     }
 
     private func deferDetachedPage(_ c: Element, _ slot: CGRect) -> Bool {
@@ -1256,21 +1376,35 @@ public final class LayoutEngine {
         return true
     }
 
+    private enum StackPass {
+        case childSizes, measure, place
+    }
+
+    private func takeStackScratch(_ count: Int) -> Scratch {
+        var scratch = takeScratch(count)
+        if scratch.indices.count < count { scratch.indices = Array(repeating: 0, count: count) }
+        return scratch
+    }
+
     @inline(never)
     private func stack(_ e: Element, _ inner: CGSize, vertical: Bool, spacing: CGFloat, place: Bool, origin: CGPoint, range: inout MeasureWidthRange) -> CGSize {
         let children = e.layoutChildren
         guard !children.isEmpty else { return .zero }
-        var scratch = takeScratch(children.count)
+        var scratch = takeStackScratch(children.count)
         defer { scratchBuffers.append(scratch) }
-        if scratch.indices.count < children.count { scratch.indices = Array(repeating: 0, count: children.count) }
+        let startsBaselinePass = !vertical && e.baselineAligned && baselineSlots == nil
+        if startsBaselinePass { baselineSlots = [:] }
+        defer { if startsBaselinePass { baselineSlots = nil } }
+        let pass: StackPass = place ? .place : .measure
         if vertical {
-            return stack(e, children, inner, vertical: true, spacing: spacing, place: place, origin: origin, range: &range, sizes: &scratch.sizes, indices: &scratch.indices)
+            return stack(e, children, inner, vertical: true, spacing: spacing, pass: pass, origin: origin, range: &range, sizes: &scratch.sizes, indices: &scratch.indices)
         }
-        return stack(e, children, inner, vertical: false, spacing: spacing, place: place, origin: origin, range: &range, sizes: &scratch.sizes, indices: &scratch.indices)
+        return stack(e, children, inner, vertical: false, spacing: spacing, pass: pass, origin: origin, range: &range, sizes: &scratch.sizes, indices: &scratch.indices)
     }
 
     @inline(__always)
-    private func stack(_ e: Element, _ children: [Element], _ inner: CGSize, vertical: Bool, spacing: CGFloat, place: Bool, origin: CGPoint, range: inout MeasureWidthRange, sizes: inout [CGSize], indices: inout [Int]) -> CGSize {
+    private func stack(_ e: Element, _ children: [Element], _ inner: CGSize, vertical: Bool, spacing: CGFloat, pass: StackPass, origin: CGPoint, range: inout MeasureWidthRange, sizes: inout [CGSize], indices: inout [Int]) -> CGSize {
+        let place = pass == .place
         let mainAvail = vertical ? inner.height : inner.width
         let crossAvail = vertical ? inner.width : inner.height
         let totalSpacing = spacing * CGFloat(children.count - 1)
@@ -1435,22 +1569,34 @@ public final class LayoutEngine {
                 let margin = c.storedStyle.margin
                 return cap + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0)
             }
+            func floorLength(_ c: Element) -> CGFloat {
+                guard let least = vertical ? c.storedStyle.minHeight : c.storedStyle.minWidth else { return 0 }
+                let margin = c.storedStyle.margin
+                return min(least + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0), limit(c))
+            }
             var total: CGFloat = 0
             for k in 0..<flexCount { total += weight(children[indices[k]]) }
             var free = max(0, mainAvail - used)
             var checked = 0
             while checked != flexCount {
                 checked = flexCount
+                var excess: CGFloat = 0
+                for k in 0..<checked {
+                    let c = children[indices[k]]
+                    let share = free * weight(c) / total
+                    excess += min(max(share, floorLength(c)), limit(c)) - share
+                }
                 var open = 0
                 for k in 0..<checked {
                     let i = indices[k]
                     let c = children[i]
                     let w = weight(c)
-                    let length = limit(c)
-                    if length <= free * w / total {
+                    let length = excess > 0 ? floorLength(c) : limit(c)
+                    if excess > 0 ? length > free * w / total : length <= free * w / total {
                         let s = size(c, proposal(main: length))
-                        sizes[i] = vertical ? CGSize(width: s.width, height: length) : CGSize(width: length, height: s.height)
-                        free -= length
+                        let m = excess > 0 && c.kind != .spacer ? max(main(s), length) : length
+                        sizes[i] = vertical ? CGSize(width: s.width, height: m) : CGSize(width: m, height: s.height)
+                        free = max(0, free - m)
                         total -= w
                         continue
                     }
@@ -1474,6 +1620,7 @@ public final class LayoutEngine {
             }
         }
 
+        if pass == .childSizes { return .zero }
         var sum: CGFloat = 0
         var cross: CGFloat = 0
         var j = 0
@@ -1512,7 +1659,7 @@ public final class LayoutEngine {
             var pos: CGFloat = 0
             var gap = spacing
             let overflow = e.storedStyle.alignsOverflow
-            if flexCount == 0 && band == nil {
+            if flexCount == 0 && !anyDeferred {
                 pos = justifiedStart(e, free)
                 if free > 0.5, e.storedStyle.justify == "spaceBetween", children.count > 1 { gap += free / CGFloat(children.count - 1) }
             }
@@ -1529,7 +1676,7 @@ public final class LayoutEngine {
                     return
                 }
                 let own = c.storedStyle.alignSelfValue.map { Align($0, axis: vertical ? 0 : 1) } ?? align
-                let fill = own == .stretch || (vertical ? c.storedStyle.maxWidth : c.storedStyle.maxHeight) == .infinity || c.kind == .divider
+                let fill = own == .stretch || (vertical ? c.storedStyle.maxWidth : c.storedStyle.maxHeight) == .infinity || c.kind == .divider && !limitsCross(c, vertical: vertical)
                 if vertical {
                     if fill { s.width = crossBox }
                     let x = offset(own, crossBox - s.width, pixel: pixel, round: roundCenter, exact: fractionalFrames && c.storedStyle.fractionalFrame, overflow: overflow)
@@ -1611,11 +1758,19 @@ public final class LayoutEngine {
                     first = false
                     offsets[i] = y
                     if let row = rows[i] {
-                        let start = y
-                        for rc in row.layoutChildren { put(rc) }
-                        let h = y - start
-                        heights[i] = LayoutEngine.stored(h)
-                        if estimated == 0 { estimated = h }
+                        let stored = heights[i]
+                        let span = LayoutEngine.measured(stored) ? stored : (estimated > 0 ? estimated : 44)
+                        if let band = rowBand, row !== st.pinnedRow, LayoutEngine.measured(stored), y + span < band.lo || y > band.hi {
+                            y += span
+                            row.needsLayout = true
+                            row.subtreeNeedsLayout = true
+                        } else {
+                            let start = y
+                            for rc in row.layoutChildren { put(rc) }
+                            let h = y - start
+                            heights[i] = LayoutEngine.stored(h)
+                            if estimated == 0 { estimated = h }
+                        }
                     } else {
                         let h = heights[i]
                         y += LayoutEngine.measured(h) ? h : (estimated > 0 ? estimated : 44)
@@ -1773,7 +1928,7 @@ public final class LayoutEngine {
         for row in c.children {
             if !full && !row.subtreeNeedsLayout { continue }
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { return false }
-            if let b = activeBand, isOutside(row, at: i, of: c, b) {
+            if let b = activeBand, isOutside(row, at: i, of: c, b), !(measuresVisibleLazyRowsOnly && !visibleReflowOnly && !LayoutEngine.measured(s.rowHeights[i])) {
                 if place {
                     row.needsLayout = true
                     row.subtreeNeedsLayout = true

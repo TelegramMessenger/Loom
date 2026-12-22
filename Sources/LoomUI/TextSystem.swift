@@ -491,7 +491,7 @@ final class TextBox {
         return self
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, below top: CGFloat = -.infinity) {
+    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, within visible: ClosedRange<CGFloat>? = nil) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
             return
@@ -524,9 +524,9 @@ final class TextBox {
             if restore { ctx.restoreGState() }
             return
         }
-        let spans = top > -.infinity ? inkSpans() : []
+        let spans = visible != nil ? inkSpans() : []
         for (i, (line, o)) in zip(lines, origins).enumerated() {
-            if i < spans.count, spans[i].bottom < top { continue }
+            if let visible, i < spans.count, spans[i].bottom < visible.lowerBound || spans[i].top > visible.upperBound { continue }
             ctx.textPosition = o
             if recolored {
                 drawRuns(line, at: o, color: color, in: ctx)
@@ -548,6 +548,10 @@ final class TextBox {
     private var drawsLineByLine: Bool {
         key.host == nil && piece == nil && inkColors == nil && spoilers.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty
             && !underlined && !backgrounds.contains { $0.badge }
+    }
+
+    var drawsInBands: Bool {
+        drawsLineByLine && !backgrounds.contains { $0.pill || $0.block }
     }
 
     private func inkSpans(reusing known: ArraySlice<(top: CGFloat, bottom: CGFloat)> = []) -> [(top: CGFloat, bottom: CGFloat)] {
@@ -1477,6 +1481,10 @@ public final class TextSystem: TextMeasurer {
         }
     }
 
+    func learnWrappedWidth(_ node: Int32, _ key: TextKey, _ width: CGFloat) {
+        if cached(key, width: width)?.wrapped == true { learn(node, width) }
+    }
+
     private func learn(_ node: Int32, _ width: CGFloat) {
         var widths = learned[node] ?? []
         guard !widths.contains(width) else { return }
@@ -1744,8 +1752,8 @@ public final class TextSystem: TextMeasurer {
         e.textStamp = e.styleStamp
     }
 
-    func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], attach owners: [Element]? = nil) {
-        var requests: [TextKey] = []
+    func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], exact: Set<Int> = [], attach owners: [Element]? = nil) {
+        var requests: [(key: TextKey, width: CGFloat)] = []
         var constrained: [(key: TextKey, widths: [CGFloat])] = []
         var first: [TextKey: Int] = [:]
         first.reserveCapacity(jobs.count)
@@ -1764,16 +1772,17 @@ public final class TextSystem: TextMeasurer {
                 continue
             }
             first[key] = j
-            if !probed, let b = cached(key, width: .greatestFiniteMagnitude) {
+            let firstWidth = exact.contains(j) ? job.widths[0] : .greatestFiniteMagnitude
+            if !probed, let b = cached(key, width: firstWidth) {
                 if owners != nil { ideal[j] = b }
             } else {
                 if owners != nil { idealRequest[j] = requests.count }
-                requests.append(key)
+                requests.append((key, firstWidth))
             }
             if !probed { constrained.append((key, job.widths)) }
         }
         if !requests.isEmpty {
-            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i], width: .greatestFiniteMagnitude, generation: nil) }
+            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i].key, width: requests[i].width, generation: nil) }
             for case let b? in boxes { insert(b, generation: nil) }
             if owners != nil {
                 for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]] }
@@ -1812,7 +1821,7 @@ public final class TextSystem: TextMeasurer {
     private func estimate(_ e: Element, key k: TextKey, width: CGFloat) -> CGSize? {
         if let b = e.textLayout as? TextBox, b.key == k, b.serves(width) { return nil }
         guard cached(k, width: width) == nil, let ideal = cached(k, width: .greatestFiniteMagnitude), ideal.lineHeight > 0 else { return nil }
-        deferred.append((e, k, width))
+        deferred.append((e, k.hashingContentOnce(), width))
         var lines = max(1, Int((ideal.size.width / max(1, width)).rounded(.up)))
         if k.lineLimit > 0 { lines = min(lines, k.lineLimit) } else if k.truncates { lines = 1 }
         let spacing = k.font.lineHeightBits != 0 ? 0 : floor(ideal.lineHeight * 0.12)

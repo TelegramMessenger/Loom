@@ -22,6 +22,59 @@ final class GPUIMirrorPixelTests: GPUIPixelTestCase {
         try compare(root, "quads")
     }
 
+    func testContinuousCornersMatchCoreAnimation() throws {
+        for radius in [10, 16, 26] as [CGFloat] {
+            for corners in [15, 1, 6] as [UInt] {
+                func card(_ fill: CGColor?) -> (root: CALayer, card: CALayer) {
+                    let root = makeRoot()
+                    let card = box(CGRect(x: 10, y: 10, width: 100, height: 100), fill, in: root)
+                    card.cornerRadius = radius
+                    card.loomContinuousCorners = true
+                    card.maskedCorners = CACornerMask(rawValue: corners)
+                    return (root, card)
+                }
+                let name = "continuous-\(Int(radius))-\(corners)"
+                let filled = card(color(0, 0, 0))
+                try compare(filled.root, name + "-fill", tolerance: 8, allowed: 0)
+                let bordered = card(nil)
+                bordered.card.borderWidth = 3
+                bordered.card.borderColor = color(0, 0, 0)
+                try compare(bordered.root, name + "-border", tolerance: 8, allowed: 0)
+                let clipping = card(nil)
+                clipping.card.masksToBounds = true
+                box(CGRect(x: 0, y: 0, width: 50, height: 100), color(0, 0, 0), in: clipping.card)
+                box(CGRect(x: 50, y: 0, width: 50, height: 100), color(0, 0, 0), in: clipping.card)
+                try compare(clipping.root, name + "-clip", tolerance: 8, allowed: 0)
+            }
+        }
+    }
+
+    func testContinuousCornersOfShortLayersMatchCoreAnimation() throws {
+        for (size, radius) in [(48, 16), (30, 10), (49, 16), (32, 16), (44, 16), (52, 16)] as [(CGFloat, CGFloat)] {
+            for width in [size, 100] {
+                let root = makeRoot()
+                let card = box(CGRect(x: 10, y: 10, width: width, height: size), color(0, 0, 0), in: root)
+                card.cornerRadius = radius
+                card.loomContinuousCorners = true
+                try compare(root, "continuous-\(Int(radius))-\(Int(width))x\(Int(size))", tolerance: 8, allowed: 0)
+            }
+        }
+    }
+
+    func testContinuousShadowsMatchCoreAnimation() throws {
+        for radius in [10, 16, 26] as [CGFloat] {
+            let root = makeRoot()
+            let card = box(CGRect(x: 30, y: 25, width: 90, height: 70), color(1, 1, 1), in: root)
+            card.cornerRadius = radius
+            card.loomContinuousCorners = true
+            card.shadowColor = color(0, 0, 0)
+            card.shadowOpacity = 0.5
+            card.shadowRadius = 6
+            card.shadowOffset = CGSize(width: 0, height: 2)
+            try compare(root, "continuous-shadow-\(Int(radius))", tolerance: 8, allowed: 0)
+        }
+    }
+
     func testOpacityAndTransforms() throws {
         let root = makeRoot()
         let group = box(CGRect(x: 10, y: 10, width: 60, height: 60), color(1, 0, 0), in: root)

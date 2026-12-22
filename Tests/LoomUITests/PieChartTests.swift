@@ -151,10 +151,38 @@ final class PieChartTests: XCTestCase {
         l.tick(at: now + 10)
         XCTAssertFalse(l.isCounting)
         XCTAssertFalse(l.isTicking)
-        v.runtime.set("items", .list([.record(["id": .int(1), "count": .int(10), "color": .string("#3478F6")]), .record(["id": .int(2), "count": .int(30), "color": .string("#FF9500")])]))
+        v.runtime.set("items", .list([
+            .record(["id": .int(1), "count": .int(10), "color": .string("#3478F6"), "badge": .list([.record(["text": .string("First")])])]),
+            .record(["id": .int(2), "count": .int(30), "color": .string("#FF9500"), "badge": .list([.record(["text": .string("Second")])])])
+        ]))
         v.updateNow()
         XCTAssertEqual(l.counting["1"]?.value, 59)
         XCTAssertNil(l.counting["2"])
+        let left = CGPoint(x: 80, y: 100)
+        XCTAssertEqual(l.click(at: left), "1")
+        let start = try XCTUnwrap(l.tooltipOrigin("1"))
+        XCTAssertLessThan(start.x, 100)
+        l.hover(left)
+        XCTAssertEqual(l.hovered, "1")
+        XCTAssertEqual(l.tooltip?.position, start)
+        l.tick(at: now + 20)
+        XCTAssertEqual(l.hovered, "2")
+        XCTAssertEqual(l.tooltip?.position, try XCTUnwrap(l.tooltipOrigin("2")))
+        XCTAssertEqual(l.click(at: left), "2")
+        XCTAssertGreaterThan(try XCTUnwrap(l.tooltipOrigin("1")).x, start.x)
+    }
+
+    func testStationaryPointerFollowsTheVisibleSliceWithReducedMotion() throws {
+        let v = try view()
+        let l = try layer(v)
+        l.hover(CGPoint(x: 80, y: 100))
+        XCTAssertEqual(l.hovered, "1")
+        v.runtime.set("items", .list([
+            .record(["id": .int(1), "count": .int(10), "color": .string("#3478F6")]),
+            .record(["id": .int(2), "count": .int(30), "color": .string("#FF9500")])
+        ]))
+        v.updateNow()
+        XCTAssertEqual(l.hovered, "2")
     }
 
     func testTooltipShowsTheHoveredBadgeAndFades() throws {

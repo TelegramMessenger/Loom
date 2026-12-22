@@ -9,7 +9,7 @@ public final class WindowsPlatform: PlatformServicing {
     private let base: PlatformServicing
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
-    public var workspace: PlatformWorkspace { base.workspace }
+    public let workspace: PlatformWorkspace
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var cursor: PlatformCursor { base.cursor }
     public var haptics: PlatformHaptics { base.haptics }
@@ -24,6 +24,7 @@ public final class WindowsPlatform: PlatformServicing {
     init(_ owner: ClipboardOwner) {
         base = Platform.current
         pasteboard = WindowsPasteboard(Clipboard(owner))
+        workspace = WindowsWorkspace(base: base.workspace)
         #if os(Windows)
         screens = WindowsScreens()
         #else

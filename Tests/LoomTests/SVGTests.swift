@@ -4,6 +4,15 @@ import LoomGeometry
 @testable import LoomCore
 
 final class SVGTests: XCTestCase {
+    func testMalformedAttributesAreRejected() {
+        XCTAssertThrowsError(try LoomSVG.compile(#"<svg viewBox="0 0 1 1" viewBox="0 0 2 2"></svg>"#)) { error in
+            XCTAssertEqual((error as? SVGError)?.message, "duplicate attribute viewBox")
+        }
+        XCTAssertThrowsError(try LoomSVG.compile(#"<svg viewBox></svg>"#)) { error in
+            XCTAssertEqual((error as? SVGError)?.message, "unquoted attribute viewBox")
+        }
+    }
+
     func vector(_ svg: String, limits: VectorLimits = .app) throws -> (VectorContent, [String]) {
         let (v, w) = try LoomSVG.compile(svg, limits: limits)
         return (v.content, w)
@@ -516,6 +525,18 @@ final class SVGTests: XCTestCase {
         XCTAssertFalse(aspect.1)
     }
 
+    func testInlineStylesAcceptCSSComments() throws {
+        let (content, warnings) = try vector("""
+        <svg width="10" height="10">
+          <rect width="10" height="10" style="fill: /* before */ rgb(255/**/0 0); fill-opacity: 50% /* after */"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.count, 1)
+        XCTAssertEqual(content.nodes[0].fill, .color(0xff00_00ff))
+        XCTAssertEqual(content.nodes[0].fillOpacity, 0.5, accuracy: 0.0001)
+    }
+
     func testNestedViewportAppliesDeferredAspectRatioAcrossXMLWhitespace() throws {
         let (content, _) = try vector("""
         <svg width="100" height="50">
@@ -567,7 +588,12 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.color("rgb(255, 0, 128)", current: nil), 0xff00_80ff)
         XCTAssertEqual(SVGBuilder.color("rgba(100%, 50%, 0%, 50%)", current: nil), 0xff80_0080)
         XCTAssertEqual(SVGBuilder.color("hsl(120deg, 100%, 50%)", current: nil), 0x00ff_00ff)
+        XCTAssertEqual(SVGBuilder.color("hsl(133.33333333333334grad, 100%, 50%)", current: nil), 0x00ff_00ff)
+        XCTAssertEqual(SVGBuilder.color("hsl(2.0943951023931953rad, 100%, 50%)", current: nil), 0x00ff_00ff)
+        XCTAssertEqual(SVGBuilder.color("hsl(0.3333333333333333turn, 100%, 50%)", current: nil), 0x00ff_00ff)
         XCTAssertEqual(SVGBuilder.color("hsla(240, 100%, 50%, 0.5)", current: nil), 0x0000_ff80)
+        XCTAssertNil(SVGBuilder.color("hsl(120degrees, 100%, 50%)", current: nil))
+        XCTAssertNil(SVGBuilder.color("hsl(infinity, 100%, 50%)", current: nil))
         XCTAssertEqual(SVGBuilder.color("RebeccaPurple", current: nil), 0x6633_99ff)
         XCTAssertNil(SVGBuilder.color("", current: nil))
         XCTAssertNil(SVGBuilder.color("#12", current: nil))
@@ -580,8 +606,11 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.absoluteLength("9pt") ?? -1, 12, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2pc") ?? -1, 32, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("25.4mm") ?? -1, 96, accuracy: 0.0001)
+        XCTAssertEqual(SVGBuilder.absoluteLength("101.6q") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2.54cm") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("1in") ?? -1, 96, accuracy: 0.0001)
+        XCTAssertEqual(SVGBuilder.absoluteLength("96PX") ?? -1, 96, accuracy: 0.0001)
+        XCTAssertEqual(SVGBuilder.absoluteLength("72PT") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2em") ?? -1, 32, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2ex") ?? -1, 16, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("1.5rem") ?? -1, 24, accuracy: 0.0001)

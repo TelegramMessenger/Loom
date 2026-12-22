@@ -232,6 +232,64 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "time").frame.minY, 4)
     }
 
+    func testNestedBaselineUsesTheWidthAllocatedToAGrowingRow() throws {
+        let document = try LoomCompiler.compile("""
+        state width = 200
+        HStack(spacing: 0, alignment: .firstBaseline) {
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                HStack(spacing: 0, alignment: .firstBaseline) {
+                    Text("A").font(size: 12).id("inner")
+                    Rect().frame(width: "50%").aspect(1).id("marker")
+                }.frame(width: 40).grow(1).id("growing")
+            }.frame(width: width).id("middle")
+            Text("B").font(size: 12).id("outer")
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        let engine = LayoutEngine(measurer: BaselineMeasurer())
+        for width in [200, 80, 120, 40, 250, 200] {
+            runtime.set("width", .int(width))
+            _ = runtime.flush()
+            let root = try XCTUnwrap(runtime.root)
+            engine.layout(root, in: CGSize(width: 320, height: 160))
+            let row = find(root, "growing")
+            let top = find(root, "middle").frame.minY + row.frame.minY
+            XCTAssertEqual(row.frame.width, CGFloat(width))
+            XCTAssertEqual(find(root, "marker").frame.height, CGFloat(width) / 2)
+            XCTAssertEqual(top + find(root, "inner").frame.minY, find(root, "outer").frame.minY)
+            RelayoutFuzzTests.settle(root)
+        }
+    }
+
+    func testDoublingNestedFlexibleRowsKeepsBaselineWorkBounded() throws {
+        func measurements(depth: Int) throws -> Int {
+            var row = "Text(\"A\").font(size: 12)"
+            for _ in 0..<depth {
+                row = """
+                HStack(spacing: 0, alignment: .firstBaseline) {
+                    \(row)
+                    Rect().frame(width: "50%").aspect(1)
+                }.frame(width: 40).grow(1)
+                """
+            }
+            let source = """
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                \(row)
+                Text("B").font(size: 12)
+            }
+            """
+            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            _ = runtime.flush()
+            let engine = LayoutEngine(measurer: BaselineMeasurer())
+            for width in [320, 180, 320] {
+                engine.layout(runtime.root, in: CGSize(width: width, height: 160))
+            }
+            return engine.measureCount
+        }
+        let shallow = try measurements(depth: 6)
+        XCTAssertLessThanOrEqual(try measurements(depth: 12), 4 * shallow)
+    }
+
     func testNestedBaselineMeasuresBothLabelsEquallyOften() throws {
         for unitSize in [12, 26] {
             let measurer = BaselineMeasurer()

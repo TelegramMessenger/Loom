@@ -287,10 +287,17 @@ final class LanguageFeaturesTests: XCTestCase {
         VStack { Text(tab == .unread ? "yes" : "no"); Text(.all != tab ? "yes" : "no") }
         """)
         XCTAssertEqual(text(LoomRuntime(document: document)), ["yes", "yes"])
-        for comparison in ["tab == .missing", ".missing != tab"] {
+        for (comparison, line, column) in [
+            ("tab == .missing", 3, 13),
+            (".missing != tab", 3, 6),
+            ("tab ==\n  .missing", 4, 3),
+            (".missing !=\n  tab", 3, 6),
+        ] {
             XCTAssertThrowsError(try compile("\(declarations)\nText(\(comparison))")) { error in
-                XCTAssertTrue(String(describing: error).contains("unknown case missing on Tab"))
-                XCTAssertEqual((error as? CompileError)?.line, 3, comparison)
+                let diagnostic = error as? CompileError
+                XCTAssertEqual(diagnostic?.message, "unknown case missing on Tab", comparison)
+                XCTAssertEqual(diagnostic?.line, line, comparison)
+                XCTAssertEqual(diagnostic?.column, column, comparison)
             }
         }
     }

@@ -413,7 +413,7 @@ pub fn loom_image_paint(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use gpui::RenderImage;
     use loom_media::loom_media_open_bytes;
@@ -421,6 +421,10 @@ mod tests {
 
     const SAMPLE_PNG: &[u8] = include_bytes!("../../../media/fixtures/sample.png");
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn fixture() -> String {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -467,7 +471,7 @@ mod tests {
 
     #[test]
     fn reset_closes_open_and_pending_handles() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         let generation = STORE.with_borrow(|s| s.generation);
         let active = open_sample();
@@ -488,7 +492,7 @@ mod tests {
 
     #[test]
     fn stale_completions_do_not_overwrite_new_session_and_close_handles() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         let old_generation = STORE.with_borrow(|s| s.generation);
         let stale_handle = open_sample();
@@ -526,7 +530,7 @@ mod tests {
 
     #[test]
     fn reset_closes_decoded_media_and_releases_cpu_copies() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         let id = open_path(&fixture());
         assert_ne!(id, 0);
@@ -553,7 +557,7 @@ mod tests {
 
     #[test]
     fn idle_media_drops_prepared_images_after_one_sweep() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         STORE.with_borrow_mut(|s| {
             s.items.push(Media {
@@ -582,7 +586,7 @@ mod tests {
 
     #[test]
     fn fading_image_keeps_prepared_copies_bounded_across_frames() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         let id = open_path(&fixture());
         assert_ne!(id, 0);

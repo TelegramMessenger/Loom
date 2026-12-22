@@ -126,6 +126,7 @@ final class GPUIMirrorChanges {
         (CALayer.self, NSSelectorFromString("setBackgroundColor:"), #selector(CALayer.loomMirrorSetBackgroundColor(_:))),
         (CALayer.self, NSSelectorFromString("setCornerRadius:"), #selector(CALayer.loomMirrorSetCornerRadius(_:))),
         (CALayer.self, NSSelectorFromString("setMaskedCorners:"), #selector(CALayer.loomMirrorSetMaskedCorners(_:))),
+        (CALayer.self, NSSelectorFromString("setCornerCurve:"), #selector(CALayer.loomMirrorSetCornerCurve(_:))),
         (CALayer.self, NSSelectorFromString("setBorderWidth:"), #selector(CALayer.loomMirrorSetBorderWidth(_:))),
         (CALayer.self, NSSelectorFromString("setBorderColor:"), #selector(CALayer.loomMirrorSetBorderColor(_:))),
         (CALayer.self, NSSelectorFromString("setOpacity:"), #selector(CALayer.loomMirrorSetOpacity(_:))),
@@ -291,6 +292,11 @@ extension CALayer {
     @objc dynamic func loomMirrorSetMaskedCorners(_ value: CACornerMask) {
         GPUIMirrorChanges.shared.touch(self, .look)
         loomMirrorSetMaskedCorners(value)
+    }
+
+    @objc dynamic func loomMirrorSetCornerCurve(_ value: NSString) {
+        GPUIMirrorChanges.shared.touch(self, .look)
+        loomMirrorSetCornerCurve(value)
     }
 
     @objc dynamic func loomMirrorSetBorderWidth(_ value: CGFloat) {

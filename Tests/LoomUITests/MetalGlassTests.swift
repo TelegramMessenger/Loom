@@ -652,6 +652,128 @@ extension MetalGlassTests {
         XCTAssertLessThan(red(200, 236 + 10), 128)
     }
 
+    func testRestingSegmentsDrawTheEdgeHighlightOfTheDisplayScale() throws {
+        try requireGPU()
+        let layout = MetalGlassSegmentedLayout(labels: ["One", "Two"], advances: [30, 30], size: .extraLarge)
+        let state = MetalGlassSegmentedLens(layout: layout, selected: 0).state(at: 0)
+        let frame = LoomGlassSegmentedFrame(layout: layout, state: state, dark: false, key: true, origin: CGPoint(x: 100, y: 100))
+        for (scale, height) in [(1.0, 1.0), (2.0, 0.5), (3.0, 1.6 / 3)] {
+            let (_, platter) = try XCTUnwrap(LoomGlassSegmentedRenderer.shared.plan(frame, canvas: [400, 300], scale: scale, gamma: 2.2))
+            XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightHeight"] ?? 0, height, accuracy: 1e-9)
+            XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightEffectOffset"] ?? 0, -height, accuracy: 1e-9)
+        }
+    }
+
+    private static func crossing(_ curves: Int) -> String {
+        var seed: UInt64 = 1
+        func r() -> Int {
+            seed = seed &* 6364136223846793005 &+ 1
+            return Int(seed >> 40) % 100
+        }
+        return (0..<curves).reduce("M\(r()) \(r())") { s, _ in s + "C\(r()) \(r()) \(r()) \(r()) \(r()) \(r())" } + "Z"
+    }
+
+    private static func gear(_ teeth: Int) -> String {
+        (0..<teeth * 2).reduce("") { s, i in
+            let a = Double(i) * .pi / Double(teeth), r = i % 2 == 0 ? 48.0 : 42.0
+            return s + String(format: "%@%.3f %.3f", i == 0 ? "M" : "L", 50 + r * cos(a), 50 + r * sin(a))
+        } + "Z"
+    }
+
+    private static let heart = "M100 45 C100 20 75 0 50 0 C20 0 0 25 0 55 C0 105 60 140 100 180 C140 140 200 105 200 55 C200 25 180 0 150 0 C125 0 100 20 100 45 Z"
+
+    private func outlineScene(_ path: String, width: Int, height: Int, glass: String = ".glass()") -> String {
+        """
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#808080").frame(width: 400, height: 300)
+            Rect("\(path)").frame(width: \(width), height: \(height))\(glass).id("shape")
+        }.frame(width: 400, height: 300)
+        """
+    }
+
+    private func group(_ view: LoomView) throws -> LoomMetalGlassGroup {
+        try XCTUnwrap(layer(view, id: "shape")?.surface?.metalGlass?.group)
+    }
+
+    private func maskElements(_ group: LoomMetalGlassGroup) -> Int {
+        LoomSurfaceValues.elementCount((group.output.mask as? CAShapeLayer)?.path)
+    }
+
+    func testAHostileOutlineNeverReachesCoreGraphics() throws {
+        try requireGPU()
+        for (curves, glass) in [(200, ".glass()"), (1024, ".glass()"), (1024, ".glass(clip: true)")] {
+            let (view, window) = try self.view(outlineScene(Self.crossing(curves), width: 276, height: 276, glass: glass))
+            defer { window.close() }
+            let start = CACurrentMediaTime()
+            view.renderer.markMetalGlassDirty()
+            view.renderer.drawMetalGlass(still: false)
+            XCTAssertNotNil(view.snapshotImage(scale: 2))
+            XCTAssertLessThan(CACurrentMediaTime() - start, 2)
+            let group = try self.group(view)
+            XCTAssertFalse(group.usesField)
+            XCTAssertLessThanOrEqual(maskElements(group), 16)
+        }
+    }
+
+    func testAClippedOutlineWithManyCrossingsButFewSegmentsKeepsItsFieldAndClipsToTheRoundedRect() throws {
+        try requireGPU()
+        let lines = (0..<300).reduce("M0 0") { s, i in s + "L\((i * 37) % 101) \((i * 61) % 97)" } + "Z"
+        let (view, window) = try self.view(outlineScene(lines, width: 60, height: 60, glass: ".glass(clip: true)"))
+        defer { window.close() }
+        view.renderer.drawMetalGlass(still: true)
+        let group = try self.group(view)
+        XCTAssertTrue(group.usesField)
+        XCTAssertLessThanOrEqual(maskElements(group), 16)
+    }
+
+    func testOrdinaryOutlinesKeepTheirFieldAndTheirClip() throws {
+        try requireGPU()
+        for (path, side) in [(Self.gear(500), 200), (Self.gear(1000), 276), (Self.heart, 200), (Self.heart, 800)] {
+            let (view, window) = try self.view(outlineScene(path, width: side, height: side * 9 / 10, glass: ".glass(clip: true)"))
+            defer { window.close() }
+            view.renderer.drawMetalGlass(still: true)
+            let group = try self.group(view)
+            XCTAssertTrue(group.usesField)
+            XCTAssertEqual(maskElements(group), LoomSurfaceValues.elementCount(LoomEffects.path(path)))
+        }
+    }
+
+    func testAGroupWithAHostileOutlineDrawsRoundedGlassWithoutFields() throws {
+        try requireGPU()
+        for (curves, members, elements) in [(8, 2, 1), (400, 0, 2)] {
+            let source = """
+            ZStack(alignment: .topLeading) {
+                Rect("\(Self.crossing(curves))").frame(width: 120, height: 120).glass().offset(x: 40, y: 80).id("shape")
+                ZStack {}.frame(width: 120, height: 120).glass().offset(x: 220, y: 80)
+            }.frame(width: 400, height: 300).glassGroup(spacing: 8)
+            """
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            view.renderer.drawMetalGlass(still: true)
+            let group = try self.group(view)
+            XCTAssertEqual(group.current.count, 2)
+            let plan = try XCTUnwrap(group.plan(root: view.renderer.root, scale: 2, live: false, gamma: 2.2))
+            XCTAssertEqual(plan.sdfGroup.count, members)
+            XCTAssertEqual(plan.scene.elements.count, elements)
+        }
+    }
+
+    func testFieldsOfAnAnimatedOutlineStayBounded() throws {
+        try requireGPU()
+        let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
+        pipelines.purge()
+        defer { pipelines.purge() }
+        let path = CGMutablePath()
+        for i in 0..<60 {
+            path.addEllipse(in: CGRect(x: 0, y: 0, width: 80, height: 80))
+            let cb = try XCTUnwrap(pipelines.queue.makeCommandBuffer())
+            XCTAssertNotNil(pipelines.field(path.copy()!, rect: CGRect(x: 0, y: 0, width: 100, height: 100), scale: 1, commandBuffer: cb))
+            cb.commit()
+            cb.waitUntilCompleted()
+            XCTAssertLessThanOrEqual(pipelines.fields.values.joined().count, MetalGlassPathSDF.cachedFields, "\(i)")
+        }
+    }
+
     func testContentLensingDrawsTheChildrenRefractedIntoTheGlassAboveThem() throws {
         try requireGPU()
         func shot(_ lensing: Bool) throws -> (CGImage, LoomMetalGlassGroup) {
@@ -857,6 +979,46 @@ extension MetalGlassTests {
         XCTAssertEqual(own.batched, 0)
         XCTAssertEqual(shared.batched, 5)
         for (i, name) in ["a", "b", "c", "d", "e", "f", "g"].enumerated() { XCTAssertEqual(own.pictures[i], shared.pictures[i], name) }
+    }
+
+    @available(macOS 10.14, *)
+    func testOverlappingGlassesOfOneSizeInOneBufferKeepTheirOwnComposite() throws {
+        try requireGPU()
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = false
+        defer {
+            LoomMetalGlass.stills = savedStills
+            LoomMetalGlass.sharesCaptures = true
+        }
+        let source = """
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#1E6FD9" : "#F2B705").frame(width: 20, height: 300) } }
+            ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 60, y: 40).id("a")
+            ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 100, y: 80).id("b")
+            ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 140, y: 120).id("c")
+        }.frame(width: 400, height: 300)
+        """
+        func pictures(shared: Bool) throws -> (pictures: [Data], batched: Int) {
+            LoomMetalGlass.sharesCaptures = shared
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            let groups = try ["a", "b", "c"].map { try XCTUnwrap(layer(view, id: $0)?.surface?.metalGlass?.group) }
+            for _ in 0..<200 {
+                let drawn = view.renderer.drawMetalGlass(still: false)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                if drawn == 0, groups.allSatisfy({ $0.inFlight == 0 }) { break }
+            }
+            let data = try groups.map { g in try XCTUnwrap(LoomShaders.readBack(try XCTUnwrap(g.latest?.texture))?.dataProvider?.data) as Data }
+            return (data, groups.filter { $0.contentKey != nil }.count)
+        }
+        let own = try pictures(shared: false)
+        let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
+        pipelines.purge()
+        let shared = try pictures(shared: true)
+        XCTAssertEqual(pipelines.textures.entries.keys.filter { $0.hasPrefix("composite/") }.count, 1)
+        XCTAssertEqual(shared.batched, 3)
+        XCTAssertNotEqual(own.pictures[0], own.pictures[1])
+        for i in 0..<3 { XCTAssertEqual(own.pictures[i], shared.pictures[i], "\(i)") }
     }
 
     func testClipTrueMasksTheMetalOutputToTheShape() throws {

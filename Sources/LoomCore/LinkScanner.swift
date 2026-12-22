@@ -40,7 +40,11 @@ enum LoomLinkScanner {
             let link: Range<Int>?
             if hasSchemeMark(units, at: atom.upperBound, before: word.upperBound) {
                 link = schemeLink(units, atom, word)
-                if link == nil { return }
+                if link == nil {
+                    cursor = tailEnd(units, from: atom.upperBound + 3, before: word.upperBound)
+                    free = cursor
+                    continue
+                }
             } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 58,
                       atom.count >= 6, text(units, (atom.upperBound - 6) ..< atom.upperBound) == "mailto" {
                 link = mailtoLink(units, at: atom.upperBound, before: word.upperBound)
@@ -169,23 +173,26 @@ enum LoomLinkScanner {
     private static func atomEnd(_ units: [UInt16], from start: Int, before limit: Int) -> Int {
         var end = start
         var labelScriptClass: Int?
+        var followsBase = false
         while end < limit {
             let unit = units[end]
             if unit == 46 {
                 labelScriptClass = nil
+                followsBase = false
                 end += 1
                 continue
             }
             if unit == 45 || unit == 95 {
+                followsBase = false
                 end += 1
                 continue
             }
-            guard let scalar = hostScalar(in: units, at: end, before: limit) else { break }
-            if !isDigit(unit) {
-                let scriptClass = scalar.value >= 0x10000 ? 2 : scalar.value >= 0x2E80 ? 1 : 0
+            guard let scalar = hostScalar(in: units, at: end, before: limit, afterBase: followsBase) else { break }
+            if let scriptClass = scalar.scriptClass {
                 if let current = labelScriptClass, current != scriptClass { break }
                 labelScriptClass = scriptClass
             }
+            followsBase = true
             end += scalar.width
         }
         return end
@@ -205,28 +212,32 @@ enum LoomLinkScanner {
         isDigit(unit) || (unit >= 65 && unit <= 90) || (unit >= 97 && unit <= 122)
     }
 
-    private static func hostScalar(in units: [UInt16], at index: Int, before limit: Int) -> (value: UInt32, width: Int)? {
+    private static func hostScalar(in units: [UInt16], at index: Int, before limit: Int, afterBase: Bool = false) -> (scriptClass: Int?, width: Int)? {
         let unit = units[index]
-        if unit < 0x80 { return isASCIIAlphanumeric(unit) ? (UInt32(unit), 1) : nil }
+        if unit < 0x80 { return isASCIIAlphanumeric(unit) ? (isDigit(unit) ? nil : 0, 1) : nil }
+        let value: UInt32
         if (0xD800 ... 0xDBFF).contains(unit) {
             guard index + 1 < limit else { return nil }
             let low = units[index + 1]
             guard (0xDC00 ... 0xDFFF).contains(low) else { return nil }
-            let value = 0x10000 + ((UInt32(unit) - 0xD800) << 10) + UInt32(low) - 0xDC00
-            guard let scalar = UnicodeScalar(value), scalar.properties.isAlphabetic else { return nil }
-            return (value, 2)
+            value = 0x10000 + ((UInt32(unit) - 0xD800) << 10) + UInt32(low) - 0xDC00
+        } else {
+            value = UInt32(unit)
         }
-        guard let scalar = UnicodeScalar(unit), scalar.properties.isAlphabetic else { return nil }
-        return (UInt32(unit), 1)
+        guard let scalar = UnicodeScalar(value) else { return nil }
+        let width = UTF16.width(scalar)
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark:
+            return afterBase && !scalar.properties.isDefaultIgnorableCodePoint ? (nil, width) : nil
+        default:
+            guard scalar.properties.isAlphabetic else { return nil }
+            return (value >= 0x10000 ? 2 : value >= 0x2E80 ? 1 : 0, width)
+        }
     }
 
     private static func isHostEnd(in units: [UInt16], at index: Int, after start: Int) -> Bool {
-        let unit = units[index]
-        if (0xDC00 ... 0xDFFF).contains(unit), index > start, (0xD800 ... 0xDBFF).contains(units[index - 1]) {
-            return hostScalar(in: units, at: index - 1, before: index + 1) != nil
-        }
-        guard unit < 0xD800 || unit > 0xDFFF else { return false }
-        return isHostUnit(unit)
+        let lead = (0xDC00 ... 0xDFFF).contains(units[index]) && index > start && (0xD800 ... 0xDBFF).contains(units[index - 1]) ? index - 1 : index
+        return hostScalar(in: units, at: lead, before: index + 1, afterBase: lead > start) != nil
     }
 
     private static func isHostUnit(_ unit: UInt16) -> Bool {

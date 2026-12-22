@@ -39,6 +39,18 @@ final class ParticleColorOverLifeTests: XCTestCase {
         }
     }
 
+    func testThemeChangesRecolorTokenColorsInCellsAndKeyframes() throws {
+        let (cellHost, cellEmitter) = try emitter("birthRate: 4, lifetime: 2, cells: [[\"color\": \"accent\"]]")
+        let (keyframeHost, keyframeEmitter) = try emitter("birthRate: 4, lifetime: 2, colors: [\"accent\"]")
+        func blue() throws -> Double { try XCTUnwrap(channel(keyframeEmitter, "color.blue")?.values.first) }
+        XCTAssertEqual(cellEmitter.emitterCells?.first?.color, LoomTheme.light.colors["accent"])
+        XCTAssertEqual(try blue(), 0xcc / 255.0, accuracy: 0.002)
+        cellHost.theme = .dark
+        keyframeHost.theme = .dark
+        XCTAssertEqual(cellEmitter.emitterCells?.first?.color, LoomTheme.dark.colors["accent"])
+        XCTAssertEqual(try blue(), 0xf7 / 255.0, accuracy: 0.002)
+    }
+
     func testColorsWithoutTimesAreEvenlySpacedAndRemovedWithTheOption() throws {
         let doc = try Document(data: LoomCompiler.compile("""
         state fading = true

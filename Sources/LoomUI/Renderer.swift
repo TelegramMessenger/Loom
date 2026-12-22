@@ -112,8 +112,15 @@ final class Renderer {
     private var activeCreateMargin: CGFloat = 300
     private(set) var liveLayers = 0
     private(set) var createdLayers = 0
+    var hostedPlaybackChecks = 0
+    var hostedPlaybackSkips = 0
+    var lastHostedPlaybackVisible: CGRect?
+    var lastHostedPlaybackGeneration = -1
+    var lastHostedPlaybackBackground = false
     var counters = LoomRenderCounters()
     static var skipsUnchangedRevisits = true
+    static var skipsCoveredGridWalks = true
+    static var skipsStableHostedPlayback = true
     private var pool: [ObjectIdentifier: [LoomLayer]] = [:]
     var captureMasks: [LoomCaptureMask] = []
     var slicedMasks: [LoomSlicedImageMask] = []
@@ -153,6 +160,7 @@ final class Renderer {
     var rescaling = false
     var tracking = false
     var liveResizing = false
+    var zoomGroup: LoomZoomGroup?
     var suppressesLayoutAnimations: Bool { liveResizing || rescaling || LoomView.isReplacingAppearance }
     private var allowsTransitions: Bool { !initial && !suppressesLayoutAnimations }
     var trust: LoomTrust = .untrusted
@@ -1587,7 +1595,7 @@ final class Renderer {
 
     func moveCoveredList(_ scroll: Element, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
                          refill: CGFloat, layerOnly: Bool) -> (ScrollLayer, needsPrefetch: Bool)? {
-        guard !initial, scroll.dirty.isEmpty,
+        guard !initial, scroll.dirty.isEmpty, pinOffsets.isEmpty,
               let layer = scroll.renderObject as? ScrollLayer,
               layer.lastContentSize == scroll.contentSize, layer.bounds.size == snap(scroll.frame).size,
               layer.revealFrom == nil, layer.activeTrail == nil, !layer.hasResiduals,
@@ -1605,13 +1613,16 @@ final class Renderer {
             guard let needsPrefetch = coveredLayerOnlyList(list, viewport: viewport, reach: reach, padding: padding, margin: min(refill, margin), keep: lazyKeep) else { return nil }
             layer.lastOffset = scroll.scrollOffset
             layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
+            updateStickyPins(in: list, scroll: layer, visible: viewport)
             return (layer, needsPrefetch)
         }
         guard list.children.count == 1,
               let rows = list.children.first, rows.isLazy, rows.rowOffsets.count == rows.rowCount,
               rows.rowHeightList.count == rows.rowCount,
-              !rows.touched, rows.dirty.isEmpty, rows.stickyRows == nil, rows.pinnedRow == nil,
+              !rows.touched, rows.dirty.isEmpty,
               let span = rows.createdSpan, let realized = rows.realizedSpan, let slots = rows.lazyRows else { return nil }
+        if !Renderer.skipsCoveredGridWalks, rows.isLazyGrid || rows.stickyRows != nil || rows.pinnedRow != nil { return nil }
+        if (rows.stickyRows != nil || rows.pinnedRow != nil), !stickyHeadersDrawn(rows, visible: viewport) { return nil }
         guard viewport.minY >= span.lowerBound, viewport.maxY <= span.upperBound else { return nil }
         let offsets = rows.rowOffsets
         let heights = rows.rowHeightList
@@ -1647,6 +1658,7 @@ final class Renderer {
             || offsets[realized.upperBound] > bottom + retained || margin > padding
         layer.lastOffset = scroll.scrollOffset
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
+        updateStickyPins(in: list, scroll: layer, visible: viewport)
         return (layer, needsPrefetch)
     }
 
@@ -1759,8 +1771,9 @@ final class Renderer {
                 continue
             }
             guard !slots.isEmpty else { continue }
-            guard !rows.isLazyGrid, rows.stickyRows == nil, rows.pinnedRow == nil,
-                  let span = rows.createdSpan,
+            if !Renderer.skipsCoveredGridWalks, rows.isLazyGrid || rows.stickyRows != nil || rows.pinnedRow != nil { return nil }
+            if (rows.stickyRows != nil || rows.pinnedRow != nil), !stickyHeadersDrawn(rows, visible: viewport) { return nil }
+            guard let span = rows.createdSpan,
                   viewport.minY >= span.lowerBound, viewport.maxY <= span.upperBound else { return nil }
             let offsets = rows.rowOffsets
             let heights = rows.rowHeightList
@@ -2197,6 +2210,49 @@ final class Renderer {
         if let sl = scrollLayer, sl.content === host, !sl.counterKeys.isEmpty { sl.syncPinned(Renderer.topLayers(p.row), unpinned: []) }
     }
 
+    private func stickyHeadersDrawn(_ rows: Element, visible: CGRect) -> Bool {
+        guard let slots = rows.lazyRows else { return false }
+        if let pinned = rows.pinnedRow?.row, !Renderer.drawnRow(pinned) { return false }
+        let pad = rows.layoutParent?.style.padding.top ?? 0
+        guard let (i, _) = rows.stickyHeader(top: visible.minY - pad + rows.stickyTopInset) else { return true }
+        guard i >= 0, i < slots.count, let row = slots[i], Renderer.drawnRow(row) else { return false }
+        return true
+    }
+
+    private func updateStickyPins(in list: Element, scroll: ScrollLayer, visible: CGRect) {
+        let savedAnimation = animation
+        let savedLift = visibleLift
+        animation = 0
+        visibleLift = 0
+        defer {
+            animation = savedAnimation
+            visibleLift = savedLift
+        }
+        let host: CALayer
+        let offset: CGPoint
+        if let layer = list.renderObject as? LoomLayer {
+            host = layer.contentHost
+            offset = .zero
+        } else {
+            host = scroll.content
+            offset = list.frame.origin
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for rows in list.children where rows.isLazy && (rows.stickyRows != nil || rows.pinnedRow != nil) && rows.rowOffsets.count == rows.rowCount {
+            let pin = stickyPin(rows, visible)
+            applyPin(rows, pin, host: host, offset: offset, visible: visible)
+        }
+        CATransaction.commit()
+    }
+
+    private func skipsUnchangedLazyCell(_ row: Element, rows: Element, keep: Range<Int>) -> Bool {
+        guard Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, Renderer.drawnRow(row),
+              let i = row.locals.last?.asInt, keep.contains(i),
+              let slots = rows.lazyRows, slots.indices.contains(i), slots[i] === row else { return false }
+        return true
+    }
+
     static func topLayers(_ e: Element) -> [CALayer] {
         var out: [CALayer] = []
         func visit(_ x: Element) {
@@ -2520,6 +2576,10 @@ final class Renderer {
                     for r in leaving {
                         for i in r where i < rows.count && !visited.contains(i) {
                             if let row = rows[i], row !== pin?.row {
+                                if Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, keep.contains(i), Renderer.drawnRow(row) {
+                                    counters.skippedRevisits &+= 1
+                                    continue
+                                }
                                 walkedRows &+= 1
                                 walk(row, host: host, offset: offset, forced: false, visible: v, revisit: true)
                             }
@@ -2547,7 +2607,11 @@ final class Renderer {
                     if let fits, !c.kind.isTransparent, fits.chosenAlternative !== c {
                         if c.rendered || c.renderObject != nil { detach(c) }
                     } else if c !== pinned, !(pagers && skipsPage(c)) {
-                        walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                        if e.isLazy, revisit, !forced, visible != nil, skipsUnchangedLazyCell(c, rows: e, keep: e.renderedRange) {
+                            counters.skippedRevisits &+= 1
+                        } else {
+                            walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                        }
                     }
                     i += 1
                 }
@@ -2650,6 +2714,7 @@ final class Renderer {
         var promoted = false
         var promotedFrom: CGPoint?
         var maskOwner: LoomLayer?
+        var startedZoom: LoomZoomGroup?
 
         if wantsLayer(e, host: host) {
             if e.kind == .media, !mediaFrames.isEmpty {
@@ -2737,11 +2802,19 @@ final class Renderer {
             if e.kind == .text, s.pushesContent, (e.textLayout as? TextBox)?.string.length ?? 0 == 0 { box.size.height = 0 }
             let oldSize = l.bounds.size
             let sizeChanged = oldSize != box.size
+            let grouped = zoomGroup != nil
+            let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created, still: still)
+            let oldVisualRoot = (grouped || zoomCandidate) ? visualFrameInRoot(l) : nil
+            let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(e, layer: l, oldVisual: $0, newSize: box.size, animated: l.animating, created: created, still: still) } == true
             let recordsGlassMotion = l.curve != nil && !rowMotion && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
             if sizeChanged {
-                l.bounds = CGRect(origin: .zero, size: box.size)
+                if zooming || grouped {
+                    withoutLayerActions { l.bounds = CGRect(origin: .zero, size: box.size) }
+                } else {
+                    l.bounds = CGRect(origin: .zero, size: box.size)
+                }
                 noteHostGeometry(e, l, fresh: created && !promoted)
             }
             let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
@@ -2772,7 +2845,11 @@ final class Renderer {
                 counters.moved &+= 1
                 noteHostGeometry(e, l, fresh: created && !promoted)
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
-                l.position = center
+                if zooming || grouped {
+                    withoutLayerActions { l.position = center }
+                } else {
+                    l.position = center
+                }
                 if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
             }
             if recordsGlassMotion { Renderer.glassMotionRecording = previousGlassMotionRecording }
@@ -2801,6 +2878,15 @@ final class Renderer {
                 } else {
                     l.layoutContent()
                 }
+            }
+            let zoomCurve = l.curve
+            if zooming, let zoomCurve, let oldVisualRoot {
+                let newRoot = modelFrameInRoot(l)
+                let oldHost = root.convert(oldVisualRoot, to: host)
+                applyZoomFlip(l, from: oldHost, to: l.frame, curve: zoomCurve, anchor: anchor, compensateRadius: true)
+                startedZoom = LoomZoomGroup(scale: oldVisualRoot.width / max(newRoot.width, 0.0001), oldFrame: oldVisualRoot, newFrame: newRoot)
+            } else if grouped {
+                settleZoomDescendant(l, oldVisual: created ? nil : oldVisualRoot, host: host, curve: zoomCurve ?? (animation > 0 ? structuralCurve : nil), created: created)
             }
             if animate || recolor != nil { CATransaction.commit() }
             l.declaresMove = false
@@ -2887,7 +2973,8 @@ final class Renderer {
         }
         let children = e.kind == .scene3D && e.style.scene3d != .null ? panels3D(e) : e.children
         let fits = e.kind == .fits
-        let savedShift = pendingShift, savedRowContentID = rowContentID, savedLift = visibleLift, savedMoving = contentMoving, savedInsideRow = insideRow
+        let savedShift = pendingShift, savedRowContentID = rowContentID, savedLift = visibleLift, savedMoving = contentMoving, savedInsideRow = insideRow, savedZoom = zoomGroup
+        if let startedZoom { zoomGroup = startedZoom }
         if e.renderObject is LoomLayer {
             if e.kind == .scroll, let scroll = e.renderObject as? ScrollLayer {
                 pendingShift = rowShift(ObjectIdentifier(e)) ?? 0
@@ -2907,6 +2994,7 @@ final class Renderer {
             visibleLift = savedLift
             contentMoving = savedMoving
             insideRow = savedInsideRow
+            zoomGroup = savedZoom
         }
         var i = 0
         while i < children.count {
@@ -4046,7 +4134,9 @@ extension Renderer {
         let rsx = rowKf?.values["scaleX"], rsy = rowKf?.values["scaleY"]
         let bx = bubbleKf?.values["x"], by = bubbleKf?.values["y"]
         let bw = bubbleKf?.values["width"], bh = bubbleKf?.values["height"]
-        let count = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0, bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
+        let rowCount = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0)
+        let bubbleCount = max(bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
+        let count = max(rowCount, bubbleCount)
         guard count >= 2 else {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return

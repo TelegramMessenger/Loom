@@ -305,6 +305,7 @@ mod tests {
 
     #[test]
     fn surface_recycle_clears_accessibility_tree() {
+        let _guard = crate::desktop::media::tests::exclusive();
         let item = sample_item();
         TREE.with_borrow_mut(|tree| {
             tree.active = true;

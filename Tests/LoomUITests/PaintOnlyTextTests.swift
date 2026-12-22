@@ -131,4 +131,37 @@ final class PaintOnlyTextTests: XCTestCase {
         view.updateNow()
         XCTAssertTrue(try box(view, "t0").key.strike)
     }
+
+    private func legacyStrikeColumns(_ box: TextBox) throws -> ClosedRange<Int> {
+        let width = Int(ceil(box.size.width)), height = Int(ceil(box.size.height))
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        box.drawLegacyStrikes(color: CGColor(red: 0, green: 0, blue: 0, alpha: 1), in: ctx)
+        let image = try XCTUnwrap(ctx.makeImage())
+        let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
+        let painted = (0..<width).filter { x in (0..<height).contains { y in pixels[y * image.bytesPerRow + x * 4 + 3] > 0 } }
+        return try XCTUnwrap(painted.first)...XCTUnwrap(painted.last)
+    }
+
+    func testLegacyStrikeCoversRightToLeftTextUpToItsLogicalEnd() throws {
+        let view = try view("""
+        VStack {
+            Text("שלום עולם").strikethrough().strikeStyle("legacy").id("all")
+            Text("שלום abc").strikethrough().strikeStyle("legacy").id("mixed")
+            Text { Span("שלום "); Span("עולם").strikethrough() }.strikeStyle("legacy").id("last")
+        }
+        """)
+        for id in ["all", "mixed"] {
+            let whole = try box(view, id)
+            let width = LoomTypesetter.lineWidth(try XCTUnwrap(whole.lines.first))
+            XCTAssertGreaterThan(CGFloat(try legacyStrikeColumns(whole).count), width - 2, id)
+        }
+
+        let last = try box(view, "last")
+        let line = try XCTUnwrap(last.lines.first)
+        let start = CTLineGetOffsetForStringIndex(line, 5, nil)
+        let columns = try legacyStrikeColumns(last)
+        XCTAssertLessThan(CGFloat(columns.lowerBound), last.origins[0].x + 2)
+        XCTAssertLessThan(CGFloat(columns.upperBound), last.origins[0].x + start + 1)
+    }
 }

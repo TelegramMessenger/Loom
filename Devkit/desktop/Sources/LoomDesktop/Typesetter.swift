@@ -17,15 +17,6 @@ struct Span: Hashable {
     }
 }
 
-struct Mark {
-    let start: Int
-    let end: Int
-    var link: String?
-    var image: String?
-    var spoiler = false
-    var shown = 1.0
-}
-
 final class TextBlock {
     fileprivate(set) var id: UInt32 = 0
     let lines: Int
@@ -93,12 +84,23 @@ final class TextBlock {
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         (0..<lines).compactMap { line in
-            let a = max(from, start(line)), b = min(to, end(line))
+            let last = end(line)
+            let a = max(from, start(line)), b = min(to, last)
             guard a < b else { return nil }
-            let left = x(line, a), right = b == end(line) ? widths[line] : x(line, b)
-            let at = origin(line)
-            return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent, width: abs(right - left), height: ascent + descent)
+            return rect(line, a..<b, lineEnd: last, at: origin(line))
         }
+    }
+
+    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double) -> Void) {
+        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, last, shown in
+            draw(name, rect(line, bytes, lineEnd: last, at: origin(line)), shown)
+        }
+    }
+
+    private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
+        let left = x(line, bytes.lowerBound), right = bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)
+        return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent,
+                      width: abs(right - left), height: ascent + descent)
     }
 }
 
@@ -152,7 +154,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1))
     }
 
-    func content(_ e: Element) -> Content {
+    func content(_ e: Element, drawing: Bool = false) -> Content {
         let s = e.style
         let spec = e.effectiveFont
         let base = palette.ink(e.effectiveForeground, "text")
@@ -162,8 +164,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
-            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: spoilers.shown(e, parsed.string))
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown)
             rich.lineHeight = lineHeight
             return rich
         }
@@ -183,11 +186,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double) -> Content {
-        let source = rich.string as NSString
+        let source = Array(rich.string.utf16)
         var spans: [Span] = [], marks: [Mark] = []
         var offset = 0
-        for run in rich.runs where run.location >= 0 && run.location + run.length <= source.length {
-            let piece = source.substring(with: NSRange(location: run.location, length: run.length))
+        for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= source.count {
+            let piece = String(decoding: source[run.location..<(run.location + run.length)], as: UTF16.self)
             var font = spec
             if let style = run.style { font.style = style; font.size = nil; font.weight = nil }
             if let size = run.size { font.size = CGFloat(size) }
@@ -289,6 +292,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
             let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
             return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, height + Field.margin * 2))
+        case .chart, .chartLegend: return measureChart(element, width: maxWidth)
         default:
             return nil
         }

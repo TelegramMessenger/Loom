@@ -115,6 +115,78 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(try frame("bottom").height, 150)
     }
 
+    func testDividerKeepsItsCrossAxisFrame() throws {
+        let document = try LoomCompiler.compile("""
+        VStack(spacing: 0) {
+            Divider().id("full")
+            Divider().frame(width: 40).id("fixed")
+            Divider().frame(maxWidth: 60).id("capped")
+            Divider().frame(width: "50%").id("half")
+            HStack(spacing: 0) {
+                Divider().id("tall")
+                Divider().frame(height: 16).id("short")
+            }.frame(height: 44)
+        }.frame(width: 300)
+        """)
+        let runtime = LoomRuntime(document: document)
+        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
+        func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
+        XCTAssertEqual(try size("full").width, 300)
+        XCTAssertEqual(try size("fixed").width, 40)
+        XCTAssertEqual(try size("capped").width, 60)
+        XCTAssertEqual(try size("half").width, 150)
+        XCTAssertEqual(try size("tall").height, 44)
+        XCTAssertEqual(try size("short").height, 16)
+    }
+
+    func testFlexibleChildrenTakeTheirMinimumLengthBeforeTheSharesAreSplit() throws {
+        let document = try LoomCompiler.compile("""
+        VStack(spacing: 0, alignment: .leading) {
+            HStack(spacing: 0) {
+                Rect().frame(height: 10).grow().id("free")
+                Rect().frame(height: 10, minWidth: 300).grow().id("floored")
+            }.frame(width: 400)
+            HStack(spacing: 0) {
+                Rect().frame(height: 10, minWidth: 90).grow().id("first")
+                Rect().frame(height: 10).grow().id("middle")
+                Rect().frame(height: 10, minWidth: 150).grow().id("last")
+            }.frame(width: 300)
+            VStack(spacing: 0) {
+                Rect().frame(width: 10).grow().id("top")
+                Rect().frame(width: 10, minHeight: 150).grow().id("bottom")
+            }.frame(height: 200)
+            HStack(spacing: 0) {
+                Rect().frame(height: 10).grow().id("rest")
+                HStack(spacing: 0) {
+                    Rect().frame(width: 350, height: 10)
+                }.frame(minWidth: 300).grow().id("wide")
+            }.frame(width: 400)
+            HStack(spacing: 0) {
+                Rect().frame(height: 10, maxWidth: 100).grow().id("shrunk")
+                Rect().frame(height: 10, minWidth: 350).grow().id("kept")
+            }.frame(width: 400)
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 400, height: 240))
+        func frame(_ id: String) throws -> CGRect {
+            try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
+        }
+        XCTAssertEqual(try frame("free").width, 100)
+        XCTAssertEqual(try frame("floored").minX, 100)
+        XCTAssertEqual(try frame("floored").width, 300)
+        XCTAssertEqual(try frame("first").width, 90)
+        XCTAssertEqual(try frame("middle").width, 60)
+        XCTAssertEqual(try frame("last").minX, 150)
+        XCTAssertEqual(try frame("last").width, 150)
+        XCTAssertEqual(try frame("top").height, 50)
+        XCTAssertEqual(try frame("bottom").height, 150)
+        XCTAssertEqual(try frame("rest").width, 50)
+        XCTAssertEqual(try frame("wide").width, 350)
+        XCTAssertEqual(try frame("shrunk").width, 50)
+        XCTAssertEqual(try frame("kept").width, 350)
+    }
+
     func testPixelSharesSplitFreeSpaceAtDevicePixels() throws {
         let document = try LoomCompiler.compile("""
         VStack(spacing: 0) {

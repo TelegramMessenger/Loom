@@ -193,7 +193,7 @@ public enum LoomText {
             let needle = part.utf8.span
             let bytes = text.utf8.span
             #endif
-            if hasOneSpelling(part.utf8) {
+            if hasOneSpelling(needle) {
                 guard let at = find(bytes, needle) else { return false }
                 if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
             } else if isPlain(needle), isPlain(bytes) {
@@ -218,12 +218,27 @@ public enum LoomText {
 
     static func hasOneSpelling(_ bytes: String.UTF8View) -> Bool {
         var iterator = bytes.makeIterator()
-        while let lead = iterator.next() {
+        return hasOneSpelling { iterator.next() }
+    }
+
+    @available(macOS 26, *)
+    static func hasOneSpelling(_ bytes: Span<UInt8>) -> Bool {
+        var i = 0
+        return hasOneSpelling {
+            guard i < bytes.count else { return nil }
+            defer { i += 1 }
+            return bytes[i]
+        }
+    }
+
+    @inline(__always)
+    private static func hasOneSpelling(nextByte: () -> UInt8?) -> Bool {
+        while let lead = nextByte() {
             if lead < 0x80 {
                 if lead == 10 || lead == 13 || lead == 59 || lead == 75 || lead == 96 { return false }
                 continue
             }
-            guard lead == 0xD0 || lead == 0xD1, let next = iterator.next() else { return false }
+            guard lead == 0xD0 || lead == 0xD1, let next = nextByte() else { return false }
             if lead == 0xD0 ? next < 0x90 || next == 0x99 || next == 0xB9 : next > 0x8F { return false }
         }
         return true

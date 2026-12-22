@@ -211,8 +211,19 @@ impl Shaper<'_> {
             .segment_str(&self.text[range.clone()])
             .map(|i| i + range.start)
             .collect();
-        let head = |room: f32| cuts[cuts.partition_point(|&c| measure(range.start..c) <= room).saturating_sub(1)];
-        let tail = |room: f32| cuts[cuts.partition_point(|&c| measure(c..range.end) > room).min(cuts.len() - 1)];
+        let advances = if straight { vec![] } else { whole.advances() };
+        let cut = |near: &dyn Fn(usize) -> bool, holds: &dyn Fn(usize) -> bool| {
+            if straight { cuts.partition_point(|&c| holds(c)) } else { settle(&cuts, near, holds) }
+        };
+        let head = |room: f32| {
+            let count = cut(&|c| reach(&advances, c) <= room, &|c| c == range.start || measure(range.start..c) <= room);
+            cuts[count.saturating_sub(1)]
+        };
+        let tail = |room: f32| {
+            let near = reach(&advances, range.end) - room;
+            let count = cut(&|c| reach(&advances, c) < near, &|c| c < range.end && measure(c..range.end) > room);
+            cuts[count.min(cuts.len() - 1)]
+        };
         let (left, right) = match mode {
             1 => (head(room / 2.), tail(room / 2.)),
             2 => (range.start, tail(room)),
@@ -272,14 +283,7 @@ impl Shaper<'_> {
                         return ends.partition_point(|&end| fits(end));
                     }
                     let near = reach(&advances, from) + room;
-                    let mut count = ends.partition_point(|&end| reach(&advances, self.trimmed(from..end).end) <= near);
-                    while count < ends.len() && fits(ends[count]) {
-                        count += 1;
-                    }
-                    while count > 0 && !fits(ends[count - 1]) {
-                        count -= 1;
-                    }
-                    count
+                    settle(ends, |end| reach(&advances, self.trimmed(from..end).end) <= near, fits)
                 };
                 let last = lines.len() + 1 == limit;
                 let count = if straight || last { None } else { Some(fitting()) };
@@ -327,6 +331,17 @@ impl Shaper<'_> {
         }
         Block { lines, source: None, truncated, ascent, descent }
     }
+}
+
+fn settle(places: &[usize], near: impl Fn(usize) -> bool, holds: impl Fn(usize) -> bool) -> usize {
+    let mut count = places.partition_point(|&place| near(place));
+    while count < places.len() && holds(places[count]) {
+        count += 1;
+    }
+    while count > 0 && !holds(places[count - 1]) {
+        count -= 1;
+    }
+    count
 }
 
 fn reach(advances: &[(usize, f32)], index: usize) -> f32 {
@@ -770,6 +785,42 @@ mod tests {
                 from = line.range.end;
             }
             assert_eq!(from, text.len());
+        }
+    }
+
+    #[test]
+    fn mixed_direction_lines_are_cut_at_the_last_grapheme_that_fits() {
+        let system = system();
+        let texts = ["שלום, one ירושלים (12:45) מרחבא 👩‍👩‍👧 streaming", "one مرحبا بالعالم a-b שָׁלוֹם 24 لا إله layout", "  مرحبا  "];
+        for text in texts {
+            let half = text.char_indices().nth(6).map_or(0, |(i, _)| i);
+            let spans = [Span { range: 0..half, style: style(400., 0.) }, Span { range: half..text.len(), style: style(700., 0.5) }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let cuts: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
+            let width = |range: Range<usize>| if range.is_empty() { 0. } else { shaper.shape(range).width };
+            for (max, mode) in (0..80).flat_map(|i| [0, 1, 2].map(|mode| (i as f32 * 4.3, mode))) {
+                let block = shaper.block(max, 1, mode, 0., None);
+                if !block.truncated {
+                    continue;
+                }
+                let room = (max - shaper.ellipsis(0., 0).width).max(0.);
+                let room = if mode == 1 { room / 2. } else { room };
+                let segments = &block.lines[0].segments;
+                let dots = segments.iter().position(|s| s.len == 0).unwrap();
+                let left: usize = segments[..dots].iter().map(|s| s.len).sum();
+                if mode != 2 {
+                    let at = cuts.iter().rposition(|&c| shaper.trimmed(0..c).len() == left).unwrap();
+                    let first = cuts.iter().position(|&c| shaper.trimmed(0..c).len() == left).unwrap();
+                    assert!(cuts[first] == 0 || width(0..cuts[first]) <= room, "head {max} {mode} {text}");
+                    assert!(width(0..cuts[at + 1]) > room, "head {max} {mode} {text}");
+                }
+                if mode != 0 {
+                    let right = segments.get(dots + 1).map_or(text.len(), |s| s.start);
+                    let at = cuts.iter().position(|&c| c == right).unwrap();
+                    assert!(width(right..text.len()) <= room, "tail {max} {mode} {text}");
+                    assert!(width(cuts[at - 1]..text.len()) > room, "tail {max} {mode} {text}");
+                }
+            }
         }
     }
 }

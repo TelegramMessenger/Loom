@@ -118,7 +118,7 @@ public struct LoomFixtureExpression {
         }
         switch expression {
         case let .literal(value): return value
-        case let .enumCase(name): return .string(name)
+        case let .enumCase(name, _): return .string(name)
         case let .interpolation(parts): return .string(try parts.map { try evaluate($0).text }.joined())
         case let .list(values): return .list(try values.map(evaluate))
         case let .record(fields):
@@ -245,7 +245,7 @@ public struct LoomFixtureExpression {
         }
         switch expression {
         case let .literal(value): return describe(value)
-        case let .enumCase(name): return "." + name
+        case let .enumCase(name, _): return "." + name
         case let .interpolation(parts): return "\"" + parts.map { part -> String in
             if case let .literal(.string(text)) = part { return text }
             return "\\(" + source(part) + ")"
