@@ -411,7 +411,11 @@ public final class LoomAudioPlugin: LoomViewPlugin {
 
     func watch() {
         guard let view else { return }
-        if !allowed, session.hasActivity { session.stopAll(fade: 0.05) }
+        if !allowed, session.hasActivity {
+            session.stopAll(fade: 0.05)
+            declaredMusic = ""
+            session.stopMusic(fade: 0.05)
+        }
         session.setHidden(!view.loomIsVisible)
         session.reapIdle()
         if !session.paused, session.needsUpdates, stopFrames == nil { schedule() }
