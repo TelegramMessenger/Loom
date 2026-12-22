@@ -173,6 +173,26 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(rig.settled)
     }
 
+    func testCameraResetClearsActiveShakeTrauma() {
+        var rig = LoomCameraRig()
+        rig.smoothing = 0
+        rig.seed(7)
+        rig.reset(to: .zero)
+        rig.shake(0.9)
+        rig.step(target: .zero, velocity: .zero, dt: 1 / 60)
+        XCTAssertGreaterThan(rig.trauma, 0)
+
+        let spawn = SIMD3<Float>(100, 50, 0)
+        rig.reset(to: spawn)
+        XCTAssertEqual(rig.trauma, 0)
+        XCTAssertEqual(rig.shakeOffset, .zero)
+        XCTAssertTrue(rig.settled)
+
+        rig.step(target: spawn, velocity: .zero, dt: 1 / 60)
+        XCTAssertEqual(rig.shakeOffset, .zero)
+        XCTAssertEqual(rig.interpolated(0.5), spawn)
+    }
+
     func testCameraDeadZoneBoundsLookAheadAndShake() {
         var cam = LoomCameraRig()
         cam.smoothing = 0
