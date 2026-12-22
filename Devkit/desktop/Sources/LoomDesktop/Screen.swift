@@ -287,7 +287,8 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private static func modifiers(_ mask: UInt32) -> Value {
-        .record(LoomRecord(["shift": .bool(mask & 1 != 0), "control": .bool(mask & 2 != 0), "option": .bool(mask & 4 != 0), "command": .bool(mask & 8 != 0)]))
+        let names: [(bit: UInt32, name: String)] = [(1, "shift"), (8, "cmd"), (4, "option"), (2, "ctrl")]
+        return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
     }
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
