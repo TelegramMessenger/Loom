@@ -17,7 +17,7 @@ final class Screen: LoomRuntimeDelegate {
     private let painter: Painter
     private var background: Ink
     private var updates: [String: Value]
-    private var known = Set<ObjectIdentifier>()
+    private var known: [ObjectIdentifier: Element] = [:]
     private var size: CGSize
     private var pointer: CGPoint?
     private var hoverTarget: Element?
@@ -100,7 +100,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func open() -> LoomLayoutSession {
         let images = images, clock = clock
-        let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: libraries, trust: .app,
+        let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: libraries, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
@@ -123,12 +123,15 @@ final class Screen: LoomRuntimeDelegate {
         session.engine.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
+        let rowGeneration = session.rowGeneration
+        session.keptElements = [painter.field?.element, painter.pressed, drag, hoverTarget].compactMap { $0 }
         var root = session.layout(in: size)
         for _ in 0..<4 {
             let appeared = appear(root), measured = measure()
             guard appeared || measured else { break }
             root = session.layout(in: size)
         }
+        if let pointer, session.rowGeneration != rowGeneration { hover(pointer) }
         if let field = painter.field {
             if field.element?.parent == nil || field.element?.style.disabled == true {
                 focus(nil)
@@ -146,11 +149,11 @@ final class Screen: LoomRuntimeDelegate {
 
     private func appear(_ root: Element) -> Bool {
         var found: [(Element, Int32)] = []
-        var present = Set<ObjectIdentifier>()
+        var present: [ObjectIdentifier: Element] = [:]
         root.forEachDescendant { e in
             guard let action = e.style.onAppear else { return }
-            present.insert(ObjectIdentifier(e))
-            if !self.known.contains(ObjectIdentifier(e)) { found.append((e, action)) }
+            present[ObjectIdentifier(e)] = e
+            if self.known[ObjectIdentifier(e)] == nil { found.append((e, action)) }
         }
         known = present
         for (e, action) in found { runtime.perform(action: action, on: e) }
@@ -520,12 +523,18 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
-    var hasMultipleFields: Bool {
+    private var fieldCount: Int {
         var count = 0
         runtime.root.forEachDescendant {
             if Field.takes($0), !$0.style.disabled, !$0.style.hidden, !$0.isInactiveAlternative { count += 1 }
         }
-        return count > 1
+        return count
+    }
+
+    var hasMultipleFields: Bool {
+        if fieldCount > 1 { return true }
+        session.realizeAllRows(containing: Field.kinds)
+        return fieldCount > 1
     }
 
     private func index(_ e: Element, _ field: Field, _ p: CGPoint) -> Int {
@@ -747,6 +756,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func tab(back: Bool, selectAll: Bool = true) {
         var fields: [Element] = []
+        session.realizeAllRows(containing: Field.kinds)
         runtime.root.forEachDescendant { if Field.takes($0), !$0.style.disabled, !$0.style.hidden, !$0.isInactiveAlternative { fields.append($0) } }
         guard !fields.isEmpty else { return }
         let at = fields.firstIndex { $0 === painter.field?.element }

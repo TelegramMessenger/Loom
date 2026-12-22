@@ -15,6 +15,7 @@ final class Field {
         editor = LoomFieldEditor(text: synced, multiline: Self.multiline(element), limit: element.style.limit, sessionID: UInt64(session))
     }
 
+    static let kinds: Set<NodeKind> = [.textField, .searchField, .tokenField]
     static func takes(_ e: Element) -> Bool { e.kind == .textField || e.kind == .searchField || e.kind == .tokenField }
     static func multiline(_ e: Element) -> Bool { e.kind == .textField && e.style.lineLimit > 1 }
     static func inset(_ e: Element) -> CGFloat { e.kind == .searchField ? 30 : max(8, e.style.padding.leading) }

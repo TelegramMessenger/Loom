@@ -28,7 +28,7 @@ public struct GridGeometry: Equatable {
     public func x(column: Int) -> CGFloat { CGFloat(column) * (cellWidth + spacing) }
 }
 
-private extension Array where Element: Comparable {
+extension Array where Element: Comparable {
     @inline(__always)
     func upperBound(of value: Element) -> Int {
         var lo = 0

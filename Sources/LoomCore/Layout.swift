@@ -1595,7 +1595,7 @@ public final class LayoutEngine {
 
         if single, let c = e.children.first, c.offsetsValid, !c.storedStyle.hidden, c.rowOffsets.count == c.rowCount, c.lazyState.listBase == 0, fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: band) {
             if !place { deferPlacement(e, c) }
-            let cross = width.isFinite ? width : maxW
+            let cross = width.isFinite ? width : realizedCross(c, proposal, horizontal: horizontal)
             return horizontal ? CGSize(width: c.totalHeight, height: cross) : CGSize(width: cross, height: c.totalHeight)
         }
         for c in e.children { visit(c) }
@@ -1610,6 +1610,17 @@ public final class LayoutEngine {
         }
         let cross = width.isFinite ? width : maxW
         return horizontal ? CGSize(width: y, height: cross) : CGSize(width: cross, height: y)
+    }
+
+    private func realizedCross(_ rows: Element, _ proposal: CGSize, horizontal: Bool) -> CGFloat {
+        var cross: CGFloat = 0
+        for row in rows.children {
+            for child in row.layoutChildren {
+                let measured = size(child, proposal)
+                cross = max(cross, horizontal ? measured.height : measured.width)
+            }
+        }
+        return cross
     }
 
     private func deferPlacement(_ e: Element, _ c: Element) {
