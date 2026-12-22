@@ -388,7 +388,7 @@ final class Screen: LoomRuntimeDelegate {
             painter.selection = selection
             if !selection.range.isEmpty {
                 painter.pressed = nil
-                release()
+                release(at: p)
             }
         }
         if held, hypot(p.x - pressStart.x, p.y - pressStart.y) > 4 { cancelLongPress() }
@@ -427,10 +427,11 @@ final class Screen: LoomRuntimeDelegate {
             painter.selection = nil
             return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers)
         }
+        let last = pointer ?? p
         hover(p)
         if button == 1 || (button == 0 && modifiers & 2 != 0) { return menu(p) }
         guard button == 0 else { return }
-        release()
+        release(at: last)
         pressStart = p
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
         guard let (e, local) = hit(p, Self.interactive) else {
@@ -464,9 +465,9 @@ final class Screen: LoomRuntimeDelegate {
             slide(e, p)
             return
         }
-        if let action = e.style.onPress {
+        if e.style.onPress != nil {
             pressing = e
-            runtime.perform(action: action, on: e, arguments: [.bool(true)], directInput: true)
+            press(e, true, at: p)
         }
         if let action = e.style.onLongPress {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.5) { [weak self, weak e] in
@@ -491,7 +492,7 @@ final class Screen: LoomRuntimeDelegate {
         guard button == 0 else { return }
         let pressed = painter.pressed
         painter.pressed = nil
-        release()
+        release(at: p)
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
             return open(e, target)
@@ -499,7 +500,7 @@ final class Screen: LoomRuntimeDelegate {
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
-            runtime.perform(action: action, on: e, directInput: true)
+            runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: true)
             return
         }
         activate(e, local, p, modifiers)
@@ -529,10 +530,16 @@ final class Screen: LoomRuntimeDelegate {
         return nested.values.lazy.compactMap(\.selectedText).first
     }
 
-    private func release() {
+    private func release(at p: CGPoint) {
         guard let e = pressing else { return }
         pressing = nil
-        if let action = e.style.onPress { runtime.perform(action: action, on: e, arguments: [.bool(false)], directInput: true) }
+        press(e, false, at: p)
+    }
+
+    private func press(_ e: Element, _ pressed: Bool, at p: CGPoint) {
+        guard let action = e.style.onPress else { return }
+        let local = window(e).inverse?.apply(p) ?? .zero
+        runtime.perform(action: action, on: e, arguments: [.bool(pressed), .double(Double(local.x)), .double(Double(local.y))], directInput: true)
     }
 
     private func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
