@@ -772,7 +772,7 @@ public enum LoomRichMarkdown {
                 i += 2
                 continue
             }
-            if c == tick, let close = find([tick], from: i + 1), close > i + 1 {
+            if c == tick, let close = find([tick], from: i + 1, skipsEscapes: false), close > i + 1 {
                 var r = style()
                 r.mono = true
                 r.code = true

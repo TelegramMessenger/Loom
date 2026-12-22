@@ -162,6 +162,14 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(r.runs.first { $0.weight == "bold" }?.range, NSRange(location: 6, length: 6))
     }
 
+    func testRichMarkdownCodeSpanClosesAfterTrailingBackslash() {
+        for (text, string, code) in [("`C:\\`", "C:\\", ["C:\\"]), ("`C:\\` and `D:\\`", "C:\\ and D:\\", ["C:\\", "D:\\"])] {
+            let r = LoomRichMarkdown.parse(text)
+            XCTAssertEqual(r.string, string)
+            XCTAssertEqual(r.runs.filter(\.code).map { (r.string as NSString).substring(with: $0.range) }, code)
+        }
+    }
+
     func testSpansCompileToOneConstantProperty() throws {
         let doc = try LoomCompiler.compile("Text { Span(\"a\"); Span(\"b\").bold().color(.red, opacity: 0.5); Span(\"c\").code(); Span(\"d\").link(\"u\") }")
         let spans = doc.nodes.lazy.compactMap { $0.props.first { $0.key == .spans }?.value }.first
