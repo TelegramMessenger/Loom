@@ -581,8 +581,14 @@ struct SVGBuilder {
     static func numbers(_ s: String) -> [Double] {
         var scanner = NumberScanner(s)
         var out: [Double] = []
-        while let n = scanner.number() { out.append(n) }
-        return out
+        while true {
+            let start = scanner.i
+            guard let n = scanner.number() else {
+                guard scanner.atEnd, scanner.b[start...].allSatisfy({ XMLReader.isSpace($0) || $0 == UInt8(ascii: ",") }) else { return [] }
+                return out
+            }
+            out.append(n)
+        }
     }
 
     static func aspect(_ raw: String?) -> (UInt8, Bool) {

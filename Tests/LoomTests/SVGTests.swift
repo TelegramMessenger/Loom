@@ -696,6 +696,11 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.absoluteLength("42") ?? -1, 42, accuracy: 0.0001)
         XCTAssertNil(SVGBuilder.absoluteLength("50%"))
         XCTAssertNil(SVGBuilder.absoluteLength("badpx"))
+        XCTAssertEqual(SVGBuilder.numbers("0 0 10 10 junk"), [])
+        XCTAssertEqual(SVGBuilder.numbers("0 0 junk 10 10"), [])
+        XCTAssertEqual(SVGBuilder.numbers("0 0 10px 10"), [])
+        XCTAssertEqual(SVGBuilder.numbers("0 1e999"), [])
+        XCTAssertEqual(SVGBuilder.numbers("0 0 10 10"), [0, 0, 10, 10])
 
         XCTAssertEqual(SVGBuilder.aspect(nil).0, 5)
         XCTAssertFalse(SVGBuilder.aspect(nil).1)
