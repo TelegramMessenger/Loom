@@ -62,6 +62,7 @@ struct P2ShapeCast {
         var inside = true
         var hasEdge = false
         var closest = CastVector.zero
+        var closestFaceNormal: CastVector?
         var distanceSquared = Double.infinity
         var p = offset + a.point + b.point
         repeat {
@@ -77,6 +78,7 @@ struct P2ShapeCast {
             let vertexDistance = castDot(p, p)
             if vertexDistance < distanceSquared {
                 closest = p
+                closestFaceNormal = nil
                 distanceSquared = vertexDistance
             }
             if a.remaining + b.remaining == 0 { break }
@@ -92,6 +94,7 @@ struct P2ShapeCast {
                 let projection = -castDot(p, edge)
                 if projection >= 0 && projection <= lengthSquared && plane * plane < distanceSquared {
                     closest = plane * outward
+                    closestFaceNormal = outward
                     distanceSquared = plane * plane
                 }
                 let speed = castDot(outward, motion)
@@ -109,7 +112,9 @@ struct P2ShapeCast {
             p = next
         } while a.remaining + b.remaining > 0
         let initialReach = r + Double(p2LinearSlop)
-        if (inside && hasEdge) || distanceSquared <= initialReach * initialReach {
+        let touching = distanceSquared <= initialReach * initialReach
+        if touching, let closestFaceNormal { return (0, V2(closestFaceNormal)) }
+        if (inside && hasEdge) || touching {
             let n = (!inside || !hasEdge) && distanceSquared > 1e-12 ? -closest / distanceSquared.squareRoot() : -motion / speedSquared.squareRoot()
             return (0, V2(n))
         }
