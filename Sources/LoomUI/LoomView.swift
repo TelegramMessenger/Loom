@@ -60,6 +60,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             heldScrolls.removeAll()
             loadMoreGeneration = -1
             loadMoreTargets.removeAll()
+            loadMoreGates.removeAll()
             accessibilityGroupContext = nil
             refreshTooltipDocument()
             updateWindowInputMonitor()
