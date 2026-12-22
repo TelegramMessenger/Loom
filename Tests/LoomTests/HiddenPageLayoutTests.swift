@@ -169,6 +169,23 @@ final class HiddenPageLayoutTests: XCTestCase {
         XCTAssertGreaterThan(one.contentSize.height, before)
     }
 
+    func testReplacingAPagedDocumentReleasesTheOldPager() throws {
+        let engine = LayoutEngine(measurer: Fuzz.Measurer())
+        let size = CGSize(width: 320, height: 480)
+        weak var pager: Element?
+        try autoreleasepool {
+            let original = LoomRuntime(document: try LoomCompiler.compile(Self.rows))
+            engine.holdsHiddenPages = true
+            engine.layout(original.root, in: size)
+            XCTAssertTrue(original.root.isPager)
+            pager = original.root
+        }
+        let replacement = LoomRuntime(document: try LoomCompiler.compile(#"Text("replacement")"#))
+        engine.holdsHiddenPages = false
+        engine.layout(replacement.root, in: size)
+        withExtendedLifetime(engine) { XCTAssertNil(pager) }
+    }
+
     func testRemovedRowsDoNotStayHeld() throws {
         let side = Side(try LoomCompiler.compile("""
         state page = 0

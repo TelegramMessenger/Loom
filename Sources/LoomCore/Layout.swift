@@ -51,7 +51,7 @@ public final class LayoutEngine {
     private var deferredResize: [Element] = []
     public var holdsHiddenPages = false
     var hiddenPagesWithScrollWork: [Element] = []
-    private var parkedPagers: [Element] = []
+    private var parkedPagers: [ElementLink] = []
     private var parkedPagerIDs: Set<ObjectIdentifier> = []
 
     public var hasDeferredResize: Bool { !deferredResize.isEmpty }
@@ -1148,16 +1148,16 @@ public final class LayoutEngine {
     }
 
     private func noteParkedPager(_ pager: Element) {
-        let id = ObjectIdentifier(pager)
-        guard parkedPagerIDs.insert(id).inserted else { return }
-        parkedPagers.append(pager)
+        let link = pager.link
+        guard parkedPagerIDs.insert(ObjectIdentifier(link)).inserted else { return }
+        parkedPagers.append(link)
     }
 
     private func revealPendingPagerPages(in root: Element) {
         guard !parkedPagers.isEmpty else { return }
-        parkedPagers.removeAll { pager in
-            let id = ObjectIdentifier(pager)
-            guard pager.topmostParent === root, pager.isPager, !pager.measuresPages else {
+        parkedPagers.removeAll { link in
+            let id = ObjectIdentifier(link)
+            guard let pager = link.element, pager.topmostParent === root, pager.isPager, !pager.measuresPages else {
                 parkedPagerIDs.remove(id)
                 return true
             }
