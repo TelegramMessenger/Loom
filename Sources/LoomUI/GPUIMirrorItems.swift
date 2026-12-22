@@ -1,5 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
+import LoomWireBytes
 
 struct GPUIResource: Hashable {
     var handle: UInt64
@@ -125,6 +126,41 @@ enum GPUIColor {
 }
 
 final class GPUIDisplayEncoder: GPUIDisplaySink {
+    private var writer = GPUIDisplayListWriter()
+    private var pixels: [(wordOffset: Int, data: Data)] = []
+    var hasPixels: Bool { !pixels.isEmpty }
+
+    func begin(sequence: UInt64, time: Double) {
+        pixels.removeAll()
+        writer.begin(sequence: sequence, time: time)
+    }
+
+    func register(_ image: GPUIImageUpload) {
+        writer.register(image)
+        pixels.append((writer.count, image.bgra))
+    }
+
+    func register(path: GPUIResource, commands: [GPUIPathCommand]) { writer.register(path: path, commands: commands) }
+    func draw(_ item: GPUIItem) { writer.draw(item) }
+    func release(image: GPUIResource) { writer.release(image: image) }
+    func release(path: GPUIResource) { writer.release(path: path) }
+    func end() { writer.end() }
+
+    func take() -> Data {
+        var data = Data(capacity: pixels.reduce(writer.count * 4) { $0 + $1.data.count })
+        var start = 0
+        for image in pixels {
+            writer.appendBytes(start ..< image.wordOffset, to: &data)
+            data.append(image.data)
+            start = image.wordOffset
+        }
+        writer.appendBytes(start ..< writer.count, to: &data)
+        pixels.removeAll()
+        return data
+    }
+}
+
+private struct GPUIDisplayListWriter {
     private enum Opcode: UInt32 {
         case begin = 1, end, quad, linearGradient, image, path
         case pushClip, popClip, pushOpacity, popOpacity, pushTransform, popTransform
@@ -132,57 +168,50 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         case radialGradient = 64, sweepGradient, beginMask, maskContent, endMask
     }
 
-    private var bytes: [UInt8] = []
-    private var pixels: [(offset: Int, data: Data)] = []
-    var hasPixels: Bool { !pixels.isEmpty }
+    private var words = ContiguousArray<UInt32>()
+    var count: Int { words.count }
 
-    private func word(_ value: UInt32) {
-        bytes.append(UInt8(truncatingIfNeeded: value))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 8))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 16))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 24))
-    }
+    private mutating func word(_ value: UInt32) { words.append(value) }
 
-    private func wide(_ value: UInt64) {
+    private mutating func wide(_ value: UInt64) {
         word(UInt32(truncatingIfNeeded: value))
         word(UInt32(truncatingIfNeeded: value >> 32))
     }
 
-    private func scalar(_ value: Float) { word(value.isFinite ? value.bitPattern : 0) }
-    private func scalar(_ value: CGFloat) { scalar(Float(value)) }
+    private mutating func scalar(_ value: Float) { word(value.isFinite ? value.bitPattern : 0) }
+    private mutating func scalar(_ value: CGFloat) { scalar(Float(value)) }
 
-    private func point(_ value: CGPoint) {
+    private mutating func point(_ value: CGPoint) {
         scalar(value.x)
         scalar(value.y)
     }
 
-    private func rect(_ value: CGRect) {
+    private mutating func rect(_ value: CGRect) {
         scalar(value.origin.x)
         scalar(value.origin.y)
         scalar(value.size.width)
         scalar(value.size.height)
     }
 
-    private func radii(_ value: GPUIRadii) {
+    private mutating func radii(_ value: GPUIRadii) {
         scalar(value.topLeft)
         scalar(value.topRight)
         scalar(value.bottomRight)
         scalar(value.bottomLeft)
     }
 
-    private func resource(_ value: GPUIResource) {
+    private mutating func resource(_ value: GPUIResource) {
         wide(value.handle)
         wide(value.generation)
     }
 
-    private func record(_ opcode: Opcode, _ payload: Int = 0) {
+    private mutating func record(_ opcode: Opcode, _ payload: Int = 0) {
         word(opcode.rawValue)
         word(UInt32(8 + payload))
     }
 
-    func begin(sequence: UInt64, time: Double) {
-        bytes.removeAll(keepingCapacity: true)
-        pixels.removeAll()
+    mutating func begin(sequence: UInt64, time: Double) {
+        words.removeAll(keepingCapacity: true)
         record(.begin, 24)
         word(2)
         word(1)
@@ -190,16 +219,15 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         wide(time.bitPattern)
     }
 
-    func register(_ image: GPUIImageUpload) {
+    mutating func register(_ image: GPUIImageUpload) {
         record(.registerImage, 28 + image.bgra.count)
         resource(image.resource)
         word(UInt32(image.width))
         word(UInt32(image.height))
         word(UInt32(image.bytesPerRow))
-        pixels.append((bytes.count, image.bgra))
     }
 
-    func register(path: GPUIResource, commands: [GPUIPathCommand]) {
+    mutating func register(path: GPUIResource, commands: [GPUIPathCommand]) {
         record(.registerPath, 20 + commands.count * 28)
         resource(path)
         word(UInt32(commands.count))
@@ -211,17 +239,17 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         }
     }
 
-    func release(image: GPUIResource) {
+    mutating func release(image: GPUIResource) {
         record(.releaseImage, 16)
         resource(image)
     }
 
-    func release(path: GPUIResource) {
+    mutating func release(path: GPUIResource) {
         record(.releasePath, 16)
         resource(path)
     }
 
-    func draw(_ item: GPUIItem) {
+    mutating func draw(_ item: GPUIItem) {
         switch item {
         case let .quad(quad):
             record(.quad, 64)
@@ -293,20 +321,22 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         }
     }
 
-    func end() { record(.end) }
+    mutating func end() { record(.end) }
 
-    func take() -> Data {
-        guard hasPixels else { return Data(bytes) }
-        var data = Data(capacity: pixels.reduce(bytes.count) { $0 + $1.data.count })
-        var start = 0
-        for image in pixels {
-            data.append(contentsOf: bytes[start..<image.offset])
-            data.append(image.data)
-            start = image.offset
+    func appendBytes(_ range: Range<Int>, to data: inout Data) {
+        #if compiler(>=6.4) && _endian(little)
+        if #available(macOS 10.14.4, *) {
+            let source = Span<UInt8>(viewing: words.span.extracting(range).bytes)
+            let start = data.count
+            data.count += source.count
+            var buffer = data.mutableSpan
+            var tail = buffer._mutatingExtracting(start...)
+            precondition(tail.count == source.count)
+            for i in 0..<source.count { tail[i] = source[i] }
+            return
         }
-        data.append(contentsOf: bytes[start...])
-        pixels.removeAll()
-        return data
+        #endif
+        LoomWireBytes.appendWords(Array(words[range]), to: &data)
     }
 }
 #endif
