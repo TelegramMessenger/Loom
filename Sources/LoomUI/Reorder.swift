@@ -127,7 +127,12 @@ extension LoomView {
     }
 
     func movable(_ group: Element) -> Bool {
-        !group.style.moveDisabled && !group.children.contains { $0.style.moveDisabled }
+        !group.style.moveDisabled && !group.children.contains {
+            switch $0.kind {
+            case .conditional, .group, .bind: !movable($0)
+            default: $0.style.moveDisabled
+            }
+        }
     }
 
     func reorderIndex(_ fe: Element, _ group: Element) -> Int? {
