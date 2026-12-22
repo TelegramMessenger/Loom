@@ -490,6 +490,23 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertFalse(doc.nodes.flatMap(\.props).contains { if case .expr = $0.value { return true } else { return false } })
     }
 
+    func testMutuallyRecursiveFunctionsThatReadStateAreNotFolded() throws {
+        let doc = try LoomCompiler.compile("""
+        state base = 7
+        func even(n) = n > 0 ? odd(n - 1) : base
+        func odd(n) = n > 0 ? even(n - 1) : 100
+        VStack {
+            Text("\\(even(1))")
+            Text("\\(odd(1))")
+        }
+        """)
+        let rt = LoomRuntime(document: doc)
+        XCTAssertEqual(texts(rt.root), ["100", "7"])
+        rt.set("base", .int(9))
+        _ = rt.flush()
+        XCTAssertEqual(texts(rt.root), ["100", "9"])
+    }
+
     func testFunctionErrors() {
         XCTAssertThrowsError(try LoomCompiler.compile("func sum(a) = a\nText(\"\")"))
         XCTAssertThrowsError(try LoomCompiler.compile("func f(a) = a\nText(\"\\(f(1, 2))\")"))

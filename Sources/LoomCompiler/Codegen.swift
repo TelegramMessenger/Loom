@@ -701,20 +701,32 @@ struct Codegen {
 
     mutating func isFoldable(_ f: Int32) -> Bool {
         if let known = foldable[f] { return known }
-        foldable[f] = true
-        var ok = true
-        for i in exprs[Int(f)].code {
-            switch i {
-            case .slot, .host: ok = false
-            case let .call(fn, _) where fn.requiresEnvironment: ok = false
-            case let .apply(g, _): ok = ok && isFoldable(g)
-            case let .each(_, g, _): ok = ok && isFoldable(g)
-            default: break
+        var visited: Set<Int32> = [f]
+        var pending = [f]
+        while let current = pending.popLast() {
+            for i in exprs[Int(current)].code {
+                let callee: Int32
+                switch i {
+                case .slot, .host:
+                    foldable[f] = false
+                    return false
+                case let .call(fn, _) where fn.requiresEnvironment:
+                    foldable[f] = false
+                    return false
+                case let .apply(g, _), let .each(_, g, _):
+                    callee = g
+                default:
+                    continue
+                }
+                if foldable[callee] == false {
+                    foldable[f] = false
+                    return false
+                }
+                if foldable[callee] == nil, visited.insert(callee).inserted { pending.append(callee) }
             }
-            if !ok { break }
         }
-        foldable[f] = ok
-        return ok
+        for visitedFunction in visited { foldable[visitedFunction] = true }
+        return true
     }
 
     func lowestCapture(_ f: Int32, depth: Int = 0) -> Int {
