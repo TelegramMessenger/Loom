@@ -186,6 +186,24 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["tap"])
     }
 
+    func testDocumentTokensFollowTheirStateAndTheTheme() throws {
+        let screen = try open("""
+        meta background = "card"
+        meta tokens = ["card": "accent"]
+        meta tokensState = "t"
+        state t = ["card": "#ff0000"]
+        Rect().fillWidth().fillHeight().onTap { t = ["card": "text"] }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(screen.background, Ink(rgb: 0xff0000))
+        click(screen)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(screen.ink("card"), Ink(rgb: 0x000000))
+        screen.repaint(dark: true)
+        XCTAssertEqual(screen.ink("card"), Ink(rgb: 0xffffff))
+        XCTAssertEqual(screen.background, Ink(rgb: 0xffffff))
+    }
+
     private func focus(_ screen: Screen) throws -> UInt64 {
         var session: UInt64?
         screen.onFieldSync = { field, _ in session = field?.editor.sessionID }

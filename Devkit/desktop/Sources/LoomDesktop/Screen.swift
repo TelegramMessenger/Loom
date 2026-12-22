@@ -15,7 +15,10 @@ final class Screen: LoomRuntimeDelegate {
     let type: Typesetter
     private let images: Images
     private let painter: Painter
-    private var background: Ink
+    private var theme: Palette
+    private var tokenState: Value?
+    private let shade: String?
+    private(set) var background = Ink.clear
     private var updates: [String: Value]
     private var size: CGSize
     private var pointer: CGPoint?
@@ -64,7 +67,7 @@ final class Screen: LoomRuntimeDelegate {
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try Scenario(options.mock, name: options.scenario)
-        var palette = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
+        theme = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
@@ -77,11 +80,10 @@ final class Screen: LoomRuntimeDelegate {
         } catch let error as CompileError {
             throw Failure("\(error.file ?? file.path):\(error.line):\(error.column): \(error.message)")
         }
-        palette.apply(tokens: document.meta["tokens"])
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
-        type = Typesetter(palette: palette, images: images)
+        type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images)
         let images = images
         environment.sizes = { images.size($0) }
@@ -89,25 +91,26 @@ final class Screen: LoomRuntimeDelegate {
         libraries = (host ?? mock).libraries(prelude.libraries, for: document)
         rightToLeft = scenario.rightToLeft
         updates = scenario.update
-        let shade = options.background ?? document.meta["background"]?.asString
-        background = shade == "clear" ? palette.ink(.token("background"), "background") : palette.ink(shade.flatMap { ColorRef(string: $0) }, "background")
+        shade = options.background ?? document.meta["background"]?.asString
         title = options.title ?? (document.title.isEmpty ? options.screen.deletingPathExtension().lastPathComponent : document.title)
         initialSize = options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700)
         size = initialSize
+        dress(nil)
     }
 
     init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false) throws {
-        let palette = try Palette(file: nil, name: "Day")
+        theme = try Palette(file: nil, name: "Day")
         images = try Images(icons: nil, media: nil)
         environment = try Environment(nil)
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
-        type = Typesetter(palette: palette, images: images)
+        type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images)
-        background = palette.ink(.token("background"), "background")
+        shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
+        dress(nil)
     }
 
     func change(_ animation: Double, _ body: (LoomRuntime) -> Void) {
@@ -119,8 +122,16 @@ final class Screen: LoomRuntimeDelegate {
 
     func repaint(dark: Bool) {
         guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
+        theme = palette
+        dress(tokenState)
+    }
+
+    private func dress(_ state: Value?) {
+        tokenState = state
+        var palette = theme
+        palette.apply(tokens: [document.meta["tokens"], state])
         type.palette = palette
-        background = palette.ink(.token("background"), "background")
+        background = shade == "clear" ? palette.ink(.token("background"), "background") : palette.ink(shade.flatMap { ColorRef(string: $0) }, "background")
     }
 
     private func open() -> LoomLayoutSession {
@@ -187,6 +198,8 @@ final class Screen: LoomRuntimeDelegate {
                 onFieldSync?(field, false)
             }
         }
+        let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
+        if tokens != tokenState { dress(tokens) }
         painter.time = time
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
