@@ -183,14 +183,15 @@ impl Shaper<'_> {
         Segment { x, width, start, len: text.len(), layout: Some(layout), styles }
     }
 
-    fn text_span_at(&self, index: usize) -> &Span {
+    fn ellipsis(&self, x: f32, index: usize) -> Segment {
         let i = self.spans.partition_point(|s| s.range.end <= index).min(self.spans.len() - 1);
         let mut nearest = self.spans[..=i].iter().rev().chain(&self.spans[i..]);
-        nearest.find(|s| s.style.attachment.is_none()).unwrap_or(&self.spans[i])
+        let span = nearest.find(|s| s.style.attachment.is_none()).unwrap_or(&self.spans[i]);
+        self.ellipsis_for_span(x, index, span)
     }
 
-    fn ellipsis(&self, x: f32, index: usize) -> Segment {
-        let style = Style { attachment: None, ..self.text_span_at(index).style.clone() };
+    fn ellipsis_for_span(&self, x: f32, index: usize, span: &Span) -> Segment {
+        let style = Style { attachment: None, ..span.style.clone() };
         let mut segment = self.segment(x, ELLIPSIS, index, vec![(ELLIPSIS.len(), style)]);
         segment.len = 0;
         segment
@@ -225,11 +226,18 @@ impl Shaper<'_> {
         let mut left = range.start;
         if mode != 2 {
             let mut candidates = if self.spans.len() == 1 { &cuts[..] } else { &cuts[..head(&cuts, room(0.))] };
-            while let Some(&last) = candidates.last() {
-                let index = dots_at(last);
-                let span = self.text_span_at(index);
-                let start = if span.range.start > index { 0 } else { candidates.partition_point(|&c| c < span.range.start) };
-                let width = room(self.ellipsis(0., index).width);
+            let first_text = self.spans.iter().position(|s| s.style.attachment.is_none());
+            for (i, span) in self.spans.iter().enumerate().rev() {
+                let Some(&last) = candidates.last() else { break };
+                if first_text.is_some() && span.style.attachment.is_some() {
+                    continue;
+                }
+                let from = if Some(i) == first_text { 0 } else { span.range.start };
+                if from > dots_at(last) {
+                    continue;
+                }
+                let start = candidates.partition_point(|&c| c < from);
+                let width = room(self.ellipsis_for_span(0., dots_at(last), span).width);
                 if start == 0 || reach(&advances, candidates[start]) <= width {
                     let count = head(&candidates[start..], width);
                     if count > 0 {
