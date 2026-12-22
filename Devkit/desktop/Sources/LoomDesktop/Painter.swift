@@ -51,7 +51,7 @@ final class Painter {
         return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
     }
 
-    private func below(_ target: Element?, _ e: Element) -> Bool {
+    func below(_ target: Element?, _ e: Element) -> Bool {
         var p: Element? = e
         while let x = p {
             if x === target { return target != nil }
