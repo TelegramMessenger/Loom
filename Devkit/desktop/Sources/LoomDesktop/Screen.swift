@@ -432,8 +432,11 @@ final class Screen: LoomRuntimeDelegate {
         }
         let last = pointer ?? p
         hover(p)
-        if button == 1 || (button == 0 && modifiers & 2 != 0) { return menu(p) }
+        if button == 1 { return menu(p) }
         guard button == 0 else { return }
+        #if os(macOS)
+        if modifiers & 2 != 0 { return menu(p) }
+        #endif
         release(at: last)
         pressStart = p
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
