@@ -9,6 +9,7 @@ private struct Change {
     let destination: Double
     let timing: LoomAnimationTiming?
     let keyframes: [LoomAnimationKeyframe]
+    let segments: [StrokeKeyframes.Segment]?
     let completion: ((Bool) -> Void)?
 
     var slot: Slot { Slot(layer: ObjectIdentifier(layer), property: property) }
@@ -26,6 +27,7 @@ private struct Change {
                 guard m.isFinite, k.isFinite, d.isFinite, t.isFinite, m > 0, k > 0, d >= 0, t >= 0 else { return false }
             }
         }
+        if let segments, segments.count != keyframes.count + 1 { return false }
         var last = 0.0
         for frame in keyframes {
             guard frame.time > last, frame.time < 1, frame.value.isFinite else { return false }
@@ -49,7 +51,7 @@ private struct Track {
     }
 
     private func interpolate(_ fraction: Double) -> Double {
-        if change.keyframes.isEmpty { return from * (1 - fraction) + to * fraction }
+        if change.keyframes.isEmpty, change.segments == nil { return from * (1 - fraction) + to * fraction }
         let frames = change.keyframes
         var low = 0
         var high = frames.count
@@ -64,7 +66,8 @@ private struct Track {
         while low < high, frames[low].time < fraction { low += 1 }
         let a = low == 0 ? LoomAnimationKeyframe(time: 0, value: from) : frames[low - 1]
         let b = low == frames.count ? LoomAnimationKeyframe(time: 1, value: to) : frames[low]
-        let t = (fraction - a.time) / (b.time - a.time)
+        let segment = change.segments?[low] ?? .linear
+        let t = segment.progress(at: fraction, start: a.time, end: b.time)
         return a.value * (1 - t) + b.value * t
     }
 }
@@ -76,9 +79,10 @@ public final class LoomAnimationTimeline {
 
         public mutating func set(_ layer: LoomAnimationLayer, _ property: LoomAnimationProperty, to value: Double,
                                  timing: LoomAnimationTiming? = nil, keyframes: [LoomAnimationKeyframe] = [],
+                                 segments: [StrokeKeyframes.Segment]? = nil,
                                  completion: ((Bool) -> Void)? = nil) {
             let change = Change(layer: layer, property: property, destination: value, timing: timing,
-                                keyframes: keyframes, completion: completion)
+                                keyframes: keyframes, segments: segments, completion: completion)
             last[change.slot] = changes.count
             changes.append(change)
         }

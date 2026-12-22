@@ -69,6 +69,40 @@ state to its renderer. Frame batches contain only changed presentation values.
   actions. Existing navigation uses the shared basic transition plan and
   submits native animations once. Avoid mixing the two paths on one property.
 
+## Timing individual intervals
+
+To pause, jump to 20, ease up to 80 and coast back to 60 in one track:
+
+```swift
+let marker = timeline.makeLayer()
+let motion = LoomAnimationTiming(kind: .timing("linear"), duration: 2, delay: 0)
+timeline.commit(at: 1) {
+    $0.set(marker, .positionX, to: 60, timing: motion, keyframes: [
+        .init(time: 0.25, value: 20), .init(time: 0.75, value: 80)
+    ], segments: [.hold, .eased(.easeIn), .linear])
+}
+```
+
+The first interval starts at the presentation sampled at commit time. The
+last ends at `to`. Supply one `StrokeKeyframes.Segment` per interval, so two
+interior keys need three entries and no interior keys need one. Omit
+`segments` for all-linear interpolation. A count mismatch, including an
+explicit empty array, fails the write without replacing a running track.
+
+The track timing maps elapsed time to progress first. A linear track makes
+key times fractions of the duration after the delay. A spring can cross the
+same key repeatedly. Each sample selects its interval from that progress:
+
+- `.hold` keeps the left value until the right key, then takes the right value.
+- `.linear` interpolates proportionally and extrapolates beyond the outer keys.
+- `.eased` applies a `StrokeKeyframes.Easing` to the fraction within the
+  interval. Input outside the interval stops at the endpoint. Bézier output
+  may overshoot; only opacity is constrained to 0...1.
+
+Interruptions use the same sampling rules even if no frame was drawn at the
+interruption time. Reaching the destination during a spring excursion does
+not complete the track early.
+
 ## Reproduce the offscreen comparison
 
 Use a Mac with Metal and macOS 10.15 or later, Swift 5.9 or later.
