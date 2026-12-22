@@ -215,6 +215,14 @@ struct LoomTiledParser {
             guard size.x > 0, size.y > 0 else { return nil }
             points = [origin, SIMD2(origin.x + size.x, origin.y), origin + size, SIMD2(origin.x, origin.y + size.y)]
         }
+        if let rotation = try float(object, "rotation"), rotation != 0 {
+            let angle = Double(rotation).truncatingRemainder(dividingBy: 360) * .pi / 180
+            let c = Float(cos(angle)), s = Float(sin(angle))
+            for index in points.indices {
+                let p = points[index] - origin
+                points[index] = origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)
+            }
+        }
         for index in points.indices {
             points[index] = simd_clamp(points[index] * scale, SIMD2(repeating: 0), SIMD2(repeating: 1))
         }
