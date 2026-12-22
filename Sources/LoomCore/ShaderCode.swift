@@ -23,7 +23,7 @@ public struct LoomShaderInfo: Equatable {
 
     public init?(name: String, value: Value) {
         guard case let .record(r) = value, let source = r["source"]?.text, let kind = r["kind"]?.text else { return nil }
-        self.init(name: name, kind: kind, argCount: Int(r["args"]?.asDouble ?? 0), colorArgs: (r["colors"]?.asList ?? []).map { Int($0.asDouble ?? 0) }, source: source, line: Int(r["line"]?.asDouble ?? 1))
+        self.init(name: name, kind: kind, argCount: r["args"]?.asInt ?? 0, colorArgs: (r["colors"]?.asList ?? []).map { $0.asInt ?? 0 }, source: source, line: r["line"]?.asInt ?? 1)
     }
 }
 

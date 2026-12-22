@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import XCTest
 @testable import LoomCore
 
@@ -76,6 +77,19 @@ final class ShaderCodeTests: XCTestCase {
         let minimal = LoomShaderInfo(name: "min", value: .record(["source": .string("s"), "kind": .string("fill")]))
         XCTAssertEqual(minimal, LoomShaderInfo(name: "min", kind: "fill", argCount: 0, colorArgs: [], source: "s", line: 1))
         XCTAssertNil(LoomShaderInfo(name: "bad", value: .string("not a record")))
+    }
+
+    func testShaderMetadataWithUnrepresentableNumbersFallsBackToDefaults() throws {
+        for number in ["99999999999999999999.0", "\"-1e300\"", "\"inf\"", "\"nan\""] {
+            let source = """
+            meta shaders = ["tint": ["source": "s", "kind": "fill", "args": \(number), "colors": [\(number), 2], "line": \(number)]]
+            Text("a")
+            """
+            let compiled = try LoomCompiler.compile(source, trust: .untrusted)
+            let document = try Document(data: compiled.encoded())
+            let expected = LoomShaderInfo(name: "tint", kind: "fill", argCount: 0, colorArgs: [0, 2], source: "s", line: 1)
+            XCTAssertEqual(LoomShaderCode.shaders(in: document.meta), [expected], number)
+        }
     }
 
     func testProgramFormatsHeaderAndLineDirectives() {
