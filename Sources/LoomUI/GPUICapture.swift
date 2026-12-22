@@ -54,10 +54,7 @@ public enum LoomHeadless {
     private static func layers(_ root: CALayer, masked: Bool) -> CGImage? {
         let side = pixels(root.bounds.size)
         guard side.width > 0, side.height > 0, let device, let queue, let copy = LoomLayerCopy(root, presentation: true)?.make() else { return nil }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side.width, height: side.height, mipmapped: false)
-        descriptor.usage = [.shaderRead, .renderTarget]
-        descriptor.storageMode = .private
-        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        guard let texture = LoomElementCapture.clearedTexture(width: side.width, height: side.height, mipmapped: false, device: device, queue: queue) else { return nil }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         copy.anchorPoint = .zero

@@ -99,6 +99,21 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertNil(root.mask)
     }
 
+    func testEmptyLayersShowTheWindowBackgroundOffscreen() throws {
+        try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "needs Metal")
+        let before = LoomGPUIHost.enabled
+        LoomGPUIHost.enabled = false
+        defer { LoomGPUIHost.enabled = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.backgroundColor = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
+        window.contentView?.wantsLayer = true
+        let image = try XCTUnwrap(LoomHeadless.image(of: window))
+        let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
+        XCTAssertEqual(Array(bytes.prefix(4)), [0, 255, 0, 255])
+    }
+
     func testARealFrameMatchesCoreAnimationOffscreen() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
         let before = (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
@@ -124,12 +139,16 @@ final class GPUIHostTests: XCTestCase {
         let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
         surface.pass()
         XCTAssertTrue(surface.showsFrames)
+        XCTAssertEqual(surface.submissions, 1)
+        let mask = try XCTUnwrap(content.layer?.mask)
+        XCTAssertTrue(mask.sublayers?.isEmpty ?? true)
         let drawn = try XCTUnwrap(LoomHeadless.image(of: window))
         let a = Array(try XCTUnwrap(reference.dataProvider?.data) as Data), b = Array(try XCTUnwrap(drawn.dataProvider?.data) as Data)
         XCTAssertEqual(a.count, b.count)
+        XCTAssertEqual(Array(a.prefix(4)), [255, 255, 255, 255])
+        XCTAssertEqual(Array(b.prefix(4)), [255, 255, 255, 255])
         XCTAssertLessThan(zip(a, b).filter { abs(Int($0) - Int($1)) > 8 }.count, 200)
-        XCTAssertGreaterThan(b.indices.filter { $0 % 4 == 2 && b[$0] > 200 && b[$0 - 1] < 60 }.count, 9000)
-        print("PROBE submissions", surface.submissions)
+        XCTAssertGreaterThan(b.indices.filter { $0 % 4 == 2 && b[$0] > 200 && b[$0 - 1] < 60 && b[$0 - 2] < 60 }.count, 9000)
         window.close()
     }
 }

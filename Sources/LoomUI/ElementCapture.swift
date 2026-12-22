@@ -130,7 +130,7 @@ enum LoomElementCapture {
         worker.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
-    static func texture(_ copy: LoomLayerCopy, width: Int, height: Int, scale: CGFloat, mipmapped: Bool, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
+    static func clearedTexture(width: Int, height: Int, mipmapped: Bool, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: mipmapped)
         d.usage = [.shaderRead, .renderTarget]
         d.storageMode = .private
@@ -143,6 +143,11 @@ enum LoomElementCapture {
         guard let encoder = clear.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.endEncoding()
         clear.commit()
+        return texture
+    }
+
+    static func texture(_ copy: LoomLayerCopy, width: Int, height: Int, scale: CGFloat, mipmapped: Bool, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
+        guard let texture = clearedTexture(width: width, height: height, mipmapped: mipmapped, device: device, queue: queue) else { return nil }
         let renderer = renderer(texture, device: device, queue: queue)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
