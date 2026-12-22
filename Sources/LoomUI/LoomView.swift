@@ -3634,7 +3634,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard e.children.count > 8, offsets.count == e.rowCount, !offsets.isEmpty else { return nil }
         let horizontal = e.layoutParentKind == .hlist
         let pad = (horizontal ? e.layoutParent?.style.logicalPadding.leading : e.layoutParent?.style.padding.top) ?? 0
-        let y = (horizontal ? p.x : p.y) - pad
+        let x = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width - p.x : nil } ?? p.x
+        let y = (horizontal ? x : p.y) - pad
         var a = 0, b = offsets.count
         while a < b {
             let m = (a + b) / 2
