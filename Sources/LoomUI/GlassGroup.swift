@@ -628,11 +628,10 @@ extension Renderer {
     private func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)? {
         var current: Element? = e
         while let x = current {
-            if let kind = Renderer.exitKind(x) {
-                let motion = Renderer.motion(kind, owner: x)
-                let curve = Renderer.sideCurve(kind)
+            if let side = LoomTransition(x.style.transition).exit {
+                let motion = Renderer.motion(side, owner: x)
                 return { from in
-                    Renderer.sideOpacity(from: from, to: 0, curve: curve, duration: motion.duration, timing: motion.timing)
+                    Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: motion.duration, timing: motion.timing)
                 }
             }
             if x === root { break }

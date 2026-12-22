@@ -1107,39 +1107,20 @@ final class Renderer {
         return t
     }
 
-    static func appearKind(_ transition: String) -> Substring {
-        guard let bar = transition.firstIndex(of: "|") else { return Substring(transition) }
-        return transition[..<bar]
-    }
-
-    static func timed(_ kind: Substring) -> (kind: Substring, duration: Double?, curve: Substring?) {
-        guard let slash = kind.firstIndex(of: "/") else { return (kind, nil, nil) }
-        let rest = kind[kind.index(after: slash)...]
-        guard let second = rest.firstIndex(of: "/") else { return (kind[..<slash], Double(rest), nil) }
-        let curve = rest[rest.index(after: second)...]
-        return (kind[..<slash], Double(rest[..<second]), sideCurveNames.contains(String(curve)) ? curve : nil)
-    }
-
-    static let sideCurveNames: Set<String> = ["linear", "easeIn", "easeOut", "easeOutCirc", "easeInOut", "spring"]
-
-    static func sideCurve(_ kind: Substring) -> Substring? {
-        timed(LoomBlur.transition(kind).kind).curve
-    }
-
-    static func sideTiming(_ curve: Substring?) -> CAMediaTimingFunction? {
+    static func sideTiming(_ curve: LoomTransition.Side.Curve?) -> CAMediaTimingFunction? {
         switch curve {
-        case "linear"?: return CAMediaTimingFunction(name: .linear)
-        case "easeIn"?: return CAMediaTimingFunction(name: .easeIn)
-        case "easeOut"?: return CAMediaTimingFunction(name: .easeOut)
-        case "easeOutCirc"?: return LoomEasing.easeOutCirc
-        case "easeInOut"?: return CAMediaTimingFunction(name: .easeInEaseOut)
-        default: return nil
+        case .linear?: return CAMediaTimingFunction(name: .linear)
+        case .easeIn?: return CAMediaTimingFunction(name: .easeIn)
+        case .easeOut?: return CAMediaTimingFunction(name: .easeOut)
+        case .easeOutCirc?: return LoomEasing.easeOutCirc
+        case .easeInOut?: return CAMediaTimingFunction(name: .easeInEaseOut)
+        case .spring?, nil: return nil
         }
     }
 
-    static func sideOpacity(from: Float?, to: Float?, curve: Substring?, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
+    static func sideOpacity(from: Float?, to: Float?, curve: LoomTransition.Side.Curve?, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
         let a: CABasicAnimation
-        if curve == "spring" {
+        if curve == .spring {
             let s = CASpringAnimation(keyPath: "opacity")
             s.mass = 3
             s.stiffness = 1000
@@ -1158,28 +1139,14 @@ final class Renderer {
         return a
     }
 
-    static func motion(_ kind: Substring, owner: Element) -> (kind: Substring, duration: Double, timing: CAMediaTimingFunction) {
-        let (name, duration, curve) = timed(LoomBlur.transition(kind).kind)
-        let timing = sideTiming(curve)
-        guard let duration else { return (name, isSoft(name) ? 0.3 : motionDuration(owner), timing ?? motionTiming(owner)) }
-        return (name, duration, timing ?? CAMediaTimingFunction(name: .easeInEaseOut))
-    }
-
-    static func scaled(_ kind: Substring) -> (name: Substring, scale: CGFloat?) {
-        guard let at = kind.firstIndex(of: "@") else { return (kind, nil) }
-        return (kind[..<at], Double(kind[kind.index(after: at)...]).map { CGFloat($0) })
-    }
-
-    static func exitKind(_ e: Element) -> Substring? {
-        let t = e.style.transition
-        if t == "none" { return "none" }
-        guard let bar = t.firstIndex(of: "|") else { return nil }
-        let kind = t[t.index(after: bar)...]
-        return kind.isEmpty ? nil : kind
+    static func motion(_ side: LoomTransition.Side, owner: Element) -> (duration: Double, timing: CAMediaTimingFunction) {
+        let timing = sideTiming(side.curve)
+        guard let duration = side.duration else { return (isSoft(side.name) ? 0.3 : motionDuration(owner), timing ?? motionTiming(owner)) }
+        return (duration, timing ?? CAMediaTimingFunction(name: .easeInEaseOut))
     }
 
     static func hasExit(_ e: Element) -> Bool {
-        if exitKind(e) != nil { return true }
+        if LoomTransition(e.style.transition).hasExit { return true }
         if let l = e.renderObject as? LoomLayer, l.superlayer != nil { return false }
         return e.children.contains(where: hasExit)
     }
@@ -1187,7 +1154,7 @@ final class Renderer {
     private static func exitOwner(_ owner: Element?, root: Element) -> Element? {
         var current = owner
         while let x = current {
-            if exitKind(x) != nil { return x }
+            if LoomTransition(x.style.transition).hasExit { return x }
             if x === root { return nil }
             current = x.parent
         }
@@ -1206,9 +1173,8 @@ final class Renderer {
         }
     }
 
-    static func isSoft(_ kind: Substring) -> Bool {
-        let name = scaled(kind).name
-        return name == "softGrow" || name == "softGrowHold" || name == "softShrink" || name == "nativeSoftGrow" || name == "nativeSoftShrink"
+    static func isSoft(_ name: Substring) -> Bool {
+        name == "softGrow" || name == "softGrowHold" || name == "softShrink" || name == "nativeSoftGrow" || name == "nativeSoftShrink"
     }
 
     static func softScaleAnimation(from: CGFloat, to: CGFloat, duration: Double) -> CABasicAnimation {
@@ -1269,17 +1235,16 @@ final class Renderer {
         }
     }
 
-    private func exit(_ l: LoomLayer, kind side: Substring, owner: Element, masks: RetiringMasks) {
-        if side == "none" {
+    private func exit(_ l: LoomLayer, side: LoomTransition.Side, owner: Element, masks: RetiringMasks) {
+        if side.isImmediate {
             Renderer.finishRetirement(l, masks: masks)
             return
         }
-        let (kind, duration, timing) = Renderer.motion(side, owner: owner)
+        let (duration, timing) = Renderer.motion(side, owner: owner)
         noteSinkingExit(l, side: side, owner: owner)
-        let (slideName, slideDistance) = Renderer.scaled(kind)
-        if let slide = LoomSlide(slideName) {
-            let spring = Renderer.sideCurve(side) == "spring"
-            let offset = slide.offset(distance: slideDistance, size: l.bounds.size, flipped: true)
+        if let slide = LoomSlide(side.name) {
+            let spring = side.curve == .spring
+            let offset = slide.offset(distance: side.scale, size: l.bounds.size, flipped: true)
             let move = LoomSlide.position(from: .zero, to: offset, spring: spring, duration: duration, timing: timing)
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
@@ -1294,25 +1259,25 @@ final class Renderer {
             CATransaction.commit()
             return
         }
-        let soft = Renderer.isSoft(kind)
+        let soft = Renderer.isSoft(side.name)
         let from = l.presentation()?.opacity ?? l.opacity
-        let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: Renderer.sideCurve(side), duration: duration, timing: timing)
+        let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: duration, timing: timing)
         CATransaction.begin()
         CATransaction.setCompletionBlock { Renderer.finishRetirementInFrame(l, masks: masks) }
         l.add(o, forKey: "retire")
-        let (name, target) = Renderer.scaled(kind)
+        let name = side.name
         if name == "softShrink" || name == "nativeSoftShrink" {
-            let scale = Renderer.softScaleAnimation(from: 1, to: target ?? 0.1, duration: duration)
+            let scale = Renderer.softScaleAnimation(from: 1, to: side.scale ?? 0.1, duration: duration)
             scale.fillMode = .forwards
             scale.isRemovedOnCompletion = false
             l.add(scale, forKey: "retireScale")
         } else if name == "shrink" || name == "springShrink" {
-            let scale = Renderer.scaleAnimation(from: 1, to: target ?? 0.2, spring: name == "springShrink", duration: duration, timing: timing)
+            let scale = Renderer.scaleAnimation(from: 1, to: side.scale ?? 0.2, spring: name == "springShrink", duration: duration, timing: timing)
             scale.fillMode = .forwards
             scale.isRemovedOnCompletion = false
             l.add(scale, forKey: "retireScale")
         }
-        if let shift = Renderer.transitionOffset(side), shift != .zero {
+        if let shift = side.offset, shift != .zero {
             let drift = CABasicAnimation(keyPath: "position")
             drift.fromValue = NSValue(point: .zero)
             drift.toValue = NSValue(point: NSPoint(x: shift.x, y: shift.y))
@@ -1323,7 +1288,7 @@ final class Renderer {
             drift.isRemovedOnCompletion = false
             l.add(drift, forKey: "retireDrift")
         }
-        exitBlur(l, kind: side, duration: duration, timing: timing)
+        exitBlur(l, side: side, duration: duration, timing: timing)
         l.animating = false
         l.opacity = 0
         CATransaction.commit()
@@ -1367,18 +1332,18 @@ final class Renderer {
         return curve.animation(keyPath: "opacity", from: opacity, to: 0)
     }
 
-    private static func blurredExits(under root: Element, tops: [LoomLayer], exits: [(Substring, Element)?]) -> [(layer: LoomLayer, top: LoomLayer, kind: Substring, owner: Element)] {
-        var found: [(layer: LoomLayer, top: LoomLayer, kind: Substring, owner: Element)] = []
+    private static func blurredExits(under root: Element, tops: [LoomLayer], exits: [(LoomTransition.Side, Element)?]) -> [(layer: LoomLayer, top: LoomLayer, side: LoomTransition.Side, owner: Element)] {
+        var found: [(layer: LoomLayer, top: LoomLayer, side: LoomTransition.Side, owner: Element)] = []
         func visit(_ x: Element) {
             for child in x.children {
                 guard let layer = child.renderObject as? LoomLayer, layer.superlayer != nil else {
                     visit(child)
                     continue
                 }
-                if !tops.contains(where: { $0 === layer }), let kind = exitKind(child), kind.contains("+lift"), LoomBlur.transition(kind).radius != nil,
+                if !tops.contains(where: { $0 === layer }), let side = LoomTransition(child.style.transition).exit, side.lifts, side.blurRadius != nil,
                    let index = tops.firstIndex(where: { top in var up: CALayer? = layer.superlayer; while let l = up { if l === top { return true }; up = l.superlayer }; return false }),
-                   let exit = exits[index], exit.0 != "none" {
-                    found.append((layer, tops[index], kind, child))
+                   let exit = exits[index], !exit.0.isImmediate {
+                    found.append((layer, tops[index], side, child))
                     continue
                 }
                 visit(child)
@@ -1487,8 +1452,8 @@ final class Renderer {
             x.children.forEach(collect)
         }
         collect(e)
-        let exits: [(Substring, Element)?] = tops.map { l in
-            Renderer.exitOwner(l.owner, root: e).flatMap { o in Renderer.exitKind(o).map { ($0, o) } }
+        let exits: [(LoomTransition.Side, Element)?] = tops.map { l in
+            Renderer.exitOwner(l.owner, root: e).flatMap { o in LoomTransition(o.style.transition).exit.map { ($0, o) } }
         }
         let blurredExits = crossfade == nil && !ghost && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
         let liftedLayers = Set(blurredExits.map { ObjectIdentifier($0.layer) })
@@ -1549,13 +1514,13 @@ final class Renderer {
             lifted.layer.owner = nil
             host.addSublayer(lifted.layer)
             CATransaction.commit()
-            self.exit(lifted.layer, kind: lifted.kind, owner: lifted.owner, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(lifted.layer)) ?? [])
+            self.exit(lifted.layer, side: lifted.side, owner: lifted.owner, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(lifted.layer)) ?? [])
         }
         for (l, exit) in zip(tops, exits) {
             l.owner = nil
             let masks = retiringMasks.removeValue(forKey: ObjectIdentifier(l)) ?? []
-            if crossfade == nil, let (kind, owner) = exit {
-                self.exit(l, kind: kind, owner: owner, masks: masks)
+            if crossfade == nil, let (side, owner) = exit {
+                self.exit(l, side: side, owner: owner, masks: masks)
                 continue
             }
             if !fades {
@@ -3500,40 +3465,39 @@ final class Renderer {
                 parent = element.parent
             }
         }
-        let side = Renderer.appearKind(e.style.transition)
-        let (appearKind, duration, timing) = Renderer.motion(side, owner: e)
-        let (appearName, appearScale) = Renderer.scaled(appearKind)
-        if appearName == "none" { return }
+        let side = LoomTransition(e.style.transition).enter
+        let (duration, timing) = Renderer.motion(side, owner: e)
+        if side.name == "none" { return }
         defer {
-            appearBlur(l, kind: side, duration: duration, timing: timing)
+            appearBlur(l, side: side, duration: duration, timing: timing)
             appearOffset(e, l, side: side, duration: duration, timing: timing)
         }
-        if let slide = LoomSlide(appearName) {
-            let offset = slide.offset(distance: appearScale, size: l.bounds.size, flipped: true)
-            l.add(LoomSlide.position(from: offset, to: .zero, spring: Renderer.sideCurve(side) == "spring", duration: duration, timing: timing), forKey: "appear")
+        if let slide = LoomSlide(side.name) {
+            let offset = slide.offset(distance: side.scale, size: l.bounds.size, flipped: true)
+            l.add(LoomSlide.position(from: offset, to: .zero, spring: side.curve == .spring, duration: duration, timing: timing), forKey: "appear")
             if slide.fade {
-                l.add(Renderer.sideOpacity(from: 0, to: nil, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: Renderer.sideCurve(side) == "spring", timing: timing)), forKey: "appearOpacity")
+                l.add(Renderer.sideOpacity(from: 0, to: nil, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: side.curve == .spring, timing: timing)), forKey: "appearOpacity")
             }
             return
         }
-        switch appearName {
+        switch side.name {
         case "softGrow", "softGrowHold", "nativeSoftGrow":
-            let scale = Renderer.softScaleAnimation(from: appearScale ?? 0.1, to: 1, duration: duration)
-            if appearName == "softGrowHold" {
+            let scale = Renderer.softScaleAnimation(from: side.scale ?? 0.1, to: 1, duration: duration)
+            if side.name == "softGrowHold" {
                 scale.isRemovedOnCompletion = false
                 scale.fillMode = .forwards
             }
             l.add(scale, forKey: "appear")
             l.add(Renderer.softFade(from: 0, to: 1), forKey: "appearOpacity")
         case "grow", "springGrow":
-            l.add(Renderer.scaleAnimation(from: appearScale ?? 0.2, to: 1, spring: appearName == "springGrow", duration: duration, timing: timing), forKey: "appear")
+            l.add(Renderer.scaleAnimation(from: side.scale ?? 0.2, to: 1, spring: side.name == "springGrow", duration: duration, timing: timing), forKey: "appear")
             let o = CABasicAnimation(keyPath: "opacity")
             o.fromValue = 0
             o.duration = duration
             o.timingFunction = timing
             l.add(o, forKey: "appearOpacity")
         case "fade", "opacity":
-            if let named = Renderer.sideCurve(side) {
+            if let named = side.curve {
                 l.add(Renderer.sideOpacity(from: 0, to: nil, curve: named, duration: duration, timing: timing), forKey: "appear")
                 break
             }
@@ -3558,7 +3522,7 @@ final class Renderer {
             l.add(o, forKey: "appearOpacity")
         case "bounce":
             let a = CASpringAnimation(keyPath: "transform.scale")
-            a.fromValue = appearScale ?? 0.1
+            a.fromValue = side.scale ?? 0.1
             a.toValue = 1
             a.mass = 5
             a.stiffness = 900

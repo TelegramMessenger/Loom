@@ -203,17 +203,6 @@ final class BlurAnimationTests: XCTestCase {
         XCTAssertEqual(blurOut.fillMode, .forwards)
     }
 
-    func testTransitionSuffixParsing() throws {
-        let owner = try XCTUnwrap(view("ZStack { Rect().frame(width: 4, height: 4) }").runtime.root)
-        XCTAssertEqual(Renderer.scaled(Renderer.motion("grow@0.1+blur6", owner: owner).kind).scale, 0.1)
-        let (base, radius, duration) = LoomBlur.transition("springShrink@0.5/0.3+blur4/0.1")
-        XCTAssertEqual(base, "springShrink@0.5/0.3")
-        XCTAssertEqual(radius, 4)
-        XCTAssertEqual(duration, 0.1)
-        XCTAssertEqual(Renderer.motion("springShrink@0.5/0.3+blur4/0.1", owner: owner).duration, 0.3)
-        XCTAssertNil(LoomBlur.transition("grow").radius)
-    }
-
     func testKeyframeBlurTrackAddsTheFilterForItsRunAndDropsItAfter() throws {
         let view = try view("""
         state on = true

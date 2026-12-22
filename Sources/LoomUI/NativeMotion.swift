@@ -56,16 +56,17 @@ struct LoomSlide {
 }
 
 struct LoomNativeMotion {
-    let appearKind: Substring
-    let exit: Substring?
+    let enter: LoomTransition.Side
+    let exit: LoomTransition.Side?
     let duration: Double
     let timing: CAMediaTimingFunction
     let owner: Element
 
     init(_ owner: Element) {
         self.owner = owner
-        appearKind = Renderer.appearKind(owner.style.transition)
-        exit = Renderer.exitKind(owner)
+        let transition = LoomTransition(owner.style.transition)
+        enter = transition.enter
+        exit = transition.exit
         duration = Renderer.motionDuration(owner)
         timing = Renderer.motionTiming(owner)
     }
@@ -131,17 +132,17 @@ struct LoomNativeMotion {
 
     func appear(_ control: LoomNativeControl, springPivot: CGPoint? = nil) {
         let view = control.view
-        let (kind, duration, timing) = Renderer.motion(appearKind, owner: owner)
-        let (name, scale) = Renderer.scaled(kind)
+        let (duration, timing) = Renderer.motion(enter, owner: owner)
+        let (name, scale) = (enter.name, enter.scale)
         let slide = LoomSlide(name)
         guard slide != nil || name == "grow" || name == "springGrow" || name == "nativeSoftGrow" || name == "fade" || name == "opacity" else { return }
         view.wantsLayer = true
         guard let layer = view.layer else { return }
         if let slide {
             let offset = slide.offset(distance: scale, size: view.bounds.size, flipped: view.superview?.isFlipped ?? true)
-            layer.add(LoomSlide.position(from: offset, to: .zero, spring: Renderer.sideCurve(appearKind) == "spring", duration: duration, timing: timing), forKey: "loom.appear")
+            layer.add(LoomSlide.position(from: offset, to: .zero, spring: enter.curve == .spring, duration: duration, timing: timing), forKey: "loom.appear")
             if slide.fade {
-                let fadeTiming = LoomSlide.fadeTiming(spring: Renderer.sideCurve(appearKind) == "spring", timing: timing)
+                let fadeTiming = LoomSlide.fadeTiming(spring: enter.curve == .spring, timing: timing)
                 layer.add(opacity(from: 0, to: layer.opacity, duration: duration, timing: fadeTiming), forKey: "loom.appearOpacity")
             }
             return
@@ -224,8 +225,8 @@ struct LoomNativeMotion {
             view.removeFromSuperview()
             return
         }
-        let (kind, duration, timing) = Renderer.motion(exit, owner: owner)
-        let (name, scale) = Renderer.scaled(kind)
+        let (duration, timing) = Renderer.motion(exit, owner: owner)
+        let (name, scale) = (exit.name, exit.scale)
         let slide = LoomSlide(name)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak view] in
@@ -237,7 +238,7 @@ struct LoomNativeMotion {
         }
         if let slide {
             let offset = slide.offset(distance: scale, size: view.bounds.size, flipped: view.superview?.isFlipped ?? true)
-            let move = LoomSlide.position(from: .zero, to: offset, spring: Renderer.sideCurve(exit) == "spring", duration: duration, timing: timing)
+            let move = LoomSlide.position(from: .zero, to: offset, spring: exit.curve == .spring, duration: duration, timing: timing)
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
             layer.add(move, forKey: "loom.retireSlide")
@@ -252,7 +253,7 @@ struct LoomNativeMotion {
             shrink.isRemovedOnCompletion = false
             layer.add(shrink, forKey: "loom.retireScale")
         } else if slide == nil || slide?.fade == true {
-            let fadeTiming: CAMediaTimingFunction = slide == nil ? timing : LoomSlide.fadeTiming(spring: Renderer.sideCurve(exit) == "spring", timing: timing)
+            let fadeTiming: CAMediaTimingFunction = slide == nil ? timing : LoomSlide.fadeTiming(spring: exit.curve == .spring, timing: timing)
             let fade = opacity(from: layer.presentation()?.opacity ?? layer.opacity, to: 0, duration: duration, timing: fadeTiming)
             fade.fillMode = .forwards
             fade.isRemovedOnCompletion = false

@@ -460,7 +460,7 @@ final class LazyRowResourceTests: XCTestCase {
         let retiringTop = try XCTUnwrap(wrapper.renderObject as? LoomLayer)
         let host = try XCTUnwrap(retiringTop.superlayer)
         XCTAssertTrue(frozen.superlayer === retiringTop)
-        XCTAssertEqual(Renderer.exitKind(wrapper), "shrink/0.3")
+        XCTAssertEqual(LoomTransition(wrapper.style.transition).exit, LoomTransition("|shrink/0.3").exit)
 
         let third = try XCTUnwrap(probe.stage(token, revision: 3))
         let oldLayout = try XCTUnwrap(probe.registry.layout(second.id))

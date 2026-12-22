@@ -212,6 +212,5 @@ final class KeyedExitMoveTests: XCTestCase {
         XCTAssertEqual(drift.duration, 0.2)
         XCTAssertEqual(drift.timingFunction, CAMediaTimingFunction(name: .easeOut))
         XCTAssertFalse(drift.isRemovedOnCompletion)
-        XCTAssertNil(Renderer.transitionOffset("shrink@0.1+blur6"))
     }
 }

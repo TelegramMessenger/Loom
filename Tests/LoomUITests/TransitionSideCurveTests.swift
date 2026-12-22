@@ -37,27 +37,6 @@ final class TransitionSideCurveTests: XCTestCase {
         return try XCTUnwrap(layer.animation(forKey: "retire") as? CABasicAnimation)
     }
 
-    func testTheSideParsesItsDurationAndCurve() {
-        let plain = Renderer.timed("fade/0.25")
-        XCTAssertEqual(plain.kind, "fade")
-        XCTAssertEqual(plain.duration, 0.25)
-        XCTAssertNil(plain.curve)
-        let curved = Renderer.timed("fade/0.3/spring")
-        XCTAssertEqual(curved.kind, "fade")
-        XCTAssertEqual(curved.duration, 0.3)
-        XCTAssertEqual(curved.curve, "spring")
-        XCTAssertNil(Renderer.timed("fade/0.3/bogus").curve)
-        XCTAssertEqual(Renderer.timed("fade/0.3/bogus").duration, 0.3)
-        XCTAssertEqual(Renderer.timed("grow@0.9/0.2/easeOut").kind, "grow@0.9")
-        XCTAssertNil(Renderer.timed("fade").duration)
-    }
-
-    func testTheCurveIsReadBeforeTheBlurSuffix() {
-        XCTAssertEqual(Renderer.sideCurve("fade/0.4/easeIn+blur6"), "easeIn")
-        XCTAssertNil(Renderer.sideCurve("fade/0.4+blur6/0.15"))
-        XCTAssertNil(Renderer.sideCurve("fade"))
-    }
-
     func testASideWithoutACurveKeepsTheOwnersTimingAndTheDefaultForItsDuration() throws {
         let view = try make("fade|fade")
         let out = try retire(view)
