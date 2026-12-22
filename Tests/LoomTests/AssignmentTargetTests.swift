@@ -201,6 +201,21 @@ final class AssignmentTargetTests: XCTestCase {
         }
     }
 
+    func testChangesToALetOrParameterThatShadowsASlotDoNotWriteTheSlot() {
+        for change in ["x = 1", "x += 1", "x.toggle()", "x.append(1)", "x.remove(at: 0)", "x[0] = 1", "x.f = 1"] {
+            for action in ["", "for i in [1] { emit(\"tick\") }\n "] {
+                let error = compileError("state x = []\nButton(\"Go\") { \(action)let x = x\n \(change) }")
+                XCTAssertEqual(error?.message.contains("x is a let"), true, "\(action)\(change): \(error?.message ?? "compiled")")
+            }
+        }
+        let viewLet = compileError("state x = 0\nVStack {\n let x = 1\n Button(\"Go\") { x = 2 }\n}")
+        XCTAssertEqual(viewLet?.message.contains("x is a let"), true, viewLet?.message ?? "compiled")
+        for change in ["x = 1", "x.append(1)"] {
+            let error = compileError("state x = []\ncomponent Row(x) { Button(\"Go\") { \(change) } }\nRow(x: 1)")
+            XCTAssertEqual(error?.message.contains("pass $slot"), true, "\(change): \(error?.message ?? "compiled")")
+        }
+    }
+
     func testVariablesNamedLikeActionWordsCanBeChanged() throws {
         let runtime = try run("""
         state animate = false
