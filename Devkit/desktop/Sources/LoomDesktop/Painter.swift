@@ -18,6 +18,7 @@ final class Painter {
     private var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
+    var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
     let texts = FieldTexts()
@@ -39,6 +40,7 @@ final class Painter {
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
+        presses.removeSettled(at: time)
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.t.bounds(bounds)
         canvas.fill(bounds, background)
@@ -111,10 +113,15 @@ final class Painter {
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
         c.alpha *= look.opacity
-        if pressed === e, e.style.pressOpacity < 1 { c.alpha *= Double(e.style.pressOpacity) }
+        if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
         let frame = e.frame
         c.t = look.moves(e) ? Self.pose(e).then(canvas.t) : canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
+        if let press = presses.current(e, at: time) {
+            let x = Double(frame.width) / 2, y = Double(frame.height) / 2
+            c.t = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(c.t)
+            if press.isMoving { again(1.0 / 60) }
+        }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
