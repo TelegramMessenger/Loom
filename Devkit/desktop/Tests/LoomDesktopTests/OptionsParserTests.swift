@@ -69,8 +69,10 @@ final class OptionsParserTests: XCTestCase {
             XCTAssertEqual([x, y], [-12.5, 34])
             XCTAssertEqual(paths, ["first x file.txt", "second.txt"])
             XCTAssertEqual(released, option == "--drop")
-            XCTAssertThrowsError(try parse(option, "12,34,")) { error in
-                XCTAssertEqual((error as? Failure)?.description, "\(option) needs x,y,path")
+            for value in ["12,34", "12,34,", "12,34,,", "12,34,,b", "12,34,a,", "12,34,a,,b"] {
+                XCTAssertThrowsError(try parse(option, value), "\(option) \(value)") { error in
+                    XCTAssertEqual((error as? Failure)?.description, "\(option) needs x,y,path")
+                }
             }
         }
     }
