@@ -3471,7 +3471,7 @@ final class Renderer {
         case .toggle:
             break
         default:
-            let bg = s.hoverColor != nil || s.pressColor != nil ? stateBackground(e, pressed: pressTarget === e, hovered: hoverBackground === e) : theme.colorOrNil(s.background) ?? l.groupBackground
+            let bg = s.hoverColor != nil || s.pressColor != nil || e.defaultHoverFeedback ? stateBackground(e, pressed: pressTarget === e, hovered: hoverBackground === e) : theme.colorOrNil(s.background) ?? l.groupBackground
             if (l.shader.map { $0.background } ?? l.backgroundColor) != bg { l.backgroundColor = bg }
             let radius = min(s.cornerRadius, min(l.bounds.width, l.bounds.height) / 2)
             if l.modelCornerRadius != radius { l.cornerRadius = radius }
