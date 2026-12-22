@@ -106,7 +106,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     public mutating func reset(_ value: String) {
-        guard value != text else { return }
+        guard !value.utf16.elementsEqual(text.utf16) else { return }
         text = value
         marked = nil
         origin = nil
@@ -147,7 +147,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
 
     private mutating func record(_ old: Snapshot) {
-        guard old.text != text else { return }
+        guard !old.text.utf16.elementsEqual(text.utf16) else { return }
         undo.append(old)
         if undo.count > Self.undoLimit { undo.removeFirst() }
     }

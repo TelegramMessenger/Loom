@@ -249,7 +249,7 @@ public struct LoomFieldEditor: Equatable, Sendable {
         guard accept(session) else { return LoomFieldEditResult(rejected: true) }
         let old = edit
         change(&self)
-        return LoomFieldEditResult(textChanged: edit.text != old.text, selectionChanged: (edit.anchor, edit.caret) != (old.anchor, old.caret),
+        return LoomFieldEditResult(textChanged: !edit.text.utf16.elementsEqual(old.text.utf16), selectionChanged: (edit.anchor, edit.caret) != (old.anchor, old.caret),
                                    markedChanged: edit.marked != old.marked, committed: commits && recordCommit())
     }
 
