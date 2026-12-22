@@ -480,21 +480,14 @@ final class GPUIMirror {
                     state.checksOrder = false
                 }
             }
-            let animationOnly = ordered.allSatisfy { !$0.isDirty || $0.isAnimated || $0.holdsMotion }
-            let targeting = animationOnly && onlyChild.isEmpty && LoomLayerPass.targetsOnlyLivePaths(opacity: min(opacity, state.opacity), delay: self.delay,
-                                                                                                  flattened: flattened != nil, projects: space.projection != nil,
-                                                                                                  reorders: state.checksOrder && ordered.count > 1, masked: mask(of: state) != nil)
-            let plan = LoomLayerPass.steps(ordered.map { child in
-                LoomPassChild(live: child.isDirty || child.isStale || child.isAnimated || child.holdsMotion || child.isHostedGlass || child.isHidden || child.emitted == nil,
-                              cachedItems: child.emitted?.items, cachedNatives: child.emitted?.natives)
-            }, targeting: targeting)
-            for step in plan {
-                let index: Int
-                switch step {
-                case let .visit(position), let .splice(position): index = position
-                }
-                let sublayer = ordered[index]
-                if case .splice = step {
+            let targeting = onlyChild.isEmpty && LoomLayerPass.targetsOnlyLivePaths(opacity: min(opacity, state.opacity), delay: self.delay,
+                                                                                  flattened: flattened != nil, projects: space.projection != nil,
+                                                                                  reorders: state.checksOrder && ordered.count > 1, masked: mask(of: state) != nil)
+                && ordered.allSatisfy { !$0.isDirty || $0.isAnimated || $0.holdsMotion }
+            for sublayer in ordered {
+                if targeting, LoomLayerPass.canSplice(dirty: sublayer.isDirty, stale: sublayer.isStale, animated: sublayer.isAnimated, holdsMotion: sublayer.holdsMotion,
+                                                     hostedGlass: sublayer.isHostedGlass, hidden: sublayer.isHidden, redrawn: sublayer.isRedrawn,
+                                                     opacity: sublayer.opacity, emittedOpacity: sublayer.emittedOpacity, cached: sublayer.emitted != nil) {
                     let placed = space.child(sublayer.geometry, of: state.geometry)
                     if !placed.facesAway, reuse(sublayer, in: placed.space) {
                         sublayer.holdsMotion = false
