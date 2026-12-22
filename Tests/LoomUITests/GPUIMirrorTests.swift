@@ -406,6 +406,20 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.images.map(\.resource), [first.resource])
     }
 
+    func testResetReleasesAnUnusedPreparedImage() throws {
+        let resources = GPUIMirrorResources()
+        weak var held: CGImage?
+        try autoreleasepool {
+            let source = try image(4, 4)
+            held = source
+            resources.prepare(source)
+        }
+        XCTAssertEqual(resources.imageCount, 1)
+        XCTAssertNotNil(held)
+        resources.reset()
+        XCTAssertNil(held)
+    }
+
     func testSpareTexturesStayWithinTheirBudgetAndDropTheOldestFirst() throws {
         let side = 512, count = 12
         let pictures = try (0 ..< count).map { _ in try image(side, side) }
