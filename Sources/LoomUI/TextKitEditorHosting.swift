@@ -50,6 +50,8 @@ extension LoomTextKitEditor {
 
     func followExternalEdit(_ mask: NSTextStorageEditActions, _ range: NSRange, _ delta: Int) {
         if mask.contains(.editedCharacters) {
+            closeUndoGroup()
+            history.removeAllActions(withTarget: self)
             let replacedEnd = NSMaxRange(range) - delta
             let length = textStorage.length
             func follow(_ index: Int) -> Int {
