@@ -1129,6 +1129,38 @@ fn churn_bench() {
 }
 
 #[test]
+fn group_opacity_fades_a_bordered_fill_as_one_picture() {
+    let mut list = List::new();
+    list.quad([0., 0., 32., 32.], 0x000000ff);
+    list.push(9, &[F(0.5)]);
+    list.push(
+        3,
+        &[
+            0,
+            0,
+            F(32.),
+            F(32.),
+            0,
+            0,
+            0,
+            0,
+            RED,
+            F(4.),
+            WHITE,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    list.push(10, &[]);
+    let pixels = surface(32, 32).read(&list.finish()).unwrap();
+    check(&pixels, 32, 1, 16, [128, 128, 128, 255]);
+    check(&pixels, 32, 16, 16, [128, 0, 0, 255]);
+}
+
+#[test]
 fn nested_changing_groups_share_leveled_scratch_pages() {
     // A mask inside a rotation inside a fading group, all changing each frame.
     let frame = |step: u32| {
