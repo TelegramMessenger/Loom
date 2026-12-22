@@ -587,7 +587,8 @@ final class Screen: LoomRuntimeDelegate {
         if drop(at: p, modifiers: modifiers) { return }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
-            return open(e, target)
+            if clicks == 1 { open(e, target) }
+            return
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }

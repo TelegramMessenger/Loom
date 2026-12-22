@@ -20,6 +20,7 @@ CASES = {
     "click clears": (["--select", "30,32,30,32,2", "--click", "300,300", *COPY], []),
     "tap": (["--click", "40,238", *COPY], ["event tap()"]),
     "drag over a tap": (["--select", "21,238,300,238,1", *COPY], ['copied "Tap me"']),
+    "double click a link": (["--click", "40,287", "--select", "40,287,40,287,2"], ["event link()"]),
 }
 
 

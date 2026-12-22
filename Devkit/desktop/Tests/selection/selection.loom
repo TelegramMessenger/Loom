@@ -4,5 +4,6 @@ VStack(spacing: 20, alignment: .leading) {
     Text("Centered words").selectable("all").font(size: 20).frame(width: 380, height: 26).textAlign(.center)
     Text("Plain words").font(size: 20).frame(height: 26)
     Text("Tap me").selectable().font(size: 20).frame(height: 26).onTap { emit("tap") }
+    Text("[Terms](terms)").markdown().font(size: 20).frame(height: 26).onLink { emit("link") }
     Spacer()
 }.padding(20)
