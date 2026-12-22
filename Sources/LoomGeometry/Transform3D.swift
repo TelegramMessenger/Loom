@@ -31,12 +31,14 @@ public struct LoomTransform3D: Equatable, Sendable {
     }
 
     public init(rotationAngle angle: CGFloat, x: CGFloat, y: CGFloat, z: CGFloat) {
-        let length = (x * x + y * y + z * z).squareRoot()
-        guard length > 0, length.isFinite else {
+        let scale = max(abs(x), abs(y), abs(z))
+        guard scale > 0, x.isFinite, y.isFinite, z.isFinite else {
             self.init()
             return
         }
-        let ux = x / length, uy = y / length, uz = z / length
+        let sx = x / scale, sy = y / scale, sz = z / scale
+        let length = (sx * sx + sy * sy + sz * sz).squareRoot()
+        let ux = sx / length, uy = sy / length, uz = sz / length
         let sine = CGFloat(sin(Double(angle)))
         let cosine = CGFloat(cos(Double(angle)))
         let rest = 1 - cosine
