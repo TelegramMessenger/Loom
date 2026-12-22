@@ -1046,6 +1046,53 @@ fn wide_mask_preserves_edges_on_a_large_scratch_page() {
 }
 
 #[test]
+fn mixed_mask_widths_reuse_scratch_textures_in_reverse_order() {
+    let mut s = surface(525, 64);
+    for (widths, color, expected) in [
+        ([508, 509], BLUE, [0, 0, 255, 255]),
+        ([509, 508], GREEN, [0, 255, 0, 255]),
+    ] {
+        let mut list = List::new();
+        list.quad([0., 0., 525., 64.], RED);
+        for width in widths {
+            let y = (width - 508) as f32 * 32.;
+            list.push(66, &[]);
+            list.quad([8., y, width as f32, 32.], WHITE);
+            list.push(67, &[]);
+            list.quad([0., y, 525., 32.], color);
+            list.push(68, &[]);
+        }
+        let pixels = s.read(&list.finish()).unwrap();
+        for (width, y) in [(508, 16), (509, 48)] {
+            check(&pixels, 525, 7, y, [255, 0, 0, 255]);
+            check(&pixels, 525, 8, y, expected);
+            check(&pixels, 525, 7 + width, y, expected);
+            check(&pixels, 525, 8 + width, y, [255, 0, 0, 255]);
+        }
+        assert_eq!(s.cache.scratch_allocations, 2);
+        assert_eq!(s.cache.pool_bytes(), 20 * 1024 * 1024);
+        assert_eq!(s.cache.layer_count(), 0);
+    }
+}
+
+#[test]
+fn changing_siblings_stop_allocating_scratch_pages_after_warmup() {
+    let mut s = surface(600, 600);
+    for frame in 0..3 {
+        let mut list = List::new();
+        for sibling in 0..33 {
+            list.push(9, &[F(0.5)]);
+            list.quad([0., 0., 600., 600.], RED);
+            list.quad([(frame * 33 + sibling) as f32, 0., 16., 16.], BLUE);
+            list.push(10, &[]);
+        }
+        s.read(&list.finish()).unwrap();
+        assert_eq!(s.cache.layer_count(), 0);
+        assert_eq!(s.cache.scratch_allocations, 5);
+    }
+}
+
+#[test]
 fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
     let frame = |step: u32| {
         let mut list = List::new();

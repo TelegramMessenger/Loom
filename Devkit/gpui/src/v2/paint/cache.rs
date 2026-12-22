@@ -80,6 +80,8 @@ impl Page {
 #[derive(Default)]
 pub(in crate::v2) struct Cache {
     pub(super) pages: Vec<Page>,
+    #[cfg(test)]
+    pub(in crate::v2) scratch_allocations: usize,
     spare_scenes: Vec<Scene>,
     // Uncached layers by the frame they first appeared in and their last.
     layer_seen: Map<Vec<u8>, (u64, u64)>,
@@ -279,7 +281,11 @@ impl Cache {
         {
             return Ok(Some((index, x, y)));
         }
-        let side = if required <= PAGE { PAGE } else { LARGE_PAGE };
+        let side = if last.is_none() && required <= PAGE {
+            PAGE
+        } else {
+            LARGE_PAGE
+        };
         let shared = if last.is_none() && level >= 2 {
             self.pages
                 .iter()
@@ -299,7 +305,12 @@ impl Cache {
                 let texture = renderer.take_scene_texture();
                 renderer.set_scene_texture(previous);
                 result?;
-                texture.context("missing scratch page")?
+                let texture = texture.context("missing scratch page")?;
+                #[cfg(test)]
+                {
+                    self.scratch_allocations += 1;
+                }
+                texture
             }
         };
         let mut page = Page {
