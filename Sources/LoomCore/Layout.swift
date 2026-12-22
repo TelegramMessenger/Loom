@@ -672,7 +672,15 @@ public final class LayoutEngine {
             if e.kind == .vstack || e.kind == .list || e.kind == .fits { return top + b }
             if e.kind == .hstack || e.kind == .hlist || e.kind == .button, e.baselineAligned {
                 var ascent = max(0, b)
-                for x in children.dropFirst() { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
+                for x in children.dropFirst() {
+                    if x.kind == .circle, x.storedStyle.height?.isFinite != true,
+                       e.kind == .hlist || !inner.width.isFinite || !isFlexible(x, vertical: false) {
+                        let width = e.kind == .hlist ? .infinity : percentMain(x, vertical: false, inner.width)
+                        ascent = max(ascent, self.size(x, CGSize(width: width, height: inner.height)).height)
+                    } else {
+                        ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height)
+                    }
+                }
                 return top + ascent
             }
             let a = e.alignment(axis: 1)
