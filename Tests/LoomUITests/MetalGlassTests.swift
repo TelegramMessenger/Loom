@@ -871,6 +871,46 @@ extension MetalGlassTests {
         for (i, name) in ["a", "b", "c", "d", "e", "f", "g"].enumerated() { XCTAssertEqual(own.pictures[i], shared.pictures[i], name) }
     }
 
+    @available(macOS 10.14, *)
+    func testOverlappingGlassesOfOneSizeInOneBufferKeepTheirOwnComposite() throws {
+        try requireGPU()
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = false
+        defer {
+            LoomMetalGlass.stills = savedStills
+            LoomMetalGlass.sharesCaptures = true
+        }
+        let source = """
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#1E6FD9" : "#F2B705").frame(width: 20, height: 300) } }
+            ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 60, y: 40).id("a")
+            ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 100, y: 80).id("b")
+            ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 140, y: 120).id("c")
+        }.frame(width: 400, height: 300)
+        """
+        func pictures(shared: Bool) throws -> (pictures: [Data], batched: Int) {
+            LoomMetalGlass.sharesCaptures = shared
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            let groups = try ["a", "b", "c"].map { try XCTUnwrap(layer(view, id: $0)?.surface?.metalGlass?.group) }
+            for _ in 0..<200 {
+                let drawn = view.renderer.drawMetalGlass(still: false)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                if drawn == 0, groups.allSatisfy({ $0.inFlight == 0 }) { break }
+            }
+            let data = try groups.map { g in try XCTUnwrap(LoomShaders.readBack(try XCTUnwrap(g.latest?.texture))?.dataProvider?.data) as Data }
+            return (data, groups.filter { $0.contentKey != nil }.count)
+        }
+        let own = try pictures(shared: false)
+        let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
+        pipelines.purge()
+        let shared = try pictures(shared: true)
+        XCTAssertEqual(pipelines.textures.entries.keys.filter { $0.hasPrefix("composite/") }.count, 1)
+        XCTAssertEqual(shared.batched, 3)
+        XCTAssertNotEqual(own.pictures[0], own.pictures[1])
+        for i in 0..<3 { XCTAssertEqual(own.pictures[i], shared.pictures[i], "\(i)") }
+    }
+
     func testClipTrueMasksTheMetalOutputToTheShape() throws {
         try requireGPU()
         let source = """

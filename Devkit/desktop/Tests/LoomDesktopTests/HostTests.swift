@@ -151,6 +151,25 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(runs.lineHeight, 20)
     }
 
+    func testRichTextRunBoundariesPreserveMarkByteOffsets() throws {
+        let pieces = ["🎉e", "\u{301}🪁", "中"]
+        let spans = Value.list([.record(["text": .string(pieces[0])]),
+                                .record(["text": .string(pieces[1]), "link": .string("target")]),
+                                .record(["text": .string(pieces[2]), "italic": .bool(true)])])
+        let document = try LoomCompiler.compile("state runs = []; VStack { Text(spans: runs) }")
+        let runtime = LoomRuntime(document: document, initialState: ["runs": spans])
+        _ = runtime.flush()
+        var label: Element?
+        runtime.root.forEachDescendant { if $0.kind == .text { label = $0 } }
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let content = type.content(try XCTUnwrap(label))
+        XCTAssertEqual(content.spans.map { Array($0.text.utf8) }, pieces.map { Array($0.utf8) })
+        XCTAssertEqual(content.marks.count, 1)
+        let mark = try XCTUnwrap(content.marks.first)
+        XCTAssertEqual(mark.link, "target")
+        XCTAssertEqual(mark.start..<mark.end, 5..<11)
+    }
+
     func testSourcesFeedTheirState() throws {
         let screen = try open("""
         import time
@@ -463,6 +482,29 @@ final class HostTests: XCTestCase {
         screen.key("enter", modifiers: 0)
         XCTAssertEqual(submitted, "password:secret")
         XCTAssertFalse(events.joined().contains("secret"))
+    }
+
+    func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
+        let screen = try open("""
+        state showKnob = true
+        ScrollView {
+            Rect().frame(height: 400).fillWidth()
+        }.fillWidth().fillHeight().scrollerInsets(top: 20, bottom: 10).scrollIndicators(showKnob)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        let scroll = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
+        let top = try XCTUnwrap(Painter.scrollIndicator(scroll))
+        XCTAssertEqual(top.minY, 22)
+        XCTAssertEqual(top.height, 24)
+        screen.scroll(point, dx: 0, dy: -400, precise: true)
+        let bottom = try XCTUnwrap(Painter.scrollIndicator(scroll))
+        XCTAssertEqual(bottom.maxY, 88)
+        screen.show(["showKnob": .bool(false)])
+        screen.frame(size, scale: 1, time: 1)
+        let hidden = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
+        XCTAssertNil(Painter.scrollIndicator(hidden))
+        screen.scroll(point, dx: 0, dy: 400, precise: true)
+        XCTAssertEqual(hidden.scrollOffset.y, 0)
     }
 
     func testRootFieldKeepsClickFocusAcrossFrames() throws {

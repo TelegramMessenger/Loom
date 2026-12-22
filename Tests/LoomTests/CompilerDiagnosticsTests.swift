@@ -624,6 +624,17 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(error?.message, "expected string, got nil")
     }
 
+    func testUnknownComponentParameterTypeIsReportedAtTheComponent() {
+        let error = compileError("""
+        state n = 0
+        component Row(item: Itme) { Text("x") }
+        VStack { Row(item: "a") }
+        """)
+        XCTAssertEqual(error?.message, "unknown type Itme")
+        XCTAssertEqual(error?.line, 2)
+        XCTAssertEqual(error?.column, 11)
+    }
+
     func testErrorsInImportedDeclarationsNameTheModuleFile() {
         func location(_ module: String, _ screen: String) -> String {
             var found = ""
@@ -647,6 +658,10 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(location("func call(f: fn, x: number) =\n  f(x) + missingName", "Text(str(call(y => y, 1)))"), "/modules/n.loom:2")
         XCTAssertEqual(location("component Head(item) { Text(item.name) }", "Head(item: [\"name\": missingName])"), "screen:2")
         XCTAssertEqual(location("component Head(items) { Text(items[0]) }", "Head(items: [missingName])"), "screen:2")
+        XCTAssertEqual(location("\ncomponent Head(item: Itme) { Text(\"x\") }", "VStack { Head(item: 1) }"), "/modules/n.loom:2")
+        XCTAssertEqual(location("\nfunc label(x: Itme) = x", "Text(label(1))"), "/modules/n.loom:2")
+        XCTAssertEqual(location("\ntype Row { item: Itme }", "Text(\"x\")"), "/modules/n.loom:2")
+        XCTAssertEqual(location("\nenum Pick { one(Itme) }", "Text(\"x\")"), "/modules/n.loom:2")
     }
 
     func testLongChainsOfPureReturnsAreRefused() {

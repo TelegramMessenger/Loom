@@ -111,6 +111,16 @@ pub(in crate::v2) fn shadow_sigma(radius: f32) -> f32 {
     if radius > 3. { radius - 0.4 } else { radius }
 }
 
+/// The scale a shadow is blurred at. A scale in motion rounds up to a quarter
+/// octave, so that growing content reuses one texture.
+pub(in crate::v2) fn shadow_scale(scale: f32) -> f32 {
+    let quarters = (scale * 4.).round();
+    if quarters > 0. && (scale * 4. - quarters).abs() < 0.001 {
+        return quarters / 4.;
+    }
+    ((scale.log2() * 4.).ceil() / 4.).exp2()
+}
+
 fn outline<'a>(item: &Record<'a>) -> Option<&'a [u8]> {
     match item.op {
         3 if word(item.p, 60) & 255 == 0 => Some(&item.p[..32]),
@@ -372,12 +382,14 @@ impl Painter<'_, '_> {
         if color & 255 == 0 || scale <= 0. {
             return Ok(());
         }
-        let sigma = shadow_sigma(blur * scale);
+        let drawn = shadow_scale(scale);
+        let stretch = scale / drawn;
+        let sigma = shadow_sigma(blur * drawn);
         let reach = (3. * sigma).ceil() + GUTTER as f32;
-        let local = Transform::from_scale(scale, scale);
+        let local = Transform::from_scale(drawn, drawn);
         let bounds = measure(self.items, i + 1..item.end, local);
         let offset = point(Px(m.tx + dx * scale), Px(m.ty + dy * scale));
-        let visible = state.clip - offset;
+        let visible = (state.clip - offset).map(|v| Px(v.0 / stretch));
         let mut source = cover(bounds);
         if source.size.width.0 * source.size.height.0 > MAX_SHADOW_PIXELS
             || source.size.width.0.max(source.size.height.0) > MAX_SHADOW_SIDE
@@ -399,8 +411,8 @@ impl Painter<'_, '_> {
             Some(quad) => (&quad[..], 0..1),
             None => (self.items, i + 1..item.end),
         };
-        let key = cache::shadow_key(&items[range.clone()], scale, sigma, source);
-        let dest = shape + offset;
+        let key = cache::shadow_key(&items[range.clone()], drawn, sigma, source);
+        let dest = shape.map(|v| Px(v.0 * stretch)) + offset;
         let (l, t, r, b) = (dest.left().0, dest.top().0, dest.right().0, dest.bottom().0);
         let placement = [l, t, r - l, b - t];
         let damage_start = self.cache.gradient_damage().len();
@@ -417,7 +429,9 @@ impl Painter<'_, '_> {
                 .raster(range, shape, local)?;
                 let texture = self.renderer.blur(&sharp, sigma)?;
                 self.cache.blurs += 1;
-                self.cache.give(extent(shape), sharp);
+                if !std::ptr::eq(&*texture, &*sharp) {
+                    self.cache.give(extent(shape), sharp);
+                }
                 let size = (texture.width() as u32, texture.height() as u32);
                 let has_gradient = self.cache.gradient_damage().len() > damage_start;
                 self.cache.store_layer(key, size, texture.clone(), None, has_gradient);

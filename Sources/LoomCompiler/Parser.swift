@@ -212,7 +212,7 @@ struct Parser {
                     }
                     try expect(")")
                 }
-                f.components[name] = ComponentAST(name: name, params: params, body: try viewBlock(), paramTypes: annotations)
+                f.components[name] = ComponentAST(name: name, params: params, body: try viewBlock(), paramTypes: annotations, loc: declaration)
             } else {
                 f.roots.append(try view())
             }

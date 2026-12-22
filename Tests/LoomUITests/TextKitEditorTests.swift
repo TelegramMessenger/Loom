@@ -461,6 +461,16 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(editor.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, font)
     }
 
+    func testShouldChangeTextSeesTheTextBeforeACommittedComposition() {
+        let (editor, view, _) = makeEditor()
+        view.insertText("abc", replacementRange: notFound)
+        editor.shouldChangeText = { range, text in editor.textStorage.length - range.length + text.length <= 6 }
+        view.setMarkedText("def", selectedRange: NSRange(location: 3, length: 0), replacementRange: notFound)
+        view.unmarkText()
+        XCTAssertEqual(editor.string, "abcdef")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 6, length: 0))
+    }
+
     func testCommandHandlerRunsFirst() {
         let (editor, view, _) = makeEditor()
         var sent = 0

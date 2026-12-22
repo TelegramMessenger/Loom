@@ -273,7 +273,7 @@ extension Codegen {
     mutating func compileLoweredLocal(_ name: String, _ mutable: Bool, _ declaredType: LoomType?, _ steps: [StmtAST], _ value: ExprAST, _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext, _ loc: Location) throws -> [ActionOp] {
         guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
         let after = Scope(parent: scope)
-        after.bindLocal(name, mutable: mutable)
+        after.bindLocal(name, mutable: mutable, isLet: !mutable)
         if let declaredType { after.localTypes[name] = declaredType }
         var inner = ctx
         inner.nextAction = try compileTail(tail, after, ctx)
@@ -303,7 +303,7 @@ extension Codegen {
                 guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
                 let inner = Scope(parent: scope)
                 let resSlot = inner.localCount
-                inner.bindLocal(name, mutable: mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 if isAwaitGroup(fnName) {
                     let resume = try compileTail(tail, inner, ctx)
@@ -383,6 +383,7 @@ extension Codegen {
                     guard !mutable else { throw error("a closure needs an immutable let binding", loc) }
                     let inner = Scope(parent: scope)
                     inner.params[name] = (target.expression, target.scope)
+                    inner.lets.insert(name)
                     scope = inner
                     continue
                 }
@@ -395,7 +396,7 @@ extension Codegen {
                 let slotIdx = scope.localCount
                 ops.append(.setLocal(index: slotIdx, expr: try exprRef(e, scope)))
                 let inner = Scope(parent: scope)
-                inner.bindLocal(name, mutable: mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 else if checksTypes { inner.localTypes[name] = typeOf(e, scope) }
                 scope = inner

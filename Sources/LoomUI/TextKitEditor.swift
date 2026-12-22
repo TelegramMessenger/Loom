@@ -825,16 +825,20 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         let replaced = original.text.attributedSubstring(from: NSRange(location: prefix, length: initial.length - prefix - suffix))
         let replacement = textStorage.attributedSubstring(from: changed)
         if !replaced.isEqual(to: replacement) {
-            if let shouldChangeText, !shouldChangeText(NSRange(location: prefix, length: replaced.length), replacement) {
-                mutateStorage {
-                    if mark != nil { textStorage.replaceCharacters(in: changed, with: replaced) }
-                    else { textStorage.setAttributedString(original.text) }
-                }
+            if let shouldChangeText {
+                let removed = NSRange(location: prefix, length: replaced.length)
+                let composed = (anchor, head)
+                mutateStorage { textStorage.replaceCharacters(in: changed, with: replaced) }
                 anchor = original.selection.location
                 head = NSMaxRange(original.selection)
-                textDidChange()
-                selectionDidChange()
-                return
+                guard shouldChangeText(removed, replacement) else {
+                    if mark == nil { mutateStorage { textStorage.setAttributedString(original.text) } }
+                    textDidChange()
+                    selectionDidChange()
+                    return
+                }
+                mutateStorage { textStorage.replaceCharacters(in: removed, with: replacement) }
+                (anchor, head) = composed
             }
             closeUndoGroup()
             history.beginUndoGrouping()

@@ -71,8 +71,6 @@ pub(super) struct Layer {
 }
 
 pub(super) const PAGE: u32 = crate::budget::PAGE;
-const SHORT_PAGE_HEIGHT: u32 = crate::budget::SHORT_PAGE_HEIGHT;
-const MEDIUM_PAGE_HEIGHT: u32 = crate::budget::MEDIUM_PAGE_HEIGHT;
 pub(super) const GUTTER: u32 = crate::budget::GUTTER;
 
 pub(super) struct Page {
@@ -208,7 +206,7 @@ impl Cache {
         self.pool.retain(|size, textures| {
             if size.0 == PAGE
                 && size.1 > keep
-                && matches!(size.1, SHORT_PAGE_HEIGHT | MEDIUM_PAGE_HEIGHT | PAGE)
+                && size.1 == crate::budget::scratch_page_height(size.1)
             {
                 freed += textures.len() * texture_bytes(*size);
                 false
@@ -375,17 +373,9 @@ impl Cache {
             let page = &self.pages[index];
             (page.height, Some(page.texture.clone()))
         } else {
-            let mut reused = None;
-            for height in crate::budget::scratch_reuse_heights(needed) {
-                if height == 0 {
-                    continue;
-                }
-                if let Some(texture) = self.take((PAGE, height)) {
-                    reused = Some((height, Some(texture)));
-                    break;
-                }
-            }
-            reused.unwrap_or((needed, None))
+            crate::budget::scratch_reuse_heights(needed)
+                .find_map(|height| Some((height, Some(self.take((PAGE, height))?))))
+                .unwrap_or((needed, None))
         };
         let texture = match texture {
             Some(texture) => texture,

@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Debug;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -21,6 +23,7 @@ import org.telegram.loom.android.LoomActivity;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -124,6 +127,12 @@ public class ImeInstrumentation extends Instrumentation {
         waitPresented(activity);
         assertEquals("", activity.getCurrentText(), "cleared search");
 
+        sendKeyDownUpSync(KeyEvent.KEYCODE_A);
+        waitCondition(() -> "a".equals(activity.getCurrentText()), 2000, "hardware key types text");
+        assertTrue(onUi(activity, () -> searchIc.setSelection(0, 100)), "select typed key");
+        assertTrue(onUi(activity, () -> searchIc.commitText("", 1)), "clear typed key");
+        waitPresented(activity);
+
         long commitsBeforeLatin = activity.getCommitCount();
         for (String step : new String[]{"t", "te", "teh"}) {
             assertTrue(onUi(activity, () -> searchIc.setComposingText(step, 1)), "latin compose " + step);
@@ -209,9 +218,19 @@ public class ImeInstrumentation extends Instrumentation {
         waitPresented(activity);
         waitCondition(() -> "submit search telegram".equals(activity.getLastAction()), 2000, "search submit action");
 
-        assertTrue(onUi(activity, () -> actionIc.performEditorAction(EditorInfo.IME_ACTION_NEXT)), "IME_ACTION_NEXT");
-        long afterNextSession = waitSessionChange(activity, actionSearchSession);
-        assertTrue(afterNextSession > actionSearchSession, "IME_ACTION_NEXT moved focus");
+        sendKeyDownUpSync(KeyEvent.KEYCODE_TAB);
+        long tabSession = waitSessionChange(activity, actionSearchSession);
+        long now = SystemClock.uptimeMillis();
+        sendKeySync(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON));
+        sendKeySync(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON));
+        long shiftTabSession = waitSessionChange(activity, tabSession);
+        waitPresented(activity);
+        assertEquals("telegram", activity.getCurrentText(), "Shift+Tab moved focus back");
+
+        InputConnection nextIc = createConnection(activity, new EditorInfo());
+        assertTrue(onUi(activity, () -> nextIc.performEditorAction(EditorInfo.IME_ACTION_NEXT)), "IME_ACTION_NEXT");
+        long afterNextSession = waitSessionChange(activity, shiftTabSession);
+        assertTrue(afterNextSession > shiftTabSession, "IME_ACTION_NEXT moved focus");
         assertTrue((activity.getActiveFlags() & LoomActivity.FLAG_MULTILINE) != 0, "IME_ACTION_NEXT focused multiline note");
 
         InputConnection rotIc = createConnection(activity, new EditorInfo());
@@ -237,6 +256,18 @@ public class ImeInstrumentation extends Instrumentation {
 
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         waitCondition(() -> activity.getActiveSession() == 0, 2000, "Back clears focus");
+
+        Configuration configuration = activity.getResources().getConfiguration();
+        boolean night = (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        float fontScale = configuration.fontScale;
+        for (String command : new String[]{
+                "cmd uimode night " + (night ? "no" : "yes"), "cmd uimode night " + (night ? "yes" : "no"),
+                "settings put system font_scale " + (fontScale == 1.3f ? 1.0f : 1.3f), "settings put system font_scale " + fontScale
+        }) {
+            shell(command);
+            SystemClock.sleep(700);
+            assertTrue(!activity.isDestroyed(), "activity recreated by " + command);
+        }
 
         long curSession = tapAndWaitSessionChange(activity, SEARCH_X, SEARCH_Y, 0);
         InputConnection curIc = createConnection(activity, new EditorInfo());
@@ -344,6 +375,13 @@ public class ImeInstrumentation extends Instrumentation {
         } catch (Exception ignored) {
         }
         return 0;
+    }
+
+    private void shell(String command) throws Exception {
+        try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand(command))) {
+            while (output.read() != -1) {
+            }
+        }
     }
 
     private <T> T onUi(LoomActivity activity, Callable<T> task) throws Exception {

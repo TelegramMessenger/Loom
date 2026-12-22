@@ -99,6 +99,7 @@ public final class LoomLayoutSession {
     private func realizeVisibleRows(in viewport: CGSize) -> Bool {
         var changed = false
         for rows in runtime.lazyForEaches where rows.rowCount > 0 && !rows.isConcealed {
+            if engine.holdsHiddenPages, rows.hiddenPage != nil { continue }
             let window = RowWindow(rows, in: viewport)
             let offsets = window == nil ? [CGFloat](repeating: 0, count: rows.rowCount) : rows.rowOffsets
             let limit = window.map { $0.top + $0.length * 1.5 } ?? 0

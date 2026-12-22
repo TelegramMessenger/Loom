@@ -185,11 +185,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double) -> Content {
-        let source = rich.string as NSString
+        let source = Array(rich.string.utf16)
         var spans: [Span] = [], marks: [Mark] = []
         var offset = 0
-        for run in rich.runs where run.location >= 0 && run.location + run.length <= source.length {
-            let piece = source.substring(with: NSRange(location: run.location, length: run.length))
+        for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= source.count {
+            let piece = String(decoding: source[run.location..<(run.location + run.length)], as: UTF16.self)
             var font = spec
             if let style = run.style { font.style = style; font.size = nil; font.weight = nil }
             if let size = run.size { font.size = CGFloat(size) }

@@ -2,8 +2,9 @@ extension Element {
     func showsPage(_ page: Element) -> Bool {
         if pageAttached(page) { return true }
         let shown = pagerShown
+        guard shown >= 0 else { return false }
         let pages = layoutChildren
-        return shown < 0 || shown < pages.count && pages[shown] === page
+        return shown < pages.count && pages[shown] === page
     }
 
     public var hiddenPage: Element? {
@@ -73,11 +74,7 @@ extension LayoutEngine {
         root.takeBoundaries(&boundaries)
         boundaries.removeAll { boundary in
             let e = boundary.element
-            guard e.measuredFor == nil, let page = e.hiddenPage, e.topmostParent === root else { return false }
-            if e.needsScrollLayout {
-                hiddenPagesWithScrollWork.append(page)
-                return false
-            }
+            guard e.measuredFor == nil, e.hiddenPage != nil, e.topmostParent === root else { return false }
             if !e.layoutHeld {
                 e.layoutHeld = true
                 added.append(e)
@@ -109,8 +106,6 @@ extension LayoutEngine {
 
     public func pagesToShape(in pager: Element) -> [Element] {
         guard holdsHiddenPages else { return pager.layoutChildren }
-        return pager.layoutChildren.filter { page in
-            page.needsLayout || page.subtreeNeedsLayout || pager.showsPage(page) || hiddenPagesWithScrollWork.contains { $0 === page }
-        }
+        return pager.layoutChildren.filter { pager.showsPage($0) }
     }
 }

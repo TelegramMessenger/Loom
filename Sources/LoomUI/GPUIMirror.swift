@@ -1,6 +1,7 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
 import AVFoundation
+import LoomGeometry
 
 struct GPUIMirrorFrame {
     let data: Data
@@ -16,6 +17,8 @@ final class GPUIMirror {
         var skipped = 0
         var unsupported = 0
         var reused = 0
+        var overflowHits = 0
+        var overflowMisses = 0
         var walkSeconds = 0.0
         var uploadSeconds = 0.0
     }
@@ -1131,11 +1134,18 @@ final class GPUIMirror {
         var area = space.rect(state.geometry.bounds)
         guard !state.masksToBounds else { return area }
         if let contents = state.contents, !contents.fills, let image = contents.image {
-            let density = max(0.01, contents.scale)
-            let natural = CGSize(width: CGFloat(image.width) / density, height: CGFloat(image.height) / density)
-            if natural.width > 0, natural.height > 0 { area = area.union(space.rect(Self.placed(natural, contents.gravity, in: state.geometry.bounds))) }
+            let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+            if state.drawing == nil, contents.rect == unit, let spilled = overflow(of: state, in: state.geometry.bounds) {
+                area = area.union(space.rect(spilled))
+            } else {
+                let density = max(0.01, contents.scale)
+                let natural = CGSize(width: CGFloat(image.width) / density, height: CGFloat(image.height) / density)
+                if natural.width > 0, natural.height > 0 { area = area.union(space.rect(Self.placed(natural, contents.gravity, in: state.geometry.bounds))) }
+            }
         }
-        if let drawing = state.drawing { area = area.union(space.rect(Self.placed(drawing.size, drawing.gravity, in: state.geometry.bounds))) }
+        if let drawing = state.drawing {
+            area = area.union(space.rect(overflow(of: state, in: state.geometry.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: state.geometry.bounds)))
+        }
         for child in children(of: state) {
             if child.isStale { child.read(in: self, delay: delay) }
             guard !child.isHidden, child.opacity > 0.001 else { continue }
@@ -1152,16 +1162,31 @@ final class GPUIMirror {
     }
 
     private func overflow(of state: GPUILayerState, in bounds: CGRect) -> CGRect? {
+        spill(of: state, in: bounds).area
+    }
+
+    private func spill(of state: GPUILayerState, in bounds: CGRect) -> GPUILayerSpill {
+        if let known = state.spill, known.bounds == bounds {
+            statistics.overflowHits += 1
+            return known
+        }
+        statistics.overflowMisses += 1
+        let measured = GPUILayerSpill(bounds: bounds, area: measureOverflow(of: state, in: bounds))
+        state.spill = measured
+        return measured
+    }
+
+    private func measureOverflow(of state: GPUILayerState, in bounds: CGRect) -> CGRect? {
         if let drawing = state.drawing { return Self.placed(drawing.size, drawing.gravity, in: bounds) }
         guard let contents = state.contents, !contents.fills, let image = contents.image else { return nil }
-        let density = max(0.01, contents.scale)
-        let natural = CGSize(width: CGFloat(image.width) * contents.rect.width / density, height: CGFloat(image.height) * contents.rect.height / density)
+        let natural = LoomContentsOverflow.naturalSize(pixelWidth: CGFloat(image.width), pixelHeight: CGFloat(image.height),
+                                                       contentsRect: contents.rect, scale: contents.scale)
         guard natural.width > 0, natural.height > 0 else { return nil }
         return Self.placed(natural, contents.gravity, in: bounds)
     }
 
     private func draw(_ drawing: GPUILayerDrawing, in node: GPUIMirrorNode) {
-        let target = node.space.rect(Self.placed(drawing.size, drawing.gravity, in: node.bounds))
+        let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: node.bounds))
         if let text = drawing.value as? GPUIText {
             emit(text, in: target, node.space.clip)
         } else if let scene = drawing.value as? GPUIFlatScene {
@@ -1241,29 +1266,15 @@ final class GPUIMirror {
             slices(contents, source: source, natural: natural, center: upright(center), in: node)
             return true
         }
-        let target = node.space.rect(placement.fills ? bounds : Self.placed(natural, gravity, in: bounds))
+        let image = placement.image
+        let matchesImage = image.map { contents.size.width == CGFloat($0.width) && contents.size.height == CGFloat($0.height) } ?? false
+        let cached = !placement.fills && node.state.drawing == nil && matchesImage ? overflow(of: node.state, in: bounds) : nil
+        let target = node.space.rect(placement.fills ? bounds : (cached ?? Self.placed(natural, gravity, in: bounds)))
         return emit(contents, source: source, target: target, in: node, rounded: rounded)
     }
 
     static func placed(_ size: CGSize, _ gravity: LoomGravity, in bounds: CGRect) -> CGRect {
-        var size = size
-        if gravity == .aspect || gravity == .fill {
-            let x = bounds.width / size.width, y = bounds.height / size.height
-            let ratio = gravity == .aspect ? min(x, y) : max(x, y)
-            size = CGSize(width: size.width * ratio, height: size.height * ratio)
-        }
-        var origin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
-        switch gravity {
-        case .left, .topLeft, .bottomLeft: origin.x = bounds.minX
-        case .right, .topRight, .bottomRight: origin.x = bounds.maxX - size.width
-        default: break
-        }
-        switch gravity {
-        case .top, .topLeft, .topRight: origin.y = bounds.maxY - size.height
-        case .bottom, .bottomLeft, .bottomRight: origin.y = bounds.minY
-        default: break
-        }
-        return CGRect(origin: origin, size: size)
+        LoomContentsOverflow.placed(size, gravity: LoomContentsGravity(rawValue: gravity.rawValue) ?? .center, in: bounds)
     }
 
     private func emit(_ contents: GPUIMirrorResources.Shown, source: CGRect, target: CGRect, in node: GPUIMirrorNode, rounded: Bool) -> Bool {

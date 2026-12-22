@@ -716,7 +716,7 @@ extension LoomMetalGlassPipelines {
                        content: @escaping (MTLCommandBuffer, MTLTexture) -> Bool, completion: ((Bool, Double) -> Void)? = nil) -> MTLTexture? {
         guard let cb = queue.makeCommandBuffer() else { return nil }
         let w = backdrop.width, h = backdrop.height
-        guard let out = keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(w, h)) : cached("control.composite.\(ObjectIdentifier(backdrop).hashValue)", w, h, .bgra8Unorm),
+        guard let out = keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(w, h)) : cached("control.composite", w, h, .bgra8Unorm),
               copy(cb, from: backdrop, to: out), content(cb, out) else { return nil }
         if let overlay, !diff(cb, composite: out, backdrop: backdrop, into: overlay) { return nil }
         if let completion {

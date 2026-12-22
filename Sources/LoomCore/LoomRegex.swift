@@ -357,8 +357,12 @@ package enum LoomRegex {
                     stack.append(Thread(pc: exit, slots: t.slots))
                 case let .save(_, continuation):
                     stack.append(Thread(pc: continuation, slots: t.slots))
-                case let .assertion(_, continuation):
-                    stack.append(Thread(pc: continuation, slots: t.slots))
+                case let .assertion(test, continuation):
+                    let left = position > 0 ? scalars[position - 1].value : nil
+                    let right = position < scalars.count ? scalars[position].value : nil
+                    if test.accepts(left: left, right: right) {
+                        stack.append(Thread(pc: continuation, slots: t.slots))
+                    }
                 default:
                     break
                 }

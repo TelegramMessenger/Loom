@@ -598,6 +598,7 @@ struct ComponentAST {
     var params: [(String, ExprAST?)]
     var body: [ViewAST]
     var paramTypes: [String: LoomType] = [:]
+    var loc: Location
 }
 
 struct ActionFuncAST {

@@ -1158,7 +1158,7 @@ fn overflowing_short_groups_keep_short_scratch_pages() {
 }
 
 #[test]
-fn multi_shelf_short_slots_keep_a_reused_medium_page() {
+fn short_slots_leave_a_reused_tall_page() {
     let medium = |step: u32| {
         let mut list = List::new();
         list.quad([0., 0., 2400., 700.], WHITE);
@@ -1189,12 +1189,11 @@ fn multi_shelf_short_slots_keep_a_reused_medium_page() {
     for step in 3..8 {
         let pixels = warm.read(&short(step)).unwrap();
         assert!(pixels == surface(2400, 700).read(&short(step)).unwrap());
-        assert_eq!(warm.cache.pooled_pages(1024), 1);
-        assert_eq!(warm.cache.pooled_pages(256), 0);
-        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        let short_pages = if step == 3 { 0 } else { 2 };
+        assert_eq!(warm.cache.pooled_pages(256), short_pages);
         assert_eq!(
             warm.cache.target_bytes().1,
-            crate::budget::scratch_page_bytes(1024)
+            crate::budget::scratch_page_bytes(256) * short_pages
         );
     }
 }
@@ -1443,6 +1442,28 @@ fn unchanged_frame_skips_redraw_until_resize_or_change() {
     assert!(matches!(damage(Some(&frame_moved)), Damage::Rect(_)));
     assert_eq!(damage(Some(&frame_moved)), Damage::None);
     assert_eq!(damage(None), Damage::Full);
+}
+
+#[test]
+fn large_surfaces_use_two_drawables_after_resize_settles() {
+    let layer = CAMetalLayer::new();
+    let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
+    let mut surface = Surface::new(renderer, 2048, 2048, 1.).unwrap();
+    assert_eq!(layer.maximumDrawableCount(), 2);
+    for width in 2049..2052 {
+        surface.resize(width, 2048, 1.).unwrap();
+        assert_eq!(layer.maximumDrawableCount(), 3);
+    }
+    for x in 0..12 {
+        let mut list = List::new();
+        list.quad([x as f32, 0., 40., 40.], BLUE);
+        surface.prepare(&list.finish()).unwrap();
+        surface.draw_if_needed();
+    }
+    assert_eq!(layer.maximumDrawableCount(), 2);
+    surface.resize(2047, 2048, 1.).unwrap();
+    assert_eq!(layer.maximumDrawableCount(), 3);
+    assert_eq!(surface.resize_frames, 0);
 }
 
 #[test]
@@ -2017,6 +2038,31 @@ fn a_moving_shadow_is_blurred_once() {
     assert_eq!(moving.cache.blurs, 1);
     moving.read(&frame(30.25, 40., BLUE)).unwrap();
     assert_eq!(moving.cache.blurs, 2);
+}
+
+#[test]
+fn a_growing_shadow_reuses_its_blur() {
+    let frame = |matrix: f32, k: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 300., 300.], WHITE);
+        list.push(11, &[F(matrix), 0, 0, F(matrix), F(60.), F(50.)]);
+        begin_shadow(&mut list, 0., 4. * k, 6. * k, 0x00000080);
+        list.quad([0., 0., 60. * k, 40. * k], WHITE);
+        list.quad([40. * k, 20. * k, 60. * k, 60. * k], WHITE);
+        list.push(71, &[]);
+        list.push(12, &[]);
+        list.finish()
+    };
+    let mut growing = surface(300, 300);
+    for step in 0..=15 {
+        let scale = 0.85 + step as f32 * 0.01;
+        let pixels = growing.read(&frame(scale, 1.)).unwrap();
+        if step % 5 == 0 {
+            let exact = surface(300, 300).read(&frame(1., scale)).unwrap();
+            assert!(close(&pixels, &exact, 2), "scale {scale}");
+        }
+    }
+    assert_eq!(growing.cache.blurs, 1);
 }
 
 #[test]

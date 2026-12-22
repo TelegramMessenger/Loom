@@ -713,7 +713,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         return (live == nil ? "raster" : "live", identity?.id, identity?.generation, identity?.paletteIdentity,
                 box.lines, box.origins, box.size, box.string as String, submitted,
-                live.map { $0.contents != nil } ?? (layer.image != nil || layer.hasTiles), layer.contentsScale)
+                live.map { $0.contents != nil } ?? (layer.image != nil || layer.hasTiles || !layer.bands.isEmpty), layer.contentsScale)
     }
     #endif
     private let contextInk: LoomContextInk.DisplayList?
@@ -6012,7 +6012,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 guard let i = row.locals.last?.asInt, i >= 0, i < rows.count, rows[i] === row else { continue }
                 if row === pinned || i == retainedIndex || kept.contains(ObjectIdentifier(row)) { continue }
                 let y = offsets[i]
-                let h = LayoutEngine.measured(heights[i]) ? heights[i] : max(fe.estimatedRowHeight, 44)
+                let h = LayoutEngine.measured(heights[i]) ? heights[i] : max(fe.rowHeightEstimate, 44)
                 if y + h < needLo || y > needHi {
                     runtime.unrealize(fe, row: i)
                     removed.append(row)
@@ -6084,6 +6084,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         for fe in lists {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
+            if layoutEngine.holdsHiddenPages, fe.hiddenPage != nil { continue }
             let horizontal = list.kind == .hlist
             var offsetY = horizontal ? list.style.logicalPadding.leading : list.style.padding.top
             var node = list

@@ -246,6 +246,7 @@ final class Scope {
     var caller: Scope?
     var localCount: Int32
     var mutables: Set<String> = []
+    var lets: Set<String> = []
     let depth: Int
     let module: Int
     let inComponent: Bool
@@ -287,6 +288,12 @@ final class Scope {
         return parent?.declaresOwn(name) ?? false
     }
 
+    func declaresLet(_ name: String) -> Bool {
+        if lets.contains(name) { return true }
+        if locals[name] != nil || params[name] != nil { return false }
+        return parent?.declaresLet(name) ?? false
+    }
+
     func lookupParam(_ name: String) -> (ExprAST, Scope)? {
         if locals[name] != nil { return nil }
         if let p = params[name] { return p }
@@ -301,7 +308,8 @@ final class Scope {
         return parent?.lookupMutable(name)
     }
 
-    func bindLocal(_ name: String, mutable: Bool = false) {
+    func bindLocal(_ name: String, mutable: Bool = false, isLet: Bool = false) {
+        if isLet { lets.insert(name) } else { lets.remove(name) }
         params[name] = nil
         locals[name] = localCount
         localCount += 1
@@ -830,6 +838,7 @@ struct Codegen {
                     guard scope.depth < 128 else { throw error("too many closure bindings", l) }
                     let binding = Scope(parent: inner)
                     binding.params[name] = (closure.expression, closure.scope)
+                    binding.lets.insert(name)
                     out += try views(Array(list[(i + 1)...]), binding)
                     return out
                 }
@@ -842,6 +851,7 @@ struct Codegen {
                     props.append(Prop(.items, value))
                     inner.bindLocal(name)
                 }
+                inner.lets.insert(name)
                 inner.localTypes[name] = inferred
                 i += 1
             }
@@ -3242,11 +3252,12 @@ struct Codegen {
     }
 
     func slot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
+        if scope.declaresLet(name) { throw error("\(name) is a let; declare it with var to change it", l) }
         let parameter = scope.lookupParam(name)
         if let (ast, origin) = parameter, Codegen.isBinding(ast, origin), case let .binding(bound) = try bindingSlot(ast, l, origin) {
             return bound
         }
-        guard scope.module == 0, let s = slots[name] else {
+        guard parameter == nil, scope.module == 0, let s = slots[name] else {
             if parameter != nil { throw error("\(name) was not given a $binding, so an action cannot change it; pass $slot", l) }
             throw error("unknown state \(name)", l)
         }
@@ -3261,7 +3272,7 @@ struct Codegen {
     func checkStateMutation(_ statement: StmtAST, scope: Scope) throws {
         guard !file.stateTypes.isEmpty else { return }
         func targetType(_ name: String, _ loc: Location) throws -> LoomType? {
-            if scope.lookupParam(name) == nil { return file.stateTypes[name] }
+            if scope.lookupParam(name) == nil { return scope.declaresLet(name) ? nil : file.stateTypes[name] }
             let index = try slot(name, loc, scope: scope)
             return file.stateTypes[file.state[Int(index)].0]
         }
@@ -3313,13 +3324,14 @@ struct Codegen {
                     guard !mutable else { throw error("a closure needs an immutable let binding", l) }
                     let inner = Scope(parent: scope)
                     inner.params[name] = (target.expression, target.scope)
+                    inner.lets.insert(name)
                     scope = inner
                     continue
                 }
                 guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", l) }
                 ops.append(.bind(expr: try exprRef(e, scope)))
                 let inner = Scope(parent: scope)
-                inner.bindLocal(name, mutable: mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 else if checksTypes { inner.localTypes[name] = typeOf(e, scope) }
                 scope = inner
