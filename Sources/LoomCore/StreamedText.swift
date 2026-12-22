@@ -15,14 +15,24 @@ public enum LoomStreamedText {
     public static func isNumericUpdate(_ old: String, _ new: String) -> Bool {
         func outline(_ text: String) -> [UInt16] {
             var result: [UInt16] = []
-            var inNumber = false
-            for unit in text.utf16 {
-                let isNumber = (48...57).contains(unit) || (0x660...0x669).contains(unit) || (0x6F0...0x6F9).contains(unit)
-                    || unit == 46 || unit == 44 || unit == 58
-                if !isNumber { result.append(unit) }
-                else if !inNumber { result.append(0) }
-                inNumber = isNumber
+            var run: [UInt16] = []
+            var hasDigit = false
+            func closeRun() {
+                if hasDigit { result.append(0) } else { result += run }
+                run.removeAll(keepingCapacity: true)
+                hasDigit = false
             }
+            for unit in text.utf16 {
+                let isDigit = (48...57).contains(unit) || (0x660...0x669).contains(unit) || (0x6F0...0x6F9).contains(unit)
+                if isDigit || unit == 46 || unit == 44 || unit == 58 {
+                    run.append(unit)
+                    hasDigit = hasDigit || isDigit
+                } else {
+                    closeRun()
+                    result.append(unit)
+                }
+            }
+            closeRun()
             return result
         }
         return old != new && outline(old) == outline(new)
