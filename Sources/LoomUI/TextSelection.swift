@@ -378,6 +378,7 @@ extension LoomView {
             let old = (ceil(down.x), ceil(down.y))
             let new = (ceil(event.locationInWindow.x), round(event.locationInWindow.y))
             if abs(old.0 - new.0) <= 1 && abs(old.1 - new.1) <= 1 { return true }
+            textSelection.downLocation = nil
         }
         let current = textPoint(e, box, root: convert(event.locationInWindow, from: nil))
         if event.clickCount == 2, e.style.selectWhole {
