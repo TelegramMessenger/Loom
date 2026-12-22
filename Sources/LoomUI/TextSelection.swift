@@ -50,7 +50,7 @@ extension TextBox {
         enabled && point.x < floor(origins[line].x) && (selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center))
     }
 
-    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false) -> Int {
+    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
         let i = findIndex(point)
         guard i != -1 else { return -1 }
         let line = lines[i]
@@ -64,7 +64,7 @@ extension TextBox {
             let end = CTLineGetOffsetForStringIndex(line, index, nil)
             if x >= min(start, end), x < max(start, end) { return previous }
         }
-        return index == string.length ? index - 1 : index
+        return index == string.length && !allowsEnd ? index - 1 : index
     }
 
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
@@ -454,7 +454,7 @@ extension LoomView {
                 return false
             }
             var range = textSelection.range
-            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction)
+            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction, allowsEnd: true)
             if index >= 0, index < range.location {
                 range.length += range.location - index
                 range.location = index
