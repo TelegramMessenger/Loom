@@ -191,7 +191,7 @@ struct GLTFAnimationSet {
             var name = anim.name
             var suffix = 2
             while names.contains(name) {
-                name = GLTFNames.sanitize(String(anim.name.prefix(max(1, limits.maxNameBytes - 8))) + "_\(suffix)", fallback: "animation\(ai)", maxBytes: limits.maxNameBytes)
+                name = GLTFNames.sanitize(anim.name, fallback: "animation\(ai)", maxBytes: max(1, limits.maxNameBytes - 8)) + "_\(suffix)"
                 suffix += 1
             }
             names.insert(name)

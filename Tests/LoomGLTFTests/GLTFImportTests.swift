@@ -460,6 +460,25 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(GLTFNames.sanitize("ééé", fallback: "x", maxBytes: 5), "éé")
     }
 
+    func testLongDuplicateClipNamesStayDistinctInAnyScript() throws {
+        for (letter, limit) in [("a", 128), ("é", 128), ("Я", 256), ("動", 128), ("🙂", 128), ("e\u{301}", 128)] {
+            var w = triangleWriter()
+            let input = w.floats([0, 1], type: "SCALAR")
+            let output = w.floats([1, 1, 1, 2, 2, 2], type: "VEC3")
+            w.animations = Array(repeating: [
+                "name": String(repeating: letter, count: limit),
+                "samplers": [["input": input, "output": output]],
+                "channels": [["sampler": 0, "target": ["node": 0, "path": "translation"]]],
+            ], count: 12)
+            var options = GLTFImportOptions.standard
+            options.limits.maxNameBytes = limit
+            let names = try GLTFImporter.payload(from: w.glb(), options: options).animations.map(\.name)
+            XCTAssertEqual(Set(names).count, 12, letter)
+            XCTAssertTrue(names.allSatisfy { $0.utf8.count <= limit }, letter)
+            XCTAssertTrue(names[11].hasSuffix("_12"), names[11])
+        }
+    }
+
     func testMutatedInputsNeverCrash() {
         let seeds = [Self.demo, triangleWriter().glb(), DemoGLTF3D.gltf().prefix(4096)]
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15

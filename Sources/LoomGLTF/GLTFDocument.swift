@@ -267,7 +267,7 @@ struct GLTFDocument {
                 }
                 let base = joints[canonical[node]]
                 let suffix = "~\(s)"
-                let name = GLTFNames.sanitize(String(base.name.prefix(max(1, limits.maxNameBytes / 2))) + suffix, fallback: "joint\(joints.count)", maxBytes: limits.maxNameBytes)
+                let name = GLTFNames.sanitize(base.name, fallback: "joint\(joints.count)", maxBytes: max(1, limits.maxNameBytes / 2)) + suffix
                 nodeJoints[node].append(joints.count)
                 map[k] = UInt16(joints.count)
                 joints.append(GLTFJointEntry(node: node, inverseBind: ibm, name: name, parent: base.parent))
