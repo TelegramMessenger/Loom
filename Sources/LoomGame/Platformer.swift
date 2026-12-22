@@ -177,45 +177,60 @@ public enum LoomPlatformer {
 
         let carry = s.grounded ? s.groundVelocity : SIMD2<Float>(0, 0)
         var p = s.position
-        var d: SIMD2<Float> = s.grounded ? tangent(s.groundNormal) * (vx * dt) : SIMD2(vx * dt, 0)
+        var landingSpeed: Float?
+        var supportReach = t.skin
+        var d = s.grounded ? tangent(s.groundNormal) * (vx * dt) : SIMD2(vx, vy) * dt
         d.x += carry.x * dt
         for _ in 0..<3 {
             guard simd_length_squared(d) > 1e-14 else { break }
-            guard let hit = world.cast(halfSize: halfSize, from: p, by: d, oneWay: false) else {
+            let oneWay = !s.grounded && d.y > 0 && s.drop <= 0
+            guard let hit = world.cast(halfSize: halfSize, from: p, by: d, oneWay: oneWay) else {
                 p += d
                 break
             }
-            advance(&p, d, hit, t.skin)
-            var rest = d * (1 - hit.fraction)
             let n = hit.normal
-            if walkable(n, t) {
+            var rest: SIMD2<Float>
+            if s.grounded {
+                advance(&p, d, hit, t.skin)
+                rest = d * (1 - hit.fraction)
+            } else {
+                let approach = -simd_dot(d, n)
+                let fraction = approach > 0 ? max(0, hit.fraction - t.skin / approach) : hit.fraction
+                p += d * fraction
+                rest = d * (1 - fraction)
+            }
+            if walkable(n, t) && (s.grounded || vy >= 0) {
+                rest = tangent(n) * rest.x
                 if s.grounded {
-                    rest = tangent(n) * rest.x
                     s.groundNormal = n
                 } else {
-                    rest -= n * simd_dot(rest, n)
+                    if landingSpeed == nil { landingSpeed = vy }
+                    supportReach = t.skin / max(0.01, -n.y) + max(t.skin, 1e-6)
+                    vy = 0
                 }
             } else {
                 let into = simd_dot(rest, n)
                 if into < 0 { rest -= n * into }
-                if abs(n.x) > 0.5 {
-                    s.wall = n.x > 0 ? -1 : 1
-                    if vx * n.x < 0 { vx = 0 }
+                if abs(n.x) > 0.5 { s.wall = n.x > 0 ? -1 : 1 }
+                if s.grounded {
+                    if abs(n.x) > 0.5 && vx * n.x < 0 { vx = 0 }
+                    if rest.y < 0 { rest.y = 0 }
+                } else {
+                    let velocity = SIMD2(vx, vy)
+                    let slide = velocity - n * min(0, simd_dot(velocity, n))
+                    vx = slide.x
+                    vy = slide.y
+                    if n.y > 0.5 { s.rising = false }
                 }
-                if s.grounded && rest.y < 0 { rest.y = 0 }
             }
             d = rest
         }
 
-        let rise = vy * dt + carry.y * dt
+        let rise = carry.y * dt
         if rise < 0 {
             let up = SIMD2<Float>(0, rise)
             if let hit = world.cast(halfSize: halfSize, from: p, by: up, oneWay: false) {
                 advance(&p, up, hit, t.skin)
-                if vy < 0 && hit.normal.y > 0.5 {
-                    vy = 0
-                    s.rising = false
-                }
             } else {
                 p += up
             }
@@ -223,13 +238,13 @@ public enum LoomPlatformer {
         if vy >= 0 {
             let fall = max(0, rise)
             let snap: Float = wasGrounded && !s.jumped && s.drop <= 0 ? t.snap : 0
-            let probe = SIMD2<Float>(0, fall + snap + t.skin)
+            let probe = SIMD2<Float>(0, fall + snap + supportReach)
             let hit = world.cast(halfSize: halfSize, from: p, by: probe, oneWay: s.drop <= 0)
             if let hit, walkable(hit.normal, t) {
                 advance(&p, probe, hit, t.skin)
                 if !wasGrounded {
                     s.landed = true
-                    s.landingSpeed = vy
+                    s.landingSpeed = landingSpeed ?? vy
                 }
                 s.grounded = true
                 s.groundNormal = hit.normal
