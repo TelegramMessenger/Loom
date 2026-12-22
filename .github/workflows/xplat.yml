@@ -15,17 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-latest, ubuntu-24.04, windows-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26.2 for the matching SDK and XCTest
         if: runner.os == 'macOS'
         run: sudo xcode-select --switch /Applications/Xcode_26.2.app
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
-        shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
       - uses: swift-actions/setup-swift@v3
         if: runner.os != 'Windows'
         with:
@@ -46,13 +41,7 @@ jobs:
           for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
             swift build --target "$target" "${flags[@]}"
           done
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
-            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
-            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
-          else
-            swift test --filter LoomTests "${flags[@]}"
-          fi
+          swift test --filter LoomTests "${flags[@]}"
 
   rust:
     name: Rust ${{ matrix.crate }} on ${{ matrix.os }}
@@ -118,8 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-latest, ubuntu-24.04, windows-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-ffmpeg
@@ -133,10 +121,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y imagemagick libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
-        shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
       - uses: swift-actions/setup-swift@v3
         if: runner.os == 'Linux'
         with:

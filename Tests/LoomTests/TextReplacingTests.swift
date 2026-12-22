@@ -35,7 +35,7 @@ final class TextReplacingTests: XCTestCase {
 
     func testFindMatchesFoundationRangeOf() {
         for (text, target, _) in Self.corpus {
-            #if os(Linux) || os(Windows)
+            #if os(Linux)
             let start = text.indices.first { text[$0...].hasPrefix(target) }
             let expected: Value = target.isEmpty ? .null : start.map { .int($0.utf16Offset(in: text)) } ?? .null
             #else

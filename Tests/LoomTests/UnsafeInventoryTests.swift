@@ -18,7 +18,7 @@ final class UnsafeInventoryTests: XCTestCase {
             let files = FileManager.default.enumerator(at: module, includingPropertiesForKeys: nil)
             while let file = files?.nextObject() as? URL {
                 guard file.pathExtension == "swift", let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                for line in text.split(whereSeparator: \.isNewline) {
+                for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
                     let string = String(line)
                     if regex.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil {
                         lines += 1
