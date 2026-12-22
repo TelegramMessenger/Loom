@@ -561,9 +561,11 @@ final class RadialPartLayer: CALayer {
 
 final class RadialTicker {
     private static var key = 0
+    static let viewportMargin: CGFloat = 64
     private let layers = NSHashTable<RadialProgressLayer>.weakObjects()
     private var cancel: (() -> Void)?
     private(set) var clock: LoomFrameClock?
+    private weak var view: NSView?
 
     static func ticker(for view: NSView) -> RadialTicker? { objc_getAssociatedObject(view, &key) as? RadialTicker }
 
@@ -573,6 +575,7 @@ final class RadialTicker {
             ticker = t
         } else {
             ticker = RadialTicker()
+            ticker.view = view
             objc_setAssociatedObject(view, &key, ticker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
         ticker.layers.add(layer)
@@ -597,9 +600,10 @@ final class RadialTicker {
     }
 
     private func tick() {
+        let viewport = (view as? LoomView)?.visibleRect.insetBy(dx: -RadialTicker.viewportMargin, dy: -RadialTicker.viewportMargin)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for l in layers.allObjects { l.tick() }
+        for l in layers.allObjects where !l.waits(outside: viewport, of: view?.layer) { l.tick() }
         CATransaction.commit()
     }
 
@@ -833,6 +837,11 @@ final class RadialProgressLayer: LoomLayer {
                 appliedRotation = nil
             }
         }
+    }
+
+    func waits(outside viewport: CGRect?, of root: CALayer?) -> Bool {
+        guard let viewport, let root, now() < horizon, isInside(root) else { return false }
+        return !convert(bounds, to: root).intersects(viewport)
     }
 
     func startTicking() {
