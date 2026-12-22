@@ -422,9 +422,11 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         case "copy:":
             return copySelection()
         case "cut:":
+            unmark()
             guard isEditable, copySelection() else { return false }
             _ = edit(.other, replacing: selection, with: NSAttributedString(), checks: true)
         case "delete:":
+            unmark()
             guard isEditable, selection.length > 0 else { return false }
             _ = edit(.other, replacing: selection, with: NSAttributedString(), checks: true)
         case "paste:":

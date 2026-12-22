@@ -299,6 +299,21 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(editor.attributedText, original)
     }
 
+    func testCutDuringACompositionCommitsItFirst() {
+        let (editor, view, _) = makeEditor()
+        editor.pasteboard = NSPasteboard.withUniqueName()
+        defer { editor.pasteboard.releaseGlobally() }
+        view.insertText("hi", replacementRange: notFound)
+        view.setMarkedText("かな", selectedRange: NSRange(location: 0, length: 2), replacementRange: notFound)
+        view.cut(nil)
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(editor.string, "hi")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "hiかな")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "hi")
+    }
+
     func testTypingCoalescesUntilTheSelectionMoves() {
         let (editor, view, _) = makeEditor()
         for letter in ["a", "b", "c"] { view.insertText(letter, replacementRange: notFound) }
