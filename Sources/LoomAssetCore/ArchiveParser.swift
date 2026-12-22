@@ -1,6 +1,3 @@
-#if canImport(Compression)
-import Compression
-#endif
 import Foundation
 import LoomAssetWire
 import LoomWireBytes
@@ -143,13 +140,9 @@ private enum ArchiveCompression {
         var wrapped: [UInt8] = [0x78, 0x01]
         wrapped.reserveCapacity(input.count + 6)
         wrapped.append(contentsOf: input)
-        #if canImport(Compression)
-        let decoded = compression_decode_buffer(&output, length + 1, Array(input), input.count, nil, COMPRESSION_ZLIB)
-        #else
         var unverifiedCount = uLong(wrapped.count)
         var decoded = uLongf(output.count)
         _ = uncompress2(&output, &decoded, wrapped, &unverifiedCount)
-        #endif
         guard decoded == length else { return nil }
 
         let sum = adler32(1, output, UInt32(length))
