@@ -488,7 +488,7 @@ struct SVGBuilder {
         let v = raw.trimmingCharacters(in: .whitespaces)
         let lower = v.lowercased()
         if lower == "none" || lower.hasPrefix("context-") { return .none }
-        if lower == "currentcolor" { return current.map { .color($0) } ?? .current }
+        if lower == "currentcolor" { return .current }
         if lower.hasPrefix("url(") {
             guard let close = v.firstIndex(of: ")") else { return .none }
             var ref = v[v.index(v.startIndex, offsetBy: 4)..<close].trimmingCharacters(in: .whitespaces)
@@ -814,8 +814,8 @@ struct SVGBuilder {
             try use(e, p, style: style, local: local, pending: pending, opacity: opacity, clip: clip)
         case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
             guard style.visible else { return }
-            let fill = try resolve(style.fill)
-            let stroke = style.strokeWidth > 0 ? try resolve(style.stroke) : .none
+            let fill = try resolve(style.fill, current: style.color)
+            let stroke = style.strokeWidth > 0 ? try resolve(style.stroke, current: style.color) : .none
             guard !fill.isNone || !stroke.isNone else { return }
             let verbStart = c.verbs.count, pointStart = c.points.count
             shape(e, p)
@@ -927,11 +927,11 @@ struct SVGBuilder {
         }
     }
 
-    mutating func resolve(_ paint: SVGPaint) throws -> VectorPaint {
+    mutating func resolve(_ paint: SVGPaint, current: UInt32?) throws -> VectorPaint {
         switch paint {
         case .none: return .none
         case let .color(col): return .color(col)
-        case .current: return .current
+        case .current: return current.map { .color($0) } ?? .current
         case let .url(id, fallback):
             if let target = ids[id] {
                 if target.name == "linearGradient" || target.name == "radialGradient" { return try gradient(target) }
