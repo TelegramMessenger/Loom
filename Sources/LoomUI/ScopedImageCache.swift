@@ -35,8 +35,6 @@ final class LoomPurgeableImages {
     private let lock = NSLock()
     private var discarded = false
 
-    var isShared: Bool { slices.count > 1 }
-
     static func canStore(_ image: CGImage) -> Bool {
         guard let colorSpace = image.colorSpace, colorSpace.model == .rgb, !CGColorSpaceUsesExtendedRange(colorSpace) else {
             return false
@@ -335,18 +333,6 @@ public final class LoomScopedImageCache {
         lock.lock()
         defer { lock.unlock() }
         return totalCost
-    }
-
-    var residentCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count - volatileEntryCount
-    }
-
-    var isSweeping: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return sweepTimer != nil
     }
 
     var volatileCount: Int {

@@ -24,7 +24,6 @@ final class LoomOverlayEffects {
 
     var isEmpty: Bool { running.isEmpty }
     var count: Int { running.count }
-    var layers: [CALayer] { running.values.map(\.layer) }
 
     func add(_ effect: LoomOverlayEffect?, layer: CALayer, finish: @escaping () -> Void) -> ObjectIdentifier {
         let key = ObjectIdentifier(layer)
@@ -133,7 +132,6 @@ extension LoomView {
     var overlayLimit: Int { trust == .app ? 64 : 8 }
 
     var overlayEffectCount: Int { overlayState?.count ?? 0 }
-    var overlayEffectLayers: [CALayer] { overlayState?.layers ?? [] }
 
     private static func size(_ value: Value?, fallback: CGSize) -> CGSize {
         switch value {

@@ -844,16 +844,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         update(force: true)
     }
 
-    func forceFullRender() {
-        guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
-        themeStats.switches += 1
-        let next = theme
-        pendingTheme = nil
-        pendingThemeForced = false
-        pendingThemeRebuilds = false
-        applyTheme(next, force: true, rebuilds: true)
-    }
-
     private func recolor() -> Bool {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -5672,7 +5662,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 renderer.addRowShift(ObjectIdentifier(s), d)
                 touchRows(in: s)
                 if let l = s.renderObject as? ScrollLayer {
-                    l.shiftGlideOrigin(by: d)
                     if l.activeTrail != nil { l.shiftTrail(d); trailMoved = true }
                     if let from = l.revealFrom { l.revealFrom = CGPoint(x: from.x, y: from.y + d); trailMoved = true }
                 }
@@ -5750,7 +5739,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let s = p.scroll
             let d = s.scrollOffset.y - p.offset
             guard d != 0 else { continue }
-            (s.renderObject as? ScrollLayer)?.shiftGlideOrigin(by: d)
             traceGlideShift(s, d, source: heldPosition == nil && p.edge && s.anchorsBottom && p.populated ? "pin.contentResidual" : "pin.rowShift")
             let id = ObjectIdentifier(s)
             if heldPosition == nil, p.edge && s.anchorsBottom && p.populated {

@@ -175,8 +175,6 @@ final class CounterSweeper {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: block)
     }
 
-    var isIdle: Bool { entries.isEmpty && due == .infinity }
-
     private func arm(_ at: CFTimeInterval) {
         guard at < due else { return }
         due = at

@@ -105,8 +105,6 @@ struct LoomShaderPass: Hashable {
         }
     }
 
-    var isBlur: Bool { name == nil }
-
     static func inject(_ value: SIMD4<Float>, into passes: inout [LoomShaderPass]) -> Bool {
         var changed = false
         for i in passes.indices {

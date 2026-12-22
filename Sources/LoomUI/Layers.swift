@@ -3424,19 +3424,6 @@ final class ScrollLayer: LoomLayer {
     var glideLead: CGFloat = 0
     var glideBehind: CGFloat = 0
     var glideReach: CGFloat = 0
-    private static let glideOriginKey = "loomGlideOrigin"
-
-    func shiftGlideOrigin(by delta: CGFloat) {
-        let origin = (content.value(forKey: Self.glideOriginKey) as? CGFloat) ?? 0
-        content.setValue(origin + delta, forKey: Self.glideOriginKey)
-    }
-
-    var presentedGlideOffset: CGFloat? {
-        guard let presented = content.presentation() else { return nil }
-        let current = (content.value(forKey: Self.glideOriginKey) as? CGFloat) ?? 0
-        let previous = (presented.value(forKey: Self.glideOriginKey) as? CGFloat) ?? 0
-        return -presented.position.y + current - previous
-    }
     private var appliedOffset = CGPoint.zero
     private var appliedContentSize = CGSize.zero
     var contentStamp = LoomFollowStamp(serial: 0, at: 0)
@@ -3447,7 +3434,7 @@ final class ScrollLayer: LoomLayer {
         super.commonInit()
         masksToBounds = true
         content.anchorPoint = .zero
-        content.actions = ["position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), Self.glideOriginKey: NSNull()]
+        content.actions = ["position": NSNull(), "bounds": NSNull(), "sublayers": NSNull()]
         indicator.actions = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull()]
         indicator.cornerRadius = 1.5
         indicator.opacity = 0

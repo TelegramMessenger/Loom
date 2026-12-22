@@ -448,13 +448,4 @@ final class VoiceBlobLayer: LoomLayer {
         }
         CATransaction.commit()
     }
-
-    func setShapes(_ points: [[CGPoint]?]) {
-        for (b, p) in zip(blobs, points) {
-            guard let p, !b.config.isCircle else { continue }
-            b.stop(CACurrentMediaTime())
-            b.fromPoints = p
-            b.shape.path = VoiceBlobGeometry.path(p)
-        }
-    }
 }

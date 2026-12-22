@@ -188,10 +188,6 @@ struct LoomSwipeMotion {
     var wantsOpen: Bool { state == .dragging || body.target > 0 }
     var isExpanded: Bool { isArmed || state == .filling }
 
-    var buttonGeometry: [LoomSwipeGeometry] {
-        LoomSwipeGeometry.calculate(reveal: body.value, expansion: expansion.value, parameters: parameters)
-    }
-
     mutating func configure(_ parameters: LoomSwipeParameters) {
         self.parameters = parameters
         if scales.count != parameters.count {
@@ -323,7 +319,6 @@ struct LoomSwipeMotion {
 
 struct LoomSwipeMetrics {
     var scale: CGFloat
-    var iconScale: CGFloat = 1.5
     var shapeSize: CGSize
     var slotWidth: CGFloat
     var titleWidth: CGFloat
