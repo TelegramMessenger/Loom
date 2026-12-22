@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import XCTest
 @testable import LoomCore
 
@@ -57,6 +58,21 @@ final class ShaderCodeTests: XCTestCase {
         let capped = LoomShaderCode.analyze(name: "high", source: high, line: 1)
         XCTAssertEqual(capped?.argCount, 8)
         XCTAssertEqual(capped?.colorArgs, [9])
+    }
+
+    func testLargestArgumentIndexIsCappedInsteadOfOverflowing() throws {
+        for read in ["u.args[\(Int.max)].x", "loom_arg(u, \(Int.max), 1.0)"] {
+            let metal = "LOOM_COLOR_EFFECT(tint) { return color * half(\(read)); }"
+            XCTAssertEqual(LoomShaderCode.analyze(name: "tint", source: metal, line: 1)?.argCount, 8, read)
+            let source = """
+            shader tint \"\"\"
+            \(metal)
+            \"\"\"
+            Text("a").colorEffect("tint", 1)
+            """
+            XCTAssertNoThrow(try LoomCompiler.compile(source), read)
+            XCTAssertThrowsError(try LoomCompiler.compile(source, trust: .untrusted), read)
+        }
     }
 
     func testShadersInMetaAndValueRoundTrip() {
