@@ -3597,6 +3597,88 @@ public final class LoomRuntime {
         }
     }
 
+    @inline(__always)
+    private func apply(_ op: ActionOp, _ locals: inout [Value]) {
+        switch op {
+        case let .set(s, e): assign(s, e, locals)
+        case let .append(s, e):
+            appendItem(slot: Int(s), eval: { eval(e, locals) })
+        case let .remove(s, e):
+            removeItem(slot: Int(s), at: eval(e, locals))
+        case let .toggle(s): set(slot: Int(s), .bool(!slots[Int(s)].isTruthy))
+        case let .emit(name, args):
+            let values = args.map { eval($0, locals) }
+            if handlerDepth < 8, let h = document.handlers.first(where: { $0.name == name }) {
+                #if DEBUG || LOOM_DIAGNOSTICS
+                observeEvent(name, values, handled: true)
+                #endif
+                handlerDepth += 1
+                let handlerArgs = Array(values.prefix(h.parameters)) + Array(repeating: Value.null, count: max(0, h.parameters - values.count))
+                let handlerAction = document.actions[Int(h.action)]
+                if !debugHandler(h.action, arguments: handlerArgs) {
+                    if handlerAction.isAsync {
+                        performAsync(action: h.action, on: nil, initialLocals: handlerArgs)
+                    } else {
+                        var handlerLocals = handlerArgs
+                        run(handlerAction.ops, locals: &handlerLocals)
+                    }
+                }
+                handlerDepth -= 1
+            } else {
+                #if DEBUG || LOOM_DIAGNOSTICS
+                observeEvent(name, values, handled: false)
+                #endif
+                delegate?.loomRuntime(self, emitted: name, args: values)
+            }
+        case let .setField(s, i, f, e):
+            let newValue = eval(e, locals)
+            let index = eval(i, locals)
+            switch listCount(Int(s)) != nil ? .null : slots[Int(s)] {
+            case .null:
+                editItem(slot: Int(s), at: index, written: newValue) { item in
+                    guard case var .record(r) = item else { return false }
+                    item = .null
+                    r[f] = newValue
+                    item = .record(r)
+                    return true
+                }
+            case var .record(r):
+                r[f] = newValue
+                guard admitsEdit(newValue, .record(r)) else { break }
+                set(slot: Int(s), .record(r))
+            default: break
+            }
+        case let .timer(kind, key, delay, target, inner):
+            schedule(kind, key: key, delay: delay, target: target, ops: inner, locals: &locals)
+        case let .cancelTimer(expr):
+            actionTimers?.cancel(eval(expr, locals))
+        case let .setIndex(s, i, e):
+            let newValue = eval(e, locals)
+            let index = eval(i, locals)
+            switch listCount(Int(s)) != nil ? .null : slots[Int(s)] {
+            case .null:
+                editItem(slot: Int(s), at: index, written: newValue) { item in
+                    item = newValue
+                    return true
+                }
+            case var .record(r):
+                r[index.text] = newValue
+                guard r.count <= VM.collectionLimit, admitsEdit(newValue, .record(r)) else { break }
+                set(slot: Int(s), .record(r))
+            default: break
+            }
+        case let .setLocal(i, e):
+            setLocal(&locals, i, eval(e, locals))
+        case let .host(f, args):
+            guard Int(f) < hostActions.count, let body = hostActions[Int(f)] else { break }
+            let values = args.map { eval($0, locals) }
+            guard actionCanProceed() else { break }
+            body(values, LoomCall(origin: delegate, trust: trust, cancelAwaits: callCancelAwaits, send: callSend))
+        case .animate, .ifElse, .bind, .awaitHost, .awaitGroup, .jump:
+            break
+        }
+    }
+
     private func run(_ ops: [ActionOp], locals: inout [Value]) {
         guard locals.count <= LoomRuntimeLimits.actionLocals else { return }
         let scope = locals.count
@@ -3605,90 +3687,15 @@ public final class LoomRuntime {
             actionSteps += 1
             guard actionCanProceed() else { return }
             switch op {
-            case let .set(s, e): assign(s, e, locals)
-            case let .append(s, e):
-                appendItem(slot: Int(s), eval: { eval(e, locals) })
-            case let .remove(s, e):
-                removeItem(slot: Int(s), at: eval(e, locals))
-            case let .toggle(s): set(slot: Int(s), .bool(!slots[Int(s)].isTruthy))
-            case let .emit(name, args):
-                let values = args.map { eval($0, locals) }
-                if handlerDepth < 8, let h = document.handlers.first(where: { $0.name == name }) {
-                    #if DEBUG || LOOM_DIAGNOSTICS
-                    observeEvent(name, values, handled: true)
-                    #endif
-                    handlerDepth += 1
-                    let handlerArgs = Array(values.prefix(h.parameters)) + Array(repeating: Value.null, count: max(0, h.parameters - values.count))
-                    let handlerAction = document.actions[Int(h.action)]
-                    if !debugHandler(h.action, arguments: handlerArgs) {
-                        if handlerAction.isAsync {
-                            performAsync(action: h.action, on: nil, initialLocals: handlerArgs)
-                        } else {
-                            var handlerLocals = handlerArgs
-                            run(handlerAction.ops, locals: &handlerLocals)
-                        }
-                    }
-                    handlerDepth -= 1
-                } else {
-                    #if DEBUG || LOOM_DIAGNOSTICS
-                    observeEvent(name, values, handled: false)
-                    #endif
-                    delegate?.loomRuntime(self, emitted: name, args: values)
-                }
-            case let .setField(s, i, f, e):
-                let newValue = eval(e, locals)
-                let index = eval(i, locals)
-                switch listCount(Int(s)) != nil ? .null : slots[Int(s)] {
-                case .null:
-                    editItem(slot: Int(s), at: index, written: newValue) { item in
-                        guard case var .record(r) = item else { return false }
-                        item = .null
-                        r[f] = newValue
-                        item = .record(r)
-                        return true
-                    }
-                case var .record(r):
-                    r[f] = newValue
-                    guard admitsEdit(newValue, .record(r)) else { break }
-                    set(slot: Int(s), .record(r))
-                default: break
-                }
-            case let .timer(kind, key, delay, target, inner):
-                schedule(kind, key: key, delay: delay, target: target, ops: inner, locals: &locals)
-            case let .cancelTimer(expr):
-                actionTimers?.cancel(eval(expr, locals))
             case let .animate(d, inner):
                 pendingAnimation = max(pendingAnimation, Double(d) / 1000)
                 run(inner, locals: &locals)
             case let .ifElse(c, t, o):
                 run(eval(c, locals).isTruthy ? t : o, locals: &locals)
-            case let .setIndex(s, i, e):
-                let newValue = eval(e, locals)
-                let index = eval(i, locals)
-                switch listCount(Int(s)) != nil ? .null : slots[Int(s)] {
-                case .null:
-                    editItem(slot: Int(s), at: index, written: newValue) { item in
-                        item = newValue
-                        return true
-                    }
-                case var .record(r):
-                    r[index.text] = newValue
-                    guard r.count <= VM.collectionLimit, admitsEdit(newValue, .record(r)) else { break }
-                    set(slot: Int(s), .record(r))
-                default: break
-                }
             case let .bind(e):
                 guard locals.count < LoomRuntimeLimits.actionLocals else { return }
                 locals.append(eval(e, locals))
-            case let .setLocal(i, e):
-                setLocal(&locals, i, eval(e, locals))
-            case let .host(f, args):
-                guard Int(f) < hostActions.count, let body = hostActions[Int(f)] else { break }
-                let values = args.map { eval($0, locals) }
-                guard actionCanProceed() else { break }
-                body(values, LoomCall(origin: delegate, trust: trust, cancelAwaits: callCancelAwaits, send: callSend))
-            case .awaitHost, .awaitGroup, .jump:
-                break
+            default: apply(op, &locals)
             }
         }
     }
@@ -3786,58 +3793,6 @@ public final class LoomRuntime {
             actionSteps += 1
             guard actionCanProceed() else { return .aborted }
             switch op {
-            case let .set(s, e): assign(s, e, locals)
-            case let .append(s, e):
-                appendItem(slot: Int(s), eval: { eval(e, locals) })
-            case let .remove(s, e):
-                removeItem(slot: Int(s), at: eval(e, locals))
-            case let .toggle(s): set(slot: Int(s), .bool(!slots[Int(s)].isTruthy))
-            case let .emit(name, args):
-                let values = args.map { eval($0, locals) }
-                if handlerDepth < 8, let h = document.handlers.first(where: { $0.name == name }) {
-                    #if DEBUG || LOOM_DIAGNOSTICS
-                    observeEvent(name, values, handled: true)
-                    #endif
-                    handlerDepth += 1
-                    let handlerArgs = Array(values.prefix(h.parameters)) + Array(repeating: Value.null, count: max(0, h.parameters - values.count))
-                    let handlerAction = document.actions[Int(h.action)]
-                    if !debugHandler(h.action, arguments: handlerArgs) {
-                        if handlerAction.isAsync {
-                            performAsync(action: h.action, on: nil, initialLocals: handlerArgs)
-                        } else {
-                            var handlerLocals = handlerArgs
-                            run(handlerAction.ops, locals: &handlerLocals)
-                        }
-                    }
-                    handlerDepth -= 1
-                } else {
-                    #if DEBUG || LOOM_DIAGNOSTICS
-                    observeEvent(name, values, handled: false)
-                    #endif
-                    delegate?.loomRuntime(self, emitted: name, args: values)
-                }
-            case let .setField(s, i, f, e):
-                let newValue = eval(e, locals)
-                let index = eval(i, locals)
-                switch listCount(Int(s)) != nil ? .null : slots[Int(s)] {
-                case .null:
-                    editItem(slot: Int(s), at: index, written: newValue) { item in
-                        guard case var .record(r) = item else { return false }
-                        item = .null
-                        r[f] = newValue
-                        item = .record(r)
-                        return true
-                    }
-                case var .record(r):
-                    r[f] = newValue
-                    guard admitsEdit(newValue, .record(r)) else { break }
-                    set(slot: Int(s), .record(r))
-                default: break
-                }
-            case let .timer(kind, key, delay, target, inner):
-                schedule(kind, key: key, delay: delay, target: target, ops: inner, locals: &locals)
-            case let .cancelTimer(expr):
-                actionTimers?.cancel(eval(expr, locals))
             case let .animate(d, inner):
                 pendingAnimation = max(pendingAnimation, Double(d) / 1000)
                 let base = locals.count
@@ -3849,31 +3804,9 @@ public final class LoomRuntime {
                 let r = runAsyncOps(eval(c, locals).isTruthy ? t : o, locals: &locals, exclusiveKey: exclusiveKey)
                 guard case .finished = r else { return r }
                 locals.removeLast(locals.count - base)
-            case let .setIndex(s, i, e):
-                let newValue = eval(e, locals)
-                let index = eval(i, locals)
-                switch listCount(Int(s)) != nil ? .null : slots[Int(s)] {
-                case .null:
-                    editItem(slot: Int(s), at: index, written: newValue) { item in
-                        item = newValue
-                        return true
-                    }
-                case var .record(r):
-                    r[index.text] = newValue
-                    guard r.count <= VM.collectionLimit, admitsEdit(newValue, .record(r)) else { break }
-                    set(slot: Int(s), .record(r))
-                default: break
-                }
             case let .bind(e):
                 guard locals.count < LoomRuntimeLimits.actionLocals else { return .aborted }
                 locals.append(eval(e, locals))
-            case let .setLocal(i, e):
-                setLocal(&locals, i, eval(e, locals))
-            case let .host(f, args):
-                guard Int(f) < hostActions.count, let body = hostActions[Int(f)] else { break }
-                let values = args.map { eval($0, locals) }
-                guard actionCanProceed() else { break }
-                body(values, LoomCall(origin: delegate, trust: trust, cancelAwaits: callCancelAwaits, send: callSend))
             case let .jump(target):
                 return .jump(target)
             case let .awaitHost(function, args, timeout, resultLocal, resume, catchLocal, onError):
@@ -3891,6 +3824,7 @@ public final class LoomRuntime {
             case let .awaitGroup(race, branches, timeout, resultLocal, resume, catchLocal, onError):
                 return dispatchAwait(branches: branches, race: race, timeout: timeout, resultLocal: resultLocal, resume: resume,
                                      catchLocal: catchLocal, onError: onError, locals: &locals, exclusiveKey: exclusiveKey)
+            default: apply(op, &locals)
             }
         }
         return .finished
