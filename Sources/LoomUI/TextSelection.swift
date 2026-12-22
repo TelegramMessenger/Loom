@@ -437,6 +437,7 @@ extension LoomView {
         }
         let p = convert(event.locationInWindow, from: nil)
         let anchored = textSelection.anchorElement
+        let pressed = textSelection.anchor
         textSelection.anchor = nil
         textSelection.anchorElement = nil
         textSelection.downLocation = nil
@@ -444,6 +445,10 @@ extension LoomView {
            let e = anchored ?? (usesNativeParagraphTextInteraction ? selectableText(at: p)?.0 : nil),
            let box = textBox(e) {
             let local = textPoint(e, box, root: p)
+            if event.clickCount == 2, let pressed, textSelection.element === e, textSelection.range.length > 0,
+               box.wordRange(at: pressed, nativeParagraph: usesNativeParagraphTextInteraction) != box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) {
+                return true
+            }
             let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
                 (e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
             if let range = range { setTextSelection(e, range) }
