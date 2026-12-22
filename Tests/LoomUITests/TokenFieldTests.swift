@@ -213,6 +213,30 @@ final class TokenFieldTests: XCTestCase {
         if type == .leftMouseUp { view.mouseUp(with: event) } else { view.mouseDown(with: event) }
     }
 
+    func testADisabledTokenFieldIgnoresClearFocusAndKeys() throws {
+        let source = """
+        state locked = true
+        state toks = [["id": 1, "title": "Alice"], ["id": 2, "title": "Bob Smith"], ["id": 3, "title": "Charlie Brown"]]
+        state q = ""
+        state seen = ""
+        state removed = 0
+        VStack(spacing: 0, alignment: .leading) { TokenField("Find", text: $q, tokens: toks).id("t").frame(width: 340).onChange { seen = newValue }.onRemove { removed = id }.disabled(locked); Spacer() }
+        """
+        let (window, view, f) = try make(source)
+        let bob = try XCTUnwrap(f.rect(forToken: 2))
+        mouse(.leftMouseDown, view, f, NSPoint(x: bob.maxX - 12, y: bob.midY))
+        mouse(.leftMouseUp, view, f, NSPoint(x: bob.maxX - 12, y: bob.midY))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(0))
+        f.focus()
+        XCTAssertFalse(window.firstResponder === f.input)
+        XCTAssertTrue(f.perform(command: #selector(NSResponder.deleteBackward(_:))))
+        XCTAssertTrue(f.perform(command: #selector(NSResponder.deleteBackward(_:))))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(0))
+        XCTAssertEqual(f.tokens.map(\.id), [1, 2, 3])
+    }
+
     func testTheViewRoutesPressesToTokensAndTheirClearButtons() throws {
         let (w, view, f) = try make(TokenFieldTests.source)
         let bob = try XCTUnwrap(f.rect(forToken: 2))

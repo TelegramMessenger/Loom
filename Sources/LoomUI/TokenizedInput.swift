@@ -93,6 +93,18 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public var onFocus: ((Bool) -> Void)?
     public var onDeleteAtStart: (() -> Void)?
 
+    public var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            input.isEditable = isEnabled
+            input.isSelectable = isEnabled
+            if !isEnabled {
+                pressed = nil
+                selectedIndex = nil
+                if let window = input.window, window.firstResponder === input { window.makeFirstResponder(nil) }
+            }
+        }
+    }
     public var query: String { input.string }
     public var responder: NSResponder? { input }
 
@@ -755,7 +767,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
 
     @discardableResult
     public func scrollWheel(with event: NSEvent) -> Bool {
-        guard scrolls else { return false }
+        guard isEnabled, scrolls else { return false }
         let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 10
         scroll(to: bounds.minY - delta)
         return true
@@ -796,6 +808,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
 
     @discardableResult
     public func perform(command: Selector) -> Bool {
+        guard isEnabled else { return true }
         if command == #selector(NSResponder.insertNewline(_:)) { return true }
         let selection = input.selectedRange()
         guard selection.length == 0 else {
@@ -844,6 +857,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     public func focus() {
+        guard isEnabled else { return }
         input.window?.makeFirstResponder(input)
     }
 
@@ -858,6 +872,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     public func mouseDown(at p: NSPoint) {
+        guard isEnabled else { return }
         pressed = hit(p)
         if pressed == nil, placeholder.opacity > 0, !placeholder.isHidden, placeholder.frame.contains(p) {
             focus()
@@ -866,7 +881,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
 
     public func mouseUp(at p: NSPoint) {
         defer { pressed = nil }
-        guard let pressed, let now = hit(p), now.token === pressed.token else { return }
+        guard isEnabled, let pressed, let now = hit(p), now.token === pressed.token else { return }
         if pressed.onClear, now.onClear {
             removeTokens([pressed.token.token.id], animated: true)
         } else {

@@ -85,6 +85,8 @@ final class LoomTokenFieldControl: LoomNativeTextInput, LoomHostFramedControl {
             reported = text
             if field.query != text { field.setString(text) }
         }
+        let enabled = !element.style.disabled
+        if field.isEnabled != enabled { field.isEnabled = enabled }
     }
 
     func shake() {}
