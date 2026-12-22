@@ -28,6 +28,19 @@ final class FuzzTests: XCTestCase {
         }
     }
 
+    func testRunStopsWhenTheChildCannotStart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let executable = folder.appendingPathComponent("missing")
+        var lines: [String] = []
+        let failures = LoomFuzzDriver.run(executable: executable, targets: [.json, .date], seconds: 2, seed: 7, out: folder, log: { lines.append($0) })
+        XCTAssertEqual(failures.map { $0.kind }, ["spawn"])
+        XCTAssertEqual(failures.map { $0.target }, [.json])
+        XCTAssertEqual(failures.compactMap { $0.input }, [])
+        XCTAssertEqual(lines, ["SPAWN json: could not start \(executable.path)"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
     func testFoundCasesStayFixed() {
         for (target, seed, iteration) in [(LoomFuzz.Target.vm, UInt64(1), 16720), (.vm, 1, 17233), (.vm, 4269, 496), (.vm, 99, 47794), (.runtime, 2, 75), (.runtime, 2, 437), (.runtime, 2, 978), (.runtime, 7, 989)] {
             let start = Date()

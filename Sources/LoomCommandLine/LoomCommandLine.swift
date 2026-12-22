@@ -218,7 +218,7 @@ public struct LoomCommandLine {
             let targets = (option("--targets") ?? LoomFuzz.Target.allCases.map { $0.rawValue }.joined(separator: ",")).split(separator: ",").compactMap { LoomFuzz.Target(rawValue: String($0)) }
             let seed = option("--seed").flatMap { UInt64($0) } ?? UInt64(Date().timeIntervalSince1970)
             let out = URL(fileURLWithPath: option("--out") ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz").path)
-            let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+            let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
             let extra = repositoryRoot().map { ["--repo", $0.path] } ?? []
             if targets.contains(.decoder), let root = repositoryRoot() {
                 LoomFuzz.extraCorpus = LoomDirectoryHost.repositoryScreens(root: root).values.sorted { $0.path < $1.path }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
