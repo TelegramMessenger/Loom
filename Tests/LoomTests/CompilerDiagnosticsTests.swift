@@ -12,6 +12,15 @@ final class CompilerDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testDuplicateAssetAndShaderDeclarationsAreReportedAtTheDeclaration() {
+        for declaration in ["voxels a(1)", "pixels a(1)", "shader a \"\"\"\nx\n\"\"\""] {
+            let second = declaration.components(separatedBy: "\n").count + 1
+            let error = compileError(declaration + "\n" + declaration + "\nText(\"x\")")
+            XCTAssertEqual(error?.line, second, "\(declaration): \(error?.message ?? "")")
+            XCTAssertEqual(error?.column, 8, declaration)
+        }
+    }
+
     func testSyntaxErrorInActionFuncBodyIsReportedWhereItIs() {
         let error = compileError("""
         state n = 0
@@ -471,6 +480,22 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(found.first?.message, "Button(\"title\") draws its title in .accent on a .accent fill, so the title is invisible. A title-form Button is filled with .accent by default; a plain text button is .background(.clear).color(.accent).")
         XCTAssertEqual(found.last?.message, "Button(\"title\") draws its title in .red on a .red fill, so the title is invisible.")
         XCTAssertFalse(found.contains(where: \.strict))
+    }
+
+    func testTitledButtonInkUsesTheLastForegroundAndBackgroundAliases() throws {
+        let source = """
+        VStack {
+            Button("Hidden title") {}.foreground(.accent)
+            Button("Hidden fill") {}.fill(.accentText)
+            Button("Visible title") {}.color(.accent).foreground(.accentText)
+            Button("Visible fill") {}.foreground(.accent).background(.accent).fill(.clear)
+            Button("Hidden again") {}.foreground(.accentText).color(.accent)
+        }
+        """
+        var found: [CompileError] = []
+        let document = try LoomCompiler.compile(source, warnings: { found.append($0) })
+        XCTAssertEqual(found.map(\.line), [2, 3, 6])
+        XCTAssertEqual(document.encoded(), try LoomCompiler.compile(source).encoded())
     }
 
     func testModifierWarningOrderAndOutputWithAndWithoutSourceMaps() throws {
