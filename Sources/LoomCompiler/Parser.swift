@@ -581,6 +581,10 @@ struct Parser {
         throw error("expected a function call after await")
     }
 
+    private var mutatesVariable: Bool {
+        ["=", "+=", "-=", "*=", ".", "["].contains { isSymbol($0, at: 1) }
+    }
+
     mutating func statement() throws -> StmtAST {
         try enter()
         defer { depth -= 1 }
@@ -591,7 +595,7 @@ struct Parser {
             let target = try parseAwaitTarget()
             return .awaitStmt(name: target.name, args: target.args, timeout: target.timeout, loc: l)
         }
-        if isIdent("try") {
+        if isIdent("try"), !mutatesVariable {
             next()
             let body = try actionBlock()
             guard isIdent("catch") else { throw error("expected 'catch' after try block") }
@@ -623,7 +627,7 @@ struct Parser {
             let (name, args) = try qualifiedCall()
             return .host(name, args, l)
         }
-        if isIdent("emit") || isIdent("send") {
+        if isIdent("emit") || isIdent("send"), !mutatesVariable {
             let word = isIdent("send") ? "send" : "emit"
             next()
             try expect("(")
@@ -636,7 +640,7 @@ struct Parser {
             try expect(")")
             return .emit(name, args)
         }
-        if isIdent("withAnimation") || isIdent("animate") {
+        if isIdent("withAnimation") || isIdent("animate"), !mutatesVariable {
             next()
             var d = 0.25
             if isSymbol("(") {

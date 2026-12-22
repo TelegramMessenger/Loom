@@ -161,6 +161,45 @@ final class AssignmentTargetTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("x is a let; declare it with var to change it"), "\(error)")
         }
     }
+
+    func testVariablesNamedLikeActionWordsCanBeChanged() throws {
+        let runtime = try run("""
+        state animate = false
+        state emit = 1
+        state send = [1, 2]
+        state withAnimation = ["on": false]
+        state try = 2
+        on go() {
+            animate.toggle()
+            emit = 5
+            send[0] += 3
+            withAnimation.on = true
+            try *= 4
+        }
+        Text("x")
+        """)
+        XCTAssertEqual(runtime.value(of: "animate"), .bool(true))
+        XCTAssertEqual(runtime.value(of: "emit"), .int(5))
+        XCTAssertEqual(runtime.value(of: "send"), .list([.int(4), .int(2)]))
+        XCTAssertEqual(runtime.value(of: "withAnimation"), .record(["on": .bool(true)]))
+        XCTAssertEqual(runtime.value(of: "try"), .int(8))
+    }
+
+    func testActionWordsStillRunAsActions() throws {
+        let runtime = try run("""
+        state animate = 0
+        state failed = false
+        on go() {
+            animate(0.2) { animate += 1 }
+            withAnimation { animate += 1 }
+            try { animate += 1 } catch { failed = true }
+            emit("done", animate)
+        }
+        Text("x")
+        """)
+        XCTAssertEqual(runtime.value(of: "animate"), .int(3))
+        XCTAssertEqual(runtime.value(of: "failed"), .bool(false))
+    }
 }
 
 private extension Value {
