@@ -427,6 +427,36 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(error?.column, 22)
     }
 
+    func testBuiltinsRejectAWrongNumberOfArguments() {
+        let cases = [
+            ("round(1.234, 2)", "round takes one argument"),
+            ("sha256()", "sha256 takes one argument"),
+            ("formatCurrency(5, \"USD\", \"ru\")", "formatCurrency takes an amount and a currency code"),
+            ("split(\"a,b\")", "split takes two arguments"),
+            ("clamp(5, 10)", "clamp takes three arguments"),
+            ("formatNumber(1.5, 2, \"ru\")", "formatNumber takes one or two arguments"),
+            ("substring(\"abc\")", "substring takes two or three arguments"),
+            ("hsl(120, 100)", "hsl takes a hue, a saturation, a lightness and an optional alpha"),
+            ("len([1], 2)", "len takes one argument"),
+        ]
+        for (call, message) in cases {
+            XCTAssertEqual(compileError("state out = nil\non run { out = \(call) }\nText(\"\")")?.message, message, call)
+        }
+        let method = compileError("state price = 1.234\nVStack {\n    Text(str(price.round(2)))\n}")
+        XCTAssertEqual(method?.message, "round takes one argument")
+        XCTAssertEqual(method?.line, 3)
+    }
+
+    func testBuiltinsKeepOptionalArgumentsAndDocumentFunctionsWithTheSameName() {
+        for call in ["join([1, 2])", "join([1, 2], \"-\")", "sort([2, 1])", "sort([[\"n\": 1]], \"n\")", "sum([1, 2])", "sum([[\"n\": 1]], \"n\")",
+                     "range(3)", "range(1, 3)", "random(1)", "random(1, 5)", "fixed(1.5)", "fixed(1.5, 2)", "formatNumber(1.5)", "formatDuration(5, \"full\")",
+                     "slice([1, 2], 1)", "slice([1, 2], 0, 1)", "substring(\"abc\", 1)", "padStart(\"7\", 2)", "padEnd(\"7\", 2, \"0\")",
+                     "hsl(1, 2, 3)", "hsla(1, 2, 3, 0.5)", "count([1, 2], x => x > 1)", "first([1, 2], x => x > 1)", "min(1, 2, 3)", "max([1, 2])"] {
+            XCTAssertNil(compileError("state out = nil\non run { out = \(call) }\nText(\"\")"), call)
+        }
+        XCTAssertNil(compileError("state x = 5\nfunc clamp(v) = min(10, max(0, v))\nText(str(clamp(x)))"))
+    }
+
     func testCastsTopLevelLetsAndTwoBlockButtonsGetHints() {
         XCTAssertEqual(compileError("state s = 1\nProgress(Double(s) / 3.0)")?.message.hasPrefix("unknown function Double. Numbers need no casts: / is real division"), true)
         XCTAssertEqual(compileError("Text(String(3))")?.message, "unknown function String. Use str(x) or \"\\(x)\"")
