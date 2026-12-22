@@ -22,6 +22,18 @@ def check_zero_suspended_presents(paused_frames, resumed_frames):
         )
 
 
+def wait_until_settled(capture, timeout_s=3.0, interval_s=0.2, sleep_fn=time.sleep, clock_fn=time.monotonic):
+    deadline = clock_fn() + timeout_s
+    previous = capture()
+    while clock_fn() < deadline:
+        sleep_fn(interval_s)
+        current = capture()
+        if current == previous:
+            return current
+        previous = current
+    raise RuntimeError(f"List did not settle within {timeout_s:.1f}s")
+
+
 def run_selftest():
     check_no_tap_after_drag("frame_us=100\n", "frame_us=100\nframe_us=200\n")
     try:
@@ -38,6 +50,37 @@ def run_selftest():
         pass
     else:
         raise AssertionError("Expected suspended-presents check to fail")
+
+    frames = iter([b"a", b"b", b"c", b"c"])
+    now = [0.0]
+    settled = wait_until_settled(
+        lambda: next(frames),
+        timeout_s=3.0,
+        interval_s=0.2,
+        sleep_fn=lambda dt: now.__setitem__(0, now[0] + dt),
+        clock_fn=lambda: now[0],
+    )
+    if settled != b"c":
+        raise AssertionError(f"Unexpected settled frame: {settled!r}")
+
+    counter = [0]
+    now = [0.0]
+    def moving():
+        counter[0] += 1
+        return str(counter[0]).encode()
+    try:
+        wait_until_settled(
+            moving,
+            timeout_s=1.0,
+            interval_s=0.2,
+            sleep_fn=lambda dt: now.__setitem__(0, now[0] + dt),
+            clock_fn=lambda: now[0],
+        )
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Expected never-settling list to raise RuntimeError")
+
     print("smoke.py selftest: ok")
 
 
@@ -115,8 +158,8 @@ check_no_tap_after_drag(before_drag_log, trace)
 samples = sorted(int(v) / 1000 for v in re.findall(r"frame_us=(\d+)", trace)[before:])
 if len(samples) < 10:
     raise RuntimeError("Too few swipe frames")
+scrolled = wait_until_settled(body)
 shot("scrolled")
-scrolled = body()
 if scrolled == initial:
     raise RuntimeError("Swiping did not move the settings list")
 shell("input", "tap", "360", "300")
