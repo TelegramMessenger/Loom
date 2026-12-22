@@ -420,7 +420,11 @@ final class GPUIMirror {
         let gradient = parent.sublayers?.lazy.compactMap { $0 as? CAGradientLayer }.first
         let fills = (gradient?.colors ?? []).map { color(($0 as! CGColor)) } + [color(parent.backgroundColor)].filter { $0 != 0 }
         guard !fills.isEmpty else { return 0.65 }
-        return fills.reduce(0) { $0 + Float(($1 >> 24) + ($1 >> 16 & 0xFF) + ($1 >> 8 & 0xFF)) / 765 } / Float(fills.count)
+        let total = fills.reduce(Float(0)) { sum, fill in
+            let channels: UInt32 = (fill >> 24) + (fill >> 16 & 0xFF) + (fill >> 8 & 0xFF)
+            return sum + Float(channels) / 765
+        }
+        return total / Float(fills.count)
     }
 
     private func needsPush(_ node: GPUIMirrorNode, hasShadow: Bool? = nil) -> Bool {

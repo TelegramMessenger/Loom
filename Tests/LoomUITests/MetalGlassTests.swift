@@ -259,6 +259,19 @@ final class MetalGlassPipelineTests: XCTestCase {
         return (pattern?.matches(in: source, range: range) ?? []).compactMap { Range($0.range(at: 1), in: source).map { String(source[$0]) } }
     }
 
+    func testLayerOpacityRoundsLikeAHalfFloat() throws {
+        #if arch(arm64)
+        guard #available(macOS 11.0, *) else { throw XCTSkip("Float16 needs macOS 11") }
+        for step in 0...1020 {
+            let opacity = Double(step) / 1020
+            let expected = Double(Float16(Float((opacity * 255).rounded() / 255)))
+            XCTAssertEqual(LoomMetalGlassPipelines.layerOpacity(opacity), expected, "opacity \(opacity)")
+        }
+        #else
+        throw XCTSkip("Float16 is not available on this architecture")
+        #endif
+    }
+
     func testEveryGlassEntryPointIsInternal() {
         let names = Self.entryPoints(LoomMetalGlassSource.program) + Self.entryPoints(LoomMetalGlassSource.pyramid)
         XCTAssertGreaterThanOrEqual(names.count, 16)
