@@ -71,6 +71,17 @@ fn edit(kind: u32, session: u32, range: Option<Range<usize>>, text: &str, select
 }
 
 pub fn slice(text: &str, range: Range<usize>) -> (Range<usize>, String) {
+    if range.start >= range.end {
+        let mut at = 0;
+        for c in text.chars() {
+            let next = at + c.len_utf16();
+            if range.start < next {
+                return (at..at, String::new());
+            }
+            at = next;
+        }
+        return (at..at, String::new());
+    }
     let (mut at, mut from, mut to) = (0, None, 0);
     let mut out = String::new();
     for c in text.chars() {
@@ -276,6 +287,18 @@ mod tests {
         assert_eq!(slice(text, 1..4), (1..4, "😀e".into()));
         assert_eq!(slice(text, 5..99), (5..6, "日".into()));
         assert_eq!(slice(text, 99..100), (6..6, String::new()));
+    }
+
+    #[test]
+    fn empty_ranges_stay_empty_and_align_to_character_boundaries() {
+        let text = "a😀e\u{301}日";
+        assert_eq!(slice(text, 0..0), (0..0, String::new()));
+        assert_eq!(slice(text, 1..1), (1..1, String::new()));
+        assert_eq!(slice(text, 2..2), (1..1, String::new()));
+        assert_eq!(slice(text, 3..3), (3..3, String::new()));
+        assert_eq!(slice(text, 2..1), (1..1, String::new()));
+        assert_eq!(slice(text, 6..6), (6..6, String::new()));
+        assert_eq!(slice(text, 99..99), (6..6, String::new()));
     }
 
     #[test]
