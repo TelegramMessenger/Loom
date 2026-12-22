@@ -122,12 +122,14 @@ public struct LoomSpriteAnimator: Equatable {
         } else {
             index = Int(min(Double(last), raw))
         }
-        if Int(exactly: raw) != nil {
+        finished = !c.loop && raw >= Double(c.frames.count)
+        if finished {
+            time = 0
+        } else if Int(exactly: raw) != nil {
             time = min(1 / rate, max(0, seconds - raw / rate))
         } else {
             time = seconds.truncatingRemainder(dividingBy: 1 / rate)
         }
-        finished = !c.loop && raw >= Double(c.frames.count)
     }
 
     @discardableResult
