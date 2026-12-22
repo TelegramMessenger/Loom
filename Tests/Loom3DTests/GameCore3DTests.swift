@@ -209,6 +209,19 @@ final class GameCore3DTests: XCTestCase {
         XCTAssertEqual(pos(p, "hero").z, 2, accuracy: 0.2)
     }
 
+    func testResetStopsANavigationWalk() throws {
+        let (v, p) = try make(GameCore3DTests.level)
+        for _ in 0..<60 { p.tick(1 / 60) }
+        p.perform("g3d.navigate", [.string("hero"), .double(9), .double(0), .double(2), .double(4)])
+        for _ in 0..<30 { p.tick(1 / 60) }
+        XCTAssertGreaterThan(pos(p, "hero").x, -1)
+        p.perform("g3d.reset", [])
+        for _ in 0..<300 { p.tick(1 / 60) }
+        XCTAssertEqual(pos(p, "hero").x, -2, accuracy: 0.05)
+        XCTAssertEqual(pos(p, "hero").z, -2, accuracy: 0.05)
+        XCTAssertEqual(v.runtime.value(of: "arrived"), .string(""))
+    }
+
     func testCompilerRejectsBad3DGameSyntax() {
         let bad = [
             "import g3d\nScene3D(camera: .follow(\"a\", wobble: 1)) { }",

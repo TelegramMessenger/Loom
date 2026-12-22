@@ -514,6 +514,7 @@ final class ScenePhysics {
 
     func removeAll() {
         characters.removeAll()
+        navAgents.removeAll()
         vehicles.removeAll()
         wheelNodes.removeAll()
         for n in live where n.body >= 0 {
@@ -743,6 +744,7 @@ final class ScenePhysics {
     }
 
     func reset(_ scene: Scene3DModel) {
+        navAgents.removeAll()
         for n in scene.nodes where n.physicsBroken || n.deformedMesh != nil {
             n.bodyDirty = true
             n.driven = false
