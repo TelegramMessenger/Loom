@@ -410,8 +410,8 @@ struct SVGBuilder {
         guard let style = e.attrs["style"], !style.isEmpty else { return e.attrs }
         var out = e.attrs
         var important: Set<String> = []
-        let declarations = String(decoding: SVGStyleSheet.withoutComments(Array(style.utf8)), as: UTF8.self)
-        for decl in declarations.split(separator: ";") {
+        let declarations = SVGStyleSheet.inlineDeclarations(SVGStyleSheet.withoutComments(Array(style.utf8)))
+        for decl in declarations {
             guard let colon = decl.firstIndex(of: ":") else { continue }
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !key.isEmpty else { continue }
