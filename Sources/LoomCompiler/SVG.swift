@@ -641,12 +641,22 @@ struct SVGBuilder {
             let parts = body.unicodeScalars.split(whereSeparator: {
                 $0 == "," || $0 == "/" || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{000C}"
             }).map(String.init)
-            guard parts.count >= 3 else { return nil }
+            guard parts.count == 3 || parts.count == 4 else { return nil }
             func channel(_ s: String, _ scale: Double) -> Double? {
-                if s.hasSuffix("%") { return Double(s.dropLast()).map { $0 / 100 * scale } }
-                return Double(s)
+                if s.hasSuffix("%") {
+                    guard let value = Double(s.dropLast()), value.isFinite else { return nil }
+                    return value / 100 * scale
+                }
+                guard let value = Double(s), value.isFinite else { return nil }
+                return value
             }
-            let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
+            let alpha: Double
+            if parts.count == 4 {
+                guard let parsed = channel(parts[3], 1) else { return nil }
+                alpha = parsed
+            } else {
+                alpha = 1
+            }
             func hue(_ s: String) -> Double? {
                 for (unit, period) in [("deg", 360.0), ("grad", 400.0), ("rad", 2 * Double.pi), ("turn", 1.0)] where s.hasSuffix(unit) {
                     guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
@@ -661,7 +671,7 @@ struct SVGBuilder {
                 return rgba(r, g, b, max(0, min(1, alpha)))
             case "hsl", "hsla":
                 guard let h = hue(parts[0]), let s = channel(parts[1], 1), let l = channel(parts[2], 1) else { return nil }
-                let (r, g, b) = hsl(h, s, l)
+                let (r, g, b) = hsl(h, max(0, min(1, s)), max(0, min(1, l)))
                 return rgba(r * 255, g * 255, b * 255, max(0, min(1, alpha)))
             default: return nil
             }
