@@ -361,6 +361,70 @@ final class ThemeSwitchCostTests: XCTestCase {
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
     }
 
+    func testAForcedColourSwitchKeepsLayersAndShapedText() throws {
+        let view = try makeView(.light)
+        let shapings = view.textShapings, detaches = view.layerDetaches, full = view.themeStats.full
+        view.performPresentationUpdate { view.theme = .dark }
+        XCTAssertEqual(view.themeStats.full, full + 1)
+        XCTAssertEqual(view.textShapings, shapings)
+        XCTAssertEqual(view.layerDetaches, detaches)
+        XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(.dark))), 0)
+        view.replaceTheme(.light)
+        XCTAssertEqual(view.textShapings, shapings)
+        XCTAssertEqual(view.layerDetaches, detaches)
+        XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(.light))), 0)
+    }
+
+    func testAForcedSwitchDrawsTheImagesOfTheNewTheme() throws {
+        func theme(_ base: LoomTheme, _ color: CGColor) -> LoomTheme {
+            var theme = base
+            theme.images = { _ in
+                let context = CGContext(data: nil, width: 20, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.setFillColor(color)
+                context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+                return context.makeImage()
+            }
+            return theme
+        }
+        let source = "VStack { Image(\"badge\").frame(width: 40, height: 40); Text(\"Title\") }.background(.background)"
+        let first = theme(.light, LoomTheme.rgb(0xff0000)), second = theme(.dark, LoomTheme.rgb(0x00ff00)), third = theme(.dark, LoomTheme.rgb(0x0000ff))
+        let view = try makeView(first, source: source)
+        view.performPresentationUpdate { view.theme = second }
+        XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(second, source: source))), 0)
+        view.replaceTheme(third)
+        XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(third, source: source))), 0)
+    }
+
+    func testANewContextStillRebuildsItsLayers() throws {
+        let view = try makeView(.light)
+        let detaches = view.layerDetaches
+        view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
+        XCTAssertGreaterThan(view.layerDetaches, detaches)
+        let refreshed = view.layerDetaches
+        view.performPresentationUpdate {
+            view.update(context: LoomUIContext(theme: .light, localize: { $0 }))
+            view.theme = .light
+        }
+        XCTAssertGreaterThan(view.layerDetaches, refreshed)
+        XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(.light))), 0)
+    }
+
+    func testAForcedColourSwitchDoesNotStopAScroll() throws {
+        let view = try makeView(.light, height: 200)
+        var clock = 100.0
+        view.layerScrollMotion.glide.now = { clock }
+        let scroll = try XCTUnwrap(view.firstScroll())
+        XCTAssertTrue(view.layerScrollMotion.startPhysicsGlide(scroll, velocity: 1200))
+        let offset = scroll.scrollOffset.y
+        view.performPresentationUpdate { view.theme = .dark }
+        XCTAssertTrue(view.layerScrollMotion.glide.owned)
+        for _ in 0..<6 {
+            clock += 1.0 / 120
+            view.layerScrollMotion.tick(1.0 / 120)
+        }
+        XCTAssertGreaterThan(scroll.scrollOffset.y, offset)
+    }
+
     func testDetachedThemeBurstAppliesOnImmediateReattachment() throws {
         let view = try makeView(.light)
         let host = try XCTUnwrap(view.window)
