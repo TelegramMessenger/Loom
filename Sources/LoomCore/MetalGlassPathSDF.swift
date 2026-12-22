@@ -67,6 +67,9 @@ public enum MetalGlassPathSDF {
             return true
         }
         func bend(_ a: [Double], _ b: [Double], _ c: [Double]) -> Double { hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1]) }
+        func mix(_ weights: [Double], _ points: [[Double]]) -> [Double] {
+            [0, 1].map { axis in zip(weights, points).reduce(0.0) { $0 + $1.0 * $1.1[axis] } }
+        }
         func curve(_ deviation: Double, _ point: (Double) -> [Double]) -> Bool {
             let count = (deviation / tolerance).squareRoot().rounded(.up)
             guard count <= Double(segmentLimit) else { return false }
@@ -87,13 +90,15 @@ public enum MetalGlassPathSDF {
                 guard let a = at else { continue }
                 drawn = usable(b + c) && curve(bend(a, b, c) / 4) { t in
                     let u = 1 - t
-                    return [0, 1].map { u * u * a[$0] + 2 * u * t * b[$0] + t * t * c[$0] }
+                    let first = u * u, middle = 2 * u * t, last = t * t
+                    return mix([first, middle, last], [a, b, c])
                 }
             case let .cubic(b, c, d):
                 guard let a = at else { continue }
                 drawn = usable(b + c + d) && curve(max(bend(a, b, c), bend(b, c, d)) * 0.75) { t in
                     let u = 1 - t
-                    return [0, 1].map { u * u * u * a[$0] + 3 * u * u * t * b[$0] + 3 * u * t * t * c[$0] + t * t * t * d[$0] }
+                    let first = u * u * u, second = 3 * u * u * t, third = 3 * u * t * t, last = t * t * t
+                    return mix([first, second, third, last], [a, b, c, d])
                 }
             case .close:
                 if at != nil { drawn = line(to: start) }
