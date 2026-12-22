@@ -362,6 +362,53 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertGreaterThan(rms(out, channel: 0), 0.1)
     }
 
+    func testPlayingTheSameTrackWithoutLoopLetsItEnd() {
+        let clip = tone(0.3)
+        session.playMusic(clip, fade: 0)
+        _ = render(0.1)
+        session.playMusic(clip, fade: 0, loop: false)
+        XCTAssertGreaterThan(rms(render(0.1), channel: 0), 0.05)
+        XCTAssertEqual(session.currentMusic, clip.name)
+        _ = render(0.3)
+        session.reapIdle()
+        XCTAssertEqual(session.currentMusic, "")
+        XCTAssertLessThan(rms(render(0.1), channel: 0), 0.001)
+    }
+
+    func testPlayingTheSameTrackWithLoopKeepsItGoing() {
+        let clip = tone(0.3)
+        session.playMusic(clip, fade: 0, loop: false)
+        _ = render(0.1)
+        session.playMusic(clip, fade: 0)
+        _ = render(0.6)
+        session.reapIdle()
+        XCTAssertEqual(session.currentMusic, clip.name)
+        XCTAssertGreaterThan(rms(render(0.1), channel: 0), 0.05)
+    }
+
+    func testDeclaredLoopMusicChangeReachesThePlayingTrack() throws {
+        let name = "loop-\(UUID().uuidString)"
+        LoomAudio.register(name: name, clip: .mono(name: name, samples: [Float](repeating: 0.25, count: 4800)))
+        defer { LoomAudio.unregister(name: name) }
+        let source = """
+        import audio
+        state looping = true
+        on once() { looping = false }
+        Text("Music").audio(music: "\(name)", loopMusic: looping, crossfade: 0)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+        let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+        defer { plugin.detach(view) }
+        view.updateNow()
+        plugin.didRender(view)
+        XCTAssertEqual(plugin.session.currentMusic, name)
+        XCTAssertTrue(view.handle("once"))
+        plugin.didRender(view)
+        _ = engine.render(frames: 24000)
+        plugin.session.reapIdle()
+        XCTAssertEqual(plugin.session.currentMusic, "")
+    }
+
     func testMusicThatDoesNotLoopEndsWithoutUpdates() {
         let clip = tone(0.3)
         session.playMusic(clip, fade: 0, loop: false)

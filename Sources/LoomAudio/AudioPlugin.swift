@@ -232,7 +232,9 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         config.paused = r?["paused"]?.isTruthy ?? false
         config.listener = r?["listener"]?.asString ?? ""
         config.crossfade = Double(clamp(num("crossfade") ?? 1, 0, 30))
-        config.loopMusic = r?["loopMusic"].map { $0.isTruthy } ?? true
+        let loopMusic = r?["loopMusic"].map { $0.isTruthy } ?? true
+        let loopChanged = loopMusic != config.loopMusic
+        config.loopMusic = loopMusic
         let music = r?["music"]?.asString ?? ""
         let musicChanged = !config.musicSet || music != config.music
         config.music = music
@@ -242,13 +244,16 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             if music.isEmpty {
                 session.stopMusic(fade: config.crossfade)
             } else if allowed {
-                let fade = config.crossfade, loop = config.loopMusic
+                let fade = config.crossfade
                 resolve(music) { [weak self] clip in
                     guard let self, let clip, self.declaredMusic == music else { return }
-                    self.session.playMusic(clip, fade: fade, loop: loop)
+                    self.session.playMusic(clip, fade: fade, loop: self.config.loopMusic)
                     self.schedule()
                 }
             }
+        } else if loopChanged, config.musicSet, music == declaredMusic {
+            session.setMusicLoop(loopMusic)
+            schedule()
         }
     }
 
