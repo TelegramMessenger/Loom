@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class HostTests: XCTestCase {
@@ -12,6 +13,38 @@ final class HostTests: XCTestCase {
     private func click(_ screen: Screen) {
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
+    }
+
+    func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        VStack {
+            Text("Hello 👋").id("plain")
+            Text(spans: [["text": "one", "color": "red"], ["text": "two"]]).id("rich")
+        }.font(size: 16).lineHeight(1.25).color(.accent)
+        """))
+        _ = runtime.flush()
+        var plain: Element?, rich: Element?
+        runtime.root.forEachDescendant {
+            if $0.style.id == "plain" { plain = $0 }
+            if $0.style.id == "rich" { rich = $0 }
+        }
+        let label = try XCTUnwrap(plain), formatted = try XCTUnwrap(rich)
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let day = type.content(label)
+        let block = type.block(label, content: day, width: 120)
+        XCTAssertEqual(day.tint, type.palette.colors["accent"])
+        XCTAssertEqual(block.height, 20)
+
+        type.palette = try Palette(file: nil, name: "Night")
+        let night = type.content(label)
+        XCTAssertEqual(night.tint, type.palette.colors["accent"])
+        XCTAssertNotEqual(night.tint, day.tint)
+        XCTAssertTrue(block === type.block(label, content: night, width: 120))
+        XCTAssertFalse(block === type.block(label, content: night, width: 60))
+        let runs = type.content(formatted)
+        XCTAssertNil(runs.tint)
+        XCTAssertEqual(runs.spans.map(\.ink), [try XCTUnwrap(type.palette.colors["red"]), try XCTUnwrap(night.tint)])
+        XCTAssertEqual(runs.lineHeight, 20)
     }
 
     func testSourcesFeedTheirState() throws {
@@ -35,6 +68,73 @@ final class HostTests: XCTestCase {
         window.frame(size, scale: 1, time: 0)
         click(window)
         XCTAssertEqual(events, ["tap"])
+    }
+
+    private func focus(_ screen: Screen) throws -> UInt64 {
+        var session: UInt64?
+        screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "input"))
+        return try XCTUnwrap(session)
+    }
+
+    func testBoundTextChangeRunsOnceAfterEachCommit() throws {
+        let screen = try open("""
+        state name = ""
+        VStack { TextField("Name", text: $name).id("input").onChange { emit("changed", name, newValue) } }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeSetComposingText("に", cursor: 1, session: session))
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertTrue(screen.imeCommitText("日", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("本", cursor: 1, session: session))
+        XCTAssertEqual(edits, [["日", "日"], ["日本", "日本"]])
+        screen.change(0) { XCTAssertEqual($0.userActions, 2) }
+    }
+
+    func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
+        let screen = try open("""
+        state code = ""
+        VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", code, newValue.code, newValue.kind) } }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(screen.imeDeleteSurrounding(before: 1, after: 0, codePoints: false, session: session))
+        XCTAssertEqual(edits, [["7", "7", "type"], ["", "", "delete"]])
+    }
+
+    func testBoundSliderChangeRunsOncePerStep() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100)
+            .onChange { emit("changed", volume, newValue) }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        let end = CGPoint(x: 150, y: 50)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.move(end, held: true)
+        screen.up(end, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["1", "1"], ["3", "3"]])
+    }
+
+    func testBoundSegmentChangeRunsOnceBeforeTap() throws {
+        let screen = try open("""
+        state tab = 1
+        Segments(titles: ["A", "B"], binding: $tab).frame(width: 200, height: 100)
+            .onChange { emit("changed", tab, newValue) }.onTap { emit("tap") }
+        """)
+        var events: [String] = []
+        screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        XCTAssertEqual(events, ["changed 0 0", "tap"])
     }
 
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {

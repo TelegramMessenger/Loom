@@ -3,7 +3,7 @@ import Foundation
 public enum LoomText {
     public static func isValidEmail(_ email: String) -> Bool {
         if let url = URL(string: email), url.host != nil || url.scheme != nil { return false }
-        return email.range(of: #"[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}"#, options: .regularExpression) != nil
+        return email.range(of: #"\A[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}\z"#, options: .regularExpression) != nil
     }
 
     static func changeCase(_ fn: Builtin, _ value: Value) -> Value {
@@ -43,7 +43,11 @@ public enum LoomText {
                 i += 2
             case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
                 i += 2
-            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next), 0xE3 ... 0xE9, 0xEF where next == 0xB8:
+            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
+                i += 3
+            case 0xE3 ... 0xE9:
+                i += 3
+            case 0xEF where next == 0xB8:
                 i += 3
             case 0xF0 where next == 0x9F:
                 i += 4
@@ -122,6 +126,7 @@ public enum LoomText {
 
     @available(macOS 26, *)
     static func identical(_ x: Span<UInt8>, _ y: Span<UInt8>) -> Bool {
+        if x.isIdentical(to: y) { return true }
         guard x.count == y.count else { return false }
         for i in x.indices where x[i] != y[i] { return false }
         return true
@@ -142,10 +147,11 @@ public enum LoomText {
             let needle = part.utf8.span
             let bytes = text.utf8.span
             #endif
-            if isPlain(needle), isPlain(bytes) { return search(bytes, needle) }
             if hasOneSpelling(part.utf8) {
                 guard let at = find(bytes, needle) else { return false }
                 if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
+            } else if isPlain(needle), isPlain(bytes) {
+                return search(bytes, needle)
             }
         } else {
             let bytes = text.utf8
@@ -356,6 +362,8 @@ private enum LoomLinkDetector {
                 results.append(match.range)
             }
         }
+        #else
+        results.append(contentsOf: LoomLinkScanner.ranges(in: utf16))
         #endif
         tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
             if let match { results.append(match.range) }
