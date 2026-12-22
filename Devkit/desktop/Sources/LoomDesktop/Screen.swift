@@ -718,7 +718,12 @@ final class Screen: LoomRuntimeDelegate {
     private func menu(_ p: CGPoint) {
         guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled }) else { return }
         guard let action = e.style.onMenu else { return editMenu(e, p) }
-        runtime.perform(action: action, on: e, arguments: e.style.menuPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y))] : [], directInput: true)
+        var arguments: [Value] = []
+        if e.style.menuPoint {
+            let segment = e.kind == .segments ? Painter.segmentFrames(e, type).firstIndex { local.x >= $0.minX && local.x < $0.maxX } : nil
+            arguments = [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), .int(segment ?? -1)]
+        }
+        runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
         loom_host_redraw()
     }
 
