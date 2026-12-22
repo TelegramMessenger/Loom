@@ -411,6 +411,13 @@ public final class Element {
         get { scroll?.reflowThrough ?? -1 }
         set { if newValue != -1 || scroll != nil { scrollState.reflowThrough = newValue } }
     }
+
+    func requestReflow(from first: Int, through last: Int, countChanged: Bool) {
+        let shiftsPending = countChanged && reflowFrom != Int.max
+        reflowFrom = Swift.min(reflowFrom, first)
+        reflowThrough = shiftsPending ? Int.max : Swift.max(reflowThrough, last)
+    }
+
     public internal(set) var stickyRows: [Int]? {
         get { scroll?.stickyRows }
         set { if newValue != nil || scroll != nil { scrollState.stickyRows = newValue } }
@@ -6393,8 +6400,7 @@ public final class LoomRuntime {
         }
 
         if dirtyLo <= newCount {
-            e.reflowFrom = Swift.min(e.reflowFrom, dirtyLo)
-            e.reflowThrough = Swift.max(e.reflowThrough, dirtyHi)
+            e.requestReflow(from: dirtyLo, through: dirtyHi, countChanged: newCount != oldCount)
         }
         if insertedLo <= insertedHi {
             let span = e.realizedSpan
@@ -7418,8 +7424,7 @@ public final class LoomRuntime {
             e.rowOffsets.replaceSubrange(p..<oldEnd, with: repeatElement(CGFloat(0), count: newEnd - p))
         }
         if newEnd > p || oldEnd > p {
-            e.reflowFrom = min(e.reflowFrom, p)
-            e.reflowThrough = max(e.reflowThrough, newEnd - 1)
+            e.requestReflow(from: p, through: newEnd - 1, countChanged: delta != 0)
         }
         let hasHeaders = e.sectionRows != nil || e.stickyRows != nil
         if hasHeaders || hasHeightHint(e) {
