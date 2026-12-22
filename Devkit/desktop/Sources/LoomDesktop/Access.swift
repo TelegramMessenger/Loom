@@ -221,7 +221,7 @@ struct Access {
         var state: (role: Role, on: Bool)?
         var help = ""
         func walk(_ x: Element) {
-            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && c.style.accessibilityRole != "none" {
+            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && !["none", "sensitive"].contains(c.style.accessibilityRole) {
                 let s = c.style
                 if state == nil {
                     if let role = Role(named: s.accessibilityRole), role.holdsState {

@@ -249,4 +249,15 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.label), ["Total, $5", "Balance, $7", "$9", "Plain"])
         XCTAssertEqual(nodes.map(\.role), [.text, .text, .text, .text])
     }
+
+    func testSensitiveTextStaysOutOfTheRowAroundIt() throws {
+        let screen = try open("""
+        VStack {
+            HStack { Text("Code"); Text("1234").accessibility(role: "sensitive") }.onTap { emit("copy") }
+            HStack { Text("Phone"); VStack { Text("5678") }.accessibility(role: "sensitive") }.onTap { emit("call") }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Code", "Phone"])
+        XCTAssertEqual(screen.accessNodes().map(\.value), ["", ""])
+    }
 }
