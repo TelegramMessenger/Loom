@@ -115,6 +115,12 @@ private final class MetalThread {
         return true
     }
 
+    func isReady(_ surface: UInt64) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return pending[surface, default: 0] < 3
+    }
+
     func destroy(_ surface: UInt64) {
         enqueue { [self] in
             loom_gpui_v2_destroy(surface)
@@ -145,6 +151,9 @@ extension BridgeV2 {
         if operation == "submit", input.count == 3, let id = input[1] as? NSNumber,
            let data = input[2] as? Data, data.count >= 40 {
             return worker.submit(id.uint64Value, data)
+        }
+        if operation == "ready", input.count == 2, let id = input[1] as? NSNumber {
+            return worker.isReady(id.uint64Value)
         }
         if operation == "destroy", input.count == 2, let id = input[1] as? NSNumber {
             worker.destroy(id.uint64Value)

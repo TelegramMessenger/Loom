@@ -57,6 +57,15 @@ pub(super) fn unpremultiply(bgra: &mut [u8]) {
         .for_each(unpremultiply_pixel);
 }
 
+/// Rounds large buffers up, so that an image that grows a little every frame
+/// reuses freed blocks instead of leaving one of every size in the allocator.
+pub(super) fn reusable_capacity(len: usize) -> usize {
+    if len <= 1 << 17 {
+        return len;
+    }
+    len.next_multiple_of(1 << (len.ilog2() - 1))
+}
+
 pub(super) struct Texture {
     atlas: Rc<dyn PlatformAtlas>,
     key: AtlasKey,
@@ -102,7 +111,7 @@ impl Texture {
             stride >= row && stride * h as usize == bgra.len(),
             "invalid image stride"
         );
-        let mut data = Vec::with_capacity(row * h as usize);
+        let mut data = Vec::with_capacity(reusable_capacity(row * h as usize));
         for bytes in bgra.chunks_exact(stride) {
             data.extend_from_slice(&bytes[..row]);
         }

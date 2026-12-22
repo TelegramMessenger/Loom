@@ -629,6 +629,17 @@ final class GPUIMirrorTests: XCTestCase {
         }
     }
 
+    func testLargeFramesShareAFewBufferSizes() {
+        for count in [0, 1, 4096, 1 << 17] { XCTAssertEqual(GPUIDisplayEncoder.reusableCapacity(count), count) }
+        let sizes = stride(from: 8 << 20, through: 16 << 20, by: 4096).map { count -> Int in
+            let capacity = GPUIDisplayEncoder.reusableCapacity(count)
+            XCTAssertGreaterThanOrEqual(capacity, count)
+            XCTAssertLessThan(capacity, count * 3 / 2)
+            return capacity
+        }
+        XCTAssertEqual(Set(sizes), [8 << 20, 12 << 20, 16 << 20])
+    }
+
     private func opcodes(_ data: Data) throws -> [UInt32] {
         let bytes = [UInt8](data)
         func word(_ index: Int) -> UInt32 { (0 ..< 4).reduce(0) { $0 | UInt32(bytes[index + $1]) << (8 * UInt32($1)) } }

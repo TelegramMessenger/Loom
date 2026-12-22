@@ -14,6 +14,8 @@ enum LoomGPUIRenderer {
 
     static func call(_ arguments: [Any]) -> Any? { shared?.transformedValue(arguments) }
 
+    static func isReady(_ surface: NSNumber) -> Bool { (call(["ready", surface]) as? NSNumber)?.boolValue ?? true }
+
     static func succeeds(_ arguments: [Any]) -> Bool { (call(arguments) as? NSNumber)?.boolValue ?? false }
 }
 
@@ -133,6 +135,11 @@ final class LoomGPUIWindowSurface {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard place(root: root, in: frameLayer, scale: window.backingScaleFactor) else { return }
+        if let handle, !LoomGPUIRenderer.isReady(handle) {
+            quiet = 0
+            if driven == nil { keepRunning() }
+            return
+        }
         let time = driven ?? (stopClock == nil ? CACurrentMediaTime() : clock?.frameTarget ?? CACurrentMediaTime())
         let frame = mirror.frame(root: root, size: root.bounds.size, scale: scale, time: time)
         let changed = last?.dropFirst(Self.beginBytes) != frame.data.dropFirst(Self.beginBytes)

@@ -21,6 +21,7 @@ private final class RecordingRenderer: ValueTransformer {
 private final class FrameWatcher: ValueTransformer {
     weak var frame: AnyObject?
     var sizes: [Int] = []
+    var ready = true
 
     override func transformedValue(_ value: Any?) -> Any? {
         guard let call = value as? [Any], let name = call.first as? String else { return nil }
@@ -29,6 +30,7 @@ private final class FrameWatcher: ValueTransformer {
             frame = data
             sizes.append((data as? Data)?.count ?? 0)
         }
+        if name == "ready" { return NSNumber(value: ready) }
         return name == "create" ? NSNumber(value: UInt64(7)) : NSNumber(value: true)
     }
 }
@@ -148,6 +150,43 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertEqual(renderer.sizes.count, 2)
         XCTAssertGreaterThan(try XCTUnwrap(renderer.sizes.first), 64 * 64 * 4)
         XCTAssertLessThan(try XCTUnwrap(renderer.sizes.last), 64 * 64 * 4)
+    }
+
+    func testFramesWaitWhileTheRendererIsBehind() throws {
+        let renderer = FrameWatcher()
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        LoomGPUIRenderer.shared = renderer
+        LoomGPUIHost.enabled = true
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        let layer = CALayer()
+        layer.backgroundColor = NSColor.red.cgColor
+        layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        content.layer?.addSublayer(layer)
+        window.orderFrontRegardless()
+        LoomGPUIHost.attach(window)
+        let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+        surface.pass(at: 1)
+        content.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        surface.pass(at: 2)
+        XCTAssertEqual(surface.submissions, 1)
+        renderer.ready = false
+        for step in 0 ..< 5 {
+            layer.frame.origin.x = CGFloat(10 + step)
+            surface.pass(at: Double(3 + step))
+        }
+        XCTAssertEqual(surface.submissions, 1)
+        renderer.ready = true
+        surface.pass(at: 8)
+        surface.pass(at: 9)
+        XCTAssertEqual(surface.submissions, 2)
+        XCTAssertEqual(renderer.sizes.count, 2)
     }
 
     func testDestroyedSurfacesReleaseTheirMetalLayersBeforeTheNextCreateReturns() throws {
