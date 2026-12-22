@@ -236,6 +236,75 @@ final class LiveResizeTests: XCTestCase {
         }
     }
 
+    private func shapingKeys() -> [TextKey] {
+        let texts = [
+            "", "Short", "  Spaces around  ", "Enough plain words to wrap over several lines of the bubble  ",
+            "A **bold** start, a [link](https://example.com) and words that wrap",
+            "رسالة طويلة 👩🏽‍💻 日本語の文章が折り返される and a tail", "First line\nSecond line that is longer than the first",
+            String(repeating: "Long paragraph with many words. ", count: 40)
+        ]
+        return texts.flatMap { text in
+            [(0, 0), (1, 0), (1, 1), (2, 0)].map { (limit: Int, truncation: UInt8) in
+                TextKey(text: text, font: FontSpec(size: 14), lineLimit: limit, align: .start, strike: false, underline: false, markdown: text.contains("**") ? "rich" : "", truncation: truncation)
+            }
+        }
+    }
+
+    func testNaturalLineFromTypesetterMatchesDirectLine() throws {
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = nil
+        let font = system.cachedFont(FontSpec(size: 14))
+        for key in shapingKeys() where key.markdown.isEmpty && !key.text.contains("\n") && !key.text.isEmpty {
+            let slot = TextSystem.TypesetterSlot()
+            let box = try XCTUnwrap(system.layout(key, width: .greatestFiniteMagnitude, generation: nil, slot: slot))
+            let direct = LoomCoreTextBackend.Label(key.text, font: font).line
+            XCTAssertNotNil(slot.entry)
+            XCTAssertEqual(box.size.width, ceil(LoomTypesetter.lineWidth(direct)))
+            let runs = CTLineGetGlyphRuns(direct) as! [CTRun]
+            XCTAssertEqual((CTLineGetGlyphRuns(box.lines[0]) as! [CTRun]).map(CTRunGetGlyphCount), runs.map(CTRunGetGlyphCount))
+        }
+    }
+
+    func testPreparedWidthsMatchColdShaping() throws {
+        let widths: [CGFloat] = [180, 70]
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = nil
+        system.prepare(shapingKeys().map { ($0, widths) })
+        for key in shapingKeys() {
+            for width in widths + [.greatestFiniteMagnitude] {
+                let cold = TextSystem(theme: .light)
+                cold.sharedBoxes = nil
+                let expected = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
+                let box = try XCTUnwrap(system.cachedBox(key, width: width))
+                XCTAssertEqual(box.size, expected.size)
+                XCTAssertEqual(box.origins, expected.origins)
+                XCTAssertEqual(box.truncated, expected.truncated)
+                XCTAssertEqual(box.drawnGlyphs, expected.drawnGlyphs)
+                XCTAssertEqual(box.drawnPositions, expected.drawnPositions)
+            }
+        }
+    }
+
+    func testWidthsOfOneTextShareATypesetter() throws {
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = nil
+        for key in shapingKeys() where key.text.count > 40 {
+            let slot = TextSystem.TypesetterSlot()
+            _ = system.layout(key, width: .greatestFiniteMagnitude, generation: nil, slot: slot)
+            let first = try XCTUnwrap(slot.entry).typesetter
+            _ = system.layout(key, width: 70, generation: nil, slot: slot)
+            XCTAssertTrue(try XCTUnwrap(slot.entry).typesetter === first)
+        }
+    }
+
+    func testPrepareSkipsWidthsTheNaturalLineServes() {
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = nil
+        let key = TextKey(text: "Short", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+        system.prepare([(key, [180, 70])])
+        XCTAssertEqual(system.layouts, 1)
+    }
+
     func testLiveResizeKeepsBoxesAndStopsWarmStorm() throws {
         let source = """
         state count = 200

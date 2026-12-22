@@ -1707,7 +1707,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], attach owners: [Element]? = nil) {
-        var requests: [(TextKey, CGFloat)] = []
+        var requests: [(key: TextKey, widths: [CGFloat])] = []
         var first: [TextKey: Int] = [:]
         first.reserveCapacity(jobs.count)
         var ideal = [TextBox?](repeating: nil, count: owners == nil ? 0 : jobs.count)
@@ -1724,19 +1724,29 @@ public final class TextSystem: TextMeasurer {
                 continue
             }
             first[job.key] = j
+            var widths = job.widths.filter { cached(job.key, width: $0) == nil }
             if !probed, let b = cached(job.key, width: .greatestFiniteMagnitude) {
                 if owners != nil { ideal[j] = b }
             } else {
                 if owners != nil { idealRequest[j] = requests.count }
-                requests.append((job.key, .greatestFiniteMagnitude))
+                widths.insert(.greatestFiniteMagnitude, at: 0)
             }
-            for w in job.widths where cached(job.key, width: w) == nil { requests.append((job.key, w)) }
+            if !widths.isEmpty { requests.append((job.key, widths)) }
         }
         if !requests.isEmpty {
-            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i].0, width: requests[i].1, generation: nil) }
-            for case let b? in boxes { insert(b, generation: nil) }
+            let boxes = LoomParallel.map(requests.count) { i -> [TextBox]? in
+                let request = requests[i]
+                let slot = request.widths.count > 1 ? TypesetterSlot() : nil
+                var made: [TextBox] = []
+                for w in request.widths where made.first?.serves(w) != true {
+                    if let b = layout(request.key, width: w, generation: nil, slot: slot) { made.append(b) }
+                }
+                if made.count > 1 { keep(slot) }
+                return made
+            }
+            for b in boxes.compactMap({ $0 }).joined() { insert(b, generation: nil) }
             if owners != nil {
-                for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]] }
+                for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]]?.first }
             }
         }
         guard let owners else { return }
@@ -1949,22 +1959,26 @@ public final class TextSystem: TextMeasurer {
 
     func warm(_ jobs: [(key: TextKey, widths: [CGFloat])], generation g: Int) {
         for job in jobs {
+            let slot = job.widths.isEmpty ? nil : TypesetterSlot()
+            var hasWrapped = false
+            defer { if hasWrapped { keep(slot) } }
             var ideal = cached(job.key, width: .greatestFiniteMagnitude, generation: g)
             if ideal == nil {
-                guard let b = layout(job.key, width: .greatestFiniteMagnitude, generation: g) else { return }
+                guard let b = layout(job.key, width: .greatestFiniteMagnitude, generation: g, slot: slot) else { return }
                 insert(b, generation: g)
                 lock.lock(); warmedCount += 1; lock.unlock()
                 ideal = b
             }
             for w in job.widths where (ideal?.size.width ?? 0) > w && cached(job.key, width: w, generation: g) == nil {
-                guard let b = layout(job.key, width: w, generation: g) else { return }
+                guard let b = layout(job.key, width: w, generation: g, slot: slot) else { return }
                 insert(b, generation: g)
                 lock.lock(); warmedCount += 1; lock.unlock()
+                hasWrapped = true
             }
         }
     }
 
-    func layout(_ k: TextKey, width: CGFloat, generation g: Int?) -> TextBox? {
+    func layout(_ k: TextKey, width: CGFloat, generation g: Int?, slot: TypesetterSlot? = nil) -> TextBox? {
         let (k, hosted) = resolveHost(k, generation: g)
         if let hosted { return hosted }
         lock.lock()
@@ -1980,7 +1994,7 @@ public final class TextSystem: TextMeasurer {
             return key
         }()
         lock.unlock()
-        guard !k.secret, let pool = sharedBoxes else { return shape(k, width: width, generation: g) }
+        guard !k.secret, let pool = sharedBoxes else { return shape(k, width: width, generation: g, slot: slot) }
         let shared = LoomSharedTextBoxes.Key(palette: palette, text: k, width: width)
         if let b = pool.get(shared), !b.themed || b.paletteIdentity == identity { return b }
         var natural: TextBox?
@@ -1988,7 +2002,7 @@ public final class TextSystem: TextMeasurer {
             if ideal.serves(width) { return ideal }
             natural = ideal
         }
-        guard let b = shape(k, width: width, generation: g, natural: natural) else { return nil }
+        guard let b = shape(k, width: width, generation: g, natural: natural, slot: slot) else { return nil }
         if b.images.isEmpty, !resizing || b.width == .greatestFiniteMagnitude {
             pool.set(b.width == .greatestFiniteMagnitude ? LoomSharedTextBoxes.Key(palette: palette, text: k, width: .greatestFiniteMagnitude) : shared, b)
         }
@@ -2002,11 +2016,25 @@ public final class TextSystem: TextMeasurer {
         return boxCache.entries[Int(i)].boxes.first { $0.width == .greatestFiniteMagnitude && $0.paletteIdentity == palette }
     }
 
+    struct TypesetterEntry {
+        let label: LoomCoreTextBackend.Label
+        let typesetter: CTTypesetter
+    }
+
+    final class TypesetterSlot {
+        var entry: TypesetterEntry?
+        var key: TextKey?
+    }
+
+    private func keep(_ slot: TypesetterSlot?) {
+        guard let entry = slot?.entry, let key = slot?.key else { return }
+        lock.lock()
+        typesetters.put(entry, for: key)
+        lock.unlock()
+    }
+
     private struct TypesetterCache {
-        struct Entry {
-            let label: LoomCoreTextBackend.Label
-            let typesetter: CTTypesetter
-        }
+        typealias Entry = TypesetterEntry
 
         private var recent: [TextKey: Entry] = [:]
         private var older: [TextKey: Entry] = [:]
@@ -2032,7 +2060,7 @@ public final class TextSystem: TextMeasurer {
         }
     }
 
-    private func shape(_ k: TextKey, width: CGFloat, generation g: Int?, natural: TextBox? = nil) -> TextBox? {
+    private func shape(_ k: TextKey, width: CGFloat, generation g: Int?, natural: TextBox? = nil, slot: TypesetterSlot? = nil) -> TextBox? {
         lock.lock()
         if let g = g, g != generation {
             lock.unlock()
@@ -2147,6 +2175,10 @@ public final class TextSystem: TextMeasurer {
         let cacheable = !k.secret && string.length <= 1_024
         func sharedTypesetter() -> CTTypesetter {
             if let borrowed { return borrowed.typesetter }
+            if let entry = slot?.entry, entry.label == string {
+                borrowed = entry
+                return entry.typesetter
+            }
             if cacheable {
                 lock.lock()
                 let entry = typesetters.take(k)
@@ -2161,7 +2193,10 @@ public final class TextSystem: TextMeasurer {
             return entry.typesetter
         }
         defer {
-            if cacheable, let borrowed {
+            if let slot {
+                slot.entry = borrowed ?? slot.entry
+                slot.key = cacheable ? k : nil
+            } else if cacheable, let borrowed {
                 lock.lock()
                 typesetters.put(borrowed, for: k)
                 lock.unlock()
@@ -2169,13 +2204,10 @@ public final class TextSystem: TextMeasurer {
         }
         var measuredLine: CTLine?
         if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
-            let line: CTLine
-            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent {
-                line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
-                if limit == 1 { measuredLine = line }
-            } else {
-                line = string.line
-            }
+            let isLabel = slot == nil && string.length < 32 && CGFloat(string.length) * base.0.pointSize * 0.5 <= width - firstLineIndent
+            let isHighlighted = !backgrounds.isEmpty && width == .greatestFiniteMagnitude
+            let line = isLabel || isHighlighted ? string.line : LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
+            if limit == 1 { measuredLine = line }
             let w = LoomTypesetter.lineWidth(line)
             let occupied = w + firstLineIndent
             if occupied <= width {
