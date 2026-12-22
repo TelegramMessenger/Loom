@@ -3227,6 +3227,7 @@ struct Codegen {
             try checkStateMutation(s, scope: scope)
             switch s {
             case let .local(name, e, mutable, l, declaredType):
+                let declaredType = linkedType(declaredType, scope)
                 if let declaredType {
                     try validateType(declaredType, l)
                     try requireType(e, declaredType, scope: scope, loc: l)

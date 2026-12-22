@@ -61,6 +61,42 @@ final class ComponentCallActionScopeTests: XCTestCase {
         XCTAssertEqual(events.first?.1, [.string("a"), .bool(true)])
     }
 
+    func testTypedLocalsInModuleComponentActionsUseTheirOwnModuleTypes() throws {
+        let modules = [
+            "./ui.loom": """
+            export type Pick { label: string }
+            component Picker(selected) {
+                Button("pick") {
+                    let next: Pick = ["label": "A"]
+                    let all: [Pick] = [next]
+                    selected = all[0].label
+                }.id("pick")
+            }
+            """,
+            "./mid.loom": """
+            import "./ui.loom"
+            component Panel(selected) { Picker(selected: selected) }
+            """,
+        ]
+        let cases = [
+            ("import ui from \"./ui.loom\"", "ui.Picker(selected: $chosen)"),
+            ("import \"./mid.loom\"", "Panel(selected: $chosen)"),
+            ("import ui from \"./ui.loom\"\ntype Pick { count: int }", "ui.Picker(selected: $chosen)"),
+        ]
+        for (header, call) in cases {
+            let document = try LoomCompiler.compile("\(header)\nstate chosen = \"\"\nVStack { \(call) }", modules: { path, _ in
+                LoomModuleSource(id: path, text: try XCTUnwrap(modules[path]))
+            })
+            let runtime = LoomRuntime(document: document)
+            _ = runtime.flush()
+            var button: Element?
+            runtime.root.forEachDescendant { if $0.style.id == "pick" { button = $0 } }
+            let element = try XCTUnwrap(button)
+            runtime.perform(action: try XCTUnwrap(element.style.onTap), on: element)
+            XCTAssertEqual(runtime.value(of: "chosen"), .string("A"), header)
+        }
+    }
+
     func testPreparedPreludeKeepsLocalOverridesAndImportedScreenOriginsSeparate() throws {
         let prelude = try LoomCompiler.PreparedPrelude(#"""
         component Screen { Text("default") }

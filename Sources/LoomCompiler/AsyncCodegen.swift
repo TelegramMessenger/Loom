@@ -288,6 +288,7 @@ extension Codegen {
             if !ctx.mutationChecked { try checkStateMutation(s, scope: scope) }
             switch s {
             case let .local(name, .awaitCall(fnName, args, timeout, callLoc), mutable, loc, declaredType):
+                let declaredType = linkedType(declaredType, scope)
                 if let declaredType { try validateType(declaredType, loc) }
                 if args.contains(where: containsAwait) || timeout.map(containsAwait) == true {
                     let (pre, loweredArgs, loweredTimeout) = try lowerAwaitArguments(args, timeout)
@@ -368,6 +369,7 @@ extension Codegen {
                 return ops
 
             case let .local(name, e, mutable, loc, declaredType):
+                let declaredType = linkedType(declaredType, scope)
                 if let declaredType {
                     try validateType(declaredType, loc)
                     if !containsAwait(e) { try requireType(e, declaredType, scope: scope, loc: loc) }
