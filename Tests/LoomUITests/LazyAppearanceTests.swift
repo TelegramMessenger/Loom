@@ -147,6 +147,45 @@ final class ViewAppearanceTests: XCTestCase {
         XCTAssertEqual(log(), ["in", "out"])
     }
 
+    func testOnlyTheChosenViewThatFitsAlternativeAppears() throws {
+        let doc = try Document(data: LoomCompiler.compile("""
+        state log = []
+        ViewThatFits {
+            HStack { Text("wide").onAppear { log = log + ["wide in"] }.onDisappear { log = log + ["wide out"] } }.frame(minWidth: 500)
+            Text("narrow").onAppear { log = log + ["narrow in"] }.onDisappear { log = log + ["narrow out"] }
+        }
+        """).encoded())
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.updateNow()
+        func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
+        XCTAssertEqual(log(), ["narrow in"])
+        window.setContentSize(CGSize(width: 600, height: 200))
+        view.updateNow()
+        XCTAssertEqual(log(), ["narrow in", "narrow out", "wide in"])
+    }
+
+    func testHidingTheChosenViewThatFitsAlternativeShowsTheNextOne() throws {
+        let doc = try Document(data: LoomCompiler.compile("""
+        state skip = false
+        state log = []
+        ViewThatFits {
+            Text("first").hidden(skip).onAppear { log = log + ["first in"] }.onDisappear { log = log + ["first out"] }
+            Text("second").onAppear { log = log + ["second in"] }
+        }
+        """).encoded())
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        view.updateNow()
+        func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
+        XCTAssertEqual(log(), ["first in"])
+        view.runtime.set("skip", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(log(), ["first in", "first out", "second in"])
+    }
+
     func testAppearanceHandlersAreFoundOncePerDocument() throws {
         let plain = try LoomCompiler.compile("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
         XCTAssertEqual(plain.appearanceHandlerScans, 0)

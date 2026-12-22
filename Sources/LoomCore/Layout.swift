@@ -23,6 +23,7 @@ enum MeasureWidthRange: UInt8 {
 public final class LayoutEngine {
     public let measurer: TextMeasurer
     private var storedMeasureCount = 0
+    package private(set) var alternativeSwitchCount = 0
     public private(set) var measureCount: Int {
         get { storedMeasureCount }
         set { storedMeasureCount = newValue }
@@ -728,7 +729,10 @@ public final class LayoutEngine {
             guard !children.isEmpty else { return .zero }
             let (choice, chosen) = measureFit(e, children, inner)
             if place {
-                if e.fitsChoice != choice { e.fitsChoice = choice }
+                if e.fitsChoice != choice {
+                    e.fitsChoice = choice
+                    alternativeSwitchCount &+= 1
+                }
                 for (i, c) in children.enumerated() {
                     if i == choice {
                         let w = c.storedStyle.maxWidth == .infinity && inner.width.isFinite ? inner.width : min(chosen.width, inner.width.isFinite ? inner.width : chosen.width)
