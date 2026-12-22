@@ -572,7 +572,7 @@ extension Renderer {
             l.shadowOpacity = Float(LoomEffects.number(LoomEffects.field(v, "opacity")) ?? 0.18)
             l.shadowRadius = radius
             l.shadowOffset = CGSize(width: LoomEffects.number(LoomEffects.field(v, "x")) ?? 0, height: LoomEffects.number(LoomEffects.field(v, "y")) ?? radius / 3)
-            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil) : nil
+            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? shadowPath(l, e, s) : nil
             l.masksToBounds = false
         }
         applyBlur(l, s)
@@ -581,6 +581,11 @@ extension Renderer {
         applyMask(l, s)
         applyBox(l, e, fx, s)
         if let band = fx.band { finishShimmer(l, s, band) }
+    }
+
+    func shadowPath(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) -> CGPath {
+        if e.kind != .circle, s.pathData.isEmpty, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius) { return radii.path(l.bounds) }
+        return CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
     }
 
     func repaintDrawnBox(_ l: LoomLayer, _ s: ElementStyle) {
