@@ -223,6 +223,25 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertNotNil(tools.call("loom_previews", ["screen": "s", "variants": [["scale": 99]]])["error"])
     }
 
+    func testPreviewSheetKeepsScenarioTheme() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("s.loom")
+        try Data(#"{"scenarios": {"dark": {"theme": "dark"}}}"#.utf8).write(to: root.appendingPathComponent("s.mock.json"))
+        let variants: [[String: Any]] = [
+            ["scenario": "dark", "skin": "all"],
+            ["scenario": "dark", "theme": "light"],
+            ["scenario": "dark", "theme": "both"],
+            [:]
+        ]
+        let candidates = try LoomPreviewSheet.candidates(variants, source: base, file: file, skins: ["custom"])
+        XCTAssertEqual(candidates.map(\.scenario.theme), ["dark", "dark", "light", "light", "dark", "light"])
+        XCTAssertEqual(candidates.map(\.label), [
+            "builtin · dark", "custom · dark", "builtin · light", "builtin · light", "builtin · dark", "builtin · light"
+        ])
+        XCTAssertThrowsError(try LoomPreviewSheet.candidates([["theme": "sepia"]], source: base, file: file, skins: []))
+    }
+
     func testContractProbesCatchLostActionsAndBounds() throws {
         let item = LoomComponentContract(name: "Probe", family: "test", version: 1, summary: "", parameters: ["h = 32"], events: ["open": [0]], ids: ["press"], roles: ["button"], sizes: ["press": ["height": "h"]], sample: "")
         func run(_ body: String) throws -> [String: Any] {

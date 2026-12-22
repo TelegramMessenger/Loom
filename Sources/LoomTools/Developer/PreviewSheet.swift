@@ -33,8 +33,8 @@ struct LoomPreviewSheet {
         var result = [Candidate]()
         for item in variants {
             let key = item["skin"] as? String ?? "builtin"
-            let theme = item["theme"] as? String ?? "light"
-            guard key == "builtin" || key == "all" || skins.contains(key), ["light", "dark", "both"].contains(theme) else {
+            let theme = item["theme"] as? String
+            guard key == "builtin" || key == "all" || skins.contains(key), theme.map({ ["light", "dark", "both"].contains($0) }) ?? true else {
                 throw LoomToolError("Unknown skin or theme")
             }
             let scale = (item["scale"] as? NSNumber)?.doubleValue ?? 1
@@ -48,8 +48,9 @@ struct LoomPreviewSheet {
                 guard let changes = edits as? [Row], !changes.isEmpty else { throw LoomToolError("Expected candidate edits") }
                 text = try LoomAgentTools.apply(changes, to: source)
             }
+            let themes = theme == "both" ? ["light", "dark"] : [theme ?? scenario.theme ?? "light"]
             for skin in key == "all" ? ["builtin"] + skins.sorted() : [key] {
-                for name in theme == "both" ? ["light", "dark"] : [theme] {
+                for name in themes {
                     guard result.count < 12 else { throw LoomToolError("Expanded sheet exceeds 12 variants") }
                     scenario.theme = name
                     let title = String((item["label"] as? String ?? "").prefix(48))
