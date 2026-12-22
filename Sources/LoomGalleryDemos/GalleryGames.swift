@@ -71,7 +71,7 @@ on collide(a, b, impact) {
 }
 
 on sensor(s, o) {
-    if s == "pit" && o == "ball" && !ready {
+    if s == "pit" && o == "ball" && !ready && !over {
         lives -= 1
         ready = true
         if lives <= 0 { over = true; best = max(best, score) }

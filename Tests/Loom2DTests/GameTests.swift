@@ -4,6 +4,8 @@ import AppKit
 @testable import LoomUI
 import LoomCompiler
 import LoomCore
+import LoomGalleryDemos
+import LoomTools
 
 final class GameTests: XCTestCase {
     override func setUp() {
@@ -16,6 +18,17 @@ final class GameTests: XCTestCase {
         v.startSources()
         v.updateNow()
         return v
+    }
+
+    func testShardBreakerKeepsLivesAfterTheWallIsCleared() throws {
+        let page = try XCTUnwrap(LoomGallery.page("game-breaker"))
+        let v = try view(page.source)
+        v.runtime.set("shards", .list([["id": "s0", "x": 16, "y": 56, "hue": 190]]))
+        v.runtime.set("ready", .bool(false))
+        v.handle("collide", [.string("ball"), .string("s0"), .double(100)])
+        XCTAssertEqual(v.runtime.value(of: "won"), .bool(true))
+        v.handle("sensor", [.string("pit"), .string("ball")])
+        XCTAssertEqual(v.runtime.value(of: "lives"), .int(3))
     }
 
     func run(_ p: LoomPhysicsPlugin, seconds: Double, fps: Double = 60) {
