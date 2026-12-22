@@ -693,6 +693,9 @@ extension LoomPhysicsPlugin {
         }
         t.root.removeFromSuperlayer()
         game.tilemaps.remove(at: i)
+        for shifted in i..<game.tilemaps.count {
+            for body in game.tilemaps[shifted].bodies where body >= 0 { game.tileBodies[body] = shifted }
+        }
         game.tilemapIndex = Dictionary(uniqueKeysWithValues: game.tilemaps.enumerated().compactMap { entry in entry.element.element.map { (ObjectIdentifier($0), entry.offset) } })
     }
 

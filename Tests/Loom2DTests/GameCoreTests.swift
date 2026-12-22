@@ -284,6 +284,37 @@ final class GameCoreTests: XCTestCase {
         _ = v
     }
 
+    func testRemovingATilemapKeepsTriggerNamesOfLaterTilemaps() throws {
+        let (v, p) = try view(GameCoreTests.art + #"""
+        import p2d
+        tilemap first(tileset: "tiles", tile: 8, legend: ["^": 3], triggers: ["^": "door"], data: "^..")
+        tilemap second(tileset: "tiles", tile: 8, legend: ["^": 3], triggers: ["^": "spikes"], data: ".^.")
+        tilemap third(tileset: "tiles", tile: 8, legend: ["^": 3], triggers: ["^": "lava"], data: "..^")
+        state showFirst = true
+        state touched = ""
+        on sensor(a, b) { touched = touched + a + ";" }
+        Physics(gravity: [0, 0], bounds: false) {
+            if showFirst { Tilemap("first") }
+            Tilemap("second")
+            Tilemap("third")
+            Rectangle().frame(width: 4, height: 4).offset(x: 100, y: 0).body(.dynamic).id("box")
+        }.frame(width: 24, height: 8)
+        """#)
+        XCTAssertEqual(p.game.tilemaps.count, 3)
+        v.runtime.set("showFirst", .bool(false))
+        v.updateNow()
+        XCTAssertEqual(p.game.tilemaps.count, 2)
+        for (i, tilemap) in p.game.tilemaps.enumerated() {
+            for body in tilemap.bodies where body >= 0 { XCTAssertEqual(p.game.tileBodies[body], i) }
+        }
+        place(p, "box", 12, 4)
+        run(p, frames: 6, hz: 60)
+        XCTAssertEqual(v.runtime.value(of: "touched"), .string("spikes;"))
+        place(p, "box", 20, 4)
+        run(p, frames: 6, hz: 60)
+        XCTAssertEqual(v.runtime.value(of: "touched"), .string("spikes;lava;"))
+    }
+
     func testPlatformerReachesSlopeAndTriggersSpikes() throws {
         let (v, p) = try view(platformerSource())
         place(p, "hero", 150, 52)
