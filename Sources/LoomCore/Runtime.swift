@@ -6502,6 +6502,12 @@ public final class LoomRuntime {
         var deps = SlotSet()
         var expressions: [Int32] = []
         var readsIndex = false
+        var neighbours: StickyNeighbours?
+    }
+
+    private struct StickyNeighbours {
+        var reach = 1
+        var otherDeps = SlotSet()
     }
 
     private var stickyTemplates: [Int32: StickyTemplate] = [:]
@@ -6540,8 +6546,62 @@ public final class LoomRuntime {
             template.deps.formUnion(exprs[Int(x)].deps)
             template.readsIndex = template.readsIndex || expressionReadsLocal(x, index: Int32(node.locals) + 1)
         }
+        if template.readsIndex { template.neighbours = stickyNeighbours(id, node, template.expressions) }
         stickyTemplates[id] = template
         return template
+    }
+
+    private func stickyNeighbours(_ id: Int32, _ node: Node, _ expressions: [Int32]) -> StickyNeighbours? {
+        guard let target = forEachBinding(id)?.target else { return nil }
+        var neighbours = StickyNeighbours()
+        for x in expressions {
+            guard let reach = neighbourReach(exprs[Int(x)].code, target: target, index: Int32(node.locals) + 1) else { return nil }
+            neighbours.reach = Swift.max(neighbours.reach, reach)
+            neighbours.otherDeps.formUnion(exprs[Int(x)].deps.subtracting(SlotSet(target.slot)))
+        }
+        return neighbours
+    }
+
+    private func neighbourReach(_ code: [Instr], target: ListTarget, index: Int32) -> Int? {
+        var jumps = Set<Int>()
+        for instruction in code {
+            switch instruction {
+            case let .jump(to), let .jumpIfFalse(to), let .shortCircuit(_, to): jumps.insert(Int(to))
+            case .push, .slot, .local, .field, .index, .unary, .binary, .call, .concat: break
+            default: return nil
+            }
+        }
+        var reach = 0
+        var at = 0
+        while at < code.count {
+            let start = at
+            switch code[at] {
+            case let .slot(slot) where Int(slot) == target.slot:
+                at += 1
+                if let name = target.field {
+                    guard at < code.count, case let .field(site) = code[at], site.name == name else { return nil }
+                    at += 1
+                }
+                guard at + 1 < code.count, case .local(index) = code[at] else { return nil }
+                at += 1
+                if case .index = code[at] {
+                    at += 1
+                } else {
+                    guard at + 2 < code.count, case let .push(.int(step)) = code[at], (-8...8).contains(step),
+                          case let .binary(op) = code[at + 1], op == .add || op == .sub, case .index = code[at + 2] else { return nil }
+                    reach = Swift.max(reach, abs(step))
+                    at += 3
+                }
+            case .local(index):
+                guard at + 2 < code.count, case .push(.int(0)) = code[at + 1],
+                      case let .binary(op) = code[at + 2], op == .eq || op == .ne else { return nil }
+                at += 3
+            default:
+                at += 1
+            }
+            if at - start > 1, (start + 1..<at).contains(where: { jumps.contains($0) }) { return nil }
+        }
+        return reach
     }
 
     private func stickyInputsChanged(_ e: Element, node: Node, changed: SlotSet) -> Bool {
@@ -6779,6 +6839,41 @@ public final class LoomRuntime {
         }
     }
 
+    private struct EditedRows {
+        let reach: Int
+        private var ranges: [Range<Int>] = []
+
+        init(reach: Int) { self.reach = reach }
+
+        mutating func replace(_ old: Range<Int>, newEnd: Int) {
+            guard reach > 0 else { return }
+            let delta = newEnd - old.upperBound
+            for i in ranges.indices {
+                let range = ranges[i]
+                let lower = range.lowerBound < old.lowerBound ? range.lowerBound : range.lowerBound >= old.upperBound ? range.lowerBound + delta : old.lowerBound
+                let upper = range.upperBound <= old.lowerBound ? range.upperBound : range.upperBound >= old.upperBound ? range.upperBound + delta : newEnd
+                ranges[i] = lower..<Swift.max(lower, upper)
+            }
+            ranges.append(old.lowerBound..<newEnd)
+            if ranges.count > 32 {
+                ranges = [ranges.reduce(ranges[0]) { Swift.min($0.lowerBound, $1.lowerBound)..<Swift.max($0.upperBound, $1.upperBound) }]
+            }
+        }
+
+        func neighbourhoods(count: Int) -> [Range<Int>] {
+            var merged: [Range<Int>] = []
+            for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                let near = (range.lowerBound - reach..<range.upperBound + reach).clamped(to: 0..<count)
+                if let last = merged.last, near.lowerBound <= last.upperBound {
+                    merged[merged.count - 1] = last.lowerBound..<Swift.max(last.upperBound, near.upperBound)
+                } else if !near.isEmpty {
+                    merged.append(near)
+                }
+            }
+            return merged
+        }
+    }
+
     private func noteStickyRow(_ node: Node, template: StickyTemplate, index: Int, locals: [Value], rows: inout StickyRows) {
         if template.hasSticky {
             for child in node.children {
@@ -6861,7 +6956,15 @@ public final class LoomRuntime {
     private func applyStickyOps(_ e: Element, node: Node, items: [Value], batch: PendingListOpBatch, changed: SlotSet) {
         guard let sections = e.sectionRows else { return }
         let template = stickyTemplate(e.node, node)
+        var edited: EditedRows?
         if stickyInputsChanged(e, node: node, changed: changed) || (batch.structural && template.readsIndex) {
+            if let neighbours = template.neighbours, !neighbours.otherDeps.intersects(changed) {
+                edited = EditedRows(reach: neighbours.reach)
+            }
+        } else {
+            edited = EditedRows(reach: 0)
+        }
+        guard var edited else {
             if batch.structural {
                 refreshSticky(e, node: node, items: items)
             } else {
@@ -6898,6 +7001,7 @@ public final class LoomRuntime {
                 }
                 if prepending { inserted.reverse(in: index..<end) }
                 rows.replace(index..<index, with: inserted, newEnd: end)
+                edited.replace(index..<index, newEnd: end)
                 first = min(first, index)
             case let .remove(index):
                 var lower = index, upper = index + 1
@@ -6908,16 +7012,24 @@ public final class LoomRuntime {
                     nextOp += 1
                 }
                 rows.replace(lower..<upper, with: StickyRows(), newEnd: lower)
+                edited.replace(lower..<upper, newEnd: lower)
                 first = min(first, lower)
             case let .move(from, to, _):
                 rows.move(from: from, to: to)
+                edited.replace(from..<(from + 1), newEnd: from)
+                edited.replace(to..<to, newEnd: to + 1)
                 first = min(first, from, to)
             case let .update(index, item, _):
                 var updated = StickyRows()
                 appendHeader(at: index, item: item, to: &updated, position: index)
                 rows.replace(index..<(index + 1), with: updated, newEnd: index + 1)
+                edited.replace(index..<(index + 1), newEnd: index + 1)
                 first = min(first, index)
             }
+        }
+        for range in edited.neighbourhoods(count: items.count) {
+            rows.replace(range, with: stickyRows(e, node: node, items: items, range: range), newEnd: range.upperBound)
+            first = min(first, range.lowerBound)
         }
         if batch.structural {
             setStickyRows(rows, on: e)

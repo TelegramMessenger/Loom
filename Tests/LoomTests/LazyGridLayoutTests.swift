@@ -210,6 +210,69 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(rows.stickyRows, [])
     }
 
+    func testHeadersThatReadNeighboursFollowListOps() throws {
+        let conditions = [
+            ("i == 0 || item.h != items[i - 1].h", true),
+            ("item.h != items[i + 1].h && show", true),
+            ("items[i - 2].h == items[i + 1].h", true),
+            ("i == 3 || items[i - 1].head", false),
+            ("i == items.count - 1 || items[i - 1].head", false),
+            ("(show ? others : items)[i - 1].head", false)
+        ]
+        for (condition, local) in conditions {
+            let document = try LoomCompiler.compile("""
+            state items = []
+            state others = [["head": true], ["head": false], ["head": true]]
+            state show = true
+            ScrollView {
+                List(spacing: 0) {
+                    for item, i in items key item.id {
+                        if \(condition) { Rect().frame(height: 24).sticky() }
+                        Rect().frame(height: 40)
+                    }
+                }
+            }
+            """)
+            func make(_ items: [Value]) -> LoomRuntime {
+                let rt = LoomRuntime(document: document, trust: .app)
+                rt.set("items", .list(items))
+                _ = rt.flush()
+                LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 320, height: 480))
+                return rt
+            }
+            var items = (0..<400).map { cell($0, h: Double($0 / 3 % 2), head: $0 % 5 == 0) }
+            let rt = make(items)
+            let rows = try forEach(rt)
+            func apply(_ ops: [LoomListOp]) throws {
+                let before = rt.stats.evaluations
+                XCTAssertTrue(rt.applyListOps("items", ops), condition)
+                _ = rt.flush()
+                if local { XCTAssertLessThan(rt.stats.evaluations - before, 100, condition) }
+                LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 320, height: 480))
+                XCTAssertEqual(rt.value(of: "items"), .list(items), condition)
+                XCTAssertEqual(rows.stickyRows, try forEach(make(items)).stickyRows, condition)
+            }
+            items.append(cell(400, h: 5))
+            try apply([.insert(at: 400, record: items[400])])
+            items.insert(cell(401, h: 6), at: 0)
+            try apply([.insert(at: 0, record: items[0])])
+            items.remove(at: 0)
+            try apply([.remove(key: 401, at: 0)])
+            items.remove(at: 200)
+            try apply([.remove(key: 200, at: 200)])
+            items.insert(items.remove(at: 10), at: 300)
+            try apply([.move(key: 10, to: 300, from: 10)])
+            items[50] = cell(51, h: 9, head: true)
+            try apply([.patch(key: 51, fields: ["h": .double(9), "head": .bool(true)], at: 50)])
+            items.insert(contentsOf: [cell(402, h: 7), cell(403, h: 7)], at: 100)
+            items.remove(at: 20)
+            items.insert(items.remove(at: 250), at: 5)
+            guard case let .record(record) = items[5], let moved = record["id"] else { return XCTFail(condition) }
+            try apply([.insert(at: 100, record: cell(402, h: 7)), .insert(at: 101, record: cell(403, h: 7)),
+                       .remove(key: 21, at: 20), .move(key: moved, to: 5, from: 250)])
+        }
+    }
+
     func testHeaderScanSkipsUnrelatedBindingsUntilRowIsRealized() throws {
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Row content", functions: [
             LoomFunction("title", ["index"], kind: .pure, access: .public, summary: "Row title")
