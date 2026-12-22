@@ -160,14 +160,12 @@ extension LoomTextKitEditor {
         guard range.length > 0 else { return false }
         let original = textStorage.attributedSubstring(from: range)
         let transformed = transform(original.string)
-        let result = NSMutableAttributedString(attributedString: original)
-        if (transformed as NSString).length == original.length {
-            result.mutableString.setString(transformed)
-            original.enumerateAttributes(in: NSRange(location: 0, length: original.length), options: []) { attributes, run, _ in
-                result.setAttributes(attributes, range: run)
-            }
-        } else {
-            result.setAttributedString(NSAttributedString(string: transformed, attributes: original.attributes(at: 0, effectiveRange: nil)))
+        let result = NSMutableAttributedString(string: transformed)
+        var start = 0
+        original.enumerateAttributes(in: NSRange(location: 0, length: original.length), options: []) { attributes, run, _ in
+            let end = transform((original.string as NSString).substring(to: NSMaxRange(run))).utf16.count
+            result.setAttributes(attributes, range: NSRange(location: start, length: end - start))
+            start = end
         }
         guard result.string != original.string else { return true }
         guard edit(.other, replacing: range, with: result, checks: true) else { return false }
