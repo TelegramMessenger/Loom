@@ -151,6 +151,25 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(runs.lineHeight, 20)
     }
 
+    func testRichTextRunBoundariesPreserveMarkByteOffsets() throws {
+        let pieces = ["🎉e", "\u{301}🪁", "中"]
+        let spans = Value.list([.record(["text": .string(pieces[0])]),
+                                .record(["text": .string(pieces[1]), "link": .string("target")]),
+                                .record(["text": .string(pieces[2]), "italic": .bool(true)])])
+        let document = try LoomCompiler.compile("state runs = []; VStack { Text(spans: runs) }")
+        let runtime = LoomRuntime(document: document, initialState: ["runs": spans])
+        _ = runtime.flush()
+        var label: Element?
+        runtime.root.forEachDescendant { if $0.kind == .text { label = $0 } }
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let content = type.content(try XCTUnwrap(label))
+        XCTAssertEqual(content.spans.map { Array($0.text.utf8) }, pieces.map { Array($0.utf8) })
+        XCTAssertEqual(content.marks.count, 1)
+        let mark = try XCTUnwrap(content.marks.first)
+        XCTAssertEqual(mark.link, "target")
+        XCTAssertEqual(mark.start..<mark.end, 5..<11)
+    }
+
     func testSourcesFeedTheirState() throws {
         let screen = try open("""
         import time
