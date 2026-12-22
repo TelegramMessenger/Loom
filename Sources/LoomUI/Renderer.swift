@@ -112,8 +112,8 @@ final class Renderer {
     private var activeCreateMargin: CGFloat = 300
     private(set) var liveLayers = 0
     private(set) var createdLayers = 0
-    private(set) var hostedPlaybackChecks = 0
-    private(set) var hostedPlaybackSkips = 0
+    var hostedPlaybackChecks = 0
+    var hostedPlaybackSkips = 0
     var lastHostedPlaybackVisible: CGRect?
     var lastHostedPlaybackGeneration = -1
     var lastHostedPlaybackBackground = false
