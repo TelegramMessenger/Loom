@@ -794,19 +794,17 @@ final class Screen: LoomRuntimeDelegate {
             preview?.zoom(nil)
             return true
         }
-        guard !state.isZoomed, let index = state.plot(e.frame.size).target(at: p) else { return false }
-        if state.shownType == .percent, options.zoomToPie {
-            let days = ChartMath.pieZoomWindow(around: index, count: state.data.count)
-            let data = ChartData(x: Array(state.data.x[days]), series: state.data.series.map {
-                ChartSeries(id: $0.id, name: $0.name, color: $0.color, darkColor: $0.darkColor, values: Array($0.values[days]))
-            })
-            let range = ChartMath.pagedRange(index: index - days.lowerBound, count: data.count)
+        guard !state.isZoomed else { return false }
+        let index = state.plot(e.frame.size).target(at: p)
+        switch state.data.zoomAction(at: index, type: state.shownType, options: options) {
+        case .none:
+            return false
+        case let .zoom(x, index):
+            runtime.performChartZoom(e, x: x, index: index)
+        case let .pie(data, range):
             state.zoom(data, range)
             preview?.zoom(data, range)
-            return true
         }
-        guard options.zoomable else { return false }
-        runtime.performChartZoom(e, x: state.data.x[index], index: index)
         return true
     }
 

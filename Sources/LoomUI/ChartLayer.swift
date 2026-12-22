@@ -486,12 +486,12 @@ final class ChartLayer: LoomLayer {
             hover(at: point)
         }
 
-        if effectiveType == .percent && options.zoomToPie, let idx = hoveredIndex, idx < data.count {
-            let window = ChartMath.pieZoomWindow(around: idx, count: data.count)
-            let zoomData = ChartData(x: Array(data.x[window]), series: data.series.map { series in
-                ChartSeries(id: series.id, name: series.name, color: series.color, darkColor: series.darkColor, values: Array(series.values[window]))
-            })
-            let newRange = ChartMath.pagedRange(index: idx - window.lowerBound, count: zoomData.count)
+        switch data.zoomAction(at: hoveredIndex, type: effectiveType, options: options) {
+        case .none:
+            return .none
+        case let .zoom(x, index):
+            return .zoom(x: x, index: index)
+        case let .pie(zoomData, newRange):
             animateTransition()
             animatedRange = nil
             pieZoom = PieZoomState(data: zoomData, range: newRange)
@@ -503,11 +503,6 @@ final class ChartLayer: LoomLayer {
             renderNow()
             return .internalHandled
         }
-
-        if options.zoomable && !isEffectivelyZoomed, let idx = hoveredIndex, idx < data.count {
-            return .zoom(x: data.x[idx], index: idx)
-        }
-        return .none
     }
 
     func plotRect() -> CGRect {
