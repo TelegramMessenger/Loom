@@ -11,6 +11,16 @@ final class OptionsTests: XCTestCase {
         XCTAssertEqual(try Options(["screen.loom", "--theme", "themes.json"]).resolvedTheme(mockTheme: "dark"), "Night")
     }
 
+    func testThemeFilesKeepTheirOriginalCase() throws {
+        let file = try Options(["screen.loom", "--theme", "Palette.JSON"])
+        XCTAssertEqual(file.theme?.lastPathComponent, "Palette.JSON")
+        XCTAssertEqual(file.resolvedTheme(mockTheme: "dark"), "Night")
+
+        let named = try Options(["screen.loom", "--theme", "My Palette.JsOn:Custom"])
+        XCTAssertEqual(named.theme?.lastPathComponent, "My Palette.JsOn")
+        XCTAssertEqual(named.resolvedTheme(mockTheme: "dark"), "Custom")
+    }
+
     func testThemeOptionUsedAsInputTextKeepsTheFixtureTheme() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

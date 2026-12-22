@@ -102,10 +102,10 @@ struct Options {
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
             case "--theme":
-                if let mark = value.range(of: ".json:") {
-                    theme = URL(fileURLWithPath: String(value[..<mark.lowerBound]) + ".json")
+                if let mark = value.range(of: ".json:", options: .caseInsensitive) {
+                    theme = URL(fileURLWithPath: String(value[..<mark.upperBound].dropLast()))
                     explicitThemeName = String(value[mark.upperBound...])
-                } else if value.hasSuffix(".json") {
+                } else if value.lowercased().hasSuffix(".json") {
                     theme = URL(fileURLWithPath: value)
                 } else {
                     explicitThemeName = value
@@ -130,10 +130,11 @@ struct Options {
             case "--preedit":
                 steps.append(Self.preedit(value))
             case "--drag", "--drop":
-                let parts = value.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-                guard parts.count == 3, !parts[2].isEmpty else { throw Failure("\(argument) needs x,y,path") }
+                let parts = value.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                let paths = parts.dropFirst(2)
+                guard !paths.isEmpty, !paths.contains("") else { throw Failure("\(argument) needs x,y,path") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
-                steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
+                steps.append(.files(v[0], v[1], Array(paths), released: argument == "--drop"))
             case "--bench": bench = value
             case "--json": report = URL(fileURLWithPath: value)
             case "--frames":
