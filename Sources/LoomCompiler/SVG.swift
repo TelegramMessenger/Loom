@@ -628,7 +628,9 @@ struct SVGBuilder {
         if let open = lower.firstIndex(of: "("), lower.hasSuffix(")") {
             let fn = lower[..<open]
             let body = lower[lower.index(after: open)..<lower.index(before: lower.endIndex)]
-            let parts = body.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" }).map { String($0) }
+            let parts = body.unicodeScalars.split(whereSeparator: {
+                $0 == "," || $0 == "/" || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{000C}"
+            }).map(String.init)
             guard parts.count >= 3 else { return nil }
             func channel(_ s: String, _ scale: Double) -> Double? {
                 if s.hasSuffix("%") { return Double(s.dropLast()).map { $0 / 100 * scale } }
