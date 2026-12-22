@@ -558,6 +558,8 @@ extension LoomCoreTextBackend {
             return !CFStringFindCharacterFromSet(text, Self.directionChanges as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
         }
 
+        private static let fillerFields: [NSAttributedString.Key: Any] = LoomFont.named("Menlo-Regular", size: 12).map { [.font: $0] } ?? [:]
+
         var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
 
         func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? {
@@ -572,7 +574,9 @@ extension LoomCoreTextBackend {
                 boundary -= 1
             }
             guard boundary > 0 else { return nil }
-            let tail = NSMutableAttributedString(string: String(repeating: " ", count: boundary - 1) + "\n")
+            var filler = [UInt8](repeating: 32, count: boundary)
+            filler[boundary - 1] = 10
+            let tail = NSMutableAttributedString(string: String(decoding: filler, as: UTF8.self), attributes: Self.fillerFields)
             tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
             return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }
@@ -1013,6 +1017,7 @@ extension LoomCoreTextBackend {
         var backgroundInks: [ColorRef] = []
         var inks: [TextInk] = []
         var hiddenBackground = false
+        var italic: (base: LoomFont, font: LoomFont)?
         let colored = rich.runs.contains { $0.color != nil || $0.link != nil || $0.emoji != nil || $0.image != nil }
         var baseFields = style.fields
         var emojiAttrs: CFDictionary?
@@ -1049,7 +1054,13 @@ extension LoomCoreTextBackend {
                 font = r
             }
             if run.style == nil || font === baseFont, run.italic {
-                font = font.italicized()
+                if let italic, italic.base === font {
+                    font = italic.font
+                } else {
+                    let base = font
+                    font = base.italicized()
+                    italic = (base, font)
+                }
             }
             if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
             if let kern = run.kern { out.addAttribute(.kern, value: CGFloat(kern), range: run.range) }
