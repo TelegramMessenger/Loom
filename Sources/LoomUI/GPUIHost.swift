@@ -59,9 +59,9 @@ final class LoomGPUIWindowSurface {
     private static let quietFrames = 20
     private static let beginBytes = 32
     private(set) weak var window: NSWindow?
-    private let surfaceLayer = LoomGPUISurfaceLayer()
+    private var surfaceLayer = LoomGPUIWindowSurface.makeSurfaceLayer()
     private let mask = LoomGPUINativeMask()
-    private let mirror = GPUIMirror()
+    private var mirror = GPUIMirror()
     private weak var root: CALayer?
     private var clock: LoomFrameClock?
     private var stopClock: (() -> Void)?
@@ -77,8 +77,13 @@ final class LoomGPUIWindowSurface {
 
     init(window: NSWindow) {
         self.window = window
-        surfaceLayer.isOpaque = false
-        surfaceLayer.anchorPoint = .zero
+    }
+
+    private static func makeSurfaceLayer() -> LoomGPUISurfaceLayer {
+        let layer = LoomGPUISurfaceLayer()
+        layer.isOpaque = false
+        layer.anchorPoint = .zero
+        return layer
     }
 
     deinit { release() }
@@ -93,7 +98,9 @@ final class LoomGPUIWindowSurface {
         handle = nil
         last = nil
         root = nil
-        mirror.reset()
+        surfaceLayer.drawableSize = CGSize(width: 1, height: 1)
+        surfaceLayer = Self.makeSurfaceLayer()
+        mirror = GPUIMirror()
     }
 
     private(set) var submitSeconds = 0.0
