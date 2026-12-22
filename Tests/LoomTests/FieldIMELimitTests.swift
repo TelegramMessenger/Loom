@@ -167,6 +167,32 @@ final class FieldIMELimitTests: XCTestCase {
         XCTAssertEqual(field.text.count, 3)
     }
 
+    func testReplaceTextKeepsItsTargetWhenThePreeditIsTrimmed() {
+        var field = LoomFieldEditor(text: "abcd", limit: 5, sessionID: 1)
+        _ = field.setSelection(utf16Start: 2, utf16End: 2, session: 1)
+        _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
+        _ = field.replaceText(utf16Start: 7, utf16End: 9, text: "x", newCursorPosition: 1, session: 1)
+        XCTAssertEqual(field.text, "abzx")
+        XCTAssertNil(field.marked)
+        XCTAssertEqual(field.utf16Selection, LoomUTF16Range(start: 4, end: 4))
+    }
+
+    func testMovingTheComposingRegionTrimsThePreeditItLeaves() {
+        var field = LoomFieldEditor(text: "abcd", limit: 5, sessionID: 1)
+        _ = field.setSelection(utf16Start: 2, utf16End: 2, session: 1)
+        _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
+        _ = field.setComposingRegion(utf16Start: 0, utf16End: 7, session: 1)
+        XCTAssertEqual(field.text, "abzhongcd")
+        XCTAssertEqual(field.markedText, "abzhong")
+
+        _ = field.setComposingRegion(utf16Start: 7, utf16End: 9, session: 1)
+        XCTAssertEqual(field.text, "abzcd")
+        XCTAssertEqual(field.markedText, "cd")
+        XCTAssertEqual(field.utf16Selection, LoomUTF16Range(start: 3, end: 3))
+        _ = field.finishComposingText(session: 1)
+        XCTAssertEqual(field.text.count, 5)
+    }
+
     func testSessionEndTrimsOverLimitPreedit() {
         var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
         _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)

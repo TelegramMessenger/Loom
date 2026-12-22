@@ -254,15 +254,27 @@ public struct LoomTextEdit: Equatable, Sendable {
     public mutating func compose(_ range: Range<Int>) {
         let range = snapped(range)
         guard !range.isEmpty else { return unmark() }
+        let excess = marked?.clamped(to: range) == marked ? nil : markedExcess
         if origin == nil { origin = snapshot }
         marked = range
+        if let excess { erase(excess) }
+        if marked?.isEmpty == true { finish() }
     }
 
-    public mutating func unmark() {
-        guard let range = marked else { return }
-        let end = range.lowerBound + fitted(self[range], range).utf16.count
-        if end < range.upperBound { erase(end..<range.upperBound) }
+    public mutating func unmark() { _ = unmark(moving: selection) }
+
+    mutating func unmark(moving range: Range<Int>) -> Range<Int> {
+        guard marked != nil else { return range }
+        let excess = markedExcess
+        if let excess { erase(excess) }
         finish()
+        return excess.map { Self.moved(range, erasing: $0) } ?? range
+    }
+
+    private var markedExcess: Range<Int>? {
+        guard let marked else { return nil }
+        let end = marked.lowerBound + fitted(self[marked], marked).utf16.count
+        return end < marked.upperBound ? end..<marked.upperBound : nil
     }
 
     public mutating func cancel() {
@@ -285,11 +297,18 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private mutating func erase(_ range: Range<Int>) {
-        func moved(_ offset: Int) -> Int { offset >= range.upperBound ? offset - range.count : min(offset, range.lowerBound) }
         splice(range, "")
-        anchor = snapped(moved(anchor))
-        caret = snapped(moved(caret))
-        marked = marked.map { moved($0.lowerBound)..<moved($0.upperBound) }
+        anchor = snapped(Self.moved(anchor, erasing: range))
+        caret = snapped(Self.moved(caret, erasing: range))
+        marked = marked.map { Self.moved($0, erasing: range) }
+    }
+
+    private static func moved(_ offset: Int, erasing range: Range<Int>) -> Int {
+        offset >= range.upperBound ? offset - range.count : min(offset, range.lowerBound)
+    }
+
+    private static func moved(_ span: Range<Int>, erasing range: Range<Int>) -> Range<Int> {
+        moved(span.lowerBound, erasing: range)..<moved(span.upperBound, erasing: range)
     }
 
     public var revertible: Bool { origin != nil || !undo.isEmpty || pendingUndo != nil }
