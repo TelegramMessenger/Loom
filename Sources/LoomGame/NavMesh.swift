@@ -315,9 +315,8 @@ public final class LoomNavMesh {
                     let rangeA = edgeCells[edgeA]
                     let polygonA = edgePolygon[edgeA]
                     let a = vertices[edgeA], b = vertices[Int(edgeNext[edgeA])]
-                    let direction = SIMD2(b.x - a.x, b.z - a.z)
+                    let direction = SIMD2(Double(b.x) - Double(a.x), Double(b.z) - Double(a.z))
                     let length = simd_length(direction)
-                    let unit = length > max(weld, 1e-6) ? direction / length : .zero
                     for j in (i + 1)..<end {
                         checks += 1
                         if checks > Self.maxPairChecks { break scan }
@@ -327,7 +326,7 @@ public final class LoomNavMesh {
                         let rangeB = edgeCells[edgeB]
                         if Int(max(rangeA.x, rangeB.x)) != x || Int(max(rangeA.y, rangeB.y)) != z { continue }
                         guard let portal = portal(a, b, vertices[edgeB], vertices[Int(edgeNext[edgeB])],
-                                                  length: length, unit: unit) else { continue }
+                                                  length: length, direction: direction) else { continue }
                         pairSource.append(polygonA)
                         pairTarget.append(polygonB)
                         pairLeft.append(portal.left)
@@ -395,36 +394,49 @@ public final class LoomNavMesh {
     }
 
     private func portal(_ a1: SIMD3<Float>, _ b1: SIMD3<Float>, _ a2: SIMD3<Float>, _ b2: SIMD3<Float>,
-                        length: Float, unit: SIMD2<Float>) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
-        let weldSquared = weld * weld
-        if simd_distance_squared(a1, b2) <= weldSquared && simd_distance_squared(b1, a2) <= weldSquared {
-            return (b1, a1)
-        }
-        guard length > weld, length > 1e-6 else { return nil }
-        let other = SIMD2(b2.x - a2.x, b2.z - a2.z)
-        guard simd_dot(unit, other) < 0 else { return nil }
-        let offsetA = SIMD2(a2.x - a1.x, a2.z - a1.z)
-        let offsetB = SIMD2(b2.x - a1.x, b2.z - a1.z)
-        let distanceA = unit.x * offsetA.y - unit.y * offsetA.x
-        let distanceB = unit.x * offsetB.y - unit.y * offsetB.x
-        guard abs(distanceA) <= weld, abs(distanceB) <= weld else { return nil }
-        let projectionA = simd_dot(unit, offsetA)
-        let projectionB = simd_dot(unit, offsetB)
-        let start = max(0, min(projectionA, projectionB))
-        let end = min(length, max(projectionA, projectionB))
-        guard end - start > weld else { return nil }
-        let span = projectionA - projectionB
-        guard abs(span) > 1e-9 else { return nil }
-        func heights(_ t: Float) -> (Float, Float) {
-            let first = a1.y + (b1.y - a1.y) * (t / length)
-            let second = b2.y + (a2.y - b2.y) * ((t - projectionB) / span)
+                        length: Double, direction: SIMD2<Double>) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
+        if a1 == b2 && b1 == a2 { return (b1, a1) }
+        let tolerance = Double(weld)
+        guard length > max(tolerance, 1e-6) else { return nil }
+        let offsetA = SIMD2(Double(a2.x) - Double(a1.x), Double(a2.z) - Double(a1.z))
+        let offsetB = SIMD2(Double(b2.x) - Double(a1.x), Double(b2.z) - Double(a1.z))
+        let distanceA = direction.x * offsetA.y - direction.y * offsetA.x
+        let distanceB = direction.x * offsetB.y - direction.y * offsetB.x
+        guard abs(distanceA) <= tolerance * length, abs(distanceB) <= tolerance * length else { return nil }
+        let lengthSquared = simd_length_squared(direction)
+        let projectionA = simd_dot(direction, offsetA) / lengthSquared
+        let projectionB = simd_dot(direction, offsetB) / lengthSquared
+        let start = max(0, projectionB), end = min(1, projectionA)
+        guard (end - start) * length > tolerance else { return nil }
+
+        func heights(_ t: Double) -> (Double, Double) {
+            let u = (t - projectionB) / (projectionA - projectionB)
+            let first = Double(a1.y) + (Double(b1.y) - Double(a1.y)) * t
+            let second = Double(b2.y) + (Double(a2.y) - Double(b2.y)) * u
             return (first, second)
         }
         let (startFirst, startSecond) = heights(start)
         let (endFirst, endSecond) = heights(end)
-        guard abs(startFirst - startSecond) <= climb, abs(endFirst - endSecond) <= climb else { return nil }
-        let right = SIMD3(a1.x + unit.x * start, max(startFirst, startSecond), a1.z + unit.y * start)
-        let left = SIMD3(a1.x + unit.x * end, max(endFirst, endSecond), a1.z + unit.y * end)
+        let gap = startFirst - startSecond
+        let change = (endFirst - endSecond) - gap
+        let limit = Double(climb)
+        var low = start, high = end
+        if change == 0 {
+            guard abs(gap) <= limit else { return nil }
+        } else {
+            let lower = (-limit - gap) / change
+            let upper = (limit - gap) / change
+            low = start + (end - start) * max(0, min(lower, upper))
+            high = start + (end - start) * min(1, max(lower, upper))
+            guard (high - low) * length > tolerance else { return nil }
+        }
+        func point(_ t: Double) -> SIMD3<Float> {
+            let (first, second) = heights(t)
+            return SIMD3(Float(Double(a1.x) + direction.x * t), Float(max(first, second)),
+                         Float(Double(a1.z) + direction.y * t))
+        }
+        let left = point(high), right = point(low)
+        guard Self.flatDistanceSquared(left, right) > 0 else { return nil }
         return (left, right)
     }
 
