@@ -156,7 +156,9 @@ impl Shaper<'_> {
 
     fn style_at(&self, index: usize) -> Style {
         let i = self.spans.partition_point(|s| s.range.end <= index).min(self.spans.len() - 1);
-        Style { attachment: None, ..self.spans[i].style.clone() }
+        let mut nearest = self.spans[..=i].iter().rev().chain(&self.spans[i..]);
+        let span = nearest.find(|s| s.style.attachment.is_none()).unwrap_or(&self.spans[i]);
+        Style { attachment: None, ..span.style.clone() }
     }
 
     fn ellipsis(&self, x: f32, index: usize) -> Segment {
@@ -477,6 +479,27 @@ mod fitting_paragraph_tests {
         assert_eq!(clipped.lines[0].range, 0..1);
         assert_eq!(elided.lines[0].range, 0..2);
         assert!(elided.lines[0].width > clipped.lines[0].width);
+    }
+
+    fn ellipsis_ink(before: &CStr, after: &CStr, mode: u32) -> Hsla {
+        let system = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem));
+        install(Rc::new(WindowTextSystem::new(Arc::new(system))));
+        loom_text_begin();
+        loom_text_span(before.into(), c"test".into(), 10., 400., 0, 0xff0000ff, 0, 0.);
+        loom_text_attachment(c"⭐".into(), 10., 20.);
+        loom_text_span(after.into(), c"test".into(), 10., 400., 0, 0x00ff00ff, 0, 0.);
+        let id = loom_text_end(40., 1, mode, 0.);
+        let block = block(id).unwrap();
+        loom_text_free(id);
+        let mut segments = block.lines[0].segments.iter();
+        let ellipsis = segments.find(|s| s.len == 0 && s.layout.is_some()).unwrap();
+        ellipsis.styles[0].1.color
+    }
+
+    #[test]
+    fn an_ellipsis_cut_at_an_attachment_takes_the_ink_of_the_nearest_text() {
+        let inks = (ellipsis_ink(c"aaaa", c"bbbb", 0), ellipsis_ink(c"", c"bbbbbbbb", 2));
+        assert_eq!(inks, (rgba(0xff0000ff).into(), rgba(0x00ff00ff).into()));
     }
 }
 
