@@ -44,4 +44,15 @@ final class MarkdownMarkerTests: XCTestCase {
         XCTAssertTrue(marked.runs.contains { $0.code })
         XCTAssertEqual(LoomSpans.parse(spans("a **b** ", "[c](d)"), markdown: LoomMarkdown.linksOnly, boldInk: nil).string, "a **b** c")
     }
+
+    func testUnmatchedBracketsKeepLaterSpoilersHidden() {
+        for marker in ["[", "[a](", "`", "]", ")"] {
+            for count in [1, 9, 2_000] {
+                let rich = LoomRichMarkdown.parse(String(repeating: marker, count: count) + " nobody saw this ending coming at all: ||secret||")
+                let units = Array(rich.string.utf16)
+                let hidden = rich.runs.filter(\.spoiler).map { String(decoding: units[$0.location..<($0.location + $0.length)], as: UTF16.self) }
+                XCTAssertEqual(hidden, ["secret"], "\(count) of \(marker)")
+            }
+        }
+    }
 }

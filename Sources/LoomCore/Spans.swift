@@ -720,6 +720,7 @@ public enum LoomRichMarkdown {
         var searchBudget = min(s.count, 1 << 20) * 8
         var bold = false, strike = false, italic = false, spoiler = false
         var unclosedLengths: Set<Int> = []
+        var reached: [UInt16: Int] = [:]
 
         func style() -> LoomRun {
             var r = LoomRun(location: out.count, length: 0)
@@ -744,16 +745,22 @@ public enum LoomRichMarkdown {
         }
         func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c }
         func isSpace(at i: Int) -> Bool { i < 0 || i >= s.count || Unicode.Scalar(s[i])?.properties.isWhitespace == true }
-        func find(_ marker: [UInt16], from: Int, skipsEscapes: Bool = true, closing: Bool = false) -> Int? {
+        func find(_ marker: [UInt16], from: Int, closing: Bool = false) -> Int? {
             var j = from
             while searchBudget > 0, j <= s.count - marker.count {
                 searchBudget -= 1
-                if skipsEscapes, s[j] == backslash { j += 2; continue }
+                if s[j] == backslash { j += 2; continue }
                 if closing, marker.count == 1, pair(star, at: j) { j += 2; continue }
                 if s[j..<j + marker.count].elementsEqual(marker), !closing || !isSpace(at: j - 1) { return j }
                 j += 1
             }
             return nil
+        }
+        func next(_ unit: UInt16, from: Int) -> Int? {
+            var j = max(from, reached[unit] ?? 0)
+            while j < s.count, s[j] != unit { j += 1 }
+            reached[unit] = j
+            return j < s.count ? j : nil
         }
         func toggles(_ marker: [UInt16], at i: Int, isOpen: Bool) -> Bool {
             if isOpen { return !isSpace(at: i - 1) }
@@ -772,7 +779,7 @@ public enum LoomRichMarkdown {
                 i += 2
                 continue
             }
-            if c == tick, let close = find([tick], from: i + 1, skipsEscapes: false), close > i + 1 {
+            if c == tick, let close = next(tick, from: i + 1), close > i + 1 {
                 var r = style()
                 r.mono = true
                 r.code = true
@@ -801,9 +808,9 @@ public enum LoomRichMarkdown {
                 i += 1
                 continue
             }
-            if c == open, let close = find([93], from: i + 1, skipsEscapes: false),
+            if c == open, let close = next(93, from: i + 1),
                close + 1 < s.count, s[close + 1] == 40,
-               let first = find([41], from: close + 2, skipsEscapes: false) {
+               let first = next(41, from: close + 2) {
                 let end = targets.end(in: s, open: close + 1, firstClose: first)
                 var r = style()
                 r.link = String(decoding: s[(close + 2)..<end], as: UTF16.self)
