@@ -2609,8 +2609,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             reusableMedia = [:]
         }
         for (id, e) in renderer.controls where e.kind == .textField && !renderer.nativeKinds.contains(e.kind) {
-            let raisedParent = raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e)
-            let raisedSpace = (raisedParent as? LoomRaisedView)?.space
+            let presentationHost = renderer.presentationHost(for: e)
+            let raisedParent = (presentationHost as NSView?) ?? (raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e))
+            let raisedSpace = presentationHost?.layer ?? (raisedParent as? LoomRaisedView)?.space
             let container = hostedViewsFollowScroll && raisedParent == nil ? mediaContainer(for: e, placed: &placedContainers) : nil
             guard let rect = container.flatMap({ renderer.layerFrame(e, in: $0.content) }) ?? raisedSpace.flatMap({ renderer.layerFrame(e, in: $0) }) ?? renderer.layerFrameInRoot(e) else { continue }
             live.insert(id)
@@ -2657,6 +2658,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             let parent: NSView = raisedParent ?? container?.view.document ?? self
             if field.superview !== parent {
+                if let editor = field.currentEditor() {
+                    selection = editor.selectedRange
+                    field.stringValue = editor.string
+                    _ = field.abortEditing()
+                }
                 if parent === self, let raisedView { addSubview(field, positioned: .below, relativeTo: raisedView) } else { parent.addSubview(field) }
             }
             let stamp = NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: .zero)
