@@ -114,6 +114,20 @@ extension Codegen {
         max(1, (total - 2 * margin + spacing) / (cell + spacing))
     }
 
+    func atlasLayout(_ values: [String: Value], _ keyword: String, imageWidth: Int?, cell: Int, _ loc: Location) throws -> (columns: Int, margin: Int, spacing: Int) {
+        func inset(_ label: String) throws -> Int {
+            guard let value = values[label] else { return 0 }
+            guard let n = value.asInt, (0...1024).contains(n) else { throw error("\(keyword) \(label): is 0…1024 pixels", loc) }
+            return n
+        }
+        let margin = try inset("margin"), spacing = try inset("spacing")
+        guard let columns = values["columns"]?.asInt ?? imageWidth.map({ Codegen.atlasGridCount(total: $0, cell: cell, margin: margin, spacing: spacing) }) else {
+            throw error("\(keyword) columns: is required for an image atlas", loc)
+        }
+        guard (1...4096).contains(columns) else { throw error("\(keyword) columns: is 1…4096", loc) }
+        return (columns, margin, spacing)
+    }
+
     func pixelArt(_ values: [String: Value], _ loc: Location) throws -> LoomPixelArt {
         try checkLabels(values, Codegen.pixelsLabels, "pixels", loc)
         guard case let .record(p)? = values["palette"] else { throw error("pixels palette: is a record [\"a\": \"#rrggbb\", …]", loc) }
@@ -148,11 +162,7 @@ extension Codegen {
         guard let image = values["image"]?.asString, !image.isEmpty else { throw error("spritesheet image: names a pixels declaration or an image", loc) }
         guard let (fw, fh) = Codegen.size2(values["frame"], 16), fw >= 1, fh >= 1, fw <= 4096, fh <= 4096 else { throw error("spritesheet frame: is a size or [width, height]", loc) }
         let pixels = try pixelsValue(named: image, loc)
-        let margin = values["margin"]?.asInt ?? 0, spacing = values["spacing"]?.asInt ?? 0
-        let artWidth = LoomGameValues.pixels(pixels)?.width
-        guard let columns = values["columns"]?.asInt ?? artWidth.map({ Codegen.atlasGridCount(total: $0, cell: fw, margin: margin, spacing: spacing) }), columns >= 1 else {
-            throw error("spritesheet columns: is required for an image atlas", loc)
-        }
+        let (columns, margin, spacing) = try atlasLayout(values, "spritesheet", imageWidth: LoomGameValues.pixels(pixels)?.width, cell: fw, loc)
         var clips: [LoomSpriteClip] = []
         if let c = values["clips"] {
             guard case let .record(r) = c else { throw error("spritesheet clips: is a record [\"run\": [\"frames\": [0, 1], \"fps\": 10], …]", loc) }
@@ -161,14 +171,15 @@ extension Codegen {
                 for k in clip.keys where !Codegen.spriteClipLabels.contains(k) {
                     throw unknownArgumentError("clip", k, allowed: Codegen.spriteClipLabels, loc)
                 }
+                func index(_ value: Value) throws -> Int32 {
+                    guard let n = value.asInt, n >= 0, n < 65_536 else { throw error("clip \(name) frames are frame indexes 0…65535", loc) }
+                    return Int32(n)
+                }
                 let frames: [Int32]
-                if let n = clip["frames"]?.asInt {
-                    frames = [Int32(n)]
+                if let value = clip["frames"], value.asInt != nil {
+                    frames = [try index(value)]
                 } else if let l = clip["frames"]?.asList, !l.isEmpty, l.count <= LoomSpriteSheet.maxFramesPerClip {
-                    frames = try l.map { v in
-                        guard let n = v.asInt, n >= 0, n < 65_536 else { throw error("clip \(name) frames are frame indexes 0…65535", loc) }
-                        return Int32(n)
-                    }
+                    frames = try l.map(index)
                 } else {
                     throw error("clip \(name) needs frames: [index, …] (1…\(LoomSpriteSheet.maxFramesPerClip))", loc)
                 }
@@ -224,10 +235,7 @@ extension Codegen {
         let art = try pixelsValue(named: image, loc)
         if let art { pixels[image] = art }
         let decoded = LoomGameValues.pixels(art)
-        let margin = values["margin"]?.asInt ?? 0, spacing = values["spacing"]?.asInt ?? 0
-        guard let columns = values["columns"]?.asInt ?? decoded.map({ Codegen.atlasGridCount(total: $0.width, cell: tw, margin: margin, spacing: spacing) }), columns >= 1 else {
-            throw error("tilemap columns: is required for an image atlas", loc)
-        }
+        let (columns, margin, spacing) = try atlasLayout(values, "tilemap", imageWidth: decoded?.width, cell: tw, loc)
         var legend: [Character: UInt32] = [:]
         guard case let .record(lr)? = values["legend"] else { throw error("tilemap legend: maps characters to tile indexes [\"#\": 0, …]", loc) }
         for k in lr.keys {
@@ -299,6 +307,7 @@ extension Codegen {
         }
         let width = built.map(\.width).max() ?? 0, height = built.map(\.height).max() ?? 0
         guard width > 0, height > 0 else { throw error("tilemap data is empty", loc) }
+        guard width * height * built.count <= LoomTilemap.maxCells else { throw error("tilemap has more than \(LoomTilemap.maxCells) cells over all layers", loc) }
         let layers: [LoomTileLayer] = built.map { b in
             var gids = [UInt32](repeating: 0, count: width * height)
             for y in 0..<b.height { for x in 0..<b.width { gids[y * width + x] = b.gids[y * b.width + x] } }

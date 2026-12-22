@@ -747,6 +747,36 @@ final class GameCoreTests: XCTestCase {
         XCTAssertNotNil(physics.game.tilemaps[0].chunks[19]?.layer.contents)
     }
 
+    func testCompilerRejectsAssetValuesOutsideTheRuntimeLimits() throws {
+        let art = "pixels t(palette: [\"a\": \"#ff0000\"], size: [2, 4], data: \"aa\\naa\\naa\\naa\")\n"
+        func sheet(_ arguments: String) -> String {
+            "import p2d\n" + art + "spritesheet s(image: \"t\", frame: 2, \(arguments))\nPhysics { Sprite(\"s\") }"
+        }
+        func map(_ arguments: String) -> String {
+            "import p2d\n" + art + "tilemap m(tileset: \"t\", tile: 2, legend: [\"#\": 0], \(arguments))\nPhysics { Tilemap(\"m\") }"
+        }
+        func assertMessage(_ source: String, _ message: String, line: UInt = #line) {
+            XCTAssertThrowsError(try LoomCompiler.compile(source), line: line) { XCTAssertTrue("\($0)".contains(message), "\($0)", line: line) }
+        }
+        for frame in ["3000000000", "-1", "65536"] {
+            assertMessage(sheet("clips: [\"idle\": [\"frames\": \(frame)]]"), "frame indexes 0…65535")
+        }
+        for label in ["margin", "spacing"] {
+            for value in ["-2", "1025", "5000000000000000000"] {
+                assertMessage(sheet("\(label): \(value)"), "spritesheet \(label): is 0…1024 pixels")
+                assertMessage(map("\(label): \(value), data: \"#\""), "tilemap \(label): is 0…1024 pixels")
+            }
+        }
+        for columns in ["0", "4097", "9000000000000000000"] {
+            assertMessage(sheet("columns: \(columns)"), "spritesheet columns: is 1…4096")
+            assertMessage(map("columns: \(columns), data: \"#\""), "tilemap columns: is 1…4096")
+        }
+        let wide = String(repeating: "#", count: 1025), tall = Array(repeating: "#", count: 1024).joined(separator: "\\n")
+        assertMessage(map("layers: [\"a\": \"\(wide)\", \"b\": \"\(tall)\"]"), "cells over all layers")
+        XCTAssertNoThrow(try LoomCompiler.compile(sheet("margin: 0, spacing: 1024, columns: 4096, clips: [\"idle\": [\"frames\": 65535]]")))
+        XCTAssertNoThrow(try LoomCompiler.compile(map("layers: [\"a\": \"#\", \"b\": \"##\"]")))
+    }
+
     func testUntrustedTilemapBudgetsAndNoPerFrameGrowth() throws {
         let rows = (0..<64).map { y in String(repeating: y % 7 == 0 ? "#" : ".", count: 256) }.joined(separator: "\n")
         let source = """
