@@ -155,6 +155,53 @@ final class AudioEngineTests: XCTestCase {
         }
     }
 
+    func testAudioConfigurationKeepsImperativeMusicUntilDeclaredTrackChanges() throws {
+        let names = (0..<3).map { "track\($0)-\(UUID().uuidString)" }
+        for name in names { LoomAudio.register(name: name, clip: .mono(name: name, samples: [Float](repeating: 0.25, count: 4800))) }
+        defer { names.forEach(LoomAudio.unregister) }
+        let source = """
+        import audio
+        state track = "\(names[0])"
+        state level = 1.0
+        state held = false
+        on lower() { level = level / 2 }
+        on hold() { held = !held }
+        on next() { track = "\(names[2])" }
+        Text("Music").audio(music: track, musicVolume: level, crossfade: 0, paused: held)
+        """
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        for imperative in [names[1], ""] {
+            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+            let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+            defer { plugin.detach(view) }
+            view.updateNow()
+            plugin.didRender(view)
+            XCTAssertEqual(plugin.session.currentMusic, names[0])
+
+            if imperative.isEmpty {
+                plugin.perform("audio.stopMusic", [.double(0)])
+            } else {
+                plugin.perform("audio.music", [.string(imperative), .double(0)])
+            }
+            XCTAssertEqual(plugin.session.currentMusic, imperative)
+
+            XCTAssertTrue(view.handle("lower"))
+            plugin.didRender(view)
+            XCTAssertEqual(plugin.session.settings.music, 0.5)
+            XCTAssertEqual(plugin.session.currentMusic, imperative)
+
+            for _ in 0..<2 {
+                XCTAssertTrue(view.handle("hold"))
+                plugin.didRender(view)
+                XCTAssertEqual(plugin.session.currentMusic, imperative)
+            }
+
+            XCTAssertTrue(view.handle("next"))
+            plugin.didRender(view)
+            XCTAssertEqual(plugin.session.currentMusic, names[2])
+        }
+    }
+
     func testOfflineEngineIsAvailable() {
         XCTAssertTrue(engine.offline)
         XCTAssertFalse(engine.failed)

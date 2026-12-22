@@ -223,8 +223,10 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         config.crossfade = Double(clamp(num("crossfade") ?? 1, 0, 30))
         config.loopMusic = r?["loopMusic"].map { $0.isTruthy } ?? true
         let music = r?["music"]?.asString ?? ""
+        let musicChanged = !config.musicSet || music != config.music
+        config.music = music
         config.musicSet = r?["music"] != nil
-        if config.musicSet, music != declaredMusic {
+        if config.musicSet, musicChanged, music != declaredMusic {
             declaredMusic = music
             if music.isEmpty {
                 session.stopMusic(fade: config.crossfade)
