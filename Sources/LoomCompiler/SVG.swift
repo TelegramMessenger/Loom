@@ -745,6 +745,13 @@ struct SVGBuilder {
         "audio": "audio is not supported and is ignored",
     ]
 
+    static let drawable: Set<String> = ["g", "svg", "a", "switch", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]
+
+    static func switchChoice(_ e: XMLElement) -> [XMLElement] {
+        let eligible = e.children.filter { $0.attrs["requiredExtensions"] == nil && !ignoredSilently.contains($0.name) }
+        return (eligible.first { drawable.contains($0.name) } ?? eligible.first).map { [$0] } ?? []
+    }
+
     mutating func element(_ e: XMLElement, isRoot: Bool = false, style parentStyle: SVGStyle, pending: CGAffineTransform, extra: CGAffineTransform = .identity) throws {
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
@@ -761,7 +768,7 @@ struct SVGBuilder {
             if e.name == "a" { warn("links are not followed; <a> draws as a group") }
             var inner = local
             if e.name == "svg", !isRoot { inner = nestedViewport(e, p).concatenating(local) }
-            let children = e.name == "switch" ? Array(e.children.prefix(1)) : e.children
+            let children = e.name == "switch" ? SVGBuilder.switchChoice(e) : e.children
             if opacity < 1 || clip >= 0 {
                 try spend()
                 let index = c.nodes.count
