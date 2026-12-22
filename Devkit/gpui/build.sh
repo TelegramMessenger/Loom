@@ -1,4 +1,5 @@
 set -eu
+unset CDPATH
 cd "$(dirname "$0")"
 cargo build --release --locked
 bundle=target/LoomGPUI.bundle/Contents
