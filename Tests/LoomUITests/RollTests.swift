@@ -183,4 +183,22 @@ final class RollTests: XCTestCase {
         XCTAssertEqual(clamped.0.m22, 0.3, accuracy: 1e-6)
         XCTAssertEqual(clamped.1, 0, accuracy: 1e-6)
     }
+
+    func testRollingDigitsStandWhereTheyEndInRightToLeftText() throws {
+        for text in ["57 הודעות", "הודעות 57"] {
+            let view = try makeView("VStack { Text(\"\(text)\").font(size: 32).roll(pending: true, at: 0) }")
+            let layer = try self.text(view)
+            let roll = try XCTUnwrap(layer.roll)
+            let box = try XCTUnwrap(layer.box)
+            let digits = (box.string as String).utf16.enumerated().filter { (48...57).contains($0.element) }.map(\.offset)
+            let expected = digits.map { index -> CGFloat in
+                let span = box.lines[0].visualSpans(NSRange(location: index, length: 1))[0]
+                return box.origins[0].x + (span.lowerBound + span.upperBound) / 2
+            }
+            var centres: [CGFloat] = []
+            for cell in (roll.container.sublayers ?? []).dropFirst() where !centres.contains(cell.frame.midX) { centres.append(cell.frame.midX) }
+            XCTAssertEqual(centres.count, 2, "each digit has a column of its own in \(text)")
+            for (centre, digit) in zip(centres, expected) { XCTAssertEqual(centre, digit, accuracy: 1, text) }
+        }
+    }
 }
