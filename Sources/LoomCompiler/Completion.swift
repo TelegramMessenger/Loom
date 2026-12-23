@@ -1364,9 +1364,13 @@ extension LoomCompletionData {
         let range = NSRange(location: prefix.location, length: name.end - prefix.location)
         let next = tail.dropFirst().first
         if item.insert == item.label { return (range, item.insert) }
-        if item.insert.hasPrefix(item.label + "(") {
-            return (range, next?.kind == .symbol("(") ? item.label : item.insert)
+        let block = " {  }", hasBlock = next?.kind == .symbol("{") && [.view, .component, .modifier, .timer, .keyword].contains(item.kind)
+        if hasBlock, identifier == item.label { return (range, item.label) }
+        if item.insert.hasPrefix(item.label + "(") || item.insert.hasPrefix(item.label + block) {
+            if next?.kind == .symbol("(") { return (range, item.label) }
+            return (range, hasBlock && item.insert.hasSuffix(block) ? String(item.insert.dropLast(block.count)) : item.insert)
         }
+        if item.insert == item.label + " " { return (range, ns.substring(from: name.end).hasPrefix(" ") ? item.label : item.insert) }
         if item.insert == item.label + ": ", next?.kind == .symbol(":") { return (range, item.label) }
         if item.retriggerCompletion, item.insert == item.label + ".", identifier == item.label,
            next?.kind == .symbol("."), next?.loc.offset == name.end {
