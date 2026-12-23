@@ -159,6 +159,13 @@ enum P3Collide {
         var m = P3LocalManifold()
         let dA = a1 - a0, dB = b1 - b0
         let lA = len3(dA), lB = len3(dB)
+        let (s, t) = closestSegmentSegment(a0, a1, b0, b1)
+        let pa = a0 + s * dA, pb = b0 + t * dB
+        let delta = pb - pa
+        let d = len3(delta)
+        let sep = d - rA - rB
+        guard sep <= p3SpeculativeDistance else { return m }
+        m.normal = d > 1e-9 ? delta / d : anyPerpendicular(lA > 1e-6 ? dA / lA : V3(1, 0, 0))
         if lA > 1e-6 && lB > 1e-6 {
             let uA = dA / lA, uB = dB / lB
             if abs(dot3(uA, uB)) > 0.995 {
@@ -172,26 +179,16 @@ enum P3Collide {
                         let pa = a0 + ref * t
                         let pb = closestOnLine(pa, b0, uB)
                         let delta = pb - pa
-                        let d = len3(delta)
-                        let sep = d - rA - rB
-                        if sep > p3SpeculativeDistance { continue }
-                        let n = d > 1e-9 ? delta / d : anyPerpendicular(ref)
-                        if m.count == 0 { m.normal = n }
+                        if len3(delta) - rA - rB > p3SpeculativeDistance { break }
                         let qa = pa + m.normal * rA, qb = pb - m.normal * rB
-                        m.add((qa + qb) * 0.5, sep, UInt32(k))
+                        m.add((qa + qb) * 0.5, dot3(delta, m.normal) - rA - rB, UInt32(k))
                     }
-                    if m.count > 0 { return m }
+                    if m.count == 2 { return m }
+                    m.count = 0
                 }
             }
         }
-        let (s, t) = closestSegmentSegment(a0, a1, b0, b1)
-        let pa = a0 + s * dA, pb = b0 + t * dB
-        let delta = pb - pa
-        let d = len3(delta)
-        let sep = d - rA - rB
-        guard sep <= p3SpeculativeDistance else { return m }
-        let n = d > 1e-9 ? delta / d : anyPerpendicular(lA > 1e-6 ? dA / lA : V3(1, 0, 0))
-        m.normal = n
+        let n = m.normal
         m.add((pa + n * rA + pb - n * rB) * 0.5, sep, 0)
         return m
     }
