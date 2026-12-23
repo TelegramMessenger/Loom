@@ -35,16 +35,15 @@ public final class LoomKeyframePlayer {
             return false
         }
         var pending = completion
-        var played = false
-        for target in targets {
+        var playback = LoomKeyframePlayback()
+        for (index, target) in targets.enumerated() {
             guard let layer = target.layer else { continue }
-            if view.mirrorKeyframes(of: target.carrier, onto: layer, flipped: target.flippedParent, holdsLastFrame: target.holdsLastFrame, completion: pending) {
-                played = true
+            if playback.mirrored(index, view.mirrorKeyframes(of: target.carrier, onto: layer, flipped: target.flippedParent, holdsLastFrame: target.holdsLastFrame, completion: pending)) {
                 pending = nil
             }
         }
         view.forgetKeyframeMirrors()
         pending?()
-        return played
+        return playback.played
     }
 }
