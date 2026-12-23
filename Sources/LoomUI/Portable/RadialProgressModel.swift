@@ -196,6 +196,54 @@ struct RadialProgressModel {
     var horizon: Double {
         [ring.progressTrack?.end, ring.alphaTrack?.end, morphTrack?.end, swapTrack?.end, flowTrack.map { $0.end + 0.3 }].compactMap { $0 }.max() ?? 0
     }
+
+    func frame(at time: Double, reduceMotion: Bool) -> RadialFrame {
+        var model = self
+        model.advance(to: time)
+        return RadialFrame(model, at: time, reduceMotion: reduceMotion)
+    }
+
+    func frames(from time: Double, reduceMotion: Bool) -> [RadialFrame] {
+        let ends = [flowTrack?.end, ring.progressTrack?.end, ring.alphaTrack?.end, morphTrack?.end, swapTrack?.end, horizon].compactMap { $0 }.filter { $0 > time }
+        var model = self
+        return [RadialFrame(model, at: time, reduceMotion: reduceMotion)] + Set(ends).sorted().map { end in
+            model.advance(to: end)
+            return RadialFrame(model, at: end, reduceMotion: reduceMotion)
+        }
+    }
+}
+
+struct RadialSpin: Equatable {
+    static let turn = Double(2 * CGFloat.pi / RadialProgressModel.rotationSpeed)
+
+    let begin: Double
+    let from: CGFloat
+    let duration: Double
+
+    init?(_ frames: [RadialFrame]) {
+        guard let last = frames.lastIndex(where: \.rotating) else { return nil }
+        begin = frames[last].rotationBegin
+        from = frames[last].rotationFrom
+        duration = last + 1 < frames.count ? max(0, frames[last + 1].time - begin) : .infinity
+    }
+}
+
+enum RadialRingPicture: Equatable {
+    case arc(RadialRingKey, opacity: CGFloat)
+    case cut(RadialRingKey)
+    case uncut
+    case unchanged
+
+    init(_ ring: RadialRingKey, cutout: Bool, masked: Bool, resting: Bool) {
+        if !cutout {
+            let fades = ring.alpha > 0 && ring.alpha < 1
+            self = fades ? .arc(RadialRingKey(alpha: 1, progress: ring.progress), opacity: ring.alpha) : .arc(ring, opacity: 1)
+        } else if ring.alpha > 0 || masked && !resting {
+            self = .cut(ring)
+        } else {
+            self = resting ? .uncut : .unchanged
+        }
+    }
 }
 
 struct RadialFrame {

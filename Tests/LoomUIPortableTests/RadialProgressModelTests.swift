@@ -1,3 +1,4 @@
+import LoomGeometry
 import XCTest
 @testable import LoomUI
 
@@ -47,5 +48,68 @@ final class RadialProgressModelTests: XCTestCase {
         XCTAssertEqual(path.radius, radius, accuracy: 0.0001)
         XCTAssertGreaterThan(path.total, path.entryDistance)
         XCTAssertGreaterThan(path.entryDistance, path.stemLength)
+    }
+
+    private func fetching(_ progress: CGFloat = 0.4) -> RadialProgressModel {
+        var model = RadialProgressModel()
+        model.set(RadialState(glyph: .fetching, progress: progress, force: false), animated: false, at: 0, reduceMotion: false)
+        return model
+    }
+
+    func testFramesStopAtTheEndOfEveryTrack() {
+        var model = fetching()
+        model.set(RadialState(glyph: .play, progress: 0, force: false), animated: true, at: 1, reduceMotion: false)
+        let frames = model.frames(from: 1.1, reduceMotion: false)
+        XCTAssertEqual(frames.map(\.time), frames.map(\.time).sorted())
+        XCTAssertEqual(frames.first?.time, 1.1)
+        XCTAssertEqual(frames.last?.time, model.horizon)
+        XCTAssertEqual(frames.count, 4)
+        XCTAssertEqual(frames.last?.ring.alpha, 0)
+        XCTAssertNotNil(frames.first?.old)
+        XCTAssertNil(frames.last?.old)
+        XCTAssertEqual(model.frames(from: 5, reduceMotion: false).count, 1)
+        XCTAssertEqual(model.frame(at: model.horizon, reduceMotion: false).content, .glyph(.play))
+        XCTAssertNotNil(model.swapTrack)
+    }
+
+    func testTheRingSpinsUntilTheFrameThatHidesIt() throws {
+        var model = fetching()
+        let endless = try XCTUnwrap(RadialSpin(model.frames(from: 0, reduceMotion: false)))
+        XCTAssertEqual(endless.begin, 0)
+        XCTAssertEqual(endless.duration, .infinity)
+        XCTAssertEqual(RadialSpin.turn, 2)
+        model.set(RadialState(glyph: .play, progress: 0, force: false), animated: true, at: 1, reduceMotion: false)
+        let last = try XCTUnwrap(RadialSpin(model.frames(from: 1, reduceMotion: false)))
+        XCTAssertEqual(last.begin, 0)
+        XCTAssertEqual(last.duration, try XCTUnwrap(model.ring.alphaTrack).end, accuracy: 1e-9)
+        model.advance(to: 3)
+        XCTAssertNil(RadialSpin(model.frames(from: 3, reduceMotion: false)))
+        XCTAssertNil(RadialSpin([]))
+    }
+
+    func testAFlowSpinsFromTheAngleWhereTheArrowEntersTheRing() throws {
+        var model = RadialProgressModel()
+        model.set(RadialState(glyph: .remote, progress: 0, force: false), animated: false, at: 0, reduceMotion: false)
+        model.set(RadialState(glyph: .fetching, progress: 0.4, force: false), animated: true, at: 1, reduceMotion: false)
+        let spin = try XCTUnwrap(RadialSpin(model.frames(from: 1, reduceMotion: false)))
+        XCTAssertEqual(spin.begin, try XCTUnwrap(model.flowTrack).end)
+        XCTAssertEqual(spin.from, model.flowPath().entryAngle + .pi / 2, accuracy: 1e-9)
+        XCTAssertEqual(spin.duration, .infinity)
+    }
+
+    func testAFadingRingKeepsItsPictureAndAMaskIsRemovedAtRest() {
+        func picture(_ alpha: CGFloat, cutout: Bool, masked: Bool = false, resting: Bool = false) -> RadialRingPicture {
+            RadialRingPicture(RadialRingKey(alpha: alpha, progress: 0.3), cutout: cutout, masked: masked, resting: resting)
+        }
+        let full = RadialRingKey(alpha: 1, progress: 0.3), half = RadialRingKey(alpha: 0.5, progress: 0.3), none = RadialRingKey(alpha: 0, progress: 0.3)
+        XCTAssertEqual(picture(0.5, cutout: false), .arc(full, opacity: 0.5))
+        XCTAssertEqual(picture(1, cutout: false), .arc(full, opacity: 1))
+        XCTAssertEqual(picture(0, cutout: false, resting: true), .arc(none, opacity: 1))
+        XCTAssertEqual(picture(0.5, cutout: true), .cut(half))
+        XCTAssertEqual(picture(1, cutout: true, masked: true, resting: true), .cut(full))
+        XCTAssertEqual(picture(0, cutout: true, masked: true), .cut(none))
+        XCTAssertEqual(picture(0, cutout: true), .unchanged)
+        XCTAssertEqual(picture(0, cutout: true, masked: true, resting: true), .uncut)
+        XCTAssertEqual(picture(0, cutout: true, resting: true), .uncut)
     }
 }
