@@ -136,4 +136,15 @@ final class AccessibilityAdjustableTests: XCTestCase {
         XCTAssertTrue(sliders.allSatisfy { $0.accessibilityPerformIncrement() })
         XCTAssertEqual(size(view), 0.8, accuracy: 1e-9)
     }
+
+    func testABuiltInSliderAnswersItsNewValueAfterEveryStep() throws {
+        let view = try makeView("", extra: "Slider(size, step: 0.1).frame(width: 100, height: 20).margin(leading: 200, top: 20).onChange { size = newValue }.accessibility(\"Native\")")
+        let ax = try element(view, "Native")
+        XCTAssertTrue(ax.accessibilityPerformIncrement())
+        XCTAssertEqual(ax.accessibilityValue() as? Double ?? -1, 0.6, accuracy: 1e-9)
+        XCTAssertTrue(ax.accessibilityPerformIncrement())
+        XCTAssertEqual(ax.accessibilityValue() as? Double ?? -1, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(ax.accessibilityCustomActions()?.last?.handler?(), true)
+        XCTAssertEqual(ax.accessibilityValue() as? Double ?? -1, 0.6, accuracy: 1e-9)
+    }
 }
