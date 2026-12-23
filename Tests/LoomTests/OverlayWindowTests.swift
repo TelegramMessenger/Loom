@@ -22,7 +22,10 @@ final class OverlayWindowTests: XCTestCase {
         func takeOverlayKey() { events.append("key") }
     }
 
-    private final class View: OverlayViewHost {
+    private final class View: LoomHost {
+        var bounds = CGRect.zero
+        var isHidden = false
+        var childHosts: [LoomHost] { subviews }
         var frame = CGRect.zero
         weak var window: Window?
         weak var superview: View?
@@ -53,7 +56,13 @@ final class OverlayWindowTests: XCTestCase {
         }
     }
 
-    private let overlay = OverlayPresentation(content: View(), window: Window())
+    private let overlay = OverlayPresentation(
+        content: View(), window: Window(),
+        parent: \.superview, children: \.subviews, owner: \.window,
+        placeholder: { $0.overlayPlaceholder() },
+        attach: { view, host in host.attachToOverlay(view) },
+        restore: { view, home, sibling in home.restoreFromOverlay(view, above: sibling) }
+    )
     private let frame = CGRect(x: 2, y: 6, width: 10, height: 20)
 
     func testOrderingAndTakingKeyAreIndependent() {

@@ -1,18 +1,5 @@
 import Foundation
 
-package protocol OverlayViewHost: AnyObject {
-    associatedtype View: AnyObject
-    associatedtype Window: AnyObject
-    var frame: CGRect { get set }
-    var superview: View? { get }
-    var subviews: [View] { get }
-    var window: Window? { get }
-    func overlayPlaceholder() -> View
-    func attachToOverlay(_ view: View)
-    func restoreFromOverlay(_ view: View, above sibling: View?)
-    func removeFromSuperview()
-}
-
 package protocol OverlayWindowHost: AnyObject {
     associatedtype Content: AnyObject
     associatedtype Target: AnyObject
@@ -23,15 +10,35 @@ package protocol OverlayWindowHost: AnyObject {
     func takeOverlayKey()
 }
 
-package final class OverlayPresentation<View: OverlayViewHost, Window: OverlayWindowHost>
-where View.View == View, View.Window == Window, Window.Content == View, Window.Target == Window {
+package final class OverlayPresentation<View: LoomHost, Window: OverlayWindowHost>
+where Window.Content == View, Window.Target == Window {
     package let content: View
     package let window: Window
+    private let parent: (View) -> View?
+    private let children: (View) -> [View]
+    private let owner: (View) -> Window?
+    private let placeholder: (View) -> View
+    private let attach: (View, View) -> Void
+    private let restore: (View, View, View?) -> Void
     private var borrowed = BorrowedViews<View, Window>()
 
-    package init(content: View, window: Window) {
+    package init(
+        content: View, window: Window,
+        parent: @escaping (View) -> View?,
+        children: @escaping (View) -> [View],
+        owner: @escaping (View) -> Window?,
+        placeholder: @escaping (View) -> View,
+        attach: @escaping (View, View) -> Void,
+        restore: @escaping (View, View, View?) -> Void
+    ) {
         self.content = content
         self.window = window
+        self.parent = parent
+        self.children = children
+        self.owner = owner
+        self.placeholder = placeholder
+        self.attach = attach
+        self.restore = restore
     }
 
     package func show(above target: Window?, takesKey: Bool) {
@@ -43,11 +50,12 @@ where View.View == View, View.Window == Window, Window.Content == View, Window.T
 
     package func borrow(_ hosted: View, at frame: CGRect) {
         if !borrowed.contains(hosted) {
-            let contentWindow = hosted.window.flatMap { $0.contentView === hosted ? $0 : nil }
-            borrowed.borrow(hosted, frame: hosted.frame, home: hosted.superview, siblings: hosted.superview?.subviews ?? [], window: contentWindow)
-            if let contentWindow { contentWindow.contentView = hosted.overlayPlaceholder() }
+            let contentWindow = owner(hosted).flatMap { $0.contentView === hosted ? $0 : nil }
+            let home = parent(hosted)
+            borrowed.borrow(hosted, frame: hosted.frame, home: home, siblings: home.map(children) ?? [], window: contentWindow)
+            if let contentWindow { contentWindow.contentView = placeholder(hosted) }
         }
-        if hosted.superview !== content { content.attachToOverlay(hosted) }
+        if parent(hosted) !== content { attach(hosted, content) }
         hosted.frame = frame
     }
 
@@ -58,7 +66,7 @@ where View.View == View, View.Window == Window, Window.Content == View, Window.T
     }
 
     package func giveBack(_ hosted: View) {
-        guard let (place, frame) = borrowed.giveBack(hosted, siblings: \.subviews) else { return }
+        guard let (place, frame) = borrowed.giveBack(hosted, siblings: children) else { return }
         switch place {
         case let .content(window):
             window.disableScreenUpdatesUntilFlush()
@@ -68,8 +76,8 @@ where View.View == View, View.Window == Window, Window.Content == View, Window.T
         case .nowhere:
             hosted.removeFromSuperview()
             return
-        case let .above(sibling, home): home.restoreFromOverlay(hosted, above: sibling)
-        case let .bottom(home): home.restoreFromOverlay(hosted, above: nil)
+        case let .above(sibling, home): restore(hosted, home, sibling)
+        case let .bottom(home): restore(hosted, home, nil)
         }
         hosted.frame = frame
     }

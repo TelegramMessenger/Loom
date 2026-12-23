@@ -6,22 +6,6 @@ private final class LoomOverlayHostWindow: NSWindow {
     override var canBecomeKey: Bool { takesKey }
 }
 
-extension NSView: OverlayViewHost {
-    package func overlayPlaceholder() -> NSView {
-        let placeholder = NSView(frame: frame)
-        placeholder.autoresizingMask = autoresizingMask
-        return placeholder
-    }
-
-    package func attachToOverlay(_ view: NSView) {
-        addSubview(view, positioned: .above, relativeTo: nil)
-    }
-
-    package func restoreFromOverlay(_ view: NSView, above sibling: NSView?) {
-        addSubview(view, positioned: sibling == nil ? .below : .above, relativeTo: sibling)
-    }
-}
-
 extension NSWindow: OverlayWindowHost {
     package func orderOverlay(above window: NSWindow) {
         level = window.level
@@ -47,7 +31,19 @@ open class LoomOverlayPanel {
 
     package init(content: NSView, screenFrame: CGRect, level: Level) {
         window = LoomOverlayHostWindow(contentRect: screenFrame, styleMask: [.borderless], backing: .buffered, defer: false)
-        presentation = OverlayPresentation(content: content, window: window)
+        presentation = OverlayPresentation(
+            content: content, window: window,
+            parent: \.superview, children: \.subviews, owner: \.window,
+            placeholder: { hosted in
+                let placeholder = NSView(frame: hosted.frame)
+                placeholder.autoresizingMask = hosted.autoresizingMask
+                return placeholder
+            },
+            attach: { view, host in host.addSubview(view, positioned: .above, relativeTo: nil) },
+            restore: { view, home, sibling in
+                home.addSubview(view, positioned: sibling == nil ? .below : .above, relativeTo: sibling)
+            }
+        )
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
