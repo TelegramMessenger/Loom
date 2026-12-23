@@ -1,6 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 
 final class GPUIGlyph {
     let resource = GPUIMirrorResources.makeHandle()
@@ -142,7 +142,7 @@ struct GPUIFigureKey: Hashable {
 
 final class GPUIGlyphFace {
     struct Key: Hashable {
-        let font: NSFont
+        let font: CTFont
         let scale: CGFloat
         let ink: UInt32
     }
@@ -169,7 +169,7 @@ final class GPUIGlyphFace {
     }
 
     static func face(_ font: CTFont, scale: CGFloat, color: UInt32, smooth: Bool) -> GPUIGlyphFace {
-        let key = Key(font: font as NSFont, scale: scale, ink: smooth ? color | 0xFF : 0)
+        let key = Key(font: font, scale: scale, ink: smooth ? color | 0xFF : 0)
         if let face = faces[key] { return face }
         let face = GPUIGlyphFace(font, scale: scale, ink: smooth ? GPUIColor.unpacked(key.ink) : nil)
         if drawn > limit {
