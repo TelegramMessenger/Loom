@@ -28,6 +28,27 @@ pub fn rgba(c: u32) -> Rect {
     c.to_be_bytes().map(|b| b as f32 / 255.)
 }
 
+#[cfg(test)]
+mod tiling_tests {
+    use super::*;
+
+    #[test]
+    fn a_path_larger_than_the_atlas_is_drawn_and_leaves_room_for_text() {
+        let mut stage = Stage::default();
+        stage.begin([1500, 2100], 1.);
+        stage.path.move_to(0., 0.);
+        stage.path.line_to(1200., 0.);
+        stage.path.line_to(1200., 2000.);
+        stage.path.line_to(0., 2000.);
+        stage.path.close();
+        stage.raster(0xff, FillRule::Winding, None);
+        let drawn: f32 = stage.items.iter().map(|item| item[0][2] * item[0][3]).sum();
+        assert_eq!(drawn, 1200. * 2000.);
+        stage.mask([0., 0., 10., 10.], [1.; 4], &[255; 100]);
+        assert_eq!(stage.items.last().unwrap()[0], [0., 0., 10., 10.]);
+    }
+}
+
 impl Stage {
     pub fn begin(&mut self, size: [u32; 2], scale: f32) {
         self.scale = scale;
