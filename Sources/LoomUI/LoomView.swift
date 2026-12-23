@@ -1641,20 +1641,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.space = LoomRasterSpace.of(window)
     }
 
-    private var liveResizing = false
-    private var resizedWidthDuringLiveResize = false
+    private var liveResize = LoomLiveResize()
     private var frameSizeUpdateRequiresForce = false
     public var onFrameSizeChange: ((_ previous: NSSize, _ current: NSSize) -> Void)?
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
-    public var isLiveResizing: Bool { liveResizing || inLiveResize || window?.inLiveResize == true }
+    public var isLiveResizing: Bool { liveResize.isRunning || inLiveResize || window?.inLiveResize == true }
 
     public override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
-        liveResizing = true
+        liveResize.begin()
         renderer.liveResizing = true
-        resizedWidthDuringLiveResize = false
         layoutEngine.visibleResizeOnly = true
-        layoutEngine.resizeMargin = max(250, renderer.createMargin + 50)
+        layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
         textSystem.setLiveResizing(true)
         onLiveResize?(.began)
     }
@@ -1666,12 +1664,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     package func deferOffscreenRows() {
-        let scrolls = runtime.lazyForEaches.compactMap { fe -> ScrollLayer? in
-            var node = fe.layoutParent
-            while let e = node, e.kind != .scroll { node = e.layoutParent }
-            return node?.renderObject as? ScrollLayer
+        let rowsMayWait = LoomLiveResize.rowsMayWait(in: runtime.lazyForEaches) { scroll in
+            guard let layer = scroll.renderObject as? ScrollLayer else { return false }
+            return layer.glideTrack != nil || layer.revealFrom != nil || layer.activeTrail != nil || layer.hasResiduals
         }
-        if scrolls.allSatisfy({ $0.glideTrack == nil && $0.revealFrom == nil && $0.activeTrail == nil && !$0.hasResiduals }) {
+        if rowsMayWait {
             layoutEngine.visibleReflowOnly = true
         } else {
             settleOffscreenRows()
@@ -1686,24 +1683,24 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func endLiveResizeState(relayout: Bool) {
         layoutEngine.visibleReflowOnly = false
-        liveResizing = false
         renderer.liveResizing = false
         layoutEngine.visibleResizeOnly = false
         textSystem.setLiveResizing(false)
-        let hadDeferred = layoutEngine.takeDeferredResize()
-        if resizedWidthDuringLiveResize {
-            resizedWidthDuringLiveResize = false
-            textSystem.forgetWidths()
-            textSystem.dropSizedBoxes()
-            forgetWarmRanges()
-        }
-        guard relayout else { return }
-        if hadDeferred, committed {
-            update(force: true)
-        } else {
+        let end = liveResize.end(relayout: relayout, rowsWaited: layoutEngine.takeDeferredResize(), committed: committed)
+        if end.forgetsWidths { forgetTextWidths() }
+        switch end.followUp {
+        case .none: break
+        case .update: update(force: true)
+        case .refresh:
             if hasTooltips { syncTooltips() }
             schedulePrefetch()
         }
+    }
+
+    private func forgetTextWidths() {
+        textSystem.forgetWidths()
+        textSystem.dropSizedBoxes()
+        forgetWarmRanges()
     }
 
     public override func setFrameOrigin(_ newOrigin: NSPoint) {
@@ -1713,43 +1710,24 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public override func setFrameSize(_ newSize: NSSize) {
         let previous = frame.size
-        if isLiveResizing {
+        let isLive = isLiveResizing
+        if isLive {
             layoutEngine.visibleResizeOnly = true
-            layoutEngine.resizeMargin = max(250, renderer.createMargin + 50)
+            layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
         }
-        if newSize.width != previous.width {
-            if isLiveResizing {
-                if !resizedWidthDuringLiveResize {
-                    resizedWidthDuringLiveResize = true
-                    textSystem.setLiveResizing(true)
-                }
-            } else if !keepsLayoutOnResize {
-                textSystem.forgetWidths()
-                textSystem.dropSizedBoxes()
-                forgetWarmRanges()
-            }
+        switch liveResize.resizeWidth(from: previous.width, to: newSize.width, isLive: isLive, keepsLayout: keepsLayoutOnResize) {
+        case .none: break
+        case .startResizing: textSystem.setLiveResizing(true)
+        case .forgetWidths: forgetTextWidths()
         }
         super.setFrameSize(newSize)
         if newSize != previous {
-            if renderer.screenWallpapers.count > 0 {
-                for e in renderer.screenWallpapers.allObjects {
-                    e.dirty.insert(.paint)
-                    e.uniformPaint = false
-                    var p: Element? = e
-                    while let x = p { x.touched = true; p = x.parent }
-                }
-            }
-            let meta = runtime.document.meta
-            if let slot = meta["widthState"]?.asString {
-                runtime.set(slot, .int(Int(newSize.width)))
-            }
-            if let slot = meta["heightState"]?.asString {
-                runtime.set(slot, .int(Int(newSize.height)))
-            }
-            frameSizeUpdateRequiresForce = frameSizeUpdateRequiresForce || !keepsLayoutOnResize || !committed
-            let passes = renderPasses
+            if renderer.screenWallpapers.count > 0 { LoomSizeChange.repaint(renderer.screenWallpapers.allObjects) }
+            LoomSizeChange.publish(newSize, to: runtime)
+            let change = LoomSizeChange(keepsLayout: keepsLayoutOnResize, committed: committed, passes: renderPasses)
+            if change.forcesUpdate { frameSizeUpdateRequiresForce = true }
             onFrameSizeChange?(previous, newSize)
-            if onFrameSizeChange == nil || renderPasses == passes {
+            if change.needsUpdate(hasHost: onFrameSizeChange != nil, passes: renderPasses) {
                 update(force: false)
             }
             frameSizeUpdateRequiresForce = false
@@ -6333,7 +6311,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             cancelActionsUnlessReattached()
             if runtime.trust < .app { runtime.cancelPendingAwaits() }
             endLiveResizeState(relayout: false)
-        } else if !inLiveResize, liveResizing || resizedWidthDuringLiveResize || layoutEngine.visibleResizeOnly {
+        } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
             endLiveResizeState(relayout: true)
         }
         for plugin in plugins { plugin.windowChanged(self) }
