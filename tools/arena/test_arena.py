@@ -2,7 +2,10 @@ import copy
 import importlib.machinery
 import importlib.util
 import json
+import os
 import pathlib
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -292,6 +295,22 @@ class Records(unittest.TestCase):
         self.win("a#1", 10, 9)
         with self.assertRaises(SystemExit):
             self.win("a#1", 9, 8)
+
+
+class Table(unittest.TestCase):
+    def test_redirected_table_uses_utf8(self):
+        with tempfile.TemporaryDirectory() as name:
+            records = pathlib.Path(name) / "records.json"
+            records.write_text(json.dumps({"benches": {"fling": {"windows": {"commits": {
+                "median": 3, "p95": 3, "noise": 0, "round": 1, "won": []
+            }}}}}), encoding="utf-8")
+            command = [sys.executable, "-B", str(HOME / "arena"), "table", "fling", "--records", str(records)]
+            reference = subprocess.run(command, env={**os.environ, "PYTHONIOENCODING": "utf-8"}, capture_output=True, check=True)
+            result = subprocess.run(command, env={**os.environ, "PYTHONIOENCODING": "cp1251"}, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+            self.assertEqual(result.stdout, reference.stdout)
+            self.assertIn("goal ≤ 1".encode("utf-8"), result.stdout)
+            self.assertIn("–".encode("utf-8"), result.stdout)
 
 
 class Files(unittest.TestCase):
