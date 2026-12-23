@@ -82,6 +82,16 @@ final class CompilerSymbolScanTests: XCTestCase {
         XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: declaration, length: "title".utf16.count)))
     }
 
+    func testFunctionParametersStayInScopeAfterAReturnType() throws {
+        for type in ["int", "shared.Amount"] {
+            let source = "func label(amount: \(type)) -> \(type) {\n    str(amo)\n}\nText(label(1))"
+            let cursor = (source as NSString).range(of: "amo)").location + 3
+            let items = LoomCompletion.complete(source, cursor: cursor, data: LoomCompletionData()).items
+            XCTAssertEqual(items.first { $0.label == "amount" }?.signature, "let amount: \(type)")
+            XCTAssertEqual(DocumentSymbols.scan(source).locals.map(\.name), ["amount"])
+        }
+    }
+
     func testHoverInTypeAnnotationUsesTypeWithSameNamedLocal() throws {
         let source = """
         type Row { title: string }
