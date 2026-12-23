@@ -123,7 +123,7 @@ final class Painter {
         }
     }
 
-    static func pose(_ e: Element) -> Affine { Turn(e.style).pose(e.frame) }
+    static func pose(_ e: Element) -> Affine { Turn(e).pose(e.frame) }
 
     static func window(_ e: Element) -> Affine {
         var pose = pose(e), parent = e.parent
@@ -379,7 +379,7 @@ final class Painter {
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style
-        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
+        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
                                          edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), reduced: reducesMotion)
     }
 
