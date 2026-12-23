@@ -50,6 +50,13 @@ final class RasterPlanTests: XCTestCase {
         XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: 0.1 + 0.2, y: 0, width: 0.7, height: 1), from: canvas, scale: 10), .init(x: 3, y: 0, width: 7, height: 10))
     }
 
+    func testEmptyCutsStayEmptyAtFractionalPixelEdges() {
+        let canvas = CGSize(width: 8, height: 8)
+        XCTAssertNil(LoomRasterPlan.cut(CGRect(x: 0.25, y: 1, width: 0, height: 1), from: canvas, scale: 2))
+        XCTAssertNil(LoomRasterPlan.cut(CGRect(x: 1, y: 0.25, width: 1, height: 0), from: canvas, scale: 2))
+        XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: 0.25, y: 0.25, width: 0.25, height: 0.25), from: canvas, scale: 2), .init(x: 0, y: 0, width: 1, height: 1))
+    }
+
     func testACutStaysInsideTheCanvas() {
         let canvas = CGSize(width: 100, height: 50)
         XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: -20, y: 40, width: 500, height: 500), from: canvas, scale: 1), .init(x: 0, y: 40, width: 100, height: 10))
