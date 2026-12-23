@@ -48,6 +48,19 @@ final class EditorAssistantSupportTests: XCTestCase {
         XCTAssertEqual(changes.count, count, "an invalidated observation stops reporting")
     }
 
+    func testAChosenThemeAppliesWhileAScenarioIsSelected() throws {
+        let (editor, window) = makeEditor {
+            $0.themes = [("Night", .dark), ("Day", .light)]
+            $0.scenarioFile = LoomScenarioFile()
+        }
+        defer { window.close() }
+        editor.selectScenario("default")
+        editor.selectTheme(0)
+        XCTAssertEqual(try XCTUnwrap(editor.preview).theme.isDark, true)
+        editor.selectTheme(1)
+        XCTAssertEqual(try XCTUnwrap(editor.preview).theme.isDark, false)
+    }
+
     func testToolbarChecksUseTheRequestedCompilation() throws {
         let (editor, window) = makeEditor()
         defer { window.close() }
