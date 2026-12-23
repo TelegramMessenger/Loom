@@ -178,6 +178,13 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(plugin.session.stats.plays, 1)
     }
 
+    func testPublicTrustLimitsKeepTheirValues() {
+        XCTAssertEqual(LoomAudio.maxVoices, [.untrusted: 4, .user: 16, .app: 32])
+        XCTAssertEqual(LoomAudio.maxVolume, [.untrusted: 0.5, .user: 1, .app: 1])
+        XCTAssertEqual(LoomAudio.maxEmitters, [.untrusted: 8, .user: 64, .app: 256])
+        XCTAssertEqual(LoomAudioEngine.sampleRate, 48000)
+    }
+
     func testNaNDeclaredVolumeStaysFiniteAfterAudioVolume() throws {
         let source = """
         import audio
