@@ -1023,9 +1023,17 @@ extension Screen {
     func closeStaleMenu() {
         let active = Screen.isWindowActive(), left = wasActive && !active
         wasActive = active
-        if left { closeEditMenus() }
+        if left {
+            closeEditMenus()
+            cancelTabs()
+        }
         guard let menu = painter.hostMenu, left && !menu.staysInBackground || menu.opener.map(contains) != true else { return }
         menu.finish(nil)
+    }
+
+    private func cancelTabs() {
+        if painter.tabs?.cancel(self) == true { loom_host_redraw() }
+        nestedScreens.forEach { $0.cancelTabs() }
     }
 
     func closeEditMenus() {
