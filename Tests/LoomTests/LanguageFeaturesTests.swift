@@ -1060,6 +1060,48 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testATypeParameterTakesTheWiderTypeOfItsArguments() throws {
+        let declarations = """
+        state progress: double = 1.5
+        state limit: int = 1
+        state sizes: [int] = [4, 8]
+        state reply: any = nil
+        func bounded<T>(value: T, low: T, high: T) -> T = value < low ? low : (value > high ? high : value)
+        func orElse<T>(value: T?, fallback: T) -> T = value ?? fallback
+        func at<T>(rows: [T], index: int, fallback: T) -> T = rows[index] ?? fallback
+        func shown<T>(low: T, value: T, format: fn) {
+            let kept: T = value < low ? low : value
+            return format(kept)
+        }
+        func half(n: int) -> double = n / 2
+        """
+        let document = try compile("""
+        \(declarations)
+        VStack {
+            Text(str(bounded(progress, 0, limit)))
+            Text(str(bounded(limit, 0, progress)))
+            Text(str(orElse(parseDouble("2.5"), 0)))
+            Text(str(at(sizes, 2, 0.5)))
+            Text(str(orElse(reply, 0)))
+            Text(shown(0, progress, x => "\\(x) pt"))
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        XCTAssertEqual(text(runtime), ["1", "1", "2.5", "0.5", "0", "1.5 pt"])
+        runtime.set("progress", .double(0.25))
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["0.25", "0.25", "2.5", "0.5", "0", "0.25 pt"])
+        for (expression, message) in [
+            ("half(orElse(limit, progress))", "expected int, got double"),
+            ("half(orElse(progress, limit))", "expected int, got double"),
+            ("orElse(limit, \"one\")", "type parameter T is both int and string"),
+        ] {
+            XCTAssertThrowsError(try compile("\(declarations)\nText(str(\(expression)))"), expression) { error in
+                XCTAssertEqual((error as? CompileError)?.message, message, expression)
+            }
+        }
+    }
+
     func testATypeParameterTakesTheElementTypeBesideAnEmptyList() throws {
         let source = #"""
         type Note { text: string }

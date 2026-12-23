@@ -462,7 +462,9 @@ extension Codegen {
         case let (.dictionary(ak, av), .dictionary(bk, bv)):
             guard let key = commonType(ak, bk), let value = commonType(av, bv) else { return nil }
             return .dictionary(key, value)
-        default: return nil
+        default:
+            if compatible(a, with: b) { return b }
+            return compatible(b, with: a) ? a : nil
         }
     }
 
