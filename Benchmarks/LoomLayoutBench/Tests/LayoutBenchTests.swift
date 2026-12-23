@@ -41,6 +41,27 @@ final class LayoutBenchTests: XCTestCase {
         XCTAssertNil(MirrorStages(frames, encodingTimes: nil).encodingMicros)
     }
 
+    func testTheWindowOfASceneAddsNoCommit() throws {
+        let report = FileManager.default.temporaryDirectory.appendingPathComponent("layout-bench-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: report) }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--work-only", "--runs", "1", "--frames", "3000", "--scenario", "still-spinner", "--json", report.path]
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(try BenchReport.load(report).scenarios["still-spinner"]?.maxCommitsInFrame, 0)
+    }
+
+    func testAGPUIRunThatDrawsNothingFails() {
+        func result(submissions: Double) -> ScenarioResult {
+            let run = RunRecord(frames: [FrameSample()], counters: RunCounters(submissions: submissions))
+            return ScenarioResult([run], counted: run, settled: nil)
+        }
+        XCTAssertNoThrow(try result(submissions: 1).requireSubmissions(of: "chat"))
+        XCTAssertThrowsError(try result(submissions: 0).requireSubmissions(of: "chat"))
+    }
+
     private static func baseline(_ name: String) -> URL { folder.appendingPathComponent("Baselines/\(name).json") }
 
     private func check(_ arguments: [String], against baseline: String) throws {

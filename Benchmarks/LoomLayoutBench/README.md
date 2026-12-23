@@ -8,7 +8,7 @@ swift run LoomLayoutBench --backend gpui --scenario chat-glass-chrome  # one sce
 swift run LoomLayoutBench --list
 ```
 
-A plain `swift run` is a Debug build, so the tool rebuilds itself in Release with `LOOM_BENCH=1` into `.build/bench` and measures that. GPUI needs `bash Devkit/gpui/build.sh` first (`cargo` on the path), or `LOOM_GPUI_BUNDLE` set to a bundle.
+A plain `swift run` is a Debug build, so the tool rebuilds itself in Release with `LOOM_BENCH=1` into `.build/bench` and measures that. GPUI needs `bash Devkit/gpui/build.sh` first (`cargo` on the path), or `LOOM_GPUI_BUNDLE` set to a bundle. A GPUI run in which GPUI draws nothing fails, because its numbers would be those of Core Animation.
 
 | Option | Meaning |
 | --- | --- |
