@@ -34,7 +34,7 @@ extension LoomFlightDrop {
         return scale == 1 ? [fade] : [fade, Track(keyPath: "transform.scale", to: scale, curve: LoomCurve(kind: kind, duration: duration, delay: 0))]
     }
 
-    var span: Double { duration }
+    var span: Double { max(duration, fadeDuration) }
 }
 
 public struct LoomFlightLaunch {
