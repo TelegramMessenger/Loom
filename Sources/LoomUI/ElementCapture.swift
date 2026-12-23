@@ -50,17 +50,21 @@ struct LoomCapturedProperties {
         kind = classified
         let keys = LoomCaptureKeyPolicy.keys(for: kind, includeCornerCurve: includeCornerCurve)
         for key in keys { if let value = shown.value(forKey: key) { values.append((key, value)) } }
-        if let held = shown.contents {
-            let type = CFGetTypeID(held as AnyObject)
-            if LoomCaptureNodePolicy.shouldCopyRawContents(isCGImage: type == CGImage.typeID, isIOSurface: type == IOSurfaceGetTypeID()) {
-                contents = held
-            } else if let image = Self.drawn(layer) {
-                contents = image
+        contents = LoomCaptureNodePolicy.resolveContents(
+            shown.contents,
+            canReuse: {
+                let type = CFGetTypeID($0 as AnyObject)
+                return type == CGImage.typeID || type == IOSurfaceGetTypeID()
+            },
+            draw: { Self.drawn(layer) },
+            fallback: {
+                #if (DEBUG || LOOM_BENCH) && os(macOS)
+                return (layer as? TextLayer)?.gpuiText?.picture ?? (layer as? LoomGPUIOverlay)?.drawing?.picture
+                #else
+                return nil
+                #endif
             }
-        }
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if contents == nil { contents = (layer as? TextLayer)?.gpuiText?.picture ?? (layer as? LoomGPUIOverlay)?.drawing?.picture }
-        #endif
+        )
         filters = layer.filters.map { $0.map { ($0 as? NSObject)?.copy() ?? $0 } }
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if LoomHeadless.enabled { blend = layer.compositingFilter }

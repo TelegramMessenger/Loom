@@ -77,7 +77,7 @@ struct LoomShaderTextureSpec: Equatable {
     }
 
     static func valid(_ width: Int, _ height: Int) -> Bool {
-        (1...2048).contains(width) && (1...2048).contains(height) && width * height <= 1_048_576
+        LoomTexturePixels.validShaderSize(width, height)
     }
 
     static func list(_ value: Value) -> [Self]? {

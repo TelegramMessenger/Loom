@@ -491,9 +491,9 @@ public final class LoomMenuPresenter {
         openingPress = nil
         guard !isClosed else { return }
         interacted = true
-        guard dragged, let level = levels.reversed().first(where: {
+        guard let (level, row) = LoomMenuPointer.openingPressTarget(dragged: dragged, levels: levels, contains: {
             $0.content.bounds.contains($0.content.point(fromScreen: point))
-        }), let row = row(in: level, at: point) else { return }
+        }, row: { self.row(in: $0, at: point) }) else { return }
         activate(level, row: row, byMouse: true)
     }
 
@@ -596,19 +596,8 @@ public final class LoomMenuPresenter {
     }
 
     static func pointerRows(in content: LoomView, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
-        var elements: [String: Element] = [:]
-        func collect(_ element: Element) {
-            let id = element.style.id
-            if id.hasPrefix("menu."), elements[id] == nil { elements[id] = element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                collect(child)
-            }
-        }
-        collect(content.runtime.root)
-
-        return LoomMenuSubtree.pointerRows(rects: { index in
-            elements["menu.\(index)"].map { content.rect(of: $0) }
-        }, entries: entries, at: point, includingHighlight: includingHighlight)
+        LoomMenuPointer.rows(in: content.runtime.root, entries: entries, at: point, includingHighlight: includingHighlight,
+                             rect: { content.rect(of: $0) })
     }
 
     private func pointerRows(in level: Level, at screenPoint: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {

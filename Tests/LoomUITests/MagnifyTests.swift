@@ -2,6 +2,24 @@ import AppKit
 import XCTest
 @testable import LoomUI
 
+private final class PinchEvent: NSEvent {
+    private let pinchStep: CGFloat
+    private let pinchPhase: NSEvent.Phase
+    private let pinchPoint: NSPoint
+
+    init(_ step: CGFloat, _ phase: NSEvent.Phase, at point: NSPoint) {
+        (pinchStep, pinchPhase, pinchPoint) = (step, phase, point)
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var type: NSEvent.EventType { .magnify }
+    override var magnification: CGFloat { pinchStep }
+    override var phase: NSEvent.Phase { pinchPhase }
+    override var locationInWindow: NSPoint { pinchPoint }
+}
+
 final class MagnifyTests: XCTestCase {
     private func make() -> (LoomMagnifyView, NSView, NSWindow) {
         let content = NSView(frame: .zero)
@@ -132,5 +150,69 @@ final class MagnifyTests: XCTestCase {
             window.close()
         }
         XCTAssertNil(weakView)
+    }
+
+    func testLayoutForANewSizeCentersTheContentInThatSize() {
+        let (view, content, window) = make()
+        defer { window.close() }
+        view.updateLayout(size: NSSize(width: 400, height: 240), animated: false)
+        view.setFrameSize(NSSize(width: 400, height: 240))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(content.frame, NSRect(x: 120, y: 70, width: 160, height: 100))
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ point: NSPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    func testADragThatStartsOnTheLeftOrBottomEdgePans() throws {
+        let (view, content, window) = make()
+        defer { window.close() }
+        view.add(magnify: 2, for: NSPoint(x: 120, y: 80))
+        XCTAssertEqual(content.frame.origin, NSPoint(x: -120, y: -70))
+        view.mouseDown(with: try mouse(.leftMouseDown, view, NSPoint(x: 0, y: 80)))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, NSPoint(x: 30, y: 80)))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, NSPoint(x: 30, y: 80)))
+        XCTAssertEqual(content.frame.origin, NSPoint(x: -90, y: -70))
+        view.mouseDown(with: try mouse(.leftMouseDown, view, NSPoint(x: 100, y: 0)))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, NSPoint(x: 100, y: 25)))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, NSPoint(x: 100, y: 25)))
+        XCTAssertEqual(content.frame.origin, NSPoint(x: -90, y: -45))
+    }
+
+    private func wait(_ seconds: Double) {
+        let settled = expectation(description: "reports settled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { settled.fulfill() }
+        wait(for: [settled], timeout: seconds + 2)
+    }
+
+    func testAResetDropsTheSizeOfTheContentBeforeIt() throws {
+        let (view, _, window) = make()
+        defer { window.close() }
+        var sizes: [NSSize] = []
+        view.onSmartSize = { sizes.append($0) }
+        view.smartMagnify(with: try mouse(.leftMouseDown, view, NSPoint(x: 120, y: 80)))
+        view.swapView(NSView(frame: .zero))
+        wait(0.4)
+        XCTAssertEqual(sizes, [])
+        view.smartMagnify(with: try mouse(.leftMouseDown, view, NSPoint(x: 120, y: 80)))
+        wait(0.4)
+        XCTAssertEqual(sizes, [NSSize(width: 320, height: 200)])
+    }
+
+    func testACancelledPinchReportsTheZoomItLeft() {
+        let (view, content, window) = make()
+        defer { window.close() }
+        var zooms: [CGFloat] = [], sizes: [NSSize] = []
+        view.onMagnify = { zooms.append($0) }
+        view.onSmartSize = { sizes.append($0) }
+        let point = view.convert(NSPoint(x: 120, y: 80), to: nil)
+        view.magnify(with: PinchEvent(0, .began, at: point))
+        view.magnify(with: PinchEvent(1, .changed, at: point))
+        view.magnify(with: PinchEvent(0, .cancelled, at: point))
+        wait(0.5)
+        XCTAssertEqual(content.frame.size, NSSize(width: 320, height: 200))
+        XCTAssertEqual(zooms, [2])
+        XCTAssertEqual(sizes, [NSSize(width: 320, height: 200)])
     }
 }

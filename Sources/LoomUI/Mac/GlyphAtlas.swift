@@ -159,3 +159,79 @@ struct LoomGlyphAtlas {
         return .atlas(LoomGlyphAtlas(image: image, glyphs: glyphs, at: at))
     }
 }
+
+typealias LoomGlyphOutlineCell = LoomGlyphOutline<CGPath>
+typealias LoomGlyphAtlasLayout = LoomGlyphAtlasPlan<CTLine, CGPath>
+
+extension LoomGlyphOutline where Path == CGPath {
+    init?(glyph: String, font: LoomFont, scale: CGFloat) {
+        let label = LoomCoreTextBackend.Label(glyph, font: font)
+        let advance = label.size.width
+        let line = label.line
+        let path = CGMutablePath()
+        for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0, let runFont = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] else { continue }
+            let ctFont = runFont as! CTFont
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            for i in 0..<count {
+                if let outline = CTFontCreatePathForGlyph(ctFont, glyphs[i], nil) {
+                    path.addPath(outline, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x - advance / 2, ty: -positions[i].y))
+                }
+            }
+        }
+        guard !path.isEmpty else { return nil }
+        self.init(glyph: glyph, path: path, bounds: path.boundingBoxOfPath, scale: scale)
+    }
+}
+
+extension LoomGlyphAtlasPlan where Line == CTLine, Path == CGPath {
+    init?(outlines glyphs: [String], font: LoomFont, scale: CGFloat) {
+        self.init(outlines: glyphs, scale: scale) { LoomGlyphOutlineCell(glyph: $0, font: font, scale: $1) }
+    }
+
+    init?(glyphs: [String], font: LoomFont, scale: CGFloat) {
+        self.init(glyphs: glyphs, scale: scale) { glyph in
+            let line = LoomCoreTextBackend.line(glyph, font: font, ink: .white)
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+            return (line, advance, ascent, descent, CTLineGetImageBounds(line, nil))
+        }
+    }
+
+    func render() -> CGImage? {
+        guard let ctx = LoomRasterSpace.context(width: pixelWidth, height: pixelHeight) else { return nil }
+        if !outlines.isEmpty {
+            ctx.translateBy(x: 0, y: CGFloat(pixelHeight))
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            for (i, outline) in outlines.enumerated() {
+                let x = (i % columns) * cellPixels.width + originPixels.x, y = (i / columns) * cellPixels.height + originPixels.y
+                ctx.saveGState()
+                ctx.translateBy(x: CGFloat(x), y: CGFloat(y))
+                ctx.scaleBy(x: scale, y: scale)
+                ctx.translateBy(x: -outline.rect.minX, y: -outline.rect.minY)
+                ctx.addPath(outline.path)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+            return ctx.makeImage()
+        }
+        ctx.setShouldSmoothFonts(false)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.textMatrix = .identity
+        ctx.scaleBy(x: scale, y: scale)
+        for (i, line) in lines.enumerated() {
+            let c = i % columns, r = i / columns
+            let x = CGFloat(c * cellPixels.width + originPixels.x) / scale
+            let y = CGFloat(pixelHeight - r * cellPixels.height - originPixels.y) / scale
+            ctx.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(line, ctx)
+        }
+        return ctx.makeImage()
+    }
+}

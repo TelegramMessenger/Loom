@@ -3,24 +3,13 @@ import LoomCore
 
 extension LoomWallpaperLayer {
     func sourcePattern(_ name: String, source: LoomImageSource, size: CGSize, scale: CGFloat) -> CGImage? {
-        if name == patternName { return patternImage }
-        let generation = beginPattern(name)
-        var synchronous = true
-        let request = source.loadImage(name, size: size, scale: scale) { [weak self] image, _ in
-            guard let self, self.setPatternImage(image, generation: generation) else { return }
-            if !synchronous { self.redrawPattern() }
-        }
-        synchronous = false
-        if let request {
-            trackPatternRequest(generation: generation) { request.cancel() }
-        }
-        return patternImage
+        pattern.load(name, from: source, size: size, scale: scale) { [weak self] in self?.redrawPattern() }
     }
 
     private func redrawPattern() {
-        guard let args = patternArgs else { return }
+        guard let args = pattern.args else { return }
         LoomLayerTransaction.still {
-            LoomWallpaperBackground.applyPattern(self, image: patternImage, size: args.size ?? LoomWallpaperBackground.pointSize(patternImage, scale: contentsScale), tiled: args.tiled, blend: args.blend, opacity: args.opacity, fromBottom: args.fromBottom)
+            LoomWallpaperBackground.applyPattern(self, image: pattern.image, size: args.size ?? LoomWallpaperBackground.pointSize(pattern.image, scale: contentsScale), tiled: args.tiled, blend: args.blend, opacity: args.opacity, fromBottom: args.fromBottom)
         }
     }
 }
@@ -226,7 +215,7 @@ public func drawBg(_ backgroundMode: TableBackgroundMode, isDark: Bool, bubbled:
                 ctx.clear(focus(imageSize))
                 ctx.setFillColor(CGColor.black)
                 ctx.fill(focus(imageSize))
-                ctx.clip(to: focus(imageSize), mask: image.cgImage!)
+                if let mask = image.cgImage { ctx.clip(to: focus(imageSize), mask: mask) } else { ctx.clip(to: .zero) }
             }
             if colors.count > 2 {
                 let preview = LoomWallpaperGradient.preview(size: LoomWallpaperBackground.fitting(NSMakeSize(200, 100), in: NSMakeSize(32, 32)), colors: colors)

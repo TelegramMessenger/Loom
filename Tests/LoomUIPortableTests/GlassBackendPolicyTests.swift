@@ -27,3 +27,54 @@ final class GlassBackendPolicyTests: XCTestCase {
         XCTAssertEqual(stats.misses, 3)
     }
 }
+
+extension GlassBackendPolicyTests {
+    private final class Renderer {}
+
+    func testMissingRendererIsRememberedUntilInvalidation() {
+        let cache = LoomGlassRendererCache<Renderer>()
+        var attempts = 0
+        var available: Renderer?
+        func load() -> Renderer? {
+            cache.resolve(for: .gpui, find: {
+                attempts += 1
+                return available
+            }, warm: { XCTAssertTrue($0 === available) })
+        }
+
+        XCTAssertNil(load())
+        available = Renderer()
+        XCTAssertNil(load())
+        XCTAssertEqual(attempts, 1)
+        cache.invalidate()
+        XCTAssertTrue(load() === available)
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testRendererIsPublishedBeforeWarmUpAndReleasedWhenInvalidated() {
+        let cache = LoomGlassRendererCache<Renderer>()
+        var warmUps = 0
+        func cached(_ backend: LoomGlassBackend) -> Renderer? {
+            cache.resolve(for: backend, find: {
+                XCTFail("unexpected lookup")
+                return nil
+            }, warm: { _ in XCTFail("unexpected warm-up") })
+        }
+
+        XCTAssertNil(cached(.metal))
+        weak var observed: Renderer?
+        do {
+            let renderer = cache.resolve(for: .gpui, find: Renderer.init, warm: { made in
+                warmUps += 1
+                XCTAssertTrue(cached(.gpui) === made)
+            })
+            observed = renderer
+            XCTAssertTrue(cached(.gpui) === renderer)
+            XCTAssertNil(cached(.metal))
+        }
+        XCTAssertEqual(warmUps, 1)
+        XCTAssertNotNil(observed)
+        cache.invalidate()
+        XCTAssertNil(observed)
+    }
+}

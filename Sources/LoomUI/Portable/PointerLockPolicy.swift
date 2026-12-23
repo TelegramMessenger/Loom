@@ -1,3 +1,4 @@
+import Foundation
 import LoomCore
 
 enum LoomPointerLockPolicy {
@@ -87,14 +88,50 @@ enum LoomPointerLockPolicy {
         hasRotateAtPoint: @autoclosure () -> Bool
     ) -> GestureCaptureAction {
         guard containsPoint else { return .none }
+        return routeGesture(
+            kind: kind,
+            scroll: hasScrollHandlers && hasScrollHandlerAtPoint(),
+            swipe: hasSwipeAtPoint(),
+            magnify: hasPinchHandlers && hasMagnifyAtPoint(),
+            rotate: hasPinchHandlers && hasRotateAtPoint()
+        )
+    }
+
+    static func deliverCapturedGesture(
+        kind: @autoclosure () -> LoomEventKind,
+        lockedPoint: CGPoint?,
+        eventPoint: @autoclosure () -> CGPoint,
+        hasScrollHandlers: @autoclosure () -> Bool,
+        scroll: (CGPoint) -> Bool,
+        swipe: (CGPoint) -> Bool,
+        magnify: (CGPoint) -> Bool,
+        rotate: (CGPoint) -> Bool
+    ) {
+        let point = lockedPoint ?? eventPoint()
+        _ = routeGesture(
+            kind: kind(),
+            scroll: hasScrollHandlers() && scroll(point),
+            swipe: swipe(point),
+            magnify: magnify(point),
+            rotate: rotate(point)
+        )
+    }
+
+    private static func routeGesture(
+        kind: LoomEventKind,
+        scroll: @autoclosure () -> Bool,
+        swipe: @autoclosure () -> Bool,
+        magnify: @autoclosure () -> Bool,
+        rotate: @autoclosure () -> Bool
+    ) -> GestureCaptureAction {
         switch kind {
         case .scroll:
-            if hasScrollHandlers && hasScrollHandlerAtPoint() { return .scroll }
-            return hasSwipeAtPoint() ? .swipe : .none
+            if scroll() { return .scroll }
+            return swipe() ? .swipe : .none
         case .magnify:
-            return hasPinchHandlers && hasMagnifyAtPoint() ? .magnify : .none
+            return magnify() ? .magnify : .none
         case .rotate:
-            return hasPinchHandlers && hasRotateAtPoint() ? .rotate : .none
+            return rotate() ? .rotate : .none
         default:
             return .none
         }

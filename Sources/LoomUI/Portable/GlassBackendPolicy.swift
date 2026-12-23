@@ -40,3 +40,20 @@ struct LoomGlassDrawStats {
         return reported.insert(reason).inserted
     }
 }
+
+final class LoomGlassRendererCache<Renderer: AnyObject> {
+    private var resolved: Renderer??
+
+    func resolve(for backend: LoomGlassBackend, find: () -> Renderer?, warm: (Renderer) -> Void) -> Renderer? {
+        guard backend == .gpui else { return nil }
+        if let resolved { return resolved }
+        let made = find()
+        resolved = .some(made)
+        if let made { warm(made) }
+        return made
+    }
+
+    func invalidate() {
+        resolved = nil
+    }
+}

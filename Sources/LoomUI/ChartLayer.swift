@@ -30,8 +30,9 @@ final class ChartLayer: LoomLayer {
 
     private var pieZoom: ChartPieZoom?
 
-    private(set) var hoveredIndex: Int?
-    private(set) var hoveredPieSlice: Int?
+    private var pointer = ChartPointerState()
+    var hoveredIndex: Int? { pointer.index }
+    var hoveredPieSlice: Int? { pointer.pieSlice }
     private var cachedPieSlices: [ChartPieSlice] = []
     private var zoomOutButtonFrame: CGRect = .zero
 
@@ -132,8 +133,7 @@ final class ChartLayer: LoomLayer {
         visibleMask = []
         interactiveVisibleOverride = nil
         pieZoom = nil
-        hoveredIndex = nil
-        hoveredPieSlice = nil
+        pointer.clear()
         cachedPieSlices = []
         hasRenderedOnce = false
         invalidatePlot()
@@ -256,33 +256,19 @@ final class ChartLayer: LoomLayer {
     }
 
     func hover(at point: CGPoint?) {
-        guard let point, ChartHoverState.canHover(options: options, data: data) else {
-            clearHover()
-            return
-        }
         let pr = plotRect()
-        if effectiveType == .pie {
-            if let hover = ChartPieHoverPolicy.change(at: point, plotRect: pr, slices: cachedPieSlices, current: hoveredPieSlice) {
-                hoveredPieSlice = hover.slice
-                hoveredIndex = nil
-                updatePieMotion(hover)
-                renderPlotAndOverlay(plotRect: pr)
-            }
-            return
-        }
-
-        guard let hit = ChartHoverState.cartesian(at: point, plotRect: pr, type: effectiveType) else {
-            clearHover()
-            return
-        }
-        let redrawsBars = hit.redrawsBars
-        let displayed = redrawsBars ? nil : plotState.presentedViewport
-        let newIndex = hit.index(data: data, range: displayed?.range ?? effectiveRange,
-                                 stepMidpointOffset: redrawsBars || effectiveType == .step && options.dualAxis, leadingInterval: leadingInterval)
-        if newIndex != hoveredIndex {
-            hoveredIndex = newIndex
-            hoveredPieSlice = nil
-            renderOverlayAndTooltip(plotRect: pr, viewport: displayed)
+        switch pointer.move(at: point, plotRect: pr, type: effectiveType, data: data, options: options,
+                            pieSlices: cachedPieSlices, presentedRange: plotState.presentedViewport?.range,
+                            effectiveRange: effectiveRange) {
+        case .unchanged:
+            break
+        case .cleared:
+            hideHover(plotRect: pr)
+        case .pie(let hover):
+            updatePieMotion(hover)
+            renderPlotAndOverlay(plotRect: pr)
+        case .cartesian(let redrawsBars):
+            renderOverlayAndTooltip(plotRect: pr, viewport: redrawsBars ? nil : plotState.presentedViewport)
             if redrawsBars {
                 renderPlot(plotRect: pr)
             }
@@ -298,10 +284,10 @@ final class ChartLayer: LoomLayer {
     }
 
     private func clearHover() {
-        let hadHover = hoveredIndex != nil || hoveredPieSlice != nil
-        hoveredIndex = nil
-        hoveredPieSlice = nil
-        guard hadHover else { return }
+        if pointer.clear() { hideHover(plotRect: plotRect()) }
+    }
+
+    private func hideHover(plotRect pr: CGRect) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         hoverLineLayer?.isHidden = true
@@ -309,7 +295,6 @@ final class ChartLayer: LoomLayer {
         tooltipLayer?.isHidden = true
         lastTooltipKey = nil
         CATransaction.commit()
-        let pr = plotRect()
         if ChartHoverClearPolicy.redrawPlot(effectiveType) {
             if effectiveType == .pie {
                 updatePieMotion(ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
@@ -326,8 +311,13 @@ final class ChartLayer: LoomLayer {
     }
 
     func click(at point: CGPoint) -> ClickAction {
-        guard !options.loading, options.error.isEmpty, !data.isEmpty else { return .none }
-        switch ChartClick.onZoomOutButton(at: point, button: zoomOutButtonFrame, options: options, showsPie: pieZoom != nil) {
+        let action = ChartPointerState.click(at: point, zoomOutButton: zoomOutButtonFrame, options: options, showsPie: pieZoom != nil,
+                                             tooltipFrame: tooltipLayer.flatMap { $0.isHidden ? nil : $0.frame },
+                                             data: data, type: effectiveType) { refreshHover in
+            if refreshHover { hover(at: point) }
+            return hoveredIndex
+        }
+        switch action {
         case .closePie:
             animateTransition()
             clearHover()
@@ -340,21 +330,11 @@ final class ChartLayer: LoomLayer {
             return .internalHandled
         case .zoomOut:
             return .zoomOut
-        case .none, .openPie, .zoom:
-            break
-        }
-
-        let overTooltip = tooltipLayer.map { !$0.isHidden && $0.frame.contains(point) } ?? false
-        if !overTooltip {
-            hover(at: point)
-        }
-
-        switch ChartClick.onPlot(index: hoveredIndex, data: data, type: effectiveType, options: options) {
         case let .openPie(zoom):
             animateTransition()
             motion.clearRange()
             pieZoom = zoom
-            hoveredIndex = nil
+            pointer.clear()
             if let e = owner {
                 ChartSiblings.find(from: e).preview?.beginPieZoom(data: zoom.data, range: zoom.range)
             }
@@ -363,7 +343,7 @@ final class ChartLayer: LoomLayer {
             return .internalHandled
         case let .zoom(x, index):
             return .zoom(x: x, index: index)
-        case .none, .closePie, .zoomOut:
+        case .none:
             return .none
         }
     }

@@ -209,17 +209,15 @@ extension LoomView {
     }
 
     public func deliverCapturedGesture(_ event: LoomInputEvent) {
-        let p = pointerLockState?.point ?? convert(event.locationInWindow, from: nil)
-        switch event.eventKind {
-        case .scroll:
-            if runtime.scrollHandlers, gestureScroll(event, at: p) { return }
-            _ = swipeScrollWheel(event, at: p)
-        case .magnify:
-            _ = gestureMagnify(event, at: p)
-        case .rotate:
-            _ = gestureRotate(event, at: p)
-        default:
-            break
-        }
+        LoomPointerLockPolicy.deliverCapturedGesture(
+            kind: event.eventKind,
+            lockedPoint: pointerLockState?.point,
+            eventPoint: convert(event.locationInWindow, from: nil),
+            hasScrollHandlers: runtime.scrollHandlers,
+            scroll: { gestureScroll(event, at: $0) },
+            swipe: { swipeScrollWheel(event, at: $0) },
+            magnify: { gestureMagnify(event, at: $0) },
+            rotate: { gestureRotate(event, at: $0) }
+        )
     }
 }

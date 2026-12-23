@@ -578,6 +578,8 @@ extension LoomCoreTextBackend {
         private static let newlines = CharacterSet.newlines
         private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
 
+        private static let blankAttributes: [NSAttributedString.Key: Any] = LoomFont.named("Menlo", size: 1).map { [.font: $0] } ?? [:]
+
         var startsWithLetter: Bool {
             guard length > 0 else { return false }
             let text = CFAttributedStringGetString(storage)!
@@ -597,8 +599,6 @@ extension LoomCoreTextBackend {
             return !CFStringFindCharacterFromSet(text, Self.directionChanges as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
         }
 
-        private static let fillerFields: [NSAttributedString.Key: Any] = LoomFont.named("Menlo-Regular", size: 12).map { [.font: $0] } ?? [:]
-
         var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
 
         func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? {
@@ -613,9 +613,10 @@ extension LoomCoreTextBackend {
                 boundary -= 1
             }
             guard boundary > 0 else { return nil }
-            var filler = [UInt8](repeating: 32, count: boundary)
-            filler[boundary - 1] = 10
-            let tail = NSMutableAttributedString(string: String(decoding: filler, as: UTF8.self), attributes: Self.fillerFields)
+            let blank = NSMutableString(capacity: length)
+            CFStringPad(blank, " " as CFString, boundary - 1, 0)
+            blank.append("\n")
+            let tail = NSMutableAttributedString(string: blank as String, attributes: Self.blankAttributes)
             tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
             return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }
@@ -1056,7 +1057,6 @@ extension LoomCoreTextBackend {
         var backgroundInks: [ColorRef] = []
         var inks: [TextInk] = []
         var hiddenBackground = false
-        var italic: (base: LoomFont, font: LoomFont)?
         let colored = rich.runs.contains { $0.color != nil || $0.link != nil || $0.emoji != nil || $0.image != nil }
         var baseFields = style.fields
         var emojiAttrs: CFDictionary?
@@ -1093,13 +1093,7 @@ extension LoomCoreTextBackend {
                 font = r
             }
             if run.style == nil || font === baseFont, run.italic {
-                if let italic, italic.base === font {
-                    font = italic.font
-                } else {
-                    let base = font
-                    font = base.italicized()
-                    italic = (base, font)
-                }
+                font = font.italicized()
             }
             if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
             if let kern = run.kern { out.addAttribute(.kern, value: CGFloat(kern), range: run.range) }

@@ -5,8 +5,6 @@ typealias LoomSampledTrack = LoomSampledKeyframeTrack<LoomLayer>
 
 final class LoomSampledKeyframes {
     static var enabled = true
-    static let tracks = ["opacity", "x", "y"]
-
     weak var renderer: Renderer?
     private var tracks: [ObjectIdentifier: LoomSampledTrack] = [:]
     private var anchors: [ObjectIdentifier: (LoomKeyframeTimeline, CFTimeInterval)] = [:]
@@ -121,15 +119,9 @@ extension Renderer {
     func sampleKeyframes(_ e: Element, _ l: LoomLayer, _ k: LoomKeyframes) -> LoomKeyframes? {
         guard LoomSampledKeyframes.enabled, k.canBeSampled(scrubbed: e.style.scrub != nil),
               let view = hostView as? LoomView, view.trust != .untrusted else { return nil }
-        var channels: [LoomSampledTrack.Channel] = []
-        var rest = k
-        rest.sampled = false
-        for track in LoomSampledKeyframes.tracks {
-            guard let values = k.values[track] else { continue }
-            let sign: Double = track == "x" && e.mirroredInParent ? -1 : 1
-            channels.append(.init(name: track, track: LoomKeyframeTrack(values.map { $0 * sign }, in: k, named: track)))
-            rest.values[track] = nil
-        }
+        let split = LoomSampledTrack.splitChannels(k, mirrored: e.mirroredInParent)
+        let channels = split.channels
+        var rest = split.rest
         var frameKeys: [Double] = []
         var frames: [Any] = []
         if let texts = k.lists["text"], let text = l as? TextLayer, (text.box?.string.length ?? 0) == 0, text.glyphs == nil, text.textTrack == nil, !TextLayer.reducesMotion(),
@@ -142,7 +134,8 @@ extension Renderer {
         guard !channels.isEmpty || !frames.isEmpty else { return nil }
         var group: LoomSampledTrack.Group?
         if let copies = k.copies, !frames.isEmpty, let text = l as? TextLayer, let y = channels.first(where: { $0.name == "y" })?.track, y.values.count == copies.spacing.count,
-           let texts = k.lists["text"], let copyFrames = textFrames(e, text, texts, color: ColorRef(copies.color).map { theme.color($0, default: "secondary") } ?? theme.color(nil, default: "secondary")) {
+           let texts = k.lists["text"], let copyFrames = textFrames(e, text, texts, color: ColorRef(copies.color).map { theme.color($0, default: "secondary") } ?? theme.color(nil, default: "secondary")),
+           let copyChannels = LoomSampledTrack.copyChannels(copies, alongside: y) {
             let makeLayer = {
                 let c = LoomPlaneLayer.make()
                 c.anchorPoint = .zero
@@ -153,26 +146,13 @@ extension Renderer {
                 return c
             }
             let head = makeLayer()
-            let others = (1 ..< copies.count).map { _ in makeLayer() }
-            func weight(_ n: Int, _ i: Int) -> Double { n >= 0 && n < copies.weights.count && i < copies.weights[n].count ? copies.weights[n][i] : 0 }
-            let offsets = (1 ..< copies.count).map { i in
-                LoomSampledTrack.Channel(name: "copy", track: LoomKeyframeTrack(copies.spacing.indices.map { j in
-                    let n = Int(copies.counts[j].rounded())
-                    return n > 1 ? -copies.spacing[j] * min(1, Double(i) / Double(n - 1)) : 0
-                }, alongside: y))
-            }
-            let fades = (1 ..< copies.count).map { i in
-                LoomSampledTrack.Channel(name: "copy", track: LoomKeyframeTrack(copies.spacing.indices.map { j in
-                    let n = Int(copies.counts[j].rounded())
-                    return n > i ? copies.alpha[j] * weight(n, i) : 0
-                }, alongside: y))
-            }
+            let others = copyChannels.offsets.map { _ in makeLayer() }
             LoomLayerTransaction.still {
                 text.addSublayer(head)
                 others.forEach { text.addSublayer($0) }
                 text.opacity = 1
             }
-            group = LoomSampledTrack.Group(head: head, copies: others, frames: copyFrames, offsets: offsets, fades: fades)
+            group = LoomSampledTrack.Group(head: head, copies: others, frames: copyFrames, offsets: copyChannels.offsets, fades: copyChannels.fades)
         }
         let timed = k.limited(duration: limits.duration, repeats: limits.repeats)
         let anchor = k.since.map { l.convertTime($0, from: nil) } ?? view.animationLocalTime

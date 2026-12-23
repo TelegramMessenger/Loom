@@ -12,7 +12,16 @@ enum LoomCaptureNodePolicy {
         return .plain
     }
 
-    static func shouldCopyRawContents(isCGImage: Bool, isIOSurface: Bool) -> Bool {
-        isCGImage || isIOSurface
+    static func resolveContents<Contents>(
+        _ contents: Contents?,
+        canReuse: (Contents) -> Bool,
+        draw: () -> Contents?,
+        fallback: () -> Contents?
+    ) -> Contents? {
+        if let contents {
+            if canReuse(contents) { return contents }
+            if let drawn = draw() { return drawn }
+        }
+        return fallback()
     }
 }
