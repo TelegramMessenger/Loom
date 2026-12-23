@@ -191,6 +191,22 @@ extension LoomRasterSpace {
     }
 }
 
+extension LoomShaderState {
+    var displaySpace: CGColorSpace {
+        let w = window
+        return w?.colorSpace?.cgColorSpace ?? (w?.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace ?? LoomRasterSpace.sRGB
+    }
+
+    var window: NSWindow? {
+        var l: CALayer? = owner
+        while let x = l {
+            if let v = x.delegate as? NSView { return v.window }
+            l = x.superlayer
+        }
+        return nil
+    }
+}
+
 public final class LoomWindowScale: NSObject {
     public static let shared = LoomWindowScale()
     public static let didChange = Notification.Name("LoomWindowScaleDidChange")
