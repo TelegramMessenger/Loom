@@ -141,4 +141,8 @@ final class DocsUTF8LimitTests: XCTestCase {
         XCTAssertEqual(LoomDocText.symbols("How do I use Slider. Or format.bytes."), LoomDocText.symbols("How do I use Slider Or format.bytes"))
         XCTAssertTrue(LoomDocText.symbols("Open the Drawer.").contains("drawer"))
     }
+
+    func testSymbolsIgnoreAPeriodAfterAQuotedName() {
+        XCTAssertEqual(LoomDocText.symbols("What does `Slider`. or (`format.bytes`). do"), ["what", "does", "slider", "or", "format.bytes", "do"])
+    }
 }
