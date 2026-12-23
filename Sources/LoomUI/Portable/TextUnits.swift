@@ -2,54 +2,45 @@ import Foundation
 
 enum TextUnits {
     static func word(in string: NSString, at startIndex: Int) -> NSRange? {
-        func valid(_ c: String) -> Bool {
-            let tidy = c.trimmingCharacters(in: .alphanumerics)
-            return tidy == "" || tidy == "_" || tidy == "\u{FFFD}"
+        let alphanumerics = CharacterSet.alphanumerics
+        func isWordUnit(_ unit: unichar) -> Bool {
+            let scalar = Unicode.Scalar(unit) ?? "\u{FFFD}"
+            return scalar == "_" || scalar == "\u{FFFD}" || alphanumerics.contains(scalar)
         }
-        var prev = startIndex
-        var next = startIndex
-        var range = NSRange(location: startIndex, length: 1)
-        let char = string.substring(with: range)
-        if char == "" { return nil }
-        while valid(char) {
-            var prevValid = valid(string.substring(with: NSRange(location: prev, length: 1)))
-            var nextValid = valid(string.substring(with: NSRange(location: next, length: 1)))
-            if prevValid && prev > 0 { prev -= 1 }
-            if nextValid && next < string.length - 1 { next += 1 }
-            range.location = prevValid ? prev : prev + 1
-            range.length = next - range.location
-            if prev == 0 {
-                prevValid = false
-                if range.location == 0, !valid(string.substring(with: NSRange(location: 0, length: 1))) {
-                    range.location = 1
-                    range.length -= 1
-                }
-            }
-            if next == string.length - 1 {
-                nextValid = false
-                if valid(string.substring(with: NSRange(location: next, length: 1))) { range.length += 1 }
-            }
-            if !prevValid && !nextValid { break }
-            if prev == 0 && !nextValid { break }
-        }
-        return NSRange(location: max(range.location, 0), length: min(max(range.length, 0), string.length))
+
+        let initial = string.character(at: startIndex)
+        let single = NSRange(location: startIndex, length: 1)
+        guard isWordUnit(initial) else { return single }
+        if Unicode.Scalar(initial) == nil, string.substring(with: single).isEmpty { return nil }
+
+        var first = startIndex
+        var end = startIndex + 1
+        let length = string.length
+        while first > 0, isWordUnit(string.character(at: first - 1)) { first -= 1 }
+        while end < length, isWordUnit(string.character(at: end)) { end += 1 }
+        return NSRange(location: first, length: end - first)
     }
 
     static func paragraph(in string: NSString, at startIndex: Int) -> NSRange {
+        let length = string.length
+        let lineFeed: unichar = 0x0A
         var first = startIndex
         var last = startIndex
         var firstFound = false
         var lastFound = false
-        while (first > 0 && !firstFound) || (last < string.length - 1 && !lastFound) {
-            firstFound = string.substring(with: NSRange(location: first, length: 1)) == "\n"
-            lastFound = string.substring(with: NSRange(location: last, length: 1)) == "\n"
-            if first > 0, !firstFound { first -= 1 }
-            if last < string.length - 1, !lastFound { last += 1 }
+        while (first > 0 && !firstFound) || (last < length - 1 && !lastFound) {
+            if !firstFound {
+                firstFound = string.character(at: first) == lineFeed
+                if first > 0, !firstFound { first -= 1 }
+            }
+            if !lastFound {
+                lastFound = string.character(at: last) == lineFeed
+                if last < length - 1, !lastFound { last += 1 }
+            }
         }
-        if lastFound { last = max(min(last, string.length - 1) - 1, 0) }
-        if firstFound { first = min(first + 1, string.length - 1) }
-        let location = max(0, min(first, string.length))
-        let length = max(0, min(last + 1 - first, string.length - location))
-        return NSRange(location: location, length: length)
+        if lastFound { last = max(min(last, length - 1) - 1, 0) }
+        if firstFound { first = min(first + 1, length - 1) }
+        let location = max(0, min(first, length))
+        return NSRange(location: location, length: max(0, min(last + 1 - first, length - location)))
     }
 }
