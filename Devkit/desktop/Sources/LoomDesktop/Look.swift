@@ -37,6 +37,7 @@ final class Look {
     private var corners: (size: CGSize, radii: Radii)?
     private var text: Text?
     var changes: ShownContent?
+    var matched = false
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -76,6 +77,10 @@ final class Look {
         let border = e.kind == .segments ? 0 : Double(s.borderWidth)
         if ink == nil, border <= 0 { return .none }
         return .plain(ink, border: border, border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
+    }
+
+    func inner(_ bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX + padding.leading, y: bounds.minY + padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
     }
 
     func moves(_ e: Element) -> Bool { posed || e.rightToLeft }

@@ -50,7 +50,7 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 
 `--preedit text[@start,end]` sets marked text the way an input method does and `--commit text` commits it. A trailing `@start,end` with two numbers sets the selection in UTF-16 units. Other `@` characters stay in the marked text.
 
-A step that starts an `.animation` is drawn at its first frame. `--wait 0.1` after it shows the view on its way, and a longer wait shows where it ends.
+A step that starts an `.animation` or a `matchedGeometry` move is drawn at its first frame. `--wait 0.1` after it shows the view on its way, and a longer wait shows where it ends.
 
 `--drop x,y,path[,path]` drags files over a point and drops them, `--drag` leaves without dropping. The view under the pointer gets them through `onDropHover` and `onDrop`:
 

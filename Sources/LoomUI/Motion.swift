@@ -37,8 +37,6 @@ struct LoomKeyframeTiming {
 }
 
 extension LoomCurve {
-    static let standard = LoomCurve.spring(response: 0.5, bounce: 0)
-
     func timingFunction(_ name: String) -> CAMediaTimingFunction { LoomTiming.named(name).function }
 
     static func timingFunction(_ t: LoomTiming) -> CAMediaTimingFunction { t.function }
@@ -681,7 +679,7 @@ extension Renderer {
             CATransaction.commit()
         }
         let start = host.convert(from, from: root)
-        let curve = e.style.animationCurve ?? (animation > 0 && e.style.animation == 0 ? LoomCurve(kind: .timing("default"), duration: animation, delay: 0) : LoomCurve.standard)
+        let curve = LoomCurve.matched(own: e.style.animationCurve, duration: e.style.animation, update: animation) ?? .standard
         let position = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: start.minX + start.width * l.anchorPoint.x, y: start.minY + start.height * l.anchorPoint.y)))
         let size = curve.animation(keyPath: "bounds.size", from: NSValue(size: start.size))
         if blendingGlassGroupCount > 0 {

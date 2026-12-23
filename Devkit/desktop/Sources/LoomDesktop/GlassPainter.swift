@@ -123,6 +123,11 @@ extension Painter {
                     collect(child, t, factor)
                     continue
                 }
+                if self.look(child).matched {
+                    var host = c
+                    host.t = t
+                    arrive(child, in: host)
+                }
                 let shown = animated(child)
                 guard shown?.opacity ?? Double(s.opacity) > 0.999 else { continue }
                 let frame = shown?.frame ?? child.frame, bounds = CGRect(origin: .zero, size: frame.size)

@@ -383,6 +383,30 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(try animating(true), try animating(false))
     }
 
+    private func matching(_ grouped: Bool) throws -> [CGRect] {
+        time = 0
+        let screen = try screen("""
+        state on = false
+        ZStack(alignment: .topLeading) {
+            if on { ZStack {}.frame(width: 160, height: 40).glass(radius: 10).offset(x: 100, y: 40).matchedGeometry("pane").animation(duration: 1, curve: "linear") }
+            else { ZStack {}.frame(width: 60, height: 40).glass(radius: 10).offset(x: 20, y: 40).matchedGeometry("pane") }
+        }.frame(width: 400, height: 300)\(grouped ? ".glassGroup(spacing: 4)" : "")
+        """)
+        _ = paint(screen, at: 1)
+        screen.runtime.set("on", .bool(true))
+        return try [2, 2.5, 4].map { time in
+            let shown = paint(screen, at: time)
+            XCTAssertEqual(shown.count, 1)
+            return try XCTUnwrap(shown.first)
+        }
+    }
+
+    func testAMatchedPaneTakesItsGlassAlong() throws {
+        let alone = try matching(false)
+        XCTAssertEqual(alone, [try still(60, 20), try still(110, 60), try still(160, 100)])
+        XCTAssertEqual(try matching(true), alone)
+    }
+
     func testAFadingGroupMemberLeavesTheGroupUntilItIsOpaque() throws {
         let screen = try screen("""
         state on = false

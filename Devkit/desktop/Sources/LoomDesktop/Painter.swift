@@ -7,6 +7,9 @@ final class Painter {
     let type: Typesetter
     let images: Images
     let animations: Animations
+    let matches: LoomMatchedElements?
+    private var intoScreen = Affine()
+    var displaced = 0
     var palette: Palette { type.palette }
     var time = 0.0 {
         didSet {
@@ -32,7 +35,7 @@ final class Painter {
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     let swipes: RowSwipes
-    var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
+    var embed: ((Element, Canvas, CGRect, Radii) -> Bool)?
     private(set) var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
@@ -53,6 +56,7 @@ final class Painter {
         self.type = type
         self.images = images
         animations = Animations(document)
+        matches = LoomMatchedElements(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -62,6 +66,11 @@ final class Painter {
         presses.removeSettled(at: time)
         animations.begin(at: time, size: size)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        if let matches {
+            intoScreen = canvas.t.inverse ?? Affine()
+            matches.begin(root)
+            animations.update = matches.updateCurve
+        }
         turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.t.bounds(bounds)
@@ -72,6 +81,7 @@ final class Painter {
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
         if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
         glass.end()
+        matches?.finish()
         if let menu { paint(menu, on: canvas) }
         return wake
     }
@@ -81,6 +91,7 @@ final class Painter {
         if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
+        if let matches, matches.covers(e) { made.matched = true }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -170,7 +181,10 @@ final class Painter {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
+        if look.matched { arrive(e, in: canvas) }
         let shown = animated(e), swipe = swipes.swipe(e)
+        if shown != nil { displaced += 1 }
+        defer { if shown != nil { displaced -= 1 } }
         c.alpha *= shown?.opacity ?? look.opacity
         var beside = c
         if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
@@ -194,8 +208,12 @@ final class Painter {
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
+        func corners() -> Radii {
+            e.kind == .circle && !look.matched ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
+        }
+        if look.matched { matches?.show(e, at: LoomMatchedPlace(c.t.then(intoScreen), frame.size, corners(), opacity: beside.alpha)) }
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
-        let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
+        let radii = corners()
         switch look.surface {
         case _ where shown != nil: box(e, c, bounds, radii, shown, resting: resting)
         case .none: break
@@ -274,10 +292,19 @@ final class Painter {
         return shown.look
     }
 
-    func shown(_ e: Element) -> (look: Shown, running: Bool) {
-        let s = e.style, endless = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        return animations.shown(e, Shown(frame: e.frame, opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, endless), fill: fill(e), border: Double(s.borderWidth),
-                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)))
+    func shown(_ e: Element) -> (look: Shown, running: Bool) { animations.shown(e, settled(e)) }
+
+    private func settled(_ e: Element) -> Shown {
+        let s = e.style, look = look(e), endless = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        return Shown(frame: e.frame, opacity: Double(s.opacity), turn: Turn(s), radii: look.matched ? look.radii(e, e.frame.size) : Radii(s, endless), fill: fill(e),
+                     border: Double(s.borderWidth), edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil))
+    }
+
+    func arrive(_ e: Element, in host: Canvas) {
+        guard let matches, matches.isNew(e) else { return }
+        let end = settled(e)
+        guard let arrival = matches.arrival(of: e, reducesMotion: reducesMotion || animations.still), let start = arrival.source.start(of: end, in: host, into: intoScreen) else { return animations.place(e, end) }
+        animations.place(e, end, from: start, arrival.curve)
     }
 
     private func contentBounds(_ e: Element, _ bounds: CGRect) -> CGRect {
@@ -458,8 +485,7 @@ final class Painter {
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
-        let s = e.style, padding = look.padding
-        let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
+        let s = e.style, inner = look.inner(bounds)
         switch e.kind {
         case .text: text(e, look, c, inner)
         case .image: picture(e, look, c, inner, s.clip ? radii : Radii())
@@ -520,10 +546,10 @@ final class Painter {
         let s = e.style, text = look.text(e, type, width: inner.width), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
-        if let selection, selection.element === e {
-            for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
-        }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
+        if let selection, selection.element === e {
+            for rect in placed.rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
+        }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), at: time) { contentSteps += 1 }
         if let roll = shown.roll {
@@ -722,7 +748,7 @@ final class Painter {
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
-        if embed?(name, c, rect, radii) == true || art?(name, c, rect) == true { return }
+        if embed?(e, c, rect, radii) == true || art?(name, c, rect) == true { return }
         guard let id = images.picture(name) else {
             if name.hasPrefix("chat-reaction-emoji:") {
                 let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
