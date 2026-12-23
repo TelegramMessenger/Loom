@@ -422,6 +422,11 @@ extension LoomView {
         guard let ref = e.style.ripple ?? (e.defaultFeedback ? .token("track") : nil), !e.style.disabled, let host = e.renderObject as? CALayer,
               let color = renderer.theme.colorOrNil(ref) else { return }
         activeRipple = LoomRippleLayer.grow(in: host, at: host.convert(p, from: content), color: color)
+        if let ripple = activeRipple, ripple.cornerRadius == 0, e.style.pathData.isEmpty, let radii = LoomCornerRadii(e.style.corners, fallback: e.style.cornerRadius) {
+            let mask = CAShapeLayer()
+            mask.path = radii.path(ripple.bounds)
+            ripple.mask = mask
+        }
     }
 
     func endRipple() {
