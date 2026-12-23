@@ -1069,6 +1069,7 @@ public struct UpdateResult {
     public var animation: Double = 0
     public var animationCurve: LoomCurve?
     package var lazyRowMoves: [LoomLazyRowMove] = []
+    package var changesChildren = false
 }
 
 public final class LoomGeometryTarget {
@@ -2252,10 +2253,8 @@ public final class LoomRuntime {
     private var selectorCount = 0
     private var selectorSeen: [Int: Value] = [:]
     private var pending = UpdateResult()
-    public var willAnimate: (() -> Void)?
-    private var pendingAnimation: Double = 0 {
-        willSet { if pendingAnimation == 0, newValue > 0 { willAnimate?() } }
-    }
+    public var willChange: ((Element) -> Void)?
+    private var pendingAnimation: Double = 0
     private var actionEffects = 0
     private var pendingAnimationCurve: LoomCurve?
     private let exprs: [Expr]
@@ -4667,7 +4666,10 @@ public final class LoomRuntime {
         let layout = d.contains(.layout) || d.contains(.children)
         if layout {
             pending.needsLayout = true
-            if d.contains(.children), !sameRowOrder, e.isLazy { e.lazyState.invalidateCreatedRange() }
+            if d.contains(.children), !sameRowOrder {
+                pending.changesChildren = true
+                if e.isLazy { e.lazyState.invalidateCreatedRange() }
+            }
             if d.contains(.children) || parentChange == .visibility {
                 if d.contains(.children) || e.layoutParentKind == .fits { hierarchyGeneration &+= 1 }
                 if d.contains(.children), scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
@@ -5313,6 +5315,7 @@ public final class LoomRuntime {
     @inline(__always)
     private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, initial: Bool, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange, census: inout PointerCensus?) {
             if !initial && e.values[i] == v { return }
+            if !initial, pendingAnimation > 0 { willChange?(e) }
             if !initial, key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
             if !e.values.isEmpty { e.setValue(i, v) }
             if !initial, key == .id, e.kind == .scroll { scrollTargetGeneration &+= 1 }

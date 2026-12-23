@@ -196,6 +196,7 @@ final class Painter {
         editMenus(on: canvas)
         hostMenu?.paint(with: self, over: root, on: canvas)
         glass.end()
+        animations.end()
         return wake
     }
 
@@ -744,17 +745,20 @@ final class Painter {
     }
 
     func follow(_ session: LoomLayoutSession) {
-        session.runtime.willAnimate = { [weak self, unowned runtime = session.runtime] in self?.record(runtime.root) }
-        session.onAnimatedUpdate = { [weak self] in self?.animations.lend($0) }
+        session.runtime.willChange = { [weak self] in self?.record($0) }
+        session.onAnimatedUpdate = { [weak self] update in
+            guard let self else { return }
+            for place in update.places where wasShown(place.element) { animations.leave(place.element, place.frame) }
+            animations.lend(update.curve, onlyMoves: update.onlyMoves)
+        }
+    }
+
+    private func wasShown(_ e: Element) -> Bool {
+        e.renderObject != nil && sequence(first: e, next: \.parent).allSatisfy { ($0.renderObject as? Look)?.hidden != true }
     }
 
     private func record(_ e: Element) {
-        guard !e.style.hidden else { return }
-        if !e.kind.isTransparent {
-            guard e.renderObject != nil else { return }
-            animations.record(e, model(e))
-        }
-        e.children.forEach(record)
+        if !e.kind.isTransparent, wasShown(e) { animations.record(e, model(e)) }
     }
 
     private static func stretches(_ e: Element) -> Bool {

@@ -50,8 +50,8 @@ final class LayoutSessionTests: XCTestCase {
         VStack { Rect().frame(width: on ? 80 : 40, height: 10 + seen).onChange(of: seen) { withAnimation(0.3) { on = !on } } }
         """), measurer: FixedMeasurer())
         var widths: [CGFloat?] = [], curves: [LoomCurve] = []
-        session.runtime.willAnimate = { [unowned session] in widths.append(session.runtime.root.layoutChildren.first?.style.width) }
-        session.onAnimatedUpdate = { curves.append($0) }
+        session.runtime.willChange = { widths.append($0.style.width) }
+        session.onAnimatedUpdate = { curves.append($0.curve) }
         func run(_ action: String) {
             XCTAssertTrue(session.runtime.handle(action, []))
             _ = session.layout(in: CGSize(width: 200, height: 200))
@@ -74,6 +74,67 @@ final class LayoutSessionTests: XCTestCase {
         run("open")
         XCTAssertEqual(curves.last?.kind, spring.kind)
         XCTAssertEqual(curves.last?.duration, 0.7)
+    }
+
+    func testAStructuralUpdateIsHandedOnWithThePlacesItsViewsLeft() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        meta structuralAnimation = 0.2
+        state items = [1, 2, 3]
+        state wide = false
+        state tint = "#ff0000"
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().fill(tint).frame(width: wide ? 80 : 40, height: 10)
+            List(spacing: 0) { for item in items key item { Rect().frame(height: 20).fillWidth().id("\\(item)") } }
+        }
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        var updates: [LoomAnimatedUpdate] = []
+        session.onAnimatedUpdate = { updates.append($0) }
+        func change(_ slot: String, _ value: Value) -> LoomAnimatedUpdate? {
+            updates = []
+            session.runtime.set(slot, value)
+            _ = session.layout(in: CGSize(width: 200, height: 400))
+            return updates.last
+        }
+        _ = session.layout(in: CGSize(width: 200, height: 400))
+        updates = []
+        _ = session.layout(in: CGSize(width: 300, height: 400))
+        XCTAssertTrue(updates.isEmpty)
+        XCTAssertNil(change("tint", .string("#0000ff")))
+        XCTAssertNil(change("wide", .bool(true)))
+        let added = try XCTUnwrap(change("items", .list([.int(9), .int(1), .int(2), .int(3)])))
+        XCTAssertEqual(added.curve, LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0))
+        XCTAssertTrue(added.onlyMoves)
+        let rows = added.places.filter { ["1", "2", "3", "9"].contains($0.element.style.id) }
+        XCTAssertEqual(rows.map(\.element.style.id), ["1", "2", "3"])
+        XCTAssertEqual(rows.map(\.frame.minY), [0, 20, 40])
+        XCTAssertEqual(rows.map(\.element.frame.minY), [20, 40, 60])
+        XCTAssertNotNil(change("items", .list([.int(9), .int(1), .int(2)])))
+        session.runtime.animateNextFlush(0.5)
+        let asked = try XCTUnwrap(change("wide", .bool(false)))
+        XCTAssertEqual(asked.curve.duration, 0.5)
+        XCTAssertFalse(asked.onlyMoves)
+        session.structuralAnimation = 0
+        XCTAssertNil(change("items", .list([.int(1)])))
+    }
+
+    func testRowsBuiltByScrollingOrOnRequestAreNoStructuralUpdate() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        meta structuralAnimation = 0.2
+        state shift = 0
+        ScrollView { VStack(spacing: 0) { Rect().frame(height: 10 + shift); List(spacing: 0) { for item in range(400) key item { Rect().frame(height: 20 + item % 3).fillWidth() } } } }.fillWidth().fillHeight().id("scroll")
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 200, height: 200)
+        var root = session.layout(in: size), updates = 0
+        session.onAnimatedUpdate = { _ in updates += 1 }
+        for step in 1...10 {
+            root.layoutChildren.first?.scrollOffset.y = CGFloat(step) * 400
+            root = session.layout(in: size)
+        }
+        let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        XCTAssertNotNil(session.runtime.realize(rows, row: 390))
+        session.runtime.set("shift", .int(5))
+        _ = session.layout(in: size)
+        XCTAssertEqual(updates, 0)
     }
 
     func testHostMeasuresDocumentExpressionsBeforeInitialLayout() throws {

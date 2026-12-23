@@ -1,3 +1,5 @@
+import Foundation
+
 package struct LoomUpdateChange: Equatable {
     package let isStructural: Bool
     package let grows: Bool
@@ -12,4 +14,10 @@ package struct LoomUpdateChange: Equatable {
     package static func curve(_ asked: LoomCurve?, duration: Double) -> LoomCurve {
         asked ?? LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
     }
+}
+
+public struct LoomAnimatedUpdate {
+    public let curve: LoomCurve
+    public let onlyMoves: Bool
+    public let places: [(element: Element, frame: CGRect)]
 }

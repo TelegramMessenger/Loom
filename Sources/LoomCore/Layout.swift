@@ -63,6 +63,7 @@ public final class LayoutEngine {
     private var movesOverflowed = false
     private var movesShifted = false
     private var movedElements: [Element] = []
+    package var leftPlaces: [(element: Element, frame: CGRect)]?
 
     public func recordMoves() {
         movesRecorded = true
@@ -80,6 +81,7 @@ public final class LayoutEngine {
 
     @inline(__always)
     private func noteMove(_ e: Element, to origin: CGPoint) {
+        if leftPlaces != nil, e.frame != .zero { leftPlaces?.append((e, e.frame)) }
         guard movesRecorded else { return }
         if e.frame.origin != origin { movesShifted = true }
         if movedElements.count < LayoutEngine.movedLimit { movedElements.append(e) } else { movesOverflowed = true }
