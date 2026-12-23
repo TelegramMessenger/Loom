@@ -1220,28 +1220,24 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
         let state = ChartState.of(e), options = state.options, preview = ChartState.neighbour(e, .chartPreview).map(ChartState.of)
         guard !options.loading, options.error.isEmpty, !state.data.isEmpty else { return false }
-        if state.isZoomed, state.zoomOut.insetBy(dx: -6, dy: -6).contains(p) {
-            guard state.zoom != nil else {
-                runtime.performChartZoomOut(e)
-                return true
-            }
-            state.zoom(nil)
-            preview?.zoom(nil)
-            return true
+        var click = ChartClick.onZoomOutButton(at: p, button: state.zoomOut, options: options, showsPie: state.zoom != nil)
+        if click == .none {
+            click = ChartClick.onPlot(index: state.plot(e.frame.size).target(at: p), data: state.data, type: state.shownType, options: options)
         }
-        guard !state.isZoomed, let index = state.plot(e.frame.size).target(at: p) else { return false }
-        if state.shownType == .percent, options.zoomToPie {
-            let days = ChartMath.pieZoomWindow(around: index, count: state.data.count)
-            let data = ChartData(x: Array(state.data.x[days]), series: state.data.series.map {
-                ChartSeries(id: $0.id, name: $0.name, color: $0.color, darkColor: $0.darkColor, values: Array($0.values[days]))
-            })
-            let range = ChartMath.pagedRange(index: index - days.lowerBound, count: data.count)
-            state.zoom(data, range)
-            preview?.zoom(data, range)
-            return true
+        switch click {
+        case .none:
+            return false
+        case .closePie:
+            state.show(nil)
+            preview?.show(nil)
+        case .zoomOut:
+            runtime.performChartZoomOut(e)
+        case let .openPie(zoom):
+            state.show(zoom)
+            preview?.show(zoom)
+        case let .zoom(x, index):
+            runtime.performChartZoom(e, x: x, index: index)
         }
-        guard options.zoomable else { return false }
-        runtime.performChartZoom(e, x: state.data.x[index], index: index)
         return true
     }
 
