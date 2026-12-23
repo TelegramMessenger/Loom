@@ -1,5 +1,6 @@
-import AppKit
 import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 final class LoomGlassTier {
     let host = LoomGlassHostView(frame: .zero)

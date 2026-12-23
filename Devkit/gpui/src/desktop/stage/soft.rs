@@ -171,8 +171,8 @@ impl Group {
                 Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
                     for mark in text::block(*id)?.marks(*line as usize, *x, *baseline, *scale, *opacity, *ink)? {
                         match mark {
-                            Mark::Rect(bounds, radius, color) => {
-                                group.add(item.clip, bounds, Part::Quad(bounds, Corners::all(radius), Ink::Solid(color), 0., color));
+                            Mark::Rect(bounds, color) => {
+                                group.add(item.clip, bounds, Part::Quad(bounds, Corners::default(), Ink::Solid(color), 0., color));
                             }
                             Mark::Glyph { origin, font_id, glyph_id, size, color } => {
                                 let params = RenderGlyphParams {
@@ -191,7 +191,7 @@ impl Group {
                         }
                     }
                 }
-                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) | Shape::Blend(..) => return None,
+                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) => return None,
             }
             if group.parts.len() > MAX_PARTS {
                 return None;

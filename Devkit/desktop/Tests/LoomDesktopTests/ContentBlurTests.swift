@@ -16,6 +16,7 @@ final class ContentBlurTests: XCTestCase {
             "Text(\"Hidden\").font(24)", "Text(\"Hidden\").underline().color(\"red\")", "Rect().fill(\"red\").frame(width: 60, height: 40).cornerRadius(8)", "Circle().fill(\"red\").frame(width: 40, height: 40)",
             "Rect().gradient(colors: [\"red\", \"blue\"]).frame(width: 60, height: 40)", "Path(\"M0 0 L60 0 L30 50 Z\").fill(\"red\").frame(width: 60, height: 50)",
             "Path(\"M4 25 L60 20\").fill(\"clear\").border(\"red\", width: 5).frame(width: 64, height: 50)",
+            "Text(spans: [[\"text\": \"Name\", \"background\": \"red\", \"color\": \"clear\", \"pill\": true]])",
             "HStack { Circle().fill(\"red\").frame(width: 20, height: 20) Text(\"Name\") }.background(\"card\")",
         ]
         for view in views {

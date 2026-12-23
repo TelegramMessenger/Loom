@@ -732,6 +732,7 @@ final class Painter {
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), at: time) { contentSteps += 1 }
         if let roll = shown.roll {
+            c.backgrounds(of: placed)
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
         } else if let swap = shown.swap {
             for (old, pose) in swap.leaving(at: time) {
@@ -761,6 +762,7 @@ final class Painter {
 
     func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas) {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
+        c.backgrounds(of: placed)
         c.text(block, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
         dust(e, c, placed.content, block, placed.origin, placed.width)
         block.forEachImageRect(placed.content.marks, origin: { line in

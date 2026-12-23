@@ -797,7 +797,7 @@ pub fn retain_probe_text() {
         400.,
         0,
         0xffffffff,
-        0,
+        0.,
         0.,
     );
     text::loom_text_line(0, u32::MAX, false, 0, 0);
