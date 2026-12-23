@@ -685,7 +685,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalDismissing {
 
     private func closeMorph(finish: @escaping () -> Void) -> Bool {
         let control = morphCandidate().map { source in
-            ModalMorphOrigin.Control(view: source, isHeld: source === sourceHold.source, in: view, shape: LoomModalView.controlShape)
+            ModalMorphOrigin.Control(view: source, isHeld: source === sourceHold.source, in: view, shape: LoomModalView.controlShape) { (layer: $0, host: $1) }
         }
         guard let landing = morphOrigin.landing(on: control, container: container.clip.frame), let layer else { return false }
         let live = landing.live
