@@ -75,6 +75,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var hoveredChild: Screen?
     private var childPointer = CGPoint.zero
     private weak var pressedChild: Screen?
+    private weak var secondaryChild: Screen?
     private weak var draggedChild: Screen?
     private var placement = Affine()
     var embedded: ((String) -> Screen?)?
@@ -490,16 +491,17 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
-        pressedChild = child(p)
+        let target = child(p)
+        if button == 0 { pressedChild = target } else { secondaryChild = target }
         if button == 0, painter.bar.target(at: p, in: self) != nil { return true }
-        let childKeepsFocus = pressedChild.map { child in
+        let childKeepsFocus = target.map { child in
             child.painter.menu == nil && child.preparePress(at: child.local(p), button: button)
         } ?? false
         guard button == 0, runtime.declinesFocus, let (e, _) = hit(p, { e in
             e.style.declinesFocus || Self.interactive(e) || e.kind.isScroll || e.kind == .list || e.kind == .hlist
                 || (e.kind == .media && self.nested[Painter.source(e)] != nil)
         }) else { return childKeepsFocus }
-        return e.style.declinesFocus || (e.kind == .media && childKeepsFocus && nested[Painter.source(e)] === pressedChild)
+        return e.style.declinesFocus || (e.kind == .media && childKeepsFocus && nested[Painter.source(e)] === target)
     }
 
     private func blur(keepingFocus: Bool = false) {
@@ -836,12 +838,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             press(at: p)
         }
         if button == 0 { _ = closeSwipes(except: pressedChild) }
-        for other in nested.values where other !== pressedChild { other.blur(keepingFocus: keep) }
-        if let pressedChild {
+        let target = button == 0 ? pressedChild : secondaryChild
+        for other in nested.values where other !== target { other.blur(keepingFocus: keep) }
+        if let target {
             resign()
             painter.selection = nil
-            enterChild(pressedChild, at: p)
-            return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers, keepingFocus: keep)
+            enterChild(target, at: p)
+            return target.down(target.local(p), button: button, clicks: clicks, modifiers: modifiers, keepingFocus: keep)
         }
         exitChild(at: p)
         hover(p)
@@ -981,8 +984,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let e = painter.swipes.open?.element, let local = swipePoint(e, p) { painter.swipes.release(local) }
             return
         }
-        if let child = pressedChild {
-            pressedChild = nil
+        if let child = button == 0 ? pressedChild : secondaryChild {
+            if button == 0 { pressedChild = nil } else { secondaryChild = nil }
             child.up(child.local(p), button: button, clicks: clicks, modifiers: modifiers)
             if self.child(p) !== child { hoverAfterScroll(p) }
             return
@@ -990,16 +993,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         if button == 0 { release(at: p) }
         if button == 0, releaseGlass(p) { return loom_host_redraw() }
+        guard button == 0 else { return loom_host_redraw() }
         if let e = drag, e.kind == .colorPicker {
             drag = nil
             return change(e, .string(ColorPicker.of(e).hex))
         }
         selecting = false
         selectingText = false
-        if button == 0, let e = drag, Painter.KnobSlider(e) != nil { slide(e, p) }
+        if let e = drag, Painter.KnobSlider(e) != nil { slide(e, p) }
         drag = nil
         loom_host_redraw()
-        guard button == 0 else { return }
         if let e = pressedSpoiler {
             pressedSpoiler = nil
             if spoiler(at: p) === e { uncover(e) }
