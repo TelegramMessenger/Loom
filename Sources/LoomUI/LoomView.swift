@@ -2901,6 +2901,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if n is LoomTokenFieldControl { tokenFieldControls += 1 }
         if n is LoomSearchFieldControl { searchFieldControls += 1 }
         if let input = n as? LoomNativeTextInput {
+            let takesCommand: (Selector) -> Bool = { [weak self, weak e] selector in
+                guard let self, let e else { return false }
+                return self.movesFocus(selector, from: e)
+            }
+            (n as? LoomTokenFieldControl)?.field.onCommand = takesCommand
+            (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
                 if !e.style.secretField.isEmpty {
@@ -3460,6 +3466,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                                 directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
             }
         }
+        return true
+    }
+
+    private func movesFocus(_ selector: Selector, from e: Element) -> Bool {
+        let forward = selector == #selector(NSResponder.insertTab(_:))
+        guard forward || selector == #selector(NSResponder.insertBacktab(_:)) else { return false }
+        focused = e
+        moveFocus(forward: forward)
         return true
     }
 

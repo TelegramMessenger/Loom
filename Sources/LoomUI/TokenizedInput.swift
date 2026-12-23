@@ -82,6 +82,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public var onHeight: ((CGFloat, Bool) -> Void)?
     public var onFocus: ((Bool) -> Void)?
     public var onDeleteAtStart: (() -> Void)?
+    var onCommand: ((Selector) -> Bool)?
 
     public var isEnabled = true {
         didSet {
@@ -787,7 +788,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        perform(command: commandSelector)
+        isEnabled && onCommand?(commandSelector) == true || perform(command: commandSelector)
     }
 
     @discardableResult
