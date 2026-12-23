@@ -1,5 +1,4 @@
 import Foundation
-import LoomCore
 
 public struct LoomRowPinSpec: Equatable {
     public enum Edge: String {
@@ -137,14 +136,14 @@ public struct LoomRowPinPlan {
         self.viewport = viewport
     }
 
-    struct Placement {
-        let top: CGFloat
-        let shift: CGFloat
-        let leader: Int?
-        let heldAway: Bool?
+    public struct Placement {
+        public let top: CGFloat
+        public let shift: CGFloat
+        public let leader: Int?
+        public let heldAway: Bool?
     }
 
-    func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, glide: [CGFloat]) -> Placement {
+    public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, glide: [CGFloat]) -> Placement {
         let top: CGFloat
         let leader: Int?
         if item.leading.isEmpty {
@@ -193,7 +192,7 @@ public struct LoomRowPinPlan {
 }
 
 extension LoomSpanPin {
-    func release(from start: LoomSpanPin, previousTop: CGFloat?, to endTop: CGFloat) -> (progress: [CGFloat], values: [CGFloat])? {
+    public func release(from start: LoomSpanPin, previousTop: CGFloat?, to endTop: CGFloat) -> (progress: [CGFloat], values: [CGFloat])? {
         let from = previousTop ?? start.top(at: 0)
         if abs(endTop - top(at: 0)) > 0.01 || abs(from - start.top(at: 0)) > 0.01 {
             let distance = from - endTop
@@ -225,5 +224,20 @@ extension LoomSpanPin {
         let progress = [0] + turns + [1]
         let rest = top(1)
         return (progress, progress.map { top($0) - rest })
+    }
+}
+
+extension Element {
+    public var verticalListPlace: (scroll: Element, top: CGFloat)? {
+        guard let list = layoutParent, list.kind != .hlist else { return nil }
+        var y = list.style.padding.top
+        var node = list
+        while true {
+            y += node.frame.minY
+            guard let parent = node.layoutParent else { return nil }
+            if parent.kind == .scroll { return (parent, y) }
+            if parent.kind == .hscroll { return nil }
+            node = parent
+        }
     }
 }
