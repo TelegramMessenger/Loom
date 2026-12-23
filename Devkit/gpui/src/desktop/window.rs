@@ -421,7 +421,7 @@ impl Render for Screen {
                 } else if let Some(code) = code(key, modifiers) {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(&event.keystroke) {
-                    field::type_without_field(text);
+                    field::type_without_field(text, event.is_held);
                 } else {
                     return;
                 }
@@ -1159,6 +1159,28 @@ mod tests {
                 RECEIVED.take()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_held_letter_reaches_the_screen_as_repeated_text() {
+        thread_local! {
+            static KINDS: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            KINDS.with_borrow_mut(|kinds| kinds.push(kind));
+        }
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
+            field::LoomHostRect::default()
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 {
+            u32::MAX
+        }
+
+        field::reset();
+        field::loom_host_text_input(edited, rect, index);
+        pressed(&["w->w"], false);
+        pressed(&["w->w"], true);
+        assert_eq!(KINDS.take(), [0, 9]);
     }
 
     #[test]

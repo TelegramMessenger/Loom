@@ -120,6 +120,15 @@ Several plugins can run in one view, so a view can be a Loom2D body, sit in a `P
 - `Model.materialColors`: at most 32 entries, names cut to 200 characters, resolved per asset material when the asset binds or the record changes (`Node3D.materialTints`); the renderer only swaps the per-batch instance colour and texture flag.
 - Voxel models are at most 64 per side and 60 colours, checked by the compiler and again when a model decodes at run time; parameters are clamped and non-finite values ignored. `Loom3DTests.testRandomNodeValuesNeverCrash` fuzzes the node values.
 
+## LoomDesktop
+
+LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same scene model and `SceneRaster3D` draws it on the CPU, with four samples per pixel.
+
+- Drawn: `Mesh`, `Voxels`, `Model` and `Terrain` with the `lambert`, `unlit` and `pbr` materials, all lights, fog and the three cameras. `on tick`, `on key`, `on tap3d` and `on hover3d` run.
+- Not drawn: shadows, `.ascii` looks, glyph materials, grass, particles, emitters, tilt-shift and `Panel3D`. 3D physics and `g3d` functions do not run.
+- Shader materials draw as `lambert`; `linear: true` and `.gloss` look like an ordinary scene with `.pbr`; `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored.
+- A picture is at most 2048 px on its longest side.
+
 ## Demos and tests
 
 - The Demo gallery ([tools/demo.md](tools/demo.md)) has Loom3D pages including **A 3D scene** (lights, shadows, PBR, a voxel model and a procedural terrain), **Camera controls**, **Lighting and shadows**, **Materials**, **Picking and hit tests in 3D**, **Joints and motors in 3D**, **Text and emoji on 3D panels**, **3D with native views** and **Stress: bodies and nodes**.

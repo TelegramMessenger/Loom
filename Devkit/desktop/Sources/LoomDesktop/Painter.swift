@@ -101,6 +101,7 @@ final class Painter {
     private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
+    var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     private(set) var wake: Double?
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
@@ -550,7 +551,7 @@ final class Painter {
                 particleOverlay(e, c, bounds)
             }
         }
-        if !leaf {
+        if !leaf, e.kind != .scene3D {
             if look.groups, glass.enabled { group(e, c) }
             let scrolls = e.kind.isScroll
             if e.isPager, e.pagerOffset == 0 { e.pagerKeep = -1 }
@@ -1058,7 +1059,7 @@ final class Painter {
         case .timePicker: if look.clips { c.clipping(bounds, Radii()) { timePicker(e, $0) } } else { timePicker(e, c) }
         case .glassWave: if glassWave(e, c, bounds) { again(1.0 / 60) }
         case .scene3D:
-            Log.note("no drawing for \(e.kind)")
+            if let scene { scene(e, c, bounds, s.clip ? radii : Radii(), visible) } else { Log.note("no drawing for \(e.kind)") }
         default: break
         }
     }

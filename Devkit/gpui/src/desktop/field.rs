@@ -11,6 +11,7 @@ use std::{
 };
 
 const NONE: u32 = u32::MAX;
+const REPEATED_TEXT: u32 = 9;
 const MAX_IDLE_FIELD_TEXT: usize = 4096;
 
 #[derive_ReprC]
@@ -172,9 +173,10 @@ pub fn paste(text: &str) {
     edit(4, FIELD.with_borrow(|f| f.session), None, text, None);
 }
 
-pub fn type_without_field(text: &str) {
+pub fn type_without_field(text: &str, is_held: bool) {
     if let (Some(hooks), Some(text)) = (HOOKS.get(), sanitized_c_box(text)) {
-        (hooks.edit)(0, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
+        let kind = if is_held { REPEATED_TEXT } else { 0 };
+        (hooks.edit)(kind, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
     }
 }
 

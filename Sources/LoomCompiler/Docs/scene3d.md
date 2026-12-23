@@ -1,6 +1,6 @@
 # 3D scenes (Loom3D)
 
-Metal 3D scenes: cameras, meshes, lights, voxels, models and skeletal animation, views in 3D, 3D physics, vehicles and terrain. Read it for any `Scene3D`; the engine page [loom3d](../../../docs/loom3d.md) has the full guide.
+3D scenes: cameras, meshes, lights, voxels, models and skeletal animation, views in 3D, 3D physics, vehicles and terrain. Read it for any `Scene3D`; the engine page [loom3d](../../../docs/loom3d.md) has the full guide.
 
 ```loom
 voxels hopper(palette: ["w": "#f4efe6", "o": "#ff9f43", "k": "#222222"], size: [3, 3, 2], data: """
@@ -27,15 +27,16 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 
 ### Scene3D
 
-- `Scene3D(camera:, background:, fog: [near, far], fogColor:, shadows: true, paused: false) { … }` is a 3D scene drawn by Metal. The host must link Loom3D (`Loom3D.install()`); without it, or without a Metal device, it is an empty view. It needs a size (`.frame`, or the space its stack gives it).
+- `Scene3D(camera:, background:, fog: [near, far], fogColor:, shadows: true, paused: false) { … }` is a 3D scene drawn by Metal. The host must link Loom3D (`Loom3D.install()`); without it, or without a Metal device, it is an empty view.
+  It needs a size (`.frame`, or the space its stack gives it). LoomDesktop on Linux and Windows draws it on the CPU ([limits](../../../docs/loom3d.md)).
   Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Model`, `GlyphGrass`, `Emitter3D`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
-- Shadows: the directional light's shadow map (1024²) is fitted to the ground the camera sees, filtered over 3 × 3 taps and offset along the normal. `shadowStrength: 0.65` is the share of direct light a shadow removes and `shadowAmbient: 1` the share of ambient light kept in shade (lower it for clearly darker shade).
+- Shadows: the directional light's shadow map (1024²) is fitted to the ground the camera sees, with 3 × 3 taps and an offset along the normal. `shadowStrength: 0.65` is the share of direct light a shadow removes and `shadowAmbient: 1` the share of ambient light kept in shade (lower it for clearly darker shade).
   Skinned models also darken the ground at their feet and block point lights as soft capsules (`contactShadows: false` turns that off).
 - Tilt-shift: `tiltShift: [focus, band, blur]` makes the scene look like a miniature. The focus line sits at `focus` (a share of the height from the top, 0…1) and rows within `band` of it (0…0.5 of the height) stay sharp.
-  The blur eases in from the band's edge to a radius of `blur` points (0…24, the Gaussian's standard deviation) at the top and bottom edges; `[0.55, 0.12, 5]` suits a camera looking down at the ground. It's off by default, and `nil` turns it off.
-  The blur is in screen space: it follows the rows, not the depth of what is drawn. It blurs the scene and `.texture` panels, not `.layers` panels, and on an `.ascii(…)` scene it blurs the finished glyph frame, like a lens in front of the screen.
+  The blur eases in from the band's edge to a radius of `blur` points (0…24, the Gaussian's standard deviation) at the top and bottom edges; `[0.55, 0.12, 5]` suits a camera looking down at the ground. It's off by default and with `nil`.
+  The blur is in screen space: it follows the rows, not the depth of what is drawn. It blurs the scene and `.texture` panels, not `.layers` panels, and on an `.ascii(…)` scene it blurs the finished glyph frame.
 
-- Several scenes: a view draws up to 4 `Scene3D`s at once (an inventory or a workbench with its own small scene next to a full-screen world). Each has its own camera, renderer, drawables, tilt-shift and nodes; a scene that leaves the tree gives back its drawables at once, and models load once and are shared by every scene.
+- Several scenes: a view draws up to 4 `Scene3D`s at once (an inventory with its own small scene next to a full-screen world). Each has its own camera, renderer, drawables, tilt-shift and nodes; a scene that leaves the tree gives back its drawables at once, and models load once and are shared by every scene.
   Leave `background:` out (or give it alpha 0) to see the views behind a scene, and use `.ortho(size:)` for an item shown flat. Clicks and hovers go to the topmost scene under the pointer (the later one in the source), so an empty spot of a small scene never picks the world behind it; `g3d` calls by id reach the scene that holds the node.
   The first scene in the tree is the main one: only it runs `on tick`, `on fixedTick` and `on key`, holds `Panel3D`s and the audio listener; a `.sound` on a node in another scene plays as a 2D sound from its place on screen. Several scenes are drawn only when the document has more than one `Scene3D` or a `Scene3D` inside `for`; a fifth one stays empty.
 
@@ -63,7 +64,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 
 - Voxels: `voxels name(palette: ["a": "#rrggbb", …], size: [x, y, z], data: """…""", scale: 1/16)` at the top level declares a model. `data` lists `y` layers from the ground up; each layer is `z` rows from back (−z) to front, each row `x` cells from left to right.
   `.` is empty, any other character is a palette key, and whitespace is ignored, so a layer per line or a row per line both work. The compiler checks it and stores it in the `.loomb` as a run-length grid (at most 64 per side and 60 colours). `Voxels("name")` places it (origin at the centre of its bottom face); `Voxels(palette:, size:, data:, scale:)` declares one inline.
-  Every model is meshed once (greedy meshing with per-vertex ambient occlusion), and every use of it is one instance of a single draw.
+  Every model is meshed once, with per-vertex ambient occlusion, and all its uses are instances of a single draw.
 
 ### Model
 

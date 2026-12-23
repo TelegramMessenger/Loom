@@ -81,17 +81,7 @@ public struct LoomSceneStats {
 }
 
 public final class LoomScenePlugin: LoomViewPlugin {
-    struct Camera: Equatable {
-        var kind = "perspective"
-        var fov: Float = 50
-        var size: Float = 10
-        var position = F3(0, 6, 10)
-        var target = F3(0, 0, 0)
-        var follow = ""
-        var offset = F3(0, 7, 7)
-        var smoothing: Float = 0.15
-        var ortho = false
-    }
+    typealias Camera = SceneCamera3D
 
     struct Config {
         var camera = Camera()
@@ -475,37 +465,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         configValue = v
         var c = Config()
         if case let .record(r) = v {
-            var cam = Camera()
-            if let camera = r["camera"] {
-                if case let .record(cr) = camera {
-                    cam.kind = cr["case"]?.asString ?? "perspective"
-                    switch cam.kind {
-                    case "ortho":
-                        cam.ortho = true
-                        cam.size = max(0.01, Scene3DModel.float(cr["size"] ?? cr["_0"], 10))
-                        cam.position = Scene3DModel.vec(cr["position"], F3(10, 10, 10))
-                    case "follow":
-                        cam.follow = cr["_0"]?.asString ?? cr["id"]?.asString ?? ""
-                        cam.offset = Scene3DModel.vec(cr["offset"], F3(0, 7, 7))
-                        cam.smoothing = max(0, min(5, Scene3DModel.float(cr["smoothing"], 0.15)))
-                        if let s = cr["size"] {
-                            cam.ortho = true
-                            cam.size = max(0.01, Scene3DModel.float(s, 10))
-                        }
-                        cam.fov = Scene3DModel.float(cr["fov"], 45)
-                    default:
-                        cam.fov = Scene3DModel.float(cr["fov"] ?? cr["_0"], 50)
-                        cam.position = Scene3DModel.vec(cr["position"], F3(0, 6, 10))
-                    }
-                    cam.target = Scene3DModel.vec(cr["target"], F3(0, 0, 0))
-                } else if camera.asString == "ortho" {
-                    cam.kind = "ortho"
-                    cam.ortho = true
-                    cam.position = F3(10, 10, 10)
-                }
-            }
-            cam.fov = max(1, min(170, cam.fov))
-            c.camera = cam
+            c.camera = Camera(r["camera"])
             c.background = Scene3DModel.color(r["background"], 0)
             if let f = r["fog"]?.asList, f.count == 2 {
                 c.fog = (Scene3DModel.float(f[0], 10), Scene3DModel.float(f[1], 40))
@@ -550,7 +510,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if c.ticks, !config.ticks { lastTick = scene.time }
         config = c
         scene.linear = c.linear
-        scene.wind = LoomScenePlugin.wind(c.fieldSpec)
+        scene.wind = Scene3DModel.wind(c.fieldSpec)
         physics?.fields = c.fields
         physics?.seed = c.seed
         if fieldsChanged { physics?.wakeAll(); physicsAwake = true }
@@ -582,18 +542,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
             if rects.count >= 32 { break }
         }
         return (rects, level)
-    }
-
-    static func wind(_ fields: Value) -> F3 {
-        var total = F3.zero
-        for item in (fields.asList ?? []).prefix(16) {
-            guard case let .record(r) = item, r["case"]?.asString == "wind" else { continue }
-            let v = Scene3DModel.vec(r["vector"], .zero)
-            let strength = Scene3DModel.float(r["strength"], 1)
-            guard v.x.isFinite, v.y.isFinite, v.z.isFinite, strength.isFinite else { continue }
-            total += v * max(-100, min(100, strength))
-        }
-        return total.clamped(lowerBound: F3(repeating: -100), upperBound: F3(repeating: 100))
     }
 
     var wantsClock: Bool {
@@ -837,13 +785,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         let aspect = w / h
         let view = M3D.lookAt(eye: position, target: target, up: up)
         let dist = max(0.1, simd_length(position - target))
-        let proj: M4
-        if cam.ortho {
-            let hh = cam.size / 2
-            proj = M3D.ortho(halfWidth: hh * aspect, halfHeight: hh, near: 0.1, far: dist * 4 + 100)
-        } else {
-            proj = M3D.perspective(fovY: fov * .pi / 180, aspect: aspect, near: max(0.05, dist * 0.02), far: dist * 6 + 120)
-        }
+        let proj = cam.projection(distance: dist, aspect: aspect, fov: fov)
         viewProj = proj * view
         eye = position
         lookTarget = target
@@ -890,37 +832,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
         uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(occluders))
-        var dirLight: Node3D?
-        var ambient = F3(0, 0, 0)
-        var hasAmbient = false
-        var points = 0
-        for n in scene.authoredNodes where n.kind == .light && n.shown {
-            switch n.lightKind {
-            case .directional: if dirLight == nil { dirLight = n }
-            case .ambient:
-                ambient += n.lightColor * n.intensity
-                hasAmbient = true
-            case .point:
-                guard points < 4 else { continue }
-                let wp = n.worldPosition
-                let pc = n.lightColor * n.intensity
-                switch points {
-                case 0: uniforms.pointPos.0 = F4(wp, n.range); uniforms.pointColor.0 = F4(pc, 0)
-                case 1: uniforms.pointPos.1 = F4(wp, n.range); uniforms.pointColor.1 = F4(pc, 0)
-                case 2: uniforms.pointPos.2 = F4(wp, n.range); uniforms.pointColor.2 = F4(pc, 0)
-                default: uniforms.pointPos.3 = F4(wp, n.range); uniforms.pointColor.3 = F4(pc, 0)
-                }
-                points += 1
-            }
-        }
-        let anyLight = dirLight != nil || hasAmbient || points > 0
-        if !anyLight { ambient = F3(repeating: 0.45) }
-        let dir = dirLight?.direction ?? simd_normalize(F3(-0.4, -1, -0.3))
-        let lightColor = dirLight.map { $0.lightColor * $0.intensity } ?? (anyLight ? F3(0, 0, 0) : F3(repeating: 0.75))
-        let shadowsOn = !config.linear && config.shadows && (dirLight?.shadow ?? !anyLight) && renderer != nil
+        let lights = SceneLighting3D(scene.authoredNodes)
+        let dir = lights.direction
+        let shadowsOn = !config.linear && config.shadows && (lights.sun?.shadow ?? lights.isDefault) && renderer != nil
         uniforms.lightDir = F4(dir, shadowsOn ? 1 : 0)
-        uniforms.lightColor = F4(lightColor, 0)
-        uniforms.ambient = F4(ambient, Float(points))
+        uniforms.lightColor = F4(lights.color, 0)
+        uniforms.ambient = F4(lights.ambient, Float(lights.points))
+        uniforms.pointPos = lights.pointPos
+        uniforms.pointColor = lights.pointColor
         let bg = Scene3DModel.rgb(config.background)
         let fogColor = config.fogColor.map { Scene3DModel.rgb($0) } ?? bg
         uniforms.fogColor = F4(fogColor, 1)
@@ -1064,16 +983,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     public func waitForGPU() { renderer?.waitIdle(); stats.gpuMs = renderer?.lastGPUMs ?? 0 }
 
     func ray(_ q: CGPoint) -> (F3, F3)? {
-        guard size.width > 0, size.height > 0 else { return nil }
-        let x = Float(q.x / size.width) * 2 - 1, y = 1 - Float(q.y / size.height) * 2
-        let inv = viewProj.inverse
-        let a = inv * F4(x, y, 0, 1), b = inv * F4(x, y, 1, 1)
-        guard a.w != 0, b.w != 0 else { return nil }
-        let o = F3(a.x, a.y, a.z) / a.w, f = F3(b.x, b.y, b.z) / b.w
-        let d = f - o
-        let l = simd_length(d)
-        guard l > 0, l.isFinite else { return nil }
-        return (o, d / l)
+        SceneCamera3D.ray(through: q, in: size, viewProj: viewProj).map { ($0.origin, $0.direction) }
     }
 
     func coveredByInteractiveElement(_ view: LoomView, at p: CGPoint) -> Bool {

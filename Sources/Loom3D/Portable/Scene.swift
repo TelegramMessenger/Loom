@@ -1109,6 +1109,18 @@ public final class Scene3DModel {
         batchesDirty = false
     }
 
+    static func wind(_ fields: Value) -> F3 {
+        var total = F3.zero
+        for item in (fields.asList ?? []).prefix(16) {
+            guard case let .record(r) = item, r["case"]?.asString == "wind" else { continue }
+            let v = Scene3DModel.vec(r["vector"], .zero)
+            let strength = Scene3DModel.float(r["strength"], 1)
+            guard v.x.isFinite, v.y.isFinite, v.z.isFinite, strength.isFinite else { continue }
+            total += v * max(-100, min(100, strength))
+        }
+        return total.clamped(lowerBound: F3(repeating: -100), upperBound: F3(repeating: 100))
+    }
+
     static func tweenCurve(_ curve: LoomCurve?) -> LoomCurve? {
         guard var curve, curve.duration > 0 else { return nil }
         if case .timing("default") = curve.kind { return nil }
