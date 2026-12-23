@@ -83,7 +83,7 @@ public final class LoomDeveloperTools {
         return LoomTestReport(tests: results)
     }
 
-    private func fixtureRegistry(for screen: URL) throws -> LoomLibraries {
+    func fixtureRegistry(for screen: URL) throws -> LoomLibraries {
         let manifest = screen.deletingPathExtension().appendingPathExtension("libraries.json")
         guard FileManager.default.fileExists(atPath: manifest.path) else { return registry }
         let library = try LoomLibraryManifest.load(manifest)
