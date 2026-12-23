@@ -36,6 +36,10 @@ public enum LoomColorPickerPalette {
     public static var clear: CGColor { NSColor.clear.cgColor }
 }
 
+public enum LoomMainScreen {
+    public static var scale: CGFloat? { NSScreen.main?.backingScaleFactor }
+}
+
 public enum LoomMotionPreferences {
     public static var reduceMotion: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
