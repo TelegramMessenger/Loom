@@ -14,11 +14,16 @@ final class ModalHostTests: XCTestCase {
         var isHidden = false
         var heldOpacity: Float? = 1
         let hostsVisualEffect = false
-        var floats = false
+        var floatsAboveModals = false
+        var isExternalOverlayRoot = false
         var landsLive = false
+        let picture: String? = "source"
+        let outline: (radius: CGFloat, corners: Int) = (4, 3)
         var holds: [Bool] = []
 
         var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
+        var displayedBounds: CGRect { bounds.insetBy(dx: 2, dy: 2) }
+        var liveLanding: Surface? { self }
         var isHiddenOrHasHiddenAncestor: Bool { isHidden || parent?.isHiddenOrHasHiddenAncestor == true }
 
         init(_ frame: CGRect = .zero, window: Window? = nil) {
@@ -29,6 +34,14 @@ final class ModalHostTests: XCTestCase {
         func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
         func setFrameSize(_ size: CGSize) { frame.size = size }
         func holdDidChange(_ isHeld: Bool) { holds.append(isHeld) }
+        func insert(_ child: Surface, below sibling: Surface?) { add(child, at: children.firstIndex { $0 === sibling } ?? children.count) }
+        func insert(_ child: Surface, above sibling: Surface) { add(child, at: (children.firstIndex { $0 === sibling } ?? children.count) + 1) }
+        func convert(_ rect: CGRect, from source: Surface) -> CGRect { rect.offsetBy(dx: source.frame.minX, dy: source.frame.minY) }
+        func convert(screen rect: CGRect, in window: Window) -> CGRect { rect.offsetBy(dx: -100, dy: -100) }
+        func change(to frame: CGRect, duration: Double?) { self.frame = frame }
+        func play(_ animation: ModalLayerAnimation, holds: Bool, completion: (() -> Void)?) {
+            Modal.stage.played.append(Played(animation: animation, view: self, holds: holds, completion: completion))
+        }
 
         func add(_ view: Surface, at index: Int) {
             view.removeFromSuperview()
@@ -82,8 +95,6 @@ final class ModalHostTests: XCTestCase {
         static var stage = Stage()
         static var reduceMotion: () -> Bool { { stage.reducesMotion } }
         static var reduceMorph: () -> Bool { { false } }
-        static var floatsAboveModals: (Surface) -> Bool { { $0.floats } }
-        static var isExternalOverlayRoot: ((Surface) -> Bool)?
         static let allCorners = 15
         static var currentSource: (() -> Surface?)? { stage.currentSource.map { source in { source } } }
 
@@ -94,33 +105,15 @@ final class ModalHostTests: XCTestCase {
         }
         static func releasePointerLock() { stage.pointerReleases += 1 }
         static func commit() {}
-        static func parent(of view: Surface) -> Surface? { view.parent }
-        static func children(of view: Surface) -> [Surface] { view.children }
-        static func insert(_ view: Surface, into parent: Surface, below sibling: Surface?) {
-            parent.add(view, at: parent.children.firstIndex { $0 === sibling } ?? parent.children.count)
-        }
-        static func insert(_ view: Surface, into parent: Surface, above sibling: Surface) {
-            parent.add(view, at: (parent.children.firstIndex { $0 === sibling } ?? parent.children.count) + 1)
-        }
-        static func convert(_ rect: CGRect, from source: Surface, to target: Surface) -> CGRect { rect.offsetBy(dx: source.frame.minX, dy: source.frame.minY) }
-        static func convert(screen rect: CGRect, in window: Window, to target: Surface) -> CGRect { rect.offsetBy(dx: -100, dy: -100) }
-        static func displayedBounds(of view: Surface) -> CGRect { view.bounds.insetBy(dx: 2, dy: 2) }
-        static func picture(of view: Surface) -> String? { "source" }
-        static func outline(of view: Surface) -> (radius: CGFloat, corners: Int) { (4, 3) }
-        static func landsLive(_ view: Surface) -> Bool { view.landsLive }
-        static func play(_ animation: ModalLayerAnimation, on view: Surface?, holds: Bool, completion: (() -> Void)?) {
-            guard let view else { return }
-            stage.played.append(Played(animation: animation, view: view, holds: holds, completion: completion))
-        }
-        static func change(_ view: Surface, to frame: CGRect, duration: Double?) { view.frame = frame }
 
-        var state: ModalState<Surface, String, Int, Surface>
+        var state: ModalState<Surface>
         var overlayPresentation: Overlay?
-        let view: Surface
-        let effect: Surface?
-        let containerView = Surface()
-        let clip = Surface()
-        let content: Surface
+        let surfaces: ModalSurfaces<Surface>
+        var view: Surface { surfaces.view }
+        var effect: Surface? { surfaces.effect }
+        var containerView: Surface { surfaces.container }
+        var clip: Surface { surfaces.clip }
+        var content: Surface { surfaces.content }
         var isComposingText = false
         var onBackgroundClick: (() -> Void)?
         var onPopoverKey: ((UInt16) -> Bool)?
@@ -132,18 +125,16 @@ final class ModalHostTests: XCTestCase {
         var log: [String] = []
         var handover: ModalDimHandover?
         var footerInset: CGFloat = 0
-        var morphs: [(flight: ModalMorphFlight<String, Int, Surface>, morph: Morph, completion: () -> Void)] = []
+        var morphs: [(flight: ModalMorphFlight<Surface>, morph: Morph, completion: () -> Void)] = []
 
         var window: Window? { view.window }
-        var root: Surface { effect ?? view }
+        var root: Surface { surfaces.root }
         var isClosing: Bool { state.isClosing }
         var key: String? { state.key }
 
         init(_ traits: ModalTraits, content: Surface, size: CGSize, bounds: CGRect) {
             state = ModalState(traits: traits, size: size)
-            self.content = content
-            view = Surface(bounds)
-            effect = traits.visualEffect ? Surface(bounds) : nil
+            surfaces = ModalSurfaces(view: Surface(bounds), effect: traits.visualEffect ? Surface(bounds) : nil, container: Surface(), clip: Surface(), content: content)
             containerView.frame.size = traits.containerSize(for: state.contentSize, in: bounds.size)
             clip.frame = ModalContainerLayout.clip(in: containerView.frame.size, bordered: traits.bordered)
             content.frame.size = traits.fullScreen ? clip.frame.size : state.contentSize
@@ -165,10 +156,7 @@ final class ModalHostTests: XCTestCase {
             self.handover = handover
         }
         func clearDim(duration: Double) { log.append("clear \(duration)") }
-        func control(for source: Surface, isHeld: Bool) -> ModalMorphOrigin<String, Int, Surface>.Control {
-            .init(isHeld: isHeld, landsLive: source.landsLive, live: { source }, shape: { .init(rect: source.frame, radius: 4, corners: 3) })
-        }
-        func morph(_ flight: ModalMorphFlight<String, Int, Surface>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing? {
+        func morph(_ flight: ModalMorphFlight<Surface>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing? {
             let morph = Morph()
             morphs.append((flight, morph, completion))
             return morph
@@ -197,7 +185,6 @@ final class ModalHostTests: XCTestCase {
         super.setUp()
         Modal.stack = ModalStack()
         Modal.stage = Stage()
-        Modal.isExternalOverlayRoot = nil
     }
 
     private func traits(_ options: LoomModalView.Options = [], change: (inout ModalTraits) -> Void = { _ in }) -> ModalTraits {
@@ -209,7 +196,7 @@ final class ModalHostTests: XCTestCase {
     private func present(_ traits: ModalTraits? = nil, size: CGSize = CGSize(width: 300, height: 200), appear: LoomModalAppear = .bottomToCenter, animated: Bool = false,
                          key: String? = nil, source: Surface? = nil, snapshot: (image: String, screenRect: CGRect)? = nil, overlay: Overlay? = nil,
                          prepare: @escaping (Modal) -> Void = { _ in }) -> Modal {
-        let presentation = ModalPresentation<Surface, String>(traits: traits ?? self.traits(), appear: appear, animated: animated, key: key,
+        let presentation = ModalPresentation<Surface>(traits: traits ?? self.traits(), appear: appear, animated: animated, key: key,
                                                               source: source.map { source in { [weak source] in source } }, snapshot: snapshot)
         return Modal.present(presentation, in: parent, overlay: overlay) { [parent] traits in
             let modal = Modal(traits, content: Surface(), size: size, bounds: parent.bounds)
@@ -262,7 +249,7 @@ final class ModalHostTests: XCTestCase {
 
     func testStackingPutsOverlaysInFrontAndOthersBelowThem() {
         let floating = Surface()
-        floating.floats = true
+        floating.floatsAboveModals = true
         parent.add(floating, at: 0)
         let first = present()
         assertOrder([first.root, floating])
@@ -275,7 +262,7 @@ final class ModalHostTests: XCTestCase {
 
     func testContentBelowTheBackgroundSitsUnderItAndIsCentred() {
         let floating = Surface()
-        floating.floats = true
+        floating.floatsAboveModals = true
         parent.add(floating, at: 0)
         let modal = present(traits(.contentBelowBackground), animated: true)
         assertOrder([modal.content, modal.root, floating])

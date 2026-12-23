@@ -422,4 +422,23 @@ final class ModalPresentationTests: XCTestCase {
         modal?.close(.noneDelayed(0))
         w.close()
     }
+
+    func testASurfaceStaysTheSameForItsViewAndDoesNotKeepItAlive() {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        var surface: ModalViewSurface?
+        weak var freed: NSView?
+        autoreleasepool {
+            let view = NSView(frame: NSRect(x: 10, y: 20, width: 30, height: 40))
+            freed = view
+            surface = .of(view)
+            ModalViewSurface.of(parent).insert(.of(view), below: nil)
+            XCTAssertTrue(surface === ModalViewSurface.of(view))
+            XCTAssertTrue(surface?.parent === ModalViewSurface.of(parent))
+            XCTAssertEqual(surface.map { ModalViewSurface.of(parent).convert($0.bounds, from: $0) }, view.frame)
+            surface?.removeFromSuperview()
+        }
+        XCTAssertNil(freed)
+        XCTAssertNil(surface?.view)
+        XCTAssertEqual(surface?.isHiddenOrHasHiddenAncestor, true)
+    }
 }

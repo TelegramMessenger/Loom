@@ -70,13 +70,33 @@ struct ModalTraits: Equatable {
 
 protocol ModalSurface: ModalHeldSource {
     associatedtype Window: AnyObject
+    associatedtype Picture
+    associatedtype Corners
+    associatedtype Live
+
     var window: Window? { get }
+    var parent: Self? { get }
+    var children: [Self] { get }
     var frame: CGRect { get set }
     var bounds: CGRect { get }
+    var displayedBounds: CGRect { get }
     var isHiddenOrHasHiddenAncestor: Bool { get }
+    var isExternalOverlayRoot: Bool { get }
+    var floatsAboveModals: Bool { get }
+    var landsLive: Bool { get }
+    var liveLanding: Live? { get }
+    var picture: Picture? { get }
+    var outline: (radius: CGFloat, corners: Corners) { get }
+
     func setFrameOrigin(_ origin: CGPoint)
     func setFrameSize(_ size: CGSize)
+    func insert(_ child: Self, below sibling: Self?)
+    func insert(_ child: Self, above sibling: Self)
     func removeFromSuperview()
+    func convert(_ rect: CGRect, from source: Self) -> CGRect
+    func convert(screen rect: CGRect, in window: Window) -> CGRect
+    func play(_ animation: ModalLayerAnimation, holds: Bool, completion: (() -> Void)?)
+    func change(to frame: CGRect, duration: Double?)
 }
 
 extension ModalSurface {
@@ -85,27 +105,44 @@ extension ModalSurface {
     func offersMorph(in window: Window?, isHeld: Bool = false) -> Bool {
         ModalMorphSource.accepts(inWindow: self.window === window, held: isHeld, hidden: isHiddenOrHasHiddenAncestor, bounds: bounds)
     }
+
+    func control(in target: Self, isHeld: Bool) -> ModalMorphOrigin<Picture, Corners, Live>.Control {
+        .init(isHeld: isHeld, landsLive: landsLive, live: { self.liveLanding }, shape: {
+            let outline = self.outline
+            return .init(rect: target.convert(self.bounds, from: self), radius: outline.radius, corners: outline.corners)
+        })
+    }
 }
 
-struct ModalMorphFlight<Picture, Corners, Live> {
+struct ModalSurfaces<View: ModalSurface> {
+    let view: View
+    let effect: View?
+    let container: View
+    let clip: View
+    let content: View
+
+    var root: View { effect ?? view }
+}
+
+struct ModalMorphFlight<View: ModalSurface> {
     enum Direction {
         case opening
         case closing(startingFrame: CGRect?)
     }
 
     let direction: Direction
-    let image: Picture?
-    let control: ModalMorphOrigin<Picture, Corners, Live>.Shape
-    let live: Live?
+    let image: View.Picture?
+    let control: ModalMorphOrigin<View.Picture, View.Corners, View.Live>.Shape
+    let live: View.Live?
 }
 
-struct ModalPresentation<View: ModalSurface, Picture> {
+struct ModalPresentation<View: ModalSurface> {
     var traits: ModalTraits
     var appear: LoomModalAppear = .bottomToCenter
     var animated = true
     var key: String?
     var source: (() -> View?)?
-    var snapshot: (image: Picture, screenRect: CGRect)?
+    var snapshot: (image: View.Picture, screenRect: CGRect)?
 
     func growsFromSnapshot(reducesMotion: @autoclosure () -> Bool) -> Bool {
         ModalOpening.growsFromSnapshot(rises: appear == .bottomToCenter, animated: animated, fullScreen: traits.fullScreen,
@@ -113,7 +150,7 @@ struct ModalPresentation<View: ModalSurface, Picture> {
     }
 }
 
-struct ModalState<View: ModalSurface, Picture, Corners, Live> {
+struct ModalState<View: ModalSurface> {
     let traits: ModalTraits
     let hold = ModalSourceHold<View>()
     fileprivate(set) var isClosing = false
@@ -123,10 +160,10 @@ struct ModalState<View: ModalSurface, Picture, Corners, Live> {
     fileprivate(set) var footerHeight: CGFloat = 0
     fileprivate(set) var morph: LoomDocumentModalMorphing?
     fileprivate var outsidePress = ModalOutsidePress()
-    fileprivate var origin = ModalMorphOrigin<Picture, Corners, Live>()
+    fileprivate var origin = ModalMorphOrigin<View.Picture, View.Corners, View.Live>()
     fileprivate var source: (() -> View?)?
     fileprivate weak var preparedSource: View?
-    fileprivate var preparedPicture: Picture?
+    fileprivate var preparedPicture: View.Picture?
     fileprivate var animated = false
     fileprivate var releaseInput: (() -> Void)?
     fileprivate var releaseWindow: (() -> Void)?
@@ -139,42 +176,20 @@ struct ModalState<View: ModalSurface, Picture, Corners, Live> {
 
 protocol ModalHost: ModalDismissing where Window == View.Window {
     associatedtype View: ModalSurface
-    associatedtype Picture
-    associatedtype Corners
-    associatedtype Live
 
     static var stack: ModalStack<Self> { get set }
     static var reduceMotion: () -> Bool { get }
     static var reduceMorph: () -> Bool { get }
-    static var floatsAboveModals: (View) -> Bool { get }
-    static var isExternalOverlayRoot: ((View) -> Bool)? { get }
-    static var allCorners: Corners { get }
+    static var allCorners: View.Corners { get }
     static var currentSource: (() -> View?)? { get }
     static func takeOwner() -> View?
-    static func takeSnapshot() -> (image: Picture, screenRect: CGRect)?
+    static func takeSnapshot() -> (image: View.Picture, screenRect: CGRect)?
     static func releasePointerLock()
     static func commit()
-    static func parent(of view: View) -> View?
-    static func children(of view: View) -> [View]
-    static func insert(_ view: View, into parent: View, below sibling: View?)
-    static func insert(_ view: View, into parent: View, above sibling: View)
-    static func convert(_ rect: CGRect, from source: View, to target: View) -> CGRect
-    static func convert(screen rect: CGRect, in window: Window, to target: View) -> CGRect
-    static func displayedBounds(of view: View) -> CGRect
-    static func picture(of view: View) -> Picture?
-    static func outline(of view: View) -> (radius: CGFloat, corners: Corners)
-    static func landsLive(_ view: View) -> Bool
-    static func play(_ animation: ModalLayerAnimation, on view: View?, holds: Bool, completion: (() -> Void)?)
-    static func change(_ view: View, to frame: CGRect, duration: Double?)
 
-    var state: ModalState<View, Picture, Corners, Live> { get set }
+    var state: ModalState<View> { get set }
     var overlayPresentation: Overlay? { get set }
-    var view: View { get }
-    var root: View { get }
-    var effect: View? { get }
-    var containerView: View { get }
-    var clip: View { get }
-    var content: View { get }
+    var surfaces: ModalSurfaces<View> { get }
     var isComposingText: Bool { get }
     var onBackgroundClick: (() -> Void)? { get }
     var onPopoverKey: ((UInt16) -> Bool)? { get }
@@ -190,8 +205,7 @@ protocol ModalHost: ModalDismissing where Window == View.Window {
     func growContainer()
     func paintDim(visible: Bool, handover: ModalDimHandover?, duration: Double)
     func clearDim(duration: Double)
-    func control(for source: View, isHeld: Bool) -> ModalMorphOrigin<Picture, Corners, Live>.Control
-    func morph(_ flight: ModalMorphFlight<Picture, Corners, Live>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing?
+    func morph(_ flight: ModalMorphFlight<View>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing?
     func observeClosing(of window: Window, _ action: @escaping () -> Void) -> () -> Void
     func bindEscape(in window: Window, _ action: @escaping () -> Void) -> (() -> Void)?
     func monitorInput(presses: Bool, _ consumes: @escaping (UInt16?) -> Bool) -> () -> Void
@@ -200,21 +214,21 @@ protocol ModalHost: ModalDismissing where Window == View.Window {
 extension ModalHost {
     var traits: ModalTraits { state.traits }
     var isClosable: Bool { traits.closable }
-    var isAttached: Bool { Self.parent(of: view) != nil }
+    var isAttached: Bool { surfaces.view.parent != nil }
     var isShown: Bool { LoomModalViewPlan.isPresented(hasSuperview: isAttached, isClosing: isClosing) }
     var blocksInput: Bool { ModalInteractionPolicy.blocksInput(isClosing: isClosing, preserveFocus: traits.preservesFocus) }
     var isTop: Bool { Self.stack.receivesInput(self) }
 
     var dimAlpha: CGFloat? {
-        guard let alpha = traits.dimAlpha, ModalInteractionPolicy.showsDim(fullScreen: traits.fullScreen, hasEffect: effect != nil, hasSuperview: isAttached, alpha: Double(alpha)) else { return nil }
+        guard let alpha = traits.dimAlpha, ModalInteractionPolicy.showsDim(fullScreen: traits.fullScreen, hasEffect: surfaces.effect != nil, hasSuperview: isAttached, alpha: Double(alpha)) else { return nil }
         return alpha
     }
 
     static func isRootOfOverlay(_ view: View) -> Bool {
-        stack.contains { $0.traits.isOverlay && $0.root === view }
+        stack.contains { $0.traits.isOverlay && $0.surfaces.root === view }
     }
 
-    static func present(_ presentation: ModalPresentation<View, Picture>, in parent: View, overlay: Overlay?, make: (ModalTraits) -> Self) -> Self {
+    static func present(_ presentation: ModalPresentation<View>, in parent: View, overlay: Overlay?, make: (ModalTraits) -> Self) -> Self {
         var presentation = presentation
         if presentation.traits.normalize() { releasePointerLock() }
         for modal in stack.replaced(by: presentation.key, in: parent.window, overlay: overlay) { modal.dismiss() }
@@ -241,19 +255,19 @@ extension ModalHost {
         return modal
     }
 
-    private static func preparePicture(_ source: () -> View?, for presentation: ModalPresentation<View, Picture>, in window: Window?) -> (source: View, picture: Picture)? {
+    private static func preparePicture(_ source: () -> View?, for presentation: ModalPresentation<View>, in window: Window?) -> (source: View, picture: View.Picture)? {
         guard presentation.animated, !reduceMotion(), !reduceMorph(), !presentation.traits.fullScreen, let window else { return nil }
         guard let view = source(), view.offersMorph(in: window) else { return nil }
         commit()
-        return picture(of: view).map { (view, $0) }
+        return view.picture.map { (view, $0) }
     }
 
-    private func show(_ presentation: ModalPresentation<View, Picture>, in parent: View) {
+    private func show(_ presentation: ModalPresentation<View>, in parent: View) {
         let window = parent.window
         let animated = presentation.animated
         let dimmedBelow = Self.stack.dimOwner(in: window, except: self)
         Self.stack.push(self)
-        let root = self.root
+        let root = surfaces.root
         root.heldOpacity = 0
         attach(to: parent)
         if traits.anchored || traits.sheet != nil {
@@ -266,24 +280,24 @@ extension ModalHost {
             openMorph(from: source)
         } else if let snapshot = presentation.snapshot, presentation.growsFromSnapshot(reducesMotion: Self.reduceMotion() || Self.reduceMorph()), let window {
             fly(.init(direction: .opening, image: snapshot.image,
-                      control: .init(rect: Self.convert(screen: snapshot.screenRect, in: window, to: view), radius: 0, corners: Self.allCorners), live: nil))
+                      control: .init(rect: surfaces.view.convert(screen: snapshot.screenRect, in: window), radius: 0, corners: Self.allCorners), live: nil))
         } else if animated, !Self.reduceMotion() {
-            let entrance = ModalEntrance(presentation.appear, to: containerView.frame, fullScreen: traits.fullScreen)
-            for animation in entrance.container { Self.play(animation, on: containerView, holds: false, completion: nil) }
-            if let animation = entrance.effect { Self.play(animation, on: effect, holds: false, completion: nil) }
+            let entrance = ModalEntrance(presentation.appear, to: surfaces.container.frame, fullScreen: traits.fullScreen)
+            for animation in entrance.container { surfaces.container.play(animation, holds: false, completion: nil) }
+            if let animation = entrance.effect { surfaces.effect?.play(animation, holds: false, completion: nil) }
             if entrance.grows { growContainer() }
         }
         if dimAlpha != nil {
             dimmedBelow?.setDim(visible: false, against: self, duration: animated ? 0.15 : 0)
         }
-        if animated, view.hasLayer {
-            Self.play(ModalEntrance.backdrop, on: view, holds: false) { [weak self] in self?.onAppear?() }
+        if animated, surfaces.view.hasLayer {
+            surfaces.view.play(ModalEntrance.backdrop, holds: false) { [weak self] in self?.onAppear?() }
         } else {
             onAppear?()
         }
         if traits.contentBelow {
-            if animated, !Self.reduceMotion() { Self.play(ModalEntrance.contentBelow, on: content, holds: false, completion: nil) }
-            content.heldOpacity = 1
+            if animated, !Self.reduceMotion() { surfaces.content.play(ModalEntrance.contentBelow, holds: false, completion: nil) }
+            surfaces.content.heldOpacity = 1
         }
         root.heldOpacity = 1
         if state.morph != nil, let source { state.hold.hold(source) }
@@ -292,45 +306,48 @@ extension ModalHost {
 
     private func attach(to parent: View) {
         let below = modalInsertionAnchor(
-            isOverlay: traits.isOverlay, subviews: { Self.children(of: parent) },
-            isOverlayRoot: Self.isRootOfOverlay, isExternalOverlayRoot: { Self.isExternalOverlayRoot?($0) == true },
-            floatsAbove: Self.floatsAboveModals
+            isOverlay: traits.isOverlay, subviews: { parent.children },
+            isOverlayRoot: Self.isRootOfOverlay, isExternalOverlayRoot: \.isExternalOverlayRoot,
+            floatsAbove: \.floatsAboveModals
         )
-        guard traits.contentBelow else { return Self.insert(root, into: parent, below: below) }
+        let root = surfaces.root, content = surfaces.content
+        guard traits.contentBelow else { return parent.insert(root, below: below) }
         content.heldOpacity = 0
         if traits.isOverlay {
-            Self.insert(root, into: parent, below: nil)
-            Self.insert(content, into: parent, below: nil)
+            parent.insert(root, below: nil)
+            parent.insert(content, below: nil)
         } else {
-            Self.insert(content, into: parent, below: below)
-            Self.insert(root, into: parent, above: content)
+            parent.insert(content, below: below)
+            parent.insert(root, above: content)
         }
         centerContentBelow()
     }
 
     private func centerContentBelow() {
-        guard traits.contentBelow, let parent = Self.parent(of: content) else { return }
+        let content = surfaces.content
+        guard traits.contentBelow, let parent = content.parent else { return }
         content.setFrameOrigin(ModalContainerLayout.centered(content.frame.size, in: parent.bounds.size).origin)
     }
 
     func center() {
+        let view = surfaces.view, container = surfaces.container
         centerContentBelow()
         switch ModalInteractionPolicy.centerBranch(fullScreen: traits.fullScreen, contentBelow: traits.contentBelow, hasSheet: traits.sheet != nil, hasAnchor: traits.anchored) {
         case .anchored:
             if isAttached { resizeContent(to: state.contentSize, animated: false) }
         case .fullScreen:
-            containerView.frame = view.bounds
-            clip.frame = ModalContainerLayout.clip(in: view.bounds.size, bordered: traits.bordered)
-            content.frame = clip.bounds
+            container.frame = view.bounds
+            surfaces.clip.frame = ModalContainerLayout.clip(in: view.bounds.size, bordered: traits.bordered)
+            surfaces.content.frame = surfaces.clip.bounds
             placeFooter()
         case .centered:
-            containerView.setFrameOrigin(ModalContainerLayout.centered(containerView.frame.size, in: view.bounds.size).origin)
+            container.setFrameOrigin(ModalContainerLayout.centered(container.frame.size, in: view.bounds.size).origin)
         }
     }
 
     func parentDidResize(from previous: CGSize) {
         if ModalInteractionPolicy.resizeBranch(hasAnchor: traits.anchored) { refreshAnchor(settled: false) } else { center() }
-        let size = view.bounds.size
+        let size = surfaces.view.bounds.size
         if size != previous { onParentResize?(size) }
     }
 
@@ -347,23 +364,23 @@ extension ModalHost {
         guard !traits.fullScreen else { return }
         state.contentSize = ModalContainerLayout.contentSize(size)
         if traits.contentBelow {
-            content.setFrameSize(state.contentSize)
+            surfaces.content.setFrameSize(state.contentSize)
             centerContentBelow()
             return
         }
         let morphing = state.morph?.isOpening == true
         let resize = ModalResize(content: state.contentSize, bordered: traits.bordered, footerHeight: state.footerHeight,
                                  place: traits.anchored ? .anchored : traits.sheet.map { .sheet(edge: $0.rawValue) } ?? .centered)
-        switch resize.outcome(from: containerView.frame, in: view.bounds.size, animated: animated, morphing: morphing, anchor: anchorFrame) {
+        switch resize.outcome(from: surfaces.container.frame, in: surfaces.view.bounds.size, animated: animated, morphing: morphing, anchor: anchorFrame) {
         case .dismiss:
             dismiss(.after(0))
         case .keep:
             break
         case let .move(layout, duration):
-            Self.change(containerView, to: layout.container, duration: duration)
-            Self.change(clip, to: layout.clip, duration: duration)
+            surfaces.container.change(to: layout.container, duration: duration)
+            surfaces.clip.change(to: layout.clip, duration: duration)
             if traits.bordered { changeBorder(to: layout.container.size, duration: duration) }
-            Self.change(content, to: layout.content, duration: duration)
+            surfaces.content.change(to: layout.content, duration: duration)
             place(footer: layout.footer, duration: duration)
             if morphing { state.morph?.retarget(to: layout.container, contentSize: layout.clip.size) }
         }
@@ -371,27 +388,27 @@ extension ModalHost {
 
     func replaceFooter(with footer: View?, height: CGFloat) {
         let current = state.footer
-        guard let height = ModalInteractionPolicy.footerHeight(contentBelow: traits.contentBelow, isClosing: isClosing, height: Double(height), sameAsContent: footer === content, isSameOrDetached: footer === current || footer.flatMap(Self.parent) == nil) else { return }
+        guard let height = ModalInteractionPolicy.footerHeight(contentBelow: traits.contentBelow, isClosing: isClosing, height: Double(height), sameAsContent: footer === surfaces.content, isSameOrDetached: footer === current || footer?.parent == nil) else { return }
         if current !== footer {
             current?.removeFromSuperview()
             state.footer = footer
-            if let footer { Self.insert(footer, into: clip, above: content) }
+            if let footer { surfaces.clip.insert(footer, above: surfaces.content) }
         }
         state.footerHeight = footer == nil ? 0 : CGFloat(height)
         placeFooter()
     }
 
     private func placeFooter() {
-        place(footer: ModalContainerLayout.footer(state.footerHeight, in: clip.bounds.size), duration: nil)
+        place(footer: ModalContainerLayout.footer(state.footerHeight, in: surfaces.clip.bounds.size), duration: nil)
     }
 
     private func place(footer frame: CGRect, duration: Double?) {
-        if let footer = state.footer { Self.change(footer, to: frame, duration: duration) }
+        if let footer = state.footer { footer.change(to: frame, duration: duration) }
         insetContent(by: frame.size.height)
     }
 
     private func setDim(visible: Bool, against other: Self, duration: Double) {
-        guard let alpha = dimAlpha, view.hasLayer else { return }
+        guard let alpha = dimAlpha, surfaces.view.hasLayer else { return }
         let handover = duration > 0 ? other.dimAlpha.map { ModalDimHandover(of: alpha, against: $0, showing: visible) } : nil
         paintDim(visible: visible, handover: handover, duration: duration)
     }
@@ -403,33 +420,33 @@ extension ModalHost {
     }
 
     private func openMorph(from source: View) {
-        let rect = Self.convert(source.bounds, from: source, to: view)
-        let displayed = Self.convert(Self.displayedBounds(of: source), from: source, to: view)
-        let picture = source === state.preparedSource ? state.preparedPicture : Self.picture(of: source)
+        let rect = surfaces.view.convert(source.bounds, from: source)
+        let displayed = surfaces.view.convert(source.displayedBounds, from: source)
+        let picture = source === state.preparedSource ? state.preparedPicture : source.picture
         state.preparedSource = nil
         state.preparedPicture = nil
-        let outline = Self.outline(of: source)
-        state.origin.opened(from: .init(rect: rect, radius: outline.radius, corners: outline.corners), image: picture, landsLive: Self.landsLive(source))
+        let outline = source.outline
+        state.origin.opened(from: .init(rect: rect, radius: outline.radius, corners: outline.corners), image: picture, landsLive: source.landsLive)
         fly(.init(direction: .opening, image: picture, control: .init(rect: displayed, radius: outline.radius, corners: outline.corners), live: nil))
     }
 
-    private func fly(_ flight: ModalMorphFlight<Picture, Corners, Live>) {
+    private func fly(_ flight: ModalMorphFlight<View>) {
         state.morph = morph(flight) { [weak self] in self?.state.morph = nil }
     }
 
     func reattachClip() {
-        clip.frame = ModalContainerLayout.clip(in: containerView.bounds.size, bordered: traits.bordered)
-        Self.insert(clip, into: containerView, below: nil)
+        surfaces.clip.frame = ModalContainerLayout.clip(in: surfaces.container.bounds.size, bordered: traits.bordered)
+        surfaces.container.insert(surfaces.clip, below: nil)
     }
 
     private func closeMorph(finish: @escaping () -> Void) -> Bool {
-        let control = morphCandidate().map { self.control(for: $0, isHeld: $0 === state.hold.source) }
-        guard let landing = state.origin.landing(on: control, container: clip.frame), view.hasLayer else { return false }
+        let control = morphCandidate().map { $0.control(in: surfaces.view, isHeld: $0 === state.hold.source) }
+        guard let landing = state.origin.landing(on: control, container: surfaces.clip.frame), surfaces.view.hasLayer else { return false }
         let closing = ModalMorphClosing(landsLive: landing.live != nil)
         if let duration = closing.dimDuration { clearDim(duration: duration) }
         let starting = closing.startsWhereOpeningIs ? state.morph?.presentedOpeningFrame : nil
         state.morph?.cancel()
-        let root = self.root
+        let root = surfaces.root
         state.morph = morph(.init(direction: .closing(startingFrame: starting), image: landing.image, control: landing.shape, live: landing.live)) { [weak self, weak root] in
             guard let duration = closing.fadeDuration else {
                 self?.state.morph?.cancel()
@@ -440,7 +457,7 @@ extension ModalHost {
             self?.state.morph = nil
             self?.state.hold.release()
             guard let root, root.hasLayer else { return finish() }
-            Self.play(.fade(from: 1, to: 0, duration: duration), on: root, holds: true, completion: finish)
+            root.play(.fade(from: 1, to: 0, duration: duration), holds: true, completion: finish)
         }
         return true
     }
@@ -456,8 +473,8 @@ extension ModalHost {
         if wasDimOwner, let below = Self.stack.dimOwner(in: window, except: self) {
             below.setDim(visible: true, against: self, duration: ModalInteractionPolicy.dimReturnDuration(isNoneDelayed: request.skipsMotion))
         }
-        let root = self.root
-        let below = traits.contentBelow ? content : nil
+        let root = surfaces.root
+        let below = traits.contentBelow ? surfaces.content : nil
         let finish: () -> Void = { [weak self, weak root, weak below] in
             defer { completion?() }
             guard let self else { return }
@@ -466,7 +483,7 @@ extension ModalHost {
             self.finishClosing()
         }
         if ModalInteractionPolicy.shouldTryCloseMorph(isCommon: request == .common), closeMorph(finish: finish) { return }
-        if let held = state.hold.source, Self.landsLive(held) {
+        if let held = state.hold.source, held.landsLive {
             state.morph?.cancel()
             state.morph = nil
         }
@@ -477,19 +494,19 @@ extension ModalHost {
         case let .later(delay):
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: finish)
         case let .fade(flight):
-            if let below { Self.play(ModalExit.fade, on: below, holds: true, completion: nil) }
-            Self.play(ModalExit.fade, on: root, holds: true, completion: finish)
+            below?.play(ModalExit.fade, holds: true, completion: nil)
+            root.play(ModalExit.fade, holds: true, completion: finish)
             guard let flight, let flying else { return }
-            let start = Self.convert(flying.bounds, from: flying, to: root)
-            Self.insert(flying, into: root, below: nil)
-            for animation in ModalExit.flight(from: start, to: flight) { Self.play(animation, on: flying, holds: true, completion: nil) }
+            let start = root.convert(flying.bounds, from: flying)
+            root.insert(flying, below: nil)
+            for animation in ModalExit.flight(from: start, to: flight) { flying.play(animation, holds: true, completion: nil) }
         }
     }
 
     private func finishClosing() {
         state.hold.release()
-        if ModalClosing.dropsContent(anchored: traits.anchored, preservesFocus: traits.preservesFocus, isInside: Self.parent(of: content) === clip) {
-            content.removeFromSuperview()
+        if ModalClosing.dropsContent(anchored: traits.anchored, preservesFocus: traits.preservesFocus, isInside: surfaces.content.parent === surfaces.clip) {
+            surfaces.content.removeFromSuperview()
         }
         if let footer = state.footer {
             footer.removeFromSuperview()
@@ -546,7 +563,7 @@ extension ModalHost {
     }
 
     func accepts(_ hit: View) -> Bool {
-        LoomModalViewPlan.shouldPassThroughHit(blocksScroll: traits.blocksScroll, hitIsChrome: hit === view || hit === containerView || hit === clip)
+        LoomModalViewPlan.shouldPassThroughHit(blocksScroll: traits.blocksScroll, hitIsChrome: hit === surfaces.view || hit === surfaces.container || hit === surfaces.clip)
     }
 
     func pointerExited(tracked: Bool) {
@@ -554,11 +571,11 @@ extension ModalHost {
     }
 
     func pressBegan(at point: CGPoint) {
-        state.outsidePress.begin(!isClosing && traits.transient, at: point, bounds: view.bounds, container: containerView.frame)
+        state.outsidePress.begin(!isClosing && traits.transient, at: point, bounds: surfaces.view.bounds, container: surfaces.container.frame)
     }
 
     func pressEnded(at point: CGPoint) {
-        guard state.outsidePress.end(at: point, bounds: view.bounds, container: containerView.frame) else { return }
+        guard state.outsidePress.end(at: point, bounds: surfaces.view.bounds, container: surfaces.container.frame) else { return }
         if let onBackgroundClick {
             onBackgroundClick()
         } else if traits.closable {
