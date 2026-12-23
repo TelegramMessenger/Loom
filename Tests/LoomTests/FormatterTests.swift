@@ -47,6 +47,39 @@ final class FormatterTests: XCTestCase {
         XCTAssertEqual(LoomFormatter.format(source), expected)
     }
 
+    func testBlocksAreIndentedFromTheLineThatOpensThem() {
+        let formatted = """
+        VStack {
+            Text("Save")
+                .color(isDone ?
+                    .green :
+                    .red)
+                .onTap {
+                    count += 1
+                    emit("save", count)
+                    // the host answers later
+                }
+                // as wide as the title
+                .padding(4)
+            Physics(fields: [
+                .gravity(center: [200, 75]),
+                .wind(center: [65, 100])
+            ])
+            Row(title: "One",
+                value: user
+                    ?.name) {
+                Text("Two")
+            }
+            join(["a", "b"], [
+                "c"
+            ])
+        }
+        """
+        let flat = formatted.split(separator: "\n").map { $0.drop { $0 == " " } }.joined(separator: "\n")
+        XCTAssertEqual(LoomFormatter.format(flat), formatted)
+        XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+    }
+
     func testFormattingPreservesOrdinaryMultilineStringValues() throws {
         let source = #"""
         VStack {
