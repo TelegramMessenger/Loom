@@ -1,9 +1,14 @@
 import LoomCore
+@_exported import struct LoomCore.LoomHSV
 
 extension LoomHSV {
     public init?(hex: String) {
-        guard let rgb = LoomHSV.rgb(hex) else { return nil }
-        let color = LoomColorPickerPalette.components(rgb)
+        guard let packed = LoomHSV.packed(hex) else { return nil }
+        self.init(native: packed)
+    }
+
+    fileprivate init(native packed: UInt32) {
+        let color = LoomColorPickerPalette.components(packed)
         self.init(hue: color.hue, saturation: color.saturation, brightness: color.brightness)
     }
 
@@ -14,19 +19,19 @@ extension LoomHSV {
 }
 
 final class ColorPickerLayer: LoomLayer {
-    private var geometry: ColorPickerGeometry { ColorPickerGeometry(size: bounds.size) }
+    private var geometry: LoomColorPickerGeometry { LoomColorPickerGeometry(size: bounds.size) }
 
-    var hsv = LoomHSV(hue: 0, saturation: 1, brightness: 1) {
+    var hsv: LoomHSV { state.color }
+    private var state = LoomColorPickerState() {
         didSet {
-            guard hsv != oldValue else { return }
-            if hsv.brightness != oldValue.brightness { dirty.insert(.plane) }
-            if hsv.hue != oldValue.hue || hsv.saturation != oldValue.saturation { dirty.insert(.bar) }
+            let before = oldValue.color
+            guard hsv != before else { return }
+            if hsv.brightness != before.brightness { dirty.insert(.plane) }
+            if hsv.hue != before.hue || hsv.saturation != before.saturation { dirty.insert(.bar) }
             dirty.insert(.knob)
             setNeedsLayout()
         }
     }
-    private var configured = false
-    private var applied: UInt32?
 
     private struct Dirty: OptionSet {
         let rawValue: Int
@@ -47,8 +52,6 @@ final class ColorPickerLayer: LoomLayer {
     private let knob = LoomColorPickerPart.make()
     private let pointer = LoomColorPickerPart.make()
     private(set) lazy var parts = [plane, bar, knob, pointer]
-    private var part: ColorPickerGeometry.Part?
-    private var lastEmitted = ""
     private var dirty: Dirty = .all
     private var drawn: DrawKey?
 
@@ -71,19 +74,10 @@ final class ColorPickerLayer: LoomLayer {
         didSet { if rasterSpace !== oldValue { setNeedsLayout() } }
     }
 
-    func reset() {
-        hsv = LoomHSV(hue: 0, saturation: 1, brightness: 1)
-        configured = false
-        applied = nil
-        part = nil
-        lastEmitted = ""
-    }
+    func reset() { state = LoomColorPickerState() }
 
     override func configure(_ e: Element, theme: LoomTheme) {
-        guard let hex = e.style.markers.asString, let rgb = LoomHSV.rgb(hex), rgb != applied, let hsv = LoomHSV(hex: hex) else { return }
-        applied = rgb
-        if rgb != LoomHSV.rgb(self.hsv.hex) || !configured { self.hsv = hsv }
-        configured = true
+        state.show(e.style.markers.asString) { LoomHSV(native: $0) }
     }
 
     override func layoutSublayers() {
@@ -103,10 +97,10 @@ final class ColorPickerLayer: LoomLayer {
         if key != drawn {
             drawn = key
             dirty = .all
-            plane.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, geometry.colorHeight))
-            bar.frame = geometry.barFrame
+            plane.frame = geometry.plane
+            bar.frame = geometry.bar
             for l in parts where l.contentsScale != key.scale { l.contentsScale = key.scale }
-            pointer.contents = ColorPickerLayer.pointerImage(scale: key.scale, space: ColorPickerLayer.deviceSpace)
+            pointer.contents = geometry.bar.width <= 0 ? nil : ColorPickerLayer.pointerImage(scale: key.scale, space: ColorPickerLayer.deviceSpace)
         }
         let background = LoomColorPickerPalette.background(hsv.brightness)
         if backgroundColor != background { backgroundColor = background }
@@ -118,11 +112,11 @@ final class ColorPickerLayer: LoomLayer {
     }
 
     private func placeKnobs(_ s: CGFloat) {
-        let o = geometry.knobOrigin(hsv)
-        let side = ColorPickerGeometry.knobSide
+        let o = geometry.knob(hsv).origin
+        let side = LoomColorPickerGeometry.knobSide
         let knobFrame = CGRect(x: (o.x * s).rounded(.down) / s, y: (o.y * s).rounded(.down) / s, width: side + 1, height: side + 1)
         if knob.frame != knobFrame { knob.frame = knobFrame }
-        let pointerFrame = geometry.pointerFrame(hsv.brightness)
+        let pointerFrame = geometry.pointer(hsv.brightness)
         if pointer.frame != pointerFrame { pointer.frame = pointerFrame }
     }
 
@@ -132,7 +126,7 @@ final class ColorPickerLayer: LoomLayer {
     }
 
     private func drawBar(_ key: DrawKey) {
-        let frame = geometry.barFrame
+        let frame = geometry.bar
         guard frame.width > 0, frame.height > 0 else { bar.contents = nil; return }
         let hsv = self.hsv
         bar.contents = ColorPickerLayer.render(frame.size, scale: key.scale, space: key.space) { ctx, size in
@@ -156,11 +150,11 @@ final class ColorPickerLayer: LoomLayer {
     }
 
     private func drawKnob(_ key: DrawKey) {
-        let side = ColorPickerGeometry.knobSide
+        let side = LoomColorPickerGeometry.knobSide
         let s = key.scale
         let shadow = ColorPickerLayer.shadowImage(scale: s, space: ColorPickerLayer.deviceSpace)
         let color = hsv.cgColor
-        let o = geometry.knobOrigin(hsv)
+        let o = geometry.knob(hsv).origin
         let phase = CGPoint(x: o.x - (o.x * s).rounded(.down) / s, y: o.y - (o.y * s).rounded(.down) / s)
         knob.contents = ColorPickerLayer.render(CGSize(width: side + 1, height: side + 1), scale: s, space: key.space) { ctx, _ in
             ctx.translateBy(x: phase.x, y: phase.y)
@@ -177,39 +171,13 @@ final class ColorPickerLayer: LoomLayer {
         }
     }
 
-    func press(at location: CGPoint) -> String? {
-        part = geometry.barFrame.contains(location) || pointer.frame.contains(location) ? .brightness : .color
-        pick(location, clampX: false)
-        return emit(force: true)
-    }
+    func press(at location: CGPoint) -> String { state.press(at: location, in: bounds.size) }
 
-    func cancelTracking() {
-        part = nil
-    }
+    func cancelTracking() { state.cancel() }
 
-    func drag(to location: CGPoint) -> String? {
-        guard part != nil else { return nil }
-        pick(location, clampX: true)
-        return emit(force: false)
-    }
+    func drag(to location: CGPoint) -> String? { state.drag(to: location, in: bounds.size) }
 
-    func release() -> String? {
-        guard part != nil else { return nil }
-        defer { part = nil }
-        return emit(force: true)
-    }
-
-    private func pick(_ location: CGPoint, clampX: Bool) {
-        guard let part else { return }
-        hsv = geometry.pick(part, at: location, clampX: clampX, from: hsv)
-    }
-
-    private func emit(force: Bool) -> String? {
-        let hex = hsv.hex
-        guard force || hex != lastEmitted else { return nil }
-        lastEmitted = hex
-        return hex
-    }
+    func release() -> String? { state.release() }
 
     static let deviceSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -263,7 +231,7 @@ final class ColorPickerLayer: LoomLayer {
 
     static func shadowImage(scale: CGFloat, space: CGColorSpace) -> CGImage? {
         if let hit = shadows[scale] { return hit }
-        let image = render(CGSize(width: ColorPickerGeometry.knobSide, height: ColorPickerGeometry.knobSide), scale: scale, space: space) { ctx, size in
+        let image = render(CGSize(width: LoomColorPickerGeometry.knobSide, height: LoomColorPickerGeometry.knobSide), scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
             ctx.setFillColor(LoomColorPickerPalette.clear)
             ctx.fill(CGRect(origin: .zero, size: size))
@@ -278,7 +246,7 @@ final class ColorPickerLayer: LoomLayer {
 
     static func pointerImage(scale: CGFloat, space: CGColorSpace) -> CGImage? {
         if let hit = pointers[scale] { return hit }
-        let image = render(ColorPickerGeometry.pointerSize, scale: scale, space: space) { ctx, size in
+        let image = render(LoomColorPickerGeometry.pointerSize, scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
             ctx.setFillColor(LoomColorPickerPalette.clear)
             ctx.fill(CGRect(origin: .zero, size: size))

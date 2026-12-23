@@ -6104,7 +6104,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             l.cancelTracking()
             return true
         }
-        if let hex = l.press(at: l.convert(p, from: content)) { nativeChanged(e, .string(hex)) }
+        nativeChanged(e, .string(l.press(at: l.convert(p, from: content))))
         return true
     }
 
