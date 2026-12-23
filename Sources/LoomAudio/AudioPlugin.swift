@@ -6,6 +6,12 @@ import LoomSIMD
 
 public enum LoomAudio {
     private static var installed = false
+    private static let memoryPressure: DispatchSourceMemoryPressure = {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { LoomAudioLibrary.clearCache() }
+        source.resume()
+        return source
+    }()
 
     public static var soundLoader: ((_ name: String, _ completion: @escaping (Data?) -> Void) -> Void)?
     public static var muted = false
@@ -13,6 +19,8 @@ public enum LoomAudio {
     public static let maxVolume: [LoomTrust: Float] = [.untrusted: 0.5, .user: 1, .app: 1]
     public static let maxEmitters: [LoomTrust: Int] = [.untrusted: 8, .user: 64, .app: 256]
     public static let maxPerSound = 16
+
+    static func watchMemoryPressure() { _ = memoryPressure }
 
     public static func install() {
         guard !installed else { return }
@@ -121,6 +129,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         s.maxVolume = LoomAudio.maxVolume[trust] ?? 0.5
         s.allowsMusic = trust != .untrusted
         session.update(settings: s)
+        LoomAudio.watchMemoryPressure()
         session.position = { [weak self] object in
             guard let self, let e = object as? Element else { return nil }
             return self.position(of: e)

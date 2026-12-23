@@ -28,7 +28,7 @@ struct LoomAudioInputs {
 }
 
 public final class LoomAudioEngine {
-    public static let sampleRate = 48000.0
+    public static let sampleRate = LoomAudioClip.outputRate
     static let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
     static let monoFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
 
