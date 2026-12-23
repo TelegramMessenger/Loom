@@ -11,7 +11,7 @@ struct Slide {
 
     init(_ strip: Element, from: CGFloat, at time: Double) {
         (view, place, start) = (strip.link, strip.scrollOffset.x, time)
-        curve = LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: strip.isPager ? LoomPagingState.settleDuration : 0.35, delay: 0)
+        curve = LoomSlideMotion.curve(over: LoomSlideMotion.duration(ofPages: strip.isPager))
         distance = min(max(0, from), strip.stripLimit) - strip.scrollOffset.x
     }
 

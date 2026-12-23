@@ -3,7 +3,7 @@ import Foundation
 import LoomCore
 
 struct GlideOwner {
-    enum Kind { case scroll, action, field, screen }
+    enum Kind { case scroll, action, field, screen, titles }
 
     let kind: Kind
     private(set) weak var element: Element?
@@ -19,7 +19,7 @@ struct GlideOwner {
         if let field {
             (self.field, kind) = (field, .field)
         } else if let e = id.flatMap({ elements[$0] }), !e.isPager {
-            (element, kind) = (e, .scroll)
+            (element, kind) = (e, e.kind == .segments ? .titles : .scroll)
         } else {
             return nil
         }
@@ -143,6 +143,12 @@ extension Screen {
             performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: true, momentum: owner.last == nil ? "began" : "changed")
             hoverAfterScroll(p)
             return true
+        }
+        if owner.kind == .titles {
+            let offset = painter.strip(e).offset
+            painter.scrollTitles(e, to: offset - CGFloat(e.rightToLeft ? -dx : dx))
+            hoverAfterScroll(p)
+            return painter.strip(e).offset != offset
         }
         let vertical = e.kind == .scroll, wheel = !vertical && !e.style.stripWheel && dy != 0, delta = vertical || wheel ? dy : dx
         let limit = vertical ? e.maxScrollOffset : e.contentSize.width - e.frame.width

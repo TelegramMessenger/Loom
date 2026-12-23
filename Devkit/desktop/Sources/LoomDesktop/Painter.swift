@@ -42,6 +42,7 @@ final class Painter {
     weak var leftPress: Element?
     var fades = PressFades()
     var hostMenu: HostMenu?
+    var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     private(set) var strips: [ElementLink] = []
@@ -69,8 +70,10 @@ final class Painter {
     var flatPanels = 0
     private(set) var showsGuarded = false
     private var isGuarded = false
+    let clock: Clock
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
+        self.clock = clock
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
         self.images = images
@@ -432,7 +435,7 @@ final class Painter {
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style
-        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
+        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
                                          edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), palette: palette, reduced: reducesMotion)
     }
 
@@ -720,7 +723,7 @@ final class Painter {
         case .media: media(e, c, inner, radii)
         case .divider: divider(e, c, inner, dividerInk)
         case .toggle: toggle(e, c, bounds)
-        case .segments: if !drawGlassSegments(e, c) { segments(e, c, bounds) }
+        case .segments: if !drawGlassSegments(e, c) { segments(e, c) }
         case .slider: slider(e, c, inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
@@ -1043,46 +1046,6 @@ final class Painter {
         }
         c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 1, Ink(0, 0, 0, 0.2))
         c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, disabled ? 0.6 : 1))
-    }
-
-    static func segmentFrames(_ e: Element, _ type: Typesetter) -> [CGRect] {
-        let options = LoomSegmentOption.read(e.style.steps)
-        guard !options.isEmpty else { return [] }
-        let widths = type.segmentWidths(options, e)
-        let room = max(0, e.frame.width - 6), total = widths.reduce(0, +)
-        let equal = widths.allSatisfy { $0 <= room / CGFloat(options.count) }
-        var x: CGFloat = 3
-        return widths.map { width in
-            let w = equal ? room / CGFloat(options.count) : width * room / max(1, total)
-            defer { x += w }
-            return CGRect(x: e.rightToLeft ? e.frame.width - x - w : x, y: 3, width: w, height: e.frame.height - 6)
-        }
-    }
-
-    private func segments(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let s = e.style
-        let face = palette.face(e.effectiveFont)
-        let clear = s.background == nil && s.desktopBackdrop == .null
-        c.fill(bounds, Radii(Double(bounds.height) / 2), palette.ink(s.background, clear ? "surface" : "card"))
-        let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
-        for (i, frame) in Self.segmentFrames(e, type).enumerated() {
-            let option = options[i], selected = i == picked
-            if selected {
-                c.shadow(frame, radius: Double(frame.height) / 2, dx: 0, dy: 1, blur: 3, Ink(0, 0, 0, 0.12))
-                c.fill(frame, Radii(Double(frame.height) / 2), palette.ink(.token("card"), "card"))
-            }
-            let ink = selected ? palette.ink(s.tint, "accent") : palette.ink(e.effectiveForeground, "text")
-            let room = max(0, frame.width - option.iconsWidth), left = e.rightToLeft ? frame.maxX - room : frame.minX
-            let label = type.line(option.title, face, ink, width: Double(room)), side = max(0, room - label.size.width) / 2
-            if room > 0 { c.text(label, x: Double(left), y: Double(frame.midY - label.size.height / 2), width: Double(room), align: .center) }
-            guard !option.icons.isEmpty else { continue }
-            c.clipping(frame, Radii()) { c in
-                for (k, name) in option.icons.enumerated() {
-                    let away = 2 + CGFloat(k) * 19, x = e.rightToLeft ? left + side - away - 18 : left + room - side + away
-                    draw(name, c, CGRect(x: x, y: frame.midY - 9, width: 18, height: 18), Radii(), mode: "", current: ink, tint: nil)
-                }
-            }
-        }
     }
 
     private static func fraction(_ e: Element) -> CGFloat {
