@@ -293,6 +293,22 @@ final class Screen: LoomRuntimeDelegate {
         return found
     }
 
+    func scrollAndCover(at p: CGPoint) -> (scroll: (element: Element, local: CGPoint)?, cover: (element: Element, local: CGPoint)?) {
+        var scroll: (element: Element, local: CGPoint)?
+        var cover: (element: Element, local: CGPoint)?
+        _ = hit(runtime.root, p) { e, local in
+            if scroll == nil, e.kind == .scroll, e.maxScrollOffset > 0 {
+                scroll = (e, local)
+                if cover == nil { cover = (e, local) }
+            }
+            if cover == nil, ScrollBar.covers(e) { cover = (e, local) }
+            return scroll != nil && cover != nil
+        }
+        if let found = scroll, isBusy(found.element) { scroll = nil }
+        if let found = cover, isBusy(found.element) { cover = nil }
+        return (scroll, cover)
+    }
+
     private func hitChildren(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         var found: (element: Element, local: CGPoint)?
         painter.forEachShown(e, backwards: true) { child, look in
