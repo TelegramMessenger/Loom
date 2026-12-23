@@ -754,7 +754,10 @@ final class Screen: LoomRuntimeDelegate {
         if let menu = painter.menu {
             pressStart = p
             if menu.frame.contains(p) { painter.menu?.pressedInside = true }
-            else { painter.menu = nil }
+            else {
+                painter.menu = nil
+                buttonPressCancelled = true
+            }
             return loom_host_redraw()
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
@@ -1186,7 +1189,18 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func menu(_ p: CGPoint) {
-        guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !KeyEntry.holds($0) && !$0.style.disabled }) else { return }
+        let occluder = document.meta["textInteractionOccluder"]?.asString ?? ""
+        var covered = false
+        let found = hit(p) { e in
+            covered = covered || !e.style.id.isEmpty && e.style.id == occluder
+            return e.style.onMenu != nil || Field.takes(e) && !KeyEntry.holds(e) && !e.style.disabled || !covered && offersCopy(e)
+        }
+        guard var (e, local) = found else { return }
+        if e.kind == .text, e.style.onMenu == nil {
+            if openCopyMenu(e, local, p) { return }
+            guard let owner = Self.chain(e).first(where: { $0.style.onMenu != nil }) else { return }
+            (e, local) = (owner, window(owner).inverse?.apply(p) ?? .zero)
+        }
         guard let action = e.style.onMenu else { return editMenu(e, p) }
         showMenu(e, action, local, p)
     }
@@ -1199,6 +1213,39 @@ final class Screen: LoomRuntimeDelegate {
         }
         runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
         loom_host_redraw()
+    }
+
+    private func copiesAnywhere(_ e: Element) -> Bool {
+        if e.style.onLink != nil { return true }
+        return type.content(e).marks.contains { $0.link != nil } && Self.chain(e).contains { $0.style.onLink != nil }
+    }
+
+    private func offersCopy(_ e: Element) -> Bool { e.kind == .text && (e.style.selectable || copiesAnywhere(e)) }
+
+    private func openCopyMenu(_ e: Element, _ local: CGPoint, _ p: CGPoint) -> Bool {
+        let placed = type.placed(e), marks = type.marks(e, at: local, slop: 1)
+        guard local.x >= placed.origin.x, Double(local.x - placed.origin.x) <= placed.width, local.y >= placed.origin.y, local.y <= placed.origin.y + placed.block.size.height,
+              !marks.contains(where: { $0.spoiler && $0.shown == 0 }) else { return false }
+        let link = marks.first { $0.link != nil }
+        var range: Range<Int>?
+        if let selection = painter.selection, selection.element === e, !selection.range.isEmpty, selection.text == placed.text {
+            range = selection.range
+        } else if let link {
+            let parts = placed.content.marks.filter { $0.link == link.link }
+            let end = parts.reduce(link.end) { $1.start == $0 ? $1.end : $0 }
+            range = parts.reversed().reduce(link.start) { $1.end == $0 ? $1.start : $0 }..<end
+        } else if copiesAnywhere(e) {
+            let word = TextSelection.span(placed.text, placed.offset(local, under: true), .word)
+            range = placed.covers(local) && !TextSelection.part(placed.text, word).allSatisfy(\.isWhitespace) ? word : nil
+        } else {
+            return false
+        }
+        hideTooltips()
+        if e.style.selectable, let range { painter.selection = TextSelection(e, placed.text, range) }
+        pressStart = p
+        painter.menu = EditMenu(at: p, copying: link?.link ?? range.map { TextSelection.part(placed.text, $0) } ?? placed.text, link: link != nil, in: size)
+        loom_host_redraw()
+        return true
     }
 
     private func editMenu(_ e: Element, _ p: CGPoint) {
@@ -1223,13 +1270,15 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func choose(_ command: EditMenu.Command) {
+        let copied = painter.menu?.copied
         painter.menu = nil
         loom_host_redraw()
+        if let copied { return _ = Self.copyVisible(copied) }
         switch command {
         case .undo: key("z", modifiers: 0)
         case .redo: key("z", modifiers: 1)
         case .cut: key("x", modifiers: 0)
-        case .copy: key("c", modifiers: 0)
+        case .copy, .copyLink: key("c", modifiers: 0)
         case .paste: loom_host_paste()
         case .delete: key("delete", modifiers: 0)
         case .selectAll: key("a", modifiers: 0)
@@ -1944,7 +1993,7 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
         if let action = painter.menu?.press(Self.documented[name]) {
             switch action {
-            case let .activate(row): choose(EditMenu.Command.allCases[row])
+            case let .activate(row): if let chosen = painter.menu?.rows[row].command { choose(chosen) }
             case .close: painter.menu = nil
             default: break
             }
