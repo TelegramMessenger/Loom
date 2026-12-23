@@ -472,8 +472,12 @@ extension Codegen {
                 return arguments.first.map(infer) ?? .unknown
             case "filter", "sort", "sortBy", "reverse", "slice", "unique":
                 let type = arguments.first.map(infer) ?? .unknown
-                if case .dictionary = type.unwrapped { return .unknown }
-                return type
+                switch type.unwrapped {
+                case .dictionary, .named("record"): return .unknown
+                default:
+                    if case .record? = declaration(type) { return .unknown }
+                    return type
+                }
             case "first", "last", "find", "minBy", "maxBy":
                 return arguments.first.map { infer($0).iterated ?? .unknown } ?? .unknown
             case "str", "string", "trim", "upper", "lower", "join", "format", "l10n", "tr": return .named("string")
