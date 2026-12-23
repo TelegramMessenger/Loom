@@ -3075,6 +3075,7 @@ public struct Style: Hashable {
             switch v {
             case let .bool(on):
                 markdown = on ? "semibold" : ""
+                markdownInk = nil
                 markdownLink = ""
                 markdownLinkInk = nil
             case let .record(r):
@@ -3084,6 +3085,7 @@ public struct Style: Hashable {
                 markdownLinkInk = r["linkColor"].flatMap(ColorRef.init)
             default:
                 markdown = v.text
+                markdownInk = nil
                 markdownLink = ""
                 markdownLinkInk = nil
             }
