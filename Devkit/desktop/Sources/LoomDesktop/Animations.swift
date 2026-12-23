@@ -127,38 +127,59 @@ private extension CGPoint {
     func isNear(_ p: CGPoint) -> Bool { abs(x - p.x) < 0.01 && abs(y - p.y) < 0.01 }
 }
 
+final class Pace {
+    let curve: LoomCurve
+    let start: Double
+    private var latest: (time: Double, progress: Double)?
+
+    init(_ curve: LoomCurve, from start: Double) { (self.curve, self.start) = (curve, start) }
+
+    func isOver(at time: Double, after tail: Double = 0) -> Bool { time - start >= curve.delay + curve.duration + tail }
+
+    func progress(at time: Double) -> Double {
+        if let latest, latest.time == time { return latest.progress }
+        let progress = curve.progress(at: time - start)
+        latest = (time, progress)
+        return progress
+    }
+}
+
 struct Track<Value: Blended> {
     private(set) var target: Value
-    private var start: (value: Value, time: Double, curve: LoomCurve)?
+    private var start: (value: Value, pace: Pace)?
 
     init(_ value: Value) { target = value }
 
     func value(at time: Double) -> Value {
         guard let start else { return target }
-        return start.value.blended(target, start.curve.progress(at: time - start.time))
+        return start.value.blended(target, start.pace.progress(at: time))
     }
 
     mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double, keeps: Bool = false, tail: Double = 0) -> Value {
-        if let start, time - start.time >= start.curve.delay + start.curve.duration + tail { self.start = nil }
-        if value != target { start = run(curve, at: time, keeps: keeps) }
+        aim(value, pace: curve.map { Pace($0, from: time) }, at: time, keeps: keeps, tail: tail)
+    }
+
+    mutating func aim(_ value: Value, pace: @autoclosure () -> Pace?, at time: Double, keeps: Bool = false, tail: Double = 0) -> Value {
+        if let start, start.pace.isOver(at: time, after: tail) { self.start = nil }
+        if value != target { start = run(pace(), at: time, keeps: keeps) }
         target = value
         return self.value(at: time)
     }
 
-    fileprivate func run(_ curve: LoomCurve?, at time: Double, keeps: Bool) -> (value: Value, time: Double, curve: LoomCurve)? {
-        curve.map { (value: value(at: time), time: time, curve: $0) } ?? (keeps ? start : nil)
+    fileprivate func run(_ pace: Pace?, at time: Double, keeps: Bool) -> (value: Value, pace: Pace)? {
+        pace.map { (value: value(at: time), pace: $0) } ?? (keeps ? start : nil)
     }
 
     var running: Bool { start != nil }
 
-    func moves(at time: Double) -> Bool { start.map { time - $0.time < $0.curve.delay + $0.curve.duration } ?? false }
+    func moves(at time: Double) -> Bool { start.map { !$0.pace.isOver(at: time) } ?? false }
 }
 
 extension Track where Value == CGPoint {
     mutating func carry(to point: CGPoint) {
         if let start {
             let value = CGPoint(x: start.value.x + point.x - target.x, y: start.value.y + point.y - target.y)
-            self.start = (value, start.time, start.curve)
+            self.start = (value, start.pace)
         }
         target = point
     }
@@ -316,10 +337,10 @@ private struct MorphingPath {
             let old = track ?? PathFrame(data).map(Track.init)
             track = nil
             data = next
-            if let old, let run = old.run(curve, at: time, keeps: keeps), let new = PathFrame(next),
+            if let old, let run = old.run(curve.map { Pace($0, from: time) }, at: time, keeps: keeps), let new = PathFrame(next),
                let start = LoomPathMorph.start(from: fits ? run.value.refitted(from: old.target, to: new, in: size) : run.value, to: new, commands: \.content.verbs) {
                 var morph = Track(start)
-                _ = morph.aim(new, run.curve, at: run.time)
+                _ = morph.aim(new, pace: run.pace, at: run.pace.start)
                 track = morph
             }
         }
@@ -669,6 +690,7 @@ final class Animations {
     var scrolled = Scrolled()
     private(set) var lag = 0.0
     private var tail = 0.0
+    private var pace: Pace?
     weak var reordered: Element?
 
     init(_ document: Document) {
@@ -842,6 +864,14 @@ final class Animations {
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
     }
 
+    private func pace(_ curve: LoomCurve?, from start: Double) -> Pace? {
+        guard let curve else { return nil }
+        if let pace, pace.start == start, pace.curve == curve { return pace }
+        let made = Pace(curve, from: start)
+        pace = made
+        return made
+    }
+
     func curves(_ s: ElementStyle) -> (move: LoomCurve?, dress: LoomCurve?) {
         guard !still, !tracking else { return (nil, nil) }
         if s.animation > 0 {
@@ -896,7 +926,7 @@ final class Animations {
         }
         let hollow = curve != nil && motion.lent && motion.origin.isNear(rest.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
         let slide = hollow ? nil : curve
-        let size = motion.size.aim(rest.frame.size, slide, at: time, keeps: keeps, tail: tail), middle = motion.center.aim(center, slide, at: time, keeps: keeps, tail: tail)
+        let size = motion.size.aim(rest.frame.size, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail), middle = motion.center.aim(center, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail)
         let moves = motion.size.running || motion.center.running
         let frame = moves ? CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height) : rest.frame
         if let kept = motion.look(for: rest) {

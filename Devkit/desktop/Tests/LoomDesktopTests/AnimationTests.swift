@@ -781,6 +781,9 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(carried.wake)
         XCTAssertEqual(try stage.paint(3, ["lead": .int(0)]).look.frame.minY, 80)
         XCTAssertEqual(try stage.paint(3.5).look.frame.minY, 65)
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 100
+        XCTAssertEqual(try stage.paint(3.5, ["lead": .int(30)]).look.frame.minY, 95)
+        XCTAssertEqual(try stage.paint(4).look.frame.minY, 80)
     }
 
     private static let turns = "state on = false\nstate gone = false\non turn() { withAnimation(1) { on = !on } }\n"
@@ -1190,6 +1193,27 @@ final class AnimationTests: XCTestCase {
         stage.painter.reducesMotion = false
         XCTAssertNotNil(try stage.paint(0.7).wake)
         XCTAssertEqual(try stage.paint(1.2).look.turn.x, 50, accuracy: 0.001)
+    }
+
+    func testViewsThatStartTogetherKeepTheirOwnCurvesClocksAndStarts() throws {
+        let linear = ".animation(duration: 1, curve: \"linear\")", eased = LoomCurve(kind: .timing("easeIn"), duration: 1, delay: 0).progress(at: 0.5)
+        let views: [(state: String, motion: String, width: Double)] = [
+            ("open", linear, 70),
+            ("open", ".animation(duration: 1, curve: \"easeIn\")", 20 + 100 * eased),
+            ("open", ".animation(duration: 2, curve: \"linear\")", 45),
+            ("open", ".animation(duration: 1, curve: \"linear\", delay: 0.25)", 45),
+            ("open", linear + ".speed(0.5)", 45),
+            ("late", linear, 45)
+        ]
+        let marks = views.enumerated().map { "Rect().frame(width: \($1.state) ? 120 : 20, height: 20)\($1.motion).id(\"view\($0)\")" }
+        let stage = try Stage("state open = false\nstate late = false\nVStack(spacing: 0, alignment: .leading) { \(marks.joined(separator: "\n")) }.fillWidth().fillHeight()")
+        for time in [0.0, 1] { XCTAssertNil(stage.draw(time)) }
+        stage.draw(2, ["open": .bool(true)])
+        stage.draw(2.25, ["late": .bool(true)])
+        stage.draw(2.5)
+        for (index, view) in views.enumerated() {
+            XCTAssertEqual(Double(stage.painter.shown(try XCTUnwrap(stage.find("view\(index)"))).look.frame.width), view.width, accuracy: 0.001, "\(view)")
+        }
     }
 
     func testClicksAndScreenReadersUseTheFinalPlaceAtOnce() throws {
