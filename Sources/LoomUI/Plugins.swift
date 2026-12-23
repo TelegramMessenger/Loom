@@ -115,14 +115,14 @@ extension LoomView {
         let transformers = plugins.filter { $0.needs.contains(.transforms) }.sorted { $0.transformOrder < $1.transformOrder }
         let hitters = plugins.filter { $0.needs.contains(.hitMapping) }.sorted { $0.transformOrder < $1.transformOrder }
         guard !transformers.isEmpty || !hitters.isEmpty else { return }
-        let c = LoomTransformComposer(view: self, transformers: transformers, hitters: hitters)
+        let c = LoomTransformComposer(host: self, transformers: transformers.map { LoomTransformSource($0) }, hitters: hitters.map { LoomTransformSource($0) })
         composer = c
         renderer.composer = transformers.isEmpty ? nil : c
         hitTransforms = !hitters.isEmpty
     }
 
     public func composedTransform(_ e: Element, from plugin: LoomViewPlugin, _ t: CATransform3D) -> CATransform3D {
-        composer?.compose(e, from: plugin, t) ?? t
+        composer.map { CATransform3D($0.compose(e, from: plugin, ownsPose: plugin.ownsPose, LoomTransform3D(t))) } ?? t
     }
 
     public func pluginMovedLayers() {
@@ -164,8 +164,29 @@ extension LoomView {
 
     public func refreshTransform(_ e: Element) {
         guard let l = e.renderObject as? CALayer else { return }
-        let t = composer?.transform(e, e.style, curve: nil) ?? localTransform(e)
+        let t = composer?.transform(e, e.style, curve: nil).map { CATransform3D($0) } ?? localTransform(e)
         LoomView.notePose(e, !CATransform3DIsIdentity(t))
+        if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
+    }
+}
+
+extension LoomTransformSource {
+    init(_ plugin: LoomViewPlugin) {
+        self.init(plugin: plugin, ownsPose: { plugin.ownsPose },
+                  transform: { plugin.transform(for: $0).map { LoomTransform3D($0) } },
+                  hitTransform: { plugin.hitTransform(for: $0).map { LoomTransform3D($0) } },
+                  contentTransform: { plugin.contentTransform(for: $0) })
+    }
+}
+
+extension LoomView: LoomTransformHost {
+    static func localTransform(_ e: Element, _ s: ElementStyle, pose: Bool) -> LoomTransform3D? {
+        Renderer.localTransform(e, s, pose: pose).map { LoomTransform3D($0) }
+    }
+
+    func setTransform(_ transform: LoomTransform3D, of e: Element) {
+        guard let l = e.renderObject as? CALayer else { return }
+        let t = CATransform3D(transform)
         if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
     }
 }
