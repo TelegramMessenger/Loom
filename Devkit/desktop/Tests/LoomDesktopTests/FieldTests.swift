@@ -370,10 +370,10 @@ final class FieldTests: XCTestCase {
         guard captured else { throw Failure("Could not initialize the desktop text system") }
     }
 
-    func testARightClickOnEitherHalfOfASelectedLetterKeepsTheSelection() throws {
+    private func noteScreen(_ note: String) throws -> (Screen, Field) {
         try startTextSystem()
         let document = try LoomCompiler.compile("""
-        state note = "one two"
+        state note = "\(note)"
         VStack { TextField("Note", text: $note).id("note").fillWidth() }
         """)
         let size = CGSize(width: 300, height: 400)
@@ -382,11 +382,37 @@ final class FieldTests: XCTestCase {
         screen.onFieldSync = { field, _ in focused = field }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "note"))
-        let field = try XCTUnwrap(focused)
+        return (screen, try XCTUnwrap(focused))
+    }
+
+    private func point(_ screen: Screen, _ field: Field, on letter: Int, _ part: CGFloat = 0.5) throws -> CGPoint {
+        let left = try XCTUnwrap(screen.caret(field.session, letter..<letter)), right = try XCTUnwrap(screen.caret(field.session, letter + 1..<letter + 1))
+        return CGPoint(x: left.minX + (right.minX - left.minX) * part, y: left.midY)
+    }
+
+    func testDraggingAfterADoubleClickSelectsWholeWords() throws {
+        let (screen, field) = try noteScreen("one two three four")
+        let start = try point(screen, field, on: 5)
+        for (letter, selected, caret) in [(5, "two", 7), (9, "two three", 13), (6, "two", 7), (1, "one two", 0), (17, "two three four", 18)] {
+            let end = try point(screen, field, on: letter)
+            screen.down(start, button: 0, clicks: 1, modifiers: 0)
+            screen.up(start, button: 0, clicks: 1, modifiers: 0)
+            screen.down(start, button: 0, clicks: 2, modifiers: 0)
+            screen.move(CGPoint(x: 299, y: end.y), held: true)
+            screen.move(end, held: true)
+            XCTAssertEqual(field.edit.selected, selected)
+            XCTAssertEqual(field.edit.caret, caret)
+            screen.up(end, button: 0, clicks: 2, modifiers: 0)
+            screen.move(start, held: false)
+            XCTAssertEqual(field.edit.selected, selected)
+        }
+    }
+
+    func testARightClickOnEitherHalfOfASelectedLetterKeepsTheSelection() throws {
+        let (screen, field) = try noteScreen("one two")
         for (letter, part, kept) in [(0, 0.25, true), (2, 0.25, true), (2, 0.75, true), (3, 0.25, false), (6, 0.75, false)] {
             field.edit.select(0..<3)
-            let left = try XCTUnwrap(screen.caret(field.session, letter..<letter)), right = try XCTUnwrap(screen.caret(field.session, letter + 1..<letter + 1))
-            screen.down(CGPoint(x: left.minX + (right.minX - left.minX) * part, y: left.midY), button: 1, clicks: 1, modifiers: 0)
+            screen.down(try point(screen, field, on: letter, part), button: 1, clicks: 1, modifiers: 0)
             XCTAssertEqual(field.edit.selected, kept ? "one" : "")
             XCTAssertEqual(screen.openMenu?.enabled.contains(.copy), kept)
             screen.key("escape", modifiers: 0)

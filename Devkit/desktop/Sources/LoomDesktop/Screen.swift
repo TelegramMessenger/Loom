@@ -54,6 +54,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pressing: Element?
     private var passed = false
     private var selecting = false
+    private var pressedWord: Range<Int>?
     private var pressClicks = 1
     private var hoveredRows = 0
     private var composed: (text: String, session: UInt64)?
@@ -634,7 +635,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if KeyEntry.holds(e) {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
             } else {
-                field.place(spot(e, field, p), extending: true)
+                if let word = pressedWord {
+                    let reached = field.edit.word(at: character(e, field, under: p))
+                    field.edit.select(min(word.lowerBound, reached.lowerBound)..<max(word.upperBound, reached.upperBound), reversed: reached.lowerBound < word.lowerBound)
+                } else {
+                    field.place(spot(e, field, p), extending: true)
+                }
                 reveal(field)
             }
         }
@@ -945,15 +951,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             focus(e, notify: false)
             if let field = painter.field {
                 settle(field)
-                let spot = spot(e, field, p), at = spot.offset
-                if clicks == 2 {
-                    field.edit.select(field.edit.word(at: character(e, field, under: p)))
+                pressedWord = clicks == 2 ? field.edit.word(at: character(e, field, under: p)) : nil
+                selecting = clicks < 3
+                if let pressedWord {
+                    field.edit.select(pressedWord)
                 } else if clicks > 2 {
                     field.edit.select(0..<field.edit.length)
                 } else {
-                    field.place(spot, extending: modifiers & 1 != 0)
+                    field.place(spot(e, field, p), extending: modifiers & 1 != 0)
                     field.since = clock.now
-                    selecting = true
                 }
                 publish()
                 onFieldSync?(field, true)
