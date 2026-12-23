@@ -103,7 +103,7 @@ final class Painter {
 
     func forEachShown(_ e: Element, backwards: Bool = false, _ body: (Element, Look) -> Bool) {
         let children = e.children
-        guard !e.isPager, !children.contains(where: { look($0).raised }) else {
+        guard !e.isPager, !children.contains(where: { $0.style.zIndex != 0 }) else {
             let sorted = Self.children(e)
             for i in sorted.indices {
                 let c = sorted[backwards ? sorted.count - 1 - i : i]
