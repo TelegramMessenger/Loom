@@ -65,7 +65,9 @@ A shadow has the shape of the view's box. With `path: false`, and for a `Path`, 
 
 On Linux and Windows a `Physics` container runs its rigid bodies and joints, with the solver and the rules of [Loom2D](../../docs/loom2d.md): `.body(...)`, `.joint(...)`, force fields, dragging and throwing, the events, `p2d` actions, queries and sources, and `.body(.platformer)` driven by `p2d.input`. Children are drawn and hit where their bodies are. A paused world asks for no frames, neither does a world at rest unless the document has `.platformer`, `on tick` or `on fixedTick`, and a document without `Physics` has no world.
 
-Not simulated: soft bodies, particle ropes and cloth, fluids and grains, letters, tilemaps, sprites, confetti and cameras. These views stay as they are laid out. Keys don't drive a `.platformer`, and `p2d.keys()` is empty. On macOS LoomDesktop has no physics yet.
+[2D games](../../docs/game-core.md) run too: the `camera:` of a container moves and zooms its views, and presses land where the views are shown. `Sprite` plays its sheet with its events, on its own or on a body. `Tilemap` shows its layers, collides, reports triggers and follows `p2d.setTile`. Pixels are enlarged to whole device pixels without smoothing. While a zoom moves, the last picture of a map is stretched, and the sharp one follows when the zoom rests. Pictures that left the screen are kept up to 32 MB, and a game that is no longer shown gives all of them back.
+
+Not simulated: soft bodies, particle ropes and cloth, fluids and grains, letters and confetti. These views stay as they are laid out. Keys don't drive a `.platformer`, and `p2d.keys()` is empty. On macOS LoomDesktop has no physics yet.
 
 ## Rounded clips
 
@@ -376,6 +378,12 @@ Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in th
 `frontmostApplication` and `runningApplication(processIdentifier:)` find the program in front and a program by its process ID, with the name from its version information. `activate()` restores a minimized window and brings it to the front. Windows allows that only while LoomDesktop is in front itself. A program that has ended stays ended, even if its ID is used again. `bundleIdentifier` is the app user model ID of a packaged program or of the window in front. Other programs have none.
 
 `LOOM_PROGRAMS_SMOKE=1` lets `ProcessTests` open the Windows settings on an unlocked desktop and read their window and app user model ID.
+
+## Windows file icons and thumbnails
+
+`Platform.current.workspace.thumbnail` returns the picture in the thumbnail cache of Windows, or lets Windows make one of a photo, a video or a document. A cached picture that is smaller than asked is made again, unless the file is still in the cloud. Two threads take the requests from one queue, and at most 256 wait. A file whose picture takes more than 10 seconds gets none and no longer holds up the others. Shortcuts and files on network drives have no thumbnail.
+
+`workspace.iconImage` takes icons of 48 and 256 pixels from the image lists of Windows instead of stretching the one of 32 pixels. A program that has only small icons gets the 48 pixel one instead of 256.
 
 ## Windows secrets
 

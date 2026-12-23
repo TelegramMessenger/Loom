@@ -80,6 +80,31 @@ final class ShaderLanguageTests: XCTestCase {
         XCTAssertEqual(present, expected)
     }
 
+    func testPreludeFamiliesShareTheirShadersWithTheDocumentsThatUseThem() throws {
+        let prelude = #"""
+        component Plain() { Text("plain") }
+        //@family glows
+        shader familyGlow """
+        LOOM_FILL(familyGlow) { return half4(half3(loom_arg(u, 0, 0.5)), 1); }
+        """
+        component Glow(level = 0.5) { MetalView("familyGlow", args: [level]).frame(width: 40, height: 40) }
+        """#
+        let using = try LoomCompiler.compile("Glow(level: 0.25)", prelude: prelude, trust: .user)
+        let shaders = LoomShaderCode.shaders(in: using.meta)
+        XCTAssertEqual(shaders.map(\.name), ["familyGlow"])
+        XCTAssertNotNil(shaders.first?.program)
+        let other = try LoomCompiler.compile("Plain()", prelude: prelude, trust: .user)
+        XCTAssertTrue(LoomShaderCode.shaders(in: other.meta).isEmpty)
+        let own = try LoomCompiler.compile(#"""
+        shader familyGlow """
+        LOOM_FILL(familyGlow) { return half4(1, 0, half(loom_arg(u, 0, 0)), 1); }
+        """
+        Glow()
+        """#, prelude: prelude, trust: .user)
+        let replaced = try XCTUnwrap(LoomShaderCode.shaders(in: own.meta).first?.source)
+        XCTAssertNotEqual(replaced, shaders.first?.source)
+    }
+
     func testRejectsEverythingOutsideTheSubset() {
         let cases: [(String, String)] = [
             ("#include <metal_stdlib>\nLOOM_FILL(s) { return half4(1); }", "preprocessor"),
