@@ -938,6 +938,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         cancelLongPress()
         buttonPressCancelled = false
+        selectingText = false
         (painter.pressed, painter.leftPress) = (nil, nil)
         painter.presses.end(at: clock.now)
         release(at: pressedPoint)
@@ -980,7 +981,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard !keep || painter.timeEntry?.element === e else { return }
             return pick(e, local)
         }
+        #if os(Android)
         painter.pressed = e
+        #else
+        painter.pressed = selectingText && painter.selection?.element !== e ? nil : e
+        #endif
         liftToggle(e, p)
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         clearing = clears(e, at: local)
@@ -1059,7 +1064,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 self.runtime.perform(action: action, on: e, directInput: true)
             }
         }
-        if e.style.tapOnPress { activate(e, local, p, modifiers) }
+        if e.style.tapOnPress, painter.pressed === e { activate(e, local, p, modifiers) }
     }
 
     var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
@@ -1218,7 +1223,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
         let s = e.style
         if e.kind == .segments {
-            guard let i = painter.segmentFrames(of: e).firstIndex(where: { e.rightToLeft ? local.x >= $0.minX : local.x < $0.maxX }) else { return }
+            guard !s.disabled, let i = painter.segmentFrames(of: e).firstIndex(where: { e.rightToLeft ? local.x >= $0.minX : local.x < $0.maxX }) else { return }
             if Double(i) != currentValue(s).rounded(.towardZero) { change(e, .int(i)) }
             if let action = s.onTap { runtime.perform(action: action, on: e, arguments: [.int(i)], directInput: true) }
             return
