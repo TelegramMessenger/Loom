@@ -126,13 +126,29 @@ impl LoomConic {
                     if t.is_nan() { lo } else { std::array::from_fn(|i| lo[i] + t * delta[i]) }
                 })
             }
+            [first, second, _, ..] => {
+                let (mut lo, mut hi) = (first, second);
+                self.raster_pixels(key.size, angle, |t| {
+                    if !(lo.location <= t && t < hi.location) {
+                        let upper = stops.partition_point(|s| s.location <= t);
+                        lo = &stops[upper.saturating_sub(1)];
+                        hi = &stops[upper.min(stops.len() - 1)];
+                    }
+                    let f = if hi.location > lo.location {
+                        (t - lo.location) / (hi.location - lo.location)
+                    } else {
+                        0.
+                    };
+                    std::array::from_fn(|i| lo.color[i] + f * (hi.color[i] - lo.color[i]))
+                })
+            }
             _ => self.raster_pixels(key.size, angle, |t| interpolate(&stops, t)),
         };
         let frame = ImageFrame::from_bgra(width, height, data, Duration::ZERO).ok()?;
         Some(Arc::new(RenderImage::from_frames([frame])))
     }
 
-    fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl Fn(f32) -> [f32; 4]) -> Vec<u8> {
+    fn raster_pixels(self, size: [u32; 2], angle: f32, mut colors: impl FnMut(f32) -> [f32; 4]) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
         let dx = (self.a / w).hypot(self.c / h) * self.width;
@@ -286,6 +302,31 @@ mod tests {
                     let image = fill.raster(&key, angle).unwrap();
                     assert_eq!(image.as_bytes(0).unwrap(), expected);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn multiple_stops_match_general_interpolation_across_turns_and_hard_edges() {
+        let red = rgba(0xff00007f).into();
+        let blue = rgba(0x0000ffff).into();
+        let clear = rgba(0x43210000).into();
+        let size = [37, 25];
+        for stops in [
+            &[(0., red), (0.5, clear), (1., blue)][..],
+            &[(0.125, red), (0.5, blue), (0.5, clear), (0.875, red)],
+            &[(0., clear), (0., blue), (0.25, red), (1., blue), (1., clear)],
+        ] {
+            for angle in [0., FRAC_PI_2, -FRAC_PI_2, 27., f32::NAN] {
+                let fill = centered();
+                let key = fill.key(size, angle, stops);
+                let colors: Vec<_> = key.stops.iter().map(|&(at, color)| gradient::Stop {
+                    location: f32::from_bits(at),
+                    color: color.to_be_bytes().map(f32::from),
+                }).collect();
+                let expected = fill.raster_pixels(size, angle, |t| interpolate(&colors, t));
+                let image = fill.raster(&key, angle).unwrap();
+                assert_eq!(image.as_bytes(0).unwrap(), expected);
             }
         }
     }
