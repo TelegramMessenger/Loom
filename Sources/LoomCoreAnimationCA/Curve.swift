@@ -103,6 +103,24 @@ public extension CATransform3D {
     }
 }
 
+public typealias LoomPluginLayer = CALayer
+public typealias LoomPluginTransform = CATransform3D
+
+public enum LoomPluginLayerPose {
+    public static let identity: CATransform3D = CATransform3DIdentity
+
+    public static func isIdentity(_ transform: CATransform3D) -> Bool {
+        CATransform3DIsIdentity(transform)
+    }
+
+    public static func apply(_ transform: CATransform3D, to object: AnyObject?) {
+        guard let layer = object as? CALayer else { return }
+        if !CATransform3DEqualToTransform(layer.transform, transform) {
+            layer.transform = transform
+        }
+    }
+}
+
 public extension LoomTransform3D {
     init(_ t: CATransform3D) {
         self.init(m11: t.m11, m12: t.m12, m13: t.m13, m14: t.m14, m21: t.m21, m22: t.m22, m23: t.m23, m24: t.m24,
