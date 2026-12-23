@@ -962,10 +962,29 @@ public final class Element {
     }
     var storedTextStamp: UInt32 = .max
     var markStamp: UInt32 = 0
-    private var storedTextMeasureWidth: CGFloat = .nan
+    private var storedTextMeasureWidth: Float = .nan
     var textMeasureWidth: CGFloat {
-        get { storedTextMeasureWidth }
-        set { storedTextMeasureWidth = newValue }
+        get {
+            if !storedTextMeasureWidth.isNaN { return CGFloat(storedTextMeasureWidth) }
+            return storedMemo?.textMeasureWidth ?? .nan
+        }
+        set {
+            if newValue.isNaN {
+                storedTextMeasureWidth = .nan
+                storedMemo?.textMeasureWidth = .nan
+            } else if let exact = Float(exactly: Double(newValue)) {
+                storedTextMeasureWidth = exact
+                storedMemo?.textMeasureWidth = .nan
+            } else {
+                storedTextMeasureWidth = .nan
+                let memo = storedMemo ?? {
+                    let created = MeasureMemo()
+                    storedMemo = created
+                    return created
+                }()
+                memo.textMeasureWidth = newValue
+            }
+        }
     }
     var storedCullPlain: UInt16 = 0
     private var storedNeedsLayout = true

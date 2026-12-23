@@ -383,7 +383,8 @@ public final class LayoutEngine {
             memo.textFloor = .nan
             if e.storedStyle.maxWidth == .infinity, r.width < maxWidth, !e.textMeasureWidth.isNaN,
                LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
-                memo.textFloor = r.width
+                let rounded = Float(r.width)
+                memo.textFloor = CGFloat(rounded) >= r.width ? rounded : rounded.nextUp
             }
         }
         return r
@@ -607,8 +608,9 @@ public final class LayoutEngine {
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
         if e.kind == .text {
             let width = inner.width
-            if e.textMeasureWidth != width,
-               !e.textMeasureWidth.isFinite || !(width >= (e.measureMemo?.textFloor ?? .nan)) {
+            let measuredWidth = e.textMeasureWidth
+            if measuredWidth != width,
+               !measuredWidth.isFinite || !(width >= CGFloat(e.measureMemo?.textFloor ?? .nan)) {
                 _ = measureText(e, inner.width)
             }
         } else {
@@ -2360,7 +2362,8 @@ final class MeasureMemo {
     private(set) var recalled = false
     fileprivate var range1 = MeasureWidthRange.exact
     fileprivate var range2 = MeasureWidthRange.exact
-    fileprivate var textFloor = CGFloat.nan
+    fileprivate var textFloor = Float.nan
+    var textMeasureWidth = CGFloat.nan
     fileprivate var proposal1 = CGSize.zero
     fileprivate var answer1 = CGSize.zero
     fileprivate var proposal2 = CGSize.zero
