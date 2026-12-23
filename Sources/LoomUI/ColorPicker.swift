@@ -171,7 +171,7 @@ final class ColorPickerLayer: LoomLayer {
         }
     }
 
-    func press(at location: CGPoint) -> String { state.press(at: location, in: bounds.size) }
+    func press(at location: CGPoint) -> String { state.press(at: location, in: bounds.size, shownPointer: pointer.frame) }
 
     func cancelTracking() { state.cancel() }
 
