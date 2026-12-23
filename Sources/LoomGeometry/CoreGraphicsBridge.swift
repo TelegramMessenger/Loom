@@ -1,3 +1,4 @@
+import Foundation
 #if canImport(CoreGraphics)
 @_exported import CoreGraphics
 
@@ -50,8 +51,27 @@ public extension SpinnerDrawing {
         }
     }
 }
+public extension LoomVariableBlurMask {
+    static func makeGradient(colorSpace: CGColorSpace, color: (CGFloat) -> CGColor) -> CGGradient? {
+        guard !gradientStops.isEmpty else { return nil }
+        let colors = gradientStops.map { color($0.alpha) } as CFArray
+        return CGGradient(colorsSpace: colorSpace, colors: colors, locations: gradientStops.map(\.location))
+    }
+
+    static func draw(in context: CGContext, size: CGSize, height: CGFloat, edgeSize: CGFloat, fade: Fade, gradient: CGGradient?, solidColor: CGColor) {
+        context.clear(CGRect(origin: .zero, size: size))
+        let layout = layout(size: size, height: height, edgeSize: edgeSize, fade: fade)
+        context.setFillColor(solidColor)
+        context.fill(layout.solidFrame)
+        if let gradient, layout.gradientFrame.height > 0 {
+            context.saveGState()
+            context.clip(to: layout.gradientFrame)
+            context.drawLinearGradient(gradient, start: layout.gradientStart, end: layout.gradientEnd, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            context.restoreGState()
+        }
+    }
+}
 #else
-import Foundation
 
 public typealias CGAffineTransform = LoomTransform
 
