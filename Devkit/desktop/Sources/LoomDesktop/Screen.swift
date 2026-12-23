@@ -399,6 +399,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         sound?.didRender()
         #endif
         for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
+        for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due, swiping || scrolling || !slides.isEmpty ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }

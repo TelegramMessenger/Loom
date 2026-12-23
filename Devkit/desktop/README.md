@@ -67,6 +67,10 @@ This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude
 
 `.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view, and any view on a renderer without effects, gets a panel instead, or nothing with `variableBlur`.
 
+## Media
+
+`--media media.json` maps the names of `Media` to files. A name with [playback flags](../../Sources/LoomCompiler/Docs/hosting.md#runtime-media-data), such as `Media("lottie:duck:once")`, uses the file of `lottie:duck`. The flags pick what plays: `paused`, `still`, `once`, `manual`, `from=N`, `to=N`, `play=<token>` and `at=N`. The element's `onChange` gets the `load`, `frame`, `loop` and `end` events. A name without flags loops.
+
 ## Blending
 
 `.blend(...)` mixes the fill of a view, a color or a linear gradient with up to 16 stops, with what is drawn below it. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Children, text, images, and radial and conic gradients of the view are drawn as usual. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut` and `sourceOut` cut a hole in LoomUI. Here the view is not drawn.

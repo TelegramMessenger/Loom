@@ -14,6 +14,7 @@ uint32_t loom_image_open(const char *_Nonnull path) { return 0; }
 uint32_t loom_image_state(uint32_t id) { return 0; }
 uint32_t loom_image_width(uint32_t id) { return 0; }
 uint32_t loom_image_height(uint32_t id) { return 0; }
+double loom_image_frame_start(uint32_t id, uint32_t index) { return 0; }
 double loom_image_duration(uint32_t id) { return 0; }
 bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity) { return 0; }
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity) { return 0; }

@@ -66,6 +66,7 @@ final class Painter {
     var trusted = true
     var wall: () -> Double = { Date().timeIntervalSince1970 }
     var fireTimers: [Element] = []
+    let mediaPlayers = MediaPlayers()
 
     var followsPointer = false
     var changingNodes: [Bool] = []
@@ -1072,7 +1073,7 @@ final class Painter {
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
         if embed?(name, e, c, rect, radii) == true || art?(name, c, rect) == true { return }
-        guard let id = images.picture(name) else {
+        guard let id = images.picture(name) ?? mediaPlayers.source(name).flatMap({ images.picture($0.identity) }) else {
             if name.hasPrefix("chat-reaction-emoji:") {
                 let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
                 c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
@@ -1082,11 +1083,11 @@ final class Painter {
             placeholder(name, c, rect, radii)
             return
         }
-        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id)))
-        if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: e.style.contentMode.isEmpty ? "fill" : e.style.contentMode), radii, time: time, tint: palette.ink(e.style.tint)) {
+        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, at: time)
+        if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: e.style.contentMode.isEmpty ? "fill" : e.style.contentMode), radii, time: played?.time ?? time, tint: palette.ink(e.style.tint)) {
             placeholder(name, c, rect, radii)
         }
-        if loom_image_duration(id) > 0, loom_image_frame_count(id) > 1 { again(1.0 / 60) }
+        if played?.moves ?? (loom_image_duration(id) > 0 && loom_image_frame_count(id) > 1) { again(1.0 / 60) }
     }
 
     private func divider(_ e: Element, _ c: Canvas, _ slot: CGRect, _ animated: Ink?) {
