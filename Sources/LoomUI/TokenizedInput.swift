@@ -241,6 +241,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
 
     private func configureInput() {
         input.delegate = self
+        editor.onBecome = { [weak self] in self?.setFocused(true) }
         editor.onResign = { [weak self] in self?.setFocused(false) }
         editor.onBackingChange = { [weak self] in self?.backingPropertiesChanged() }
         editor.bind(input)
