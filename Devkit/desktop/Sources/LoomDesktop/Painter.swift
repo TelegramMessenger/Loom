@@ -38,6 +38,7 @@ final class Painter {
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
     var changingNodes: [Bool] = []
+    var nativeControls: Set<NodeKind> = []
     private var turn = 0
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
@@ -296,7 +297,7 @@ final class Painter {
         if s.pathData.isEmpty, let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
         switch e.kind {
         case .circle, .rect: return Tone(color: s.background ?? s.foreground, ink: palette.ink(s.background ?? s.foreground))
-        case .textField: return Tone(color: s.background, ink: palette.ink(s.background, "surface"))
+        case .textField: return Tone(color: s.background, ink: nativeControls.contains(.textField) ? palette.ink(s.background) : palette.ink(s.background, "surface"))
         case .searchField: return Tone(color: s.background, ink: palette.ink(s.background, "searchField"))
         case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: return Tone()
         default: return Tone(color: s.background, ink: palette.ink(s.background))
