@@ -204,6 +204,33 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(simd_length(q), 1, accuracy: 1e-4)
     }
 
+    func testCubicSplineBetweenTwoKeysKeepsItsEasing() throws {
+        var w = triangleWriter()
+        let input = w.floats([0, 2], type: "SCALAR", minMax: true)
+        let eased = w.floats([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0], type: "VEC3")
+        let straight = w.floats([0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 0, 0, 0], type: "VEC3")
+        for (path, output) in [("translation", eased), ("scale", straight)] {
+            w.animations.append([
+                "name": path,
+                "samplers": [["input": input, "output": output, "interpolation": "CUBICSPLINE"]],
+                "channels": [["sampler": 0, "target": ["node": 0, "path": path]]],
+            ])
+        }
+        let clips = try GLTFImporter.payload(from: w.glb()).animations
+        let track = try XCTUnwrap(clips.first?.tracks.first)
+        for step in 0 ... 16 {
+            let time = Float(step) / 8
+            let upper = try XCTUnwrap(track.times.firstIndex { $0 >= time })
+            let lower = max(0, upper - 1)
+            let span = track.times[upper] - track.times[lower]
+            let share = span > 0 ? (time - track.times[lower]) / span : 0
+            let from = track.translations[lower * 3], to = track.translations[upper * 3]
+            let u = time / 2
+            XCTAssertEqual(from + (to - from) * share, 10 * u * u * (3 - 2 * u), accuracy: 0.11, "\(time)")
+        }
+        XCTAssertEqual(clips.last?.tracks.first?.times, [0, 1, 2])
+    }
+
     func testSharedAnimationSamplesKeepJointPathsAndKeyLimits() throws {
         var w = triangleWriter()
         w.nodes = Array(repeating: ["mesh": 0], count: 3)
