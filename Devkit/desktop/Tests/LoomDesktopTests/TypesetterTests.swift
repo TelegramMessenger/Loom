@@ -39,6 +39,16 @@ final class TypesetterTests: XCTestCase {
         }
     }
 
+    func testBreakingInsideAWordFitsTheGlyphsOnEachLine() {
+        let face = Face(family: Palette.system, size: 28, weight: 400)
+        for (text, width) in [("المحادثات", 78.0), ("التحديثات", 76.0), ("ToToToTo", 56.0)] {
+            let made = type.block(.init(spans: [Span(text: text, face: face)], width: width))
+            XCTAssertEqual(lines(made, text).joined(), text)
+            XCTAssertLessThanOrEqual(made.widths.max()!, width + 0.5, text)
+            XCTAssertEqual(made.widths.max()!, Double(made.size.width), accuracy: 1, text)
+        }
+    }
+
     func testLinesEndBeforeTheNewlineAndOnlyFieldsKeepAnEmptyLastOne() {
         let text = "é one\n\ntwo\n"
         XCTAssertEqual(lines(block(text), text), ["é one", "", "two"])
