@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class DragTests: XCTestCase {
@@ -137,8 +138,8 @@ final class DragTests: XCTestCase {
     }
 
     func testVelocityCoversTheLastMovesOnly() {
-        var drag = DragGesture(nil, at: .zero, grab: .zero, time: 0)
-        for i in 1...6 { drag.sample(CGPoint(x: i * 10, y: i * 5), at: Double(i) * 0.01) }
+        var drag = LoomDragSamples()
+        for i in 0...6 { drag.add(CGPoint(x: i * 10, y: i * 5), at: Double(i) * 0.01) }
         XCTAssertEqual(drag.velocity(at: 0.065).x, 1000, accuracy: 1)
         XCTAssertEqual(drag.velocity(at: 0.065).y, 500, accuracy: 1)
         XCTAssertEqual(drag.velocity(at: 0.5), .zero)
