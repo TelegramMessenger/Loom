@@ -89,6 +89,26 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNil(layer.hoveredIndex)
     }
 
+    func testVisibleTooltipFollowsChangedChartStrings() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state x = []
+        state series = []
+        state labels = ["total": "Total"]
+        Chart(type: .stackedBars, series: series, x: x, strings: labels, animated: false).id("chart")
+        """, state: ["x": sample.x, "series": sample.series])
+        let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+        chart.hover(at: CGPoint(x: 100, y: 120))
+        let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
+        let before = try XCTUnwrap(tip.contents) as AnyObject
+        let width = tip.frame.width
+        view.runtime.set("labels", .record(["total": .string("Total of every visible series in this period")]))
+        view.updateNow()
+        XCTAssertFalse(tip.isHidden)
+        XCTAssertFalse(try XCTUnwrap(tip.contents) as AnyObject === before)
+        XCTAssertGreaterThan(tip.frame.width, width)
+    }
+
     func testTooltipHidesWhileAllSeriesAreFilteredOut() throws {
         let sample = sampleData()
         let view = try mount("""
