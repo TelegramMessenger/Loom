@@ -907,8 +907,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var clipOwners: [ObjectIdentifier: [ObjectIdentifier]] = [:]
     var secretFields: [String: LoomSecretField] = [:]
     var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
-    let followedOpacity = NSMapTable<NSView, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
-    let followedTargets = NSHashTable<CALayer>.weakObjects()
+    let followedOpacity = LoomFollowedOpacity()
+    let followedTargets = LoomFollowTargets()
     let viewportFollowers = NSHashTable<NSView>.weakObjects()
     var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
     var cubeFollowers = Set<ObjectIdentifier>()
@@ -2493,8 +2493,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 nativeExits[id] = nil
             }
             if created {
-                if control.followsAncestorOpacity { followStaticOpacity(control, e, container?.view) } else { resetFollowedOpacity(control.view) }
-                if !control.followsAncestorMotion, let layer = control.view.layer { LoomNativeFollow.apply([:], to: layer, tracked: followedTargets) }
+                if control.followsAncestorOpacity { followStaticOpacity(control, e, container?.view) } else { followedOpacity.reset(control.view) }
+                if !control.followsAncestorMotion, let layer = control.view.layer { followedTargets.apply(LoomFollowedAnimations(), to: layer, ownsFilters: layer is LoomLayer) }
             }
             if created, committed, !nativeAppearSuppressed, !renderer.quietAppears, !renderer.suppressesLayoutAnimations, let motion, !adoptedNativeIds.contains(id), container == nil || LoomView.drawsAppear(e), !lastLiveNatives.contains(id),
                !natives.contains(where: { $0.key != id && $0.value.view === control.view }) {
@@ -2527,8 +2527,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 followCube(control, e, id: id)
             } else if followsTransforms {
                 followAncestorTransforms(control, e)
-            } else if nativesFollowAncestorScale, container == nil, raisedSpace == nil, raisedParent == nil, e.kind == .media, let layer = control.view.layer ?? { control.view.wantsLayer = true; return control.view.layer }() {
-                setStaticScale(scalesNative ? staticScale(from: e, target: layer) : CATransform3DIdentity, on: layer)
+            } else if nativesFollowAncestorScale, container == nil, raisedSpace == nil, raisedParent == nil, e.kind == .media {
+                if control.view.layer == nil { control.view.wantsLayer = true }
+                applyStaticScale(scalesNative ? e : nil, to: control.view)
             }
             if !adoptedNativeIds.isEmpty { adoptedNativeIds.remove(id) }
             if let pressedBy {
@@ -2539,7 +2540,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if e.kind == .media {
                 clipToAncestors(control, e, frame, in: presentationHost?.layer ?? container?.content, followsScroll: container != nil, unposed: followsTransforms)
             }
-            if control.followsAncestorMotion, e.kind == .media { syncKeyframeMask(control.view, e, detached: keyframeMask) }
+            if control.followsAncestorMotion, e.kind == .media, (e.renderObject as? LoomLayer)?.keyframes?.lists["maskRect"] != nil {
+                LoomKeyframeGeometry.syncMask(from: e, to: control.view, rootFlipped: isFlipped, detached: keyframeMask)
+            }
             if e.kind == .media, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, let container,
                control.view.superview === container.view.document {
                 var ancestor = e.parent
@@ -2581,13 +2584,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             n.view.layer?.removeAnimation(forKey: LoomView.pressFollowKey)
             if retainsFollowedMedia, n.view.superview is LoomMediaScrollContainer.Document, retainsFollowedMediaControl?(n) ?? true {
-                resetFollowedOpacity(n.view)
+                followedOpacity.reset(n.view)
                 dropFollowMirrors(n.view, live: liveNative)
                 n.view.isHidden = true
             } else if let exit, committed, !renderer.quietAppears, !renderer.suppressesLayoutAnimations, leavesVisibly(n.view), !natives.contains(where: { liveNative.contains($0.key) && $0.value.view === n.view }) {
                 exit.leave(n.view, live: { [weak self] view in self?.natives.values.contains { $0.view === view } ?? false })
             } else {
-                resetFollowedOpacity(n.view)
+                followedOpacity.reset(n.view)
                 dropFollowMirrors(n.view, live: liveNative)
                 n.view.removeFromSuperview()
             }
@@ -3316,13 +3319,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let layer = view.layer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            LoomNativeFollow.apply([:], to: layer, tracked: followedTargets)
-            followedTargets.remove(layer)
+            followedTargets.release(layer, ownsFilters: layer is LoomLayer)
             layer.removeAnimation(forKey: LoomView.pressFollowKey)
             if layer.mask?.name == LoomNativeFollow.clipMaskName { layer.mask = nil }
             CATransaction.commit()
         }
-        followedOpacity.removeObject(forKey: view)
+        followedOpacity.forget(view)
         for pressed in pressedGlass.values { pressed.views.remove(view) }
         if let playback = control as? LoomNativePlaybackControl { renderer.nativePlayback[ObjectIdentifier(playback)] = nil }
         for (key, list) in reusableMedia where list.contains(where: { $0 === control }) {

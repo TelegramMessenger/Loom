@@ -1,4 +1,5 @@
 import XCTest
+import LoomCoreAnimation
 @testable import LoomUI
 
 final class PixelStepTrackTests: XCTestCase {

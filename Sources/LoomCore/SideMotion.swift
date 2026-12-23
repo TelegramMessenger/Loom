@@ -1,10 +1,9 @@
-import LoomCore
 
-struct LoomSideMotion: Equatable {
-    let duration: Double
-    let timing: LoomTiming
+package struct LoomSideMotion: Equatable {
+    package let duration: Double
+    package let timing: LoomTiming
 
-    init(_ side: LoomTransition.Side, animation: Double, curve: LoomCurve?) {
+    package init(_ side: LoomTransition.Side, animation: Double, curve: LoomCurve?) {
         let own = LoomSideMotion.timing(ofSide: side.curve)
         if let given = side.duration {
             duration = given
@@ -15,11 +14,11 @@ struct LoomSideMotion: Equatable {
         }
     }
 
-    static func duration(_ animation: Double) -> Double {
+    package static func duration(_ animation: Double) -> Double {
         animation > 0 ? animation : 0.2
     }
 
-    static func timing(ofView curve: LoomCurve?) -> LoomTiming {
+    package static func timing(ofView curve: LoomCurve?) -> LoomTiming {
         switch curve?.kind {
         case let .timing(name)?: return .named(name)
         case let .bezier(a, b, c, d)?: return .bezier(a, b, c, d)
@@ -27,7 +26,7 @@ struct LoomSideMotion: Equatable {
         }
     }
 
-    static func isSoft(_ name: Substring) -> Bool {
+    package static func isSoft(_ name: Substring) -> Bool {
         name == "softGrow" || name == "softGrowHold" || name == "softShrink" || name == "nativeSoftGrow" || name == "nativeSoftShrink"
     }
 
@@ -43,16 +42,16 @@ struct LoomSideMotion: Equatable {
     }
 }
 
-struct LoomContainerSwap: Equatable {
-    enum Move: Equatable {
+package struct LoomContainerSwap: Equatable {
+    package enum Move: Equatable {
         case fade, pushFromLeft, pushFromRight, moveInFromTop
     }
 
-    let move: Move
-    let duration: Double
-    let easesOut: Bool
+    package let move: Move
+    package let duration: Double
+    package let easesOut: Bool
 
-    init(_ transition: String, animation: Double, rightToLeft: Bool) {
+    package init(_ transition: String, animation: Double, rightToLeft: Bool) {
         duration = transition == "flipOrFade" ? 0.2 : (animation > 0 ? animation : 0.18)
         easesOut = transition != "fadeWithDefaultTiming"
         switch transition {

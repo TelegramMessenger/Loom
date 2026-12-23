@@ -1,4 +1,5 @@
 import AppKit
+import LoomCoreAnimation
 
 public enum LoomLayerPresentation {
     public struct Geometry: Equatable {
@@ -187,7 +188,7 @@ public enum LoomLayerPresentation {
 }
 
 extension LoomResidualCurve {
-    static func progress(_ a: CAAnimation, elapsed: Double) -> Double {
+    package static func progress(_ a: CAAnimation, elapsed: Double) -> Double {
         let speed = a.speed == 0 ? 1 : Double(a.speed)
         let t = max(0, elapsed * speed)
         if let s = a as? CASpringAnimation { return t >= s.duration ? 1 : spring(s, t) }
@@ -200,7 +201,7 @@ extension LoomResidualCurve {
         return min(max(bezier(x, Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1])), 0), 1)
     }
 
-    static func spring(_ s: CASpringAnimation, _ t: Double) -> Double {
+    package static func spring(_ s: CASpringAnimation, _ t: Double) -> Double {
         spring(mass: Double(s.mass), stiffness: Double(s.stiffness), damping: Double(s.damping), velocity: Double(s.initialVelocity), at: t)
     }
 }
