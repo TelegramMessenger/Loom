@@ -40,16 +40,20 @@ final class Images {
     private var arts: [String: Art?] = [:]
     private var handles: [String: UInt32] = [:]
     private var paths: [String: LoomVector?] = [:]
+    private let iconSet: LoomIconCatalog?
     let bitmapScale = 2.0
     var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
 
-    init(icons folder: URL?, media: URL?) throws {
+    init(icons: URL?, media: URL?) throws {
+        let isSet = icons?.pathExtension.lowercased() == "lvt"
+        iconSet = isSet ? try icons.map(LoomIconCatalog.init(file:)) : nil
+        let folder = isSet ? nil : icons
         self.folder = folder
         let index = folder?.appendingPathComponent("icons.json")
         if let index, FileManager.default.fileExists(atPath: index.path) {
-            icons = try JSONDecoder().decode([String: Icon].self, from: Data(contentsOf: index))
+            self.icons = try JSONDecoder().decode([String: Icon].self, from: Data(contentsOf: index))
         } else {
-            icons = [:]
+            self.icons = [:]
         }
         mediaFolder = media?.deletingLastPathComponent()
         self.media = try media.map { try JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0)) } ?? [:]
@@ -64,11 +68,17 @@ final class Images {
 
     func art(_ name: String) -> Art? {
         if let known = arts[name] { return known }
-        let made = load(name)
+        let made = packed(name).map { .vector($0, Icon(file: name)) } ?? load(name)
         if made == nil { Log.missing("image", name) }
         arts[name] = .some(made)
         return made
     }
+
+    private func packed(_ name: String) -> LoomVector? {
+        lookup(name) == nil ? iconSet?.vector(named: name) : nil
+    }
+
+    func takesInk(_ name: String) -> Bool { iconSet != nil && packed(name) != nil }
 
     static func isSymbol(_ name: String) -> Bool { !name.isEmpty && name.utf8.allSatisfy { 97...122 ~= $0 || 48...57 ~= $0 || $0 == 46 } }
 
