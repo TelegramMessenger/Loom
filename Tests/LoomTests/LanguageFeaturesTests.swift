@@ -922,6 +922,13 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(items.map(\.label), ["idle", "busy"])
     }
 
+    func testCompletionOffersRecordFieldsAfterOptionalChaining() {
+        let source = "type Item { title: string }\nstate item: Item = [\"title\": \"a\"]\nText(item?.)"
+        let cursor = (source as NSString).range(of: "?.").location + 2
+        let items = LoomCompletion.complete(source, cursor: cursor, data: LoomCompletionData()).items
+        XCTAssertEqual(items.map(\.label), ["title"])
+    }
+
     func testFormattingEncodingAndExtremeInputsAreBounded() throws {
         let document = try compile("""
         state words = split("a,,b", ",")
