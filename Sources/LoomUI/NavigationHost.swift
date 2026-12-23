@@ -163,15 +163,7 @@ open class LoomController: NSObject {
     public static var onKeyWindowChange: ((LoomController, Bool) -> Void)?
     public static var onNavigationChange: ((LoomNavigationHost) -> Void)?
     public static var waitUntilReady: (LoomController, @escaping () -> Void) -> (() -> Void) = { controller, action in
-        if controller.didSetReady {
-            action()
-            return {}
-        }
-        let id = UUID()
-        controller.readyWaiters.append((id, action))
-        return { [weak controller] in
-            controller?.readyWaiters.removeAll { $0.0 == id }
-        }
+        controller.readiness.wait(action)
     }
 
     public var analyticsScreenId: String?
@@ -183,8 +175,11 @@ open class LoomController: NSObject {
     public var _frameRect: NSRect
     public private(set) var currentSize: NSSize = .zero
     public var onDeinit: (() -> Void)? = nil
-    public var didSetReady = false
-    private var readyWaiters: [(UUID, () -> Void)] = []
+    private let readiness = LoomScreenReadiness()
+    public var didSetReady: Bool {
+        get { readiness.isReady }
+        set { readiness.isReady = newValue }
+    }
 
     open var view: NSView {
         if _view == nil { loadView() }
@@ -204,13 +199,7 @@ open class LoomController: NSObject {
     }
 
     open func readyOnce() {
-        if !didSetReady {
-            didSetReady = true
-            Self.onReady?(self)
-            let waiters = readyWaiters
-            readyWaiters.removeAll()
-            for (_, action) in waiters { action() }
-        }
+        readiness.finish { Self.onReady?(self) }
     }
 
     @objc private func viewFrameChanged() {
@@ -1233,9 +1222,7 @@ open class LoomNavigationHost: LoomScreenHost {
 
     func navigationIsCovered(in window: NSWindow) -> Bool {
         if !window.sheets.isEmpty || LoomView.windowBridge.blocksNavigationSwipe(window) || LoomMenuPresenter.isShown { return true }
-        let presented = LoomDocumentModal.presented
-        if let modal, presented.last(where: { $0.presentingWindow === window && $0.content != nil }) === modal { return false }
-        return presented.contains { $0.isPresented(in: window) }
+        return modalsCoverNavigation(LoomDocumentModal.presented, inside: modal, showsContent: { $0.presentingWindow === window && $0.content != nil }, covers: { $0.isPresented(in: window) })
     }
 
     open override func viewDidAppear(_ animated: Bool) {

@@ -1,0 +1,27 @@
+final class LoomScreenReadiness {
+    var isReady = false
+    private var waiters: [(id: Int, action: () -> Void)] = []
+    private var lastID = 0
+
+    func wait(_ action: @escaping () -> Void) -> () -> Void {
+        if isReady {
+            action()
+            return {}
+        }
+        lastID += 1
+        let id = lastID
+        waiters.append((id, action))
+        return { [weak self] in
+            self?.waiters.removeAll { $0.id == id }
+        }
+    }
+
+    func finish(_ announce: () -> Void) {
+        guard !isReady else { return }
+        isReady = true
+        announce()
+        let ready = waiters
+        waiters.removeAll()
+        for waiter in ready { waiter.action() }
+    }
+}

@@ -142,4 +142,24 @@ final class ModalStackTests: XCTestCase {
             XCTAssertEqual(shown, hidden, accuracy: 1e-12)
         }
     }
+
+    func testAModalCoversTheStackUnderItButNotTheOneInsideIt() {
+        final class Modal {
+            let hasContent: Bool, covers: Bool
+            init(content: Bool = true, covers: Bool = true) { (hasContent, self.covers) = (content, covers) }
+        }
+        func covered(_ presented: [Modal], inside own: Modal? = nil) -> Bool {
+            modalsCoverNavigation(presented, inside: own, showsContent: \.hasContent, covers: \.covers)
+        }
+        let lower = Modal(), upper = Modal(), closing = Modal(content: false), elsewhere = Modal(covers: false)
+        XCTAssertFalse(covered([]))
+        XCTAssertTrue(covered([lower]))
+        XCTAssertFalse(covered([elsewhere]))
+        XCTAssertFalse(covered([lower], inside: lower))
+        XCTAssertTrue(covered([lower, upper], inside: lower), "a modal above it covers it")
+        XCTAssertFalse(covered([lower, upper], inside: upper))
+        XCTAssertFalse(covered([lower, closing], inside: lower), "a modal without content does not count as the top one")
+        XCTAssertTrue(covered([closing]), "but it still covers the stack under it")
+        XCTAssertTrue(covered([lower], inside: elsewhere))
+    }
 }

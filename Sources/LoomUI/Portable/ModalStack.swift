@@ -57,6 +57,11 @@ func modalInsertionAnchor<View>(
         ?? subviews().first(where: floatsAbove())
 }
 
+func modalsCoverNavigation<Modal: AnyObject>(_ presented: [Modal], inside own: Modal?, showsContent: (Modal) -> Bool, covers: (Modal) -> Bool) -> Bool {
+    if let own, presented.last(where: showsContent) === own { return false }
+    return presented.contains(where: covers)
+}
+
 struct ModalDimHandover {
     let times: [Double]
     let alphas: [CGFloat]
