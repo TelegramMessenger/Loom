@@ -1670,7 +1670,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if input == nil, Field.takes(e) { input = e }
             return container != nil && input != nil
         }
-        let needsTop = runtime.hasSwallowsScroll
+        let needsTop = runtime.hasSwallowsScroll || runtime.hasBlocksPaging
         _ = hit(runtime.root, p) { e, local in
             if needsTop, topHit == nil { topHit = (e, local) }
             if actionHit == nil, e.style.onScroll != nil && !e.style.disabled { actionHit = (e, local) }
@@ -1679,7 +1679,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let handler = actionHit.flatMap { isBusy($0.element) ? nil : $0 }
         let top = topHit.flatMap { isBusy($0.element) ? nil : $0.element }
-        let swallower = top.flatMap { Self.chain($0).contains { $0.style.swallowsScroll } ? $0 : nil }
+        let swallower = top.flatMap { LoomWheelGuard.guards($0, by: { $0.style.swallowsScroll }) ? $0 : nil }
         let under = child(p)
         let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
         if let child = under { enterChild(child, at: p) }
@@ -1709,13 +1709,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
+        let turnsPages = !LoomWheelGuard.holdsPages(under: top)
         var node = container
         while let e = node {
             if e.kind == .scroll {
                 let id = String(describing: ObjectIdentifier(e))
                 targets.append(ScrollTarget(id: id, axis: .vertical, offset: Double(e.scrollOffset.y), maxOffset: Double(max(0, e.maxScrollOffset))))
                 elements[id] = e
-            } else if e.kind == .hscroll, !(e.isPager && e.style.disabled) {
+            } else if e.kind == .hscroll, !e.isPager || (turnsPages || pageSwipes[ObjectIdentifier(e)] != nil) && !e.style.disabled {
                 let id = String(describing: ObjectIdentifier(e))
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel

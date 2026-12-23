@@ -4,6 +4,51 @@ import LoomCore
 import XCTest
 
 final class PagerTests: XCTestCase {
+    func testASwipeOverAStripThatBlocksPagingKeepsThePage() throws {
+        func pages(_ strip: String, swipedAt y: CGFloat) throws -> [String] {
+            let size = CGSize(width: 200, height: 200)
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state page = 0
+            ZStack(alignment: .topLeading) {
+                Pager(selection: $page) { Rect(); Rect() }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
+                \(strip)
+            }
+            """), title: "", size: size, state: [:])
+            var events: [String] = []
+            screen.emitted = { events.append($1.map(\.text).joined()); return true }
+            screen.frame(size, scale: 1, time: 0)
+            screen.scroll(CGPoint(x: 100, y: y), dx: -120, dy: 0, precise: true)
+            screen.frame(size, scale: 1, time: 5)
+            return events
+        }
+        let strip = "HStack { Text(\"Emoji\") }.frame(width: 200, height: 40).background(.card)"
+        XCTAssertEqual(try pages(strip, swipedAt: 20), ["1"])
+        XCTAssertEqual(try pages(strip + ".blocksPaging()", swipedAt: 20), [])
+        XCTAssertEqual(try pages(strip + ".blocksPaging(false)", swipedAt: 20), ["1"])
+        XCTAssertEqual(try pages(strip + ".blocksPaging()", swipedAt: 100), ["1"])
+        XCTAssertEqual(try pages(strip + ".blocksPaging()\nRect().frame(width: 200, height: 40)", swipedAt: 20), ["1"])
+    }
+
+    func testASwipeThatTurnsThePageGoesOnOverAViewThatBlocksPaging() throws {
+        let size = CGSize(width: 200, height: 200)
+        let screen = try Screen(document: LoomCompiler.compile("""
+        state page = 0
+        ZStack {
+            Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200)
+        }
+        """), title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        for step in 1...6 {
+            screen.scroll(CGPoint(x: 180, y: 100), dx: -20, dy: 0, precise: true)
+            screen.frame(size, scale: 1, time: Double(step) / 60)
+        }
+        screen.frame(size, scale: 1, time: 5)
+        XCTAssertEqual(screen.runtime.value(of: "page"), .int(1))
+        screen.scroll(CGPoint(x: 100, y: 100), dx: 120, dy: 0, precise: true)
+        screen.frame(size, scale: 1, time: 10)
+        XCTAssertEqual(screen.runtime.value(of: "page"), .int(1))
+    }
+
     func testASwipeSettlesOnTheNearestPage() throws {
         let document = try LoomCompiler.compile("""
         state page = 0
