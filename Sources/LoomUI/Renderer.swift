@@ -1,12 +1,6 @@
 import AppKit
 import LoomCore
 
-extension CGRect {
-    func inset(by p: Insets) -> CGRect {
-        CGRect(x: minX + p.leading, y: minY + p.top, width: max(0, width - p.horizontal), height: max(0, height - p.vertical))
-    }
-}
-
 struct ThemeBits: OptionSet {
     let rawValue: UInt16
     static let base = ThemeBits(rawValue: 1 << 0)
