@@ -465,6 +465,23 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(Array(content.points), [8, 0, 40, 0, 40, 16, 8, 16])
     }
 
+    func testUnknownKeywordsKeepTheInheritedVisibilityAndFillRules() throws {
+        for value in ["", "undefined", "even-odd"] {
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 9 9">
+              <clipPath id="hole" clip-rule="evenodd"><path d="M0 0h9v9H0z M2 2h5v5H2z" clip-rule="\(value)"/></clipPath>
+              <g visibility="hidden"><rect width="9" height="9" visibility="\(value)"/></g>
+              <g fill-rule="evenodd"><path d="M0 0h9v9H0z M2 2h5v5H2z" fill-rule="\(value)" clip-path="url(#hole)"/></g>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.count, 1, value)
+            XCTAssertEqual(c.nodes.first?.evenOdd, true, value)
+            XCTAssertEqual(c.clipNodes.first?.evenOdd, true, value)
+        }
+        let (reset, _) = try vector("<svg viewBox='0 0 9 9'><g visibility='hidden' fill-rule='evenodd'><rect width='9' height='9' visibility='initial' fill-rule='initial'/></g></svg>")
+        XCTAssertEqual(reset.nodes.map(\.evenOdd), [false])
+    }
+
     func testStylesGradientsClipsAndUse() throws {
         let (c, w) = try vector("""
         <svg width="200" height="100" viewBox="0 0 100 50" preserveAspectRatio="xMinYMax slice" color="#00ff00">

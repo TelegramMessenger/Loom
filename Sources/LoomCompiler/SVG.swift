@@ -501,8 +501,8 @@ struct SVGBuilder {
         if let v = p["color"], !SVGBuilder.isInherit(v), let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
         if let v = p["fill"], !SVGBuilder.isInherit(v), let fill = paint(v, current: s.color) { s.fill = fill }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
-        if let v = p["fill-rule"], !SVGBuilder.isInherit(v) { s.evenOdd = v.trimmingCharacters(in: .whitespaces).lowercased() == "evenodd" }
-        if let v = p["clip-rule"], !SVGBuilder.isInherit(v) { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces).lowercased() == "evenodd" }
+        if let v = p["fill-rule"], let rule = SVGBuilder.fillRules[SVGBuilder.keyword(v)] { s.evenOdd = rule }
+        if let v = p["clip-rule"], let rule = SVGBuilder.fillRules[SVGBuilder.keyword(v)] { s.clipEvenOdd = rule }
         if let v = p["stroke"], !SVGBuilder.isInherit(v), let stroke = paint(v, current: s.color) { s.stroke = stroke }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
@@ -559,10 +559,7 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-dashoffset"], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
-        if let v = p["visibility"], !SVGBuilder.isInherit(v) {
-            let trimmed = v.trimmingCharacters(in: .whitespaces).lowercased()
-            s.visible = trimmed != "hidden" && trimmed != "collapse"
-        }
+        if let v = p["visibility"], let visible = SVGBuilder.visibilities[SVGBuilder.keyword(v)] { s.visible = visible }
         if p["filter"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
         if p["mask"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
         if let value = p["marker-start"] ?? p["marker"], !Self.isInherit(value) { s.markers.start = reference(value, kind: "marker") }
@@ -657,8 +654,15 @@ struct SVGBuilder {
         return size
     }
 
+    private static let fillRules = ["nonzero": false, "evenodd": true, "initial": false]
+    private static let visibilities = ["visible": true, "hidden": false, "collapse": false, "initial": true]
+
+    static func keyword(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
     static func isInherit(_ raw: String) -> Bool {
-        raw.trimmingCharacters(in: .whitespaces).lowercased() == "inherit"
+        keyword(raw) == "inherit"
     }
 
     static func hasEmptyCommaComponent(_ raw: String) -> Bool {
