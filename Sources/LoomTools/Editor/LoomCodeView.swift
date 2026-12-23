@@ -544,11 +544,7 @@ final class LoomCodeTextView: NSTextView {
         }
     }
 
-    static let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}"]
-    static let closers: Set<Character> = [")", "]", "}"]
     static let ignoredBracket = NSAttributedString.Key("LoomIgnoredBracket")
-    private static let openToCloseUTF16: [unichar: unichar] = [40: 41, 91: 93, 123: 125]
-    private static let closeToOpenUTF16: [unichar: unichar] = [41: 40, 93: 91, 125: 123]
 
     deinit {
         pendingHover?.cancel()
@@ -623,49 +619,15 @@ final class LoomCodeTextView: NSTextView {
         LoomCodeLineScanner.imageCalls(in: lineText, limit: limit)
     }
 
+    private var typing: CodeTyping { CodeTyping(string, syntax: editingLanguage.syntax) }
+
     func findMatchingBrackets() -> (Int, Int)? {
-        let sel = selectedRange()
-        guard sel.length == 0 else { return nil }
-        let ns = string as NSString
-        let len = ns.length
-        guard len > 1 else { return nil }
-        let candidates = [sel.location - 1, sel.location].filter { $0 >= 0 && $0 < len }
-        let maxScan = 4096
+        let selection = selectedRange()
+        guard selection.length == 0 else { return nil }
         let storage = textStorage
-        func ignoresBracket(at index: Int) -> Bool {
-            storage?.attribute(Self.ignoredBracket, at: index, effectiveRange: nil) != nil
+        return typing.matchingBrackets(at: selection.location) {
+            storage?.attribute(Self.ignoredBracket, at: $0, effectiveRange: nil) != nil
         }
-        for idx in candidates {
-            let ch = ns.character(at: idx)
-            if let close = Self.openToCloseUTF16[ch], !ignoresBracket(at: idx) {
-                var depth = 1
-                let limit = min(len - 1, idx + maxScan)
-                var i = idx + 1
-                while i <= limit {
-                    let cur = ns.character(at: i)
-                    if cur == ch, !ignoresBracket(at: i) { depth += 1 }
-                    else if cur == close, !ignoresBracket(at: i) {
-                        depth -= 1
-                        if depth == 0 { return (idx, i) }
-                    }
-                    i += 1
-                }
-            } else if let open = Self.closeToOpenUTF16[ch], !ignoresBracket(at: idx) {
-                var depth = 1
-                let limit = max(0, idx - maxScan)
-                var i = idx - 1
-                while i >= limit {
-                    let cur = ns.character(at: i)
-                    if cur == ch, !ignoresBracket(at: i) { depth += 1 }
-                    else if cur == open, !ignoresBracket(at: i) {
-                        depth -= 1
-                        if depth == 0 { return (i, idx) }
-                    }
-                    i -= 1
-                }
-            }
-        }
-        return nil
     }
 
     override func drawBackground(in rect: NSRect) {
@@ -1147,32 +1109,14 @@ final class LoomCodeTextView: NSTextView {
     }
 
     func insertLibraryImport(_ library: String, preserving selection: NSRange) -> NSRange {
-        let source = string as NSString
-        var position = 0
-        var insertion = 0
-        var separator = "\n"
-        var needsLeadingSeparator = false
-        while position < source.length {
-            var end = 0
-            var contentsEnd = 0
-            source.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: position, length: 0))
-            let line = source.substring(with: NSRange(location: position, length: contentsEnd - position)).trimmingCharacters(in: .whitespaces)
-            if end > contentsEnd {
-                separator = source.substring(with: NSRange(location: contentsEnd, length: end - contentsEnd))
-            }
-            if line.hasPrefix("import ") {
-                insertion = end
-                needsLeadingSeparator = contentsEnd == end
-            } else if !line.isEmpty && !line.hasPrefix("//") {
-                break
-            }
-            position = end
-        }
-        let declaration = (needsLeadingSeparator ? separator : "") + "import " + library + separator
-        insertText(declaration, replacementRange: NSRange(location: insertion, length: 0))
-        var caret = selection
-        if insertion <= caret.location { caret.location += declaration.utf16.count }
-        return caret
+        let edit = typing.libraryImport(library, preserving: selection)
+        apply(edit)
+        return edit.selection ?? selection
+    }
+
+    private func apply(_ edit: CodeEdit) {
+        if let text = edit.text { insertText(text, replacementRange: edit.range ?? selectedRange()) }
+        if let selection = edit.selection { setSelectedRange(selection) }
     }
 
     func insertSnippet(_ text: String, replacementRange: NSRange? = nil) {
@@ -1187,22 +1131,8 @@ final class LoomCodeTextView: NSTextView {
     }
 
     private func placeCaretInsideInserted(_ text: String, startLocation: Int) {
-        let ns = text as NSString
-        let openParen = ns.range(of: "(")
-        let openQuote = ns.range(of: "\"\"")
-        if openQuote.location != NSNotFound && (openParen.location == NSNotFound || openQuote.location < openParen.location + 2) {
-            setSelectedRange(NSRange(location: startLocation + openQuote.location + 1, length: 0))
-            return
-        }
-        if openParen.location != NSNotFound, text.hasSuffix(")") {
-            let firstArg = ns.range(of: ": ", range: NSRange(location: openParen.location, length: ns.length - openParen.location))
-            let offset = firstArg.location != NSNotFound ? firstArg.location + 2 : openParen.location + 1
-            setSelectedRange(NSRange(location: startLocation + offset, length: 0))
-            return
-        }
-        let brace = ns.range(of: "{  }")
-        if brace.location != NSNotFound {
-            setSelectedRange(NSRange(location: startLocation + brace.location + 2, length: 0))
+        if let caret = CodeTyping.caret(inInserted: text) {
+            setSelectedRange(NSRange(location: startLocation + caret, length: 0))
         }
     }
 
@@ -1270,78 +1200,6 @@ final class LoomCodeTextView: NSTextView {
         refreshCompletion(force: true)
     }
 
-    private enum PairingContext {
-        case code, quoted, literal
-    }
-
-    private func pairingContext(at offset: Int) -> PairingContext {
-        let source = string
-        if editingLanguage == .plain { return LoomCompletion.isInString(source, at: offset) ? .quoted : .code }
-        let json = editingLanguage == .json
-        let text = source as NSString
-        guard offset > 0, offset <= text.length else { return .code }
-        let bytes = Array(text.substring(to: offset).utf8)
-        var quoted = false
-        var interpolations = [Int]()
-        var i = 0
-        while i < bytes.count {
-            let byte = bytes[i]
-            i += 1
-            if quoted {
-                if byte == 92 {
-                    guard i < bytes.count else { return .literal }
-                    if !json && bytes[i] == 40 {
-                        interpolations.append(1)
-                        quoted = false
-                    }
-                    i += 1
-                } else if byte == 34 || (json && (byte == 10 || byte == 13)) {
-                    quoted = false
-                }
-                continue
-            }
-            switch byte {
-            case 34:
-                if !json && i + 1 < bytes.count && bytes[i] == 34 && bytes[i + 1] == 34 {
-                    i += 2
-                    while i + 2 < bytes.count && !(bytes[i] == 34 && bytes[i + 1] == 34 && bytes[i + 2] == 34) { i += 1 }
-                    guard i + 2 < bytes.count else {
-                        let preceding = bytes[i...].reversed().prefix { $0 == 34 }.count
-                        let start = offset - preceding
-                        if start + 3 <= text.length && text.substring(with: NSRange(location: start, length: 3)) == "\"\"\"" {
-                            return .quoted
-                        }
-                        return .literal
-                    }
-                    i += 3
-                } else {
-                    quoted = true
-                }
-            case 47 where !json && i < bytes.count:
-                if bytes[i] == 47 {
-                    while i < bytes.count && bytes[i] != 10 { i += 1 }
-                    guard i < bytes.count else { return .literal }
-                    i += 1
-                } else if bytes[i] == 42 {
-                    i += 1
-                    while i + 1 < bytes.count && !(bytes[i] == 42 && bytes[i + 1] == 47) { i += 1 }
-                    guard i + 1 < bytes.count else { return .literal }
-                    i += 2
-                }
-            case 40 where !interpolations.isEmpty:
-                interpolations[interpolations.count - 1] += 1
-            case 41 where !interpolations.isEmpty:
-                interpolations[interpolations.count - 1] -= 1
-                if interpolations.last == 0 {
-                    interpolations.removeLast()
-                    quoted = true
-                }
-            default: break
-            }
-        }
-        return quoted ? .quoted : .code
-    }
-
     override func insertText(_ insert: Any, replacementRange: NSRange) {
         docPopover.hide()
         guard !suppressCompletion, let s = insert as? String, s.count == 1, let c = s.first, replacementRange.location == NSNotFound, selectedRange().length == 0 else {
@@ -1349,43 +1207,16 @@ final class LoomCodeTextView: NSTextView {
             return
         }
         let caret = selectedRange().location
-        let next = char(at: caret)
-        let closer = Self.closers.contains(c)
-        let freeAfter = next.map { $0.isWhitespace || Self.closers.contains($0) || $0 == "," || $0 == "." } ?? true
-        let needsContext = (closer && editingLanguage != .plain && (next == c || char(at: caret - 1) == " "))
-            || (c == "\"" && (next == c || freeAfter)) || (Self.pairs[c] != nil && freeAfter)
-        let context = needsContext ? pairingContext(at: caret) : .code
-        if next == c && ((closer && context == .code) || (c == "\"" && context == .quoted)) {
-            setSelectedRange(NSRange(location: caret + 1, length: 0))
-        } else if context == .code, let close = Self.pairs[c], freeAfter {
-            super.insertText(String(c) + String(close), replacementRange: replacementRange)
-            setSelectedRange(NSRange(location: caret + 1, length: 0))
-        } else if c == "\"" && context == .code && freeAfter {
-            super.insertText("\"\"", replacementRange: replacementRange)
-            setSelectedRange(NSRange(location: caret + 1, length: 0))
-        } else if closer && context == .code {
-            let ns = string as NSString
-            let line = ns.lineRange(for: NSRange(location: caret, length: 0))
-            let head = ns.substring(with: NSRange(location: line.location, length: caret - line.location))
-            if !head.isEmpty, head.allSatisfy({ $0 == " " }) {
-                let keep = max(0, head.count - 4)
-                super.insertText(String(repeating: " ", count: keep) + s, replacementRange: NSRange(location: line.location, length: head.count))
-            } else {
-                super.insertText(insert, replacementRange: replacementRange)
-            }
-        } else {
-            super.insertText(insert, replacementRange: replacementRange)
-        }
+        let edit = typing.insertion(of: c, at: caret)
+        if let text = edit.text { super.insertText(text, replacementRange: edit.range ?? replacementRange) }
+        if let selection = edit.selection { setSelectedRange(selection) }
         refreshCompletion(force: false)
     }
 
     override func deleteBackward(_ sender: Any?) {
         let sel = selectedRange()
-        if sel.length == 0, let before = char(at: sel.location - 1), let after = char(at: sel.location),
-           Self.pairs[before] == after || (before == "\"" && after == "\""),
-           editingLanguage != .loom || before != "\"" || char(at: sel.location + 1) != "\"",
-           editingLanguage == .plain || pairingContext(at: sel.location - 1) == .code {
-            insertText("", replacementRange: NSRange(location: sel.location - 1, length: 2))
+        if sel.length == 0, let pair = typing.emptyPair(around: sel.location) {
+            insertText("", replacementRange: pair)
         } else {
             super.deleteBackward(sender)
         }
@@ -1394,27 +1225,11 @@ final class LoomCodeTextView: NSTextView {
     }
 
     override func insertNewline(_ sender: Any?) {
-        let ns = string as NSString
-        let caret = selectedRange().location
-        let lineRange = ns.lineRange(for: NSRange(location: caret, length: 0))
-        let end = NSMaxRange(lineRange)
-        let boundary = end > 0 && ns.character(at: end - 1) == 10 ? end : lineRange.location
-        let newline = boundary >= 2 && ns.character(at: boundary - 2) == 13 && ns.character(at: boundary - 1) == 10 ? "\r\n" : "\n"
-        let line = ns.substring(with: NSRange(location: lineRange.location, length: caret - lineRange.location))
-        let indent = String(line.prefix { $0 == " " || $0 == "\t" })
-        let opens = line.trimmingCharacters(in: .whitespaces).last.map { Self.pairs[$0] != nil } == true
-            && (editingLanguage == .plain || pairingContext(at: caret) == .code)
-        if opens, let next = char(at: caret), LoomCodeTextView.closers.contains(next) {
-            let prefix = newline + indent + "    "
-            insertText(prefix + newline + indent, replacementRange: selectedRange())
-            setSelectedRange(NSRange(location: caret + prefix.utf16.count, length: 0))
-        } else {
-            insertText(newline + indent + (opens ? "    " : ""), replacementRange: selectedRange())
-        }
+        apply(typing.newline(at: selectedRange().location))
     }
 
     override func insertTab(_ sender: Any?) {
-        insertText("    ", replacementRange: selectedRange())
+        insertText(String(repeating: " ", count: CodeTyping.indentWidth), replacementRange: selectedRange())
     }
 
     override func keyDown(with event: NSEvent) {
@@ -1466,38 +1281,7 @@ final class LoomCodeTextView: NSTextView {
     }
 
     func toggleComment() {
-        let ns = string as NSString
-        let lines = ns.lineRange(for: selectedRange())
-        let text = ns.substring(with: lines)
-        var linesWithEndings: [(Substring, Substring)] = []
-        var start = text.startIndex
-        for index in text.indices where text[index].isNewline {
-            let next = text.index(after: index)
-            linesWithEndings.append((text[start..<index], text[index..<next]))
-            start = next
-        }
-        if start < text.endIndex {
-            linesWithEndings.append((text[start...], ""))
-        }
-        let filled = linesWithEndings.map { $0.0 }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let commented = !filled.isEmpty && filled.allSatisfy { $0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-        let indent = filled.map { $0.prefix { $0 == " " }.count }.min() ?? 0
-        var replaced = ""
-        for (line, ending) in linesWithEndings {
-            if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                replaced += line
-            } else if commented, let marker = line.range(of: "//") {
-                let tail = line[marker.upperBound...]
-                replaced += line[..<marker.lowerBound]
-                replaced += tail.first == " " ? tail.dropFirst() : tail
-            } else {
-                let index = line.index(line.startIndex, offsetBy: indent)
-                replaced += line[..<index] + "// " + line[index...]
-            }
-            replaced += ending
-        }
-        insertText(replaced, replacementRange: lines)
-        setSelectedRange(NSRange(location: lines.location, length: (replaced as NSString).length))
+        apply(typing.commentToggle(selectedRange()))
     }
 
     func lineRect(at location: Int) -> NSRect? {

@@ -31,6 +31,14 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         case loom
         case json
         case plain
+
+        var syntax: CodeTyping.Syntax {
+            switch self {
+            case .loom: return .loom
+            case .json: return .json
+            case .plain: return .plain
+            }
+        }
     }
 
     public var onChange: ((String) -> Void)?
