@@ -1,5 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
+import LoomCoreAnimation
 
 func gpuiRoundedPath(_ path: CGPath) -> (CGRect, CGFloat)? {
     let rect = path.boundingBoxOfPath

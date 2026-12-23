@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 
 final class LoomActionlessDelegate: NSObject, CALayerDelegate {

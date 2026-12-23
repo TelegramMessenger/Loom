@@ -1,4 +1,5 @@
 import AppKit
+import LoomCoreAnimation
 
 public enum LoomLayerPresentation {
     public struct Geometry: Equatable {

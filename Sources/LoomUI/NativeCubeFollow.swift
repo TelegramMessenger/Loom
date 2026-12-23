@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
 
 extension LoomView {
     static let cubeFollowKey = "loom.cube"

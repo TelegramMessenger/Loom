@@ -1,6 +1,6 @@
 import Foundation
+import LoomCoreAnimation
 import XCTest
-@testable import LoomUI
 
 final class ResidualCurveTests: XCTestCase {
     func testBezierHoldsItsEndsAndTheLinearDiagonal() {
