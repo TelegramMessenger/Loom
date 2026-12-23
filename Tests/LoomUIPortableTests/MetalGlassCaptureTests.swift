@@ -126,6 +126,20 @@ final class MetalGlassCaptureTests: XCTestCase {
         XCTAssertEqual(collect(root, glasses: [a, inner, b]).names, ["a", "b"], "round corners cannot be cut out of a shared capture")
     }
 
+    func testAFilledFirstGlassWithoutAPlanStillCoversTheNextOne() {
+        let first = glass("first", box(0)), b = glass("b", box(30)), c = glass("c", box(200))
+        first.fillsGlass = true
+        XCTAssertEqual(collect(Layer("root", box(0, 0, 400, 300), first, b, c), glasses: [first, b, c], unplanned: ["first"]).names, ["c"])
+    }
+
+    func testAMaskedLayerCutsItsGlassButItsOwnPaintKeepsItsReach() {
+        let a = glass("a", box(0)), card = fill("card", box(50, 0, 30, 40)), close = glass("close", box(80.5)), b = glass("b", box(100))
+        card.masksToBounds = true
+        XCTAssertEqual(collect(Layer("root", box(0, 0, 400, 300), a, card, close), glasses: [a, close]).names, ["a"])
+        b.masksToBounds = true
+        XCTAssertEqual(collect(Layer("root", box(0, 0, 400, 300), a, b), glasses: [a, b]).clips, [nil, [200, 0, 280, 80]])
+    }
+
     func testTheWalkEndsAfterTheLastGlassAndMeasuresOnlyWhatMatters() {
         let a = glass("a", box(0)), b = glass("b", box(100)), group = Layer("group", box(0, 0, 400, 300), b)
         let early = Layer("early", box(0), fill("early.fill", box(0))), between = fill("between", box(200))

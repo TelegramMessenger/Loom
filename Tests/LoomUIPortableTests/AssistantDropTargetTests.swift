@@ -119,6 +119,15 @@ final class AssistantDropTargetTests: XCTestCase {
         XCTAssertNil(found(window))
     }
 
+    func testAControllerIsAskedOnlyForTheViewUnderThePointer() {
+        let root = View(), window = Window()
+        root.controllerContext = Provider("controller")
+        window.contextRoot = root
+        XCTAssertNil(found(window))
+        root.hit = root
+        XCTAssertEqual(found(window), "controller")
+    }
+
     func testTheWindowAndItsControllersAnswerLastInTheirOrder() {
         let root = ProvidingView()
         root.isHidden = true
