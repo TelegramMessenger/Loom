@@ -447,6 +447,20 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(p[5], 3, accuracy: 1e-5)
     }
 
+    func testFlattenedMatrixNodesKeepTheirRotation() throws {
+        let q = simd_quatf(angle: 1.1, axis: simd_normalize(SIMD3<Float>(1, 2, 3)))
+        for scale in [SIMD3<Float>(0, 2, 3), SIMD3(2, 0, 3), SIMD3(2, 3, 0)] {
+            let m = GLTFMath.tqs(SIMD3(1, 2, 3), q.vector, scale)
+            var w = triangleWriter()
+            w.nodes = [["mesh": 0, "matrix": (0 ..< 4).flatMap { c in (0 ..< 4).map { Double(m[c][$0]) } }]]
+            let positions = try GLTFImporter.payload(from: w.glb()).meshes[0].positions
+            let corner = m * SIMD4<Float>(1, 1, 0, 1)
+            XCTAssertEqual(positions[9], corner.x, accuracy: 1e-4, "\(scale)")
+            XCTAssertEqual(positions[10], corner.y, accuracy: 1e-4, "\(scale)")
+            XCTAssertEqual(positions[11], corner.z, accuracy: 1e-4, "\(scale)")
+        }
+    }
+
     func testSecondSkinWithDifferentInverseBindDuplicatesJoint() throws {
         var w = GLTFWriter()
         let pos = w.floats([0, 0, 0, 1, 0, 0, 0, 1, 0], type: "VEC3", minMax: true)
