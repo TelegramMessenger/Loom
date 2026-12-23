@@ -1,5 +1,5 @@
 import LoomDeformables
-import simd
+import LoomSIMD
 import XCTest
 
 final class ParticleSurfaceTests: XCTestCase {

@@ -53,7 +53,7 @@ jobs:
           elif [[ "$RUNNER_OS" == Linux ]]; then
             # One filter no longer fits the 128 KiB argument limit, so the classes are sharded in two runs.
             swift test --filter 'LoomTests\.[A-K]'
-            swift test --filter 'LoomTests\.[L-Z]|Loom3DPhysicsTests'
+            swift test --filter 'LoomTests\.[L-Z]|Loom3DPhysicsTests|Loom2DPortableTests'
           else
             swift test --filter LoomTests "${flags[@]}"
           fi
