@@ -6569,25 +6569,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func applyChartRange(_ e: Element, _ range: ClosedRange<Double>, dragging: Bool = false) {
-        let chart = ChartSiblings.find(from: e).chart
-        if (e.renderObject as? ChartPreviewLayer)?.isPieZoomed == true {
-            chart?.applyInteractiveRange(range)
-            return
-        }
-        if let chart,
-           chart.owner?.style.chartRangeBinding == e.style.chartRangeBinding {
-            chart.applyInteractiveRange(range, dragging: dragging)
-        }
-        if e.style.chartRangeBinding != nil || e.style.onChange != nil {
-            runtime.writeChartRange(e, range)
-        }
+        let chart = ChartSiblings.find(from: e).chart, showsPie = (e.renderObject as? ChartPreviewLayer)?.isPieZoomed == true
+        let choice = ChartChoice.range(in: e, chart: chart?.owner, showsPie: showsPie)
+        if choice.movesSiblings { chart?.applyInteractiveRange(range, dragging: dragging && !showsPie) }
+        if choice.isReported { runtime.writeChartRange(e, range) }
     }
 
     func applyChartVisible(_ e: Element, _ ids: [String]) {
-        if e.style.chartVisibleBinding != nil || e.style.onChange != nil {
-            runtime.writeChartVisible(e, ids)
-        }
-        if e.style.chartVisibleBinding == nil {
+        let choice = ChartChoice.series(in: e)
+        if choice.isReported { runtime.writeChartVisible(e, ids) }
+        if choice.movesSiblings {
             let siblings = ChartSiblings.find(from: e)
             siblings.chart?.applyInteractiveVisible(ids)
             siblings.preview?.applyInteractiveVisible(ids)
