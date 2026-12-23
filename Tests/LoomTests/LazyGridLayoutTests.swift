@@ -610,6 +610,36 @@ final class LazyGridLayoutTests: XCTestCase {
         }
     }
 
+    func testCellsWithoutAHeightFillTheCellHeight() throws {
+        let cells = [
+            "VStack(spacing: 2) { Text(\"Title\"); Text(\"Price\") }.padding(4).background(.card).id(\"card\")",
+            "Text(\"Own\").frame(height: 24).id(\"own\")",
+            "Rect().frame(maxHeight: 30).id(\"limited\")",
+            "Text(\"Half\").frame(height: \"50%\").id(\"half\")"
+        ]
+        let loop = """
+        for i in items key i {
+            if i == 0 { \(cells[0]) } else if i == 1 { \(cells[1]) } else if i == 2 { \(cells[2]) } else { \(cells[3]) }
+        }
+        """
+        for (lazy, body) in [(true, loop), (false, cells.joined(separator: "\n"))] {
+            let document = try LoomCompiler.compile("""
+            state items = range(4)
+            ScrollView { LazyGrid(columns: 2, spacing: 4, cellHeight: 60) { \(body) } }
+            """)
+            let rt = LoomRuntime(document: document)
+            XCTAssertEqual(rt.lazyForEaches.isEmpty, !lazy)
+            realiseAll(rt, LayoutEngine(measurer: FixedMeasurer()))
+            let frames = try ["card", "own", "limited", "half"].map { try XCTUnwrap(LayoutEngine.descendant(of: rt.root, id: $0)).frame }
+            XCTAssertEqual(frames, [
+                CGRect(x: 0, y: 0, width: 158, height: 60),
+                CGRect(x: 162, y: 0, width: 158, height: 24),
+                CGRect(x: 0, y: 64, width: 158, height: 30),
+                CGRect(x: 162, y: 64, width: 158, height: 30)
+            ])
+        }
+    }
+
     func testUniformGridUsesItsCellHeightBeforeRealizationAndReflowsTheFirstHeader() throws {
         let document = try LoomCompiler.compile("""
         state items = range(7)
