@@ -254,6 +254,8 @@ public final class LoomShaders {
 
     static let stillColorSpace = LoomRasterSpace.sRGB.copyPropertyList()
 
+    static func isSurface(_ contents: AnyObject) -> Bool { CFGetTypeID(contents) == IOSurfaceGetTypeID() }
+
     func makeStillTarget(width: Int, height: Int, space: CFPropertyList? = LoomShaders.stillColorSpace) -> (IOSurface, MTLTexture)? {
         guard let device = device else { return nil }
         let properties: [IOSurfacePropertyKey: Any] = [.width: width, .height: height, .bytesPerElement: 4, .pixelFormat: UInt32(0x4247_5241)]

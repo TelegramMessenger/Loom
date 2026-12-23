@@ -1,32 +1,16 @@
 import Foundation
 import LoomGeometry
-import IOSurface
 import LoomCore
 import Metal
 import QuartzCore
 
 final class LoomLayerCopyLimit {
     static let reach: CGFloat = LoomCaptureTraversal.reach
-    let stop: CALayer
-    var state: LoomCaptureTraversal
+    fileprivate var state: LoomCaptureTraversal
 
-    var skipped: Set<ObjectIdentifier> { state.skipped }
-    var ancestors: Set<ObjectIdentifier> { state.ancestors }
-    var clip: CGRect? {
-        get { state.clip }
-        set { state.clip = newValue }
-    }
-    var reached: Bool {
-        get { state.reached }
-        set { state.reached = newValue }
-    }
-    var copied: Int {
-        get { state.copied }
-        set { state.copied = newValue }
-    }
+    var copied: Int { state.copied }
 
     init(stop: CALayer, skipped: Set<ObjectIdentifier>, clip: CGRect? = nil) {
-        self.stop = stop
         var up = stop.superlayer
         var chain = Set<ObjectIdentifier>()
         while let l = up {
@@ -37,17 +21,14 @@ final class LoomLayerCopyLimit {
     }
 
     func excludes(_ child: CALayer, in parent: CALayer, clip: CGRect?) -> (skip: Bool, clip: CGRect?) {
-        let id = ObjectIdentifier(child)
-        let local = clip.map { child.convert($0, from: parent) }
-        return state.excludes(
-            id: id,
-            isHidden: child.isHidden,
-            bounds: child.bounds,
-            masksToBounds: child.masksToBounds,
-            hasSublayers: child.sublayers?.isEmpty == false,
-            localClip: local
-        )
+        state.excludes(child, in: parent, clip: clip)
     }
+}
+
+extension CALayer: LoomCaptureNode {
+    typealias CaptureChild = CALayer
+    var captureChildren: [CALayer] { sublayers ?? [] }
+    func captureClip(_ clip: CGRect, for child: CALayer) -> CGRect { child.convert(clip, from: self) }
 }
 
 final class LoomLayerCopy {
@@ -66,7 +47,21 @@ final class LoomLayerCopy {
         return (layer.sublayers ?? []).contains { filtersAlpha($0) }
     }
 
-    init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil) {
+    convenience init?(_ layer: CALayer, presentation: Bool) {
+        self.init(contentOf: layer, presentation: presentation)
+        sublayers = (layer.sublayers ?? []).compactMap { $0.isHidden ? nil : LoomLayerCopy($0, presentation: presentation) }
+    }
+
+    convenience init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit) {
+        self.init(layer, presentation: presentation, state: &limit.state)
+    }
+
+    private convenience init?(_ layer: CALayer, presentation: Bool, state: inout LoomCaptureTraversal) {
+        self.init(contentOf: layer, presentation: presentation)
+        sublayers = state.copyChildren(of: layer) { LoomLayerCopy($0, presentation: presentation, state: &$1) }
+    }
+
+    private init?(contentOf layer: CALayer, presentation: Bool) {
         if layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer { return nil }
         let shown = presentation ? layer.presentation() ?? layer : layer
         let includeCornerCurve: Bool
@@ -86,8 +81,7 @@ final class LoomLayerCopy {
         let keys = LoomCaptureKeyPolicy.keys(for: kind, includeCornerCurve: includeCornerCurve)
         for key in keys { if let value = shown.value(forKey: key) { values.append((key, value)) } }
         if let held = shown.contents {
-            let type = CFGetTypeID(held as AnyObject)
-            if type == CGImage.typeID || type == IOSurfaceGetTypeID() {
+            if CFGetTypeID(held as AnyObject) == CGImage.typeID || LoomShaders.isSurface(held as AnyObject) {
                 contents = held
             } else if let image = LoomLayerCopy.drawn(layer) {
                 contents = image
@@ -101,20 +95,6 @@ final class LoomLayerCopy {
         if LoomHeadless.enabled { blend = layer.compositingFilter }
         #endif
         mask = layer.mask.flatMap { LoomLayerCopy($0, presentation: presentation) }
-        guard let limit else {
-            sublayers = (layer.sublayers ?? []).compactMap { $0.isHidden ? nil : LoomLayerCopy($0, presentation: presentation) }
-            return
-        }
-        limit.state.recordCopied()
-        let clip = limit.clip
-        for child in layer.sublayers ?? [] {
-            if limit.state.shouldStop(at: ObjectIdentifier(child)) { break }
-            let check = limit.excludes(child, in: layer, clip: clip)
-            if check.skip { continue }
-            limit.clip = check.clip
-            if let made = LoomLayerCopy(child, presentation: presentation, limit: limit) { sublayers.append(made) }
-            limit.clip = clip
-        }
     }
 
     private static func drawn(_ layer: CALayer) -> CGImage? {
