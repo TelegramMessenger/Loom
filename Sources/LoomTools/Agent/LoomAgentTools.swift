@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomUI
 import LoomCore
@@ -452,7 +452,7 @@ public final class LoomAgentTools {
 
     func check(_ source: String, id: String?) throws -> [String: Any] {
         if let id, let problem = host.changeRefusal(id: id) { throw LoomToolError(problem) }
-        let t0 = CACurrentMediaTime()
+        let t0 = ProcessInfo.processInfo.systemUptime
         var out: [String: Any] = [:]
         if let id, let current = host.source(of: id) {
             let diff = LoomAgentTools.shortDiff(from: current, to: source, name: id)
@@ -460,12 +460,12 @@ public final class LoomAgentTools {
         }
         if let id, host.moduleImporters(of: id) != nil {
             out.merge(host.checkModule(id: id, source: source)) { _, new in new }
-            out["compileMs"] = round((CACurrentMediaTime() - t0) * 10000) / 10
+            out["compileMs"] = round((ProcessInfo.processInfo.systemUptime - t0) * 10000) / 10
             return out
         }
         do {
             let doc = try compile(source, id: id, useCurrentSource: false)
-            out["compileMs"] = round((CACurrentMediaTime() - t0) * 10000) / 10
+            out["compileMs"] = round((ProcessInfo.processInfo.systemUptime - t0) * 10000) / 10
             out["nodes"] = doc.nodes.count
             out["bytes"] = doc.encoded().count
             out["state"] = doc.state.map { $0.name }
@@ -612,8 +612,8 @@ public final class LoomAgentTools {
         }
         let size = CGSize(width: dimension("width", 400), height: dimension("height", 700))
         let state = ((args["state"] as? [String: Any]) ?? [:]).mapValues { Value(json: $0) }
-        let t0 = CACurrentMediaTime()
-        let view = LoomView(document: doc, context: context, initialState: state, frame: NSRect(origin: .zero, size: size), startsSources: false)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let view = LoomView(document: doc, context: context, initialState: state, frame: CGRect(origin: .zero, size: size), startsSources: false)
         view.trust = .user
         var events: [[String: Any]] = []
         view.onEmit = { [unowned view] name, values in
@@ -621,7 +621,7 @@ public final class LoomAgentTools {
             events.append(["event": name, "args": values.map { redactor.value($0).json }])
         }
         view.updateNow()
-        let firstMs = (CACurrentMediaTime() - t0) * 1000
+        let firstMs = (ProcessInfo.processInfo.systemUptime - t0) * 1000
         var notes: [String] = []
         for action in (args["actions"] as? [[String: Any]]) ?? [] {
             if let target = action["tap"] as? String {
