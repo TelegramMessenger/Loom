@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 import LoomAudioPayload
 import LoomCore
 
@@ -49,9 +49,9 @@ public final class LoomAudioClip {
 
     public convenience init(name: String, payload: LoomAudioPayload) throws {
         let (sampleCount, overflow) = payload.frames.multipliedReportingOverflow(by: payload.channels)
-        guard (1...2).contains(payload.channels), payload.frames > 0, payload.frames <= Int(AVAudioFrameCount.max), payload.sampleRate > 0,
+        guard (1...2).contains(payload.channels), payload.frames > 0, payload.frames <= Int(UInt32.max), payload.sampleRate > 0,
               !overflow, payload.samples.count == sampleCount,
-              Double(payload.frames) * LoomAudioEngine.sampleRate / Double(payload.sampleRate) <= Double(AVAudioFrameCount.max - 4096) else {
+              Double(payload.frames) * LoomAudioEngine.sampleRate / Double(payload.sampleRate) <= Double(UInt32.max - 4096) else {
             throw LoomAudioPayloadError.badFormat
         }
         self.init(name: name, samples: payload.samples, channels: payload.channels, sourceRate: payload.sampleRate)
