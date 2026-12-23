@@ -385,6 +385,22 @@ final class CharacterRigTests: XCTestCase {
         XCTAssertEqual(rig.chains.first?.spec.stiffness ?? 0, 0.4, accuracy: 1e-6)
     }
 
+    func testLeavingLocomotionForAnotherClipKeepsItsPlaySpeed() throws {
+        let (v, p) = try view("""
+            Model("rig.glb").play(gait, speed: 2).locomotion(walk: "walk").id("hero")
+        """, states: "state gait = \"walk\"")
+        p.tick(1 / 60)
+        p.tick(1 / 60)
+        let player = try XCTUnwrap(p.scene.node("hero")?.animPlayer)
+        XCTAssertEqual(player.speed, 0)
+        v.runtime.set("gait", .string("jog"))
+        v.updateNow()
+        p.scene.update()
+        p.tick(1 / 60)
+        XCTAssertEqual(player.clipName, "jog")
+        XCTAssertEqual(player.speed, 2)
+    }
+
     func testRemovingLocomotionRestoresThePlaybackSpeed() throws {
         for footIK in ["", ".footIK([\"foot_L\", \"foot_R\"])"] {
             let (v, p) = try view("""
