@@ -434,7 +434,7 @@ extension LoomView {
               runtime.moveRow(fe, from: from, to: to) else { return false }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(fe, from: from, to: to)
-        postReorderLayoutChange()
+        postLayoutChange()
         return true
     }
 }

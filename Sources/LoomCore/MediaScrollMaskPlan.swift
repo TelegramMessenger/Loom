@@ -1,8 +1,7 @@
 import Foundation
-import LoomGeometry
 
-enum LoomMediaScrollMaskPlan {
-    static func shouldRestack(
+package enum LoomMediaScrollMaskPlan {
+    package static func shouldRestack(
         placingMedia: Bool,
         restacking: Bool,
         hasOverlayOrRaised: Bool,
@@ -11,11 +10,11 @@ enum LoomMediaScrollMaskPlan {
         !placingMedia && !restacking && hasOverlayOrRaised && !isRaisedView
     }
 
-    static func shouldKeepMask(visibleRect: CGRect?) -> Bool {
+    package static func shouldKeepMask(visibleRect: CGRect?) -> Bool {
         visibleRect != nil
     }
 
-    static func shouldUpdateFrame(current: CGRect, next: CGRect) -> Bool {
+    package static func shouldUpdateFrame(current: CGRect, next: CGRect) -> Bool {
         current != next
     }
 }

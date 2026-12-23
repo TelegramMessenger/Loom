@@ -1271,7 +1271,7 @@ final class Renderer {
     private func snapshot(_ l: CALayer) -> CALayer? {
         let size = l.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
-        let scale = max(1, hostView?.window?.loomRasterScale ?? 2)
+        let scale = max(1, hostView?.hostScale ?? 2)
         guard let image = LoomRaster.capture(size: size, scale: scale, flipped: l.contentsAreFlipped(), pixelLimit: Renderer.ghostPixelLimit, render: { l.render(in: $0) }) else { return nil }
         let ghost = CALayer()
         ghost.contents = image

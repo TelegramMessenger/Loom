@@ -241,7 +241,7 @@ extension Renderer {
     }
 
     func applyHostedGlass(_ l: LoomLayer, _ e: Element, _ v: Value, factory: LoomGlassFactory) {
-        guard glassRootLayer != nil else { return }
+        guard hostView?.hostLayer is LoomRootLayer else { return }
         let size = l.bounds.size
         let cornerRadius = e.style.cornerRadius
         if let slot = l.surface?.hostedGlass,
@@ -404,7 +404,7 @@ extension Renderer {
             leaveGlassGroup(slot, from: g)
         }
         slot.owner = nil
-        slot.unmount(from: glassRootLayer)
+        slot.unmount(from: hostView?.hostLayer as? LoomRootLayer)
         slot.size = .zero
         slot.generation = -1
         slot.heldSize = nil

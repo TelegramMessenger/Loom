@@ -1,6 +1,4 @@
-import LoomCore
-
-protocol LoomMediaStackHost: AnyObject {
+package protocol LoomMediaStackHost: AnyObject {
     associatedtype Item: AnyObject
     var stackedItems: [Item] { get }
     var raisedItem: Item? { get }
@@ -12,18 +10,20 @@ protocol LoomMediaStackHost: AnyObject {
 }
 
 extension LoomMediaStackHost {
-    func plane(of item: Item) -> LoomScrollPlane {
+    package func plane(of item: Item) -> LoomScrollPlane {
         LoomMediaScrollContainerPolicy.plane(raised: item === raisedItem, overlay: item === overlayItem, above: isAbove(item))
     }
 }
 
-final class LoomMediaScrollStack {
+package final class LoomMediaScrollStack {
     private typealias Policy = LoomMediaScrollContainerPolicy
 
     private var placingMedia = false
     private var restacking = false
 
-    func add<Host: LoomMediaStackHost>(media item: Host.Item, to host: Host) {
+    package init() {}
+
+    package func add<Host: LoomMediaStackHost>(media item: Host.Item, to host: Host) {
         placingMedia = true
         defer { placingMedia = false }
         switch Policy.insertion(raisedAttached: host.raisedItem.map(host.holds) == true, overlayAttached: host.overlayItem.map(host.holds) == true) {
@@ -33,12 +33,12 @@ final class LoomMediaScrollStack {
         }
     }
 
-    func raise<Host: LoomMediaStackHost>(_ item: Host.Item, in host: Host) {
+    package func raise<Host: LoomMediaStackHost>(_ item: Host.Item, in host: Host) {
         let items = host.stackedItems
         host.place(item, below: Policy.raisedCeiling(in: items.map(host.plane)).map { items[$0] })
     }
 
-    func added<Host: LoomMediaStackHost>(_ item: Host.Item, to host: Host) {
+    package func added<Host: LoomMediaStackHost>(_ item: Host.Item, to host: Host) {
         guard LoomMediaScrollMaskPlan.shouldRestack(
             placingMedia: placingMedia,
             restacking: restacking,

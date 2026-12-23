@@ -13,18 +13,18 @@ public struct LoomInterfaceScale: Equatable {
         self.backing = backing.isFinite && backing > 0 ? backing : 1
     }
 
-    init(factor: CGFloat, density: CGFloat) {
+    package init(factor: CGFloat, density: CGFloat) {
         self.factor = factor
         backing = density / factor
     }
 
-    func stroke(_ width: CGFloat) -> CGFloat {
+    package func stroke(_ width: CGFloat) -> CGFloat {
         guard width > 0 else { return 0 }
         if width <= 1 / backing { return pixel }
         return factor == 1 ? width : (width * density).rounded() / density
     }
 
-    func divider(_ frame: CGRect, slot: CGSize, vertical: Bool) -> CGRect {
+    package func divider(_ frame: CGRect, slot: CGSize, vertical: Bool) -> CGRect {
         var ink = frame
         if vertical {
             if slot.width > 0 && slot.width <= 1 / backing { ink.size.width = pixel }

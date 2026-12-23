@@ -1,5 +1,4 @@
 import Foundation
-import LoomGeometry
 
 public enum LoomMagnifyViewPlan {
     public static func floorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {

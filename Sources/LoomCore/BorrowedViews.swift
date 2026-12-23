@@ -1,7 +1,7 @@
 import Foundation
 
-struct BorrowedViews<View: AnyObject, Window: AnyObject> {
-    enum Place {
+package struct BorrowedViews<View: AnyObject, Window: AnyObject> {
+    package enum Place {
         case content(of: Window)
         case above(View, in: View)
         case bottom(of: View)
@@ -24,11 +24,13 @@ struct BorrowedViews<View: AnyObject, Window: AnyObject> {
 
     private var loans: [Loan] = []
 
-    var lastFirst: [View] { loans.reversed().map(\.view) }
+    package init() {}
 
-    func contains(_ view: View) -> Bool { loans.contains { $0.view === view } }
+    package var lastFirst: [View] { loans.reversed().map(\.view) }
 
-    mutating func borrow(_ view: View, frame: CGRect, home: View?, siblings: [View], window: Window?) {
+    package func contains(_ view: View) -> Bool { loans.contains { $0.view === view } }
+
+    package mutating func borrow(_ view: View, frame: CGRect, home: View?, siblings: [View], window: Window?) {
         guard !contains(view) else { return }
         var below = Array(siblings.prefix { $0 !== view }.reversed())
         for loan in loans where loan.home === home && !loan.below.contains(where: { $0.view === view }) {
@@ -41,9 +43,9 @@ struct BorrowedViews<View: AnyObject, Window: AnyObject> {
         loans.append(Loan(view: view, home: home, window: window, frame: frame, below: below.map(Sibling.init)))
     }
 
-    mutating func release(_ view: View) -> Bool { take(view) != nil }
+    package mutating func release(_ view: View) -> Bool { take(view) != nil }
 
-    mutating func giveBack(_ view: View, siblings: (View) -> [View]) -> (place: Place, frame: CGRect)? {
+    package mutating func giveBack(_ view: View, siblings: (View) -> [View]) -> (place: Place, frame: CGRect)? {
         guard let loan = take(view) else { return nil }
         if let window = loan.window { return (.content(of: window), loan.frame) }
         guard let home = loan.home else { return (.nowhere, loan.frame) }

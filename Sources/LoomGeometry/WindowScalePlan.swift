@@ -1,5 +1,4 @@
 import Foundation
-import LoomGeometry
 
 public enum LoomWindowScalePlan {
     public static let defaultPercent = 100

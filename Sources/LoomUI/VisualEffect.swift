@@ -106,10 +106,6 @@ extension NSView: GlassMountView {
     }
 }
 
-extension Renderer {
-    var glassRootLayer: LoomRootLayer? { hostView?.layer as? LoomRootLayer }
-}
-
 final class LoomHostedGlassSlot: GlassHostMount<NSView> {
     let glass: LoomHostedGlass
     let poolKey: String
@@ -136,7 +132,7 @@ final class LoomHostedGlassSlot: GlassHostMount<NSView> {
     }
 
     func mount(in renderer: Renderer, owner: LoomLayer) -> CALayer? {
-        guard let view = renderer.hostView, let root = renderer.glassRootLayer else { return nil }
+        guard let view = renderer.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
         return mount(surface: glass.view, providesHost: glass.providesHost, wrapper: { LoomGlassHostView(frame: .zero) },
                      in: view, owner: owner) { root.pinned.insert(ObjectIdentifier($0)) }
     }
