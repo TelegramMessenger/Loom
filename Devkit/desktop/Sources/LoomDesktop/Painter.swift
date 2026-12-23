@@ -112,6 +112,11 @@ final class Painter {
     let hoverColors: Bool
     let stateContent: Bool
     var fades = PressFades()
+    var poses: [String: CardMotion.Pose] = [:]
+    var departures: [Card] = []
+    var lift = 0.0
+    var holdsMenus = false
+    var heldMenus: [() -> Void] = []
     var hostMenu: HostPanel?
     var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
     var scrolled: (element: Element, at: Double)?
@@ -210,7 +215,7 @@ final class Painter {
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
         if !transitions.isEmpty {
             isCalm = false
@@ -239,7 +244,8 @@ final class Painter {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
         if let next = overlays?(canvas) { again(next) }
-        editMenus(on: canvas)
+        paintDepartures(on: canvas)
+        if !holdsMenus { paintMenus(on: canvas) }
         hostMenu?.paint(with: self, over: root, on: canvas)
         glass.end()
         animations.end()
@@ -504,13 +510,19 @@ final class Painter {
         }
         let opacity = c.alpha
         dim(e, &c)
-        guard c.alpha > 0.001 else { return }
+        let cardPose = poses.isEmpty ? nil : poses[e.style.id]
+        if let cardPose {
+            c.alpha *= cardPose.opacity
+            again(1.0 / 60)
+        }
+        guard c.alpha > 0.001 || cardPose != nil else { return }
         if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
             let own = turned ?? pose(e, shown?.turn, frame)
             c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
+        if let cardPose { c.t = c.t.moved(0, cardPose.y) }
         let beside = swipe.map { (swipe: $0, canvas: c.opaque(opacity)) }
         if let beside {
             c.t = Affine.translation(Double(swipes.offset(e)), 0).then(c.t)
