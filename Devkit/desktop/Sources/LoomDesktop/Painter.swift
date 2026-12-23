@@ -28,6 +28,7 @@ final class Painter {
     var focusRing: (() -> KeyboardFocus.Ring?)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
+    var media = 0.0
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
@@ -141,6 +142,7 @@ final class Painter {
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
+        if SeekBar.isLinear(e) { made.linear = (kept as? Look)?.linear }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -811,6 +813,7 @@ final class Painter {
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, c, bounds)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c) }
+        case .slider where SeekBar.isLinear(e): linear(e, look, c, bounds, visible)
         case .slider: slider(e, c, inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
@@ -1160,21 +1163,13 @@ final class Painter {
     }
 
     private func slider(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        if !e.style.vertical, !SeekBar.isLinear(e) { return trackSlider(e, c, rect) }
+        guard e.style.vertical else { return trackSlider(e, c, rect) }
         let f = scrub.flatMap { $0.element === e ? CGFloat($0.fraction) : nil } ?? Self.fraction(e)
         let tint = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
-        if e.style.vertical {
-            let x = rect.midX
-            c.fill(CGRect(x: x - 2, y: rect.minY, width: 4, height: rect.height), Radii(2), off)
-            c.fill(CGRect(x: x - 2, y: rect.maxY - rect.height * f, width: 4, height: rect.height * f), Radii(2), tint)
-            c.fill(CGRect(x: x - 8, y: rect.maxY - 8 - (rect.height - 16) * f - 8, width: 16, height: 16), Radii(8), Ink(1, 1, 1))
-            return
-        }
-        let y = rect.midY, knob = CGRect(x: rect.minX + (rect.width - 16) * f, y: y - 8, width: 16, height: 16)
-        c.fill(CGRect(x: rect.minX, y: y - 2, width: rect.width, height: 4), Radii(2), off)
-        c.fill(CGRect(x: rect.minX, y: y - 2, width: knob.midX - rect.minX, height: 4), Radii(2), tint)
-        c.shadow(knob, radius: 8, dx: 0, dy: 1, blur: 2, Ink(0, 0, 0, 0.25))
-        c.fill(knob, Radii(8), Ink(1, 1, 1))
+        let x = rect.midX
+        c.fill(CGRect(x: x - 2, y: rect.minY, width: 4, height: rect.height), Radii(2), off)
+        c.fill(CGRect(x: x - 2, y: rect.maxY - rect.height * f, width: 4, height: rect.height * f), Radii(2), tint)
+        c.fill(CGRect(x: x - 8, y: rect.maxY - 8 - (rect.height - 16) * f - 8, width: 16, height: 16), Radii(8), Ink(1, 1, 1))
     }
 
     private func trackSlider(_ e: Element, _ canvas: Canvas, _ rect: CGRect) {

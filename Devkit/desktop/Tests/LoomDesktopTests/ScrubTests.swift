@@ -37,7 +37,7 @@ final class ScrubTests: XCTestCase {
     }
 
     func testABarThatIsNotLiveChangesTheValueOnRelease() throws {
-        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": false])")
+        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": false]).padding(h: 8)")
         screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(take(), ["hover 25", "start null", "move null"])
         screen.move(at(100), held: true)
@@ -48,7 +48,7 @@ final class ScrubTests: XCTestCase {
     }
 
     func testALiveBarChangesTheValueWhileItIsDragged() throws {
-        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([:])")
+        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([:]).padding(h: 8)")
         screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
         screen.move(at(100), held: true)
         screen.up(at(100), button: 0, clicks: 1, modifiers: 0)
@@ -59,7 +59,7 @@ final class ScrubTests: XCTestCase {
         for useControlWidth in [false, true] {
             for live in [false, true] {
                 let option = useControlWidth ? ", \"scrubUsesControlWidth\": true" : ""
-                let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": \(live)\(option)])")
+                let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": \(live)\(option)]).padding(h: 8)")
                 var samples: [[Value]] = []
                 screen.emitted = { name, args in
                     samples.append(name == "scrub" ? args : [.string(name)] + args)
@@ -118,7 +118,7 @@ final class ScrubTests: XCTestCase {
     }
 
     func testABarDisabledDuringADragOnlyEnds() throws {
-        for slider in ["lineWidth: 3).linear([\"live\": false])", "knob: 16)"] {
+        for slider in ["lineWidth: 3).linear([\"live\": false]).padding(h: 8)", "knob: 16)"] {
             let screen = try open("Slider(position, min: 0, max: 100, " + slider)
             screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
             screen.show(["off": .bool(true)])
