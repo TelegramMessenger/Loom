@@ -22,6 +22,7 @@ final class LinearScene3DTests: XCTestCase {
     private struct Shot {
         var bytes: [UInt8]
         var drawCalls: Int
+        var portable: [UInt8] = []
         func at(_ x: Int, _ y: Int) -> [Int] {
             let i = (y * LinearScene3DTests.side + x) * 4
             return [Int(bytes[i + 2]), Int(bytes[i + 1]), Int(bytes[i]), Int(bytes[i + 3])]
@@ -56,7 +57,20 @@ final class LinearScene3DTests: XCTestCase {
         XCTAssertEqual(renderer.pixelFormat, linear ? .bgra8Unorm_srgb : .bgra8Unorm)
         var bytes = [UInt8](repeating: 0, count: Self.side * Self.side * 4)
         texture.getBytes(&bytes, bytesPerRow: Self.side * 4, from: MTLRegionMake2D(0, 0, Self.side, Self.side), mipmapLevel: 0)
-        return Shot(bytes: bytes, drawCalls: renderer.stats.drawCalls)
+        return Shot(bytes: bytes, drawCalls: renderer.stats.drawCalls, portable: try portable(view.runtime.root))
+    }
+
+    private func portable(_ root: Element) throws -> [UInt8] {
+        var scene = root
+        root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
+        let driver = SceneDriver3D(trust: .app)
+        driver.picture = { name in
+            guard name == "half" else { return nil }
+            return ScenePicture3D(width: 32, height: 32) { count in (0..<count / 4).flatMap { $0 % 32 < 16 ? [0, 0, 255, 255] : [255, 0, 0, 255] as [UInt8] } }
+        }
+        driver.sync(scene)
+        XCTAssertTrue(driver.draw(width: Self.side, height: Self.side))
+        return driver.pixels
     }
 
     private func assertNear(_ a: [Int], _ b: [Int], _ tolerance: Int = 3, file: StaticString = #filePath, line: UInt = #line) {
@@ -86,6 +100,21 @@ final class LinearScene3DTests: XCTestCase {
         assertNear(slid.at(30, 40), [0, 0, 255, 255], 2)
         let glow = try shot("Light(.ambient, intensity: 0) Mesh(.plane).size(3).rotation([90, 0, 0]).material(.gloss(\"#000000\", emissive: \"half\", emission: 0.5, roughness: 1))")
         assertNear(glow.at(30, 40), [188, 0, 0, 255], 2)
+    }
+
+    func testTheRendererOfLoomDesktopDrawsTheSamePicture() throws {
+        let lights = "Light(.ambient, intensity: 0.2) Light(.directional, intensity: 0.5, direction: [0.5, -0.6, -1]) Light(.point, intensity: 6, range: 20).position([3, 3, 4]) "
+        for nodes in [
+            "Mesh(.sphere).size(3).material(.gloss(\"#8a6cff\", metalness: 0.2, roughness: 0.3, clearcoat: 0.7, coatRoughness: 0.1, fill: 0.5))",
+            "Mesh(.box).size(1.6).rotation([30, 40, 0]).color(\"#e5484d\")",
+            "Mesh(.sphere).size(3).material(.gloss(\"#ffffff\", texture: [\"asset\": \"half\", \"wrap\": \"mirror\", \"offset\": [0.2, 0], \"scale\": 2], emissive: \"half\", emission: 0.3, roughness: 0.6))",
+            "Mesh(.plane).size(3).rotation([70, 0, 0]).material(.gloss(\"#ffffff\", texture: [\"asset\": \"half\", \"wrap\": \"repeat\", \"scale\": 12]))",
+        ] {
+            let drawn = try shot(lights + nodes)
+            let differences = drawn.bytes.indices.map { i in abs(Int(drawn.bytes[i]) - Int(drawn.portable[i % 4 == 3 ? i : i - i % 4 + 2 - i % 4])) }
+            XCTAssertLessThan(Double(differences.reduce(0, +)) / Double(differences.count), 0.5, nodes)
+            XCTAssertLessThan(differences.count { $0 > 4 }, differences.count / 100, nodes)
+        }
     }
 
     func testEmittersBlendInBothKindsOfScene() throws {

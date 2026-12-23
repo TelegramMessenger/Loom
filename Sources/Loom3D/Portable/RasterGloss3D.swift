@@ -3,7 +3,7 @@ import LoomSIMD
 
 extension SceneLight3D {
     static let decoded: [Float] = (0...255).map { linear(Float($0) / 255) }
-    private static let codes = 4096
+    private static let codes = 16_384
     private static let encoded: [UInt8] = (0...codes).map { UInt8((encode(pow(Float($0) / Float(codes), 2)) * 255).rounded()) }
 
     static func encode(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
@@ -56,7 +56,8 @@ struct RasterGloss3D {
     func glowing(_ uv: SIMD2<Float>, across: SIMD2<Float>, down: SIMD2<Float>) -> F4 {
         guard let glow else { return .zero }
         let texel = glow.sample(uv, across: across, down: down), straight = texel / max(texel.w, 1e-4)
-        return F4(SceneLight3D.linear(straight.x), SceneLight3D.linear(straight.y), SceneLight3D.linear(straight.z), 0) * (texel.w * emission)
+        let color = F4(SceneLight3D.linear(straight.x), SceneLight3D.linear(straight.y), SceneLight3D.linear(straight.z), 0)
+        return color * (texel.w * emission)
     }
 }
 
