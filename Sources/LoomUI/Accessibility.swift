@@ -356,15 +356,6 @@ extension LoomView {
 
     private static func isState(_ role: NSAccessibility.Role) -> Bool { role == .checkBox || role == .radioButton }
 
-    private static func trimmingChevron(_ text: String) -> String {
-        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = result.last, [">", "›", "→", "❯"].contains(last), result.count > 1 {
-            result.removeLast()
-            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return result
-    }
-
     func accessibilityRole(for e: Element) -> NSAccessibility.Role? {
         var parsedText: NSString?
         return accessibilityRole(for: e, parsedText: &parsedText)
@@ -478,55 +469,25 @@ extension LoomView {
         default:
             break
         }
-        var parts: [String] = []
-        var help = ""
-        var state: (NSAccessibility.Role, Bool)?
-        func walk(_ x: Element) {
-            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) {
-                let r = c.style.accessibilityRole
-                if r == "none" || (r == "sensitive" && !NSWorkspace.shared.isVoiceOverEnabled) { continue }
-                if state == nil, let cr = LoomView.role(named: r), LoomView.isState(cr) {
-                    state = (cr, c.style.accessibilityValue == .null && !c.style.checkmark.isEmpty ? c.style.value != 0 : c.style.accessibilityValue.isTruthy)
-                } else if state == nil, c.kind == .toggle || (c.kind == .image && !c.style.checkmark.isEmpty) {
-                    state = (.checkBox, c.style.value != 0)
-                }
-                if help.isEmpty { help = c.style.accessibilityHelp }
-                if !c.style.accessibilityLabel.isEmpty {
-                    parts.append(c.style.accessibilityLabel)
-                    continue
-                }
-                if c.kind == .text {
-                    let t = text(of: c)
-                    if !t.isEmpty { parts.append(t) }
-                    continue
-                }
-                walk(c)
-            }
-        }
-        walk(e)
-        let finalRole = LoomView.role(named: e.style.accessibilityRole) ?? state?.0 ?? role
-        var label = explicitLabel
-        var extras: [String] = []
-        if label.isEmpty {
-            label = parts.first ?? ""
-            extras = Array(parts.dropFirst())
-        }
+        let content = LoomSpokenContent(of: e, readsSensitive: NSWorkspace.shared.isVoiceOverEnabled) { text(of: $0) }
+        let finalRole = LoomView.role(named: e.style.accessibilityRole) ?? content.state.map { $0.kind == .radioButton ? NSAccessibility.Role.radioButton : .checkBox } ?? role
+        let named = content.named(explicitLabel)
+        var label = named.label
         let explicitValue = e.style.accessibilityValue
         var value: Any?
         if LoomView.isState(finalRole) {
-            let on = explicitValue != .null ? explicitValue.isTruthy : (state?.1 ?? false)
-            value = NSNumber(value: on ? 1 : 0)
-            let spoken = explicitValue.asString ?? extras.joined(separator: ", ")
+            value = NSNumber(value: content.isOn(explicitValue) ? 1 : 0)
+            let spoken = explicitValue.asString ?? named.details.joined(separator: ", ")
             if !spoken.isEmpty { label = label.isEmpty ? spoken : "\(label), \(spoken)" }
         } else if explicitValue != .null {
-            let t = LoomView.trimmingChevron(explicitValue.text)
+            let t = LoomSpokenContent.trimmed(explicitValue.text)
             value = t.isEmpty ? nil : t
-        } else if !extras.isEmpty {
-            value = LoomView.trimmingChevron(extras.joined(separator: ", "))
+        } else if !named.details.isEmpty {
+            value = LoomSpokenContent.trimmed(named.details.joined(separator: ", "))
         }
-        label = LoomView.trimmingChevron(label)
+        label = LoomSpokenContent.trimmed(label)
         if !prefix.isEmpty { label = "\(prefix), \(label)" }
-        return LoomAccessibilityInfo(role: finalRole, label: label, value: value, help: explicitHelp ?? (help.isEmpty ? nil : help), enabled: enabled)
+        return LoomAccessibilityInfo(role: finalRole, label: label, value: value, help: explicitHelp ?? (content.help.isEmpty ? nil : content.help), enabled: enabled)
     }
 
     private typealias AccessibilityText = (string: NSString, links: [(range: NSRange, target: String)])
