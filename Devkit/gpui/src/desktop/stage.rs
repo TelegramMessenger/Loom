@@ -134,6 +134,10 @@ impl CachedPath {
         Outline { path: self.cut.as_ref().unwrap_or(&outline.path).clone(), ..outline.clone() }
     }
 
+    fn needs_cut(&self, clip: &Bounds<Pixels>) -> bool {
+        self.stays && self.whole && self.cut.is_none() && !self.outline.bounds.is_contained_within(clip)
+    }
+
     fn outlines(&self, key: u64, style: PathStyleKey, steps: &[Step]) -> bool {
         self.outline.key == key && self.style == style && self.steps == steps
     }
@@ -176,6 +180,7 @@ struct Stage {
     paths: Vec<Option<CachedPath>>,
     long_paths: HashMap<u64, CachedPath>,
     earlier_long_paths: HashMap<u64, CachedPath>,
+    kept: u64,
     cursor: u32,
     blend: Option<Blend>,
     curve: CornerCurve,
@@ -944,6 +949,7 @@ pub fn loom_path_begin() {
     stage(|s| {
         s.steps.clear();
         s.dash.clear();
+        s.kept = 0;
     });
 }
 
@@ -1063,6 +1069,7 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
         return Some(cached.outline.clone());
     }
     if long {
+        s.kept = key;
         if let Some(cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
             s.long_paths.insert(key, CachedPath { stays: true, ..cached });
         }
@@ -1070,7 +1077,10 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
             return Some(cached.shown(s.clips.last(), || contours(&s.steps, builder(&s.dash))));
         }
     }
-    let path = contours(&s.steps, builder(&s.dash))?;
+    let Some(path) = contours(&s.steps, builder(&s.dash)) else {
+        s.kept = 0;
+        return None;
+    };
     let width = if let PathStyleKey::Stroke { width, .. } = style { f32::from_bits(width) } else { 0. };
     let bounds = extent(&s.steps, width / 2.);
     let outline = Outline { path, bounds, area: bounds.dilate(px(MITER_LIMIT * width / 2. + 1.)), key };
@@ -1134,6 +1144,29 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
             s.clear_stops(s.stops.len());
         }
     });
+}
+
+#[ffi_export]
+pub fn loom_path_kept() -> u64 {
+    stage(|s| s.kept)
+}
+
+#[ffi_export]
+pub fn loom_path_again(kept: u64, color: u32) -> bool {
+    stage(|s| {
+        let Some(clip) = s.visible_clip(None) else { return true };
+        if s.layers.is_open() {
+            return false;
+        }
+        if let Some(cached) = s.earlier_long_paths.remove(&kept) {
+            s.long_paths.insert(kept, CachedPath { stays: true, ..cached });
+        }
+        let Some(cached) = s.long_paths.get_mut(&kept).filter(|c| !c.needs_cut(&clip)) else { return false };
+        let outline = cached.shown(Some(&clip), || None);
+        let fill = s.fill(color);
+        s.push(None, Shape::Path(outline, fill));
+        true
+    })
 }
 
 #[ffi_export]
@@ -1264,6 +1297,55 @@ mod tests {
         assert_eq!(frame(3., &[32.]), 1);
         assert_eq!(frame(3., &[33.]), 0);
         assert_eq!(frame(3., &[34.]), 0);
+    }
+
+    #[test]
+    fn a_kept_path_is_drawn_again_without_its_steps() {
+        let draw = |cut: Option<f32>, kept: u64| {
+            if let Some(width) = cut {
+                loom_clip_push(-10., -10., width, 200.);
+            }
+            let again = kept != 0 && loom_path_again(kept, 0xff0000ff);
+            if !again {
+                loom_path_begin();
+                loom_path_move(0., 0.);
+                (1..64).for_each(|i| loom_path_line(i as f32, (i % 7) as f32));
+                loom_path_stroke(0xff0000ff, 2., 1, 1);
+            }
+            if cut.is_some() {
+                loom_clip_pop();
+            }
+            (loom_path_kept(), again)
+        };
+        let frame = |draws: &dyn Fn() -> Vec<bool>| {
+            begin(rect(-10., -10., 200., 200.), 1.);
+            let again = draws();
+            stage(|s| s.sweep_long_paths());
+            (end(), again)
+        };
+        reset();
+        let kept = std::cell::Cell::new(0);
+        let both = |width: f32| {
+            let (whole, first) = draw(None, kept.get());
+            kept.set(whole);
+            vec![first, draw(Some(width), kept.get()).1]
+        };
+        let (traced, again) = frame(&|| {
+            let first = draw(None, 0);
+            kept.set(first.0);
+            vec![first.1, draw(Some(30.), 0).1]
+        });
+        assert_eq!(again, [false, false]);
+        assert_ne!(kept.get(), 0);
+        assert_eq!(frame(&|| both(30.)).1, [true, false]);
+        let (repeated, again) = frame(&|| both(30.));
+        assert_eq!(again, [true, true]);
+        assert!(repeated.items() == traced.items());
+        assert_eq!(frame(&|| vec![draw(None, kept.get() ^ 1).1]).1, [false]);
+        frame(&Vec::new);
+        frame(&Vec::new);
+        assert_eq!(frame(&|| vec![draw(None, kept.get()).1]).1, [false]);
+        reset();
     }
 
     #[test]

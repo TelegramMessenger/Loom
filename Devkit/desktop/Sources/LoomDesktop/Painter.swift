@@ -944,7 +944,7 @@ final class Painter {
         let look = glass.enabled && glassSegments(e) == nil ? glassLook(e) : nil
         if !s.pathData.isEmpty {
             if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
-            path(e, c, bounds, shown)
+            path(e, resolved, c, bounds, shown)
             if let look { glassPath(e, look, c, resting, bounds, shown) }
             return nil
         }
@@ -1099,20 +1099,29 @@ final class Painter {
         return (frame?.content ?? vector.content, frame?.node ?? node, inner)
     }
 
-    private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
+    private func path(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
         let s = e.style
-        guard let (vector, node, inner) = outline(e, c, bounds, frame: shown?.pathFrame) else { return }
+        let traced = shown == nil ? resolved.traced.flatMap { $0.fits(c.t, bounds.size) ? $0 : nil } : nil
+        var next = TracedPath(t: c.t, size: bounds.size)
+        lazy var shape = outline(e, c, bounds, frame: shown?.pathFrame)
+        defer { resolved.traced = shown == nil ? next : nil }
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
-            loom_path_begin()
-            inner.trace(vector, node)
-            loom_path_fill(ink.faded(c.alpha).packed, s.fillRule == "evenOdd")
+            let color = ink.faded(c.alpha).packed
+            next.fill = TracedPath.draw(traced?.fill, color) {
+                guard let (vector, node, inner) = shape else { return }
+                inner.trace(vector, node)
+                loom_path_fill(color, s.fillRule == "evenOdd")
+            }
         }
         let border = shown?.border ?? Double(s.borderWidth)
         guard border > 0 else { return }
-        loom_path_begin()
-        let dash = LoomStrokeDash(s.dash).map { LoomStrokeDash(pattern: $0.pattern, phase: shown?.dashPhase ?? $0.phase) }
-        inner.traceStroke(vector, node, trim: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash, unit: c.t.magnitude)
-        loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(LoomStrokeCap(named: s.lineCap).rawValue), UInt32(LoomStrokeJoin(named: s.lineJoin).rawValue))
+        let color = (shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed
+        next.stroke = TracedPath.draw(traced?.stroke, color) {
+            guard let (vector, node, inner) = shape else { return }
+            let dash = LoomStrokeDash(s.dash).map { LoomStrokeDash(pattern: $0.pattern, phase: shown?.dashPhase ?? $0.phase) }
+            inner.traceStroke(vector, node, trim: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash, unit: c.t.magnitude)
+            loom_path_stroke(color, Float(border * c.t.magnitude), UInt32(LoomStrokeCap(named: s.lineCap).rawValue), UInt32(LoomStrokeJoin(named: s.lineJoin).rawValue))
+        }
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ shown: Moving?, blurred: Bool) {
