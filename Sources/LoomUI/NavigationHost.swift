@@ -486,7 +486,7 @@ public extension LoomView {
 }
 
 open class LoomScreenHost: LoomController {
-    public internal(set) var page: LoomPage?
+    public internal(set) var page: LoomPage<NSView>?
     weak var pageContent: LoomView? {
         didSet {
             navigationBarSurface = nil
@@ -792,13 +792,13 @@ open class LoomNavigationHost: LoomScreenHost {
         }
     }
 
-    func existingContainerOf(_ screen: LoomScreenHost) -> LoomPage? {
+    func existingContainerOf(_ screen: LoomScreenHost) -> LoomPage<NSView>? {
         guard screen.navigationController === self, var page = screen.page, screen.pageContent?.superview === page.view else { return nil }
         page.metrics = LoomPageMetrics(keepLeft: screen.stake.keepLeft, insetLeft: screen.insets.left, fullSlide: screen.fullSlideAnimation, opaque: screen.isOpaque)
         return page
     }
 
-    private func containerOf(_ screen: LoomScreenHost) -> LoomPage {
+    private func containerOf(_ screen: LoomScreenHost) -> LoomPage<NSView> {
         if let page = existingContainerOf(screen), let content = screen.pageContent {
             if screen.view.superview !== content {
                 content.addSubview(screen.view, positioned: .below, relativeTo: screen.navigationBarSurface)
@@ -814,7 +814,7 @@ open class LoomNavigationHost: LoomScreenHost {
         root.layer?.masksToBounds = false
         content.autoresizesSubviews = false
         if #available(macOS 10.15, *) { content.layer?.cornerCurve = .continuous }
-        let page = LoomPage(view: root, backdrop: NavigationBackdropHost.make?(.zero) ?? NavigationBarStyle.surface(), opaque: screen.isOpaque)
+        let page = LoomPage<NSView>(view: root, backdrop: NavigationBackdropHost.make?(.zero) ?? NavigationBarStyle.surface(), opaque: screen.isOpaque)
         screen.page = page
         page.backdrop.background = screen.backdorColor
         if let mode = screen.bgMode { (page.backdrop as? any NavigationBackdropSurface)?.backgroundMode = mode }
@@ -843,8 +843,8 @@ open class LoomNavigationHost: LoomScreenHost {
         return NavigationPageFrame(mode, stage: stage, page: screen.pageTraits, top: top, fullSlide: fullSlide)
     }
 
-    @discardableResult private func place(_ screen: LoomScreenHost, _ plan: NavigationPageFrame, updating existing: LoomPage? = nil,
-                                          transition: ContainedViewLayoutTransition = .immediate) -> LoomPage {
+    @discardableResult private func place(_ screen: LoomScreenHost, _ plan: NavigationPageFrame, updating existing: LoomPage<NSView>? = nil,
+                                          transition: ContainedViewLayoutTransition = .immediate) -> LoomPage<NSView> {
         let page = existing ?? containerOf(screen)
         let rect = plan.placed(over: existing?.view.frame) {
             LoomNavigationStage.pageX($0.minX, width: $0.width, in: containerView.frame.width)
@@ -915,7 +915,7 @@ open class LoomNavigationHost: LoomScreenHost {
 
     private(set) var headerOverflow: CGFloat = 0
 
-    private var loomHeaders: [LoomNavigationStage.Header] {
+    private var loomHeaders: [LoomNavigationStage.Header<NSView>] {
         headers.ordered.map { .init(view: $0.surface, height: $0.height, realHeight: $0.realHeight) }
     }
 
@@ -956,7 +956,7 @@ open class LoomNavigationHost: LoomScreenHost {
         )
     }
 
-    private static func release(_ container: LoomPage, of controller: LoomScreenHost) {
+    private static func release(_ container: LoomPage<NSView>, of controller: LoomScreenHost) {
         container.view.removeFromSuperview()
         if controller.isLoaded(), controller.view.superview?.superview === container.view {
             controller.view.removeFromSuperview()

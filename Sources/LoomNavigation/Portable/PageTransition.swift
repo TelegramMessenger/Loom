@@ -21,6 +21,27 @@ public struct LoomPageMetrics: Equatable {
     }
 }
 
+public struct LoomPage<View> {
+    public let view: View
+    public let backdrop: View
+    public var metrics: LoomPageMetrics
+    public var opaque: Bool { metrics.opaque }
+
+    public init(view: View, backdrop: View, opaque: Bool) {
+        self.view = view
+        self.backdrop = backdrop
+        self.metrics = LoomPageMetrics(opaque: opaque)
+    }
+}
+
+extension LoomPage where View: LoomHost {
+    var hosted: LoomPage<LoomHost> {
+        var page = LoomPage<LoomHost>(view: view, backdrop: backdrop, opaque: opaque)
+        page.metrics = metrics
+        return page
+    }
+}
+
 public struct LoomStageGeometry: Equatable {
     public var width: CGFloat
     public var exitX: CGFloat

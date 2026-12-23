@@ -948,9 +948,13 @@ public final class LoomModalOverlayPresentation: ModalOverlayHost {
 extension LoomModalMorph {
     static func systemBeep() { NSSound.beep() }
 
+    private static func hosted(_ restore: ((NSView) -> Void)?) -> ((LoomHost) -> Void)? {
+        restore.map { restore in { host in host.appKitView.map(restore) } }
+    }
+
     @discardableResult
     public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalMorph.allCorners, from controlRect: NSRect, to modalRect: NSRect, completion: @escaping () -> Void) -> LoomModalMorph? {
-        LoomModalTransition.open(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent,
+        LoomModalTransition.open(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: hosted(restoreLiveContent),
                                  controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor,
                                  borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius,
                                  controlCornerRadius: controlCornerRadius, controlCorners: controlCorners,
@@ -959,11 +963,11 @@ extension LoomModalMorph {
 
     @discardableResult
     public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalMorph.allCorners, to controlRect: NSRect, from modalRect: NSRect, liveControl: (layer: CALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
-        LoomModalTransition.close(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent,
+        LoomModalTransition.close(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: hosted(restoreLiveContent),
                                  controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor,
                                  borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius,
                                  controlCornerRadius: controlCornerRadius, controlCorners: controlCorners,
-                                 to: controlRect, from: modalRect, liveControl: liveControl, startingFrame: startingFrame, settings: settings, completion: completion).map(LoomModalMorph.init)
+                                 to: controlRect, from: modalRect, liveControl: liveControl.map { (layer: $0.layer, host: $0.host) }, startingFrame: startingFrame, settings: settings, completion: completion).map(LoomModalMorph.init)
     }
 }
 

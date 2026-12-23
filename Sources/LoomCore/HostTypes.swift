@@ -28,6 +28,12 @@ public protocol LoomHostLayer: AnyObject {
     func removeFromSuperlayer()
 }
 
+package protocol LoomFocusHost: LoomHost, LoomFocusTarget {
+    var frameWindow: LoomHostWindow? { get }
+    var isHiddenOrHasHiddenAncestor: Bool { get }
+    func isInside(_ host: LoomHost) -> Bool
+}
+
 package protocol LoomSecretTextHost: LoomHost, LoomFocusTarget {
     var stringValue: String { get set }
 }
