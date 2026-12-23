@@ -242,6 +242,7 @@ final class Screen: LoomRuntimeDelegate {
             if field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
                 focus(nil)
             } else if field.sync() {
+                reveal(field)
                 onFieldSync?(field, false)
             }
         }
