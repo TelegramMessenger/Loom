@@ -173,7 +173,7 @@ extension Screen {
         swipe.cancel = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.settlePage(id) }
         pageSwipes[id] = swipe
         pager.pagerOffset = offset
-        pager.pagerKeep = offset > 0 ? selected - 1 : offset < 0 ? selected + 1 : -1
+        pager.pagerKeep = LoomPagingState.neighbor(of: selected, offset: Double(offset)) ?? -1
         pager.scrollOffset.x = LayoutEngine.pagerScroll(pager, page: selected, offset: offset, width: width)
         firePage(pager, position: CGFloat(selected) - offset / width, animated: false)
     }
