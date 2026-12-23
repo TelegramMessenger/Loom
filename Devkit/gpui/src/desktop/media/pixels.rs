@@ -6,25 +6,18 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
 const MAX_BYTES: usize = 1 << 16;
 
-/// Fast multiply-rotate hash over 8-byte words for app-produced pixel buffers.
-/// Bucket lookups always verify exact `(width, opacity, bgra)` equality.
 fn hash_key(width: u32, opacity: u8, bgra: &[u8]) -> u64 {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut h = ((u64::from(width) << 8) | u64::from(opacity)).wrapping_mul(K);
-    let (words, tail) = bgra.as_chunks::<8>();
-    for word in words {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(K);
+    let pixels = bgra.as_chunks::<4>().0;
+    let mut hash = (u64::from(width) << 32) | (pixels.len() as u64) << 8 | u64::from(opacity);
+    for pixel in [pixels[0], pixels[pixels.len() / 2], pixels[pixels.len() - 1]] {
+        hash = (hash.rotate_left(5) ^ u64::from(u32::from_le_bytes(pixel))).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
-    let mut last = [0; 8];
-    last[..tail.len()].copy_from_slice(tail);
-    h = (h.rotate_left(5) ^ u64::from_le_bytes(last) ^ (bgra.len() as u64) << 56).wrapping_mul(K);
-    h ^ (h >> 32)
+    hash
 }
 
 struct Held {
     width: u32,
     opacity: u8,
-    /// `None` when `opacity == 255`, since `image.as_bytes(0)` holds the exact input bytes.
     source: Option<Box<[u8]>>,
     image: Arc<RenderImage>,
     painted: bool,
@@ -36,7 +29,14 @@ impl Held {
             && self.opacity == opacity
             && match &self.source {
                 Some(source) => &**source == bgra,
-                None => self.image.as_bytes(0) == Some(bgra),
+                None if opacity == 255 => self.image.as_bytes(0) == Some(bgra),
+                None => self.image.as_bytes(0).is_some_and(|faded| {
+                    faded.len() == bgra.len()
+                        && faded.as_chunks::<4>().0.iter().zip(bgra.as_chunks::<4>().0).fold(0, |diff, (&pixel, &input)| {
+                            let original = u32::from_le_bytes(pixel) | 0xff00_0000;
+                            diff | (original ^ u32::from_le_bytes(input))
+                        }) == 0
+                }),
             }
     }
 }
@@ -80,10 +80,12 @@ impl Cache {
             (None, bgra.to_vec())
         } else {
             let mut faded = bgra.to_vec();
+            let mut alpha = 255;
             for pixel in faded.as_chunks_mut::<4>().0 {
+                alpha &= pixel[3];
                 pixel[3] = (u16::from(pixel[3]) * u16::from(opacity) / 255) as u8;
             }
-            (Some(Box::<[u8]>::from(bgra)), faded)
+            ((alpha != 255).then(|| Box::<[u8]>::from(bgra)), faded)
         };
         let frame = BgraImage::from_bgra(width, (bgra.len() / row) as u32, pixels).ok()?;
         let image = Arc::new(RenderImage::from_frames([ImageFrame { image: frame, delay: Duration::ZERO }]));
@@ -197,7 +199,7 @@ mod tests {
             let entries: Vec<_> = cache.buckets.values().flatten().collect();
             assert_eq!(entries.len(), 2);
             assert!(entries.iter().any(|entry| entry.opacity == 255 && entry.source.is_none()));
-            assert!(entries.iter().any(|entry| entry.opacity == 128 && entry.source.as_deref() == Some(&first_bgra[..])));
+            assert!(entries.iter().any(|entry| entry.opacity == 128 && entry.source.is_none()));
         });
         assert!(Arc::ptr_eq(&opaque, &image(1, 255, &first_bgra).unwrap()));
         assert!(Arc::ptr_eq(&faded, &image(1, 128, &first_bgra).unwrap()));
