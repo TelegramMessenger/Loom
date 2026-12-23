@@ -175,9 +175,7 @@ final class LoomMetalGlassGroup {
     private(set) var members: [LoomMetalGlassWeak] = []
     var signature: Int?
     var dirty = true
-    private var surfaces: [IOSurface] = []
-    private var surfaceSpace = ""
-    private var next = 0
+    private var targets = LoomMetalGlassTargets()
     private(set) var draws = 0
     private(set) var contentKey: Int?
     private(set) var latest: (texture: MTLTexture, origin: [Int])?
@@ -231,7 +229,7 @@ final class LoomMetalGlassGroup {
         output.removeFromSuperlayer()
         output.contents = nil
         owner = nil
-        surfaces = []
+        targets.clear()
         latest = nil
         signature = nil
         dirty = true
@@ -566,12 +564,7 @@ final class LoomMetalGlassGroup {
             lastCopiedLayers = limit.copied
         }
         lastCaptureSeconds = CACurrentMediaTime() - start
-        if surfaces.count < 3 || surfaces[0].width != plan.width || surfaces[0].height != plan.height || surfaceSpace != space.name {
-            surfaces = (0..<3).compactMap { _ in LoomShaders.shared.makeStillTarget(width: plan.width, height: plan.height, space: space.cgSpace.copyPropertyList())?.0 }
-            surfaceSpace = space.name
-            next = 0
-        }
-        guard surfaces.count == 3, let target = pipelines.device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height), iosurface: surfaces[next], plane: 0) else { return false }
+        guard let target = targets.texture(for: plan, on: pipelines.device, space: space) else { return false }
         var lensedContent: (MTLTexture, CGRect)?
         if let lensed = plan.lensed {
             let k = scale
@@ -606,8 +599,8 @@ final class LoomMetalGlassGroup {
             place(plan, owner: owner, root: root, scale: scale, live: false)
             return true
         }
-        let surface = surfaces[next], before = (latest: latest, next: next)
-        next = (next + 1) % 3
+        let before = (latest: latest, next: targets.next)
+        let frame = targets.advance()
         inFlight += 1
         latest = (target, plan.originPixels)
         guard pipelines.render(plan, backdrop: backdrop, overlay: target, keepComposite: false, press: press, content: content, lensed: lensedContent, batch: batch, completion: { [weak self, weak owner, weak root] ok, seconds in
@@ -617,12 +610,12 @@ final class LoomMetalGlassGroup {
             guard ok, let owner, let root, self.owner === owner else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            self.output.contents = surface
+            frame.present(on: self.output)
             self.place(plan, owner: owner, root: root, scale: scale, live: true)
             CATransaction.commit()
         }) != nil else {
             inFlight -= 1
-            (latest, next) = before
+            (latest, targets.next) = before
             signature = nil
             dirty = true
             return false
@@ -886,6 +879,45 @@ final class LoomMetalGlassBatch {
             }
         }
         pipelines.submit(cb, holding: held)
+    }
+}
+
+struct LoomMetalGlassTargets {
+    struct Frame {
+        fileprivate let surface: IOSurface
+
+        func present(on layer: CALayer) {
+            layer.contents = surface
+        }
+    }
+
+    private var surfaces: [IOSurface] = []
+    private var spaceName: String?
+    var next = 0
+
+    mutating func clear() {
+        surfaces = []
+    }
+
+    @available(macOS 10.14, *)
+    mutating func texture(for plan: LoomMetalGlassGroup.Plan, on device: MTLDevice, space: LoomMetalGlassSpace? = nil, resetOnResize: Bool = true) -> MTLTexture? {
+        let width = plan.width, height = plan.height
+        if surfaces.count < 3 || surfaces[0].width != width || surfaces[0].height != height || spaceName != space?.name {
+            surfaces = (0..<3).compactMap { _ in
+                let colorSpace = space.map { $0.cgSpace.copyPropertyList() } ?? LoomShaders.stillColorSpace
+                return LoomShaders.shared.makeStillTarget(width: width, height: height, space: colorSpace)?.0
+            }
+            spaceName = space?.name
+            if resetOnResize { next = 0 }
+        }
+        guard surfaces.count == 3 else { return nil }
+        return device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(width, height), iosurface: surfaces[next], plane: 0)
+    }
+
+    mutating func advance() -> Frame {
+        let frame = Frame(surface: surfaces[next])
+        next = (next + 1) % surfaces.count
+        return frame
     }
 }
 
