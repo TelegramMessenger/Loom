@@ -2121,9 +2121,10 @@ public final class LoomRuntime {
                 for k in keys { removeSelector(e, from: &selectors[k.slot, default: [:]][k.key]) }
                 swap(&keys, &e.selectorKeys)
             }
-            let planSelectors = propPlan(Int(e.node)).selectors
-            if !planSelectors.isEmpty {
-                for selector in planSelectors {
+            let plan = propPlan(Int(e.node))
+            if e !== row { e.mayPaint = plan.mayPaint }
+            if !plan.selectors.isEmpty {
+                for selector in plan.selectors {
                     register(e, slot: selector.slot, key: selector.key.value(slots, e.locals))
                 }
             }
