@@ -122,7 +122,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var leaving: Field?
     var nested: [String: Screen] = [:]
     private(set) weak var parent: Screen?
-    private weak var hostElement: Element?
+    private(set) weak var hostElement: Element?
     private var layoutOriginAtPaint = CGPoint.zero
     private var hoveredChild: Screen?
     private var childPointer = CGPoint.zero
