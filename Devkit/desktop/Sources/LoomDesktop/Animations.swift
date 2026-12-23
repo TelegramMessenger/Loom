@@ -134,6 +134,8 @@ struct Shown {
     var gradientColors: [Ink]?
     var gradientStops: [Double]?
     var gradientAngle: Double?
+    var blur: Double?
+    var shadowOpacity: Double?
     var pathFrame: PathFrame?
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
@@ -268,10 +270,16 @@ private struct DesktopKeyframes {
         }
         clock = LoomKeyframeClock(k, start: start)
         var channels: [String: LoomKeyframeTrack] = [:]
-        for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius"] {
+        for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius", "width", "height"] {
             if let values = k.values[name], !values.isEmpty {
                 channels[name] = LoomKeyframeTrack(values, in: k, named: name)
             }
+        }
+        if let values = k.values["blur"], !values.isEmpty {
+            channels["blur"] = LoomKeyframeTrack(values.map { min(200, max(0, $0)) }, in: k, named: "blur")
+        }
+        if let values = k.values["shadowOpacity"], !values.isEmpty, element.style.shadow > 0 || !element.style.shadowStyle.isNull {
+            channels["shadowOpacity"] = LoomKeyframeTrack(values, in: k, named: "shadowOpacity")
         }
         if !element.style.pathData.isEmpty {
             for name in LoomKeyframes.shapeTracks {
@@ -313,6 +321,18 @@ private struct DesktopKeyframes {
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
+        if let width = sample("width") {
+            let size = CGFloat(max(0, width))
+            if !e.style.anchor.isNull { look.frame.origin.x += (look.frame.width - size) * look.turn.anchor.x }
+            look.frame.size.width = size
+        }
+        if let height = sample("height") {
+            let size = CGFloat(max(0, height))
+            if !e.style.anchor.isNull { look.frame.origin.y += (look.frame.height - size) * look.turn.anchor.y }
+            look.frame.size.height = size
+        }
+        if let value = sample("blur") { look.blur = min(200, max(0, value)) }
+        if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
         if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
         if let value = sample("y") { look.turn.y = value }
