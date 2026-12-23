@@ -721,7 +721,9 @@ pub fn loom_host_run(
     let title = title.to_str().to_owned();
     let extent = size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)));
     std::panic::catch_unwind(|| {
-        let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
+        let platform = gpui_platform::current_platform(false);
+        text::install_platform(platform.text_system());
+        let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
             load_fonts(cx);
             #[cfg(target_os = "windows")]
@@ -806,8 +808,10 @@ pub fn loom_host_capture(
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     CUT.set(None);
     let result = (|| -> gpui::Result<()> {
+        let fonts = gpui_platform::current_text_system();
+        text::install_platform(fonts.clone());
         let mut cx = gpui::HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
+            fonts,
             std::sync::Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
