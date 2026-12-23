@@ -119,10 +119,17 @@ public enum LoomCounterText {
         let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
         var prefix = segments[..<first].map(\.text).joined()
         if segments[..<first].last?.decimalSeparator == true { prefix.removeLast() }
-        let signed = prefix.reversed().drop(while: \.isCurrencySymbol)
-        guard let sign = signed.first, sign == "-" || sign == "\u{2212}" else { return (value, places) }
-        if let before = signed.dropFirst().first, before.isLetter || before.isNumber { return (value, places) }
+        let lead = Array(prefix.reversed())
+        let symbol = lead.prefix { $0 != "-" && $0 != "\u{2212}" && isCurrencyPart($0) }.count
+        guard symbol < lead.count, lead[symbol] == "-" || lead[symbol] == "\u{2212}" else { return (value, places) }
+        if symbol > 0, lead[symbol - 1].isWhitespace { return (value, places) }
+        if symbol + 1 < lead.count, lead[symbol + 1].isLetter || lead[symbol + 1].isNumber { return (value, places) }
         return (-value, places)
+    }
+
+    private static func isCurrencyPart(_ ch: Character) -> Bool {
+        ch.isCurrencySymbol || ch.isLetter || ch.isWhitespace || ch == "." || ch == "%" || ch == "\u{066A}"
+            || ch.unicodeScalars.allSatisfy { $0.properties.generalCategory == .format }
     }
 
     private static func decimalPoint(_ segments: [Segment]) -> Int? {

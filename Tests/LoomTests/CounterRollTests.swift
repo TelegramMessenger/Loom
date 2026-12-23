@@ -35,6 +35,19 @@ final class CounterRollTests: XCTestCase {
         }
     }
 
+    func testAMinusBeforeACurrencySymbolWithLettersOrSpacesMakesTheAmountNegative() {
+        for (smaller, larger) in [("-R$\u{A0}6,00", "-R$\u{A0}5,00"), ("-R$ 6,00", "-R$ 5,00"), ("-\u{20AA} 6.00", "-\u{20AA} 5.00"), ("-HK$6.00", "-HK$5.00"),
+                                  ("-kr 6,00", "-kr 5,00"), ("-CHF 6.00", "-CHF 5.00"), ("-CA$6.00", "-CA$5.00"), ("\u{2212}Rs. 6", "\u{2212}Rs. 5"),
+                                  ("-%6", "-%5"), ("\u{200E}-\u{200E}6", "\u{200E}-\u{200E}5"), ("Balance: -R$ 6", "Balance: -R$ 5"), ("-$6.00", "-$5.00")] {
+            XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
+            XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
+        }
+        for (text, count) in [("COVID-19", "19"), ("Wi-Fi 6", "6"), ("Unread - 5", "5"), ("Mon - Fri 5", "5"), ("pre-tax R$ 5", "5"), ("R$ 5", "5")] {
+            XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments(text, count: count)), Int(count), text)
+            XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments(text, count: text)), Int(count), text)
+        }
+    }
+
     func testLocalizedCountsKeepTheirGlyphsAndRollLikeASCIIDigits() throws {
         for (high, low) in [("\u{661}\u{663}", "\u{661}\u{662}"), ("\u{6f1}\u{6f3}", "\u{6f1}\u{6f2}"), ("\u{ff11}\u{ff13}", "\u{ff11}\u{ff12}")] {
             let count = LoomCounterText.segments("Items: \(low)!", count: low)
