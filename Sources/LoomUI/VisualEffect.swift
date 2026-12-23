@@ -5,6 +5,34 @@ final class LoomMaterialLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
+final class LoomGroupMask: CALayer {
+    override init() {
+        super.init()
+        backgroundColor = CGColor(gray: 0, alpha: 1)
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class LoomGroupBand: CALayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+extension LoomRasterSpace {
+    static func holdsDeepRaster(_ layer: CALayer, depth: Int = 0) -> Bool {
+        if layer is ImageLayer, isDeep(layer.contents) { return true }
+        guard depth < maxDeepRasterDepth else { return false }
+        for s in layer.sublayers ?? [] where holdsDeepRaster(s, depth: depth + 1) { return true }
+        return false
+    }
+}
+
 struct LoomMaterialKey: Hashable {
     let material: Int
     let dark: Bool
