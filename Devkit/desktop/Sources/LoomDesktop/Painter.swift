@@ -468,10 +468,10 @@ final class Painter {
     }
 
     private func compose(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        guard look.hasShadowStyle, let shadow = shadow(e, shown), shadow.followsContent, shadow.ink.a > 0 else {
+        guard shown != nil || look.hasShadowStyle, let (shadow, ink) = shadow(e, shown), !shadow.usesPath, ink.a > 0 else {
             return draw(e, look, shown, c, bounds, radii, resting: resting, visible)
         }
-        c.shaded(dx: shadow.dx, dy: shadow.dy, radius: shadow.radius, shadow.ink) {
+        c.shaded(dx: Double(shadow.offset.width), dy: Double(shadow.offset.height), radius: Double(shadow.radius), ink) {
             draw(e, look, shown, c, bounds, radii, resting: resting, visible)
         }
     }
@@ -745,7 +745,7 @@ final class Painter {
     private func model(_ e: Element) -> Shown {
         let s = e.style
         return Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil), sides: Self.sides(s))
+                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil), sides: Self.sides(s), shadow: LoomShadowPlan(s))
     }
 
     func follow(_ session: LoomLayoutSession) {
@@ -798,11 +798,9 @@ final class Painter {
         }
     }
 
-    private func shadow(_ e: Element, _ shown: Moving?) -> (dx: Double, dy: Double, radius: Double, ink: Ink, followsContent: Bool)? {
-        guard case let .record(r) = e.style.shadowStyle else { return nil }
-        let radius = r["radius"]?.asDouble ?? 6
-        let ink = palette.ink(r["color"].flatMap { ColorRef($0) }, "black").faded(shown?.shadowOpacity ?? r["opacity"]?.asDouble ?? 0.18)
-        return (r["x"]?.asDouble ?? 0, r["y"]?.asDouble ?? radius / 3, radius, ink, !e.style.pathData.isEmpty || r["path"] == .bool(false))
+    private func shadow(_ e: Element, _ shown: Moving?) -> (LoomShadowPlan, Ink)? {
+        guard let shadow = shown?.shadow ?? LoomShadowPlan(e.style) else { return nil }
+        return (shadow, palette.ink(shadow.color, "black").faded(shown?.shadowOpacity ?? Double(shadow.opacity)))
     }
 
     private func boxRadii(_ e: Element, _ bounds: CGRect, _ radii: Radii) -> Radii {
@@ -815,12 +813,8 @@ final class Painter {
     }
 
     private func castShadow(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving?) {
-        let s = e.style
-        if let shadow = shadow(e, shown) {
-            if !shadow.followsContent { c.shadow(bounds, radii, dx: shadow.dx, dy: shadow.dy, blur: shadow.radius, shadow.ink) }
-        } else if s.shadow > 0 {
-            c.shadow(bounds, radii, dx: 0, dy: Double(s.shadow) / 3, blur: Double(s.shadow), Ink(0, 0, 0, shown?.shadowOpacity ?? 0.18))
-        }
+        guard let (shadow, ink) = shadow(e, shown), shadow.usesPath else { return }
+        c.shadow(bounds, radii, dx: Double(shadow.offset.width), dy: Double(shadow.offset.height), blur: Double(shadow.radius), ink)
     }
 
     private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving? = nil, resting: Affine, in visible: Area) -> (() -> Void)? {

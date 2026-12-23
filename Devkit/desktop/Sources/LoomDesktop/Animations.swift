@@ -172,6 +172,7 @@ struct Shown {
     var border: Double
     var edge: Tone
     var sides: Insets
+    var shadow: LoomShadowPlan?
     var dividerInk: Ink?
     var gradientColors: [Ink]?
     var gradientStops: [Double]?
@@ -306,6 +307,37 @@ private struct MorphingPath {
             track = nil
             return nil
         }
+        return shown
+    }
+}
+
+private struct MovingShadow {
+    private var plan: LoomShadowPlan?
+    private var opacity, radius: Track<Double>
+    private var offset: Track<CGPoint>
+
+    init(_ plan: LoomShadowPlan?) {
+        self.plan = plan
+        opacity = Track(Double(plan?.opacity ?? 0))
+        radius = Track(Double(plan?.radius ?? 0))
+        offset = Track(CGPoint(x: plan?.offset.width ?? 0, y: plan?.offset.height ?? 0))
+    }
+
+    var running: Bool { opacity.running || radius.running || offset.running }
+
+    mutating func aim(_ next: LoomShadowPlan?, _ curve: LoomCurve?, fading: LoomCurve?, at time: Double, keeps: Bool) -> LoomShadowPlan? {
+        guard plan != nil || next != nil else { return nil }
+        let strength = opacity.aim(Double(next?.opacity ?? 0), fading, at: time, keeps: keeps)
+        guard var shown = next ?? (opacity.running ? plan : nil) else {
+            self = MovingShadow(nil)
+            return nil
+        }
+        let glide = plan == nil ? nil : curve
+        plan = shown
+        let place = offset.aim(CGPoint(x: shown.offset.width, y: shown.offset.height), glide, at: time, keeps: keeps)
+        shown.offset = CGSize(width: place.x, height: place.y)
+        shown.radius = max(0, CGFloat(radius.aim(Double(shown.radius), glide, at: time, keeps: keeps)))
+        shown.opacity = min(1, max(0, Float(strength)))
         return shown
     }
 }
@@ -482,7 +514,7 @@ final class Animations {
         var lent = false
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
-        var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<Insets>
+        var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<Insets>, shadow: MovingShadow
 
         init(_ e: Element, _ look: Shown) {
             element = e
@@ -501,12 +533,13 @@ final class Animations {
             path = MorphingPath(e.style.pathData)
             stroke = Track(StrokeTrim(e.style.stroke))
             sides = Track(look.sides)
+            shadow = MovingShadow(look.shadow)
         }
 
         var origin: CGPoint { CGPoint(x: center.target.x - size.target.width / 2, y: center.target.y - size.target.height / 2) }
 
         var running: Bool {
-            center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running
+            center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
         }
     }
 
@@ -759,6 +792,7 @@ final class Animations {
         out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps)
         let grows = LoomPathMorph.start(from: motion.sides.target, to: look.sides, commands: \.shownSides) != nil
         out.sides = motion.sides.aim(look.sides, grows ? dress : nil, at: time, keeps: keeps && grows)
+        out.shadow = motion.shadow.aim(look.shadow, dress, fading: recolor, at: time, keeps: keeps)
         if e.kind == .svg || !s.pathData.isEmpty {
             let trim = motion.stroke.aim(StrokeTrim(s.stroke), dress, at: time, keeps: keeps)
             if motion.stroke.running { out.pathStroke = trim }

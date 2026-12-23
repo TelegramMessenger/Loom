@@ -181,6 +181,33 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, bottom: on ? 8 : 0)"##), [switched, switched])
     }
 
+    func testAShadowMovesGrowsAndFades() throws {
+        func shadows(_ modifiers: String) throws -> [LoomShadowPlan?] {
+            let stage = try box(modifiers + #"(duration: 1, curve: "linear")"#)
+            _ = try stage.paint(2)
+            _ = try stage.paint(3, ["on": .bool(true)])
+            let middle = try stage.paint(3.5), end = try stage.paint(4.1)
+            XCTAssertNotNil(middle.wake, modifiers)
+            XCTAssertNil(end.wake, modifiers)
+            return [middle.look.shadow, end.look.shadow]
+        }
+        let changed = ##".shadow(color: on ? "#ff0000" : "#000000", radius: on ? 12 : 4, x: on ? 8 : 0, y: on ? 6 : -2, opacity: on ? 0.75 : 0.25)"##
+        let moved = try shadows(changed + ".animation")
+        XCTAssertEqual(moved.map { $0?.radius }, [8, 12])
+        XCTAssertEqual(moved.map { $0?.offset }, [CGSize(width: 4, height: 2), CGSize(width: 8, height: 6)])
+        XCTAssertEqual(moved.map { $0?.opacity }, [0.5, 0.75])
+        XCTAssertEqual(moved.map { $0?.color }, [ColorRef(string: "#ff0000"), ColorRef(string: "#ff0000")])
+        let recolored = try shadows(changed + ".colorAnimation")
+        XCTAssertEqual(recolored.map { $0?.radius }, [12, 12])
+        XCTAssertEqual(recolored.map { $0?.opacity }, [0.5, 0.75])
+        let shown = try shadows(".shadow(on ? 6 : 0).animation")
+        XCTAssertEqual(shown.map { $0?.radius }, [6, 6])
+        XCTAssertEqual(shown.map { $0?.opacity }, [0.09, 0.18])
+        let hidden = try shadows(".shadow(on ? 0 : 6).animation")
+        XCTAssertEqual(hidden.map { $0?.radius }, [6, nil])
+        XCTAssertEqual(hidden.map { $0?.opacity }, [0.09, nil])
+    }
+
     func testPathGeometryUpdatesGlassWithoutRefitting() throws {
         let a = try XCTUnwrap(PathFrame("M0 0 H80 V40 Z"))
         let b = try XCTUnwrap(PathFrame("M0 0 H40 V40 Z"))
@@ -681,6 +708,44 @@ final class AnimationTests: XCTestCase {
         XCTAssertFalse(stage.painter.animations.covers(try XCTUnwrap(stage.find("box"))))
     }
 
+    func testAnAnimatedUpdateMorphsDrawsAndCastsShadows() throws {
+        let stage = try Stage(Self.turns + """
+        state more = false
+        ZStack(alignment: .topLeading) {
+            Path(on ? (more ? "M0 0 L80 0" : "M0 0 L40 0") : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: on ? (more ? 0.75 : 1) : 0.25).frame(width: 40, height: 40).id("line")
+            Path(on ? (more ? "M0 0 L10 20" : "M0 0 L10 10") : "M0 0 L10 5").border("#000000", 2).frame(width: 100, height: 100).id("fitted")
+            Rect().fill("#ffffff").frame(width: 40, height: 40).border("#000000", top: on ? (more ? 30 : 20) : 4)
+                .shadow(color: "#000000", radius: on ? (more ? 20 : 12) : 4, x: on ? (more ? 16 : 8) : 0, y: 0, opacity: on ? (more ? 1 : 0.75) : 0.25).id("box")
+        }.fillWidth().fillHeight()
+        """)
+        func look(_ id: String) throws -> Shown { stage.painter.shown(try XCTUnwrap(stage.find(id))).look }
+        stage.draw(0)
+        try stage.run("turn", 1)
+        let half = eased(0.5)
+        func part(_ from: Double, _ to: Double) -> Double { from + (to - from) * half }
+        let steps: [(Bool, [Double], Double, [Double])] = [(false, [20, 12, 8, 0.75, 1], 40, [0, 2.5, 10, 7.5, 0, 0, 10, 10]),
+                                                           (true, [30, 20, 16, 1, 0.75], 80, [-5, 5, 15, 15, 0, 0, 10, 20])]
+        for (more, ends, line, fitted) in steps {
+            let box = try stage.paint(1.5, ["more": .bool(more)]), shadow = try XCTUnwrap(box.look.shadow)
+            XCTAssertNotNil(box.wake)
+            let stroke = try XCTUnwrap(look("line").pathStroke)
+            let values: [Double] = [Double(box.look.sides.top), Double(shadow.radius), Double(shadow.offset.width), Double(shadow.opacity), stroke.end]
+            let starts: [Double] = [4, 4, 0, 0.25, 0.25]
+            for index in starts.indices { XCTAssertEqual(values[index], part(starts[index], ends[index]), accuracy: 1e-5) }
+            let outlines: [String: [Double]] = ["line": [0, 0, part(0, line), part(40, 0)], "fitted": (0..<4).map { part(fitted[$0], fitted[$0 + 4]) }]
+            for (id, wanted) in outlines {
+                let points = try XCTUnwrap(look(id).pathFrame).content.points
+                XCTAssertEqual(points.count, 4)
+                for (point, value) in zip(points, wanted) { XCTAssertEqual(Double(point), value, accuracy: 1e-5) }
+            }
+        }
+        let last = try stage.paint(2)
+        XCTAssertNil(last.wake)
+        XCTAssertEqual([last.look.sides.top, last.look.shadow?.radius], [30, 20])
+        XCTAssertNil(try look("line").pathFrame)
+        XCTAssertNil(try look("line").pathStroke)
+    }
+
     func testCornersFollowAViewThatOnlyItsParentResizes() throws {
         let stage = try Stage(Self.turns + "ZStack(alignment: .topLeading) { ZStack { Rect().fill(\"#ff0000\").cornerRadius(50).fillWidth().fillHeight().id(\"box\") }.frame(width: 100, height: on ? 20 : 60) }.fillWidth().fillHeight()")
         stage.draw(0)
@@ -945,6 +1010,25 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try top("new", stage), 0)
         stage.draw(1.5)
         XCTAssertEqual(try top("box", stage), 20 * eased(0.5), accuracy: 1e-6)
+    }
+
+    func testAStructuralUpdateDoesNotAnimateBordersAndShadows() throws {
+        let stage = try listStage(1, """
+        state on = false
+        ZStack(alignment: .topLeading) { VStack(spacing: 0) {
+            if on { Rect().frame(width: 40, height: 20) }
+            Rect().frame(width: 40, height: 20).border("#000000", top: on ? 8 : 4).shadow(color: "#000000", radius: on ? 12 : 4, x: 0, y: 0, opacity: on ? 0.75 : 0.25).id("box")
+            Path(on ? "M0 0 L40 0" : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: on ? 1 : 0.25).frame(width: 40, height: 40).id("line")
+        } }.fillWidth().fillHeight()
+        """)
+        XCTAssertNotNil(stage.draw(1, ["on": .bool(true)]))
+        let look = try stage.paint(1.5).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
+        XCTAssertEqual(look.frame.minY, 20 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual([look.sides.top, look.shadow?.radius], [8, 12])
+        XCTAssertEqual(look.shadow?.opacity, 0.75)
+        XCTAssertEqual(line.frame.minY, 20 + 20 * eased(0.5), accuracy: 1e-6)
+        XCTAssertNil(line.pathFrame)
+        XCTAssertNil(line.pathStroke)
     }
 
     func testAReturningViewStartsInPlaceInAStructuralUpdate() throws {
@@ -1299,14 +1383,19 @@ final class AnimationTests: XCTestCase {
 
     func testAPictureShowsTheMiddleOfAChangedShape() throws {
         let click = ["--click", "50,50"]
-        for view in [
-            ##"Path(on ? "M0 0 H100 V90 H0 Z" : "M0 0 H100 V10 H0 Z").contentMode("original").fill("#ff0000")"##,
-            ##"Path("M0 50 H100").contentMode("original").border("#ff0000", 8).stroke(end: on ? 1 : 0)"##,
-            ##"Svg("""<svg viewBox="0 0 100 100"><g opacity="0.5"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/><path d="M50 0 V100" stroke="#ff0000" stroke-width="8"/></g></svg>""").stroke(end: on ? 1 : 0)"##,
-            ##"Svg("""<svg viewBox="0 0 100 100"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/></svg>""").stroke(end: on ? 1 : 0)"##,
-            ##"Rect().fill("#0000ff").border("#ff0000", top: on ? 80 : 10)"##
+        for (view, side) in [
+            (##"Path(on ? "M0 0 H100 V90 H0 Z" : "M0 0 H100 V10 H0 Z").contentMode("original").fill("#ff0000")"##, 100),
+            (##"Path("M0 50 H100").contentMode("original").border("#ff0000", 8).stroke(end: on ? 1 : 0)"##, 100),
+            (##"Svg("""<svg viewBox="0 0 100 100"><g opacity="0.5"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/><path d="M50 0 V100" stroke="#ff0000" stroke-width="8"/></g></svg>""").stroke(end: on ? 1 : 0)"##, 100),
+            (##"Svg("""<svg viewBox="0 0 100 100"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/></svg>""").stroke(end: on ? 1 : 0)"##, 100),
+            (##"Rect().fill("#0000ff").border("#ff0000", top: on ? 80 : 10)"##, 100),
+            (##"Rect().fill("#0000ff").shadow(color: "#ff0000", radius: on ? 24 : 2, y: 0, opacity: 1)"##, 60),
+            (##"Text("Glow").shadow(color: "#ff0000", radius: 2, y: on ? 24 : 2, opacity: 1, path: false)"##, 60),
+            (##"Text("Glow").shadowStyle(on ? null : ["color": "#ff0000", "radius": 2, "y": 24, "opacity": 1, "path": false])"##, 60),
+            (##"Path("M0 60 L30 0 L60 60 Z").fill("#0000ff").shadow(color: "#ff0000", radius: on ? 24 : 2, y: 0, opacity: 1)"##, 60)
         ] {
-            let still = view + ".frame(width: 100, height: 100)", moving = still + ".animation(duration: 10, curve: \"linear\")"
+            func scene(_ animation: String) -> String { "ZStack { \(view).frame(width: \(side), height: \(side))\(animation) }" }
+            let still = scene(""), moving = scene(".animation(duration: 10, curve: \"linear\")")
             let old = try picture(moving, []), middle = try picture(moving, click + ["--wait", "5"]), new = try picture(moving, click + ["--wait", "11"])
             XCTAssertEqual(old, try picture(still, []), view)
             XCTAssertEqual(new, try picture(still, click), view)

@@ -2,27 +2,6 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-struct LoomShadowPlan: Equatable {
-    let color: ColorRef?
-    let radius: CGFloat
-    let opacity: Float
-    let offset: CGSize
-    let usesPath: Bool
-
-    init?(_ shadowStyle: Value, pathDataEmpty: Bool) {
-        guard case .record = shadowStyle else { return nil }
-        let radius = LoomGradientPlan.number(LoomSurfaceValues.field(shadowStyle, "radius")) ?? 6
-        self.radius = radius
-        color = ColorRef(LoomSurfaceValues.field(shadowStyle, "color") ?? .null)
-        opacity = Float(LoomGradientPlan.number(LoomSurfaceValues.field(shadowStyle, "opacity")) ?? 0.18)
-        offset = CGSize(
-            width: LoomGradientPlan.number(LoomSurfaceValues.field(shadowStyle, "x")) ?? 0,
-            height: LoomGradientPlan.number(LoomSurfaceValues.field(shadowStyle, "y")) ?? radius / 3
-        )
-        usesPath = pathDataEmpty && LoomSurfaceValues.field(shadowStyle, "path") != .bool(false)
-    }
-}
-
 struct LoomPathOutlineSpec: Equatable {
     let widths: [CGFloat]
     let cap: LoomStrokeCap
