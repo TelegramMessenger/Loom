@@ -216,29 +216,8 @@ enum LoomVectorRender {
         let ctx: CGContext
         let current: CGColor
 
-        func bbox(_ i: Int) -> CGRect {
-            let n = c.nodes[i]
-            if !n.group { return p.paths[i]?.boundingBoxOfPath ?? .null }
-            var r = CGRect.null
-            var k = i + 1
-            while k < Int(n.end) {
-                let m = c.nodes[k]
-                var box = bbox(k)
-                if !box.isNull { box = box.applying(c.transform(m.transform)) }
-                r = r.union(box)
-                k = Int(m.end)
-            }
-            return r
-        }
-
-        func clip(_ index: Int32, bbox: () -> CGRect) {
-            let k = c.clips[Int(index)]
-            var m = c.transform(k.transform)
-            if !k.userSpace {
-                let b = bbox()
-                guard !b.isNull, b.width > 0, b.height > 0 else { ctx.clip(to: .zero); return }
-                m = m.concatenating(CGAffineTransform(a: b.width, b: 0, c: 0, d: b.height, tx: b.minX, ty: b.minY))
-            }
+        func clip(_ index: Int32, node: Int) {
+            guard var m = c.clipTransform(index, of: node, pathBounds: { p.paths[$0]?.boundingBoxOfPath }) else { ctx.clip(to: .zero); return }
             guard let path = p.clipPaths[Int(index)]?.copy(using: &m), !path.isEmpty else { ctx.clip(to: .zero); return }
             ctx.addPath(path)
             ctx.clip(using: p.clipEvenOdd[Int(index)] ? .evenOdd : .winding)
@@ -250,7 +229,7 @@ enum LoomVectorRender {
                 let n = c.nodes[i]
                 ctx.saveGState()
                 ctx.concatenate(c.transform(n.transform))
-                if n.clip >= 0 { clip(n.clip) { bbox(i) } }
+                if n.clip >= 0 { clip(n.clip, node: i) }
                 if n.group {
                     if n.opacity < 1 { ctx.setAlpha(CGFloat(n.opacity)); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
                     range(i + 1, Int(n.end))
@@ -417,15 +396,9 @@ struct VectorLayerBuilder {
     let lineJoin: String
     let dash: Value
     var strokes: [CAShapeLayer] = []
-    var ink = CGRect.null
+    var ink = VectorInk()
     var count = 0
     var failed = false
-
-    static func similarity(_ t: CGAffineTransform) -> CGFloat? {
-        let sx = hypot(t.a, t.b), sy = hypot(t.c, t.d)
-        guard sx > 0, abs(sx - sy) <= sx * 1e-4, abs(t.a * t.c + t.b * t.d) <= sx * sy * 1e-4 else { return nil }
-        return sx
-    }
 
     func plain() -> CALayer {
         let l = VectorPlainLayer()
@@ -503,7 +476,7 @@ struct VectorLayerBuilder {
         let box = userPath.boundingBoxOfPath
         let outline = path.boundingBoxOfPath
         if !n.fill.isNone {
-            ink = ink.union(outline)
+            ink.add(fill: outline)
             let a = alpha * CGFloat(n.fillOpacity)
             if let col = paintColor(n.fill, alpha: a) {
                 let l = VectorShapeLayer()
@@ -523,26 +496,22 @@ struct VectorLayerBuilder {
             }
         }
         if !n.stroke.isNone, n.strokeWidth > 0 {
-            guard let s = VectorLayerBuilder.similarity(t) else { failed = true; return }
+            guard let style = VectorStrokeStyle(n, in: c, transform: t, dash: LoomSurfaceValues.dashPattern(dash), dashPhase: LoomSurfaceValues.number(dash, "phase", default: 0)) else { failed = true; return }
             let a = alpha * CGFloat(n.strokeOpacity)
             let l = VectorShapeLayer()
             l.frame = bounds
             l.path = path
             l.fillColor = nil
-            l.lineWidth = CGFloat(n.strokeWidth) * s
+            l.lineWidth = style.width
             l.lineCap = lineCap.isEmpty ? [CAShapeLayerLineCap.butt, .round, .square][Int(n.cap)] : LoomSurfaceValues.lineCap(lineCap)
             l.lineJoin = lineJoin.isEmpty ? [CAShapeLayerLineJoin.miter, .round, .bevel][Int(n.join)] : LoomSurfaceValues.lineJoin(lineJoin)
-            l.miterLimit = CGFloat(n.miter)
-            if let d = LoomSurfaceValues.dashPattern(dash) {
-                l.lineDashPattern = d
-                l.lineDashPhase = LoomSurfaceValues.number(dash, "phase", default: 0)
-            } else if n.dashCount > 0 {
-                l.lineDashPattern = c.dashes[Int(n.dashStart)..<Int(n.dashStart + n.dashCount)].map { NSNumber(value: Double(CGFloat($0) * s)) }
-                l.lineDashPhase = CGFloat(n.dashOffset) * s
+            l.miterLimit = style.miterLimit
+            if let pattern = style.dash {
+                l.lineDashPattern = pattern
+                l.lineDashPhase = style.dashPhase
             }
             strokes.append(l)
-            let reach = l.lineWidth / 2 * max(l.lineJoin == .miter ? l.miterLimit : 1, CGFloat(2).squareRoot())
-            ink = ink.union(outline.insetBy(dx: -reach, dy: -reach))
+            ink.add(stroke: outline, reach: style.reach(mitered: l.lineJoin == .miter))
             if let col = paintColor(n.stroke, alpha: a) {
                 l.strokeColor = col
                 target.addSublayer(l)
@@ -628,7 +597,7 @@ extension Renderer {
                 var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)
                 if b.build(into: host, fit: LoomVectorRender.fit(v.content, host.bounds.size)) {
                     host.builtLayers = true
-                    host.masksToBounds = !host.bounds.insetBy(dx: -0.01, dy: -0.01).contains(b.ink)
+                    host.masksToBounds = b.ink.overflows(host.bounds)
                     host.strokeLayers = b.strokes
                     host.layerCount = b.count
                     host.builtKey = key
