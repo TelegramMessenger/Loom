@@ -58,12 +58,14 @@ final class FlightStandInsTests: XCTestCase {
     func testOneCheckIsScheduledAtATime() {
         var queue = Queue()
         let posters = [Poster(), Poster()], picture = Picture()
-        queue.add(posters[0], over: picture, until: 10)
-        XCTAssertTrue(check(&queue, at: 0).schedulesNext)
-        queue.add(posters[1], over: picture, until: 10)
-        XCTAssertFalse(check(&queue, at: 0.01).schedulesNext)
-        queue.pollFired()
-        XCTAssertTrue(check(&queue, at: 0.05).schedulesNext)
+        withExtendedLifetime((posters, picture)) {
+            queue.add(posters[0], over: picture, until: 10)
+            XCTAssertTrue(check(&queue, at: 0).schedulesNext)
+            queue.add(posters[1], over: picture, until: 10)
+            XCTAssertFalse(check(&queue, at: 0.01).schedulesNext)
+            queue.pollFired()
+            XCTAssertTrue(check(&queue, at: 0.05).schedulesNext)
+        }
     }
 
     func testOnlyTheAlphaOfThePictureCounts() {
