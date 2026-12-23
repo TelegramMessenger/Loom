@@ -82,11 +82,15 @@ public final class LinuxPlatform: PlatformServicing {
     }
 
     private func reconfigureSearch(_ endpoint: (busName: String, objectPath: String)?) -> Bool {
-        searchLock.withLock {
+        var previous: GnomeSearchProvider?
+        let changed = searchLock.withLock {
             guard endpoint != nil || search != nil else { return false }
+            previous = search
             search = HostSearchBus.install(endpoint)
             return true
         }
+        withExtendedLifetime(previous) {}
+        return changed
     }
 
     @discardableResult public static func install(searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {

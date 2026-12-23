@@ -20,6 +20,7 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(replaced)
         weak var published = Platform.current.searchIndex
         try exercise(driver, index: Platform.current.searchIndex)
+        published?.onRequest = { [observation = PlatformBlockObservation(Self.checkIndexAccess)] _ in observation.cancel() }
         LinuxPlatform.install()
         XCTAssertNil(published)
         XCTAssertTrue(Platform.current.searchIndex === fallback)
@@ -31,6 +32,15 @@ final class SearchTests: XCTestCase {
         try drive(driver, "disabled")
         XCTAssertTrue(Platform.current.application === application)
         XCTAssertTrue(Platform.current.mediaControls === media)
+    }
+
+    private static func checkIndexAccess() {
+        let read = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            _ = Platform.current.searchIndex
+            read.signal()
+        }
+        XCTAssertEqual(read.wait(timeout: .now() + 2), .success)
     }
 
     private func exercise(_ driver: String, index: PlatformSearchIndex) throws {
