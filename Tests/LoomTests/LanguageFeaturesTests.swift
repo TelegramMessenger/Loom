@@ -156,6 +156,18 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testCountAndFirstReadTheFieldNamedByAString() throws {
+        let document = try compile(#"""
+        state rows = [["done": false, "name": "Ada"], ["done": true, "name": "Bo"]]
+        VStack {
+            Text(str(count(rows, "done")))
+            Text(first(rows, "done").name)
+            Text(str(rows.count("done")))
+        }
+        """#)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["1", "Bo", "1"])
+    }
+
     func testSortByFieldKeepsTiesStableAndUsesTheRequestedField() throws {
         let document = try compile("""
         state result = []
