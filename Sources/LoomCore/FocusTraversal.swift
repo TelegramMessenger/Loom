@@ -13,6 +13,8 @@ public enum LoomFocusTraversal {
             }
             if e.kind == .fits || e.isPager {
                 if let chosen = selectedChild(of: e) { visit(chosen) }
+            } else if e.lazyRows != nil {
+                e.children.sorted { rowIndex($0) < rowIndex($1) }.forEach(visit)
             } else {
                 e.children.forEach(visit)
             }
@@ -20,6 +22,8 @@ public enum LoomFocusTraversal {
         visit(runtime.root)
         return runtime.hasTabOptOuts ? out.filter { !skipsTab($0) } : out
     }
+
+    private static func rowIndex(_ row: Element) -> Int { row.locals.last?.asInt ?? 0 }
 
     private static func skipsTab(_ e: Element) -> Bool {
         var current: Element? = e

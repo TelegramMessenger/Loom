@@ -109,4 +109,43 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertEqual(ring.frame.height, 38)
         XCTAssertGreaterThanOrEqual(ring.radius, 4)
     }
+
+    func testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated() throws {
+        let source = """
+        state rows = map(range(100), i => ["id": i, "title": "Row \\(i)"])
+        on rename(i) { rows[i].title = "Renamed" }
+        ScrollView { List(spacing: 0) { for r in rows key r.id { Button(r.title) { emit("open", r.id) }.frame(height: 40).id("r\\(r.id)") } } }
+        """
+        func view(_ rows: [Int]) throws -> (LoomRuntime, () -> Void) {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LayoutEngine(measurer: FixedMeasurer())
+            let layout = { [size] in
+                _ = runtime.flush()
+                engine.layout(runtime.root, in: size)
+            }
+            layout()
+            for row in rows { runtime.realize(runtime.lazyForEaches[0], row: row) }
+            layout()
+            return (runtime, layout)
+        }
+        func ids(_ runtime: LoomRuntime) -> [String] { order(runtime).map { $0.style.id } }
+        XCTAssertEqual(ids(try view([5, 6, 7, 4, 3, 2]).0), ["r2", "r3", "r4", "r5", "r6", "r7"])
+        var (runtime, layout) = try view(Array(0...4))
+        var rows = try XCTUnwrap(runtime.value(of: "rows")?.asList)
+        rows[1] = ["id": 1, "title": "Renamed"]
+        runtime.set("rows", .list(rows))
+        layout()
+        XCTAssertEqual(ids(runtime), ["r0", "r1", "r2", "r3", "r4"])
+        (runtime, layout) = try view(Array(0...4))
+        _ = runtime.handle("rename", [.int(1)])
+        layout()
+        XCTAssertEqual(ids(runtime), ["r0", "r1", "r2", "r3", "r4"])
+        (runtime, layout) = try view(Array(0...4))
+        rows = try XCTUnwrap(runtime.value(of: "rows")?.asList)
+        rows.insert(["id": 100, "title": "New"], at: 0)
+        runtime.set("rows", .list(rows))
+        layout()
+        runtime.realize(runtime.lazyForEaches[0], row: 0)
+        layout()
+        XCTAssertEqual(ids(runtime), ["r100", "r0", "r1", "r2", "r3", "r4"])
+    }
 }
