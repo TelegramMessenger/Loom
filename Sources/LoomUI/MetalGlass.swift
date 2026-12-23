@@ -8,22 +8,6 @@ final class LoomMetalGlassLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-struct LoomMetalGlassLook: Equatable {
-    var dark = false
-    var clear = false
-    var keyWindow = true
-    var interacting = false
-    var tint: [Double]?
-    var radius: CGFloat = 16
-    var clip = false
-    var contentLensing = false
-
-    func recipe(smoothness: Double) -> MetalGlassRecipe {
-        MetalGlassRecipe(dark: dark, style: clear ? .clear : .regular, keyWindow: keyWindow, interacting: interacting,
-                         tint: tint.map { MetalGlassTintRule.tint(color: $0, dark: dark, clear: clear, keyWindow: keyWindow) }, smoothness: smoothness)
-    }
-}
-
 public enum LoomMetalGlassSettings {
     @_spi(LoomTools) public static var enabled: Bool {
         get { LoomMetalGlass.enabled }
@@ -87,7 +71,7 @@ public enum LoomMetalGlassSettings {
         tex.replace(region: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow)
         let w = fa.width * CGFloat(ps), h = fa.height * CGFloat(ps)
         let fr = CGRect(x: fa.minX - (w - fa.width) / 2, y: fa.minY - (h - fa.height) / 2, width: w, height: h)
-        var look = LoomMetalGlassLook()
+        var look = MetalGlassLook()
         look.dark = dark
         look.keyWindow = key
         var scene = look.recipe(smoothness: 8).scene(canvas: [Double(canvas.width), Double(canvas.height)], scale: k,
@@ -140,7 +124,7 @@ final class LoomMetalGlass {
     }
 
     weak var layer: LoomLayer?
-    var look = LoomMetalGlassLook()
+    var look = MetalGlassLook()
     var path: CGPath?
     weak var group: LoomMetalGlassGroup?
     private(set) lazy var own = LoomMetalGlassGroup(spacing: -1)
@@ -1751,28 +1735,15 @@ final class LoomMetalGlassPipelines {
 }
 
 extension Renderer {
-    static func metalGlassLook(_ v: Value, _ e: Element, theme: LoomTheme, keyWindow: Bool, pressed: Bool) -> LoomMetalGlassLook {
-        var look = LoomMetalGlassLook()
-        switch LoomSurfaceValues.field(v, "appearance")?.text {
-        case "dark": look.dark = true
-        case "light": look.dark = false
-        case "chrome": look.dark = Renderer.lightness(theme.color(.token("background"), default: "background")) < 0.5
-        default: look.dark = theme.isDark
-        }
-        look.clear = LoomSurfaceValues.field(v, "style")?.text == "clear"
-        look.keyWindow = keyWindow
-        look.interacting = pressed && LoomGlassTouch.isInteractive(e)
-        if let t = LoomSurfaceValues.field(v, "tint"), t != .null {
-            var tint = Renderer.glassTint(t, theme: theme)
-            if let a = LoomSurfaceValues.field(v, "tintAlpha")?.asDouble { tint = tint.copy(alpha: CGFloat(a)) ?? tint }
+    static func metalGlassLook(_ v: Value, _ e: Element, theme: LoomTheme, keyWindow: Bool, pressed: Bool) -> MetalGlassLook {
+        let dark = MetalGlassLook.isDark(v, darkTheme: theme.isDark) { Double(Renderer.lightness(theme.color(.token("background"), default: "background"))) }
+        return MetalGlassLook(v, cornerRadius: e.style.cornerRadius, dark: dark, keyWindow: keyWindow, interacting: pressed && LoomGlassTouch.isInteractive(e)) { named, alpha in
+            var tint = Renderer.glassTint(named, theme: theme)
+            if let alpha { tint = tint.copy(alpha: CGFloat(alpha)) ?? tint }
             let srgb = tint.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil) ?? tint
             let c = (srgb.components ?? []).map(Double.init)
-            look.tint = c.count >= 4 ? Array(c.prefix(4)) : (c.count == 2 ? [c[0], c[0], c[0], c[1]] : nil)
+            return c.count >= 4 ? Array(c.prefix(4)) : (c.count == 2 ? [c[0], c[0], c[0], c[1]] : nil)
         }
-        look.radius = LoomSurfaceValues.number(v, "radius", "cornerRadius", default: e.style.cornerRadius > 0 ? e.style.cornerRadius : 16)
-        look.clip = LoomSurfaceValues.field(v, "clip")?.isTruthy ?? false
-        look.contentLensing = LoomSurfaceValues.field(v, "contentLensing")?.isTruthy ?? false
-        return look
     }
 
     func metalGlassContainer(_ e: Element) -> (Element, LoomLayer)? {
