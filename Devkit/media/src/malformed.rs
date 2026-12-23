@@ -77,3 +77,29 @@ fn bounded_read_distinguishes_exact_fit_from_overflow() {
     assert_eq!(read_bounded(&data[..65536], 65536).unwrap().len(), 65536);
     assert!(read_bounded(&data[..1], 0).is_none());
 }
+
+#[test]
+fn registered_lottie_json_uses_the_same_limits_and_pixels_as_a_sticker() {
+    let sticker = include_bytes!("../fixtures/plane.tgs");
+    let json = read_bounded(GzDecoder::new(sticker.as_slice()), MAX_JSON).unwrap();
+    let stored = loom_media_open_bytes(sticker.as_slice().into());
+    let registered = loom_media_open_lottie_json(&json);
+
+    assert_ne!(stored, 0);
+    assert_ne!(registered, 0);
+    assert_eq!(loom_media_width(stored), loom_media_width(registered));
+    assert_eq!(loom_media_height(stored), loom_media_height(registered));
+    assert_eq!(loom_media_frame_count(stored), loom_media_frame_count(registered));
+
+    let size = loom_media_width(stored) as usize * loom_media_height(stored) as usize * 4;
+    let mut stored_frame = vec![0; size];
+    let mut registered_frame = vec![0; size];
+    assert!(loom_media_frame_at(stored, 0.0, stored_frame.as_mut_slice().into()));
+    assert!(loom_media_frame_at(registered, 0.0, registered_frame.as_mut_slice().into()));
+    assert_eq!(stored_frame, registered_frame);
+    loom_media_close(stored);
+    loom_media_close(registered);
+
+    assert_eq!(loom_media_open_lottie_json(b"{"), 0);
+    assert_eq!(loom_media_open_lottie_json(&vec![b' '; MAX_JSON + 1]), 0);
+}
