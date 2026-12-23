@@ -1,20 +1,7 @@
 import Foundation
-import CoreText
 import LoomCore
 
 extension TextSystem {
-    static func prepareGlyphDrawing(emphasized: Bool) {
-        guard let context = LoomRasterSpace.context(width: 16, height: 16) else { return }
-        context.setAllowsFontSmoothing(false)
-        func draw(_ weight: LoomFontWeight) {
-            let font = LoomFont.systemFont(ofSize: LoomFont.systemFontSize, weight: weight)
-            context.textPosition = CGPoint(x: 0, y: 3)
-            CTLineDraw(LoomCoreTextBackend.line("…", font: font), context)
-        }
-        draw(.regular)
-        if emphasized { draw(.semibold) }
-    }
-
     private static let fieldMetricsLock = NSLock()
     private static var fieldMetricsCache: [String: (height: CGFloat, baseline: CGFloat)] = [:]
 
