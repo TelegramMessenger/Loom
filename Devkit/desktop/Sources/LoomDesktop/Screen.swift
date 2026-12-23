@@ -2026,6 +2026,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func takes(_ name: String, modifiers: UInt32) -> Bool {
         if name == "escape", cancelReorder() { return true }
         if name == "escape", painter.menu == nil, closeSwipes() { return true }
+        if painter.menu != nil {
+            key(name, modifiers: modifiers)
+            return true
+        }
         if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
         guard let name = Self.documented[name] else { return false }
         hideTooltips()
