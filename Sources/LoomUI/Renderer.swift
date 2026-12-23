@@ -4038,9 +4038,7 @@ extension Renderer {
     }
 
     static func viewportContentsRect(layerRect r: CGRect, attached g: CGRect, contentsFlipped: Bool) -> CGRect {
-        let x = (r.minX - g.minX) / g.width, w = r.width / g.width
-        let top = (r.minY - g.minY) / g.height, h = r.height / g.height
-        return CGRect(x: x, y: contentsFlipped ? top : 1 - top - h, width: w, height: h)
+        LoomViewportFlight.contentsRect(layerRect: r, attached: g, contentsFlipped: contentsFlipped)
     }
 
     private func viewportPlacement(of l: LoomLayer) -> (scroll: ScrollLayer, rect: CGRect, hosted: LoomHostedPresentation?, row: LoomLayer?)? {
@@ -4087,63 +4085,38 @@ extension Renderer {
         let rowKf = rowLayer?.keyframes
         let bubbleKf = bubbleLayer?.keyframes
         let timeline = bubbleKf ?? rowKf
-        guard let k = timeline, let since = k.since else {
+        guard let k = timeline, let since = k.since, let landing = LoomViewportFlight.landing(k, maximumDuration: limits.duration) else {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return
         }
         let duration = min(k.duration, limits.duration)
         let delay = min(k.delay, limits.duration)
-        if CACurrentMediaTime() >= since + delay + duration {
+        if CACurrentMediaTime() >= landing {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return
         }
-        let rx = rowKf?.values["x"], ry = rowKf?.values["y"]
-        let rsx = rowKf?.values["scaleX"], rsy = rowKf?.values["scaleY"]
-        let bx = bubbleKf?.values["x"], by = bubbleKf?.values["y"]
-        let bw = bubbleKf?.values["width"], bh = bubbleKf?.values["height"]
-        let rowCount = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0)
-        let bubbleCount = max(bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
-        let count = max(rowCount, bubbleCount)
-        guard count >= 2 else {
+        guard let flight = LoomViewportFlight(bubble: bubbleKf, row: rowKf) else {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return
         }
-        let sig = "\(since):\(duration):\(delay):\(resting.minX):\(resting.minY):\(resting.width):\(resting.height):\(g.minX):\(g.minY):\(g.width):\(g.height):\(contentsFlipped):\(count)"
+        let sig = "\(since):\(duration):\(delay):\(resting.minX):\(resting.minY):\(resting.width):\(resting.height):\(g.minX):\(g.minY):\(g.width):\(g.height):\(contentsFlipped):\(flight.count)"
         if let existing = l.animation(forKey: Renderer.viewportFlightKey), existing.value(forKey: Renderer.viewportFlightSignatureKey) as? String == sig {
             return
         }
-        let rowSign: Double = rowLayer?.owner?.mirroredInParent == true ? -1 : 1
-        let bubbleSign: Double = bubbleLayer?.owner?.mirroredInParent == true ? -1 : 1
-        let rowBaseX = Double(rowLayer?.transform.m41 ?? 0), rowBaseY = Double(rowLayer?.transform.m42 ?? 0)
-        let bubbleBaseX = Double(bubbleLayer?.transform.m41 ?? 0), bubbleBaseY = Double(bubbleLayer?.transform.m42 ?? 0)
-        let rowCenterX = Double(rowLayer.map { resting.minX - $0.convert(l.bounds, from: l).minX + $0.bounds.width / 2 } ?? resting.midX)
-        let rowCenterY = Double(rowLayer.map { resting.minY - $0.convert(l.bounds, from: l).minY + $0.bounds.height / 2 } ?? resting.midY)
-        func sample(_ track: [Double]?, _ i: Int, fallback: Double) -> Double {
-            guard let track, !track.isEmpty else { return fallback }
-            return track[min(i, track.count - 1)]
+        func pose(_ layer: LoomLayer?) -> LoomViewportFlight.Pose? {
+            layer.map { LoomViewportFlight.Pose(translation: CGPoint(x: $0.transform.m41, y: $0.transform.m42), mirrored: $0.owner?.mirroredInParent == true) }
         }
-        var rects: [NSValue] = []
-        rects.reserveCapacity(count)
-        for i in 0 ..< count {
-            let drx = rx != nil ? sample(rx, i, fallback: 0) * rowSign - rowBaseX : 0
-            let dry = ry != nil ? sample(ry, i, fallback: 0) - rowBaseY : 0
-            let dbx = bx != nil ? sample(bx, i, fallback: bubbleBaseX) * bubbleSign - bubbleBaseX : 0
-            let dby = by != nil ? sample(by, i, fallback: bubbleBaseY) - bubbleBaseY : 0
-            let w = bw != nil ? max(0.01, sample(bw, i, fallback: Double(resting.width))) : Double(resting.width)
-            let h = bh != nil ? max(0.01, sample(bh, i, fallback: Double(resting.height))) : Double(resting.height)
-            let sx = rsx != nil ? max(0.01, sample(rsx, i, fallback: 1)) : 1
-            let sy = rsy != nil ? max(0.01, sample(rsy, i, fallback: 1)) : 1
-            let ux = Double(resting.minX) + dbx
-            let uy = Double(resting.minY) + dby
-            let x = rowCenterX + (ux - rowCenterX) * sx + drx
-            let y = rowCenterY + (uy - rowCenterY) * sy + dry
-            let frame = CGRect(x: x, y: y, width: w * sx, height: h * sy)
-            rects.append(NSValue(rect: Renderer.viewportContentsRect(layerRect: frame, attached: g, contentsFlipped: contentsFlipped)))
+        let rowCenter = rowLayer.map { row -> CGPoint in
+            let own = row.convert(l.bounds, from: l)
+            return CGPoint(x: resting.minX - own.minX + row.bounds.width / 2, y: resting.minY - own.minY + row.bounds.height / 2)
+        } ?? CGPoint(x: resting.midX, y: resting.midY)
+        let rects = flight.frames(resting: resting, rowCenter: rowCenter, bubble: pose(bubbleLayer), row: pose(rowLayer)).map {
+            NSValue(rect: Renderer.viewportContentsRect(layerRect: $0, attached: g, contentsFlipped: contentsFlipped))
         }
         let anim = CAKeyframeAnimation(keyPath: "contentsRect")
         anim.values = rects
-        if let times = k.times, times.count == count { anim.keyTimes = times.map { NSNumber(value: $0) } }
-        anim.timingFunctions = LoomKeyframeTiming(k).functions(for: nil, values: count)
+        if let times = k.times, times.count == flight.count { anim.keyTimes = times.map { NSNumber(value: $0) } }
+        anim.timingFunctions = LoomKeyframeTiming(k).functions(for: nil, values: flight.count)
         anim.duration = duration
         anim.beginTime = l.convertTime(since, from: nil) + delay
         anim.fillMode = .backwards
