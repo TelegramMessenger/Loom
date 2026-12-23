@@ -429,6 +429,15 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return (made.size, made.lines)
     }
 
+    func richPlaced(_ spans: Value, style: FontSpec = .init(), ink: Ink, width: Double, lines: Int) -> Placed {
+        let rich = LoomSpans.parse(spans), face = palette.face(style)
+        let content = rich.runs.isEmpty
+            ? Content(spans: [Span(text: rich.string.isEmpty ? "\u{200b}" : rich.string, face: face, ink: ink)], marks: [])
+            : content(rich, style, ink, 0, kern: 0, link: nil, shown: 1)
+        let block = block(Key(spans: content.spans, width: width, limit: lines, base: face))
+        return Placed(content: content, block: block, align: .start, width: Double(block.size.width), origin: .zero)
+    }
+
     func badge(_ value: Value) -> Placed? {
         let rich = LoomSpans.parse(value.asString == nil ? value : .list([.record(["text": value])]))
         guard !rich.string.isEmpty else { return nil }

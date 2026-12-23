@@ -2,9 +2,9 @@
 import LoomCore
 import XCTest
 
-final class HostMenuTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 300)
-    private var events: [String] = []
+class HostMenuTestCase: XCTestCase {
+    let size = CGSize(width: 400, height: 300)
+    var events: [String] = []
     private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
 
     override func setUpWithError() throws {
@@ -22,10 +22,16 @@ final class HostMenuTests: XCTestCase {
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
 
-    private func open(_ source: String) throws -> Screen {
+    func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
         let page = folder.appendingPathComponent(UUID().uuidString + ".loom")
         try ("import ui\n" + source).write(to: page, atomically: true, encoding: .utf8)
-        let screen = try Screen(Options([page.path, "--prelude", folder.appendingPathComponent("prelude.loom").path]))
+        var args = [page.path, "--prelude", folder.appendingPathComponent("prelude.loom").path]
+        if rightToLeft {
+            let mock = folder.appendingPathComponent(UUID().uuidString + ".mock.json")
+            try "{\"direction\": \"rtl\"}".write(to: mock, atomically: true, encoding: .utf8)
+            args += ["--mock", mock.path]
+        }
+        let screen = try Screen(Options(args))
         screen.clock.uptime = { 0 }
         screen.emitted = { name, args in
             self.events.append(([name] + args.map(\.text)).joined(separator: " "))
@@ -35,6 +41,28 @@ final class HostMenuTests: XCTestCase {
         return screen
     }
 
+    func click(_ screen: Screen, _ p: CGPoint, button: UInt32 = 0) {
+        screen.move(p, held: false)
+        screen.down(p, button: button, clicks: 1, modifiers: 0)
+        screen.up(p, button: button, clicks: 1, modifiers: 0)
+    }
+
+    func middle(_ screen: Screen, _ level: Int, _ row: Int) throws -> CGPoint {
+        let frame = try XCTUnwrap(screen.hostMenu).levels[level].frame(of: row)
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    func delivered() -> [String] {
+        for _ in 0..<3 {
+            let turn = expectation(description: "main queue")
+            DispatchQueue.main.async { turn.fulfill() }
+            wait(for: [turn], timeout: 10)
+        }
+        return events
+    }
+}
+
+final class HostMenuTests: HostMenuTestCase {
     private func page(_ items: String) -> String {
         """
         on picked(id) { emit("pick", id) }
@@ -48,29 +76,9 @@ final class HostMenuTests: XCTestCase {
     ["Reply", ["separator": true], ["title": "Info", "header": true], ["title": "Pin", "id": "pin", "enabled": false], ["title": "Mute", "id": "mute", "items": [["title": "Hour", "id": 60], ["title": "Day", "id": 1440]]], ["title": "Delete", "id": "delete", "destructive": true]]
     """
 
-    private func click(_ screen: Screen, _ p: CGPoint, button: UInt32 = 0) {
-        screen.move(p, held: false)
-        screen.down(p, button: button, clicks: 1, modifiers: 0)
-        screen.up(p, button: button, clicks: 1, modifiers: 0)
-    }
-
-    private func middle(_ screen: Screen, _ level: Int, _ row: Int) throws -> CGPoint {
-        let frame = try XCTUnwrap(screen.hostMenu).levels[level].frame(of: row)
-        return CGPoint(x: frame.midX, y: frame.midY)
-    }
-
     private func element(_ id: String, in screen: Screen) -> Element? {
         func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
         return find(screen.runtime.root)
-    }
-
-    private func delivered() -> [String] {
-        for _ in 0..<3 {
-            let turn = expectation(description: "main queue")
-            DispatchQueue.main.async { turn.fulfill() }
-            wait(for: [turn], timeout: 10)
-        }
-        return events
     }
 
     private func titles(_ screen: Screen, _ level: Int = 0) -> [String] { screen.hostMenu?.levels[level].entries.map(\.title) ?? [] }

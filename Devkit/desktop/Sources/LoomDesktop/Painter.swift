@@ -1003,15 +1003,32 @@ final class Painter {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
         }
         dust(e, c, placed.content, block, placed.origin, placed.width)
+        drawAttachments(placed, on: c) { name, c, rect in
+            let face = face(e, name)
+            if isFixture, art == nil, images.art(face.name) == nil { return }
+            image(e, face, c, rect, Radii())
+        }
+    }
+
+    func draw(_ placed: Typesetter.Placed, at origin: CGPoint, current: Ink, on c: Canvas) {
+        let placed = Typesetter.Placed(content: placed.content, block: placed.block, align: placed.align, width: placed.width, origin: origin)
+        c.backgrounds(of: placed)
+        drawText(placed.block, c, x: Double(origin.x), y: Double(origin.y), width: placed.width, align: placed.align, tint: placed.content.tint)
+        drawAttachments(placed, on: c) { name, c, rect in
+            guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
+            draw(name, c, rect, Radii(), mode: "fit", current: current, tint: images.takesInk(name) ? current : nil)
+        }
+    }
+
+    private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Canvas, CGRect) -> Void) {
+        let block = placed.block, x = placed.origin.x, y = placed.origin.y
         block.forEachImageRect(placed.content.marks, origin: { line in
             CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
         }) { name, rect, shown, height in
             var c = c
             c.alpha *= shown
             let height: Double = height ?? min(rect.width, rect.height * 1.25)
-            let face = face(e, name)
-            if isFixture, art == nil, images.art(face.name) == nil { return }
-            image(e, face, c, CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height), Radii())
+            picture(name, c, CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
         }
     }
 
@@ -1204,7 +1221,7 @@ final class Painter {
 
     static func source(_ e: Element) -> String { e.style.image.isEmpty ? e.style.text : e.style.image }
 
-    private func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?) -> Bool {
+    func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?) -> Bool {
         guard let picture = images.host?(name, rect.size) else { return false }
         let size = CGSize(width: Double(loom_image_width(picture.id)), height: Double(loom_image_height(picture.id)))
         if size.width > 0 { _ = c.image(picture.id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) }
@@ -1212,18 +1229,30 @@ final class Painter {
         return true
     }
 
+    func media(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String = "fit", tint: Ink? = nil) {
+        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint)?.name else { return }
+        draw(resolved, c, rect, radii, mode: mode, current: palette.ink(.token("text"), "text"), tint: tint)
+    }
+
+    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?) -> (name: String, id: UInt32)? {
+        if art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint) { return nil }
+        if let id = images.picture(name) { return (name, id) }
+        if let identity = mediaPlayers.source(name)?.identity, let id = images.picture(identity) { return (identity, id) }
+        if name.hasPrefix("chat-reaction-emoji:") {
+            let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
+            c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
+            return nil
+        }
+        Log.missing("media", name)
+        placeholder(name, c, rect, radii)
+        return nil
+    }
+
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode, tint = palette.ink(e.style.tint)
-        if embed?(name, e, c, rect, radii) == true || art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint) { return }
-        guard let id = images.picture(name) ?? mediaPlayers.source(name).flatMap({ images.picture($0.identity) }) else {
-            if name.hasPrefix("chat-reaction-emoji:") {
-                let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
-                c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
-                return
-            }
-            Log.missing("media", name)
-            placeholder(name, c, rect, radii)
+        if embed?(name, e, c, rect, radii) == true { return }
+        guard let id = mediaPicture(name, c, rect, radii, mode: mode, tint: tint)?.id else {
             return
         }
         let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, at: time)
