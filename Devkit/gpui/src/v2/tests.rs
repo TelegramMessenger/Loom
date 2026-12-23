@@ -1129,6 +1129,30 @@ fn a_ring_paints_its_arcs_with_a_vertical_gradient() {
     assert!(s.read(&broken).is_err());
 }
 
+#[test]
+fn arcs_of_a_ring_end_in_half_circles_and_scale_with_it() {
+    use std::f32::consts::PI;
+    let ring = |factor: f32, arcs: &[f32]| {
+        let mut p = vec![0, 0, F(32. / factor), F(32. / factor), F(12. / factor), F(4. / factor), RED, RED];
+        p.push(arcs.len() as u32 / 2);
+        p.extend(arcs.iter().map(|v| F(*v)));
+        let mut list = List::new();
+        list.push(11, &[F(factor), 0, 0, F(factor), 0, 0]);
+        list.push(76, &p);
+        list.push(12, &[]);
+        list.finish()
+    };
+    let mut s = surface(32, 32);
+    let plain = s.read(&ring(1., &[0., PI / 2.])).unwrap();
+    let alpha = |x: usize, y: usize| plain[(y * 32 + x) * 4 + 3];
+    assert_eq!([alpha(27, 17), alpha(17, 27), alpha(27, 12)], [255, 255, 0]);
+    assert!(alpha(27, 14) > 200 && alpha(25, 14) < 60);
+    let turned = s.read(&ring(1., &[-4. * PI, PI / 4., 2.25 * PI, PI / 4.])).unwrap();
+    let close = |other: &[u8]| plain.iter().zip(other).all(|(a, b)| a.abs_diff(*b) <= 3);
+    assert!(close(&turned));
+    assert!(close(&s.read(&ring(2., &[0., PI / 2.])).unwrap()));
+}
+
 #[cfg(has_paths)]
 #[test]
 fn cached_paths_follow_new_generations() {

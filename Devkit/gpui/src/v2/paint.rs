@@ -258,18 +258,6 @@ impl State {
         }
     }
 
-    #[cfg(has_paths)]
-    fn ring(self, item: &Record) -> Result<Option<gpui::PaintedPath>> {
-        let Some([x, y, w, h]) = list::map(self.matrix, floats(item.p, 0)) else {
-            return Ok(None);
-        };
-        let clipped = self.with_content_mask(rect(x, y, w, h));
-        if clipped.clip.is_empty() {
-            return Ok(None);
-        }
-        crate::paths::ring(item.p, self.matrix, self.alpha, clipped.mask()).context("invalid ring")
-    }
-
     fn paint_quad(self, scene: &mut Scene, item: &Record) {
         let p = item.p;
         let shape = self.shape(item);
@@ -338,12 +326,7 @@ impl Painter<'_, '_> {
                         scene.insert_primitive(path);
                     }
                 }
-                76 => {
-                    #[cfg(has_paths)]
-                    if let Some(path) = state.ring(item)? {
-                        scene.insert_primitive(path);
-                    }
-                }
+                76 => gpu::ring(self.renderer, scene, state, item, &mut self.cache.uniforms)?,
                 21 => state.text(scene, item, &mut self.cache.retained_texts),
                 64 | 65 => self.gradient(scene, state, item)?,
                 69 => gpu::backdrop(self.renderer, scene, state, item)?,
