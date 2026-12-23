@@ -7,11 +7,7 @@ extension LoomView {
         return responder.field is CodeFieldLayer && responder.view === self
     }
 
-    var codeFieldDigitName: String {
-        let key = "VoiceOver.Common.DigitOf"
-        let s = runtime.environment?.localized(key) ?? key
-        return s == key ? "Digit %d of %d" : s
-    }
+    var codeFieldNames: LoomCodeFieldNames { LoomCodeFieldNames { runtime.environment?.localized($0) } }
 
     func codeField(at p: CGPoint) -> (CodeFieldLayer, Int)? {
         guard renderer.codeFieldsCount > 0, let e = hit(runtime.root, p, { $0.kind == .codeField })?.0, let layer = e.renderObject as? CodeFieldLayer else { return nil }
@@ -90,7 +86,7 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
     var focusedCell: Int? { entry.focused }
     var code: String { entry.code }
     var isFocused: Bool { view?.window?.firstResponder === responder }
-    var digitName: String { view?.codeFieldDigitName ?? "Digit %d of %d" }
+    var names: LoomCodeFieldNames { view?.codeFieldNames ?? LoomCodeFieldNames { _ in nil } }
     private var cells: LoomCodeCells { LoomCodeCells(count: cellLayers.count, in: bounds.size) }
     private var scale: CGFloat { max(1, contentsScale) }
 
@@ -179,7 +175,7 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
     private func restyle() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let focused = (isFocused || becoming) && !locked ? focusedCell : nil
+        let focused = entry.outlined(isFocused: isFocused || becoming, locked: locked)
         for (i, cell) in cellLayers.enumerated() {
             cell.backgroundColor = palette.fill
             cell.borderColor = focused == i ? palette.accent : CGColor.clear
@@ -332,29 +328,18 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
         restyle()
     }
 
-    private static let digitKeys: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
-
     func keyDown(_ event: NSEvent) -> Bool {
-        guard !locked else {
-            if event.keyCode == 48 { view?.moveFocus(from: self, forward: !event.modifierFlags.contains(.shift)) }
-            return true
-        }
-        if isBusy, event.keyCode != 48 { return true }
-        if !event.modifierFlags.intersection([.command, .control]).isEmpty { return false }
-        if let d = CodeFieldLayer.digitKeys[event.keyCode] {
-            type(d)
-            return true
-        }
-        switch event.keyCode {
-        case 51: delete()
-        case 48: move(right: !event.modifierFlags.contains(.shift), wrap: true)
-        case 124: move(right: true, wrap: true)
-        case 123: move(right: false, wrap: true)
-        case 36, 76: invoke()
-        default:
-            guard event.characters?.isEmpty == false else { return true }
+        switch LoomCodeFieldKey(event, locked: locked, busy: isBusy) {
+        case let .digit(digit): type(digit)
+        case .delete: delete()
+        case let .move(right): move(right: right, wrap: true)
+        case .submit: invoke()
+        case let .leave(forward): view?.moveFocus(from: self, forward: forward)
+        case .refuse:
             if let i = focusedCell, i < cellLayers.count { LoomView.addShake(to: cellLayers[i]) }
             NSSound.beep()
+        case .ignore: break
+        case .pass: return false
         }
         return true
     }
@@ -414,13 +399,9 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
     }
 
     func paste() {
-        guard !locked, !isBusy, let items = NSPasteboard.general.pasteboardItems else { return }
-        for item in items {
-            let digits = (item.string(forType: .string) ?? "").compactMap { $0.unicodeScalars.first?.properties.generalCategory == .decimalNumber ? $0.wholeNumberValue : nil }
-            guard !digits.isEmpty else { continue }
-            insert(digits)
-            return
-        }
+        guard !locked, !isBusy, let items = NSPasteboard.general.pasteboardItems,
+              let digits = LoomCodeEntry.pasted(items.map { $0.string(forType: .string) ?? "" }) else { return }
+        insert(digits)
     }
 
     func insert(_ values: [Int]) {
@@ -442,10 +423,9 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
         view?.screenRect(bounds, in: self) ?? .zero
     }
 
-    func cellValue(_ index: Int) -> String {
-        guard index < digits.count, let d = digits[index] else { return "" }
-        return "\(d)"
-    }
+    func cellValue(_ index: Int) -> String { entry.text(at: index) }
+
+    func cellName(_ index: Int) -> String { names.cell(index, of: digits.count) }
 
     var accessibilityCells: [LoomCodeCellElement] { axCells }
 }
@@ -483,8 +463,7 @@ final class LoomCodeCellElement: NSAccessibilityElement {
     override func accessibilityParent() -> Any? { field?.accessibilityGroup }
     override func accessibilityRole() -> NSAccessibility.Role? { .textField }
     override func accessibilityLabel() -> String? {
-        guard let field else { return nil }
-        return String(format: field.digitName, index + 1, field.digits.count)
+        field?.cellName(index)
     }
     override func accessibilityValue() -> Any? { field?.cellValue(index) }
     override func accessibilityFrame() -> NSRect { field?.screenFrame(index) ?? .zero }
