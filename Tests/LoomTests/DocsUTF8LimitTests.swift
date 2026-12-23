@@ -47,6 +47,14 @@ final class DocsUTF8LimitTests: XCTestCase {
         }
     }
 
+    func testDocsLookupPrintsANestedMatchingSectionOnce() throws {
+        let markdown = "## Stack layout\nRows.\n### Stack layout rules\nRules.\n## Other\nText."
+        let found = try XCTUnwrap(LoomDocs.section("guide", "layout", markdown: markdown))
+        XCTAssertEqual(found.components(separatedBy: "Rules.").count - 1, 1)
+        XCTAssertTrue(found.contains("Rows."))
+        XCTAssertFalse(found.contains("Other"))
+    }
+
     func testDocsSearchTreatsTabsAndCRLFAsSeparators() throws {
         let grep = try XCTUnwrap(LoomDocs.search("scroll bottom"))
         let ranked = try XCTUnwrap(LoomDocs.lookup("search scroll bottom"))
