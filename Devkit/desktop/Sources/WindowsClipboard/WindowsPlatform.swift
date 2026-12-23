@@ -28,6 +28,7 @@ public final class WindowsPlatform: PlatformServicing {
     public var application: PlatformApplication { base.application }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
+    public var capturePermissions: PlatformCapturePermissions { base.capturePermissions }
     public var location: PlatformLocation { base.location }
     public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }

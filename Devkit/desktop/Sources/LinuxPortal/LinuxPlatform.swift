@@ -14,15 +14,16 @@ public final class LinuxPlatform: PlatformServicing {
     public let input: PlatformInput
     public let mediaControls: PlatformMediaControls
     public let location: PlatformLocation
+    public let application: PlatformApplication
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var pasteboard: PlatformPasteboard { base.pasteboard }
     public var cursor: PlatformCursor { base.cursor }
     public var haptics: PlatformHaptics { base.haptics }
     public var sounds: PlatformSounds { base.sounds }
     public var sharing: PlatformSharing { base.sharing }
-    public var application: PlatformApplication { base.application }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
+    public var capturePermissions: PlatformCapturePermissions { base.capturePermissions }
     public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
@@ -31,7 +32,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil) {
         base = Platform.current
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace) } ?? base.workspace
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
@@ -40,6 +41,7 @@ public final class LinuxPlatform: PlatformServicing {
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input) { idle.current }
         mediaControls = media?.makeControls() ?? base.mediaControls
+        application = status.map { [base] in HostApplication(base: base.application, status: $0) } ?? base.application
     }
 
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
@@ -59,10 +61,11 @@ public final class LinuxPlatform: PlatformServicing {
         let notifications = HostNotificationBus.connect()
         let monitors = HostMonitors.connect()
         let media = HostMediaBus.connect()
+        let status = HostStatusBus.connect()
         let idle = systemIdleTime()
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media))
-        return portal != nil || notifications != nil || monitors != nil || media != nil
+        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status))
+        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil
     }
 }

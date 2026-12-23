@@ -28,6 +28,8 @@ mod surface;
 mod text;
 #[cfg(target_os = "windows")]
 mod trace;
+#[cfg(target_os = "linux")]
+mod tray;
 #[cfg(target_os = "windows")]
 mod transport;
 mod window;

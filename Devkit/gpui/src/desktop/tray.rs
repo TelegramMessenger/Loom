@@ -1,0 +1,445 @@
+use safer_ffi::prelude::*;
+use std::{
+    collections::HashMap,
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+};
+use zbus::{
+    blocking::{Connection, MessageIterator, Proxy, fdo::DBusProxy},
+    fdo, interface,
+    message::{Message, Type},
+    zvariant::{ObjectPath, OwnedValue, StructureBuilder, Value},
+};
+
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+const ITEM: &str = "org.kde.StatusNotifierItem";
+const ITEM_PATH: &str = "/StatusNotifierItem";
+const MENU: &str = "com.canonical.dbusmenu";
+const MENU_PATH: &str = "/StatusNotifierItem/Menu";
+const COUNT_LIMIT: usize = 256;
+
+const APPEARED: u32 = 0;
+const LOST: u32 = 1;
+const ACTIVATED: u32 = 2;
+const SECONDARY: u32 = 3;
+const PICKED: u32 = 4;
+const CLOSED: u32 = 5;
+
+type Event = extern "C" fn(u32, i32);
+type Pixmap = (i32, i32, Vec<u8>);
+type Properties = HashMap<String, OwnedValue>;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    id: i32,
+    parent: i32,
+    label: Option<String>,
+    checked: bool,
+    enabled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Content {
+    id: String,
+    title: String,
+    icon: String,
+    tooltip: String,
+    rows: Vec<Row>,
+}
+
+struct Tray {
+    connection: Connection,
+    event: Event,
+    name: Option<String>,
+    names: u32,
+    revision: u32,
+    staged: Vec<Row>,
+    shown: Content,
+}
+
+static TRAY: Mutex<Option<Tray>> = Mutex::new(None);
+
+fn lock() -> MutexGuard<'static, Option<Tray>> {
+    TRAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn tray<T>(f: impl FnOnce(&mut Tray) -> T) -> Option<T> {
+    lock().as_mut().map(f)
+}
+
+fn send(kind: u32, id: i32) {
+    if let Some(event) = tray(|t| t.event) {
+        event(kind, id);
+    }
+}
+
+fn owned(value: impl Into<Value<'static>>) -> Option<OwnedValue> {
+    value.into().try_into().ok()
+}
+
+impl Content {
+    fn children(&self, parent: i32) -> impl Iterator<Item = &Row> {
+        self.rows.iter().filter(move |row| row.parent == parent)
+    }
+
+    fn properties(&self, id: i32) -> Option<Properties> {
+        let mut fields = Vec::new();
+        if id != 0 {
+            let row = self.rows.iter().find(|row| row.id == id)?;
+            match &row.label {
+                None => fields.push(("type", owned("separator"))),
+                Some(label) => fields.extend([("label", owned(label.clone())), ("enabled", owned(row.enabled))]),
+            }
+            if row.checked {
+                fields.extend([("toggle-type", owned("checkmark")), ("toggle-state", owned(1i32))]);
+            }
+        }
+        if id == 0 || self.children(id).next().is_some() {
+            fields.push(("children-display", owned("submenu")));
+        }
+        Some(fields.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))).collect())
+    }
+
+    fn layout(&self, parent: i32, depth: i32) -> Option<(i32, Properties, Vec<OwnedValue>)> {
+        let own = self.properties(parent)?;
+        let children = self.children(parent).filter(|_| depth != 0).filter_map(|row| {
+            let (id, properties, children) = self.layout(row.id, depth.saturating_sub(1).max(-1))?;
+            let children: Vec<Value<'_>> = children.into_iter().map(Value::from).collect();
+            Value::from(StructureBuilder::new().add_field(id).add_field(properties).add_field(children).build().ok()?).try_into().ok()
+        });
+        Some((parent, own, children.collect()))
+    }
+}
+
+fn shown<T>(f: impl FnOnce(&Content) -> T) -> Option<T> {
+    tray(|t| f(&t.shown))
+}
+
+fn missing(id: i32) -> fdo::Error {
+    fdo::Error::InvalidArgs(format!("no menu item {id}"))
+}
+
+struct Item;
+
+#[interface(name = "org.kde.StatusNotifierItem")]
+impl Item {
+    #[zbus(property)]
+    fn category(&self) -> &str {
+        "Communications"
+    }
+
+    #[zbus(property)]
+    fn id(&self) -> String {
+        shown(|c| c.id.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn title(&self) -> String {
+        shown(|c| c.title.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "Active"
+    }
+
+    #[zbus(property)]
+    fn window_id(&self) -> i32 {
+        0
+    }
+
+    #[zbus(property)]
+    fn icon_name(&self) -> String {
+        shown(|c| c.icon.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn overlay_icon_name(&self) -> &str {
+        ""
+    }
+
+    #[zbus(property)]
+    fn attention_icon_name(&self) -> &str {
+        ""
+    }
+
+    #[zbus(property)]
+    fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
+        let (title, text) = shown(|c| (c.title.clone(), c.tooltip.clone())).unwrap_or_default();
+        (String::new(), Vec::new(), title, text)
+    }
+
+    #[zbus(property)]
+    fn item_is_menu(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn menu(&self) -> ObjectPath<'static> {
+        ObjectPath::from_static_str_unchecked(MENU_PATH)
+    }
+
+    fn activate(&self, _x: i32, _y: i32) {
+        send(ACTIVATED, 0);
+    }
+
+    fn secondary_activate(&self, _x: i32, _y: i32) {
+        send(SECONDARY, 0);
+    }
+
+    fn context_menu(&self, _x: i32, _y: i32) {}
+
+    fn scroll(&self, _delta: i32, _orientation: &str) {}
+}
+
+struct Menu;
+
+#[interface(name = "com.canonical.dbusmenu")]
+impl Menu {
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        3
+    }
+
+    #[zbus(property)]
+    fn text_direction(&self) -> &str {
+        "ltr"
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "normal"
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    #[zbus(out_args("revision", "layout"))]
+    fn get_layout(&self, parent_id: i32, recursion_depth: i32, _property_names: Vec<String>) -> fdo::Result<(u32, (i32, Properties, Vec<OwnedValue>))> {
+        tray(|t| Some((t.revision, t.shown.layout(parent_id, recursion_depth)?))).flatten().ok_or_else(|| missing(parent_id))
+    }
+
+    fn get_group_properties(&self, ids: Vec<i32>, _property_names: Vec<String>) -> Vec<(i32, Properties)> {
+        shown(|c| {
+            let ids = if ids.is_empty() { std::iter::once(0).chain(c.rows.iter().map(|row| row.id)).collect() } else { ids };
+            ids.into_iter().take(COUNT_LIMIT + 1).filter_map(|id| Some((id, c.properties(id)?))).collect()
+        })
+        .unwrap_or_default()
+    }
+
+    fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedValue> {
+        shown(|c| c.properties(id)?.remove(name)).flatten().ok_or_else(|| missing(id))
+    }
+
+    fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
+        if event_id == "clicked" {
+            send(PICKED, id);
+        }
+    }
+
+    #[zbus(out_args("id_errors"))]
+    fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+        for (id, name, _, _) in events.into_iter().take(COUNT_LIMIT) {
+            if name == "clicked" {
+                send(PICKED, id);
+            }
+        }
+        Vec::new()
+    }
+
+    fn about_to_show(&self, _id: i32) -> bool {
+        false
+    }
+
+    #[zbus(out_args("updates_needed", "id_errors"))]
+    fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+        Default::default()
+    }
+}
+
+fn has_tray(connection: &Connection) -> bool {
+    Proxy::new(connection, WATCHER, WATCHER_PATH, WATCHER).and_then(|watcher| watcher.get_property("IsStatusNotifierHostRegistered")).unwrap_or(false)
+}
+
+fn changes(message: &Message) -> &'static [u32] {
+    let header = message.header();
+    if message.message_type() != Type::Signal {
+        return &[];
+    }
+    match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
+        (Some(WATCHER), Some("StatusNotifierHostRegistered")) => &[APPEARED],
+        (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if header.sender().is_some_and(|name| name.as_str() == "org.freedesktop.DBus") => {
+            match message.body().deserialize::<(String, String, String)>() {
+                Ok((name, _, new)) if name == WATCHER && new.is_empty() => &[LOST],
+                Ok((name, _, _)) if name == WATCHER => &[LOST, APPEARED],
+                _ => &[],
+            }
+        }
+        _ => &[],
+    }
+}
+
+fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
+    let messages = MessageIterator::from(&connection);
+    let bus = DBusProxy::new(&connection)?;
+    let rules = [
+        format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostRegistered'"),
+        format!("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{WATCHER}'"),
+    ];
+    for rule in &rules {
+        bus.add_match_rule(rule.as_str().try_into()?)?;
+    }
+    *lock() = Some(Tray { connection: connection.clone(), event, name: None, names: 0, revision: 0, staged: Vec::new(), shown: Content::default() });
+    thread::Builder::new().name("loom-tray".into()).spawn(move || {
+        for message in messages {
+            let Ok(message) = message else { break };
+            for change in changes(&message) {
+                if *change == LOST || has_tray(&connection) {
+                    event(*change, 0);
+                }
+            }
+        }
+        lock().take();
+        event(CLOSED, 0);
+    })?;
+    Ok(())
+}
+
+fn export(connection: &Connection, name: &str) -> zbus::Result<()> {
+    connection.object_server().at(ITEM_PATH, Item)?;
+    connection.object_server().at(MENU_PATH, Menu)?;
+    connection.request_name(name)
+}
+
+#[ffi_export]
+pub fn loom_tray_connect(event: extern "C" fn(u32, i32)) -> bool {
+    lock().is_none() && Connection::session().and_then(|connection| connect(connection, event)).is_ok()
+}
+
+#[ffi_export]
+pub fn loom_tray_separator(id: i32, parent: i32) {
+    tray(|t| t.staged.push(Row { id, parent, label: None, checked: false, enabled: true }));
+}
+
+#[ffi_export]
+pub fn loom_tray_command(id: i32, parent: i32, label: char_p::Ref<'_>, checked: bool, enabled: bool) {
+    tray(|t| t.staged.push(Row { id, parent, label: Some(label.to_string()), checked, enabled }));
+}
+
+#[ffi_export]
+pub fn loom_tray_publish(id: char_p::Ref<'_>, title: char_p::Ref<'_>, icon: char_p::Ref<'_>, tooltip: char_p::Ref<'_>) {
+    let Some((connection, old, new, revision)) = tray(|t| {
+        let rows = std::mem::take(&mut t.staged);
+        let new = Content { id: id.to_string(), title: title.to_string(), icon: icon.to_string(), tooltip: tooltip.to_string(), rows };
+        let old = std::mem::replace(&mut t.shown, new.clone());
+        t.revision = t.revision.wrapping_add(1);
+        t.name.is_some().then(|| (t.connection.clone(), old, new, t.revision))
+    })
+    .flatten() else {
+        return;
+    };
+    let changed = [("NewIcon", old.icon != new.icon), ("NewToolTip", old.tooltip != new.tooltip)];
+    let sent = changed
+        .into_iter()
+        .filter(|(_, changed)| *changed)
+        .try_for_each(|(signal, _)| connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, signal, &()))
+        .and_then(|()| if old.rows == new.rows { Ok(()) } else { connection.emit_signal(None::<&str>, MENU_PATH, MENU, "LayoutUpdated", &(revision, 0i32)) });
+    if let Err(e) = sent {
+        eprintln!("Loom tray: {e}");
+    }
+}
+
+fn register() -> zbus::Result<bool> {
+    let Some((connection, name, fresh)) = tray(|t| {
+        let fresh = t.name.is_none();
+        if fresh {
+            t.names += 1;
+        }
+        let name = t.name.get_or_insert_with(|| format!("{ITEM}-{}-{}", std::process::id(), t.names)).clone();
+        (t.connection.clone(), name, fresh)
+    }) else {
+        return Ok(false);
+    };
+    if fresh {
+        export(&connection, &name)?;
+    }
+    if !has_tray(&connection) {
+        return Ok(false);
+    }
+    Proxy::new(&connection, WATCHER, WATCHER_PATH, WATCHER)?.call_method("RegisterStatusNotifierItem", &(name,))?;
+    Ok(true)
+}
+
+#[ffi_export]
+pub fn loom_tray_register() -> bool {
+    register().unwrap_or_else(|e| {
+        eprintln!("Loom tray: {e}");
+        false
+    })
+}
+
+#[ffi_export]
+pub fn loom_tray_withdraw() {
+    let Some((connection, name)) = tray(|t| {
+        t.shown = Content::default();
+        t.name.take().map(|name| (t.connection.clone(), name))
+    })
+    .flatten() else {
+        return;
+    };
+    let server = connection.object_server();
+    let removed = connection.release_name(name).and(server.remove::<Menu, _>(MENU_PATH)).and(server.remove::<Item, _>(ITEM_PATH));
+    if let Err(e) = removed {
+        eprintln!("Loom tray: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: i32, parent: i32, label: Option<&str>, checked: bool) -> Row {
+        Row { id, parent, label: label.map(str::to_owned), checked, enabled: true }
+    }
+
+    fn content() -> Content {
+        let rows = vec![row(7, 0, Some("Mute"), true), row(8, 0, None, false), row(9, 0, Some("Accounts"), false), row(12, 9, Some("First"), false)];
+        Content { rows, ..Content::default() }
+    }
+
+    fn names(id: i32) -> Option<Vec<String>> {
+        let mut names: Vec<_> = content().properties(id)?.into_keys().collect();
+        names.sort();
+        Some(names)
+    }
+
+    #[test]
+    fn rows_have_the_ids_they_were_published_with() {
+        assert_eq!(names(0).unwrap(), ["children-display"]);
+        assert_eq!(names(7).unwrap(), ["enabled", "label", "toggle-state", "toggle-type"]);
+        assert_eq!(names(8).unwrap(), ["type"]);
+        assert_eq!(names(9).unwrap(), ["children-display", "enabled", "label"]);
+        assert_eq!(names(12).unwrap(), ["enabled", "label"]);
+        for id in [1, 10, -1, i32::MIN, i32::MAX] {
+            assert_eq!(names(id), None);
+        }
+    }
+
+    #[test]
+    fn the_layout_stops_at_the_requested_depth() {
+        fn nested(parent: i32, depth: i32) -> Option<Vec<usize>> {
+            let (_, _, children) = content().layout(parent, depth)?;
+            let count = |child: OwnedValue| Some(<(i32, Properties, Vec<OwnedValue>)>::try_from(child).ok()?.2.len());
+            Some(children.into_iter().filter_map(count).collect())
+        }
+        assert_eq!(nested(0, -1).unwrap(), [0, 0, 1]);
+        assert_eq!(nested(0, 2).unwrap(), [0, 0, 1]);
+        assert_eq!(nested(0, 1).unwrap(), [0, 0, 0]);
+        assert!(nested(0, 0).unwrap().is_empty());
+        assert_eq!(nested(9, -1).unwrap(), [0]);
+        assert_eq!(nested(1, -1), None);
+    }
+}

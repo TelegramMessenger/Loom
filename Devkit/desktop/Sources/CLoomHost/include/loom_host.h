@@ -186,6 +186,12 @@ void loom_player_publish(const char *_Nonnull status, double rate, const char *_
 bool loom_player_register(void);
 void loom_player_seeked(int64_t position);
 void loom_player_withdraw(void);
+bool loom_tray_connect(void (*_Nonnull event)(uint32_t kind, int32_t id));
+void loom_tray_separator(int32_t id, int32_t parent);
+void loom_tray_command(int32_t id, int32_t parent, const char *_Nonnull label, bool checked, bool enabled);
+void loom_tray_publish(const char *_Nonnull id, const char *_Nonnull title, const char *_Nonnull icon, const char *_Nonnull tooltip);
+bool loom_tray_register(void);
+void loom_tray_withdraw(void);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;
