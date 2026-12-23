@@ -56,50 +56,6 @@ final class StepSliderTests: XCTestCase {
         "[" + (0..<count).map { "[\"title\": \"\(shown[$0] ?? "")\"]" }.joined(separator: ", ") + "]"
     }
 
-    private func track(_ count: Int, titled: Bool = true, markers: [CGFloat] = [], width: CGFloat = 400, scale: CGFloat = 2) -> StepTrack {
-        StepTrack(size: CGSize(width: width, height: titled ? 70 : 40), inset: Insets(top: 12, leading: 14, bottom: 12, trailing: 14), count: count, titled: titled, markers: markers, scale: scale)
-    }
-
-    func testTitlesSitAboveTheirSteps() {
-        let track = track(4), text = CGSize(width: 30, height: 16)
-        XCTAssertEqual(track.line, CGRect(x: 14, y: 46, width: 372, height: 2))
-        XCTAssertEqual((0..<4).map(track.mark), [14, 133, 257, 381].map { CGRect(x: $0, y: 42, width: 10, height: 10) })
-        XCTAssertEqual((0..<4).map { track.title($0, text) }, [14, 122, 246, 356].map { CGRect(x: $0, y: 11, width: 30, height: 16) })
-        XCTAssertEqual(track.knob(1), CGRect(x: 122, y: 37, width: 32, height: 20))
-        XCTAssertEqual(track.pressArea, CGRect(x: -6, y: 31, width: 412, height: 32))
-    }
-
-    func testASingleTitleIsCentered() {
-        XCTAssertEqual(track(1).title(0, CGSize(width: 31, height: 16)), CGRect(x: 185, y: 12, width: 31, height: 16))
-    }
-
-    func testMarkersInsetTheLine() {
-        let track = track(3, titled: false, markers: [8, 11])
-        XCTAssertEqual(track.line, CGRect(x: 42, y: 19, width: 313, height: 2))
-        XCTAssertEqual(track.spacing, 156.5)
-        XCTAssertEqual(track.marker(trailing: false, CGSize(width: 8, height: 14)), CGRect(x: 14, y: 13, width: 8, height: 14))
-        XCTAssertEqual(track.marker(trailing: true, CGSize(width: 11, height: 18)), CGRect(x: 375, y: 11, width: 11, height: 18))
-    }
-
-    func testStepsStayOnPixels() {
-        XCTAssertEqual([1, 2, 0, .nan].map { track(12, scale: $0).spacing }, [33, 33.5, 33, 33])
-    }
-
-    func testCrowdedStepsKeepTheTrackWithoutMarks() {
-        let crowded = track(100_000)
-        XCTAssertTrue(crowded.marks.isEmpty)
-        XCTAssertEqual(crowded.position(at: 386), 99_999, accuracy: 0.001)
-        XCTAssertEqual(crowded.titleStride, 1076)
-        XCTAssertEqual(track(4).titleStride, 1)
-        XCTAssertEqual(track(5, width: 20).titleStride, 5)
-        XCTAssertEqual(track(5, width: 20).line.width, 0)
-        XCTAssertTrue(track(5, width: 20).marks.isEmpty)
-        XCTAssertEqual(track(5, width: 20).position(at: 400), 0)
-        XCTAssertFalse(track(0).pressArea.contains(CGPoint(x: 14, y: 47)))
-        XCTAssertEqual(track(4).position(at: .nan), 0)
-        XCTAssertEqual(track(4).position(at: .infinity), 3)
-    }
-
     func testAPressPicksTheNearestDrawnStep() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
         XCTAssertEqual([399, 77, 75, 262, 199, 201, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])

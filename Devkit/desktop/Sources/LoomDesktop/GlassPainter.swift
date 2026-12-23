@@ -224,9 +224,6 @@ extension Painter {
         return glass.lens(e, rect: rect, progress: progress, dark: false)
     }
 
-    static let stepThumb = CGSize(width: 32, height: 20)
-    static let liftedStepThumb = CGSize(width: 46, height: 28)
-
     func drawGlassStep(_ e: Element, _ c: Canvas, _ knob: CGRect) -> Bool {
         guard let lens = liveLens(e) else { return false }
         return drawLens(lens, e, c, around: CGPoint(x: knob.midX, y: knob.midY)) && lens.lifted

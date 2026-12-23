@@ -172,7 +172,7 @@ extension LoomAccessibilityHost {
         case .slider, .progress:
             info.value = explicit != .null ? .text(explicit.text) : .number(style.value)
         case .stepSlider:
-            let options = LoomStepOption.read(style.steps).options
+            let options = LoomStepOption.read(style.steps)
             if info.label.isEmpty { info.label = [options.first, options.last].compactMap { $0?.label }.joined(separator: " \u{2013} ") }
             let index = shownStep(of: e, count: options.count)
             info.value = explicit != .null ? .text(explicit.text) : options.indices.contains(index) ? .text(options[index].label) : nil

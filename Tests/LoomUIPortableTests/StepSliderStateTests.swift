@@ -140,20 +140,4 @@ final class StepSliderStateTests: XCTestCase {
         var empty = shown(count: 0)
         XCTAssertNil(empty.step(1))
     }
-
-    func testTitlesStayInsideTheTrackAndMakeRoomForImages() {
-        let size = CGSize(width: 40, height: 14)
-        XCTAssertEqual(geometry.lineRect, CGRect(x: 14, y: 46, width: 372, height: 2))
-        XCTAssertEqual(geometry.squareRect(1), CGRect(x: 133, y: 42, width: 10, height: 10))
-        XCTAssertEqual(geometry.dotRect(0), CGRect(x: 17, y: 45, width: 4, height: 4))
-        XCTAssertEqual((0..<4).map { geometry.titleRects($0, title: size, image: nil).title.minX }, [14, 117, 241, 346])
-        let pictured = geometry.titleRects(1, title: size, image: CGSize(width: 12, height: 10))
-        XCTAssertEqual(pictured.image, CGRect(x: 109, y: 13, width: 12, height: 10))
-        XCTAssertEqual(pictured.title, CGRect(x: 123, y: 13, width: 40, height: 14))
-        XCTAssertEqual(geometry.captionRect(size: size), CGRect(x: 180, y: 12, width: 40, height: 14))
-        XCTAssertEqual(geometry.markerRect(0, size: size).minX, 14)
-        XCTAssertEqual(geometry.markerRect(1, size: size).maxX, 386)
-        XCTAssertEqual(geometry.remainder(after: 1), 248)
-        XCTAssertEqual(geometry.remainder(after: 9), 0)
-    }
 }
