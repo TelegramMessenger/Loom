@@ -156,8 +156,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         didSet { noteImageVisibility() }
     }
     var imageReleaseTimer: Timer?
-    var imageReleaseGeneration = 0
-    var pendingImageRelease: [(layer: ImageLayer, image: CGImage)] = []
+    var imageRelease = LoomImageReleaseCycle<(layer: ImageLayer, image: CGImage)>()
     public var passesThroughUnpainted = false
     public var hitTestRegions: [CGRect]?
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -1427,7 +1426,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         self.models = models
         storedTrust = trust
         let usesScreenScale = (native != nil || images != nil) && (theme.images == nil || theme.imageScale != nil)
-        let pipeline = LoomPipeline(document: document, theme: tokenTheme, root: content, trust: trust, images: images, hostedLayers: layers,
+        let pipeline = LoomPipeline(document: document, theme: tokenTheme, renderer: Renderer(theme: tokenTheme, root: content), trust: trust, images: images, hostedLayers: layers,
                                     hostTextRegistry: hostTextRegistry, fractionalFrames: contextInk != nil,
                                     scale: usesScreenScale ? NSScreen.main?.backingScaleFactor ?? 2 : nil, pagers: false)
         self.pipeline = pipeline
@@ -1482,7 +1481,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             layerUsesCoreImageFilters = true
             layerContentsRedrawPolicy = .never
         }
-        LoomPipeline.prepareContentLayer(content)
+        Renderer.prepareContentLayer(content)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         if contextInk == nil { layer?.addSublayer(content) }
         runtime.delegate = self
@@ -5234,6 +5233,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private var prefetchScheduled = false
     private var prefetchPending = false
+    private var prefetchSettled = false
     var hasPendingPrefetch: Bool { prefetchPending || prefetchScheduled }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
 
@@ -5241,9 +5241,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
         prefetchScheduled = true
         let pass: () -> Void = { [weak self] in self?.prefetchPass() }
-        if LoomFrameCommit.deferWork(pass) { return }
+        let requestsFrame = prefetchSettled
+        if LoomFrameCommit.deferWork(requestsFrame: requestsFrame, pass) { return }
         RunLoop.main.perform(inModes: [.common]) {
-            if LoomFrameCommit.deferWork(pass) { return }
+            if LoomFrameCommit.deferWork(requestsFrame: requestsFrame, pass) { return }
             pass()
         }
     }
@@ -5308,6 +5309,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         guard finishLazyRowRemovals(removed) else { return }
+        if !prefetchPending { prefetchSettled = true }
         schedulePrefetch()
     }
 
@@ -7156,7 +7158,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let (e, local) = target { (e.renderObject as? ChartLayer)?.hover(at: local) }
         }
         if renderer.chartPreviews.count > 0, let p, let (e, local) = hit(runtime.root, p, { $0.kind == .chartPreview }), let l = e.renderObject as? ChartPreviewLayer, let cursor = l.cursor(at: local) {
-            cursor.set()
+            LoomView.cursor(named: cursor)?.set()
         }
     }
 }

@@ -291,17 +291,12 @@ fn retire_idle(store: &mut Store) {
     for media in &mut store.items {
         if media.painted {
             media.idle = 0;
-            let stale: Vec<_> = media
-                .prepared
-                .keys()
-                .copied()
-                .filter(|key| !media.used.contains(key))
-                .collect();
-            for key in stale {
-                if let Some(image) = media.prepared.remove(&key) {
-                    store.retired.push(image);
-                }
-            }
+            store.retired.extend(
+                media
+                    .prepared
+                    .extract_if(|key, _| !media.used.contains(key))
+                    .map(|(_, image)| image),
+            );
         } else {
             media.idle = media.idle.saturating_add(1);
             if media.idle >= crate::budget::PREPARED_IDLE_SWEEPS {
@@ -863,5 +858,43 @@ pub mod tests {
             assert!(STORE.with_borrow(|s| s.items[0].prepared.len()) <= crate::budget::PREPARED_COPY_CAP);
         }
         reset();
+    }
+
+    #[test]
+    fn retire_idle_moves_unused_prepared_variants_to_retired_and_keeps_used_ones() {
+        let kept_a = dummy_image(2, 2);
+        let kept_b = dummy_image(2, 2);
+        let stale_a = dummy_image(2, 2);
+        let stale_b = dummy_image(2, 2);
+        let stale_a_ptr = Arc::as_ptr(&stale_a);
+        let stale_b_ptr = Arc::as_ptr(&stale_b);
+        let mut store = Store::default();
+        store.items.push(Media {
+            prepared: HashMap::from([
+                ((0, 255), Arc::clone(&kept_a)),
+                ((0x3390ecff, 255), Arc::clone(&kept_b)),
+                ((0, 128), stale_a),
+                ((0xff0000ff, 64), stale_b),
+            ]),
+            used: HashSet::from([(0, 255), (0x3390ecff, 255)]),
+            painted: true,
+            idle: 5,
+            ..Media::default()
+        });
+        retire_idle(&mut store);
+        let media = &store.items[0];
+        assert_eq!(media.idle, 0);
+        assert!(!media.painted);
+        assert!(media.used.is_empty());
+        assert_eq!(media.prepared.len(), 2);
+        assert!(Arc::ptr_eq(&media.prepared[&(0, 255)], &kept_a));
+        assert!(Arc::ptr_eq(&media.prepared[&(0x3390ecff, 255)], &kept_b));
+        assert_eq!(store.retired.len(), 2);
+        assert!(store.retired.iter().all(|img| Arc::strong_count(img) == 1));
+        let mut retired_ptrs: Vec<_> = store.retired.iter().map(Arc::as_ptr).collect();
+        let mut expected_ptrs = vec![stale_a_ptr, stale_b_ptr];
+        retired_ptrs.sort();
+        expected_ptrs.sort();
+        assert_eq!(retired_ptrs, expected_ptrs);
     }
 }

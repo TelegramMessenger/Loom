@@ -36,6 +36,72 @@ final class MenuSubtreeTests: XCTestCase {
         guard case .schedule(0)? = LoomMenuSubtree.arm(0, current: nil, entries: entries, handlesHover: true) else { return XCTFail() }
     }
 
+    func testActivationDistinguishesMousePicksFromKeyboardSubmenus() {
+        var entry = LoomMenuEntry(title: "Move")
+        XCTAssertEqual(LoomMenuSubtree.activation(entry, byMouse: false), .pick)
+        entry.loadSubmenu = { _ in }
+        XCTAssertEqual(LoomMenuSubtree.activation(entry, byMouse: true), .submenu(.pointer))
+        entry.picksWithSubmenu = true
+        XCTAssertEqual(LoomMenuSubtree.activation(entry, byMouse: true), .pick)
+        XCTAssertEqual(LoomMenuSubtree.activation(entry, byMouse: false), .submenu(.keyboard))
+        entry.enabled = false
+        XCTAssertEqual(LoomMenuSubtree.activation(entry, byMouse: true), .ignore)
+        entry.enabled = true
+        entry.inert = true
+        XCTAssertEqual(LoomMenuSubtree.activation(entry, byMouse: false), .ignore)
+        XCTAssertEqual(LoomMenuSubtree.activation(.init(title: "", separator: true), byMouse: true), .ignore)
+    }
+
+    func testSubmenuLoadConsumesOnlyItsOwnRequestAndChecksTheCurrentEntry() {
+        let items = [LoomMenuEntry(title: "Folder")]
+        let row = LoomMenuEntry(title: "Move", loadSubmenu: { _ in })
+        let earlier = LoomMenuSubtree.SubmenuLoad(row: 0, entry: row, keyboardRevision: 0)
+        let pending = LoomMenuSubtree.SubmenuLoad(row: 0, entry: row, keyboardRevision: 0)
+        var loading: LoomMenuSubtree.SubmenuLoad? = pending
+        XCTAssertFalse(earlier.accept(items, in: [row], loading: &loading))
+        XCTAssertTrue(loading === pending)
+        XCTAssertFalse(pending.accept([], in: [row], loading: &loading))
+        XCTAssertNil(loading)
+        let replacements: [[LoomMenuEntry]] = [[], [.init(title: "Move")], [.init(title: "Mute", submenu: items)]]
+        for entries in replacements {
+            loading = pending
+            XCTAssertFalse(pending.accept(items, in: entries, loading: &loading))
+            XCTAssertNil(loading)
+        }
+        loading = pending
+        XCTAssertTrue(pending.accept(items, in: [row], loading: &loading))
+        XCTAssertFalse(pending.accept(items, in: [row], loading: &loading))
+    }
+
+    func testSubmenuLoadFollowsTheSourceAcrossRenamesWithoutRetainingIt() {
+        weak var original: NSObject?
+        let pending: LoomMenuSubtree.SubmenuLoad
+        do {
+            let source = NSObject()
+            original = source
+            pending = LoomMenuSubtree.SubmenuLoad(row: 0, entry: .init(title: "Move", source: source), keyboardRevision: 0)
+            let items = [LoomMenuEntry(title: "Folder")]
+            var loading: LoomMenuSubtree.SubmenuLoad? = pending
+            XCTAssertFalse(pending.accept(items, in: [.init(title: "Move", submenu: items, source: NSObject())], loading: &loading))
+            loading = pending
+            XCTAssertTrue(pending.accept(items, in: [.init(title: "Folders", submenu: items, source: source)], loading: &loading))
+        }
+        withExtendedLifetime(pending) { XCTAssertNil(original) }
+    }
+
+    func testSubmenuFocusIgnoresThePointerAfterKeyboardNavigation() {
+        let pending = LoomMenuSubtree.SubmenuLoad(row: 2, entry: .init(title: "Move"), keyboardRevision: 4)
+        func unexpectedLookup() -> Int? {
+            XCTFail("The keyboard revision changed")
+            return 2
+        }
+        XCTAssertEqual(pending.focus(keyboardRevision: 4, hovered: 2, selected: 2), .pointer)
+        XCTAssertEqual(pending.focus(keyboardRevision: 4, hovered: 0, selected: 2), .keyboard)
+        XCTAssertEqual(pending.focus(keyboardRevision: 5, hovered: unexpectedLookup(), selected: 2), .keyboard)
+        XCTAssertNil(pending.focus(keyboardRevision: 5, hovered: unexpectedLookup(), selected: 0))
+        XCTAssertNil(pending.focus(keyboardRevision: 4, hovered: nil, selected: nil))
+    }
+
     func testPointerMovesDropTheKeyboardSelectionAndSwitchSubmenus() {
         let branch = [LoomMenuEntry(title: "Leaf")]
         let entries = [LoomMenuEntry(title: "Copy"), LoomMenuEntry(title: "Move", submenu: branch), LoomMenuEntry(title: "Mute", enabled: false, submenu: branch)]

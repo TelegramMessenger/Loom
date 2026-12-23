@@ -60,6 +60,20 @@ final class TimeSourceTests: XCTestCase {
         XCTAssertTrue(clock.entries.allSatisfy(\.cancelled))
     }
 
+    func testVeryLongClockIntervalsDoNotTrap() {
+        let cancel = LoomStandardLibrary.clock(intervalMs: 100_000_000_000_000, aligned: false) { true }
+        cancel()
+    }
+
+    func testClockFactoryReceivesClampedIntervals() {
+        let clock = ManualClock()
+        LoomStandardLibrary.clockFactory = clock.make
+        defer { LoomStandardLibrary.clockFactory = nil }
+        let cancel = LoomStandardLibrary.clock(intervalMs: 100_000_000_000_000, aligned: false) { true }
+        cancel()
+        XCTAssertEqual(clock.entries.first?.intervalMs, LoomStandardLibrary.maximumClockIntervalSeconds * 1000)
+    }
+
     #if canImport(Darwin)
     func testAlignedClockFiresWhenTheSystemClockChangesUntilCancelled() {
         var fired = 0

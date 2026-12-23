@@ -16,6 +16,42 @@ struct LoomMenuSizing {
 }
 
 enum LoomMenuSubtree {
+    enum SubmenuFocus { case pointer, keyboard }
+    enum Activation: Equatable { case ignore, pick, submenu(SubmenuFocus) }
+
+    static func activation(_ entry: LoomMenuEntry, byMouse: Bool) -> Activation {
+        guard entry.selectable, entry.enabled else { return .ignore }
+        if entry.hasSubmenu, !(byMouse && entry.picksWithSubmenu) {
+            return .submenu(byMouse ? .pointer : .keyboard)
+        }
+        return .pick
+    }
+
+    final class SubmenuLoad {
+        let row: Int
+        private let title: String
+        private weak var source: AnyObject?
+        private let keyboardRevision: Int
+
+        init(row: Int, entry: LoomMenuEntry, keyboardRevision: Int) {
+            self.row = row
+            title = entry.title
+            source = entry.source
+            self.keyboardRevision = keyboardRevision
+        }
+
+        func accept(_ submenu: [LoomMenuEntry], in entries: [LoomMenuEntry], loading: inout SubmenuLoad?) -> Bool {
+            guard loading === self else { return false }
+            loading = nil
+            return !submenu.isEmpty && entries.indices.contains(row) && entries[row].opensSubmenu(titled: title, from: source)
+        }
+
+        func focus(keyboardRevision: Int, hovered: @autoclosure () -> Int?, selected: @autoclosure () -> Int?) -> SubmenuFocus? {
+            if self.keyboardRevision == keyboardRevision, hovered() == row { return .pointer }
+            return selected() == row ? .keyboard : nil
+        }
+    }
+
     static func replaceSubmenu(_ list: inout [LoomMenuEntry], source: AnyObject, with entries: [LoomMenuEntry]) -> Bool {
         var found = false
         for index in list.indices {

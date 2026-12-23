@@ -5,7 +5,7 @@ import LoomCore
 @_exported import enum LoomCore.LoomMenuNavigation
 
 public final class LoomMenuShadowLayer: CALayer {
-    static let inset: CGFloat = 40
+    static let inset = LoomMenuPlacement.shadowInset
 
     private let shadow = CALayer()
     private let cutout = CAShapeLayer()
@@ -29,7 +29,7 @@ public final class LoomMenuShadowLayer: CALayer {
 
     func animateOutline(_ frames: [CGRect], radius: CGFloat, times: [NSNumber], duration: Double) {
         let paths = frames.map { rect in
-            let corner = min(radius, rect.width / 2, rect.height / 2)
+            let corner = LoomMenuPanelLayout.corner(radius, in: rect)
             return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
         }
         let masks = paths.map { shape -> CGPath in
@@ -182,15 +182,18 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             guard let self else { return hit }
             guard self.clipsContentHitsToReveal, hit === self.content || hit.isDescendant(of: self.content) else { return hit }
             let local = self.view.convert(point, from: self.view.superview)
-            let collapsed = self.backdrop == .glass || self.backdropRect == self.bodyRect ? nil : self.backdropRect
-            if let collapsed, !collapsed.contains(local) { return self.view }
-            let contentPoint = self.content.convert(local, from: self.view)
-            if self.content.layer?.mask?.presentation()?.frame.contains(contentPoint) != false { return hit }
-            if collapsed != nil { return self.view }
-            for sibling in self.view.subviews.reversed() where sibling !== self.content && !self.content.isDescendant(of: sibling) {
-                if let fallback = sibling.hitTest(local) { return fallback }
+            switch LoomMenuPanelLayout.hit(at: local, body: self.bodyRect, backdrop: self.backdropRect, glass: self.backdrop == .glass,
+                                           revealed: self.content.layer?.mask?.presentation()?.frame.contains(self.content.convert(local, from: self.view)) != false) {
+            case .content:
+                return hit
+            case .panel:
+                return self.view
+            case .siblings:
+                for sibling in self.view.subviews.reversed() where sibling !== self.content && !self.content.isDescendant(of: sibling) {
+                    if let fallback = sibling.hitTest(local) { return fallback }
+                }
+                return self.view
             }
-            return self.view
         }
         view.identifier = Self.identifier
         view.autoresizesSubviews = false
@@ -251,23 +254,21 @@ public final class LoomMenuPanel: LoomPresentationSlot {
     override func resize(from previous: CGSize) { relayout() }
 
     private func relayout() {
-        let bounds = self.bounds
-        let body = bodyRect ?? bounds
-        let backdrop = backdropRect ?? body
-        let shape = backdropRect ?? bounds
-        glassClip?.frame = backdrop
-        effect?.frame = glassClip == nil ? backdrop : NSRect(origin: .zero, size: backdrop.size)
-        contentHost?.frame = NSRect(origin: .zero, size: backdrop.size)
-        let contentRect = contentHost == nil ? body : body.offsetBy(dx: -backdrop.minX, dy: -backdrop.minY)
-        fill.frame = contentRect
-        content.frame = contentRect
+        let layout = LoomMenuPanelLayout(bounds: bounds, body: bodyRect, backdrop: backdropRect,
+                                         clipsBackdrop: glassClip != nil, hostsContent: contentHost != nil)
+        let shape = layout.shape
+        glassClip?.frame = layout.backdrop
+        effect?.frame = layout.effect
+        contentHost?.frame = layout.contentHost
+        fill.frame = layout.content
+        content.frame = layout.content
         let outline = CGPath(roundedRect: shape, cornerWidth: radius, cornerHeight: radius, transform: nil)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shadowLayer?.update(shape: outline, in: shape)
         if hasRim {
             rimLayer.frame = shape
-            hairlineLayer.frame = shape.insetBy(dx: -0.5, dy: -0.5)
+            hairlineLayer.frame = layout.hairline
             hairlineLayer.cornerRadius = radius + 0.5
         }
         CATransaction.commit()
@@ -400,7 +401,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             mask.fillColor = CGColor(gray: 0, alpha: 1)
             let paths = rects.map { rect -> CGPath in
                 let local = convert(rect)
-                let corner = min(radius, local.width / 2, local.height / 2)
+                let corner = LoomMenuPanelLayout.corner(radius, in: local)
                 return CGPath(roundedRect: local, cornerWidth: corner, cornerHeight: corner, transform: nil)
             }
             mask.path = paths.last
@@ -452,8 +453,7 @@ public final class LoomMenuSurface {
         slot.view.autoresizesSubviews = false
         slot.view.addSubview(panel.view)
         slot.onResize = { [weak panel] size in
-            let inset = LoomMenuSurface.inset
-            panel?.frame = NSRect(x: inset, y: inset, width: max(0, size.width - inset * 2), height: max(0, size.height - inset * 2))
+            panel?.frame = LoomMenuPlacement.panelFrame(in: size)
         }
         slot.passThroughBackground = true
     }
@@ -644,7 +644,7 @@ public final class LoomMenuPresenter {
         let content: LoomView
         let parentRow: Int?
         var source: AnyObject?
-        var loading: Int?
+        var loading: LoomMenuSubtree.SubmenuLoad?
         var selected: Int?
         var hovered: Int?
         var submenuTimer: Timer?
@@ -879,7 +879,7 @@ public final class LoomMenuPresenter {
         container.layer?.isOpaque = false
         let viewSize = panel.view.frame.size
         panel.view.removeFromSuperview()
-        panel.view.frame = NSRect(x: floor((frame.width - viewSize.width) / 2), y: panel.extra, width: viewSize.width, height: viewSize.height)
+        panel.view.frame = LoomMenuPlacement.topPanelContentFrame(in: frame, content: viewSize, extra: panel.extra)
         container.addSubview(panel.view)
         window.contentView?.addSubview(container, positioned: .below, relativeTo: level.surface.slot.view)
         topPanelHost = container
@@ -927,10 +927,7 @@ public final class LoomMenuPresenter {
     private func fitHost() {
         guard let host, let content = host.contentView else { return }
         let views = content.subviews.map { (view: $0, frame: host.convertToScreen($0.frame)) }
-        let bounds = views.reduce(NSRect.null) { $0.union($1.frame) }
-        guard !bounds.isNull else { return }
-        let margin = LoomMenuShadowLayer.inset
-        let frame = bounds.insetBy(dx: -margin, dy: -margin).integral
+        guard let frame = LoomMenuPlacement.hostFrame(containing: views.map { $0.frame }) else { return }
         guard host.frame != frame else { return }
         host.setFrame(frame, display: false)
         for (view, rect) in views {
@@ -966,9 +963,7 @@ public final class LoomMenuPresenter {
         let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: screen.visibleFrame.height, entries: entries)
         let panel = LoomMenuPanel(content: content, backdrop: style.backdrop, dark: style.dark, fill: style.fill, scale: screen.backingScaleFactor, cornerRadius: style.cornerRadius, rim: style.rim, shadow: style.backdrop == .glass && LoomMenuPanel.supportsGlass ? .glassMenu : .menu)
         let surface = LoomMenuSurface(panel: panel)
-        let inset = LoomMenuSurface.inset
-        let frame = NSRect(x: 0, y: 0, width: size.width + inset * 2, height: size.height + inset * 2)
-        surface.frame = frame
+        surface.frame = CGRect(origin: .zero, size: LoomMenuPlacement.surfaceSize(content: size))
         let window = host ?? makeHost()
         window.contentView?.addSubview(surface.slot.view)
         let level = Level(entries: entries, window: window, surface: surface, content: content, parentRow: parentRow)
@@ -1274,13 +1269,12 @@ public final class LoomMenuPresenter {
     func activate(_ level: Level, row: Int, byMouse: Bool) {
         guard !isClosed, row >= 0, row < level.entries.count else { return }
         let entry = level.entries[row]
-        guard entry.selectable, entry.enabled else { return }
-        if entry.hasSubmenu, !(byMouse && entry.picksWithSubmenu) {
-            presentSubmenu(from: level, row: row)
-            if !byMouse, let child = levels.last, child.parentRow == row {
-                select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: self.style.keyboardSubmenus))
-            }
+        switch LoomMenuSubtree.activation(entry, byMouse: byMouse) {
+        case .ignore: return
+        case let .submenu(focus):
+            presentSubmenu(from: level, row: row, focus: focus)
             return
+        case .pick: break
         }
         let path = self.path(level, row: row)
         if let shouldPick, !shouldPick(path, entry) { return }
@@ -1407,6 +1401,13 @@ public final class LoomMenuPresenter {
         level.content.onEmit = nil
     }
 
+    private func presentSubmenu(from level: Level, row: Int, focus: LoomMenuSubtree.SubmenuFocus) {
+        presentSubmenu(from: level, row: row)
+        if focus == .keyboard, let child = levels.last, child.parentRow == row {
+            select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: style.keyboardSubmenus))
+        }
+    }
+
     func presentSubmenu(from level: Level, row: Int) {
         guard !isClosed, let index = levels.firstIndex(where: { $0 === level }) else { return }
         if index + 1 < levels.count {
@@ -1416,21 +1417,17 @@ public final class LoomMenuPresenter {
         guard let screen = level.window.screen ?? NSScreen.main, let element = level.content.element(id: "menu.\(row)") else { return }
         let entry = level.entries[row]
         if entry.submenu.isEmpty {
-            guard let load = entry.loadSubmenu, level.loading != row else { return }
-            level.loading = row
-            let revision = keyboardRevision
-            load { [weak self, weak level, title = entry.title, weak source = entry.source] entries in
-                guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }) else { return }
-                level.loading = nil
-                guard !entries.isEmpty, row < level.entries.count, level.entries[row].opensSubmenu(titled: title, from: source) else { return }
+            guard let load = entry.loadSubmenu, level.loading?.row != row else { return }
+            let pending = LoomMenuSubtree.SubmenuLoad(row: row, entry: entry, keyboardRevision: keyboardRevision)
+            level.loading = pending
+            load { [weak self, weak level] entries in
+                guard let self, let level, !self.isClosed, self.levels.contains(where: { $0 === level }),
+                      pending.accept(entries, in: level.entries, loading: &level.loading) else { return }
                 level.entries[row].submenu = entries
                 level.entries[row].loadSubmenu = nil
-                let hovered = self.keyboardRevision == revision && self.row(in: level, at: NSEvent.mouseLocation) == row
-                guard hovered || level.selected == row else { return }
-                self.presentSubmenu(from: level, row: row)
-                if !hovered, let child = self.levels.last, child.parentRow == row {
-                    self.select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: self.style.keyboardSubmenus))
-                }
+                guard let focus = pending.focus(keyboardRevision: self.keyboardRevision,
+                                                hovered: self.row(in: level, at: NSEvent.mouseLocation), selected: level.selected) else { return }
+                self.presentSubmenu(from: level, row: row, focus: focus)
             }
             return
         }

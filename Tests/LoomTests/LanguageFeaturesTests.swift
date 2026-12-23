@@ -107,6 +107,18 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("func twice(n: string) -> int = format(n)\nText(str(twice(\"a\")))"))
     }
 
+    func testAnOwnMergeRecordFunctionIsNotCheckedAsASpread() throws {
+        let runtime = LoomRuntime(document: try compile("""
+        type User { name: string }
+        state user: User = ["name": "Ann"]
+        func mergeRecord(users, options) = users[options.index]
+        on pick() { user = mergeRecord([["name": "Bo"], ["name": "Cy"]], ["index": 1]) }
+        Text("")
+        """))
+        XCTAssertTrue(runtime.handle("pick"))
+        XCTAssertEqual(runtime.value(of: "user"), .record(["name": .string("Cy")]))
+    }
+
     func testNamedSlotsUseTheirLexicalScopeAndDefaults() throws {
         let document = try compile("""
         state number = 4
@@ -557,6 +569,69 @@ final class LanguageFeaturesTests: XCTestCase {
         })) { error in
             XCTAssertTrue(String(describing: error).contains("actions.save is not a function actions exports"), "\(error)")
         }
+    }
+
+    func testLetsBeforeOneActionCallMakeAnActionFunction() throws {
+        let document = try compile(#"""
+        import format
+        import scroll
+        enum Edit { none, append(string) }
+        state items = ["a", "b"]
+        state open = false
+        state job = "4"
+        state sizes = []
+        func add(title) {
+            let item = trim(title)
+            items.append(item)
+        }
+        func addTwice(title) {
+            let doubled = title + title
+            add(doubled)
+        }
+        func addOnce(title) { addTwice(title) }
+        func drop(title) {
+            let index = indexOf(items, title)
+            items.remove(at: index)
+        }
+        func flip(count) {
+            let times = count
+            open.toggle()
+        }
+        func stop(id) {
+            let row = "row-\(id)"
+            job.cancel()
+        }
+        func jump(id) {
+            let row = "row-\(id)"
+            scroll.to(row)
+        }
+        func report(kilobytes) {
+            let bytes = kilobytes * 1024
+            emit("measured", bytes)
+        }
+        on measured(bytes) { sizes = [shown(bytes)] }
+        func shown(bytes) {
+            let whole = round(bytes)
+            format.bytes(whole)
+        }
+        func caption(bytes) {
+            let size = shown(bytes)
+            bracketed(size)
+        }
+        func bracketed(text) = "[" + text + "]"
+        func edit(title) {
+            let item = trim(title)
+            Edit.append(item)
+        }
+        on go() { add(" c "); addOnce("d"); drop("a"); flip(1); stop(1); jump(1); report(2) }
+        VStack { Text(caption(1536)); Text(match(edit(" x "), Edit.append, title => title, "none")) }
+        """#)
+        let runtime = LoomRuntime(document: document, libraries: .standard)
+        XCTAssertEqual(text(runtime), ["[1.5 KB]", "x"])
+        XCTAssertTrue(runtime.handle("go"))
+        XCTAssertEqual(runtime.value(of: "items"), .list(["b", "c", "dd"]))
+        XCTAssertEqual(runtime.value(of: "open"), .bool(true))
+        XCTAssertEqual(runtime.value(of: "sizes"), .list(["2 KB"]))
     }
 
     func testActionFunctionArgumentsAreTypeChecked() throws {

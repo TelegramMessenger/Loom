@@ -1,6 +1,5 @@
 import AppKit
 import Metal
-import CoreImage
 import LoomSIMD
 import LoomCore
 import LoomUI
@@ -1140,14 +1139,31 @@ public final class LoomScenePlugin: LoomViewPlugin {
         let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes, tiltShift: config.tiltShift != nil)
         guard dimensions.width > 0, dimensions.height > 0 else { return nil }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(dimensions.width), height: Int(dimensions.height), mipmapped: false)
+        let width = Int(dimensions.width)
+        let height = Int(dimensions.height)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .managed
         guard let texture = renderer.metal.device.makeTexture(descriptor: descriptor) else { return nil }
         let draws = stats.draws
         render(dt: 0, snapshot: texture)
-        guard stats.draws > draws, let source = CIImage(mtlTexture: texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()]) else { return nil }
-        let upright = source.transformed(by: CGAffineTransform(scaleX: 1, y: -1))
-        guard let image = CIContext(mtlDevice: renderer.metal.device).createCGImage(upright, from: upright.extent) else { return nil }
+        let rowBytes = LoomBitmap.rowBytes(width)
+        guard stats.draws > draws,
+              let total = LoomTexturePixels.bufferSize(height: height, bytesPerRow: rowBytes),
+              let buffer = renderer.metal.queue.makeCommandBuffer(),
+              let blit = buffer.makeBlitCommandEncoder() else { return nil }
+        blit.synchronize(resource: texture)
+        blit.endEncoding()
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        guard buffer.status == .completed else { return nil }
+        var pixels = [UInt8](repeating: 0, count: total)
+        texture.getBytes(&pixels, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         let still = CALayer()
         still.frame = renderer.layer.frame
         still.contents = image

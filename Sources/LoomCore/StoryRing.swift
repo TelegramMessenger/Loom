@@ -129,7 +129,8 @@ package enum LoomStoryRingMotion {
         for i in 0..<(copies?.count ?? 1) {
             let time = elapsed - Double(i) * (copies?.delay ?? 0)
             let start = trim?.sample(elapsed: time) ?? 0
-            visit(angle + Double(i) * (copies?.step ?? 0) + start * 2 * .pi, max(0, end - start) * 2 * .pi)
+            let turn = angle + Double(i) * (copies?.step ?? 0)
+            visit(turn + start * 2 * .pi, max(0, end - start) * 2 * .pi)
         }
     }
 }

@@ -47,6 +47,7 @@ final class ScrollState {
     var createdHi: CGFloat = -1
     var scrollOffset: CGPoint = CGPoint.zero
     var lazyRows: [Element?]? = nil
+    var isRegisteredLazyList = false
     var realizedLo: Int = Int.max
     var realizedHi: Int = -1
     var realizedKnown = false
@@ -1712,27 +1713,35 @@ public final class LoomRuntime {
         return lazyLists
     }
 
+    private func registerLazyList(_ list: Element) {
+        guard !list.lazyState.isRegisteredLazyList else { return }
+        list.lazyState.isRegisteredLazyList = true
+        editLazyLists { $0.append(list) }
+    }
+
+    private func retireLazyList(_ list: Element) {
+        list.lazyState.isRegisteredLazyList = false
+        discardParkedLazyRows(list)
+    }
+
     private func pruneLazyLists() {
-        guard let r = root else { return editLazyLists { $0.removeAll() } }
         let lists = lazyLists
         var kept: [Element] = []
         var removed = false
         for (index, list) in lists.enumerated() {
             var x = list
             while let p = x.parent { x = p }
-            if x === r {
+            if x === root {
                 if removed { kept.append(list) }
-            } else if !removed {
+                continue
+            }
+            retireLazyList(list)
+            if !removed {
                 kept = Array(lists.prefix(index))
                 removed = true
             }
         }
-        if removed {
-            editLazyLists { $0 = kept }
-            let live = Set(kept.map { ObjectIdentifier($0) })
-            parkedLazyRows = parkedLazyRows.filter { live.contains($0.key) }
-            parkedLazyRowWindows = parkedLazyRowWindows.filter { live.contains($0.key) }
-        }
+        if removed { editLazyLists { $0 = kept } }
     }
 
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
@@ -1824,7 +1833,8 @@ public final class LoomRuntime {
 
     @discardableResult
     public func realize(_ e: Element, row i: Int) -> Element? {
-        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count else { return nil }
+        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count,
+              e.lazyState.isRegisteredLazyList else { return nil }
         if let r = e.lazyRows?[i] { return r }
         if trust < .app, exceeded != nil || liveElements >= maximumElements {
             if exceeded == nil { exceeded = "more than \(maximumElements) elements" }
@@ -1928,7 +1938,8 @@ public final class LoomRuntime {
     }
 
     public func unrealize(_ e: Element, row i: Int) {
-        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count, let row = e.lazyRows?[i] else { return }
+        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count, let row = e.lazyRows?[i],
+              e.lazyState.isRegisteredLazyList else { return }
         e.setLazyRow(i, nil)
         let n = e.children.count
         var a = 0, b = n - 1
@@ -2101,7 +2112,7 @@ public final class LoomRuntime {
             e.measuredFor = nil
             e.textLayout = nil
             if e.kind == .scroll { registerScrollTarget(e) }
-            if e.isLazy, !lazyLists.contains(where: { $0 === e }) { editLazyLists { $0.append(e) } }
+            if e.isLazy { registerLazyList(e) }
             if e.style.geometryBinding != nil || e.style.scrollBinding != nil {
                 geometryTargets.append(LoomGeometryTarget(e))
             }
@@ -4511,12 +4522,18 @@ public final class LoomRuntime {
             pass += 1
             var batch: [ValueChange] = []
             swap(&batch, &valueChanges)
-            for change in batch where change.element.parent != nil || change.element === root {
+            for change in batch where isInTree(change.element) {
                 perform(action: change.action, on: change.element, arguments: [change.new, change.old])
             }
             applyChangedSlots()
         }
         valueChanges.removeAll()
+    }
+
+    private func isInTree(_ e: Element) -> Bool {
+        var top = e
+        while let parent = top.parent { top = parent }
+        return top === root
     }
 
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
@@ -4548,8 +4565,8 @@ public final class LoomRuntime {
             let outerChanges = activeSlotChanges
             activeSlotChanges.formUnion(changed)
             lazyRowRetirementChanges?.slots.formUnion(changed)
-            runSelectors(changed)
             update(root, changed: changed, localsChanged: false)
+            runSelectors(changed)
             activeSlotChanges = outerChanges
             discardParkedLazyRows(reading: changed)
             if hasFlushListOps {
@@ -4891,7 +4908,7 @@ public final class LoomRuntime {
                 e.lazyRows = [Element?](repeating: nil, count: items.count)
                 e.rowHeights = hintedHeights(e, items)
                 e.children = []
-                editLazyLists { $0.append(e) }
+                registerLazyList(e)
                 let sticky = stickyTemplate(e.node, node).deps
                 var merged = SlotSet()
                 swap(&merged, &e.deps)
@@ -5409,10 +5426,7 @@ public final class LoomRuntime {
                 let x = d.source
                 let ex = exprs[Int(x)]
                 guard refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
-                if localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) {
-                    unregister(e, slot: sel.slot)
-                    register(e, slot: sel.slot, key: sel.key.value(slots, e.locals))
-                }
+                if localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) { refreshSelectors(e, slot: sel.slot) }
                 v = eval(x, e.locals)
             }
             var step = Dirty(rawValue: 0)
@@ -5538,10 +5552,7 @@ public final class LoomRuntime {
                 if p.key == .rowHeight { continue }
                 let ex = exprs[Int(x)]
                 guard initial || refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
-                if !initial, localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) {
-                    unregister(e, slot: sel.slot)
-                    register(e, slot: sel.slot, key: sel.key.value(slots, e.locals))
-                }
+                if !initial, localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) { refreshSelectors(e, slot: sel.slot) }
                 v = eval(x, e.locals)
             case let .binding(s):
                 slot += 1
@@ -5743,6 +5754,13 @@ public final class LoomRuntime {
         swap(&keys, &e.selectorKeys)
     }
 
+    private func refreshSelectors(_ e: Element, slot: Int) {
+        unregister(e, slot: slot)
+        for selector in propPlan(Int(e.node)).selectors where selector.slot == slot {
+            register(e, slot: slot, key: selector.key.value(slots, e.locals))
+        }
+    }
+
     private func unregisterSubtree(_ e: Element) -> Int {
         if realizedTooltipCount > 0 && !e.storedStyle.tooltip.isEmpty { realizedTooltipCount -= 1 }
         countPointerCensus(from: PointerCensus(of: e), to: [])
@@ -5754,7 +5772,10 @@ public final class LoomRuntime {
         if e.kind == .forEach {
             if let binding = forEachBinding(e.node) { boundLists[binding.target]?[ObjectIdentifier(e)] = nil }
             if !listProjections.isEmpty { _ = takeProjection(ObjectIdentifier(e)) }
-            if e.isLazy, let i = lazyLists.firstIndex(where: { $0 === e }) { editLazyLists { _ = $0.remove(at: i) } }
+            if e.isLazy {
+                retireLazyList(e)
+                if let i = lazyLists.firstIndex(where: { $0 === e }) { editLazyLists { _ = $0.remove(at: i) } }
+            }
         }
         lazyRowResources?.unregister(e)
         var count = 1
@@ -5905,10 +5926,9 @@ public final class LoomRuntime {
     private func updateElement(_ e: Element, changed: SlotSet, localsChanged: Bool, force: Bool) {
         let own = refreshing || force || e.deps.intersects(changed) || (localsChanged && e.usesLocals)
         if e.kind == .bind {
-            let activePatch = localPatchLocal >= 0
-            let savedWhole = activePatch ? localPatchWhole : SlotSet()
+            let savedWhole = localPatchWhole
             let savedRecords = localPatchRecords
-            let fresh = !activePatch && own && !localsChanged && !refreshing && !force
+            let fresh = localPatchLocal < 0 && own && !localsChanged && !refreshing && !force
             if fresh {
                 localPatchLocal = LoomRuntime.bindLocalsPatch
                 localPatchWhole = SlotSet()
@@ -5918,12 +5938,9 @@ public final class LoomRuntime {
             Element.withEach(e.children) { c in
                 update(c, changed: changed, localsChanged: childLocals)
             }
-            if activePatch { localPatchWhole = savedWhole }
+            localPatchWhole = savedWhole
             localPatchRecords = savedRecords
-            if fresh {
-                localPatchLocal = -1
-                localPatchWhole = SlotSet()
-            }
+            if fresh { localPatchLocal = -1 }
             return
         }
         let binding = hasFlushListOps && e.kind == .forEach ? forEachBinding(e.node) : nil

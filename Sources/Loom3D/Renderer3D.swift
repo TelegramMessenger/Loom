@@ -10,6 +10,13 @@ struct TerrainBaseVertices {
     let offset: UInt32
 }
 
+extension ModelTexture3D {
+    var gpu: MTLTexture? {
+        get { gpuStorage as? MTLTexture }
+        set { gpuStorage = newValue }
+    }
+}
+
 final class GPUMesh {
     let vertices: MTLBuffer
     let indices: MTLBuffer
@@ -1797,6 +1804,21 @@ private struct ModelBatch {
 private struct ModelAssetDraw {
     let batches: Range<Int>
     var count = 0
+}
+
+typealias DrawableRelay3D = FrameRelay3D<CAMetalDrawable>
+
+extension FrameRelay3D where Frame == CAMetalDrawable {
+    static var patience: TimeInterval { 0.0015 }
+
+    func take(_ layer: CAMetalLayer, patience: TimeInterval) -> Take {
+        let width = Int(layer.drawableSize.width), height = Int(layer.drawableSize.height)
+        return take(patience: patience) {
+            $0.texture.width == width && $0.texture.height == height && $0.texture.isFramebufferOnly == layer.framebufferOnly
+        }
+    }
+
+    func prefetch(_ layer: CAMetalLayer) { prefetch { layer.nextDrawable() } }
 }
 
 final class SceneRenderer {

@@ -120,6 +120,17 @@ void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
 bool loom_host_active(void);
 void loom_host_wake(double seconds);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
+bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
+void loom_audio_pause(void);
+bool loom_audio_playing(void);
+void loom_audio_push(LoomAudioSamples samples);
+static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
+    if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
+}
+#endif
+
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
 #ifdef _WIN32
@@ -139,6 +150,7 @@ typedef struct {
     bool next, previous;
 } LoomTransport;
 typedef struct { uint32_t connectivity, cost; bool known; } LoomNetwork;
+typedef struct { uint32_t accent; bool dark, animations, transparency, known; } LoomAppearance;
 bool loom_notify_icon_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code));
 void loom_notify_icon_icon(const char *_Nonnull name);
 void loom_notify_icon_tooltip(const char *_Nonnull text);
@@ -166,6 +178,8 @@ bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Non
 void loom_transport_clear(void);
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
+LoomAppearance loom_appearance_state(void);
+void loom_appearance_observe(void (*_Nonnull changed)(void));
 bool loom_sound_audible(void);
 void loom_sound_beep(void);
 uint32_t loom_sound_play(LoomClipboardBytes bytes, float volume);
@@ -246,6 +260,8 @@ void loom_host_on_lift(bool (*_Nonnull lift)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
+void loom_host_select(const char *_Nonnull text);
+void loom_host_paste_selection(void);
 void loom_host_open_url(const char *_Nonnull url);
 void loom_host_quit(void);
 bool loom_host_lifecycle(void);

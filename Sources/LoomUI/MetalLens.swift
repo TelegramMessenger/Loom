@@ -1,13 +1,13 @@
-import AppKit
+import Foundation
 import IOSurface
 import LoomCore
 import Metal
 
 final class LoomMetalLens {
-    private static let live = NSHashTable<LoomMetalLens>.weakObjects()
+    private static var lenses = LoomWeakSet<LoomMetalLens>()
 
     static func drawAll() {
-        for lens in live.allObjects { lens.draw() }
+        for lens in lenses.live { lens.draw() }
     }
 
     let pill = LoomLensLayers.plain()
@@ -25,12 +25,12 @@ final class LoomMetalLens {
     private(set) var lastSeconds = 0.0
     var scale: CGFloat = 2
 
-    init(in host: CALayer) {
+    init(in host: LoomHostLayer) {
         output.anchorPoint = .zero
         output.contentsGravity = .resize
         pill.isHidden = true
-        for l in [pill, output] { host.addSublayer(l) }
-        LoomMetalLens.live.add(self)
+        for l in [pill, output] { host.appKitLayer?.addSublayer(l) }
+        LoomMetalLens.lenses.insert(self)
     }
 
     deinit { link?.invalidate() }
@@ -49,17 +49,8 @@ final class LoomMetalLens {
 
     private func startQueued(waiting: Bool) {
         while let next = queued.first {
-            let start: Double
-            if LoomMetalGlass.clock != nil {
-                start = next.receipt
-            } else if let grid = LoomMetalLens.grid {
-                start = grid.target(after: next.receipt, frames: 0)
-                guard grid.delivered(start) else { return }
-            } else if waiting {
-                return
-            } else {
-                start = LoomMetalLens.now()
-            }
+            guard let start = GlassLensMotion.startTime(receipt: next.receipt, replaying: LoomMetalGlass.clock != nil,
+                                                       grid: LoomMetalLens.grid, timerTime: waiting ? nil : LoomMetalLens.now()) else { return }
             queued.removeFirst()
             retarget(next.target, progress: next.progress, at: start)
         }
@@ -67,15 +58,7 @@ final class LoomMetalLens {
 
     private func retarget(_ target: [Double], progress: Double, at t: Double) {
         let current = x.value(at: t) + w.value(at: t) / 2
-        let moves = abs(current - (target[0] + target[2] / 2)) > 1
-        let spring: MetalGlassSpring
-        if progress > p.target {
-            spring = moves ? .move : .lift
-        } else if progress < p.target {
-            spring = moves ? .move : .drop
-        } else {
-            spring = .move
-        }
+        let spring = GlassLensMotion.spring(centerDelta: current - (target[0] + target[2] / 2), from: p.target, to: progress)
         let q = MetalGlassPress.clockStep
         x.retarget(target[0], spring: spring, at: t, quantum: q)
         y.retarget(target[1], spring: spring, at: t, quantum: q)
@@ -133,7 +116,7 @@ final class LoomMetalLens {
 
     func draw() {
         guard #available(macOS 10.14, *), let host = output.superlayer, let pipelines = LoomMetalGlassPipelines.shared, placed else { return }
-        let t = LoomMetalGlass.stills ? (LoomMetalGlass.clock?() ?? CACurrentMediaTime() + 10) : LoomMetalLens.now()
+        let t = LoomMetalGlass.stills ? (LoomMetalGlass.clock?() ?? LoomHostClock.now + 10) : LoomMetalLens.now()
         let progress = min(1, max(0, value(p, at: t)))
         let frame = CGRect(x: value(x, at: t), y: value(y, at: t), width: max(0, value(w, at: t)), height: max(0, value(h, at: t)))
         guard frame.width >= 2, frame.height >= 2 else {
@@ -141,9 +124,8 @@ final class LoomMetalLens {
             return
         }
         if !LoomMetalGlass.stills, inFlight >= 2 { return }
-        var root: CALayer = host
-        while let up = root.superlayer, !(up.delegate is NSView) { root = up }
-        let start = CACurrentMediaTime()
+        let root = LoomMetalGlassLayer.captureRoot(for: host)
+        let start = LoomHostClock.now
         let rect = host.convert(frame, to: root)
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
         guard var lens = LoomGlassSegmentedScenes.lens(frame: rect, canvas: canvas, scale: Double(scale)) else { return }
@@ -195,17 +177,16 @@ final class LoomMetalLens {
                 guard let self else { return }
                 self.inFlight -= 1
                 guard ok else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                self.output.contents = surface
-                place()
-                CATransaction.commit()
+                LoomLayerTransaction.still {
+                    self.output.contents = surface
+                    place()
+                }
             }) != nil else {
                 inFlight -= 1
                 return
             }
         }
         draws += 1
-        lastSeconds = CACurrentMediaTime() - start
+        lastSeconds = LoomHostClock.now - start
     }
 }
