@@ -37,7 +37,7 @@ final class GPUIRingDrawing: GPUIDrawing {
 }
 
 final class LoomGPUIOverlay: CALayer {
-    static let enabled = ProcessInfo.processInfo.environment["LOOM_BACKEND"] == "gpui"
+    static var enabled = ProcessInfo.processInfo.environment["LOOM_BACKEND"] == "gpui"
     private(set) var drawing: GPUIRingDrawing? { didSet { GPUIMirrorChanges.shared.touch(self, .contents) } }
     private var cancel: (() -> Void)?
     private var started = 0.0
