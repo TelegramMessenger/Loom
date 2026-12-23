@@ -707,11 +707,11 @@ final class CaretOffsetTests: XCTestCase {
         return CTRunDelegateCreate(&callbacks, nil)
     }
 
-    private func ellipsis(like text: NSAttributedString) -> CTLine {
+    private func ellipsis(_ token: String = "…", like text: NSAttributedString) -> CTLine {
         var attributes = text.attributes(at: 0, effectiveRange: nil)
         attributes[LoomCoreTextBackend.truncationTokenKey] = true
         attributes[NSAttributedString.Key(kCTRunDelegateAttributeName as String)] = nil
-        return CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        return CTLineCreateWithAttributedString(NSAttributedString(string: token, attributes: attributes))
     }
 
     private func wrapped(_ text: NSAttributedString, width: Double) -> [CTLine] {
@@ -794,6 +794,21 @@ final class CaretOffsetTests: XCTestCase {
                 lines += wrapped(sample, width: width) + [CTLineCreateTruncatedLine(whole, width, .end, token) ?? token]
             }
             for line in lines { _ = compare(line, sample, &random) }
+        }
+    }
+
+    func testLinesCutWithATokenOfSeveralCharactersKeepTheirOffsets() {
+        var random = Seeded(state: 7)
+        for sample in ["Notes", "To AVATAR Wave", "The meeting 🎉 moved", "Привет, завтра в девять"] {
+            let text = NSAttributedString(string: sample, attributes: [.font: LoomFont.systemFont(ofSize: 13)]), whole = CTLineCreateWithAttributedString(text)
+            for token in ["...", "… more", " (12)"].map({ ellipsis($0, like: text) }) {
+                for type in [CTLineTruncationType.start, .middle, .end] {
+                    for width in stride(from: 4.0, through: CTLineGetTypographicBounds(whole, nil, nil, nil), by: 2) {
+                        guard let line = CTLineCreateTruncatedLine(whole, width, type, token) else { continue }
+                        _ = compare(line, text, &random)
+                    }
+                }
+            }
         }
     }
 

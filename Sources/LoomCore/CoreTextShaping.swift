@@ -288,7 +288,7 @@ struct GlyphCarets {
             guard isForward, abs(origin.x - pen) < 0.001 else { return nil }
             CTRunGetStringIndices(run, glyphs, &indices)
             for index in 0..<count {
-                guard next < unitsEnd, indices[index] == next else { return nil }
+                guard next < end, next < unitsEnd, indices[index] == next else { return nil }
                 let glyph = Glyph(index: index, pen: pen, advance: advances[index].width)
                 let following = index + 1 < count ? indices[index + 1] : unitsEnd
                 if next == first || next == second {
