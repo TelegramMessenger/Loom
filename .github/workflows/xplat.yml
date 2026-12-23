@@ -51,9 +51,11 @@ jobs:
             # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
             MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
           elif [[ "$RUNNER_OS" == Linux ]]; then
-            # One filter no longer fits the 128 KiB argument limit, so the classes are sharded in two runs.
-            swift test --filter 'LoomTests\.[A-K]'
-            swift test --filter 'LoomTests\.[L-Z]|Loom3DPhysicsTests'
+            # SwiftPM passes all matching test names as one argument, limited to 128 KiB on Linux.
+            swift test --filter 'LoomTests\.[A-D]'
+            swift test --skip-build --filter 'LoomTests\.[E-K]'
+            swift test --skip-build --filter 'LoomTests\.[L-P]'
+            swift test --skip-build --filter 'LoomTests\.[Q-Z]|Loom3DPhysicsTests'
           else
             swift test --filter LoomTests "${flags[@]}"
           fi
