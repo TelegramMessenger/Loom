@@ -377,4 +377,20 @@ final class TokenFieldTests: XCTestCase {
         f.input.insertText("a", replacementRange: f.input.selectedRange())
         XCTAssertTrue(f.frame.contains(f.input.frame))
     }
+
+    func testTheLeftArrowMovesIntoRightToLeftText() throws {
+        let (_, _, f) = try make(TokenFieldTests.source)
+        let left = #selector(NSResponder.moveLeft(_:)), backspace = #selector(NSResponder.deleteBackward(_:))
+        f.focus()
+        f.input.insertText("שלום", replacementRange: f.input.selectedRange())
+        f.input.setSelectedRange(NSRange(location: 0, length: 0))
+        f.input.doCommand(by: left)
+        XCTAssertEqual(f.input.selectedRange(), NSRange(location: 1, length: 0))
+        f.input.setSelectedRange(NSRange(location: 0, length: 0))
+        for command in [backspace, left, backspace] { f.input.doCommand(by: command) }
+        XCTAssertEqual(f.tokens.map(\.title), ["Alice", "Charlie Brown"], "with a token selected, the arrow goes to the token before it")
+        f.setString("")
+        for command in [left, backspace] { f.input.doCommand(by: command) }
+        XCTAssertEqual(f.tokens.map(\.title), ["Alice"])
+    }
 }

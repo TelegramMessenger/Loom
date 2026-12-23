@@ -794,7 +794,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public func perform(command: Selector) -> Bool {
         let key: LoomTokenStep.Key?
         switch command {
-        case #selector(NSResponder.moveLeft(_:)): key = .left
+        case #selector(NSResponder.moveLeft(_:)): key = selectedIndex == nil && LoomWritingDirection.resolvesRightToLeft(input.string) ? nil : .left
         case #selector(NSResponder.moveRight(_:)): key = .right
         case #selector(NSResponder.deleteBackward(_:)): key = .deleteBackward
         case #selector(NSResponder.insertNewline(_:)): key = .insertNewline
