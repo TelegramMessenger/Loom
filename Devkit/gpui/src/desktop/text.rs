@@ -975,10 +975,10 @@ impl Line {
                 return if (local * 2. < s.width) != s.rtl { s.start } else { s.start + s.len };
             };
             if s.rtl {
-                return s.start + s.nearest(local);
+                return s.start + s.beside_letter(s.nearest(local), local);
             }
             let index = layout.index_for_x(px(local)).and_then(|glyph| s.ligature(glyph + 1)).map(|ligature| ligature.index(local));
-            return s.start + index.unwrap_or_else(|| layout.closest_index_for_x(px(local))).min(s.len);
+            return s.start + s.beside_letter(index.unwrap_or_else(|| layout.closest_index_for_x(px(local))).min(s.len), local);
         }
         if self.x(start) > self.x(end) { start } else { end }
     }
@@ -1084,6 +1084,21 @@ impl Segment {
         }
         let begins = (x < (cluster.left + cluster.right) / 2.) != cluster.backward;
         if begins { cluster.index } else { end }
+    }
+
+    fn beside_letter(&self, index: usize, x: f32) -> usize {
+        if self.text.is_ascii() && !self.text.as_bytes().contains(&b'\r') {
+            return index;
+        }
+        let mut start = 0;
+        for end in GraphemeClusterSegmenter::new().segment_str(&self.text) {
+            if end > index && start < index {
+                let away = |edge| (self.offset(edge) - x).abs();
+                return if away(start) < away(end) { start } else { end };
+            }
+            start = end;
+        }
+        index
     }
 
     fn ligature(&self, index: usize) -> Option<Ligature> {
@@ -1911,6 +1926,23 @@ mod tests {
                 let quarter = (glyph.right - glyph.left) / 4.;
                 let (left, right) = (line.index(glyph.left + quarter), line.index(glyph.right - quarter));
                 assert_eq!((left, right), if c.is_ascii() { (index, next) } else { (next, index) }, "{text:?} {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_never_splits_a_letter_of_several_glyphs() {
+        let system = system();
+        for text in ["नमस्ते", "क्\u{200d}ष a", "a 😀\u{200d}😁 b", "ab\r\ncd", "אב 😀\u{200d}😁 ג"] {
+            let spans = sized(text, &[(text.len(), 13.)]);
+            let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+            let letters: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
+            for step in 0..=(line.width * 4.) as usize {
+                let x = step as f32 / 4.;
+                let found = line.index(x);
+                let nearest = letters.iter().map(|&letter| (line.x(letter) - x).abs()).fold(f32::MAX, f32::min);
+                assert!(letters.contains(&found), "{text:?} at {x} is split at {found}");
+                assert!((line.x(found) - x).abs() <= nearest + 0.01, "{text:?} at {x} is nearer to another letter than {found}");
             }
         }
     }
