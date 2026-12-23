@@ -96,31 +96,26 @@ extension Renderer {
         root.pinned.insert(ObjectIdentifier(hl))
         if tier.host.superview !== view { view.addSubview(tier.host) }
         let subs = l.sublayers ?? []
-        if tier.owner?.blends == true {
-            let expected = LoomGlassTierLayoutPlan.blendingInsertIndex(
-                sublayerCount: subs.count,
-                firstContentIndex: subs.firstIndex {
-                    $0 !== hl && !Renderer.isUnderlay($0) && !($0 is LoomBorderLayer) &&
-                        !($0 is LoomShimmerLayer) && !($0 is LoomShimmerBandLayer) && !($0 is LoomShimmerOutsideLayer)
-                }
-            )
-            let current = subs.firstIndex { $0 === hl }
-            if LoomGlassTierLayoutPlan.needsBlendingReorder(currentIndex: current, expectedIndex: expected) {
-                if expected < subs.count { l.insertSublayer(hl, below: subs[expected]) } else { l.addSublayer(hl) }
-            }
-        } else if hl.superlayer !== l || index >= subs.count || subs[index] !== hl {
-            l.insertSublayer(hl, at: UInt32(index))
+        let blends = tier.owner?.blends == true
+        let position = blends
+            ? LoomGlassTierLayoutPlan.blendingPosition(of: hl, in: subs, isContent: Renderer.staysAboveGlass)
+            : LoomGlassTierLayoutPlan.position(of: hl, at: index, in: subs)
+        switch position {
+        case .keep: break
+        case .top: l.addSublayer(hl)
+        case let .at(index): l.insertSublayer(hl, at: UInt32(index))
+        case let .below(index): l.insertSublayer(hl, below: subs[index])
         }
         let size = l.bounds.size
-        guard tier.size != size else {
-            tier.pendingSize = nil
-            return
+        switch LoomGlassTierLayoutPlan.resize(from: tier.size, to: size, blends: blends) {
+        case .keep: tier.pendingSize = nil
+        case .wait: tier.pendingSize = size
+        case .now: layoutGlassTier(tier, size: size)
         }
-        if LoomGlassTierLayoutPlan.shouldDeferResize(blends: tier.owner?.blends == true, currentSize: tier.size, nextSize: size) {
-            tier.pendingSize = size
-        } else {
-            layoutGlassTier(tier, size: size)
-        }
+    }
+
+    private static func staysAboveGlass(_ l: CALayer) -> Bool {
+        !isUnderlay(l) && !(l is LoomBorderLayer) && !(l is LoomShimmerLayer) && !(l is LoomShimmerBandLayer) && !(l is LoomShimmerOutsideLayer)
     }
 
     private func layoutGlassTier(_ tier: LoomGlassTier, size: CGSize) {

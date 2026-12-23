@@ -3735,18 +3735,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func beginGlassPress(_ e: Element, _ p: CGPoint) {
         endGlassPress(animated: false)
-        guard !e.style.disabled else { return }
-        guard let g = LoomGlassTouch.target(e) else {
+        switch LoomGlassTouchPlan.answer(to: e) {
+        case .nobody:
+            return
+        case .outside:
             guard let externalGlassPress else { return }
             let touch = LoomGlassTouch(element: e, start: p, external: externalGlassPress)
             if touch.update(p, tracking: true, animated: true) { glassPress = touch }
-            return
+        case let .glass(glass):
+            let touch = LoomGlassTouch(element: glass, start: p)
+            touch.view = self
+            glassPress = touch
+            touch.update(p, tracking: true, animated: true)
         }
-        guard !g.style.disabled else { return }
-        let touch = LoomGlassTouch(element: g, start: p)
-        touch.view = self
-        glassPress = touch
-        touch.update(p, tracking: true, animated: true)
     }
 
     func endGlassPress(animated: Bool) {
