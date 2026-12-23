@@ -457,6 +457,15 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testMarkerNoneDoesNotWarn() throws {
+        for style in ["marker:none", "marker-start:none;marker-mid:none;marker-end:none"] {
+            let (_, warnings) = try vector("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z' style='fill:#000000;\(style)'/></svg>")
+            XCTAssertEqual(warnings, [], style)
+        }
+        let (_, warnings) = try vector("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z' marker-start='none' marker-end='url(#arrow)'/></svg>")
+        XCTAssertEqual(warnings, ["markers are not supported and are ignored"])
+    }
+
     func testCompilerReportsWarningsAndResolvesFiles() throws {
         var warnings: [CompileError] = []
         let files = ["icons/check.svg": ##"<svg viewBox="0 0 4 4"><script/><path d="M0 0L4 4" stroke="currentColor"/></svg>"##]

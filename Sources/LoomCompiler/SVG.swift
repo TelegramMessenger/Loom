@@ -512,7 +512,8 @@ struct SVGBuilder {
         }
         if p["filter"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
         if p["mask"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
-        if p["marker-start"] != nil || p["marker-mid"] != nil || p["marker-end"] != nil || p["marker"] != nil { warn("markers are not supported and are ignored") }
+        let drawsMarkers = ["marker", "marker-start", "marker-mid", "marker-end"].contains { p[$0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" } == true }
+        if drawsMarkers { warn("markers are not supported and are ignored") }
         return s
     }
 
