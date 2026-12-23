@@ -655,6 +655,27 @@ final class DrawnTextBoxTests: XCTestCase {
         XCTAssertGreaterThan(wider.bounds.width, 20)
     }
 
+    func testSharedBitmapFollowsTheSpanColorsOfItsTheme() throws {
+        FlatImageKey.cache.removeAll()
+        let source = """
+        VStack {
+            HStack(spacing: 0) { Text(spans: [["text": "new", "background": "accent"]]).color("#ffffff") }.frame(minWidth: 40, height: 20).background("#222222").cornerRadius(10, curve: "drawn").id("a")
+        }
+        """
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        func bitmap(_ accent: CGColor) throws -> AnyObject {
+            var theme = LoomTheme.light
+            theme.colors["accent"] = accent
+            let view = LoomView(document: document, theme: theme, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            view.updateNow()
+            let row = try XCTUnwrap(view.element(id: "a")?.renderObject as? FlatLayer)
+            return try XCTUnwrap(row.contents) as AnyObject
+        }
+        let red = try bitmap(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        let green = try bitmap(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        XCTAssertFalse(red === green)
+    }
+
     func testAnimatedDrawnBoxKeepsItsLayers() throws {
         let view = try make(animated: true)
         let box = try XCTUnwrap(view.element(id: "a"))
