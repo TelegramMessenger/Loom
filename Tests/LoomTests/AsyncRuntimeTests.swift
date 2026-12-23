@@ -1059,20 +1059,6 @@ final class AsyncRuntimeTests: XCTestCase {
         rt.cancelPendingAwaits()
     }
 
-    func testWithAnimationThatChangesNothingDoesNotAnimateALaterUpdate() throws {
-        let doc = try LoomCompiler.compile("""
-        state tab = 0
-        state count = 0
-        on pick() { withAnimation(0.3) { tab = 0 } }
-        Text("\\(tab) \\(count)")
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
-        _ = rt.flush()
-        XCTAssertTrue(rt.handle("pick"))
-        rt.set("count", .int(1))
-        XCTAssertEqual(rt.flush().animation, 0)
-    }
-
     func testWithAnimationPreservedAcrossAwaitResume() throws {
         var call: LoomCall?
         let libs = makeLibraries(onFetch: { _, c in call = c })

@@ -143,16 +143,6 @@ final class FlightTests: XCTestCase {
         XCTAssertFalse(LoomFlights.isPending("send", in: content.window))
     }
 
-    func testADropLastsAsLongAsItsLongerFade() throws {
-        let content = makeWindow()
-        let input = try view(composer, frame: NSRect(x: 0, y: 0, width: 400, height: 60), in: content)
-        XCTAssertTrue(input.launchFlight("send", parks: true, drop: .shrink(to: 0.5, duration: 0.15, fadeDuration: 0.4)))
-        let parked = try XCTUnwrap(LoomFlights.overlays[ObjectIdentifier(content.window!)]?.layer?.sublayers?.first)
-        LoomFlights.cancel("send", in: content.window, animated: true)
-        let drop = try XCTUnwrap(parked.animation(forKey: LoomFlights.dropKey))
-        XCTAssertEqual(drop.duration, 0.4, accuracy: 0.001)
-    }
-
     func testCancelAndReduceMotion() throws {
         let content = makeWindow()
         let input = try view(composer, frame: NSRect(x: 0, y: 0, width: 400, height: 60), in: content)

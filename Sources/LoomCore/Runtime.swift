@@ -888,8 +888,8 @@ public final class Element {
     }
 
     private func appendLayoutChildren(into r: inout [Element]) {
-        for c in children {
-            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else if !c.storedStyle.hidden { r.append(c) }
+        for c in children where !c.storedStyle.hidden {
+            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else { r.append(c) }
         }
     }
 
@@ -1530,6 +1530,7 @@ public final class LoomRuntime {
     private var activeSlotChanges = SlotSet()
 
     private func noteChangedSlot(_ slot: Int) {
+        actionEffects &+= 1
         var set = SlotSet()
         swap(&set, &changedSlots)
         set.insert(slot)
@@ -2251,7 +2252,7 @@ public final class LoomRuntime {
     private var selectorSeen: [Int: Value] = [:]
     private var pending = UpdateResult()
     private var pendingAnimation: Double = 0
-    private var actionAnimation: Double = 0
+    private var actionEffects = 0
     private var pendingAnimationCurve: LoomCurve?
     private let exprs: [Expr]
     private var fusedExprs: [Expr] = []
@@ -2761,9 +2762,9 @@ public final class LoomRuntime {
 
     public func set(_ name: String, _ value: Value, animation: Double) {
         guard let s = document.slot(named: name) else { return }
-        let previous = pendingAnimation
-        if animation > 0 { pendingAnimation = max(pendingAnimation, animation) }
-        if !set(slot: s, value), !hasPendingChanges { pendingAnimation = previous }
+        let requested = pendingAnimation
+        if animation > 0 { pendingAnimation = max(requested, animation) }
+        if !set(slot: s, value) { pendingAnimation = requested }
     }
 
     public func animateNextFlush(_ duration: Double, curve: LoomCurve? = nil) {
@@ -3813,16 +3814,8 @@ public final class LoomRuntime {
             if trust < .app { beginRestrictedAction() }
         }
         var locals = locals
-        let animation = actionAnimation
         run(ops, locals: &locals)
-        if !outer {
-            running = false
-            discardUnusedAnimation(since: animation)
-        }
-    }
-
-    private func discardUnusedAnimation(since previous: Double) {
-        if !hasPendingChanges { actionAnimation = min(actionAnimation, previous) }
+        if !outer { running = false }
     }
 
     public static let actionStepLimit = 100_000
@@ -4125,6 +4118,7 @@ public final class LoomRuntime {
                 #if DEBUG || LOOM_DIAGNOSTICS
                 observeEvent(name, values, handled: false)
                 #endif
+                actionEffects &+= 1
                 delegate?.loomRuntime(self, emitted: name, args: values)
             }
         case let .setField(s, i, f, e):
@@ -4179,6 +4173,7 @@ public final class LoomRuntime {
             guard Int(f) < hostActions.count, let body = hostActions[Int(f)] else { break }
             let values = args.map { eval($0, locals) }
             guard actionCanProceed() else { break }
+            actionEffects &+= 1
             body(values, LoomCall(origin: delegate, trust: trust, cancelAwaits: callCancelAwaits, send: callSend))
         case .animate, .ifElse, .bind, .awaitHost, .awaitGroup, .jump:
             break
@@ -4194,8 +4189,10 @@ public final class LoomRuntime {
             guard actionCanProceed() else { return }
             switch op {
             case let .animate(d, inner):
-                actionAnimation = max(actionAnimation, Double(d) / 1000)
+                let requested = pendingAnimation, effects = actionEffects
+                pendingAnimation = max(requested, Double(d) / 1000)
                 run(inner, locals: &locals)
+                if actionEffects == effects { pendingAnimation = requested }
             case let .ifElse(c, t, o):
                 run(eval(c, locals).isTruthy ? t : o, locals: &locals)
             case let .bind(e):
@@ -4254,13 +4251,7 @@ public final class LoomRuntime {
             actionSteps = 0
             if trust < .app { beginRestrictedAction() }
         }
-        let animation = actionAnimation
-        defer {
-            if !outer {
-                running = false
-                discardUnusedAnimation(since: animation)
-            }
-        }
+        defer { if !outer { running = false } }
         var current = startAction
         #if DEBUG || LOOM_DIAGNOSTICS
         var canPause = debugEntry
@@ -4308,9 +4299,11 @@ public final class LoomRuntime {
             guard actionCanProceed() else { return .aborted }
             switch op {
             case let .animate(d, inner):
-                actionAnimation = max(actionAnimation, Double(d) / 1000)
+                let requested = pendingAnimation, effects = actionEffects
+                pendingAnimation = max(requested, Double(d) / 1000)
                 let base = locals.count
                 let r = runAsyncOps(inner, locals: &locals, exclusiveKey: exclusiveKey)
+                if actionEffects == effects { pendingAnimation = requested }
                 guard case .finished = r else { return r }
                 locals.removeLast(locals.count - base)
             case let .ifElse(c, t, o):
@@ -4620,13 +4613,12 @@ public final class LoomRuntime {
         if !valueChanges.isEmpty { runValueChanges() }
         var result = UpdateResult()
         swap(&result, &pending)
-        result.animation = max(pendingAnimation, actionAnimation)
+        result.animation = pendingAnimation
         if var curve = pendingAnimationCurve, result.animation > 0 {
             curve.duration = result.animation
             result.animationCurve = curve
         }
         pendingAnimation = 0
-        actionAnimation = 0
         pendingAnimationCurve = nil
         return result
     }
@@ -6002,7 +5994,7 @@ public final class LoomRuntime {
         var previousItems: [Value]? = nil
         var precomputedEdit: LazyEdit? = nil
         var wholeList = false
-        if own && e.kind != .group && e.kind != .forEach {
+        if own && e.kind != .forEach && (e.kind != .group || nodes[Int(e.node)].kind == .group) {
             updateProps(e, changed: changed, localsChanged: localsChanged)
         } else if own && e.kind == .forEach && reflectedItems == nil {
             let node = nodes[Int(e.node)]

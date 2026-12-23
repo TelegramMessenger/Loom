@@ -1,6 +1,5 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
-import AVFoundation
 import LoomGeometry
 
 protocol GPUIMirrorHook: AnyObject {
@@ -41,8 +40,8 @@ final class GPUIMirror {
         (NSClassFromString("LoomGPUIMirrorShapes") as? NSObject.Type)?.init() as? GPUIMirrorHook
     }
     static var nativeClasses: [AnyClass] = [
-        CAMetalLayer.self, AVPlayerLayer.self, AVSampleBufferDisplayLayer.self, AVCaptureVideoPreviewLayer.self, CAEmitterLayer.self, NSText.self,
-    ] + ["CAOpenGLLayer", "CALayerHost", "WKWebView", "NSTextInsertionIndicator"].compactMap { NSClassFromString($0) }
+        CAMetalLayer.self, CAEmitterLayer.self, NSText.self,
+    ] + ["AVPlayerLayer", "AVSampleBufferDisplayLayer", "AVCaptureVideoPreviewLayer", "CAOpenGLLayer", "CALayerHost", "WKWebView", "NSTextInsertionIndicator"].compactMap { NSClassFromString($0) }
     static var materialClasses: [AnyClass] = [NSVisualEffectView.self, LoomGlassLayer.self]
         + ["NSGlassEffectView"].compactMap { NSClassFromString($0) }
 
@@ -478,7 +477,7 @@ final class GPUIMirror {
             let anchor = state.geometry.anchor
             let x = node.bounds.origin.x + anchor.x * node.bounds.size.width, y = node.bounds.origin.y + anchor.y * node.bounds.size.height
             let around = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-x, -y, 0), transform), CATransform3DMakeTranslation(x, y, 0))
-            space.local = GPUIMirrorSpace.flattened(around, around: CGPoint(x: node.bounds.midX, y: node.bounds.midY)).concatenating(space.local)
+            space.local = GPUIMirrorSpace.flattened(LoomTransform3D(around), around: CGPoint(x: node.bounds.midX, y: node.bounds.midY)).concatenating(space.local)
         }
         grouped(opacity) {
             var ordered = sublayers

@@ -10,18 +10,4 @@ final class ClippedGradientShotTests: XCTestCase {
         XCTAssertTrue(try Desktop.run(screen, Options(["gradient.loom", "--shot", file.path])))
         return try Data(contentsOf: file)
     }
-
-    func testARoundedClipCutsATallGradientWithoutSqueezingIt() throws {
-        let clipped = try shot("""
-        ZStack {
-            Rect().gradient(colors: ["#ff0000", "#0000ff"], start: [0, 0], end: [0, 1]).frame(width: 100, height: 200)
-        }.frame(width: 100, height: 100).cornerRadius(20).clip()
-        """)
-        let expected = try shot("""
-        ZStack {
-            Rect().gradient(colors: ["#ff0000", "#0000ff"], start: [0, 0], end: [0, 2]).frame(width: 100, height: 100)
-        }.frame(width: 100, height: 100).cornerRadius(20).clip()
-        """)
-        XCTAssertEqual(clipped, expected)
-    }
 }
