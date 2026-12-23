@@ -265,6 +265,19 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(try eval("currencyName(1)"), .null)
     }
 
+    func testNumbersFollowTheGroupSizesOfTheLocale() throws {
+        for locale in ["hi_IN", "en_IN", "ta_IN"] {
+            XCTAssertEqual(try eval("formatNumber(1234567.5, 2)", locale: locale), .string("12,34,567.5"), locale)
+            XCTAssertEqual(try eval("formatPercent(-12345.67, 0)", locale: locale), .string("-12,34,567%"), locale)
+            let price = try XCTUnwrap(try eval("formatCurrency(1234567.5, \"INR\")", locale: locale).asString)
+            XCTAssertTrue(price.hasSuffix("12,34,567.50"), price)
+        }
+        XCTAssertEqual(try eval("formatNumber(1234567.5, 2)", locale: "ne_NP"), .string("१२,३४,५६७.५"))
+        XCTAssertEqual(try eval("formatNumber(1234567.5, 2)", locale: "en_US"), .string("1,234,567.5"))
+        XCTAssertEqual(try eval("formatPercent(12345.67, 0)", locale: "en_US"), .string("1,234,567%"))
+        XCTAssertEqual(try eval("formatCurrency(1234567.5, \"USD\")", locale: "en_US"), .string("$1,234,567.50"))
+    }
+
     private func reference(_ value: Int64, decimal: String, grouping: String, maxFraction: Int) -> String {
         let magnitude = value.magnitude
         let integerPart = magnitude / 1_000_000_000
