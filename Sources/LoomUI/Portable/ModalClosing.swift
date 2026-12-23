@@ -34,6 +34,11 @@ enum ModalClosing: Equatable {
         case withoutMorph
         case after(Double)
         case flight(to: CGRect)
+
+        var skipsMotion: Bool {
+            if case .after = self { return true }
+            return false
+        }
     }
 
     case now

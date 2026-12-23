@@ -1,13 +1,6 @@
 import Foundation
 import LoomCore
 
-public protocol LoomDocumentModalMorphing: AnyObject {
-    var isOpening: Bool { get }
-    var presentedOpeningFrame: CGRect? { get }
-    func retarget(to modal: CGRect, contentSize: CGSize)
-    func cancel()
-}
-
 extension LoomModalMorph: LoomDocumentModalMorphing {}
 
 public final class LoomDocumentModal: NSObject {
@@ -319,7 +312,7 @@ public final class LoomDocumentModal: NSObject {
     public static var layerDuration: Double?
 
     private func present(_ content: LoomDocumentModalContent) {
-        let view = stage.root
+        guard let view = stage.root else { return }
         let window = stage.window
         let presentation = Presentation(appear, traits: content.modalTraits, animated: animated, reduced: Self.host.reduceMotion(),
                                         overlay: isOverlay, layerDuration: Self.layerDuration, hasSource: stage.hasSource, hasRegion: stage.hasRegion)

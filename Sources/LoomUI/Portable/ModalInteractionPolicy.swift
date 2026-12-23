@@ -17,8 +17,8 @@ enum ModalInteractionPolicy {
         return fullScreen ? .fullScreen : .centered
     }
     static func resizeBranch(hasAnchor: Bool) -> Bool { hasAnchor }
-    static func eventBindingPlan(monitorInstalled: Bool, escapeHandlerInstalled: Bool, hasOverlayPresentation: Bool, hasWindow: Bool, passive: Bool, redirectsMouse: Bool, anchored: Bool) -> (installWindowCloseObserver: Bool, tryWindowEscapeHandler: Bool, localMonitorMask: LocalMonitorMask?) {
-        guard !monitorInstalled && !escapeHandlerInstalled else { return (false, false, nil) }
+    static func eventBindingPlan(inputBound: Bool, hasOverlayPresentation: Bool, hasWindow: Bool, passive: Bool, redirectsMouse: Bool, anchored: Bool) -> (installWindowCloseObserver: Bool, tryWindowEscapeHandler: Bool, localMonitorMask: LocalMonitorMask?) {
+        guard !inputBound else { return (false, false, nil) }
         let installWindowCloseObserver = !hasOverlayPresentation && hasWindow
         if passive { return (installWindowCloseObserver, false, nil) }
         return (installWindowCloseObserver, !redirectsMouse && !anchored && hasWindow, redirectsMouse ? .keyDownAndLeftMouseDown : .keyDown)
