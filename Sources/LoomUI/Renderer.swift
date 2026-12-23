@@ -1588,6 +1588,7 @@ final class Renderer {
         layer.lastOffset = scroll.scrollOffset
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
         updateStickyPins(in: list, scroll: layer, visible: viewport)
+        if !viewportImages.isEmpty { placeViewportImages() }
         return (layer, needsPrefetch)
     }
 
