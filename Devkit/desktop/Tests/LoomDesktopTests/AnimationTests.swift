@@ -41,6 +41,21 @@ final class AnimationTests: XCTestCase {
         try Stage("\(state)\nZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers).id(\"box\") }.fillWidth().fillHeight()")
     }
 
+    func testSingleColorGradientFramesWakeAndReturnToModel() throws {
+        let stage = try box(##".gradient(colors: ["#ffffff"]).keyframes(gradientColors: [["#ff0000"], ["#0000ff"]], duration: 1, curve: "linear")"##)
+        let first = try stage.paint(2)
+        XCTAssertNotNil(first.wake)
+        XCTAssertEqual(first.look.gradientColors, [Ink(1, 0, 0), Ink(1, 0, 0)])
+        let ended = try stage.paint(3.1)
+        XCTAssertNil(ended.wake)
+        XCTAssertNil(ended.look.gradientColors)
+    }
+
+    func testMismatchedGradientDoesNotScheduleFrames() throws {
+        let stage = try box(##".gradient(colors: ["#ffffff", "#000000"]).keyframes(gradientStops: [[0], [1]], duration: 1)"##)
+        XCTAssertNil(try stage.paint(2).wake)
+    }
+
     func testOvershootDoesNotReadTheNextColorSegment() throws {
         let stage = try box(##".keyframes(background: ["#ff0000", "#00ff00", "#0000ff"], duration: 1, curve: cubicBezier(0.25, 2, 0.75, 2)).scrub(by: 0.25)"##)
         XCTAssertEqual(try stage.paint(1).look.fill.ink, Ink(0, 1, 0))
