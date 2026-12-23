@@ -96,11 +96,11 @@ final class StepSliderLayer: LoomLayer {
         let nextColors = (accent: theme.color(nil, default: "accent"), gray: theme.color(nil, default: "secondary"), text: theme.color(nil, default: "text"), card: theme.color(nil, default: "card"), border: theme.color(nil, default: "separator"))
         let nextBox = e.textLayout as? StepSliderBox
         let nextMirrored = e.style.flipsForRightToLeft
-        let changed = nextOptions != options || nextTitled != titled || insets != e.style.padding || box !== nextBox || !sameColors(nextColors) || nextMirrored != mirrored
+        let changed = nextOptions != options || nextTitled != titled || insets != e.style.logicalPadding || box !== nextBox || !sameColors(nextColors) || nextMirrored != mirrored
         mirrored = nextMirrored
         options = nextOptions
         titled = nextTitled
-        insets = e.style.padding
+        insets = e.style.logicalPadding
         box = nextBox
         colors = nextColors
         images = theme.images

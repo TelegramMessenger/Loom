@@ -174,6 +174,20 @@ final class SliderDirectionTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "v"), .int(1), "left steps towards the last step")
     }
+
+    func testUnevenPaddingOfAStepSliderFollowsRightToLeft() throws {
+        let view = try view("""
+        state v = 1
+        VStack {
+            StepSlider(value: v, steps: ["1h", "1d", "1w"]).padding(leading: 60, top: 12, bottom: 12, trailing: 20).fillWidth().onChange { v = newValue }.id("slider")
+        }.frame(width: 400)
+        """, rtl: true)
+        let layer = try XCTUnwrap(view.element(id: "slider")?.renderObject as? StepSliderLayer)
+        let superlayer = try XCTUnwrap(layer.superlayer)
+        let line = layer.convert(layer.accentLine.frame, to: superlayer)
+        XCTAssertEqual(line.minX - layer.frame.minX, 20, accuracy: 0.001)
+        XCTAssertEqual(layer.frame.maxX - line.maxX, 60, accuracy: 0.001)
+    }
 }
 
 final class ControlPaddingTests: XCTestCase {
