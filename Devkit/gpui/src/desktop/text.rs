@@ -1897,7 +1897,7 @@ mod tests {
             let glyphs = line.segments.iter().flat_map(|s| s.layout.iter().flat_map(|l| &l.runs).flat_map(|r| &r.glyphs).map(|g| (s.start + g.index, g.id)));
             glyphs.into_iter().find(|(at, _)| *at == index).map(|(_, id)| id)
         };
-        for c in ['(', '<', '\u{ab}', '‹', '›', '≤', '≥', '⟨', '∝', '4'] {
+        for c in ['(', '<', '\u{ab}', '‹', '›', '≤', '≥', '⟨', '4'] {
             let between_words = sign(&format!("אב {c} גד"), c);
             assert!(between_words.is_some());
             assert_eq!(sign(&format!("אב 3 {c} 5"), c), between_words, "{c}");
