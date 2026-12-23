@@ -174,6 +174,11 @@ thread_local! {
     static MASK: RefCell<Vec<u8>> = RefCell::default();
 }
 
+pub fn reset() {
+    MASK.set(Vec::new());
+    crate::glass::reset();
+}
+
 #[ffi_export]
 pub fn loom_label_mask(
     text: char_p::Ref<'_>,
@@ -245,6 +250,23 @@ mod tests {
         assert!(!loom_glass_supported());
         set_window_effects(true);
         assert!(loom_glass_supported());
+    }
+
+    #[test]
+    fn the_last_surface_releases_glass_images_and_label_pixels() {
+        use crate::desktop::surface;
+        let _guard = crate::desktop::media::tests::exclusive();
+        surface::opened();
+        surface::opened();
+        let image = Rc::downgrade(&crate::glass::tests::cached_image());
+        MASK.set(vec![7, 9]);
+        let mut pixels = [0; 2];
+        surface::closed();
+        assert!(image.upgrade().is_some());
+        assert!(loom_label_mask_read((&mut pixels[..]).into()));
+        surface::closed();
+        assert!(image.upgrade().is_none());
+        assert!(!loom_label_mask_read((&mut pixels[..]).into()));
     }
 
     #[test]
