@@ -937,14 +937,11 @@ public enum ChartMath {
     }
 
     public static func pagedRange(index: Int, count: Int) -> ClosedRange<Double> {
-        guard count > 0 else { return 0...1 }
-        let index = max(0, min(count - 1, index))
-        return (Double(index) / Double(count))...(Double(index + 1) / Double(count))
+        ChartPreviewInteraction.pagedRange(index: index, count: count)
     }
 
     public static func pagedIndex(center: Double, count: Int) -> Int {
-        guard count > 0, center.isFinite else { return 0 }
-        return min(count - 1, Int(max(0, min(1, center)) * Double(count)))
+        ChartPreviewInteraction.pagedIndex(center: center, count: count)
     }
 
     public static func pieSlices(
