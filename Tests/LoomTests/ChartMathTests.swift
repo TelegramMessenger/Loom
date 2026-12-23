@@ -229,14 +229,32 @@ final class ChartMathTests: XCTestCase {
         let series = [a, b, a].map { ChartSeries(id: "", name: "", color: nil, darkColor: nil, values: $0) }
         let data = ChartData(x: (0..<n).map { Double($0) }, series: series)
         for window in [0..<n, 1..<(n - 1), 17..<933, 32..<932, 64..<128, 933..<934] {
-            var peak = 1e-9
+            var peak = 0.0
             for i in window {
                 peak = max(peak, max(0, a[i]) * 0.75 + max(0, b[i]) * 0.5)
             }
             for type in [ChartType.stackedArea, .stackedBars] {
                 let range = ChartMath.visibleYRange(data: data, type: type, visible: [], weights: [0.75, 0.5, 0], window: window, dualAxis: false)
-                XCTAssertEqual(range.left, 0...peak)
+                XCTAssertEqual(range.left, 0...(peak > 0 ? peak : 1))
             }
+        }
+    }
+
+    func testBarsAndStacksWithoutPositiveValuesKeepReadableTicks() {
+        let sep = Locale.current.decimalSeparator ?? "."
+        for values: Value in [[0, 0, 0], [-4, 0, -2]] {
+            let data = ChartData.parse(x: [0, 1, 2], series: [["values": values], ["values": values]])
+            for type in [ChartType.bars, .stackedBars, .stackedArea, .step] {
+                for visible in [[true, true], [true, false], [false, false]] {
+                    let range = ChartMath.visibleYRange(data: data, type: type, visible: visible, window: 0..<3, dualAxis: false).left
+                    let scale = ChartMath.verticalScale(range: range, plotHeight: 180)
+                    XCTAssertEqual(ChartMath.verticalTicks(scale: scale, displayedRange: scale.range).map(\.label),
+                                   ["0", "0\(sep)25", "0\(sep)5", "0\(sep)75"], "\(type) \(visible)")
+                }
+            }
+            let step = ChartMath.visibleYRange(data: data, type: .step, visible: [true, true], window: 0..<3, dualAxis: true)
+            XCTAssertEqual(step.left, 0...1)
+            XCTAssertEqual(step.right, 0...1)
         }
     }
 
