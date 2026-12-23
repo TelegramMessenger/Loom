@@ -3458,17 +3458,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     package func isInteractive(_ e: Element) -> Bool {
-        if e.style.disabled && e.style.onTap == nil { return false }
-        switch e.kind {
-        case .toggle: return e.style.binding != nil || e.style.onTap != nil || (e.style.onChange != nil && !renderer.nativeKinds.contains(.toggle))
-        case .slider: return e.style.binding != nil || e.style.onChange != nil
-        case .stepSlider: return !e.style.disabled && (e.style.binding != nil || e.style.onChange != nil) && !renderer.nativeKinds.contains(.stepSlider)
-        case .segments: return !e.style.disabled && !renderer.nativeKinds.contains(.segments)
-        case .pieChart: return true
-        case .chart, .chartPreview, .chartLegend: return !e.style.disabled
-        case .button: return !e.style.disabled
-        default: return e.style.onTap != nil || e.style.onLongPress != nil
-        }
+        e.isInteractive(nativeKinds: renderer.nativeKinds)
     }
 
     package func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
@@ -3598,27 +3588,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private var hitPosing: Bool { runtime.root.hitFlags & LoomView.hitPosedBelow != 0 }
 
-    private func activeTextInteractionOccluder() -> String? {
+    func activeTextInteractionOccluder() -> String? {
         guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
         return id
-    }
-
-    private func hitTextInteraction(at point: CGPoint, occluder id: String, matching match: (Element) -> Bool) -> (Element, CGPoint)? {
-        hit(runtime.root, point) { $0.style.id == id || match($0) }
-    }
-
-    func hitTextInteraction(at point: CGPoint, matching match: (Element) -> Bool,
-                            whenOccluded fallback: ((Element) -> Bool)? = nil) -> (Element, CGPoint)? {
-        guard let occluder = activeTextInteractionOccluder() else { return hit(runtime.root, point, match) }
-        guard let target = hitTextInteraction(at: point, occluder: occluder, matching: match) else { return nil }
-        if match(target.0) { return target }
-        return fallback.flatMap { hit(runtime.root, point, $0) }
-    }
-
-    func isTextInteractionOccluded(at point: CGPoint, matching match: (Element) -> Bool) -> Bool {
-        guard let occluder = activeTextInteractionOccluder(),
-              let target = hitTextInteraction(at: point, occluder: occluder, matching: match) else { return false }
-        return !match(target.0)
     }
 
     private var pointerHitPoint: CGPoint?
@@ -7164,6 +7136,8 @@ final class LoomControlTimeline {
         core.step(at: now, reduced: reduced)
     }
 }
+
+extension LoomView: LoomTextHitHost {}
 
 extension LoomView {
     var animationLocalTime: CFTimeInterval {
