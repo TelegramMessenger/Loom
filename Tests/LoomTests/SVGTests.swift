@@ -733,6 +733,8 @@ final class SVGTests: XCTestCase {
             CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 16, ty: -2),
             CGAffineTransform(translationX: 10, y: 20),
         ])
+        let (axes, _) = try vector("<svg viewBox='0 0 90 90'><rect width='9' height='9' style='transform: translateX(24px) translateY(3px) scaleX(-1) scaleY(2)'/></svg>")
+        XCTAssertEqual(axes.transform(axes.nodes[0].transform), CGAffineTransform(a: -1, b: 0, c: 0, d: 2, tx: 24, ty: 3))
         let quarter = SVGBuilder.transform("rotate(90)")
         for angle in ["90deg", "100grad", "0.25turn"] {
             XCTAssertEqual(SVGBuilder.transform("rotate(\(angle))"), quarter, angle)

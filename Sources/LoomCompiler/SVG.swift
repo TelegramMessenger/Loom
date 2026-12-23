@@ -898,6 +898,14 @@ struct SVGBuilder {
                 t = CGAffineTransform(translationX: arguments[0], y: arguments.count > 1 ? arguments[1] : 0)
             case "scale" where arguments.count == 1 || arguments.count == 2:
                 t = CGAffineTransform(scaleX: arguments[0], y: arguments.count > 1 ? arguments[1] : arguments[0])
+            case "translateX" where arguments.count == 1:
+                t = CGAffineTransform(translationX: arguments[0], y: 0)
+            case "translateY" where arguments.count == 1:
+                t = CGAffineTransform(translationX: 0, y: arguments[0])
+            case "scaleX" where arguments.count == 1:
+                t = CGAffineTransform(scaleX: arguments[0], y: 1)
+            case "scaleY" where arguments.count == 1:
+                t = CGAffineTransform(scaleX: 1, y: arguments[0])
             case "rotate" where arguments.count == 1 || arguments.count == 3:
                 let angle = arguments[0] * .pi / 180
                 if arguments.count == 3 {
