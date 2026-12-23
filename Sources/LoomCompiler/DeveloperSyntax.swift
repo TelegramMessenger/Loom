@@ -141,8 +141,8 @@ public struct LoomFixtureExpression {
             return compute([.push(try evaluate(value)), .unary(op)])
         case let .binary(op, lhs, rhs):
             let left = try evaluate(lhs)
-            if op == .and && !left.isTruthy { return .bool(false) }
-            if op == .or && left.isTruthy { return .bool(true) }
+            if op == .and && !left.isTruthy { return left }
+            if op == .or && left.isTruthy { return left }
             if op == .coalesce && left != .null { return left }
             return compute([.push(left), .push(try evaluate(rhs)), .binary(op)])
         case let .ternary(condition, yes, no):

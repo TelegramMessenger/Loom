@@ -114,6 +114,30 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         XCTAssertEqual(message, "meta == [\"a\": 1]: meta is [a: 1, b: 2] and [\"a\": 1] is [a: 1]")
     }
 
+    func testFixtureLogicalOperatorsReturnTheirOperandsLikeADocument() throws {
+        let slots: [String: Value] = ["nick": "", "name": "Ada", "retries": 0]
+        for (source, expected) in [
+            ("nick || name", Value.string("Ada")), ("name || nick", "Ada"), ("nick || retries", 0),
+            ("nick && name", ""), ("retries && name", 0), ("name && nick", ""), ("name && retries || 3", 3)
+        ] {
+            let value = try LoomFixtureExpression.parse(source).evaluate { _, arguments in
+                arguments.first.flatMap { slots[$0.text] } ?? .null
+            }
+            XCTAssertEqual(value, expected, source)
+            let document = try LoomCompiler.compile("""
+            state nick = ""
+            state name = "Ada"
+            state retries = 0
+            state result = nil
+            on evaluate() { result = \(source) }
+            Text("")
+            """)
+            let runtime = LoomRuntime(document: document)
+            XCTAssertTrue(runtime.handle("evaluate"))
+            XCTAssertEqual(runtime.value(of: "result"), expected, source)
+        }
+    }
+
     func testShaderValueDiagnosticsAndValidCompilation() throws {
         let validSource = """
         shader tint \"\"\"
