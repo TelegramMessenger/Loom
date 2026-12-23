@@ -105,7 +105,11 @@ struct LoomStepSliderState {
     }
 
     mutating func release(reduceMotion: Bool, time: TimeInterval) -> Release? {
-        guard tracking, count > 0 else { return nil }
+        guard tracking else { return nil }
+        guard count > 0 else {
+            _ = cancelPress()
+            return nil
+        }
         let from = position(at: time)
         current = min(max(Int(target.rounded()), 0), count - 1)
         press = nil

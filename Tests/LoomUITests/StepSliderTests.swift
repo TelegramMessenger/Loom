@@ -276,6 +276,26 @@ final class StepSliderTests: XCTestCase {
         XCTAssertNil(layer.pendingSelect)
     }
 
+    func testReleasingAfterTheStepsWentAwayFreesTheThumb() throws {
+        let (view, e, layer) = try makeView(source: """
+        state v = 0
+        state steps = ["A", "B", "C"]
+        VStack { StepSlider(value: v, steps: steps).padding(h: 14, v: 12).fillWidth().onChange { v = newValue }.id("slider") }.frame(width: 400)
+        """)
+        let point = CGPoint(x: try XCTUnwrap(layer.geometry).center(2), y: 47)
+        let steps = try XCTUnwrap(view.runtime.value(of: "steps"))
+        view.mouseDown(with: mouse(.leftMouseDown, view, e, local: point))
+        view.runtime.set("steps", .list([]))
+        view.updateNow()
+        view.mouseUp(with: mouse(.leftMouseUp, view, e, local: point))
+        view.runtime.set("steps", steps)
+        view.runtime.set("v", .int(1))
+        view.updateNow()
+        XCTAssertFalse(layer.tracking)
+        XCTAssertEqual(layer.current, 1)
+        XCTAssertEqual(layer.thumb.frame.midX, try XCTUnwrap(layer.geometry).center(1), accuracy: 0.001)
+    }
+
     func testReleasingOnTheCurrentStepCommitsNothing() throws {
         let (view, e, layer) = try makeView(value: 1)
         var pending: [(TimeInterval, DispatchWorkItem)] = []

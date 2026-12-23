@@ -121,6 +121,16 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertNil(state.release(reduceMotion: false, time: 10))
     }
 
+    func testAReleaseWithoutStepsEndsThePress() {
+        var state = shown(1)
+        _ = press(&state, step: 3)
+        XCTAssertTrue(state.show(1, count: 0, changed: true, at: 10))
+        XCTAssertNil(state.release(reduceMotion: false, time: 11))
+        XCTAssertFalse(state.tracking)
+        XCTAssertTrue(state.show(1, count: 4, changed: true, at: 12))
+        XCTAssertEqual(state.position(at: 12), 1)
+    }
+
     func testStepsStopAtBothEnds() {
         var state = shown(2)
         XCTAssertEqual(state.step(5), 3)
