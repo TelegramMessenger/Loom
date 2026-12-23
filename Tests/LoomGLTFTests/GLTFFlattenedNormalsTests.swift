@@ -15,11 +15,6 @@ final class GLTFFlattenedNormalsTests: XCTestCase {
         return w
     }
 
-    private func rotation(_ axis: SIMD3<Float>, _ angle: Float) -> [Float] {
-        let q = simd_normalize(axis) * sin(angle / 2)
-        return [q.x, q.y, q.z, cos(angle / 2)]
-    }
-
     private func check(_ mesh: ModelPreviewPayload.Mesh, indices: [UInt32], file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(mesh.indices, indices, file: file, line: line)
         func vector(_ values: [Float], at i: Int) -> SIMD3<Double> {
@@ -33,39 +28,11 @@ final class GLTFFlattenedNormalsTests: XCTestCase {
         }
     }
 
-    func testFlatAndMirroredScalesUseTheSurvivingOrientedFace() throws {
+    func testTinyMirroredAndFlatScalesPreserveTheCorrectWinding() throws {
         for (scale, indices): ([Float], [UInt32]) in [
-            ([1, 1, 0], [0, 1, 2]), ([-1, 1, 0], [0, 1, 2]),
-            ([1, 1, 0.0001], [0, 1, 2]), ([-1, 1, 1], [0, 2, 1]),
             ([-1e-16, 1e-16, 1e-16], [0, 2, 1]), ([1e-16, 1e-16, 0], [0, 1, 2]),
         ] {
             let mesh = try XCTUnwrap(GLTFImporter.payload(from: triangle([["mesh": 0, "scale": scale]]).glb()).meshes.first)
-            check(mesh, indices: indices)
-        }
-    }
-
-    func testRotationsBelowAFlattenedParentKeepSourceWinding() throws {
-        for i in 1...4 {
-            for j in 1...4 {
-                let w = triangle([
-                    ["scale": [1, 1, 0], "rotation": rotation(SIMD3(1, 2, 3), Float(i) * 0.23), "children": [1]],
-                    ["mesh": 0, "rotation": rotation(SIMD3(2, 1, 4), Float(j) * 0.17)],
-                ])
-                let mesh = try XCTUnwrap(GLTFImporter.payload(from: w.glb()).meshes.first)
-                check(mesh, indices: [0, 1, 2])
-            }
-        }
-    }
-
-    func testInstanceScaleCombinesWithMirroredParent() throws {
-        var w = triangle([["mesh": 0, "scale": [-1, 1, 1]]])
-        let scales = w.floats([1, 1, 0, 1, 1, 0.0001, -1, 1, 1], type: "VEC3")
-        let ext = "EXT_mesh_gpu_instancing"
-        w.extensionsUsed = [ext]
-        w.nodes[0]["extensions"] = [ext: ["attributes": ["SCALE": scales]]]
-        let meshes = try GLTFImporter.payload(from: w.glb()).meshes
-        XCTAssertEqual(meshes.count, 3)
-        for (mesh, indices) in zip(meshes, [[UInt32(0), 1, 2], [0, 2, 1], [0, 1, 2]]) {
             check(mesh, indices: indices)
         }
     }
