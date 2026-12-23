@@ -27,7 +27,7 @@ final class ChartPreviewLayer: LoomLayer {
     private let leftHandleLayer = CALayer()
     private let rightHandleLayer = CALayer()
 
-    private var lastMiniKey: MiniKey?
+    private var lastMiniKey: ChartPreviewPlotKey<CGColorSpace>?
     private var lastHandleKey: HandleKey?
     private(set) var miniRedraws = 0
 
@@ -37,18 +37,6 @@ final class ChartPreviewLayer: LoomLayer {
         let theme: Int
         let scale: CGFloat
         let space: CGColorSpace
-    }
-
-    private struct MiniKey: Equatable {
-        let size: CGSize
-        let scale: CGFloat
-        let space: CGColorSpace
-        let type: ChartType
-        let dualAxis: Bool
-        let visibleMask: [Bool]
-        let themeIdentity: Int
-        let dataCount: Int
-        let seriesCount: Int
     }
 
     override func commonInit() {
@@ -192,29 +180,19 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     private func renderMiniPlot(rect pr: CGRect) {
-        let data = pieData ?? self.data
-        let series = data.series
-        guard ChartPreviewChrome.shouldRenderMiniPlot(isDataEmpty: data.isEmpty, width: pr.width, height: pr.height) else {
+        switch ChartPreviewPlotStep(replacing: &lastMiniKey, data: pieData ?? data, type: chartType, options: options, visibleMask: visibleMask,
+                                    isPieZoomed: isPieZoomed, size: pr.size, scale: max(1, contentsScale), space: rasterSpace, themeIdentity: theme.identity) {
+        case .keep:
+            break
+        case .clear:
             miniPlotLayer.contents = nil
-            lastMiniKey = nil
-            return
+        case let .draw(input):
+            miniRedraws += 1
+            let colors = input.data.series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
+            miniPlotLayer.frame = CGRect(origin: .zero, size: input.size)
+            miniPlotLayer.contentsScale = input.scale
+            miniPlotLayer.contents = ChartPlotGeometry().preview(input, colors: colors, space: rasterSpace)
         }
-        let scale = max(1, contentsScale)
-        let key = MiniKey(size: pr.size, scale: scale, space: rasterSpace, type: chartType, dualAxis: options.dualAxis, visibleMask: visibleMask,
-                          themeIdentity: theme.identity, dataCount: data.count, seriesCount: series.count)
-        guard key != lastMiniKey else { return }
-        lastMiniKey = key
-        miniRedraws += 1
-
-        let (type, weights) = ChartPreviewLayout.miniPlotPlan(type: chartType, isPieZoomed: isPieZoomed,
-                                                             seriesCount: series.count, visibleMask: visibleMask)
-        let yBounds = ChartMath.visibleYRange(data: data, type: type, visible: visibleMask, weights: weights, window: 0..<data.count, dualAxis: options.dualAxis)
-        let colors = series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
-        let input = ChartPlotInput(data: data, type: type, size: pr.size, scale: scale, range: 0...1,
-                                   left: yBounds.left, right: yBounds.right, weights: weights, preview: true)
-        miniPlotLayer.frame = CGRect(origin: .zero, size: pr.size)
-        miniPlotLayer.contentsScale = input.scale
-        miniPlotLayer.contents = ChartPlotGeometry().preview(input, colors: colors, space: rasterSpace)
     }
 
     private func updateChromeStyle() {
