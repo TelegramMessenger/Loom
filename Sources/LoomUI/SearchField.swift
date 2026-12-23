@@ -21,7 +21,7 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
         self.changed = changed
         let key = LoomSearchFieldControl.key(element, theme)
         search = LoomSearchField(frame: .zero, style: LoomSearchFieldControl.style(key, theme))
-        applyBareInsets(LoomSearchFieldControl.bareInsets(element))
+        LoomSearchFieldControl.setBareInsets(LoomSearchFieldControl.bareInsets(element), of: search)
         _ = search.makeInput()
         guard let scroll = search.scroll else { preconditionFailure("search field has no text view") }
         nativeHost = scroll
@@ -56,7 +56,7 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
             search.style = LoomSearchFieldControl.style(key, theme)
         }
         let bare = LoomSearchFieldControl.bareInsets(element)
-        if bare?.left != search.bareInsets?.left || bare?.right != search.bareInsets?.right || (bare == nil) != (search.bareInsets == nil) { applyBareInsets(bare) }
+        if bare?.left != search.bareInsets?.left || bare?.right != search.bareInsets?.right || (bare == nil) != (search.bareInsets == nil) { LoomSearchFieldControl.setBareInsets(bare, of: search) }
         let width = LoomSearchFieldGeometry.borderWidth(isBare: bare != nil, width: element.style.borderWidth)
         let color = width > 0 ? theme.colorOrNil(element.style.borderColor) : nil
         if width != border.width || color != border.color {
@@ -80,7 +80,7 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
 
     func shake() {}
 
-    private func applyBareInsets(_ insets: LoomSearchFieldGeometry.BareInsets?) {
+    private static func setBareInsets(_ insets: LoomSearchFieldGeometry.BareInsets?, of search: LoomSearchField) {
         search.bareInsets = insets.map { .init(top: $0.top, left: $0.left, bottom: $0.bottom, right: $0.right) }
     }
 
