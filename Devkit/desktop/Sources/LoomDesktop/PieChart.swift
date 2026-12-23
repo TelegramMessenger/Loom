@@ -43,6 +43,7 @@ final class PieChart {
     private var dismissed: CGPoint?
     private var pointer: CGPoint?
     private var label: (text: String, line: LoomCounterRoll.Line?)?
+    private var totalText: (text: String, limit: CGFloat, generation: Int, line: PieChartTotal<TextBlock>)?
 
     static func of(_ e: Element) -> PieChart {
         let chart = e.renderObject as? PieChart ?? PieChart()
@@ -107,6 +108,22 @@ final class PieChart {
         countUp.isRunning || hover.isRunning(at: time) || fade.isRunning(at: time) || roll != nil
     }
 
+    func fittedTotal(_ type: Typesetter) -> PieChartTotal<TextBlock> {
+        let text = model.text, limit = layout.innerRadius * 2
+        if let known = totalText, known.text == text, known.limit == limit, known.generation == type.generation { return known.line }
+        let ink = Ink(0, 0, 0)
+        let line = PieChartTotal<TextBlock>.fitting(limit) { size, width in
+            let face = Painter.pieFace(Double(size))
+            let digits = (0...9).map { type.line("\($0)", face, ink).size.width.rounded(.up) }.max() ?? 0
+            return PieChartTotal(text, fontSize: size, width: width, digitWidth: digits, height: type.line("0", face, ink).size.height) { character, room in
+                let block = type.line(character, face, ink, width: Double(max(0, room)))
+                return (block, block.size.width.rounded(.up))
+            }
+        }
+        totalText = (text, limit, type.generation, line)
+        return line
+    }
+
     func show(_ text: String, _ line: LoomCounterRoll.Line?, still: Bool, at time: Double) {
         defer { label = (text, line) }
         if roll?.isRunning(at: time) == false || still { roll = nil }
@@ -139,7 +156,7 @@ extension Painter {
         if chart.isMoving(at: time) { again(1.0 / 60) }
     }
 
-    private static func pieFace(_ size: Double) -> Face { Face(family: Palette.rounded, size: size, weight: Palette.weight("bold")) }
+    static func pieFace(_ size: Double) -> Face { Face(family: Palette.rounded, size: size, weight: Palette.weight("bold")) }
 
     private func slice(_ sector: PieChartSector, _ model: PieChart.Model, _ layout: PieChartLayout, _ c: Canvas) {
         let x = Double(layout.center.x), y = Double(layout.center.y), start = Double(sector.start), end = Double(sector.end)
@@ -199,21 +216,18 @@ extension Painter {
     }
 
     private func sum(_ chart: PieChart, _ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let text = chart.model.text, ink = chart.model.textColor ?? palette.ink(nil, "text"), limit = chart.layout.innerRadius * 2
-        var size = 15.0, block = type.line(text, Self.pieFace(size), ink)
-        while block.size.width > limit, size > 1 {
-            size -= 1
-            block = type.line(text, Self.pieFace(size), ink)
+        let text = chart.model.text, ink = chart.model.textColor ?? palette.ink(nil, "text"), total = chart.fittedTotal(type)
+        let origin = CGPoint(x: ((bounds.width - total.size.width) / 2).rounded(), y: ((bounds.height - total.size.height) / 2).rounded())
+        let edges = total.cells.map { Double($0.x) } + [total.cells.last.map { Double($0.x + $0.advance) } ?? 0]
+        chart.show(text, LoomCounterRoll.Line(segments: total.segments, edges: edges, width: Double(total.size.width), origin: Double(origin.x)), still: reducesMotion, at: time)
+        guard let roll = chart.roll else {
+            for cell in total.cells {
+                c.text(cell.glyph, x: Double(origin.x + cell.x), y: Double(origin.y), width: Double(cell.advance), align: .start, tint: ink)
+            }
+            return
         }
-        let origin = CGPoint(x: ((bounds.width - block.size.width) / 2).rounded(), y: ((bounds.height - block.size.height) / 2).rounded())
-        let segments = LoomCounterText.segments(text, count: text)
-        let ends = segments.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1.text.utf8.count) }
-        let line = type.edges(block, ends).flatMap { edges in edges.last.flatMap { LoomCounterRoll.Line(segments: segments, edges: edges, width: $0, origin: Double(origin.x)) } }
-        chart.show(text, line, still: reducesMotion, at: time)
-        guard !text.isEmpty || chart.roll != nil else { return }
-        let content = Typesetter.Content(spans: [Span(text: text, face: Self.pieFace(size), ink: ink)], marks: [], tint: ink)
-        let placed = Typesetter.Placed(content: content, block: block, align: .start, width: Double(block.size.width), origin: origin)
-        guard let roll = chart.roll else { return draw(placed, e, c) }
+        let face = Self.pieFace(Double(total.fontSize)), content = Typesetter.Content(spans: [Span(text: "0", face: face, ink: ink)], marks: [], tint: ink)
+        let placed = Typesetter.Placed(content: content, block: type.line("0", face, Ink(0, 0, 0)), align: .start, width: Double(total.size.width), origin: origin)
         for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
     }
 
