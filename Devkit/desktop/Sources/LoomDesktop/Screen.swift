@@ -1553,11 +1553,23 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 return true
             }
         }
-        if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) {
+        var topHit: (element: Element, local: CGPoint)?
+        var actionHit: (element: Element, local: CGPoint)?
+        var containerHit: (element: Element, local: CGPoint)?
+        var fieldHit: (element: Element, local: CGPoint)?
+        let needsTop = runtime.hasSwallowsScroll
+        _ = hit(runtime.root, p) { e, local in
+            if needsTop, topHit == nil { topHit = (e, local) }
+            if actionHit == nil, e.style.onScroll != nil && !e.style.disabled { actionHit = (e, local) }
+            if containerHit == nil, e.kind == .scroll || e.kind == .hscroll { containerHit = (e, local) }
+            if fieldHit == nil, Field.takes(e) { fieldHit = (e, local) }
+            return (!needsTop || topHit != nil) && actionHit != nil && containerHit != nil && fieldHit != nil
+        }
+        if let top = topHit?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) {
             if pointerChanged { hoverAfterScroll(p) }
             return true
         }
-        if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
+        if let (e, local) = actionHit, let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
             performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: precise)
             glideOwner = GlideOwner(e, .action)
             hoverAfterScroll(p)
@@ -1566,7 +1578,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if swipe(p, dx: dx, dy: dy, precise: precise) { return true }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
-        var node = hit(runtime.root, p) { e, _ in e.kind == .scroll || e.kind == .hscroll }?.element
+        var node = containerHit?.element
         while let e = node {
             if e.kind == .scroll {
                 let id = String(describing: ObjectIdentifier(e))
@@ -1581,9 +1593,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             node = e.parent
         }
+        let firstField = fieldHit.flatMap { !isBusy($0.element) ? $0.element : nil }
         let editor = painter.field.flatMap { field in
             field.element.flatMap { e -> (field: Field, id: String, overflow: Double)? in
-                guard Field.multiline(e), hit(p, Field.takes)?.element === e else { return nil }
+                guard Field.multiline(e), firstField === e else { return nil }
                 return (field, String(describing: ObjectIdentifier(e)), FieldLayout(e, type, field: field, texts: painter.texts).overflow)
             }
         }
