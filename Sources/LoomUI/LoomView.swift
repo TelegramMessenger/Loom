@@ -271,50 +271,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var missingScrolls: Set<String> = []
     private var rowMotion: Double?
 
-    private struct RowMotionSnapshot {
-        let scroll: Element
-        let list: Element
-        let top: CGFloat
-        let offset: CGFloat
-        let viewport: CGFloat
-        let offsets: [CGFloat]
-        let heights: [CGFloat]
-        let until: CFTimeInterval
-        let rows: [Value: Element]
-    }
-
-    private func captureRowMotion(duration: Double) -> [RowMotionSnapshot] {
-        var snapshots: [RowMotionSnapshot] = []
-        for fe in runtime.lazyForEaches {
-            guard fe.rowCount > 0, fe.offsetsLaidOut, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.count == fe.rowCount,
-                  let (scroll, top) = verticalListTop(fe), let layer = scroll.renderObject as? ScrollLayer else { continue }
-            var rows: [Value: Element] = [:]
-            for row in fe.children where row.key != .null {
-                rows[row.key] = row
-            }
-            snapshots.append(RowMotionSnapshot(scroll: scroll, list: fe, top: top, offset: scroll.scrollOffset.y, viewport: scroll.frame.height,
-                                               offsets: fe.rowOffsets, heights: fe.rowHeightList, until: layer.localTime + duration, rows: rows))
+    private func captureRowMotion(duration: Double) -> [LoomRowMotionSnapshot] {
+        runtime.lazyForEaches.compactMap { list in
+            LoomRowMotionSnapshot(of: list, until: { scroll in (scroll.renderObject as? ScrollLayer).map { $0.localTime + duration } })
         }
-        return snapshots
     }
 
-    private func rowMotionBlocks(_ snapshots: [RowMotionSnapshot]) -> [ObjectIdentifier: LoomRowMotionOrigin] {
+    private func rowMotionBlocks(_ snapshots: [LoomRowMotionSnapshot]) -> [ObjectIdentifier: LoomRowMotionOrigin] {
         var blocks: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
         for m in snapshots {
             let fe = m.list, s = m.scroll
-            guard let layer = s.renderObject as? ScrollLayer, fe.rowCount == m.offsets.count, fe.rowOffsets.count == m.offsets.count, fe.rowHeightList.count == m.offsets.count else { continue }
+            guard let layer = s.renderObject as? ScrollLayer, let places = m.placesNow else { continue }
             var anchor: Int?
             if let held = heldScrolls[ObjectIdentifier(s)], held.movesRows {
                 anchor = held.row.index ?? runtime.lazyIndex(of: held.row.key, in: fe, hint: nil)
             }
-            let y = s.scrollOffset.y
-            guard let origin = LoomRowMotionOrigin(from: LoomRowPlaces(offsets: m.offsets, heights: m.heights, scroll: m.offset),
-                                                   to: LoomRowPlaces(offsets: fe.rowOffsets, heights: fe.rowHeightList, scroll: y), top: m.top, anchor: anchor) else { continue }
+            guard let origin = m.origin(to: places, anchor: anchor) else { continue }
             blocks[ObjectIdentifier(fe)] = origin
-            if origin.resizesAnchor, let row = fe.children.first(where: { $0.locals.last?.asInt == origin.anchor }), let old = m.rows[row.key] {
-                renderer.ghostRow(old, key: row.key)
-            }
-            layer.extendTrail(y + origin.reach.low, y + origin.reach.high, until: m.until)
+            if let (old, key) = m.resizedAnchor(of: origin) { renderer.ghostRow(old, key: key) }
+            layer.extendTrail(places.scroll + origin.reach.low, places.scroll + origin.reach.high, until: m.until)
         }
         return blocks
     }
@@ -6654,86 +6629,23 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
 extension ChartLegendLayer: ChartLegendPressTarget {}
 
-final class LoomControlTimeline {
+extension LoomControlTimeline {
     static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-
-    private var core: LoomControlKeyframeTimeline
-    weak var control: LoomNativeAnimatedControl?
-
-    var keyframes: LoomKeyframes { core.keyframes }
-    var finished: Bool { core.finished }
-
-    init(_ k: LoomKeyframes, start: CFTimeInterval) {
-        core = LoomControlKeyframeTimeline(k, start: start)
-    }
-
-    func values(at u: Double) -> [String: Double] {
-        core.values(at: u)
-    }
-
-    func redeliver() {
-        core.redeliver()
-    }
-
-    func step(at now: CFTimeInterval, reduced: Bool) -> LoomControlKeyframeStep {
-        core.step(at: now, reduced: reduced)
-    }
 }
 
 extension LoomView: LoomTextHitHost {}
 
-extension LoomView {
-    var animationLocalTime: CFTimeInterval {
-        layer.map { $0.convertTime(CACurrentMediaTime(), from: nil) } ?? CACurrentMediaTime()
-    }
+extension LoomView: LoomControlTimelineHost {
+    var reducesControlMotion: Bool { LoomControlTimeline.reducesMotion() }
 
-    func syncControlTimeline(_ control: LoomNativeAnimatedControl, _ e: Element, id: ObjectIdentifier) {
-        let k = e.style.keyframes.flatMap { $0.params.isEmpty && $0.events.isEmpty ? nil : $0 }
-        if let current = controlTimelines[id], current.keyframes == k {
-            guard current.control !== control else { return }
-            current.control = control
-            current.redeliver()
-            tickControlTimelines(force: true)
-            return
-        }
-        guard let k else {
-            if controlTimelines.removeValue(forKey: id) != nil { stopControlTimelinesIfIdle() }
-            return
-        }
-        let anchor = k.since.map { since in layer.map { $0.convertTime(since, from: nil) } ?? since } ?? animationLocalTime
-        let timeline = LoomControlTimeline(k, start: anchor + k.delay)
-        timeline.control = control
-        controlTimelines[id] = timeline
-        tickControlTimelines()
-        if controlTimelineStop == nil, controlTimelines.values.contains(where: { !$0.finished }) {
-            controlTimelineStop = loomFrames(maxFps: 0) { [weak self] _ in self?.tickControlTimelines() }
-        }
-    }
+    var animationLocalTime: CFTimeInterval { animationLocalTime(at: CACurrentMediaTime()) }
 
-    func tickControlTimelines(force: Bool = false) {
-        let now = animationLocalTime
-        let reduced = LoomControlTimeline.reducesMotion()
-        for (id, timeline) in controlTimelines where !timeline.finished || force {
-            guard let control = timeline.control else {
-                controlTimelines[id] = nil
-                continue
-            }
-            let step = timeline.step(at: now, reduced: reduced)
-            if let values = step.values { control.apply(values) }
-            for event in step.events { control.handle(event: event.name, arguments: event.arguments) }
-        }
-        stopControlTimelinesIfIdle()
-    }
-
-    func stopControlTimelinesIfIdle() {
-        guard controlTimelineStop != nil, !controlTimelines.values.contains(where: { !$0.finished }) else { return }
-        controlTimelineStop?()
-        controlTimelineStop = nil
+    func animationLocalTime(at hostTime: CFTimeInterval) -> CFTimeInterval {
+        layer.map { $0.convertTime(hostTime, from: nil) } ?? hostTime
     }
 
     public func controlParameters(id: String, elapsed: Double) -> [String: Double]? {
-        guard let e = element(id: id), let k = e.style.keyframes, !k.params.isEmpty else { return nil }
-        return LoomControlTimeline(k, start: 0).step(at: elapsed, reduced: false).values
+        element(id: id)?.style.keyframes?.controlParameters(after: elapsed)
     }
 }
 
