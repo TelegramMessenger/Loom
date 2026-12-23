@@ -111,7 +111,7 @@ extension Codegen {
     }
 
     static func literalColorToken(_ m: Modifier) -> String? {
-        guard case let .expr(e)? = m.args.first?.value else { return nil }
+        guard m.args.count == 1, case let .expr(e)? = m.args.first?.value else { return nil }
         switch e {
         case let .enumCase(s, _): return s
         case let .literal(.string(s)): return s

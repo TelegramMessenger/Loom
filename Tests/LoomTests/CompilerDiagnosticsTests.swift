@@ -588,6 +588,19 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(document.encoded(), try LoomCompiler.compile(source).encoded())
     }
 
+    func testATintedOrThemedButtonFillIsNoInvisibleTitleWarning() throws {
+        let source = """
+        VStack {
+            Button("Tinted") {}.color(.accent).background(.accent, opacity: 0.12)
+            Button("Themed") {}.color(.white).background(light: .white, dark: .accent)
+            Button("Hidden") {}.color(.accent)
+        }
+        """
+        var found: [CompileError] = []
+        _ = try LoomCompiler.compile(source, warnings: { found.append($0) })
+        XCTAssertEqual(found.map(\.line), [4])
+    }
+
     func testModifierWarningOrderAndOutputWithAndWithoutSourceMaps() throws {
         let source = """
         state on = true
