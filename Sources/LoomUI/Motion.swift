@@ -409,31 +409,14 @@ extension Renderer {
     static func discreteSteps(_ a: CAAnimation, count: Int, times: [Double]?) -> CAAnimation {
         if let group = a as? CAAnimationGroup {
             group.animations?.forEach { _ = discreteSteps($0, count: count, times: times) }
-        } else if let k = a as? CAKeyframeAnimation {
+        } else if let k = a as? CAKeyframeAnimation, let values = k.values {
+            let steps = LoomKeyframeSteps(count: min(count, values.count), times: times) { (values[$0] as AnyObject) === (values[$0 - 1] as AnyObject) }
             k.calculationMode = .discrete
             k.timingFunctions = nil
-            if let times, times.count == count {
-                k.keyTimes = (times + [1]).map { NSNumber(value: $0) }
-            } else {
-                k.keyTimes = (0 ... count).map { NSNumber(value: Double($0) / Double(max(1, count))) }
-            }
-            mergeRepeatedSteps(k)
+            k.values = steps.kept.map { values[$0] }
+            k.keyTimes = steps.times.map { NSNumber(value: $0) }
         }
         return a
-    }
-
-    static func mergeRepeatedSteps(_ k: CAKeyframeAnimation) {
-        guard let values = k.values, let times = k.keyTimes, values.count > 1, times.count == values.count + 1 else { return }
-        var keptValues: [Any] = [values[0]]
-        var keptTimes: [NSNumber] = [times[0]]
-        for index in 1 ..< values.count where (values[index] as AnyObject) !== (values[index - 1] as AnyObject) {
-            keptValues.append(values[index])
-            keptTimes.append(times[index])
-        }
-        guard keptValues.count < values.count else { return }
-        keptTimes.append(times[values.count])
-        k.values = keptValues
-        k.keyTimes = keptTimes
     }
 
     static let settleTracks = ["opacity", "scale", "scaleX", "scaleY", "rotation", "x", "y"]

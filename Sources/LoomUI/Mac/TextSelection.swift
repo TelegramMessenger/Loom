@@ -51,6 +51,18 @@ extension TextBox {
         line.visualSpans(range, skipsTokens: truncationSource != nil)
     }
 
+    func highlightSpans(_ range: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
+        guard let start = runEdge(at: range.location, in: line), let end = runEdge(at: NSMaxRange(range), in: line),
+              !line.mixesDirections else { return visualSpans(range, in: line) }
+        return [min(start, end)...max(start, end)]
+    }
+
+    func runEdge(at index: Int, in line: CTLine) -> CGFloat? {
+        guard index >= 0, index < string.length, let edge = line.runEdge(at: index),
+              string.rangeOfComposedCharacterSequence(at: index).location == index else { return nil }
+        return edge
+    }
+
     func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false) -> [CGRect] {
         geometry.selectionRects(selection, maxY: maxY, overTiles: overTiles, stopsAfterSelection: key.host == nil, paintX: selectionGeometry?.paintX)
     }

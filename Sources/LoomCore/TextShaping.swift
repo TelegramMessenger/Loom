@@ -85,6 +85,24 @@ package protocol LoomLineGeometry: AnyObject {
     func clusters(in text: NSString) -> [LoomLineCluster]
 }
 
+package struct LoomRunGlyph: Equatable {
+    package let index: Int
+    package let x: CGFloat
+    package let advance: CGFloat
+
+    package init(index: Int, x: CGFloat, advance: CGFloat) {
+        self.index = index
+        self.x = x
+        self.advance = advance
+    }
+}
+
+package protocol LoomGlyphRun {
+    var isRightToLeft: Bool { get }
+    var isToken: Bool { get }
+    var glyphs: [LoomRunGlyph] { get }
+}
+
 public protocol LoomLineBreaking {
     func suggestedCount(at start: Int, width: CGFloat) -> Int
     func clusterEnd(at start: Int, width: CGFloat) -> Int

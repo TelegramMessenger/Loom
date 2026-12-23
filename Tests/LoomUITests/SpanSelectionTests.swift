@@ -10,6 +10,33 @@ final class SpanSelectionTests: XCTestCase {
         .record(["text": .string("more about wrapped links"), "link": .string("article")])
     ])
 
+    func testRunEdgesMatchCoreTextCaretOffsets() throws {
+        let texts = ["Hello search world AVATo fi ffi", "Привет мир поиск ёй", "a👨‍👩‍👧b c", "e\u{301}cole vita", "日本語 text 中文", "tab\there x", "नमस्ते दुनिया", "שלום world", "x  y  "]
+        var edges = 0
+        for text in texts {
+            let length = (text as NSString).length
+            for start in 0..<length {
+                for end in (start + 1)...length {
+                    let parts = [NSRange(location: 0, length: start), NSRange(location: start, length: end - start), NSRange(location: end, length: length - end)]
+                    for kern in [nil, 0.4] as [Double?] {
+                        let rich = NSMutableAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 14)])
+                        rich.addAttribute(.backgroundColor, value: NSColor.red, range: parts[1])
+                        if let kern { rich.addAttribute(.kern, value: kern, range: parts[start % 2]) }
+                        let line = CTLineCreateWithAttributedString(rich)
+                        let box = TextBox(key: TextKey(text: text, font: FontSpec(), lineLimit: 0, align: .start, strike: false, underline: false), width: 1000, lines: [line], origins: [.zero], size: .zero)
+                        box.string = text as NSString
+                        for index in [start, end] {
+                            guard let edge = box.runEdge(at: index, in: line) else { continue }
+                            edges += 1
+                            XCTAssertEqual(edge, line.caret(at: index).primary, accuracy: 0.0001, "\(text) \(start) \(end) \(index)")
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(edges, 1000)
+    }
+
     func testSelectionPreservesAndRebasesPartialRuns() throws {
         let rich = LoomSpans.parse(runs)
         let selected = try XCTUnwrap(rich.slice(NSRange(location: 3, length: 9)))

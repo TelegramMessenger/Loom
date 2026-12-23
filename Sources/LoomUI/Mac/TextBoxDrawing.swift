@@ -285,18 +285,18 @@ extension TextBox {
         ctx.setFillColor(color)
     }
 
-    func underlines(_ line: CTLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [(minX: CGFloat, maxX: CGFloat)]?)] {
+    func underlines(_ line: CTLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [TextPieceSlab]?)] {
         (CTLineGetGlyphRuns(line) as! [CTRun]).compactMap { run in
             let attributes = CTRunGetAttributes(run) as NSDictionary
             guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { return nil }
             let range = CTRunGetStringRange(run)
             let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
             let upper = ceil(CTLineGetOffsetForStringIndex(line, range.location + range.length, nil))
-            let slabs = piece.map { piece in
+            let slabs = piece.map { piece -> [TextPieceSlab] in
                 if attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil {
-                    return piece.from <= -1 && -1 < piece.to ? [(minX: -TextBox.pieceEdge, maxX: TextBox.pieceEdge)] : []
+                    return piece.holdsToken ? [.whole] : []
                 }
-                return pieceSlabs(run, piece, anyDirection: true) ?? []
+                return piece.slabs(of: run)
             }
             return (min(lower, upper), max(lower, upper), attributes, slabs)
         }

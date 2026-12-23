@@ -1428,7 +1428,7 @@ final class TextLayer: LoomLayer {
 
     override func configure(_ e: Element, theme: LoomTheme) {
         var newBox = e.textLayout as? TextBox
-        if let whole = newBox, let range = TextBox.pieceRange(e.style.glyphRange), whole.supportsPieces {
+        if let whole = newBox, let range = TextPieceRange(e.style.glyphRange), whole.supportsPieces {
             if let current = box, current.isPiece(of: whole, range) {
                 newBox = current
             } else {

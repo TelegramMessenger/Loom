@@ -1587,43 +1587,10 @@ final class Renderer {
         guard list.children.count == 1,
               let rows = list.children.first, rows.isLazy, rows.rowOffsets.count == rows.rowCount,
               rows.rowHeightList.count == rows.rowCount,
-              !rows.touched, rows.dirty.isEmpty,
-              let span = rows.createdSpan, let realized = rows.realizedSpan, let slots = rows.lazyRows else { return nil }
-        if !Renderer.skipsCoveredGridWalks, rows.isLazyGrid || rows.stickyRows != nil || rows.pinnedRow != nil { return nil }
-        if (rows.stickyRows != nil || rows.pinnedRow != nil), !stickyHeadersDrawn(rows, visible: viewport) { return nil }
-        guard viewport.minY >= span.lowerBound, viewport.maxY <= span.upperBound else { return nil }
-        let offsets = rows.rowOffsets
-        let heights = rows.rowHeightList
-        let top = viewport.minY - list.style.padding.top
-        let bottom = top + viewport.height
-        let required = rowRange(rows, viewport, viewport.height * padding)
-        let realizeLo = top - viewport.height * padding
-        let realizeHi = bottom + viewport.height * padding
-        let create = rowRange(rows, viewport, createMargin)
-        var missingPadding = false
-        for index in required {
-            let height = heights[index]
-            if !LayoutEngine.measured(height)
-                || (offsets[index] <= realizeHi && offsets[index] + height >= realizeLo && slots[index] == nil) {
-                guard !create.contains(index) else { return nil }
-                missingPadding = true
-            }
-        }
-        for index in create where !rows.createdRange.contains(index)
-            && offsets[index] < bottom + createMargin && offsets[index] + heights[index] > top - createMargin {
-            guard let row = slots[index], Renderer.drawnRow(row) else { return nil }
-        }
-        let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
-        let outside = max(0, keep.lowerBound - rows.renderedRange.lowerBound)
-            + max(0, rows.renderedRange.upperBound - keep.upperBound)
-        guard outside <= deferredDetach * 2 else { return nil }
-        let ahead = keepMargin - prefetchSlack
-        prefetchWanted = prefetchWanted || outside >= deferredDetach
-            || viewport.minY - ahead < span.lowerBound || viewport.maxY + ahead > span.upperBound
-            || reach.map { $0.minY < span.lowerBound || $0.maxY > span.upperBound } == true
-        let retained = viewport.height * max(0.25, lazyKeep + 0.5)
-        let needsPrefetch = missingPadding || offsets[realized.lowerBound] + heights[realized.lowerBound] < top - retained
-            || offsets[realized.upperBound] > bottom + retained || margin > padding
+              !rows.touched, rows.dirty.isEmpty, LoomDrawnRows.canMove(rows, in: viewport, skipsGrids: Renderer.skipsCoveredGridWalks),
+              let covered = drawnRows(createMargin).coverage(of: rows, in: viewport, reach: reach, padding: padding, margin: margin, lazyKeep: lazyKeep) else { return nil }
+        prefetchWanted = prefetchWanted || covered.projects
+        let needsPrefetch = covered.prefetches
         layer.lastOffset = scroll.scrollOffset
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
         updateStickyPins(in: list, scroll: layer, visible: viewport)
@@ -1723,57 +1690,11 @@ final class Renderer {
     private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat) -> Bool? {
         guard !list.children.isEmpty, lifted == nil, !routesRaised, viewportImages.isEmpty, !gradientSpaces.hasBindings,
               liveGlassGroups.isEmpty, pendingBlendingGlass.isEmpty, !hasPendingImagePriorities,
-              mediaDust.count == 0, LoomShaders.live == 0 else { return nil }
-        let top = viewport.minY - list.style.padding.top
-        let bottom = top + viewport.height
-        let extra = viewport.height * max(padding, margin)
-        let retained = viewport.height * max(0.25, lazyKeep + 0.5)
-        let ahead = keepMargin - prefetchSlack
-        var needsPrefetch = false
-        var needsProjection = false
-        var hasRows = false
-        for rows in list.children {
-            guard !rows.touched, rows.dirty.isEmpty else { return nil }
-            guard let slots = rows.lazyRows else {
-                guard rows.kind.isTransparent, rows.children.isEmpty else { return nil }
-                continue
-            }
-            guard !slots.isEmpty else { continue }
-            if !Renderer.skipsCoveredGridWalks, rows.isLazyGrid || rows.stickyRows != nil || rows.pinnedRow != nil { return nil }
-            if (rows.stickyRows != nil || rows.pinnedRow != nil), !stickyHeadersDrawn(rows, visible: viewport) { return nil }
-            guard let span = rows.createdSpan,
-                  viewport.minY >= span.lowerBound, viewport.maxY <= span.upperBound else { return nil }
-            let offsets = rows.rowOffsets
-            let heights = rows.rowHeightList
-            guard offsets.count == slots.count, heights.count == slots.count else { return nil }
-            hasRows = true
-            let required = rowRange(rows, viewport, extra)
-            for index in required where offsets[index] <= bottom + extra {
-                let height = heights[index]
-                guard LayoutEngine.measured(height) else { return nil }
-                if offsets[index] + height >= top - extra, slots[index] == nil { return nil }
-            }
-            let create = rowRange(rows, viewport, createMargin)
-            let created = rows.createdRange
-            for index in create where !created.contains(index)
-                && offsets[index] < bottom + createMargin && offsets[index] + heights[index] > top - createMargin {
-                guard let row = slots[index], Renderer.drawnRow(row) else { return nil }
-            }
-            let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
-            let rendered = rows.renderedRange
-            let outside = max(0, keep.lowerBound - rendered.lowerBound) + max(0, rendered.upperBound - keep.upperBound)
-            guard outside == 0 || (createMargin < keepMargin && outside <= deferredDetach * 2) else { return nil }
-            needsProjection = needsProjection || outside >= deferredDetach
-                || (createMargin < keepMargin && (viewport.minY - ahead < span.lowerBound || viewport.maxY + ahead > span.upperBound))
-                || reach.map { $0.minY < span.lowerBound || $0.maxY > span.upperBound } == true
-            if let realized = rows.realizedSpan {
-                needsPrefetch = needsPrefetch || offsets[realized.lowerBound] + heights[realized.lowerBound] < top - retained
-                    || offsets[realized.upperBound] > bottom + retained
-            }
-        }
-        guard hasRows else { return nil }
-        prefetchWanted = prefetchWanted || needsProjection
-        return needsPrefetch
+              mediaDust.count == 0, LoomShaders.live == 0,
+              let covered = drawnRows(createMargin).coverage(ofList: list, in: viewport, reach: reach, padding: padding, margin: margin, lazyKeep: lazyKeep,
+                                                             skipsGrids: Renderer.skipsCoveredGridWalks) else { return nil }
+        prefetchWanted = prefetchWanted || covered.projects
+        return covered.prefetches
     }
 
     func resizeRoot(_ frame: CGRect) {
@@ -2079,70 +2000,14 @@ final class Renderer {
         return false
     }
 
-    static func surelyCreated(_ r: Range<Int>, edge: Int = 1) -> Range<Int> {
-        r.count > 2 * edge ? (r.lowerBound + edge)..<(r.upperBound - edge) : r.lowerBound..<r.lowerBound
-    }
-
-    static func merge(_ a: Range<Int>, _ b: Range<Int>) -> Range<Int> {
-        if a.isEmpty || a.upperBound < b.lowerBound || b.upperBound < a.lowerBound { return b }
-        return Swift.min(a.lowerBound, b.lowerBound)..<Swift.max(a.upperBound, b.upperBound)
-    }
-
-    static func excluding(_ undrawn: [Int], from range: Range<Int>) -> Range<Int> {
-        var created = range
-        for i in undrawn where created.contains(i) {
-            let before = created.lowerBound..<i
-            let after = (i + 1)..<created.upperBound
-            created = before.count >= after.count ? before : after
-        }
-        return created
-    }
-
-    static func drawnRow(_ row: Element) -> Bool {
-        row.layoutChildren.allSatisfy { $0.style.hidden || $0.rendered }
+    private func drawnRows(_ createMargin: CGFloat) -> LoomDrawnRows {
+        LoomDrawnRows(createMargin: createMargin, keepMargin: keepMargin, prefetchSlack: prefetchSlack, deferredDetach: deferredDetach)
     }
 
     private func trackCreated(_ e: Element, _ v: CGRect, revisit: Bool, crossVisible: Bool) {
-        let horizontal = e.layoutParentKind == .hlist
-        let lo = horizontal ? v.minX : v.minY, hi = horizontal ? v.maxX : v.maxY
-        var span = (lo - activeCreateMargin)...(hi + activeCreateMargin)
-        if revisit, let old = e.createdSpan {
-            let a = Swift.max(old.lowerBound, lo - keepMargin), b = Swift.min(old.upperBound, hi + keepMargin)
-            if a <= span.upperBound && b >= span.lowerBound { span = Swift.min(a, span.lowerBound)...Swift.max(b, span.upperBound) }
-        }
-        e.createdSpan = crossVisible ? span : nil
-        let ahead = keepMargin - prefetchSlack
-        if activeCreateMargin < keepMargin && (span.lowerBound > lo - ahead || span.upperBound < hi + ahead) { prefetchWanted = true }
-    }
-
-    private func subtract(_ a: Range<Int>, _ b: Range<Int>) -> [Range<Int>] {
-        if a.isEmpty { return [] }
-        if b.isEmpty || b.upperBound <= a.lowerBound || b.lowerBound >= a.upperBound { return [a] }
-        var out: [Range<Int>] = []
-        if a.lowerBound < b.lowerBound { out.append(a.lowerBound..<b.lowerBound) }
-        if b.upperBound < a.upperBound { out.append(b.upperBound..<a.upperBound) }
-        return out
-    }
-
-    private func rowRange(_ e: Element, _ v: CGRect, _ margin: CGFloat) -> Range<Int> {
-        let horizontal = e.layoutParentKind == .hlist
-        let pad = (horizontal ? e.layoutParent?.style.logicalPadding.leading : e.layoutParent?.style.padding.top) ?? 0
-        let offsets = e.rowOffsets
-        func lower(_ y: CGFloat) -> Int {
-            var a = 0, b = offsets.count
-            while a < b {
-                let m = (a + b) / 2
-                if offsets[m] < y { a = m + 1 } else { b = m }
-            }
-            return a
-        }
-        let mirrored = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil }
-        let near = mirrored.map { $0 - v.maxX } ?? (horizontal ? v.minX : v.minY)
-        let far = mirrored.map { $0 - v.minX } ?? (horizontal ? v.maxX : v.maxY)
-        var lo = max(0, lower(near - margin - pad) - 1)
-        if e.isLazyGrid, lo < offsets.count { lo = e.gridRowStart(lo) }
-        let hi = min(offsets.count, lower(far + margin - pad) + 1)
-        return lo..<max(lo, hi)
+        let created = drawnRows(activeCreateMargin).createdSpan(of: e, in: v, revisit: revisit)
+        e.createdSpan = crossVisible ? created.span : nil
+        if created.projects { prefetchWanted = true }
     }
 
     private func stickyPin(_ e: Element, _ v: CGRect) -> (row: Element, dy: CGFloat)? {
@@ -2180,15 +2045,6 @@ final class Renderer {
         if let sl = scrollLayer, sl.content === host, !sl.counterKeys.isEmpty { sl.syncPinned(Renderer.topLayers(p.row), unpinned: []) }
     }
 
-    private func stickyHeadersDrawn(_ rows: Element, visible: CGRect) -> Bool {
-        guard let slots = rows.lazyRows else { return false }
-        if let pinned = rows.pinnedRow?.row, !Renderer.drawnRow(pinned) { return false }
-        let pad = rows.layoutParent?.style.padding.top ?? 0
-        guard let (i, _) = rows.stickyHeader(top: visible.minY - pad + rows.stickyTopInset) else { return true }
-        guard i >= 0, i < slots.count, let row = slots[i], Renderer.drawnRow(row) else { return false }
-        return true
-    }
-
     private func updateStickyPins(in list: Element, scroll: ScrollLayer, visible: CGRect) {
         let savedAnimation = animation
         let savedLift = visibleLift
@@ -2217,7 +2073,7 @@ final class Renderer {
     }
 
     private func skipsUnchangedLazyCell(_ row: Element, rows: Element, keep: Range<Int>) -> Bool {
-        guard Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, Renderer.drawnRow(row),
+        guard Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, LoomDrawnRows.isDrawn(row),
               let i = row.locals.last?.asInt, keep.contains(i),
               let slots = rows.lazyRows, slots.indices.contains(i), slots[i] === row else { return false }
         return true
@@ -2322,9 +2178,7 @@ final class Renderer {
     static let residualFoldLimit = 2
 
     func addResidual(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize, curve: LoomCurve) {
-        var dx = from.x - to.x, dy = from.y - to.y
-        var dh = oldSize.height - newSize.height, dw = oldSize.width - newSize.width
-        guard abs(dx) > 0.001 || abs(dy) > 0.001 || dh != 0 || dw != 0 else { return }
+        guard var motion = LoomResidualMotion(from: from, to: to, oldSize: oldSize, newSize: newSize) else { return }
         let flagged = (l as? LoomLayer)?.mayMove ?? true
         (l as? LoomLayer)?.mayMove = true
         if flagged, let keys = l.animationKeys(), keys.count >= Renderer.residualFoldLimit {
@@ -2332,22 +2186,19 @@ final class Renderer {
             var foreign = false
             for k in keys {
                 guard let a = l.animation(forKey: k) as? CABasicAnimation else { continue }
-                if k.hasPrefix(Renderer.residualPrefix) { residuals.append((k, a)) } else if let path = a.keyPath, path.hasPrefix("position") || path.hasPrefix("bounds") { foreign = true }
+                if k.hasPrefix(Renderer.residualPrefix) { residuals.append((k, a)) } else if LoomResidualMotion.disturbs(a.keyPath) { foreign = true }
             }
             if !foreign && residuals.count >= Renderer.residualFoldLimit {
                 let now = l.convertTime(CACurrentMediaTime(), from: nil)
                 for (k, a) in residuals {
-                    let left = CGFloat(1 - LoomResidualCurve.progress(a, elapsed: a.beginTime == 0 ? 0 : now - a.beginTime))
+                    let left = CGFloat(1 - LoomResidualCurve.progress(a, elapsed: LoomResidualMotion.elapsed(since: a.beginTime, now: now)))
                     switch a.keyPath {
                     case "position":
-                        if let p = (a.fromValue as? NSValue)?.pointValue {
-                            dx += p.x * left
-                            dy += p.y * left
-                        }
+                        if let p = (a.fromValue as? NSValue)?.pointValue { motion.fold(offset: p, left: left) }
                     case "bounds.size.height":
-                        dh += CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0) * left
+                        motion.fold(height: CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0), left: left)
                     case "bounds.size.width":
-                        dw += CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0) * left
+                        motion.fold(width: CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0), left: left)
                     default:
                         break
                     }
@@ -2355,17 +2206,17 @@ final class Renderer {
                 }
             }
         }
-        if abs(dx) > 0.001 || abs(dy) > 0.001 {
+        if motion.moves {
             slideSerial &+= 1
-            l.add(curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: dx, y: dy)), to: NSValue(point: .zero), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
+            l.add(curve.animation(keyPath: "position", from: NSValue(point: motion.offset), to: NSValue(point: .zero), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
         }
-        if abs(dh) > 0.001 {
+        if motion.changesHeight {
             slideSerial &+= 1
-            l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(dh)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
+            l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(motion.growth.height)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
         }
-        if abs(dw) > 0.001 {
+        if motion.changesWidth {
             slideSerial &+= 1
-            l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(dw)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
+            l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(motion.growth.width)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
         }
     }
 
@@ -2380,23 +2231,22 @@ final class Renderer {
         let now = l.convertTime(CACurrentMediaTime(), from: nil)
         for k in ["position", "bounds"] where keys.contains(k) {
             guard let a = l.animation(forKey: k) as? CABasicAnimation, !a.isAdditive, a.toValue == nil else { continue }
-            let elapsed = a.beginTime == 0 ? 0 : now - a.beginTime
-            let left = 1 - LoomResidualCurve.progress(a, elapsed: elapsed)
+            let elapsed = LoomResidualMotion.elapsed(since: a.beginTime, now: now)
+            let rest = LoomResidualRest(progress: LoomResidualCurve.progress(a, elapsed: elapsed), duration: a.duration, speed: a.speed, elapsed: elapsed)
             l.removeAnimation(forKey: k)
-            guard left > 0.0005 else { continue }
-            let speed = a.speed == 0 ? 1 : Double(a.speed)
-            let curve = LoomCurve(kind: .timing("easeOut"), duration: max(0.02, a.duration / speed - elapsed), delay: 0)
+            guard let rest else { continue }
+            let left = rest.left, curve = rest.curve
             if k == "position", let from = (a.fromValue as? NSValue)?.pointValue {
-                let d = CGPoint(x: (from.x - l.position.x) * CGFloat(left), y: (from.y - l.position.y) * CGFloat(left))
+                let d = CGPoint(x: (from.x - l.position.x) * left, y: (from.y - l.position.y) * left)
                 residualSerial &+= 1
                 l.add(curve.animation(keyPath: "position", from: NSValue(point: d), to: NSValue(point: .zero), additive: true), forKey: Renderer.residualPrefix + "i" + String(residualSerial))
             } else if k == "bounds", let from = (a.fromValue as? NSValue)?.rectValue {
-                let dh = (from.height - l.bounds.height) * CGFloat(left), dw = (from.width - l.bounds.width) * CGFloat(left)
-                if abs(dh) > 0.001 {
+                let dh = (from.height - l.bounds.height) * left, dw = (from.width - l.bounds.width) * left
+                if LoomResidualMotion.shows(dh) {
                     residualSerial &+= 1
                     l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(dh)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + "i" + String(residualSerial))
                 }
-                if abs(dw) > 0.001 {
+                if LoomResidualMotion.shows(dw) {
                     residualSerial &+= 1
                     l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(dw)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + "i" + String(residualSerial))
                 }
@@ -2504,14 +2354,14 @@ final class Renderer {
             }
             var pin: (row: Element, dy: CGFloat)?
             if e.isLazy, let v = visible, e.rowOffsets.count == e.rowCount {
-                let keep = rowRange(e, v, keepMargin)
-                let create = rowRange(e, v, activeCreateMargin)
+                let keep = LoomDrawnRows.range(of: e, in: v, margin: keepMargin)
+                let create = LoomDrawnRows.range(of: e, in: v, margin: activeCreateMargin)
                 let edge = e.isLazyGrid ? max(1, e.gridGeometry?.columns ?? 1) : 1
                 let horizontal = e.layoutParentKind == .hlist
                 let crossVisible = horizontal
                     ? v.minY <= 0 && v.maxY >= (e.layoutParent?.frame.height ?? 0)
                     : v.minX <= 0 && v.maxX >= (e.layoutParent?.frame.width ?? 0)
-                let covered = crossVisible ? Renderer.surelyCreated(create, edge: edge) : 0..<0
+                let covered = crossVisible ? LoomDrawnRows.surelyCreated(create, edge: edge) : 0..<0
                 if e.stickyRows != nil || e.pinnedRow != nil, e.layoutParentKind == .list { pin = stickyPin(e, v) }
                 let updateRange = revisit || (!e.renderedRange.isEmpty && (e.dirty.contains(.children) || e.createdSpan == nil))
                 if !forced, updateRange, let rows = e.lazyRows {
@@ -2519,9 +2369,9 @@ final class Renderer {
                     let sameRows = !e.dirty.contains(.children)
                     let previouslyCreated = crossVisible && samePin ? e.createdRange : 0..<0
                     var rendered = keep
-                    var leaving = subtract(e.renderedRange, keep)
+                    var leaving = LoomDrawnRows.subtract(e.renderedRange, keep)
                     if activeCreateMargin < keepMargin && !leaving.isEmpty {
-                        let hull = Renderer.merge(e.renderedRange, keep)
+                        let hull = LoomDrawnRows.merge(e.renderedRange, keep)
                         let outside = hull.count - keep.count
                         if hull != keep && outside <= deferredDetach * 2 {
                             rendered = hull
@@ -2529,7 +2379,7 @@ final class Renderer {
                             if outside >= deferredDetach { prefetchWanted = true }
                         }
                     }
-                    leaving.append(contentsOf: subtract(create, previouslyCreated))
+                    leaving.append(contentsOf: LoomDrawnRows.subtract(create, previouslyCreated))
                     var visited = Set<Int>()
                     var undrawn: [Int] = []
                     if e.touched {
@@ -2538,7 +2388,7 @@ final class Renderer {
                             walk(c, host: host, offset: offset, forced: false, visible: v, revisit: true)
                             guard let i = c.locals.last?.asInt else { continue }
                             if leaving.contains(where: { $0.contains(i) }) { visited.insert(i) }
-                            if previouslyCreated.contains(i), !covered.contains(i), !Renderer.drawnRow(c) { undrawn.append(i) }
+                            if previouslyCreated.contains(i), !covered.contains(i), !LoomDrawnRows.isDrawn(c) { undrawn.append(i) }
                         }
                         e.touched = false
                         e.dirty = []
@@ -2546,7 +2396,7 @@ final class Renderer {
                     for r in leaving {
                         for i in r where i < rows.count && !visited.contains(i) {
                             if let row = rows[i], row !== pin?.row {
-                                if Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, keep.contains(i), Renderer.drawnRow(row) {
+                                if Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, keep.contains(i), LoomDrawnRows.isDrawn(row) {
                                     counters.skippedRevisits &+= 1
                                     continue
                                 }
@@ -2556,7 +2406,7 @@ final class Renderer {
                         }
                     }
                     e.renderedRange = rendered
-                    e.createdRange = Renderer.excluding(undrawn, from: Renderer.merge(previouslyCreated.clamped(to: Renderer.surelyCreated(keep, edge: edge)), covered))
+                    e.createdRange = LoomDrawnRows.excluding(undrawn, from: LoomDrawnRows.merge(previouslyCreated.clamped(to: LoomDrawnRows.surelyCreated(keep, edge: edge)), covered))
                     trackCreated(e, v, revisit: samePin && sameRows, crossVisible: crossVisible)
                     if pin != nil || e.pinnedRow != nil { applyPin(e, pin, host: host, offset: offset, visible: v) }
                     return
@@ -3358,18 +3208,7 @@ final class Renderer {
 
     private func nestedWindowMoves(_ e: Element, _ visible: CGRect?) -> Bool {
         guard e.kind == .list, let v = visible else { return false }
-        let inner = v.offsetBy(dx: -e.frame.minX, dy: -e.frame.minY)
-        for fe in e.children where fe.isLazy {
-            guard fe.rowOffsets.count == fe.rowCount else { return true }
-            if fe.stickyRows != nil || fe.pinnedRow != nil || fe.touched { return true }
-            let keep = rowRange(fe, inner, keepMargin)
-            let create = rowRange(fe, inner, activeCreateMargin)
-            let sure = fe.createdRange
-            if !create.isEmpty && (create.lowerBound < sure.lowerBound || create.upperBound > sure.upperBound) { return true }
-            let rendered = fe.renderedRange
-            if rendered.lowerBound + deferredDetach * 2 < keep.lowerBound || rendered.upperBound > keep.upperBound + deferredDetach * 2 { return true }
-        }
-        return false
+        return drawnRows(activeCreateMargin).moves(e, in: v)
     }
 
     static func isLazyRow(_ e: Element) -> Bool {

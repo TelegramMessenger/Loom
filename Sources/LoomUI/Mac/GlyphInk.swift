@@ -86,3 +86,25 @@ func loomRunFont(_ run: CTRun) -> CTFont? {
           CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else { return nil }
     return (font as! CTFont)
 }
+
+func loomGlyphInk(_ run: CTRun, _ parts: [Range<Int>]) -> CGRect {
+    let n = CTRunGetGlyphCount(run)
+    var glyphs = [CGGlyph](repeating: 0, count: n)
+    var positions = [CGPoint](repeating: .zero, count: n)
+    CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
+    CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+    let font = loomRunFont(run)
+    var ink = CGRect.null
+    for g in parts.joined() {
+        var bounds = CGRect.zero
+        if let font {
+            CTFontGetBoundingRectsForGlyphs(font, .default, &glyphs[g], &bounds, 1)
+            bounds = bounds.offsetBy(dx: positions[g].x, dy: positions[g].y)
+        } else {
+            bounds = CTRunGetImageBounds(run, nil, CFRange(location: g, length: 1))
+        }
+        guard !bounds.isEmpty, !bounds.isNull else { continue }
+        ink = ink.union(bounds)
+    }
+    return ink
+}

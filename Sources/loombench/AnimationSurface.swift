@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 import QuartzCore
 
 private struct SurfaceError: LocalizedError, CustomStringConvertible {

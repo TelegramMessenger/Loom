@@ -2,11 +2,10 @@ import AppKit
 import LoomCore
 
 enum LoomGlassSegmentedText {
-    static let font = NSFont.systemFont(ofSize: CGFloat(MetalGlassSegmentedLayout.fontSize))
+    static let font = LoomFont.systemFont(ofSize: CGFloat(MetalGlassSegmentedLayout.fontSize))
 
     static func advance(_ s: String) -> Double {
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: font]))
-        return CTLineGetTypographicBounds(line, nil, nil, nil)
+        Double(LoomCoreTextBackend.line(s, font: font).metrics.width)
     }
 
     static func layout(_ labels: [String], size: MetalGlassSegmentSize) -> MetalGlassSegmentedLayout {
@@ -65,13 +64,13 @@ extension LoomMetalGlassPipelines {
 
     func controlPass(_ cb: MTLCommandBuffer, _ out: MTLTexture, _ fragment: String, canvas: CGSize, params: [Float], texture: MTLTexture?,
                      texture1: MTLTexture? = nil, uniforms: [Float]? = nil) -> Bool {
-        let fetchFree = !framebufferFetch && LoomMetalGlassPipelines.fetchFree.contains(fragment)
+        let replacement = framebufferFetch ? nil : MetalGlassFetchFree.replacement(for: fragment)
         var fb: MTLTexture?
-        if fetchFree {
+        if replacement != nil {
             fb = snapshot(cb, out, role: "control.fb")
             if fb == nil { return false }
         }
-        guard let state = pipeline("gc_vert", fetchFree ? fragment + "_tex" : fragment, out.pixelFormat, blend: false) else { return false }
+        guard let state = pipeline("gc_vert", replacement ?? fragment, out.pixelFormat, blend: false) else { return false }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = out
         rp.colorAttachments[0].loadAction = .load
@@ -122,67 +121,50 @@ final class LoomGlassLabelRaster {
     private var coverages: [String: GlassProgramMask] = [:]
 
     func coverage(_ text: String, origin: CGPoint, scale s: Double, light: Bool) -> GlassProgramMask? {
-        guard let r = raster(text, origin: origin, scale: s, k: 1, light: light) else { return nil }
-        if var kept = coverages[r.key] {
-            kept.rect = r.rect
+        guard let place = place(text, origin: origin, scale: s, light: light) else { return nil }
+        if var kept = coverages[place.key] {
+            kept.rect = place.rect
             return kept
         }
-        guard let coverage = r.draw()?.loomCoverage else { return nil }
-        let mask = GlassProgramMask(coverage: coverage, width: r.width, height: r.height, rect: r.rect)
+        guard let coverage = draw(text, at: place, scale: s, light: light)?.loomCoverage else { return nil }
+        let mask = GlassProgramMask(coverage: coverage, width: place.width, height: place.height, rect: place.rect)
         if coverages.count > 256 { coverages.removeAll() }
-        coverages[r.key] = mask
+        coverages[place.key] = mask
         return mask
     }
 
-    private struct Raster {
-        let key: String
-        let width: Int
-        let height: Int
-        let rect: CGRect
-        let draw: () -> CGContext?
-    }
-
-    func mask(_ text: String, origin: CGPoint, scale s: Double, k: Double, light: Bool, device: MTLDevice) -> (MTLTexture, CGRect)? {
-        guard let r = raster(text, origin: origin, scale: s, k: k, light: light) else { return nil }
-        if let t = cache[r.key] { return (t, r.rect) }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: r.width, height: r.height, mipmapped: false)
+    func mask(_ text: String, origin: CGPoint, scale s: Double, light: Bool, device: MTLDevice) -> (MTLTexture, CGRect)? {
+        guard let place = place(text, origin: origin, scale: s, light: light) else { return nil }
+        if let t = cache[place.key] { return (t, place.rect) }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: place.width, height: place.height, mipmapped: false)
         d.usage = [.shaderRead]
         d.storageMode = .shared
-        guard let ctx = r.draw(), let data = ctx.data, let tex = device.makeTexture(descriptor: d) else { return nil }
-        tex.replace(region: MTLRegionMake2D(0, 0, r.width, r.height), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow)
+        guard let ctx = draw(text, at: place, scale: s, light: light), let data = ctx.data, let tex = device.makeTexture(descriptor: d) else { return nil }
+        tex.replace(region: MTLRegionMake2D(0, 0, place.width, place.height), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow)
         if cache.count > 256 { cache.removeAll() }
-        cache[r.key] = tex
-        return (tex, r.rect)
+        cache[place.key] = tex
+        return (tex, place.rect)
     }
 
-    private func raster(_ text: String, origin: CGPoint, scale s: Double, k: Double, light: Bool) -> Raster? {
-        let color = light ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 0, alpha: 1)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: LoomGlassSegmentedText.font, .foregroundColor: color]))
-        let adv = CTLineGetTypographicBounds(line, nil, nil, nil)
-        let left = (origin.x - 2 * k) * s, top = (origin.y - 14 * k) * s
-        let px0 = floor(left), py0 = floor(top)
-        let w = Int(ceil((adv + 4) * k * s)) + 2, h = Int(ceil(19 * k * s)) + 2
-        let gx = origin.x * s - px0, gyTop = origin.y * s - py0
-        let key = "\(light)|\(text)|\(w)x\(h)|\(Int((gx * 64).rounded()))|\(Int((gyTop * 64).rounded()))|\(Int((k * 1e4).rounded()))|\(s)"
-        let rect = CGRect(x: px0 / s, y: py0 / s, width: Double(w) / s, height: Double(h) / s)
-        guard w > 0, h > 0, w < 8192, h < 8192 else { return nil }
-        return Raster(key: key, width: w, height: h, rect: rect) {
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
-            ctx.setAllowsAntialiasing(true)
-            ctx.setShouldAntialias(true)
-            ctx.setAllowsFontSmoothing(true)
-            ctx.setShouldSmoothFonts(true)
-            ctx.setAllowsFontSubpixelPositioning(true)
-            ctx.setShouldSubpixelPositionFonts(true)
-            ctx.setAllowsFontSubpixelQuantization(true)
-            ctx.setShouldSubpixelQuantizeFonts(true)
-            ctx.translateBy(x: gx, y: Double(h) - gyTop)
-            ctx.scaleBy(x: k * s, y: k * s)
-            ctx.textPosition = .zero
-            CTLineDraw(line, ctx)
-            return ctx
-        }
+    private func place(_ text: String, origin: CGPoint, scale s: Double, light: Bool) -> LoomGlassLabelPlacement? {
+        LoomGlassLabelPlacement(text, advance: LoomGlassSegmentedText.advance(text), origin: origin, scale: s, light: light)
+    }
+
+    private func draw(_ text: String, at place: LoomGlassLabelPlacement, scale s: Double, light: Bool) -> CGContext? {
+        guard let ctx = CGContext(data: nil, width: place.width, height: place.height, bitsPerComponent: 8, bytesPerRow: place.width,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelQuantization(true)
+        ctx.setShouldSubpixelQuantizeFonts(true)
+        ctx.translateBy(x: place.baseline.x, y: place.baseline.y)
+        ctx.scaleBy(x: s, y: s)
+        LoomCoreTextBackend.line(text, font: LoomGlassSegmentedText.font, ink: CGColor(gray: light ? 1 : 0, alpha: 1)).draw(in: ctx, at: .zero)
+        return ctx
     }
 }
 
@@ -202,56 +184,27 @@ final class LoomGlassSegmentedRenderer {
                 out: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> Bool {
         let l = f.layout, st = f.state, s = plan.scene.scale
         let gamma = plan.scene.renderOptions.targetGamma
-        let o = f.origin
         let canvas = CGSize(width: plan.root.canvas[0], height: plan.root.canvas[1])
         let saved = pipelines.gcOrigin
         pipelines.gcOrigin = [Float(plan.originPixels[0]), Float(plan.originPixels[1]), Float(s)]
         defer { pipelines.gcOrigin = saved }
-        let size = l.controlSize
-        let fs = st.platter.scale
-        let cc = CGPoint(x: o.x + size.width / 2, y: o.y + size.height / 2)
-        func pt(_ p: CGPoint) -> CGPoint { CGPoint(x: cc.x + fs * (p.x - size.width / 2), y: cc.y + fs * (p.y - size.height / 2)) }
-        func rect(_ r: CGRect) -> CGRect {
-            let a = pt(r.origin)
-            return CGRect(x: a.x, y: a.y, width: r.width * fs, height: r.height * fs)
-        }
-        let pr = rect(CGRect(origin: .zero, size: size))
-        let lens = rect(st.rect)
-        let lensR = Double(lens.height) / 2
-        let ss = st.lensScale
-        let stretched = abs(ss.width - 1) > 1e-5 || abs(ss.height - 1) > 1e-5
-        let lensLocal = stretched ? CGRect(x: lens.minX, y: lens.minY, width: lens.width / ss.width, height: lens.height / ss.height) : lens
+        let flex = st.platter.scale
+        let pr = f.core.flexed(CGRect(origin: .zero, size: l.controlSize))
+        let shape = LoomGlassSegmentedLensShape(f)
+        let lens = shape.frame, lensR = shape.radius
         let labelM = LoomGlassVibrant.offset(f.labelOffset)
-        let device = pipelines.device
-        let lk = fs
-        let lensK = CGRect(x: lensLocal.minX / lk, y: lensLocal.minY / lk, width: lensLocal.width / lk, height: lensLocal.height / lk)
-        let ax = (f.origin.x.rounded(.down) + f.origin.x + size.width) / 2
-        func labelMask(_ i: Int, k: Double, content: Bool = true) -> (MTLTexture, CGRect)? {
-            let box = l.labelTextBox(i)
-            var g = CGPoint(x: box.minX + 1, y: box.minY + 10.75)
-            if k != 1 {
-                let c = CGPoint(x: box.midX, y: box.midY)
-                g = CGPoint(x: c.x + k * (g.x - c.x), y: c.y + k * (g.y - c.y))
-            }
-            let at = CGPoint(x: g.x + o.x, y: g.y + o.y)
-            guard let (t, r) = labels.mask(l.labels[i], origin: at, scale: s, k: k, light: f.dark, device: device) else { return nil }
-            let m = rect(CGRect(x: r.minX - o.x, y: r.minY - o.y, width: r.width, height: r.height))
-            guard content else { return (t, m) }
-            return (t, CGRect(x: ax + fs * (r.minX - ax), y: m.minY, width: m.width, height: m.height))
-        }
-        func cloneMask(_ i: Int, k: Double) -> (MTLTexture, CGRect)? {
-            guard let (t, r) = labelMask(i, k: 1, content: false) else { return nil }
-            let c = pt(l.cloneAnchor(i))
-            return (t, CGRect(x: c.x + k * (r.minX - c.x), y: c.y + k * (r.minY - c.y), width: r.width * k, height: r.height * k))
+        func labelMask(_ i: Int) -> (MTLTexture, CGRect)? {
+            let at = GlassProgramSegmented.labelBaseline(l, index: i)
+            return labels.mask(l.labels[i], origin: CGPoint(x: at.x + f.origin.x, y: at.y + f.origin.y), scale: s, light: f.dark, device: pipelines.device)
         }
         let platterDone = pipelines.encode(plan, source: source, out: out, commandBuffer: cb) { cb in
             if st.lifted && st.p > 0,
-               var ds = LoomGlassSegmentedScenes.lens(frame: lensK, canvas: [Double(canvas.width / lk), Double(canvas.height / lk)], scale: s * lk) {
+               var ds = LoomGlassSegmentedScenes.lens(frame: shape.unflexed, canvas: [Double(canvas.width / flex), Double(canvas.height / flex)], scale: s * flex) {
                 guard let pc = pipelines.clipped(cb, out, plan: plan), let snap = pipelines.snapshot(cb, out, role: "control.snap") else { return false }
                 ds.elements[0].gradientOvalization = 0.5
-                if stretched { ds.shapeTransform = [Double(lens.minX / lk), Double(lens.minY / lk), Double(ss.width), Double(ss.height)] }
+                if let transform = shape.transform { ds.shapeTransform = transform }
                 let d: [Float] = [Float(lens.minX * s), Float(lens.minY * s), Float(lens.maxX * s), Float(lens.maxY * s),
-                                  Float(l.size.displacementHeight), Float(9 * st.p * s * lk), Float(lk)]
+                                  Float(l.size.displacementHeight), Float(9 * st.p * s * flex), Float(flex)]
                 ds.originPx = [Double(plan.originPixels[0]), Double(plan.originPixels[1])]
                 guard pipelines.controlPass(cb, out, "gc_displace_native_frag", canvas: canvas, params: d, texture: snap, texture1: pc,
                                             uniforms: MetalGlassPacker.pack(scene: ds, capture: plan.pyramid.geometry)) else { return false }
@@ -264,35 +217,30 @@ final class LoomGlassSegmentedRenderer {
                                           canvas: canvas, scale: s, gamma: gamma) { return false }
                 }
             }
-            if !st.lifted, l.count > st.selected, let m = labelMask(st.selected, k: 1),
-               !pipelines.vibrant(cb, out, LoomGlassVibrant(matrix: labelM, mask: m), canvas: canvas, scale: s, gamma: gamma) { return false }
+            if !st.lifted, l.count > st.selected, let (t, r) = labelMask(st.selected),
+               !pipelines.vibrant(cb, out, LoomGlassVibrant(matrix: labelM, mask: (t, f.contentLabelRect(r))), canvas: canvas, scale: s, gamma: gamma) { return false }
             for i in 0..<l.count {
-                guard let m = labelMask(i, k: 1) else { continue }
-                var v = LoomGlassVibrant(matrix: labelM, mask: m, knock: (lens, lensR))
+                guard let (t, r) = labelMask(i) else { continue }
+                var v = LoomGlassVibrant(matrix: labelM, mask: (t, f.contentLabelRect(r)), knock: (lens, lensR))
                 v.offscreen8 = true
                 if !pipelines.vibrant(cb, out, v, canvas: canvas, scale: s, gamma: gamma) { return false }
             }
-            return LoomGlassSegmentedRenderer.glows(st.platter, shape: pr, map: pt, scale: fs, pipelines: pipelines, cb: cb, out: out, canvas: canvas, s: s, gamma: gamma, dark: f.dark)
+            return LoomGlassSegmentedRenderer.glows(st.platter, shape: pr, map: { f.core.flexed($0) }, scale: flex, pipelines: pipelines, cb: cb, out: out, canvas: canvas, s: s, gamma: gamma, dark: f.dark)
         }
         guard platterDone else { return false }
         guard st.lifted else { return true }
         for i in 0..<l.count {
-            guard let m = cloneMask(i, k: st.labelScale) else { continue }
-            let k = st.labelScale, c = pt(l.cloneAnchor(i)), tb = rect(l.labelTextBox(i))
-            let box = CGRect(x: c.x + k * (tb.minX - c.x), y: c.y + k * (tb.minY - c.y), width: tb.width * k, height: tb.height * k)
-            var v = LoomGlassVibrant(matrix: labelM, mask: m, clip: (lens, lensR))
+            guard let (t, r) = labelMask(i) else { continue }
+            let box = f.cloneRect(f.core.flexed(l.labelTextBox(i)), of: i)
+            var v = LoomGlassVibrant(matrix: labelM, mask: (t, f.cloneRect(f.labelRect(r), of: i)), clip: (lens, lensR))
             v.offscreen8 = st.clonesGrouped || MetalGlassVibrant.cloneNeedsOffscreen(box, lens: lens, radius: lensR)
             if !pipelines.vibrant(cb, out, v, canvas: canvas, scale: s, gamma: gamma) { return false }
         }
-        if st.p > 0, let ls = LoomGlassSegmentedScenes.lens(frame: lensK,
-                                                            canvas: plan.root.canvas.map { $0 / lk }, scale: s * lk) {
-            var lensScene = ls
-            if stretched {
-                lensScene.shapeTransform = [Double(lens.minX / lk), Double(lens.minY / lk), Double(ss.width), Double(ss.height)]
-            }
+        if st.p > 0, var lensScene = LoomGlassSegmentedScenes.lens(frame: shape.unflexed, canvas: plan.root.canvas.map { $0 / flex }, scale: s * flex) {
+            if let transform = shape.transform { lensScene.shapeTransform = transform }
             lensScene.renderOptions.targetGamma = gamma
             var base = plan
-            base.canvas = CGRect(x: plan.canvas.minX / lk, y: plan.canvas.minY / lk, width: plan.canvas.width / lk, height: plan.canvas.height / lk)
+            base.canvas = CGRect(x: plan.canvas.minX / flex, y: plan.canvas.minY / flex, width: plan.canvas.width / flex, height: plan.canvas.height / flex)
             let lensPlan = LoomMetalGlassGroup.plan(lensScene, sharing: base)
             let z = MetalGlassPress.lensSourceSize(lens: lens, scale: s)
             guard pipelines.encode(lensPlan, source: out, out: out, commandBuffer: cb, foregroundAspect: Double(z.width / z.height), layerOpacity: LoomMetalGlassPipelines.layerOpacity(st.p)) else { return false }
@@ -308,8 +256,6 @@ final class LoomGlassSegmentedRenderer {
         return builder.segmented(f.core, plan: plan.core, labels: masks)
     }
 
-    static let visibleGlow = 1e-4
-
     static func glows(_ g: MetalGlassPress.State, shape pr: CGRect, map: (CGPoint) -> CGPoint, scale fs: Double, pipelines: LoomMetalGlassPipelines,
                       cb: MTLCommandBuffer, out: MTLTexture, canvas: CGSize, s: Double, gamma: Double, radius: Double? = nil, dark: Bool = false) -> Bool {
         for v in MetalGlassVibrant.glows(g, shape: pr, map: map, scale: fs, radius: radius, dark: dark)
@@ -322,7 +268,7 @@ final class LoomGlassSegmentedRenderer {
 
 final class LoomGlassSegmentedControl {
     let output = LoomMetalGlassLayer()
-    weak var host: CALayer?
+    weak var host: LoomLayer?
     private(set) var model: MetalGlassSegmentedLens
     private(set) var size: MetalGlassSegmentSize
     private(set) var labels: [String]
@@ -335,8 +281,7 @@ final class LoomGlassSegmentedControl {
     private var inFlight = 0
     private var signature: Int?
     var dirty = true
-    private var appliedSelection: Int?
-    private var releasedSelection: Int?
+    private var selection: LoomGlassSegmentedSelection
     private(set) var draws = 0
     private(set) var lastSeconds = 0.0
     private(set) var lastGPUSeconds = 0.0
@@ -346,7 +291,7 @@ final class LoomGlassSegmentedControl {
         self.labels = labels
         self.size = size
         model = MetalGlassSegmentedLens(layout: LoomGlassSegmentedText.layout(labels, size: size), selected: selected)
-        appliedSelection = selected
+        selection = LoomGlassSegmentedSelection(selected)
         output.anchorPoint = .zero
         output.contentsGravity = .resize
         output.isGeometryFlipped = false
@@ -363,8 +308,7 @@ final class LoomGlassSegmentedControl {
             self.labels = labels
             self.size = size
             model.setLayout(LoomGlassSegmentedText.layout(labels, size: size), selected: selected ?? model.selected)
-            appliedSelection = selected
-            releasedSelection = nil
+            selection = LoomGlassSegmentedSelection(selected)
             dirty = true
         }
         if self.dark != dark || self.key != key {
@@ -372,18 +316,14 @@ final class LoomGlassSegmentedControl {
             self.key = key
             dirty = true
         }
-        if let selected, selected != appliedSelection {
-            if selected != releasedSelection && !model.pressing {
-                model.setSelected(selected, animated: appliedSelection != nil, time: receiptTime(), frames: selectionFrames)
-                animate()
-            }
-            releasedSelection = nil
-            appliedSelection = selected
+        if let selected, let next = selection.follow(selected, isPressed: model.pressing) {
+            model.setSelected(next.index, animated: next.animated, time: receiptTime(), frames: selectionFrames)
+            animate()
         }
         dirty = true
     }
 
-    func mount(on layer: CALayer) {
+    func mount(on layer: LoomLayer) {
         host = layer
         if output.superlayer !== layer || layer.sublayers?.first !== output { layer.insertSublayer(output, at: 0) }
     }
@@ -434,7 +374,7 @@ final class LoomGlassSegmentedControl {
         let t = receiptTime()
         model.mouseUp(x: Double(p.x), y: Double(p.y), time: t)
         let index = model.releasedSelection ?? model.selected
-        releasedSelection = index
+        selection.release(index)
         animate()
         return index
     }
@@ -446,7 +386,7 @@ final class LoomGlassSegmentedControl {
 
     func select(_ index: Int, animated: Bool) {
         model.setSelected(index, animated: animated, time: receiptTime(), frames: selectionFrames)
-        releasedSelection = nil
+        selection.forgetRelease()
         animate()
     }
 
@@ -471,63 +411,47 @@ final class LoomGlassSegmentedControl {
         }
     }
 
-    func controlFrame(in root: CALayer, live: Bool) -> CGRect? {
-        guard let host else { return nil }
-        let r = LoomMetalGlassGroup.rootFrame(host, in: root, live: live)
-        guard r.width >= 1, r.height >= 1 else { return nil }
-        let cs = layout.controlSize
-        return CGRect(x: r.minX + ((r.width - cs.width) / 2).rounded(), y: r.minY + ((r.height - cs.height) / 2).rounded(), width: cs.width, height: cs.height)
-    }
-
     func localPoint(_ p: CGPoint, hostBounds: CGRect) -> CGPoint {
-        let cs = layout.controlSize
-        return CGPoint(x: p.x - ((hostBounds.width - cs.width) / 2).rounded(), y: p.y - ((hostBounds.height - cs.height) / 2).rounded())
+        let at = LoomGlassSegmentedFrame.origin(of: layout.controlSize, in: CGRect(origin: .zero, size: hostBounds.size))
+        return CGPoint(x: p.x - at.x, y: p.y - at.y)
     }
 
     @available(macOS 10.14, *)
-    func draw(root: CALayer, scale: CGFloat, background: CGColor, space: LoomMetalGlassSpace, skipped: Set<ObjectIdentifier>, still: Bool) -> Bool {
-        guard let pipelines = LoomMetalGlassPipelines.shared, let host, host.superlayer != nil, !host.isHidden, let frame = controlFrame(in: root, live: !still) else {
+    func draw(root: LoomHostLayer, scale: CGFloat, background: CGColor, space: LoomMetalGlassSpace, skipped: Set<ObjectIdentifier>, still: Bool) -> Bool {
+        guard let pipelines = LoomMetalGlassPipelines.shared, let root = root.appKitLayer, let host, host.superlayer != nil, !host.isHidden else {
             output.contents = nil
             return false
         }
-        let t = still ? (LoomMetalGlass.clock?() ?? CACurrentMediaTime() + 10) : modelTime()
-        let state = model.state(at: t)
-        let f = LoomGlassSegmentedFrame(layout: layout, state: state, dark: dark, key: key, origin: frame.origin)
+        let area = LoomMetalGlassGroup.rootFrame(host, in: root, live: !still)
+        guard area.width >= 1, area.height >= 1 else {
+            output.contents = nil
+            return false
+        }
+        let t = still ? (LoomMetalGlass.clock?() ?? LoomHostClock.now + 10) : modelTime()
+        let f = LoomGlassSegmentedFrame(layout: layout, state: model.state(at: t), dark: dark, key: key,
+                                        origin: LoomGlassSegmentedFrame.origin(of: layout.controlSize, in: area))
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
         guard let (plan, _) = LoomGlassSegmentedRenderer.shared.plan(f, canvas: canvas, scale: Double(scale), gamma: space.gamma) else { return false }
         var h = Hasher()
         let active = LoomMetalGlassGroup.hashBackdrop(root: root, stop: host, plan: plan, skipped: skipped, into: &h)
         h.combine(space.name)
         h.combine(plan.scene)
-        h.combine(layout.labels)
-        h.combine(layout.size)
-        h.combine(dark)
-        h.combine(key)
-        h.combine(state.pillLayers)
-        h.combine(state.p)
-        h.combine(state.rect.minX)
-        h.combine(state.rect.width)
-        h.combine(state.rect.height)
-        h.combine(state.platter.scale)
-        h.combine(state.selected)
-        h.combine(state.lifted)
-        h.combine(state.clonesGrouped)
-        h.combine(state.lensScale.width)
-        h.combine(state.lensScale.height)
-        h.combine(state.platter.bigGlowOpacity > LoomGlassSegmentedRenderer.visibleGlow ? state.platter.bigGlowOpacity : 0)
-        if state.platter.glowOpacity > LoomGlassSegmentedRenderer.visibleGlow {
-            h.combine(state.platter.glowOpacity)
-            h.combine(state.platter.glowSize)
-            h.combine(state.platter.glowCenter.x)
-            h.combine(state.platter.glowCenter.y)
-        }
+        f.hash(into: &h)
         let sig = h.finalize()
+        let place = { (control: LoomGlassSegmentedControl, live: Bool) in
+            guard let host = control.host else { return }
+            if live, let p = host.presentation(), let r = root.presentation() {
+                control.place(p.convert(plan.canvas, from: r), on: host, scale: scale)
+            } else {
+                control.place(host.convert(plan.canvas, from: root), on: host, scale: scale)
+            }
+        }
         if !still, !active, !dirty, signature == sig, output.contents != nil {
-            place(plan, root: root, scale: scale, live: true)
+            place(self, true)
             return false
         }
         if !still, inFlight >= 2 { return false }
-        let start = CACurrentMediaTime()
+        let start = LoomHostClock.now
         let limit = LoomLayerCopyLimit(stop: host, skipped: skipped, clip: plan.canvas)
         guard let copy = LoomLayerCopy(root, presentation: !still, limit: limit),
               let backdrop = pipelines.capture(copy, origin: plan.canvas.origin, width: plan.width, height: plan.height, scale: scale,
@@ -548,39 +472,27 @@ final class LoomGlassSegmentedControl {
         } else {
             let rendered = targets.advance()
             inFlight += 1
-            let placed = { [weak self] in
-                guard let self else { return }
-                self.place(plan, root: root, scale: scale, live: true)
-            }
             guard pipelines.renderControl(plan, backdrop: backdrop, overlay: target, keepComposite: false, content: content, completion: { [weak self] ok, seconds in
                 guard let self else { return }
                 self.inFlight -= 1
                 self.lastGPUSeconds = seconds
                 guard ok, self.host != nil else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                rendered.present(on: self.output)
-                placed()
-                CATransaction.commit()
+                LoomLayerTransaction.still {
+                    rendered.present(on: self.output)
+                    place(self, true)
+                }
             }) != nil else {
                 inFlight -= 1
                 return false
             }
         }
         draws += 1
-        lastSeconds = CACurrentMediaTime() - start
-        if still { place(plan, root: root, scale: scale, live: false) }
+        lastSeconds = LoomHostClock.now - start
+        if still { place(self, false) }
         return true
     }
 
-    private func place(_ plan: LoomMetalGlassGroup.Plan, root: CALayer, scale: CGFloat, live: Bool) {
-        guard let host else { return }
-        let frame: CGRect
-        if live, let p = host.presentation(), let r = root.presentation() {
-            frame = p.convert(plan.canvas, from: r)
-        } else {
-            frame = host.convert(plan.canvas, from: root)
-        }
+    private func place(_ frame: CGRect, on host: LoomLayer, scale: CGFloat) {
         if output.frame != frame { output.frame = frame }
         if output.contentsScale != scale { output.contentsScale = scale }
         if output.superlayer !== host || host.sublayers?.first !== output { host.insertSublayer(output, at: 0) }

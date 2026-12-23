@@ -131,7 +131,7 @@ final class TextBox {
     var gpuiText: GPUITextNote?
     var gpuiPlaced: GPUIText.Placed?
     #endif
-    var piece: (from: Int, to: Int)?
+    var piece: TextPieceRange?
     var pieceSource: UInt64 = 0
 
     var glyphInk: CGColor?? = .none
@@ -440,7 +440,8 @@ final class TextBox {
                     figures.append((.rounded(rect, radius: rect.height / 2), bg.color))
                     continue
                 }
-                let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+                let part = NSRange(location: lo, length: hi - lo)
+                let spans = bg.pad == 0 ? highlightSpans(part, in: line) : visualSpans(part, in: line)
                 let x0 = o.x + spans[0].lowerBound - (lo == bg.range.location ? bg.pad : 0)
                 let x1 = o.x + spans[spans.count - 1].upperBound
                 let rect = CGRect(x: max(0, x0), y: o.y - bg.ascent - 1, width: x1 - max(0, x0), height: bg.ascent + bg.descent + 2)

@@ -388,7 +388,7 @@ extension MetalGlassTests {
     func testSegmentsWithoutFramebufferFetchMatchTheFetchPath() throws {
         try requireGPU()
         let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
-        let stripped = LoomMetalGlassPipelines.withoutFetch(LoomMetalGlassSource.program)
+        let stripped = MetalGlassFetchFree.program(LoomMetalGlassSource.program)
         XCTAssertFalse(stripped.contains("[[color(0)]]"))
         let lib = try pipelines.device.makeLibrary(source: stripped, options: nil)
         XCTAssertNil(lib.makeFunction(name: "gc_vibrant_frag"))

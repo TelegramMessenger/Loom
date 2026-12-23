@@ -198,17 +198,6 @@ struct Access {
 
     private static func explicit(_ e: Element) -> String { e.style.accessibilityValue == .null ? "" : e.style.accessibilityValue.text }
 
-    private static let chevrons: Set<Character> = [">", "›", "→", "❯"]
-
-    private static func trimmed(_ text: String) -> String {
-        var result = bare(text)
-        while let last = result.last, chevrons.contains(last), result.count > 1 {
-            result.removeLast()
-            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return result
-    }
-
     private func describe(_ e: Element, _ role: Role, _ rich: LoomParsedSpans?) -> Node {
         let s = e.style
         var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, value: Self.explicit(e), help: s.accessibilityHelp, enabled: !s.disabled)
@@ -252,44 +241,26 @@ struct Access {
     }
 
     private func gather(_ e: Element, _ node: inout Node) {
-        var parts: [String] = []
-        var state: (role: Role, on: Bool)?
-        var help = ""
-        func walk(_ x: Element) {
-            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && !["none", "sensitive"].contains(c.style.accessibilityRole) {
-                let s = c.style
-                if state == nil {
-                    if let role = Role(named: s.accessibilityRole), role.holdsState {
-                        state = (role, s.accessibilityValue == .null && !s.checkmark.isEmpty ? s.value != 0 : s.accessibilityValue.isTruthy)
-                    } else if c.kind == .toggle || (c.kind == .image && !s.checkmark.isEmpty) {
-                        state = (c.kind == .toggle ? .toggle : .checkBox, s.value != 0)
-                    }
-                }
-                if help.isEmpty { help = s.accessibilityHelp }
-                if !s.accessibilityLabel.isEmpty {
-                    parts.append(s.accessibilityLabel)
-                } else if c.kind == .text {
-                    let text = words(c, rich(c))
-                    if !text.isEmpty { parts.append(text) }
-                } else {
-                    walk(c)
-                }
+        let content = e.style.accessibilityRole.hasSuffix("WithChildren") ? LoomSpokenContent() : LoomSpokenContent(of: e, readsSensitive: false) { words($0, rich($0)) }
+        if Role(named: e.style.accessibilityRole) == nil, let state = content.state {
+            switch state.kind {
+            case .checkBox: node.role = .checkBox
+            case .radioButton: node.role = .radioButton
+            case .toggle: node.role = .toggle
             }
         }
-        if !e.style.accessibilityRole.hasSuffix("WithChildren") { walk(e) }
-        if Role(named: e.style.accessibilityRole) == nil, let state { node.role = state.role }
-        if node.label.isEmpty, !parts.isEmpty { node.label = parts.removeFirst() } else { parts = [] }
-        while let last = parts.last, last.allSatisfy(Self.chevrons.contains) { parts.removeLast() }
-        let rest = Self.trimmed(parts.joined(separator: ", "))
+        var details: [String]
+        (node.label, details) = content.named(node.label)
+        while let last = details.last, last.allSatisfy(LoomSpokenContent.isChevron) { details.removeLast() }
+        let rest = LoomSpokenContent.trimmed(details.joined(separator: ", "))
         if node.role.holdsState {
-            let given = e.style.accessibilityValue
-            node.on = given == .null ? state?.on ?? false : given.isTruthy
-            node.value = given.asString ?? rest
+            node.on = content.isOn(e.style.accessibilityValue)
+            node.value = e.style.accessibilityValue.asString ?? rest
         } else if node.value.isEmpty {
             node.value = rest
         }
-        node.label = Self.trimmed(node.label)
-        if node.help.isEmpty { node.help = help }
+        node.label = LoomSpokenContent.trimmed(node.label)
+        if node.help.isEmpty { node.help = content.help }
     }
 
     private func segments(_ e: Element) -> [Node] {

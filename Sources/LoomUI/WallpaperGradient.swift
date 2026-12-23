@@ -207,15 +207,7 @@ extension LoomWallpaperLayer {
     var tiles: [LoomWallpaperPart] { (sublayers ?? []).compactMap { $0 as? LoomWallpaperPart } }
 }
 
-enum LoomWallpaperBackground {
-    static let stops = 9
-
-    static func pointSize(_ image: CGImage?, scale: CGFloat) -> CGSize {
-        guard let image else { return .zero }
-        let s = max(1, scale)
-        return CGSize(width: CGFloat(image.width) / s, height: CGFloat(image.height) / s)
-    }
-
+extension LoomWallpaperBackground {
     static func setFrame(_ layer: CALayer, _ frame: CGRect, curve: LoomCurve?) {
         guard layer.frame != frame else { return }
         guard let curve, layer.bounds.width > 0, layer.bounds.height > 0 else {
@@ -236,16 +228,10 @@ enum LoomWallpaperBackground {
               let to = top.converted(to: device, intent: .defaultIntent, options: nil)?.components, to.count == 4 else {
             return ([bottom, top], nil)
         }
-        var colors: [CGColor] = []
-        var locations: [NSNumber] = []
-        for i in 0 ..< stops {
-            let f = CGFloat(i) / CGFloat(stops - 1)
-            var c = (0 ..< 4).map { from[$0] + (to[$0] - from[$0]) * f }
-            guard let color = CGColor(colorSpace: device, components: &c) else { return ([bottom, top], nil) }
-            colors.append(color)
-            locations.append(NSNumber(value: Double(f)))
-        }
-        return (colors, locations)
+        let steps = ramp(from: from, to: to)
+        let colors = steps.compactMap { CGColor(colorSpace: device, components: $0.components) }
+        guard colors.count == steps.count else { return ([bottom, top], nil) }
+        return (colors, steps.map { NSNumber(value: $0.location) })
     }
 
     static func applyLinear(_ layer: LoomWallpaperLayer, top: CGColor, bottom: CGColor, rotation: CGFloat, curve: LoomCurve? = nil) {
@@ -310,22 +296,10 @@ public enum TableBackgroundMode: Equatable {
 }
 
 public func drawBg(_ backgroundMode: TableBackgroundMode, isDark: Bool, bubbled: Bool, rect: NSRect, in ctx: CGContext) {
-    func focus(_ size: NSSize) -> NSRect {
-        NSRect(x: floor((rect.width - size.width) / 2), y: floor((rect.height - size.height) / 2), width: size.width, height: size.height)
-    }
-    func aspectFilled(_ source: NSSize, _ bounds: NSSize) -> NSSize {
-        guard source.width > 0, source.height > 0 else { return bounds }
-        let scale = max(bounds.width / source.width, bounds.height / source.height)
-        return NSSize(width: floor(source.width * scale), height: floor(source.height * scale))
-    }
-    func fitted(_ source: NSSize, _ bounds: NSSize) -> NSSize {
-        guard source.width > 0, source.height > 0 else { return .zero }
-        let scale = min(bounds.width / source.width, bounds.height / source.height)
-        return NSSize(width: floor(source.width * scale), height: floor(source.height * scale))
-    }
+    func focus(_ size: NSSize) -> NSRect { LoomWallpaperBackground.centered(size, in: NSSize(width: rect.width, height: rect.height)) }
     switch backgroundMode {
     case let .background(image, intensity, colors, rotation):
-        let imageSize = aspectFilled(image.size, rect.size)
+        let imageSize = LoomWallpaperBackground.filling(rect.size, with: image.size)
         ctx.saveGState()
         if let colors = colors, !colors.isEmpty {
             if isDark {
@@ -336,7 +310,7 @@ public func drawBg(_ backgroundMode: TableBackgroundMode, isDark: Bool, bubbled:
                 ctx.clip(to: focus(imageSize), mask: image.cgImage!)
             }
             if colors.count > 2 {
-                let preview = LoomWallpaperGradient.preview(size: fitted(NSMakeSize(200, 100), NSMakeSize(32, 32)), colors: colors)
+                let preview = LoomWallpaperGradient.preview(size: LoomWallpaperBackground.fitting(NSMakeSize(200, 100), in: NSMakeSize(32, 32)), colors: colors)
                 ctx.saveGState()
                 ctx.translateBy(x: rect.width / 2.0, y: rect.height / 2.0)
                 ctx.scaleBy(x: 1, y: -1.0)
@@ -379,7 +353,7 @@ public func drawBg(_ backgroundMode: TableBackgroundMode, isDark: Bool, bubbled:
     case let .gradient(colors, rotation):
         if bubbled {
             if colors.count > 2 {
-                let preview = LoomWallpaperGradient.preview(size: fitted(rect.size, NSMakeSize(32, 32)), colors: colors)
+                let preview = LoomWallpaperGradient.preview(size: LoomWallpaperBackground.fitting(rect.size, in: NSMakeSize(32, 32)), colors: colors)
                 ctx.saveGState()
                 ctx.translateBy(x: rect.width / 2.0, y: rect.height / 2.0)
                 ctx.scaleBy(x: 1, y: -1.0)

@@ -120,7 +120,7 @@ public final class LoomLazyTextSearch {
             for match in snapshot.matches(query) {
                 guard buffer.records.count < LoomLazyTextFindBuffer.maximumResults else { buffer.markOmitted(); break }
                 let entry = snapshotState.entries[match.segmentID.index]
-                guard let element = entry.element, let path = path(of: element, within: projected.row) else { buffer.markOmitted(); continue }
+                guard let element = entry.element, let path = LoomTextFindPath.path(of: element, within: projected.row) else { buffer.markOmitted(); continue }
                 let range = NSRange(location: entry.sourceRange.location + match.range.location, length: match.range.length)
                 guard let box = entry.box else { continue }
                 guard let matchIndex = buffer.append(key: projected.row.key, row: index, path: path, location: range.location, length: range.length, text: box.string.substring(with: range)) else { break }
@@ -140,25 +140,19 @@ public final class LoomLazyTextSearch {
         guard let index = runtime.lazyIndex(of: result.key, in: list, hint: result.row),
               let row = runtime.realize(list, row: index) else { return nil }
         view.updateNow()
-        guard validate(), let top = row.layoutChildren.first else { return nil }
-        var scroll = list.layoutParent
-        while let ancestor = scroll, ancestor.kind != .scroll { scroll = ancestor.layoutParent }
-        guard let scroll else { return nil }
-        let frame = view.frameInRoot(top)
-        let scrollFrame = view.frameInRoot(scroll)
-        view.scroll(scroll, toOffset: frame.minY - scrollFrame.minY + scroll.scrollOffset.y - scroll.frame.height / 2, animated: false)
+        guard validate(), let top = row.layoutChildren.first,
+              let target = LoomTextFindPath.scroll(to: top, of: list, frame: { view.frameInRoot($0) }) else { return nil }
+        view.scroll(target.scroll, toOffset: target.offset, animated: false)
         view.updateNow()
-        guard let element = element(at: result.path, within: row, realizing: true), let box = element.textLayout as? TextBox,
+        let build = { (list: Element, index: Int) -> Void in
+            runtime.realize(list, row: index)
+            view.updateNow()
+        }
+        guard let element = LoomTextFindPath.element(at: result.path, within: row, build: build), let box = element.textLayout as? TextBox,
               resultRange.upperBound <= box.string.length, box.string.substring(with: resultRange) == result.text else { return nil }
-        var ancestor = element.parent
-        while let parent = ancestor {
-            if parent.kind == .hscroll {
-                let target = view.frameInRoot(element)
-                let viewport = view.frameInRoot(parent)
-                view.scroll(parent, byX: target.midX - viewport.midX)
-                view.updateNow()
-            }
-            ancestor = parent.parent
+        LoomTextFindPath.center(element, frame: { view.frameInRoot($0) }) { strip, distance in
+            view.scroll(strip, byX: distance)
+            view.updateNow()
         }
         let snapshot = view.renderedTextSnapshot()
         guard let rendered = renderedMatch(match, in: snapshot), view.reveal(rendered) else { return nil }
@@ -171,7 +165,7 @@ public final class LoomLazyTextSearch {
               view.isCurrent(snapshot), let state = view.renderedTextState else { return nil }
         let resultRange = NSRange(location: result.location, length: result.length)
         guard let row = list.lazyRows?[result.row], row.key == result.key,
-              let element = element(at: result.path, within: row) else { return nil }
+              let element = LoomTextFindPath.element(at: result.path, within: row) else { return nil }
         for (index, entry) in state.entries.enumerated() where entry.element === element {
             if NSIntersectionRange(entry.sourceRange, resultRange) == resultRange,
                entry.box?.string.substring(with: resultRange) == result.text {
@@ -246,30 +240,6 @@ public final class LoomLazyTextSearch {
         }
         guard live.children.count == projected.children.count else { return }
         for (source, target) in zip(live.children, projected.children) where source.node == target.node { copyReveals(from: source, to: target) }
-    }
-
-    private func path(of element: Element, within root: Element) -> [Int]? {
-        if element === root { return [] }
-        guard let parent = element.parent, let index = parent.children.firstIndex(where: { $0 === element }), let path = path(of: parent, within: root) else { return nil }
-        return path + [index]
-    }
-
-    private func element(at path: [Int], within root: Element, realizing: Bool = false) -> Element? {
-        var current = root
-        for index in path {
-            if current.isLazy {
-                if current.lazyRows?[index] == nil, realizing {
-                    _ = runtime?.realize(current, row: index)
-                    view?.updateNow()
-                }
-                guard let row = current.lazyRows?[index] else { return nil }
-                current = row
-            } else {
-                guard current.children.indices.contains(index) else { return nil }
-                current = current.children[index]
-            }
-        }
-        return current
     }
 }
 

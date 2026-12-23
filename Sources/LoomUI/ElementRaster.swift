@@ -13,16 +13,10 @@ public enum LoomRaster {
 
     public static func image(in rect: CGRect, scale: CGFloat, flipped: Bool = true, space: CGColorSpace = CGColorSpaceCreateDeviceRGB(),
                              draw: (CGContext) -> Void) -> CGImage? {
-        guard LoomRuntimeLimits.isSane(rect), scale > 0, space.model == .rgb,
-              let pixels = LoomRuntimeLimits.bitmap(width: rect.size.width, height: rect.size.height, scale: scale),
-              let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0,
+        guard space.model == .rgb, let plan = LoomRasterPlan(rect, scale: scale, flipped: flipped),
+              let context = CGContext(data: nil, width: plan.width, height: plan.height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: LoomBitmap.bgra) else { return nil }
-        context.scaleBy(x: scale, y: scale)
-        if flipped {
-            context.translateBy(x: 0, y: rect.height)
-            context.scaleBy(x: 1, y: -1)
-        }
-        context.translateBy(x: -rect.minX, y: -rect.minY)
+        plan.place(scaleBy: { context.scaleBy(x: $0, y: $1) }, translateBy: { context.translateBy(x: $0, y: $1) })
         draw(context)
         return context.makeImage()
     }

@@ -183,7 +183,6 @@ impl Surface {
 
     fn draw_if_needed(&mut self) {
         if self.pending == Damage::None {
-            self.renderer.observer = None;
             return;
         }
         if self.resize_frames > 0 {
@@ -197,6 +196,7 @@ impl Surface {
         }
         let encoded = Arc::new(AtomicBool::new(false));
         let previous = self.renderer.observer.take();
+        let forwarded = previous.clone();
         let encoded_flag = encoded.clone();
         let meter = self.meter.clone();
         self.renderer.observer = Some(Arc::new(move |event| {
@@ -213,7 +213,7 @@ impl Surface {
                 }
                 FrameEvent::Presented(_) => {}
             }
-            if let Some(observer) = &previous {
+            if let Some(observer) = &forwarded {
                 observer(event);
             }
         }));
@@ -222,6 +222,7 @@ impl Surface {
         }
         self.renderer
             .draw_damaged(&self.scene, self.pending_bounds());
+        self.renderer.observer = previous;
         self.pending = if encoded.load(Ordering::Acquire) {
             Damage::None
         } else {

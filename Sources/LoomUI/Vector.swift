@@ -130,20 +130,6 @@ enum LoomVectorRender {
         return CGGradient(colorSpace: srgb, colorComponents: comps, locations: offsets.map { CGFloat($0) }, count: colors.count)
     }
 
-    static func fit(_ c: VectorContent, _ size: CGSize) -> CGAffineTransform {
-        let vb = CGRect(x: CGFloat(c.viewBox[0]), y: CGFloat(c.viewBox[1]), width: CGFloat(c.viewBox[2]), height: CGFloat(c.viewBox[3]))
-        var sx = size.width / vb.width, sy = size.height / vb.height
-        var tx: CGFloat = 0, ty: CGFloat = 0
-        if c.align != 0 {
-            let k = c.slice ? max(sx, sy) : min(sx, sy)
-            sx = k
-            sy = k
-            tx = (size.width - vb.width * k) * CGFloat((Int(c.align) - 1) % 3) / 2
-            ty = (size.height - vb.height * k) * CGFloat((Int(c.align) - 1) / 3) / 2
-        }
-        return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx - vb.minX * sx, ty: ty - vb.minY * sy)
-    }
-
     static func raster(_ v: LoomVector, size: CGSize, scale: CGFloat, current: CGColor, tint: CGColor?) -> CGImage? {
         let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
         guard pw > 0, ph > 0, pw <= 8192, ph <= 8192 else { return nil }
@@ -171,7 +157,7 @@ enum LoomVectorRender {
         if tint != nil { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
         ctx.saveGState()
         ctx.translateBy(x: rect.minX, y: rect.minY)
-        ctx.concatenate(fit(c, rect.size))
+        ctx.concatenate(c.fit(rect.size))
         var drawer = Drawer(c: c, p: p, ctx: ctx, current: current)
         drawer.range(0, c.nodes.count)
         ctx.restoreGState()
@@ -518,7 +504,7 @@ extension Renderer {
                 host.clear()
                 host.contents = nil
                 var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)
-                if b.build(into: host, fit: LoomVectorRender.fit(v.content, host.bounds.size)) {
+                if b.build(into: host, fit: v.content.fit(host.bounds.size)) {
                     host.builtLayers = true
                     host.masksToBounds = b.ink.overflows(host.bounds)
                     host.strokeLayers = b.strokes
@@ -546,8 +532,7 @@ extension Renderer {
         if s.stroke == .null {
             guard let first = host.strokeLayers.first, first.strokeStart != 0 || first.strokeEnd != 1 else { return }
         }
-        let start = max(0, min(1, LoomSurfaceValues.number(s.stroke, "start", default: 0)))
-        let end = max(0, min(1, LoomSurfaceValues.number(s.stroke, "end", "value", default: s.stroke.asDouble.map { CGFloat($0) } ?? 1)))
+        let trim = StrokeTrim(s.stroke), start = CGFloat(trim.start), end = CGFloat(trim.end)
         let curve = l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil
         for layer in host.strokeLayers {
             if let curve = curve {
