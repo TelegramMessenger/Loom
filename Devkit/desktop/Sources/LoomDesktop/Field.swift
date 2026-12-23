@@ -28,7 +28,7 @@ final class Field {
         }
     }
     private(set) var spot: FieldSpot?
-    private var synced: String
+    private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
     var since: Double

@@ -1702,8 +1702,12 @@ final class Screen: LoomRuntimeDelegate {
         }
         switch action {
         case 2, 3, 4, 6, 100:
-            if field.editor.finishComposingText(session: session).committed { save(field) }
-            if let tap = e.style.onTap {
+            let committed = field.editor.finishComposingText(session: session).committed
+            let entered = committed && e.kind == .codeField && field.edit.text != field.synced
+            if committed { save(field) }
+            if e.kind == .codeField || !e.style.secretField.isEmpty {
+                if !entered { submit(e, field.edit.text) }
+            } else if let tap = e.style.onTap {
                 if !isBusy(e) { runtime.perform(action: tap, on: e, arguments: [.string(field.edit.text)], directInput: true) }
             } else if action == 100, Field.multiline(e) {
                 return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
