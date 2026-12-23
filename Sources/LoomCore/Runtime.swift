@@ -1598,6 +1598,7 @@ public final class LoomRuntime {
         var synced = false
         var epoch: UInt64 = 0
         var inFlight = 0
+        var publisher: SourceToken?
     }
 
     private final class OffMainHub {
@@ -2809,13 +2810,13 @@ public final class LoomRuntime {
         }
         let state = offMainHub().state(for: slot)
         state.lock.lock()
-        let base = state.synced ? state.shadow : nil
+        let base = state.synced && state.publisher === token ? state.shadow : nil
         let baseEpoch = state.epoch
         state.lock.unlock()
         var delivery = LoomSlotDelivery.full(value)
         if let base { delivery = LoomOffMainListDiffer.diffSlot(old: base, new: value, targets: targets, exprs: exprs) }
         state.lock.lock()
-        if state.epoch != baseEpoch || !state.synced { delivery = .full(value) }
+        if state.epoch != baseEpoch || !state.synced || state.publisher !== token { delivery = .full(value) }
         if case .unchanged = delivery {
             state.lock.unlock()
             return
@@ -2824,6 +2825,7 @@ public final class LoomRuntime {
         let dropValue = state.shadow
         state.shadow = value
         state.synced = true
+        state.publisher = token
         state.epoch &+= 1
         if state.epoch == 0 { state.epoch = 1 }
         let ticket = state.epoch
