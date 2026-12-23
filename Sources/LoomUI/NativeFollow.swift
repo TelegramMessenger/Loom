@@ -813,7 +813,7 @@ extension LoomView {
                 }
             }
             guard transforms, let scroll = source as? ScrollLayer, scroll.mirror == nil, element !== ownContent else { continue }
-            for key in scroll.content.animationKeys() ?? [] where key.hasPrefix(LoomView.revealKey) {
+            for key in scroll.content.animationKeys() ?? [] where key.hasPrefix(LoomRevealMotion.key) {
                 guard let animation = scroll.content.animation(forKey: key) else { continue }
                 let name = tag ?? String(UInt(bitPattern: ObjectIdentifier(source).hashValue), radix: 36)
                 tag = name

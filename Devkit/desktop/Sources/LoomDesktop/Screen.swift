@@ -251,6 +251,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         type.sweep()
         session.engine.scale = CGFloat(scale)
         painter.dustLimit = runtime.trust == .untrusted ? 300 : nil
+        painter.trusted = runtime.trust == .app
         painter.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
@@ -340,6 +341,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if os(Linux) || os(Windows)
         sound?.didRender()
         #endif
+        for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due, swiping || scrolling ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }

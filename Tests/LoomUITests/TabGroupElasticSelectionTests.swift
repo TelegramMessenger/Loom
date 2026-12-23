@@ -284,6 +284,18 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         }
     }
 
+    func testAPressSurvivesARenderWhileTheStateNamesAMissingTab() throws {
+        let view = try makeView(selected: 9)
+        let plugin = try plugin(view)
+        XCTAssertEqual(plugin.selectedIndex, 3)
+        plugin.beginSelection(at: try center(plugin, 1), timestamp: 1)
+        view.runtime.set("group", .record(["selected": .int(9), "badge": .int(1)]))
+        view.updateNow()
+        XCTAssertEqual(plugin.gesture?.sourceIndex, 1)
+        plugin.endSelection(at: try center(plugin, 1))
+        XCTAssertEqual(view.runtime.value(of: "log")?.text, "p1;s1;p-1;")
+    }
+
     func testStructuralChangesAfterReleaseRemoveTheRemainingSpring() throws {
         for change in ["resize", "replace", "hidden", "motion", "document"] {
             let view = try makeView()

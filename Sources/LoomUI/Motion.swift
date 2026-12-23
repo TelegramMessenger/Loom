@@ -178,13 +178,7 @@ extension Renderer {
     static let keyframeMaskName = LoomKeyframeMaskPlan.name
 
     static func circleRadii(_ widths: [Double]?, _ heights: [Double]?, bounds: CGRect) -> [NSNumber]? {
-        guard widths != nil || heights != nil else { return nil }
-        if let widths, let heights, widths.count != heights.count { return nil }
-        let count = widths?.count ?? heights?.count ?? 0
-        return (0..<count).map { i in
-            let width = widths?[i] ?? Double(bounds.width), height = heights?[i] ?? Double(bounds.height)
-            return NSNumber(value: max(0, min(width, height)) / 2)
-        }
+        LoomKeyframeSamples.circleRadii(widths, heights, size: bounds.size)?.map { NSNumber(value: $0) }
     }
 
     func applyKeyframes(_ e: Element, _ l: LoomLayer) {
@@ -264,12 +258,8 @@ extension Renderer {
         for (track, values) in k.values {
             if track == "reveal" {
                 if let text = l as? TextLayer, let box = text.box, l.mask == nil || l.mask is LoomRevealMask {
-                    let total = box.string.length
-                    let from = Int(max(0, min(Double(total), (values.first ?? 0).rounded()))), to = Int(max(0, min(Double(total), (values.last ?? 0).rounded())))
+                    let counts = LoomKeyframeSamples.revealCounts(from: values.first, to: values.last, total: box.string.length)
                     let origin = TextLayer.origin(box, bounds: l.bounds, inset: text.inset, align: text.align)
-                    let step = max(1, abs(to - from) / 256)
-                    var counts = Array(stride(from: from, to: to, by: from <= to ? step : -step))
-                    counts.append(to)
                     let paths = box.revealPaths(counts, origin: origin, bounds: l.bounds)
                     let mask = (l.mask as? LoomRevealMask) ?? LoomRevealMask()
                     mask.frame = l.bounds
@@ -282,7 +272,7 @@ extension Renderer {
             }
             if LoomKeyframes.shapeTracks.contains(track) {
                 if shapes == nil { shapes = Renderer.strokeShapes(l) }
-                let numbers = values.map { NSNumber(value: track == "lineDashPhase" ? $0 : (track == "lineWidth" ? max(0, $0) : min(1, max(0, $0)))) }
+                let numbers = values.map { NSNumber(value: LoomKeyframeSamples.stroke(track, $0)) }
                 for shape in shapes ?? [] { shape.add(make(track, numbers, track: track), forKey: "loom.kf." + track) }
                 continue
             }
@@ -384,12 +374,8 @@ extension Renderer {
     }
 
     static func roundedRectFrames(_ widths: [Double]?, _ heights: [Double]?, _ radii: [Double]?, bounds: CGRect, radius: CGFloat) -> [CGPath]? {
-        let lists = [widths, heights, radii].compactMap { $0 }
-        guard let count = lists.first?.count, lists.allSatisfy({ $0.count == count }) else { return nil }
-        return (0..<count).map { i in
-            let width = max(0, CGFloat(widths?[i] ?? Double(bounds.width))), height = max(0, CGFloat(heights?[i] ?? Double(bounds.height)))
-            let r = max(0, min(CGFloat(radii?[i] ?? Double(radius)), width / 2, height / 2))
-            return CGPath(roundedRect: CGRect(x: bounds.minX, y: bounds.minY, width: width, height: height), cornerWidth: r, cornerHeight: r, transform: nil)
+        LoomKeyframeSamples.roundedRects(widths, heights, radii, bounds: bounds, radius: radius)?.map {
+            CGPath(roundedRect: $0.rect, cornerWidth: $0.radius, cornerHeight: $0.radius, transform: nil)
         }
     }
 
@@ -498,27 +484,14 @@ extension Renderer {
     }
 
     static func conicSamples(_ angles: [Double], times: [Double]?, center: CGPoint, curve: (Int) -> CAMediaTimingFunction) -> ([NSValue], [Double]) {
-        let count = angles.count
-        let keys = times.flatMap { $0.count == count ? $0 : nil } ?? (0..<count).map { Double($0) / Double(max(1, count - 1)) }
-        func point(_ a: Double) -> NSValue { NSValue(point: LoomEffects.conicEnd(center, angle: CGFloat(a))) }
-        var points = [point(angles[0])]
-        var out = [keys[0]]
-        for i in 0..<(count - 1) {
-            let f = curve(i)
-            var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
-            f.getControlPoint(at: 1, values: &c1)
-            f.getControlPoint(at: 2, values: &c2)
-            let linear = c1 == [0, 0] && c2 == [1, 1]
-            let delta = angles[i + 1] - angles[i]
-            let n = min(48, max(linear ? 1 : 8, Int(min(48, (abs(delta) / (.pi / 12) - 1e-9).rounded(.up)))))
-            for j in 1...n {
-                let u = Double(j) / Double(n)
-                let eased = linear ? u : LoomTransformComposer.bezier(Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]), u)
-                points.append(point(angles[i] + delta * eased))
-                out.append(keys[i] + (keys[i + 1] - keys[i]) * u)
-            }
+        let samples = LoomKeyframeSamples.sweep(angles, times: times) { index in
+            let function = curve(index)
+            var first: [Float] = [0, 0], second: [Float] = [0, 0]
+            function.getControlPoint(at: 1, values: &first)
+            function.getControlPoint(at: 2, values: &second)
+            return (Double(first[0]), Double(first[1]), Double(second[0]), Double(second[1]))
         }
-        return (points, out)
+        return (samples.map { NSValue(point: LoomEffects.conicEnd(center, angle: CGFloat($0.angle))) }, samples.map(\.time))
     }
 
     static func strokeShapes(_ l: LoomLayer) -> [CAShapeLayer] {
@@ -592,20 +565,20 @@ extension Renderer {
     func springReveal(_ s: ScrollLayer, from: CGFloat, to: CGFloat, pager: Element? = nil, shift: CGFloat = 0) {
         let scale = max(1, s.contentsScale)
         var start = (-from * scale).rounded() / scale
-        if s.content.animation(forKey: LoomView.revealKey) != nil, let p = s.content.presentation() { start = p.position.x - shift }
+        if s.content.animation(forKey: LoomRevealMotion.key) != nil, let p = s.content.presentation() { start = p.position.x - shift }
         let from = -start
         s.cancelReveal()
-        let a = LoomView.revealSpring("position.x")
-        a.speed = Float(a.duration / (pager == nil ? LoomView.revealDuration : LoomPaging.settleDuration))
+        let a = LoomRevealMotion.spring("position.x")
+        a.speed = Float(a.duration / (pager == nil ? LoomRevealMotion.duration : LoomPaging.settleDuration))
         a.fromValue = start
         a.toValue = s.content.position.x
         a.isRemovedOnCompletion = true
         a.delegate = LoomAnimationCompletion { [weak s, weak pager, weak self] finished in
-            guard let s, s.revealFrom != nil, s.content.animation(forKey: LoomView.revealKey) == nil else { return }
+            guard let s, s.revealFrom != nil, s.content.animation(forKey: LoomRevealMotion.key) == nil else { return }
             s.revealFrom = nil
             if finished, let pager { self?.onPagerSettled?(pager) }
         }
-        s.content.add(a, forKey: LoomView.revealKey)
+        s.content.add(a, forKey: LoomRevealMotion.key)
         s.noteContentMotion()
         s.revealFrom = CGPoint(x: from, y: 0)
         s.revealTarget = to
@@ -616,8 +589,8 @@ extension Renderer {
         var p = e.parent
         while let x = p {
             if x.kind == .hscroll, let s = x.renderObject as? ScrollLayer, let shift = revealShifts[ObjectIdentifier(s)] {
-                let a = LoomView.revealSpring("position.x")
-                a.speed = Float(a.duration / LoomView.revealDuration)
+                let a = LoomRevealMotion.spring("position.x")
+                a.speed = Float(a.duration / LoomRevealMotion.duration)
                 a.fromValue = shift
                 a.toValue = 0
                 a.isAdditive = true

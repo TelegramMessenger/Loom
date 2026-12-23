@@ -1,8 +1,7 @@
 import Foundation
 import LoomCore
-import LoomGeometry
 
-final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHostFramedControl {
+final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHostFramedControl {
     private typealias Key = LoomSearchStyleKey<CGColor>
 
     let search: LoomSearchField
@@ -21,7 +20,7 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
         self.changed = changed
         let key = LoomSearchFieldControl.key(element, theme)
         search = LoomSearchField(frame: .zero, style: LoomSearchFieldControl.style(key, theme))
-        LoomSearchFieldControl.setBareInsets(LoomSearchFieldControl.bareInsets(element), of: search)
+        search.bareInsets = LoomSearchFieldControl.bareInsets(element)
         _ = search.makeInput()
         guard let scroll = search.scroll else { preconditionFailure("search field has no text view") }
         nativeHost = scroll
@@ -56,7 +55,7 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
             search.style = LoomSearchFieldControl.style(key, theme)
         }
         let bare = LoomSearchFieldControl.bareInsets(element)
-        if bare?.left != search.bareInsets?.left || bare?.right != search.bareInsets?.right || (bare == nil) != (search.bareInsets == nil) { LoomSearchFieldControl.setBareInsets(bare, of: search) }
+        if bare != search.bareInsets { search.bareInsets = bare }
         let width = LoomSearchFieldGeometry.borderWidth(isBare: bare != nil, width: element.style.borderWidth)
         let color = width > 0 ? theme.colorOrNil(element.style.borderColor) : nil
         if width != border.width || color != border.color {
@@ -80,13 +79,9 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
 
     func shake() {}
 
-    private static func setBareInsets(_ insets: LoomSearchFieldGeometry.BareInsets?, of search: LoomSearchField) {
-        search.bareInsets = insets.map { .init(top: $0.top, left: $0.left, bottom: $0.bottom, right: $0.right) }
-    }
-
-    static func bareInsets(_ e: Element) -> LoomSearchFieldGeometry.BareInsets? {
+    static func bareInsets(_ e: Element) -> LoomSearchFieldLayout.BareInsets? {
         let padding = e.style.padding
-        return LoomSearchFieldGeometry.bareInsets(stripWheel: e.style.stripWheel, leading: padding.leading, trailing: padding.trailing)
+        return e.style.stripWheel ? .init(left: padding.leading, right: padding.trailing) : nil
     }
 
     private static func key(_ e: Element, _ theme: LoomTheme) -> Key {
@@ -105,36 +100,17 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
     }
 
     private static func recolor(_ image: CGImage, _ color: CGColor) -> CGImage? {
-        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         guard let ctx = LoomRasterSpace.context(width: image.width, height: image.height) else { return nil }
-        ctx.draw(image, in: rect)
-        ctx.setBlendMode(.sourceIn)
-        ctx.setFillColor(color)
-        ctx.fill(rect)
+        ctx.recolor(image, color)
         return ctx.makeImage()
     }
 
     private static func glyph(_ icon: LoomSearchFieldIcon, color: CGColor, scale: CGFloat) -> CGImage {
-        let metrics = LoomSearchFieldGeometry.glyphMetrics(icon, scale: scale), shape = icon.flipped
+        let metrics = LoomSearchFieldGeometry.glyphMetrics(icon, scale: scale)
         guard let ctx = LoomRasterSpace.context(width: metrics.pixelSide, height: metrics.pixelSide) else {
             preconditionFailure("failed to allocate bitmap context for search glyph")
         }
-        ctx.scaleBy(x: metrics.factor, y: metrics.factor)
-        ctx.setStrokeColor(color)
-        ctx.setFillColor(color)
-        ctx.setLineCap(.round)
-        ctx.setLineWidth(LoomSearchFieldIcon.lineWidth)
-        if shape.isSolid {
-            ctx.fillEllipse(in: shape.circle)
-            ctx.setBlendMode(.clear)
-        } else {
-            ctx.strokeEllipse(in: shape.circle)
-        }
-        for line in shape.lines {
-            ctx.move(to: line.start)
-            ctx.addLine(to: line.end)
-        }
-        ctx.strokePath()
+        ctx.drawSearchGlyph(icon.flipped, color: color, factor: metrics.factor)
         guard let rendered = ctx.makeImage() else {
             preconditionFailure("failed to render search glyph")
         }

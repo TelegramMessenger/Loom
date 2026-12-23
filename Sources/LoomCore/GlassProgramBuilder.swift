@@ -273,34 +273,18 @@ public final class GlassProgramBuilder {
                                  .texture(target, mip: mip), size))
         }
         let co = p.capOriginCanvas
-        let flip: Float = p.yUp ? 1 : 0
-        let origin = frame.originPixels
-        pass(.capture, .frame, cap, 0, p.capSize, [Float(co[0]), Float(co[1]), Float(p.capSize[0]), Float(p.capSize[1]), Float(p.cpx),
-                                                   p.downsampleCapture ? 1 : 0, Float(plan.rootPixels[0]), Float(plan.rootPixels[1]), flip,
-                                                   Float(origin[0]), Float(origin[1])])
+        pass(.capture, .frame, cap, 0, p.capSize, p.captureParameters(rootPixels: plan.rootPixels, originPixels: frame.originPixels))
         let captured = CGRect(x: Double(co[0]) * p.cpx, y: Double(co[1]) * p.cpx, width: Double(p.capSize[0]) * p.cpx, height: Double(p.capSize[1]) * p.cpx)
         if let b = box(captured, scale: 1, outset: 2) { cover(b) }
         if p.skipsPyramid { return .texture(cap) }
-        let base = p.texCoordBase
-        let hi = [p.capSize[0] - 1, p.capSize[1] - 1]
-        let edge = Float(ro.pyramidEdgeMode)
-        func fetch(_ w: Int, _ h: Int) -> [Float] {
-            [Float(base[0]), Float(base[1]), Float(hi[0]), Float(hi[1]), Float(w), Float(h), edge, flip, Float(p.capSize[1])]
+        func copy(_ entry: GlassProgramEntry, to level: Int, _ size: (width: Int, height: Int)) {
+            pass(entry, .texture(cap), pyr, level, [size.width, size.height], p.copyValues(size.width, size.height, ro.pyramidEdgeMode) { Float($0) })
         }
-        var first = 0
-        if !p.noBaseMip {
-            pass(.copyBase, .texture(cap), pyr, 0, stored, fetch(stored[0], stored[1]))
-            first = 1
-        }
-        if first < p.mips {
-            let size = [max(1, p.dst0[0] >> 1), max(1, p.dst0[1] >> 1)]
-            pass(.copyBlur, .texture(cap), pyr, first, size, fetch(size[0], size[1]))
-        }
-        if first + 1 < p.mips {
-            for l in (first + 1)..<p.mips {
-                let w = max(1, stored[0] >> l), h = max(1, stored[1] >> l)
-                pass(.downsample, .textureMip(pyr, mip: l - 1), pyr, l, [w, h], [Float(w), Float(h), 1 / Float(w), 1 / Float(h), flip])
-            }
+        if !p.noBaseMip { copy(.copyBase, to: 0, p.levelSize(0)) }
+        if p.blurredLevel < p.mips { copy(.copyBlur, to: p.blurredLevel, p.blurredSize) }
+        for l in p.downsampledLevels {
+            let size = p.levelSize(l)
+            pass(.downsample, .textureMip(pyr, mip: l - 1), pyr, l, [size.width, size.height], p.downsampleParameters(width: size.width, height: size.height))
         }
         return .texture(pyr)
     }

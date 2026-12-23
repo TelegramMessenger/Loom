@@ -1360,3 +1360,17 @@ extension TextBox {
         return out
     }
 }
+
+extension LoomShapedLine {
+    var inkBounds: CGRect { CTLineGetBoundsWithOptions(self, .useGlyphPathBounds) }
+
+    func draw(in context: CGContext) { CTLineDraw(self, context) }
+
+    func draw(in context: CGContext, at baseline: CGPoint) {
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = baseline
+        CTLineDraw(self, context)
+        context.restoreGState()
+    }
+}

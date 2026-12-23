@@ -478,16 +478,8 @@ final class Renderer {
     func inlineMediaAdded() { onInlineMedia?() }
 
     func leavesBeforeFirstFrame(_ rect: CGRect, visible: CGRect) -> Bool {
-        let v = hostedScrollVelocity
-        var remaining = CGFloat.greatestFiniteMagnitude
-        if v.y > 0 { remaining = min(remaining, (rect.maxY - visible.minY) / v.y) }
-        if v.y < 0 { remaining = min(remaining, (visible.maxY - rect.minY) / -v.y) }
-        if v.x > 0 { remaining = min(remaining, (rect.maxX - visible.minX) / v.x) }
-        if v.x < 0 { remaining = min(remaining, (visible.maxX - rect.minX) / -v.x) }
-        return remaining < Renderer.hostedStartMinimumRemaining
+        LoomHostedStarts.leaves(rect, visible: visible, velocity: hostedScrollVelocity)
     }
-
-    static let hostedStartMinimumRemaining: CGFloat = 0.25
 
     func addPlayingHost(_ l: LoomLayer) {
         guard l.playingHostIndex == nil else { return }
@@ -851,7 +843,7 @@ final class Renderer {
             if let sliced { spareSlicedMask(sliced) }
         }
         if l.revealFlash != nil {
-            l.sublayers?.filter { $0.name == LoomView.revealFlashName }.forEach { $0.removeFromSuperlayer() }
+            LoomRevealMotion.removeFlashes(in: l)
             l.revealFlash = nil
         }
         l.owner = nil
@@ -3498,91 +3490,45 @@ final class Renderer {
             }
             return
         }
-        switch side.name {
-        case "softGrow", "softGrowHold", "nativeSoftGrow":
-            let scale = Renderer.softScaleAnimation(from: side.scale ?? 0.1, to: 1, duration: duration)
-            if side.name == "softGrowHold" {
-                scale.isRemovedOnCompletion = false
-                scale.fillMode = .forwards
+        let tracks = LoomEntranceTrack.tracks(side, duration: duration, curve: e.style.animationCurve, animation: animation,
+                                              outside: LoomEntranceTrack.outside(l.frame, containerWidth: l.superlayer?.bounds.width, mirrored: e.mirroredInParent))
+        for (key, track) in zip(["appear", "appearOpacity"], tracks) { l.add(Renderer.entrance(track, timing: timing), forKey: key) }
+    }
+
+    private static func entrance(_ track: LoomEntranceTrack, timing: CAMediaTimingFunction) -> CAAnimation {
+        let a: CABasicAnimation
+        switch track.motion {
+        case let .curve(curve):
+            return curve.animation(keyPath: track.property.rawValue, from: track.from)
+        case let .spring(spring, seconds):
+            let s = CASpringAnimation(keyPath: track.property.rawValue)
+            s.mass = spring.mass
+            s.stiffness = spring.stiffness
+            s.damping = spring.damping
+            if let length = spring.length {
+                s.duration = length
+                s.timingFunction = CAMediaTimingFunction(name: .linear)
+            } else {
+                s.duration = s.settlingDuration
             }
-            l.add(scale, forKey: "appear")
-            l.add(Renderer.softFade(from: 0, to: 1), forKey: "appearOpacity")
-        case "grow", "springGrow":
-            l.add(Renderer.scaleAnimation(from: side.scale ?? 0.2, to: 1, spring: side.name == "springGrow", duration: duration, timing: timing), forKey: "appear")
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0
-            o.duration = duration
-            o.timingFunction = timing
-            l.add(o, forKey: "appearOpacity")
-        case "fade", "opacity":
-            if let named = side.curve {
-                l.add(Renderer.sideOpacity(from: 0, to: nil, curve: named, duration: duration, timing: timing), forKey: "appear")
-                break
-            }
-            if let own = e.style.animationCurve {
-                l.add(own.animation(keyPath: "opacity", from: 0), forKey: "appear")
-                break
-            }
-            let a = CABasicAnimation(keyPath: "opacity")
-            a.fromValue = 0
-            a.duration = max(0.2, animation)
-            l.add(a, forKey: "appear")
-        case "scale", "pop":
-            let a = CASpringAnimation(keyPath: "transform.scale")
-            a.fromValue = 0.6
-            a.toValue = 1
-            a.damping = 14
-            a.duration = a.settlingDuration
-            l.add(a, forKey: "appear")
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0
-            o.duration = 0.2
-            l.add(o, forKey: "appearOpacity")
-        case "bounce":
-            let a = CASpringAnimation(keyPath: "transform.scale")
-            a.fromValue = side.scale ?? 0.1
-            a.toValue = 1
-            a.mass = 5
-            a.stiffness = 900
-            a.damping = 88
-            a.duration = a.settlingDuration
-            a.speed = Float(a.settlingDuration / 0.3)
-            l.add(a, forKey: "appear")
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0
-            o.duration = 0.2
-            o.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            l.add(o, forKey: "appearOpacity")
-        case "slideLeading":
-            let a = CABasicAnimation(keyPath: "transform.translation.x")
-            a.fromValue = e.mirroredInParent ? (l.superlayer?.bounds.width ?? l.frame.maxX) - l.frame.minX : -l.frame.maxX
-            a.duration = 0.2
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            l.add(a, forKey: "appear")
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0
-            o.duration = 0.2
-            o.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            l.add(o, forKey: "appearOpacity")
-        case "slide":
-            let a = CABasicAnimation(keyPath: "transform.translation.y")
-            a.fromValue = 12
-            a.duration = 0.25
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            l.add(a, forKey: "appear")
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0
-            o.duration = 0.25
-            l.add(o, forKey: "appearOpacity")
-        default:
-            if animation > 0 {
-                let a = CABasicAnimation(keyPath: "opacity")
-                a.fromValue = 0
-                a.duration = animation
-                a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                l.add(a, forKey: "appear")
+            if let seconds { s.speed = Float(s.duration / seconds) }
+            a = s
+        case let .timed(seconds, easing):
+            a = CABasicAnimation(keyPath: track.property.rawValue)
+            a.duration = seconds
+            switch easing {
+            case .plain: break
+            case .out: a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            case .side: a.timingFunction = timing
             }
         }
+        a.fromValue = track.from
+        a.toValue = track.to
+        if track.holds {
+            a.isRemovedOnCompletion = false
+            a.fillMode = .forwards
+        }
+        return a
     }
 
     private func paint(_ e: Element, _ l: LoomLayer) {

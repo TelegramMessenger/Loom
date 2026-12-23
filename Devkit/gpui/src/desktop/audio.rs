@@ -55,6 +55,9 @@ impl Queue {
             }
         }
     }
+    fn needs_wake(&self) -> bool {
+        self.failed || (self.running && self.samples.len() < QUEUED * 2)
+    }
 }
 
 struct Output {
@@ -83,15 +86,42 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Output {
     fn change(&self, body: impl FnOnce(&mut Queue)) {
-        body(&mut lock(&self.queue));
+        let mut queue = lock(&self.queue);
+        body(&mut queue);
+        drop(queue);
         self.changed.notify_all();
     }
+
+    fn change_if_needed(&self, body: impl FnOnce(&mut Queue)) {
+        let mut queue = lock(&self.queue);
+        body(&mut queue);
+        let wake = queue.needs_wake();
+        drop(queue);
+        if wake {
+            self.changed.notify_all();
+        }
+    }
+}
+
+fn push_samples(queue: &mut Queue, samples: &[f32]) -> bool {
+    if queue.running && samples.len() <= (QUEUED * 4).saturating_sub(queue.samples.len()) {
+        queue.samples.extend(samples.iter());
+        true
+    } else {
+        false
+    }
+}
+
+fn pause_queue(queue: &mut Queue) {
+    queue.running = false;
+    queue.fraction = 0.;
+    queue.samples.clear();
 }
 
 fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &StreamConfig, output: &Arc<Output>) -> Option<Stream> {
     let (channels, step) = (usize::from(config.channels), f64::from(RATE) / f64::from(config.sample_rate.0));
     let (player, failed) = (output.clone(), output.clone());
-    let write = move |samples: &mut [T], _: &cpal::OutputCallbackInfo| player.change(|queue| queue.write(samples, channels, step));
+    let write = move |samples: &mut [T], _: &cpal::OutputCallbackInfo| player.change_if_needed(|queue| queue.write(samples, channels, step));
     let lost = move |_| failed.change(|queue| queue.failed = true);
     device.build_output_stream(config, write, lost, None).ok()
 }
@@ -167,9 +197,7 @@ pub fn loom_audio_start(fill: Fill, lost: Lost) -> bool {
 pub fn loom_audio_push(samples: c_slice::Ref<'_, f32>) {
     if let Some(output) = lock(&OUTPUT).as_ref() {
         output.change(|queue| {
-            if queue.running && queue.samples.len() + samples.len() <= QUEUED * 4 {
-                queue.samples.extend(samples.iter());
-            }
+            push_samples(queue, &samples);
         });
     }
 }
@@ -177,10 +205,7 @@ pub fn loom_audio_push(samples: c_slice::Ref<'_, f32>) {
 #[ffi_export]
 pub fn loom_audio_pause() {
     if let Some(output) = lock(&OUTPUT).as_ref() {
-        output.change(|queue| {
-            queue.running = false;
-            queue.samples.clear();
-        });
+        output.change(pause_queue);
     }
 }
 
@@ -242,5 +267,27 @@ mod tests {
         paused.running = false;
         paused.write(&mut output, 2, 1.);
         assert_eq!((output, paused.samples.len()), ([0.; 4], 8));
+    }
+
+    #[test]
+    fn pause_resets_fraction_and_push_respects_remaining_capacity() {
+        let mut state = Queue { running: true, fraction: 0.75, ..Default::default() };
+        assert!(state.needs_wake());
+        let full = vec![0.25_f32; QUEUED * 4];
+        assert!(push_samples(&mut state, &full));
+        assert!(!state.needs_wake());
+        assert!(!push_samples(&mut state, &[0.5]));
+        assert_eq!(state.samples.len(), QUEUED * 4);
+        assert!(push_samples(&mut state, &[]));
+        state.samples.push_back(0.1);
+        assert!(!push_samples(&mut state, &[0.2]));
+        state.failed = true;
+        assert!(state.needs_wake());
+        state.failed = false;
+        pause_queue(&mut state);
+        assert!(!state.running);
+        assert_eq!(state.fraction, 0.);
+        assert!(state.samples.is_empty());
+        assert!(!state.needs_wake());
     }
 }

@@ -1,33 +1,3 @@
-enum LoomMenuWindowDismissalPolicy {
-    struct Candidate: Equatable {
-        let isSelf: Bool
-        let isVisible: Bool
-        let canBecomeMain: Bool
-
-        var isEligible: Bool { !isSelf && isVisible && canBecomeMain }
-    }
-
-    enum MainRestoration: Equatable {
-        case previousMain
-        case keyWindow
-        case none
-    }
-
-    static func restoration(
-        tookMain: Bool,
-        appActive: Bool,
-        currentMainIsSelf: Bool,
-        currentMainVisible: Bool,
-        previousMain: Candidate?,
-        keyWindow: Candidate?
-    ) -> MainRestoration {
-        guard tookMain, appActive, currentMainIsSelf || !currentMainVisible else { return .none }
-        if previousMain?.isEligible == true { return .previousMain }
-        if keyWindow?.isEligible == true { return .keyWindow }
-        return .none
-    }
-}
-
 struct LoomMenuKeepOpenToken<Owner: AnyObject> {
     private weak var owner: Owner?
 

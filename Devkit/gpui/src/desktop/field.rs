@@ -5,6 +5,7 @@ use gpui::{
 };
 use safer_ffi::prelude::*;
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     ops::Range,
 };
@@ -93,10 +94,27 @@ fn ends(range: Option<Range<usize>>) -> (u32, u32) {
     range.map_or((NONE, NONE), |r| (unit(r.start), unit(r.end)))
 }
 
+pub(super) fn sanitized_text(text: &str) -> Cow<'_, str> {
+    if text.as_bytes().contains(&0) {
+        Cow::Owned(text.replace('\0', ""))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+pub(super) fn sanitized_c_box(text: &str) -> Option<char_p::Box> {
+    let clean = sanitized_text(text);
+    std::ffi::CString::new(clean.as_bytes()).ok().map(char_p::Box::from)
+}
+
 fn edit(kind: u32, session: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>) {
     let Some(hooks) = HOOKS.get().filter(|_| session != 0) else { return };
-    let Ok(text) = char_p::Box::try_from(text.replace('\0', "")) else { return };
     let ((start, end), (from, to)) = (ends(range), ends(selected));
+    if text.is_empty() {
+        (hooks.edit)(kind, session, start, end, char_p::Ref::from(c"").into(), from, to);
+        return;
+    }
+    let Some(text) = sanitized_c_box(text) else { return };
     (hooks.edit)(kind, session, start, end, text.as_ref().into(), from, to);
 }
 
@@ -114,14 +132,20 @@ pub fn slice(text: &str, range: Range<usize>) -> (Range<usize>, String) {
     }
     let (mut at, mut from, mut to) = (0, None, 0);
     let mut out = String::new();
-    for c in text.chars() {
+    for (byte_at, c) in text.char_indices() {
         let next = at + c.len_utf16();
         if next > range.start && at < range.end {
+            if from.is_none() {
+                out.reserve((range.end - range.start).min(text.len() - byte_at));
+            }
             from.get_or_insert(at);
             to = next;
             out.push(c);
         }
         at = next;
+        if at >= range.end {
+            break;
+        }
     }
     let from = from.unwrap_or(range.start.min(at));
     (from..to.max(from), out)
@@ -511,5 +535,18 @@ mod tests {
         assert!(NATIVE.with_borrow(|n| n.focus.is_none()));
         drop(cx);
         super::super::surface::recycle();
+    }
+
+    #[test]
+    fn sanitized_text_borrows_clean_input_and_strips_nul_bytes() {
+        assert!(matches!(sanitized_text("hello"), Cow::Borrowed("hello")));
+        let stripped = sanitized_text("a\0b\0c");
+        assert!(matches!(stripped, Cow::Owned(_)));
+        assert_eq!(stripped.as_ref(), "abc");
+        assert_eq!(sanitized_c_box("plain").unwrap().as_ref().to_str(), "plain");
+        assert_eq!(sanitized_c_box("a\0b").unwrap().as_ref().to_str(), "ab");
+        let (_, empty) = slice("abcdef", 10..20);
+        assert!(empty.is_empty());
+        assert_eq!(empty.capacity(), 0);
     }
 }

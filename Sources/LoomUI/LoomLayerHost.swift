@@ -18,7 +18,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public var onEmit: ((String, [Value]) -> Void)?
     public var onUpdate: (() -> Void)?
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
-    public private(set) var intrinsicSize: CGSize = .zero
+    public var intrinsicSize: CGSize { cycle.intrinsicSize }
     public private(set) var renderPasses = 0
     public var structuralAnimation: Double = 0
 
@@ -31,11 +31,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     private var requestedTheme: LoomTheme
     private var appliedTokenState: Value?
     private let tokensSlot: String?
-    private var scheduled = false
-    private var committed = false
-    private var updating = false
-    private var laidOutSize: CGSize?
-    private var measuredProposal: CGFloat?
+    private var cycle = LoomHostedDocumentCycle()
+    private var committed: Bool { cycle.isCommitted }
 
     public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:],
                 size: CGSize = .zero, libraries: LoomLibraries = .standard, images: LoomImageSource? = nil, layers: LoomHostedLayerFactory? = nil,
@@ -182,7 +179,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         return plane
     }
 
-    public var hasPendingUpdate: Bool { scheduled || runtime.hasPendingChanges }
+    public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
 
     public func startSources() { runtime.activateSources() }
 
@@ -226,23 +223,23 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
 
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
-        guard !scheduled else { return }
-        scheduled = true
-        guard committed, !updating else { return }
+        if cycle.schedule() { updateLater() }
+    }
+
+    private func updateLater() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.scheduled else { return }
+            guard let self, self.cycle.isScheduled else { return }
             self.update(force: false)
         }
     }
 
     func rootLayerDidLayout() {
-        guard !updating, !sizesToFit, committed, laidOutSize != layer.bounds.size else { return }
+        guard cycle.needsUpdate(for: layer.bounds.size, sizesToFit: sizesToFit) else { return }
         update(force: false)
     }
 
     private func measure(_ proposal: CGSize) -> CGSize {
-        let s = layoutEngine.size(runtime.root, proposal)
-        return CGSize(width: s.width.isFinite ? ceil(s.width) : 0, height: s.height.isFinite ? ceil(s.height) : 0)
+        LoomHostedDocumentCycle.fitted(layoutEngine.size(runtime.root, proposal))
     }
 
     private func refresh() {
@@ -277,16 +274,17 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
             pipeline.retheme(next, runtime: runtime, keepsLayout: false)
             return
         }
-        if next.sameFonts(old), next.imageScale == old.imageScale, next.compactSegmentStyle == old.compactSegmentStyle, next.colorFilter == old.colorFilter {
+        switch LoomThemeChange(from: old, to: next).step(sameIdentity: next.identity == old.identity) {
+        case .recolor, .redraw:
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let result = pipeline.recolor(next, root: runtime.root)
             CATransaction.commit()
             if result.reshaped > 0 { update(force: true) }
-            return
+        case let .rebuild(keepsLayout):
+            pipeline.retheme(next, runtime: runtime, keepsLayout: keepsLayout)
+            update(force: true)
         }
-        pipeline.retheme(next, runtime: runtime, keepsLayout: next.nativeFonts == old.nativeFonts && next.fontFamily == old.fontFamily && next.compactSegmentStyle == old.compactSegmentStyle)
-        update(force: true)
     }
 
     private func syncPlayback() {
@@ -298,18 +296,15 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     func update(force requestedForce: Bool) {
-        guard !updating else { return }
+        guard !cycle.isUpdating else { return }
         if let slot = tokensSlot, runtime.value(of: slot) != appliedTokenState {
             applyTheme(requestedTheme)
         }
-        updating = true
-        defer { updating = false }
-        scheduled = false
-        let force = requestedForce || !committed
+        let force = cycle.begin(force: requestedForce)
+        defer { cycle.end() }
         let result = runtime.flush()
-        let remeasures = force || result.needsLayout || measuredProposal != fittingWidth || !committed
-        let measured = remeasures ? measure(CGSize(width: fittingWidth ?? .infinity, height: .infinity)) : intrinsicSize
-        measuredProposal = fittingWidth
+        let measures = cycle.measures(width: fittingWidth, changed: force || result.needsLayout)
+        let measured = measures ? measure(CGSize(width: fittingWidth ?? .infinity, height: .infinity)) : intrinsicSize
         let size: CGSize
         if sizesToFit {
             size = measured
@@ -322,32 +317,22 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         } else {
             size = layer.bounds.size
         }
-        let frame = CGRect(origin: .zero, size: size)
-        let resized = laidOutSize != size || content.frame != frame
-        if force || resized || result.needsLayout {
+        let pass = cycle.pass(force: force, needsLayout: result.needsLayout, removes: !result.removed.isEmpty, size: size, contentFrame: content.frame,
+                              animation: result.animation, structuralAnimation: structuralAnimation)
+        if pass.laysOut {
             layoutEngine.layout(runtime.root, in: size)
             runtime.endInsertions()
-            laidOutSize = size
         }
-        let animation = force ? 0 : result.animation > 0 ? result.animation : (!result.removed.isEmpty ? structuralAnimation : 0)
-        if force || resized || result.needsLayout || !result.removed.isEmpty || animation > 0
-            || !renderer.renderMotion(result.changed, root: runtime.root, moved: nil) {
-            renderer.render(runtime.root, removed: result.removed, animation: animation, explicit: !force && result.animation > 0,
-                            flushCurve: force ? nil : result.animationCurve, rootFrame: resized ? frame : nil)
+        if pass.renders || !renderer.renderMotion(result.changed, root: runtime.root, moved: nil) {
+            renderer.render(runtime.root, removed: result.removed, animation: pass.animation, explicit: pass.isExplicit,
+                            flushCurve: force ? nil : result.animationCurve, rootFrame: pass.resized ? CGRect(origin: .zero, size: size) : nil)
             renderPasses += 1
         }
-        if !renderer.raised.isEmpty { renderer.syncRaised(animation: animation) }
+        if !renderer.raised.isEmpty { renderer.syncRaised(animation: pass.animation) }
         foregroundSlot?.align()
         if renderer.hasPlayableMedia { syncPlayback() }
-        committed = true
-        let changedIntrinsic = measured != intrinsicSize
-        intrinsicSize = measured
-        if scheduled {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.scheduled else { return }
-                self.update(force: false)
-            }
-        }
+        let changedIntrinsic = cycle.commit(measured: measured)
+        if cycle.isScheduled { updateLater() }
         if changedIntrinsic { onIntrinsicSizeChange?(measured) }
         onUpdate?()
     }

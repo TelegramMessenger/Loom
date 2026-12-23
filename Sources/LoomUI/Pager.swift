@@ -88,7 +88,7 @@ extension LoomView {
     }
 
     private func catchPagerSettle(_ e: Element) {
-        guard let s = e.renderObject as? ScrollLayer, s.content.animation(forKey: LoomView.revealKey) != nil, let presented = s.content.presentation() else { return }
+        guard let s = e.renderObject as? ScrollLayer, s.content.animation(forKey: LoomRevealMotion.key) != nil, let presented = s.content.presentation() else { return }
         let x = -presented.position.x
         s.cancelReveal()
         e.pagerOffset = e.rightToLeft ? x - LayoutEngine.pagerRest(e, page: e.selectedPage, width: pageWidth(e)) : CGFloat(e.selectedPage) * pageWidth(e) - x

@@ -1,81 +1,44 @@
 import LoomCore
 
-public protocol LoomSecretInput: LoomNativeTextInput {
-    var secretText: String { get }
-    func setSecretText(_ text: String)
-    func submitSecretText()
+public protocol LoomSecretInput: LoomNativeTextInput, LoomSecretHolder {}
+
+extension CodeFieldLayer: LoomSecretHolder {
+    var secretText: String { code }
+    func submitSecretText() { invoke() }
 }
 
-public final class LoomSecretField {
-    public var onSubmit: ((String) -> Void)?
-    public var onAttach: (() -> Void)?
-    private weak var inputOwner: LoomView?
-    private weak var input: LoomSecretInput?
-    private weak var cells: CodeFieldLayer?
-
-    public init() {}
-
-    public var isAttached: Bool { input != nil || cells != nil }
-
-    public var text: String { input?.secretText ?? cells?.code ?? "" }
-
-    public func set(_ text: String) {
-        if let input { input.setSecretText(text) } else { cells?.setSecretText(text) }
-    }
-
-    public func clear() {
-        guard !text.isEmpty else { return }
-        set("")
-    }
-
-    public func submit() {
-        if let input { input.submitSecretText() } else { cells?.invoke() }
-    }
-
-    @discardableResult
-    public func focus() -> Bool {
-        guard let owner = cells?.view ?? inputOwner, !owner.isPassivePreview,
-              let window = cells?.view?.window ?? input?.view.window,
-              let responder = cells?.responder ?? input?.responder else { return false }
-        return window.firstResponder === responder || window.makeFirstResponder(responder)
-    }
-
+extension LoomSecretField {
     func attach(_ input: LoomSecretInput, in owner: LoomView) {
-        inputOwner = owner
-        self.input = input
-        cells = nil
-        onAttach?()
+        attach(input) { [weak owner, weak input] in owner?.focusSecret(input?.responder, in: input?.view) == true }
+    }
+
+    func attach(_ input: LoomFieldSecretInput, in owner: LoomView) {
+        attach(input) { [weak owner, weak input] in owner?.focusSecret(input?.field, in: input?.field) == true }
     }
 
     func attach(_ field: CodeFieldLayer) {
-        cells = field
-        input = nil
-        inputOwner = nil
-        onAttach?()
-    }
-
-    func isAttached(_ field: CodeFieldLayer) -> Bool { cells === field }
-
-    func detach(_ field: CodeFieldLayer) {
-        if cells === field { cells = nil }
+        attach(field) { [weak field] in field?.view?.focusSecret(field?.responder, in: field?.view) == true }
     }
 }
 
 extension LoomView {
     public func bindSecretField(_ name: String, _ field: LoomSecretField) {
-        secretFields[name] = field
+        let previous = secretFields.updateValue(field, forKey: name)
         for (id, control) in natives {
             guard let input = control as? LoomSecretInput, let e = renderer.controls[id], e.style.secretField == name else { continue }
+            previous?.detach(input)
             field.attach(input, in: self)
         }
         for (id, input) in fallbackSecrets {
             guard let e = renderer.controls[id], e.style.secretField == name else { continue }
+            previous?.detach(input)
             field.attach(input, in: self)
         }
         for (_, e) in renderer.controls where e.kind == .codeField && e.style.secretField == name {
             guard let cells = e.renderObject as? CodeFieldLayer else { continue }
             cells.view = self
-            field.attach(cells)
+            previous?.detach(cells)
+            cells.configure(e, theme: renderer.theme)
         }
     }
 
@@ -92,6 +55,16 @@ extension LoomView {
         secretField(name).attach(input, in: self)
     }
 
+    func attachFallbackSecret(_ e: Element, _ field: LoomSecretTextHost, id: ObjectIdentifier) {
+        guard !e.style.secretField.isEmpty else { return }
+        let input = LoomFieldSecretInput(field: field) { [weak self, weak e] text in
+            guard let self, let e else { return }
+            self.performSecretSubmit(e, text)
+        }
+        fallbackSecrets[id] = input
+        secretField(e.style.secretField).attach(input, in: self)
+    }
+
     func performSecretEdit(_ e: Element, _ value: Value) {
         guard let action = e.style.onChange else { return }
         runtime.perform(action: action, on: e, arguments: [LoomSecretEdit.report(value)])
@@ -101,22 +74,23 @@ extension LoomView {
         secretFields[e.style.secretField]?.onSubmit?(text)
         if let action = e.style.onTap { runtime.perform(action: action, on: e) }
     }
-}
 
-extension LoomView {
+    fileprivate func focusSecret(_ target: LoomFocusTarget?, in host: LoomHost?) -> Bool {
+        guard !isPassivePreview, let target, let window = host?.appKitView?.window else { return false }
+        return window.focusTarget === target || window.makeFirstResponder(target)
+    }
+
     @_spi(LoomTools) public func automationTypeSecret(_ input: String, into element: Element) -> Bool {
         guard automationVisible(element), !element.style.disabled, element.kind == .textField || element.kind == .codeField else { return false }
+        let holder: LoomSecretHolder?
         if element.kind == .codeField {
-            guard let cells = element.renderObject as? CodeFieldLayer else { return false }
-            cells.setSecretText(cells.code + input)
-            performSecretEdit(element, .record(["code": .string(cells.code), "kind": .string("type")]))
-            return true
+            holder = element.renderObject as? CodeFieldLayer
+        } else {
+            holder = (materialize(element) as? LoomSecretInput) ?? fallbackSecrets[ObjectIdentifier(element)]
         }
-        let control: LoomSecretInput? = (materialize(element) as? LoomSecretInput) ?? fallbackSecrets[ObjectIdentifier(element)]
-        guard let control else { return false }
-        let text = control.secretText + input
-        control.setSecretText(text)
-        performSecretEdit(element, .string(control.secretText))
+        guard let holder else { return false }
+        holder.setSecretText(holder.secretText + input)
+        performSecretEdit(element, .string(holder.secretText))
         return true
     }
 }

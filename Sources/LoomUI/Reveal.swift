@@ -1,18 +1,4 @@
-import AppKit
 import LoomCore
-
-struct LoomRevealCurve {
-    static let far = LoomRevealCurve(x1: 0.5, y1: 1.0 + 0.4 / 3.0, x2: 1.0, y2: 1.0)
-    let x1: CGFloat, y1: CGFloat, x2: CGFloat, y2: CGFloat
-
-    func progress(_ t: CGFloat) -> CGFloat {
-        CGFloat(LoomRevealCurveMath(x1: Double(x1), y1: Double(y1), x2: Double(x2), y2: Double(y2)).progress(Double(t)))
-    }
-
-    var timingFunction: CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
-    }
-}
 
 struct LoomMinimalRevealAlignment {
     typealias Edge = LoomRevealEdge
@@ -51,53 +37,13 @@ struct LoomMinimalRevealAlignment {
     }
 }
 
-extension ScrollLayer {
-    func cancelReveal(keepMotion: Bool = false) {
-        guard revealFrom != nil else { return }
-        revealFrom = nil
-        minimalRevealActive = false
-        pendingRevealFlash?.removeFromSuperlayer()
-        pendingRevealFlash = nil
-        if !keepMotion {
-            for key in content.animationKeys() ?? [] where key.hasPrefix(LoomView.revealKey) {
-                content.removeAnimation(forKey: key)
-                mirror?.removeAnimation(forKey: key)
-                followHub?.note(self)
-            }
-            for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-                for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix + LoomView.revealKey) { sub.removeAnimation(forKey: key) }
-            }
-        }
-        lastOffset = CGPoint(x: -1, y: -1)
-    }
-}
-
 extension LoomView {
-    static let revealKey = "reveal"
     static var revealSerial = 0
-    static let revealFlashName = "loom.reveal.flash"
-    static let revealDuration: Double = 0.35
 
-    static func revealSpring(_ keyPath: String) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
-        a.mass = 3
-        a.stiffness = 1000
-        a.damping = 500
-        a.initialVelocity = 0
-        a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        return a
-    }
-
-    public func pulseFocus(id: String, since: CFTimeInterval) {
+    public func pulseFocus(id: String, since: TimeInterval) {
         if hasPendingUpdate { updateNow() }
         guard let layer = element(id: id)?.renderObject as? LoomLayer else { return }
-        let animation = LoomView.revealSpring("opacity")
-        animation.fromValue = layer.presentation()?.opacity ?? layer.opacity
-        animation.toValue = 0.5
-        animation.autoreverses = true
-        animation.beginTime = layer.convertTime(since, from: nil)
-        layer.add(animation, forKey: LoomView.revealFlashName)
+        LoomRevealMotion.pulse(layer, since: since)
     }
 
     public func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
@@ -149,7 +95,7 @@ extension LoomView {
         guard scroll.scrollOffset.y == target else {
             layer.cancelReveal(keepMotion: true)
             installScrollFlight(layer, bottom: false, target: scroll.scrollOffset.y, from: p0, to: -target,
-                                duration: LoomView.revealDuration, timing: LoomView.scrollTiming)
+                                duration: LoomRevealMotion.duration, timing: LoomView.scrollTiming)
             if flash { flashRow(row, in: scroll, delay: 0) }
             return true
         }
@@ -194,30 +140,13 @@ extension LoomView {
     }
 
     private func animateReveal(_ row: Element, in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool, flash: Bool) {
-        let animation: CABasicAnimation
-        if near {
-            animation = LoomView.revealSpring("position")
-            animation.speed = Float(animation.duration / LoomView.revealDuration)
-        } else {
-            animation = CABasicAnimation(keyPath: "position")
-            animation.duration = LoomView.revealDuration
-            animation.timingFunction = LoomRevealCurve.far.timingFunction
-        }
-        let s = max(1, layer.contentsScale)
-        animation.fromValue = NSValue(point: CGPoint(x: 0, y: (p0 * s).rounded() / s - (-target * s).rounded() / s))
-        animation.toValue = NSValue(point: .zero)
-        animation.isAdditive = true
-        animation.isRemovedOnCompletion = true
-        animation.delegate = LoomAnimationCompletion { [weak self, weak layer, weak scroll] _ in
-            guard let self, let layer, let scroll, layer.revealFrom != nil, !(layer.content.animationKeys() ?? []).contains(where: { $0.hasPrefix(LoomView.revealKey) }) else { return }
-            layer.pendingRevealFlash = nil
-            layer.cancelReveal()
+        LoomView.revealSerial &+= 1
+        layer.installReveal(from: p0, to: target, near: near, offset: scroll.scrollOffset.y, serial: LoomView.revealSerial) { [weak self, weak scroll] in
+            guard let self, let scroll else { return }
             self.applyScroll(scroll)
         }
-        LoomView.revealSerial &+= 1
-        layer.installNavigation(animation, bottom: false, target: scroll.scrollOffset.y, key: LoomView.revealKey + String(LoomView.revealSerial))
         if flash {
-            let pending = flashRow(row, in: scroll, delay: near ? 0 : LoomView.revealDuration)
+            let pending = flashRow(row, in: scroll, delay: near ? 0 : LoomRevealMotion.duration)
             if !near { layer.pendingRevealFlash = pending }
         }
     }
@@ -281,36 +210,14 @@ extension LoomView {
     }
 
     @discardableResult
-    private func flashRow(_ row: Element, in scroll: Element?, delay: Double) -> CALayer {
+    private func flashRow(_ row: Element, in scroll: Element?, delay: Double) -> LoomHostLayer {
         let (host, frame) = LoomRevealFlashGeometry.placement(
             row: row, scroll: scroll, boundsWidth: bounds.width, content: content, absoluteFrame: absoluteFrame,
-            cardHost: { element -> CALayer? in
-                guard let layer = element.renderObject as? LoomLayer, !(layer is FlatLayer) else { return nil }
-                return layer
-            },
+            cardHost: { element in (element.renderObject as? LoomLayer).flatMap { $0 is FlatLayer ? nil : $0 } },
             scrollHost: { ($0.renderObject as? ScrollLayer)?.content }
         )
-        let flash = CALayer()
-        flash.actions = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull()]
-        flash.frame = frame
-        flash.backgroundColor = theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: 0.4)
-        flash.opacity = 0
-        flash.zPosition = 999
-        flash.name = LoomView.revealFlashName
+        let flash = LoomRevealMotion.flash(frame: frame, color: theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: 0.4), delay: delay, in: host)
         (host as? LoomLayer)?.revealFlash = flash
-        host.addSublayer(flash)
-        let animation = LoomView.revealSpring("opacity")
-        animation.fromValue = 0
-        animation.toValue = 0.5
-        animation.autoreverses = true
-        animation.isRemovedOnCompletion = true
-        animation.fillMode = .forwards
-        if delay > 0 {
-            animation.beginTime = flash.convertTime(CACurrentMediaTime(), from: nil) + delay
-            animation.fillMode = .both
-        }
-        animation.delegate = LoomAnimationCompletion { [weak flash] _ in flash?.removeFromSuperlayer() }
-        flash.add(animation, forKey: "opacity")
         return flash
     }
 }

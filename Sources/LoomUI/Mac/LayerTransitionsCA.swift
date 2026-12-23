@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 import LoomGeometry
 
 final class LoomCardFlip {
@@ -492,6 +493,95 @@ extension LoomView {
             guard destination.animation(forKey: key) == nil, let animation = source.animation(forKey: key)?.copy() as? CAAnimation else { continue }
             animation.beginTime = destination.convertTime(animation.beginTime, from: source)
             destination.add(animation, forKey: key)
+        }
+    }
+}
+
+extension LoomBlur {
+    static func animate(_ l: LoomLayer, _ a: CAAnimation, key: String) {
+        a.delegate = LoomAnimationCompletion { [weak l] finished in
+            guard finished, let l, l.superlayer != nil, l.hasFilters,
+                  l.animation(forKey: animationKey) == nil, l.animation(forKey: keyframeKey) == nil else { return }
+            if radius(l) == 0 { remove(l) }
+        }
+        l.add(a, forKey: key)
+    }
+}
+
+extension Renderer {
+    func appearOffset(_ e: Element, _ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
+        guard let offset = side.offset, offset != .zero else { return }
+        let spring = side.curve == .spring
+        let move: CAAnimation
+        if !spring, side.duration == nil, let curve = e.style.animationCurve {
+            move = curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true)
+        } else {
+            move = LoomSlide.position(from: offset, to: .zero, spring: spring, duration: duration, timing: timing)
+        }
+        l.add(move, forKey: "appearOffset")
+    }
+
+    func appearBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
+        guard let radius = side.blurRadius, radius > 0 else { return }
+        let model = l.hasFilters ? LoomBlur.radius(l) : 0
+        if !l.hasFilters { LoomBlur.install(l, radius: 0) }
+        let a = side.blurDuration != nil ? LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: side.blurDuration!, timing: CAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: duration, timing: timing)
+        LoomBlur.animate(l, a, key: LoomBlur.animationKey)
+    }
+
+    func exitBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
+        guard let radius = side.blurRadius, radius > 0 else { return }
+        let from = l.hasFilters ? LoomBlur.shownRadius(l) : 0
+        if !l.hasFilters { LoomBlur.install(l, radius: 0) }
+        let a = side.blurDuration != nil ? LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: side.blurDuration!, timing: CAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: duration, timing: timing)
+        a.fillMode = .forwards
+        a.isRemovedOnCompletion = false
+        l.add(a, forKey: LoomBlur.animationKey)
+    }
+}
+
+extension LoomNativeCubeFace {
+    func show(on view: NSView) {
+        if view.layer == nil { view.wantsLayer = true }
+        guard let layer = view.layer else { return }
+        let transform = CATransform3D(pose(at: state.progress)), opacity = opacity
+        LoomLayerTransaction.still {
+            if !CATransform3DEqualToTransform(layer.transform, transform) { layer.transform = transform }
+            if layer.opacity != opacity { layer.opacity = opacity }
+        }
+        if let from = settleFrom {
+            layer.add(settleTurn(from: from), forKey: LoomView.cubeFollowKey)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = state.faceOpacity(index, at: from)
+            fade.toValue = opacity
+            fade.duration = LoomView.cubeSettleSeconds
+            fade.timingFunction = Renderer.cubeFadeCurve
+            layer.add(fade, forKey: LoomView.cubeFadeFollowKey)
+        } else if turnsByHand {
+            layer.removeAnimation(forKey: LoomView.cubeFollowKey)
+            layer.removeAnimation(forKey: LoomView.cubeFadeFollowKey)
+        }
+    }
+
+    private func settleTurn(from: CGFloat) -> CAKeyframeAnimation {
+        let poses = settleSteps(from: from)
+        let turn = CAKeyframeAnimation(keyPath: "transform")
+        turn.values = poses.map { NSValue(caTransform3D: CATransform3D($0)) }
+        turn.keyTimes = (0...poses.count).map { NSNumber(value: Double($0) / Double(poses.count)) }
+        turn.calculationMode = .discrete
+        turn.duration = LoomView.cubeSettleSeconds
+        return turn
+    }
+}
+
+extension LoomView {
+    func endCubeFollow(_ view: NSView) {
+        guard let layer = view.layer else { return }
+        LoomLayerTransaction.still {
+            layer.removeAnimation(forKey: LoomView.cubeFollowKey)
+            layer.removeAnimation(forKey: LoomView.cubeFadeFollowKey)
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 1
         }
     }
 }

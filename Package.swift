@@ -46,7 +46,7 @@ let package = Package(
         .target(name: "LoomSIMD", dependencies: ["LoomPortableSIMD"]),
         .target(name: "LoomGeometry"),
         .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry"]),
-        .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore"]),
+        .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry"]),
         .target(name: "LoomAtomic"),
         .target(name: "LoomGame", dependencies: ["LoomSIMD"]),
         .target(name: "LoomTiledImport", dependencies: ["LoomSIMD", "LoomGame", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),

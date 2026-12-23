@@ -557,7 +557,7 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(native.documentView === field.input)
         XCTAssertTrue(native.superview === view)
         XCTAssertTrue(native.isHidden)
-        XCTAssertFalse(view.subviews.contains { ($0 as? LoomNativeContainerView)?.search != nil })
+        XCTAssertFalse(view.subviews.contains { ($0 as? LoomNativeContainerView)?.field != nil })
         field.change(state: .focus, animated: false)
         XCTAssertFalse(native.isHidden)
         XCTAssertEqual(native.frame, field.hostRect(field.inputFrame))

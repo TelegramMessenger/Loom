@@ -799,7 +799,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             update(force: true)
             return
         }
-        let sameCompactSegments = next.compactSegmentStyle == old.compactSegmentStyle
         let resizedImages = textSystem.themedImagesResized(under: next)
         let readsImageSizes = runtime.readsImageSizes
         if !force, resizedImages.isEmpty, !readsImageSizes {
@@ -815,25 +814,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if readsImageSizes { runtime.refreshEnvironment() }
         }
         for element in resizedImages { element.invalidateLayout() }
-        let onlyColorsDiffer = next.sameFonts(old) && next.imageScale == old.imageScale && sameCompactSegments && next.colorFilter == old.colorFilter
-        if !force, onlyColorsDiffer {
+        let change = LoomThemeChange(from: old, to: next)
+        switch change.step(sameIdentity: next.identity == old.identity, force: force, rebuilds: rebuilds) {
+        case .recolor:
             themeStats.recolored += 1
             if recolor() || !resizedImages.isEmpty { update(force: true) }
-            return
-        }
-        themeStats.full += 1
-        if !rebuilds, onlyColorsDiffer, next.identity != old.identity {
+        case .redraw:
+            themeStats.full += 1
             forgetWarmRanges()
             _ = recolor()
             update(force: true)
-            return
+        case let .rebuild(keepsLayout):
+            themeStats.full += 1
+            let wasRescaling = renderer.rescaling
+            renderer.rescaling = wasRescaling || !change.sameImageScale
+            defer { renderer.rescaling = wasRescaling }
+            pipeline.retheme(next, runtime: runtime, keepsLayout: keepsLayout, beforeRenderer: forgetWarmRanges)
+            content.backgroundColor = next.colorOrNil(.token(backgroundToken))
+            update(force: true)
         }
-        let wasRescaling = renderer.rescaling
-        renderer.rescaling = wasRescaling || next.imageScale != old.imageScale
-        defer { renderer.rescaling = wasRescaling }
-        pipeline.retheme(next, runtime: runtime, keepsLayout: next.nativeFonts == old.nativeFonts && next.fontFamily == old.fontFamily && sameCompactSegments, beforeRenderer: forgetWarmRanges)
-        content.backgroundColor = next.colorOrNil(.token(backgroundToken))
-        update(force: true)
     }
 
     func forceFullRender() {
@@ -6178,7 +6177,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 needLo = min(needLo, reach.lowerBound - offsetY)
                 needHi = max(needHi, reach.upperBound - offsetY + viewport)
             }
-            if prefetch, !horizontal, let l = scroller?.renderObject as? ScrollLayer, l.revealFrom != nil, !l.minimalRevealActive, !l.hasResiduals, !(l.content.animationKeys() ?? []).contains(where: { $0.hasPrefix(LoomView.revealKey) }) {
+            if prefetch, !horizontal, let l = scroller?.renderObject as? ScrollLayer, l.revealFrom != nil, !l.minimalRevealActive, !l.hasResiduals, !(l.content.animationKeys() ?? []).contains(where: { $0.hasPrefix(LoomRevealMotion.key) }) {
                 l.cancelReveal(keepMotion: true)
             }
             if !horizontal {
@@ -7294,5 +7293,58 @@ extension LoomView {
     public func controlParameters(id: String, elapsed: Double) -> [String: Double]? {
         guard let e = element(id: id), let k = e.style.keyframes, !k.params.isEmpty else { return nil }
         return LoomControlTimeline(k, start: 0).step(at: elapsed, reduced: false).values
+    }
+}
+
+public struct LoomTextMenu {
+    public let event: NSEvent
+    public let text: String
+    public let link: String?
+    public let attributedText: NSAttributedString?
+    public let linkValue: Any?
+    public let linkText: String?
+    public let selectionRange: NSRange?
+    public let selectionOnly: Bool
+    public let spans: LoomRichText?
+
+    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
+        self.event = event
+        self.text = text
+        self.link = link
+        self.attributedText = attributedText
+        self.linkValue = linkValue ?? link
+        self.linkText = linkText ?? link
+        self.selectionRange = selectionRange
+        self.selectionOnly = selectionOnly
+        self.spans = spans
+    }
+}
+
+extension LoomView {
+    @discardableResult
+    func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
+        if let hit = textActionHit(at: p) {
+            if let element = hit.element, hasTextSelection(in: element), let box = textBox(element),
+               box.selectionRects(textSelection.range).contains(where: { $0.standardized.contains(textPoint(element, box, root: p)) }),
+               openTextMenu(element, event: event, at: p) { return true }
+            menuEvent = event
+            defer { menuEvent = nil }
+            return performTextAction("menu", hit)
+        }
+        guard let e = contextMenuElement(at: p) else { return false }
+        if opensMenu(e) { return openMenu(e, event: event) }
+        if openTextMenu(e, event: event, at: p) { return true }
+        guard let target = menuTarget(e) else { return false }
+        return openMenu(target, event: event)
+    }
+
+    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
+        guard let present = textMenu, let content = textMenuContent(e, at: p) else { return false }
+        let selection = content.selection
+        menuEvent = event
+        defer { menuEvent = nil }
+        present(self, LoomTextMenu(event: event, text: selection.text, link: content.link, attributedText: content.attributed, linkValue: content.linkValue, linkText: selection.linkText,
+                                   selectionRange: selection.range, selectionOnly: content.selectionOnly, spans: content.spans))
+        return true
     }
 }

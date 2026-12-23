@@ -203,6 +203,48 @@ final class SecretFieldTests: XCTestCase {
         w.close()
     }
 
+    func testAFieldBoundAfterTheCodeShowedLetsGoOfItWhenTheCodeLeaves() throws {
+        let (w, view) = try make("""
+        state step = "login"
+        VStack {
+            if step == "login" { CodeField(count: 4).secretField("login").frame(width: 204, height: 40).id("login") }
+            if step == "pin" { CodeField(count: 4).secretField("pin").frame(width: 204, height: 40).id("pin") }
+        }.padding(20)
+        """, native: false)
+        let login = LoomSecretField()
+        view.bindSecretField("login", login)
+        XCTAssertTrue(login.isAttached)
+        view.runtime.set("step", .string("pin"))
+        view.updateNow()
+        XCTAssertFalse(login.isAttached)
+        let pin = try XCTUnwrap(view.element(id: "pin")?.renderObject as? CodeFieldLayer)
+        pin.setSecretText("1234")
+        XCTAssertEqual(view.secretField("pin").text, "1234")
+        XCTAssertEqual(login.text, "")
+        w.close()
+    }
+
+    func testAReplacedBindingStopsReadingTheField() throws {
+        for native in [false, true] {
+            for (source, name, id) in [(codeSource, "code", "code"), (textSource, "password", "password")] {
+                let (w, view) = try make(source, native: native)
+                let first = LoomSecretField(), second = LoomSecretField()
+                var attached = 0
+                second.onAttach = { attached += 1 }
+                view.bindSecretField(name, first)
+                view.bindSecretField(name, second)
+                let element = try XCTUnwrap(view.element(id: id))
+                XCTAssertTrue(view.automationType("12", into: element))
+                view.runtime.set("locked", .bool(true))
+                view.updateNow()
+                XCTAssertEqual(second.text, "12")
+                XCTAssertEqual(first.text, "")
+                XCTAssertEqual(attached, 1)
+                w.close()
+            }
+        }
+    }
+
     func testTheHostFocusesTheField() throws {
         let (w, view) = try make(codeSource, native: false)
         let secret = LoomSecretField()

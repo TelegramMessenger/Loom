@@ -242,9 +242,9 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         releaseSource()
     }
 
-    override var retainWhilePresented: Bool { true }
-    override var passive: Bool { options.contains(.preserveFocus) }
-    override var blocksScroll: Bool { !options.contains(.redirectMouseAfterClosing) }
+    public override var retainWhilePresented: Bool { true }
+    public override var passive: Bool { options.contains(.preserveFocus) }
+    public override var blocksScroll: Bool { !options.contains(.redirectMouseAfterClosing) }
 
     private func centerContentBelow() {
         guard contentBelow, let parent = content.superview else { return }
@@ -267,7 +267,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         containerView.setFrameOrigin(ModalContainerLayout.centered(containerView.frame.size, in: bounds.size).origin)
     }
 
-    override func resize(from oldSize: CGSize) {
+    public override func resize(from oldSize: CGSize) {
         if style.anchor == nil { center() } else { refreshAnchor(settled: false) }
         if bounds.size != oldSize { onParentResize?(bounds.size) }
     }
@@ -433,7 +433,8 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
 
     private static func prepareMorphImage(_ source: () -> NSView?, parent: NSView, animated: Bool, style: Style) -> (view: NSView, image: CGImage)? {
         guard animated, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen, let window = parent.window else { return nil }
-        guard let view = source(), view.window === window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
+        guard let view = source(),
+              ModalMorphSource.accepts(inWindow: view.window === window, hidden: view.isHiddenOrHasHiddenAncestor, bounds: view.bounds) else { return nil }
         CATransaction.flush()
         guard let image = LoomModalMorph.controlImage(view) else { return nil }
         return (view, image)
@@ -441,7 +442,9 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
 
     private func morphCandidate() -> NSView? {
         guard presentedAnimated, let morphSource, !contentBelow, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen else { return nil }
-        guard let source = morphSource(), source.window === window, source === heldSource || !source.isHiddenOrHasHiddenAncestor, source.bounds.width >= 1, source.bounds.height >= 1 else { return nil }
+        guard let source = morphSource(),
+              ModalMorphSource.accepts(inWindow: source.window === window, held: source === heldSource,
+                                       hidden: source.isHiddenOrHasHiddenAncestor, bounds: source.bounds) else { return nil }
         return source
     }
 

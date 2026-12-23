@@ -1684,16 +1684,13 @@ final class LoomMetalGlassPipelines {
               let pyr = cached("pyramid8", stored[0], stored[1], .rgba8Unorm, mips: plan.mips, writable: true),
               let capture = compute("lg_capture"), var enc = cb.makeComputeCommandEncoder() else { return nil }
         let ro = glass.scene.renderOptions
-        let co = plan.capOriginCanvas
-        let cp: [Float] = [Float(co[0]), Float(co[1]), Float(plan.capSize[0]), Float(plan.capSize[1]),
-                           Float(plan.cpx), plan.downsampleCapture ? 1 : 0, Float(glass.rootPixels[0]), Float(glass.rootPixels[1]),
-                           plan.yUp ? 1 : 0, Float(glass.originPixels[0]), Float(glass.originPixels[1])]
+        let cp = plan.captureParameters(rootPixels: glass.rootPixels, originPixels: glass.originPixels)
         enc.setComputePipelineState(capture)
         enc.setTexture(frame, index: 0)
         enc.setTexture(cap, index: 1)
         enc.setBytes(cp, length: cp.count * 4, index: 0)
         dispatch(enc, plan.capSize[0], plan.capSize[1])
-        if (ro.captureLossy || (ro.compressionRule && plan.captureLossyByRule)) && !plan.captureHalf && plan.yUp {
+        if plan.compressesCapture(ro) {
             enc.endEncoding()
             guard lossyCaptureRoundTrip(cb, capture: cap), let e = cb.makeComputeCommandEncoder() else { return nil }
             enc = e
@@ -1702,55 +1699,48 @@ final class LoomMetalGlassPipelines {
             enc.endEncoding()
             return cap
         }
-        let base = plan.texCoordBase
-        let flip: Int32 = plan.yUp ? 1 : 0
-        let hi = [plan.capSize[0] - 1, plan.capSize[1] - 1]
-        let edgeMode = Int32(glass.scene.renderOptions.pyramidEdgeMode)
-        var l1Level = 0
         func level(_ l: Int) -> MTLTexture? {
             pyr.makeTextureView(pixelFormat: .rgba8Unorm, textureType: .type2D, levels: l..<(l + 1), slices: 0..<1)
         }
         if !plan.noBaseMip {
             guard let copy = compute("lg_copy_base"), let l0 = level(0) else { enc.endEncoding(); return nil }
-            let p: [Int32] = [Int32(base[0]), Int32(base[1]), Int32(hi[0]), Int32(hi[1]), Int32(stored[0]), Int32(stored[1]), edgeMode,
-                              flip, Int32(plan.capSize[1])]
+            let size = plan.levelSize(0)
+            let p = plan.copyParameters(width: size.width, height: size.height, edgeMode: ro.pyramidEdgeMode)
             enc.setComputePipelineState(copy)
             enc.setTexture(cap, index: 0)
             enc.setTexture(l0, index: 1)
             enc.setBytes(p, length: p.count * 4, index: 0)
-            dispatch(enc, stored[0], stored[1])
-            l1Level = 1
+            dispatch(enc, size.width, size.height)
         }
-        if l1Level < plan.mips {
-            guard let blur = compute("lg_copy_blur"), let l1 = level(l1Level) else { enc.endEncoding(); return nil }
-            let w = max(1, plan.dst0[0] >> 1), h = max(1, plan.dst0[1] >> 1)
-            let p: [Int32] = [Int32(base[0]), Int32(base[1]), Int32(hi[0]), Int32(hi[1]), Int32(w), Int32(h), edgeMode,
-                              flip, Int32(plan.capSize[1])]
+        if plan.blurredLevel < plan.mips {
+            guard let blur = compute("lg_copy_blur"), let l1 = level(plan.blurredLevel) else { enc.endEncoding(); return nil }
+            let size = plan.blurredSize
+            let p = plan.copyParameters(width: size.width, height: size.height, edgeMode: ro.pyramidEdgeMode)
             enc.setComputePipelineState(blur)
             enc.setTexture(cap, index: 0)
             enc.setTexture(l1, index: 1)
             enc.setBytes(p, length: p.count * 4, index: 0)
-            dispatch(enc, w, h)
+            dispatch(enc, size.width, size.height)
         }
-        let lossy = ro.pyramidLossy && (!ro.compressionRule || plan.pyramidLossyByRule) ? lossyTexture(stored[0], stored[1], mips: plan.mips) : nil
+        let lossy = plan.compressesLevels(ro) ? lossyTexture(stored[0], stored[1], mips: plan.mips) : nil
         var open: MTLComputeCommandEncoder? = enc
         if let lossy {
             enc.endEncoding()
             open = nil
-            for l in 0...min(l1Level, plan.mips - 1) where !lossyRoundTrip(cb, pyramid: pyr, lossy: lossy, level: l, flip: plan.yUp) { return nil }
+            for l in plan.copiedLevels where !lossyRoundTrip(cb, pyramid: pyr, lossy: lossy, level: l, flip: plan.yUp) { return nil }
         }
-        if l1Level + 1 < plan.mips {
+        if !plan.downsampledLevels.isEmpty {
             guard let down = compute("lg_downsample") else { open?.endEncoding(); return nil }
-            for l in (l1Level + 1)..<plan.mips {
+            for l in plan.downsampledLevels {
                 if open == nil { open = cb.makeComputeCommandEncoder() }
                 guard let e = open, let src = level(l - 1), let dst = level(l) else { open?.endEncoding(); return nil }
-                let w = max(1, stored[0] >> l), h = max(1, stored[1] >> l)
-                let p: [Float] = [Float(w), Float(h), 1 / Float(w), 1 / Float(h), plan.yUp ? 1 : 0]
+                let size = plan.levelSize(l)
+                let p = plan.downsampleParameters(width: size.width, height: size.height)
                 e.setComputePipelineState(down)
                 e.setTexture(src, index: 0)
                 e.setTexture(dst, index: 1)
                 e.setBytes(p, length: p.count * 4, index: 0)
-                dispatch(e, w, h)
+                dispatch(e, size.width, size.height)
                 if let lossy {
                     e.endEncoding()
                     open = nil

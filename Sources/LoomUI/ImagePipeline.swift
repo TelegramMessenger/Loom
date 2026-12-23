@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 
 public final class LoomImagePipeline: LoomImageSource {
@@ -355,8 +355,8 @@ public final class LoomImagePipeline: LoomImageSource {
 }
 
 extension LoomImageTransform {
-    public static func undoOrientation(_ orientation: CGImagePropertyOrientation, of image: CGImage) -> CGImage? {
-        let t = inverseOrientationTransform(rawValue: orientation.rawValue, width: Double(image.width), height: Double(image.height))
+    public static func undoOrientation(rawValue: UInt32, of image: CGImage) -> CGImage? {
+        let t = inverseOrientationTransform(rawValue: rawValue, width: Double(image.width), height: Double(image.height))
         let transform = CGAffineTransform(
             a: CGFloat(t.a), b: CGFloat(t.b),
             c: CGFloat(t.c), d: CGFloat(t.d),
@@ -568,9 +568,9 @@ public func renderEmptyPhoto(_ dimensions: NSSize, type: EmptyAvatartType, bubbl
     switch type {
     case let .peer(_, letters, font, _):
         let line = LoomCoreTextBackend.line(letters.prefix(2).joined(), font: font, ink: .white)
-        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let ink = line.inkBounds
         context.textPosition = CGPoint(x: floorToScreenPixels(scale, bounds.midX - ink.midX), y: floorToScreenPixels(scale, bounds.midY - ink.midY))
-        CTLineDraw(line, context)
+        line.draw(in: context)
     case let .icon(_, image, box, _):
         let origin = CGPoint(x: floorToScreenPixels(scale, (dimensions.width - box.width) / 2), y: floorToScreenPixels(scale, (dimensions.height - box.height) / 2))
         context.draw(image, in: CGRect(origin: origin, size: box))

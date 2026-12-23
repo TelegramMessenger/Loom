@@ -318,7 +318,7 @@ final class NativeFollowTests: XCTestCase {
         view.updateNow()
         let pager = try XCTUnwrap(view.element(id: "pager"))
         let scroll = try XCTUnwrap(pager.renderObject as? ScrollLayer)
-        let content = try XCTUnwrap(scroll.content.animation(forKey: LoomView.revealKey) as? CASpringAnimation)
+        let content = try XCTUnwrap(scroll.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation)
         let all = natives(view)
         XCTAssertFalse(all.isEmpty)
         for native in all {

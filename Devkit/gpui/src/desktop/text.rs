@@ -4,7 +4,15 @@ use gpui::{
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -46,6 +54,10 @@ struct Line {
     row: Row,
     width: f32,
     segments: Vec<Segment>,
+    reach_left: f32,
+    reach_top: f32,
+    reach_right: f32,
+    reach_bottom: f32,
 }
 
 struct Source {
@@ -71,6 +83,7 @@ struct State {
     clusters: Vec<LoomTextCluster>,
     breaks: Vec<u32>,
     blocks: HashMap<u32, Rc<Block>>,
+    sources: HashMap<u64, Vec<u32>>,
     next: u32,
 }
 
@@ -96,15 +109,37 @@ pub fn count() -> u32 {
 
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
-        s.blocks.clear();
-        s.text.clear();
-        s.spans.clear();
-        s.rows.clear();
-        s.base = None;
-        s.clusters.clear();
-        s.breaks.clear();
-        s.next = 0;
+        *s = State { system: s.system.take(), ..State::default() };
     });
+}
+
+fn f32_key(value: f32) -> u32 {
+    if value == 0. { 0 } else { value.to_bits() }
+}
+
+fn source_key(text: &str, base: &Style) -> Option<u64> {
+    let first = text.chars().next()?;
+    let mut hasher = DefaultHasher::new();
+    first.hash(&mut hasher);
+    base.font.family.as_ref().hash(&mut hasher);
+    f32_key(base.font.weight.0).hash(&mut hasher);
+    (base.font.style == FontStyle::Italic).hash(&mut hasher);
+    f32_key(base.size).hash(&mut hasher);
+    f32_key(base.kern).hash(&mut hasher);
+    Some(hasher.finish())
+}
+
+fn remove_source(sources: &mut HashMap<u64, Vec<u32>>, id: u32, block: &Block) {
+    if let Some(key) = block.source.as_ref().and_then(|source| source_key(&source.text, &source.base)) {
+        if let Some(ids) = sources.get_mut(&key) {
+            if let Some(pos) = ids.iter().position(|&item| item == id) {
+                ids.swap_remove(pos);
+            }
+            if ids.is_empty() {
+                sources.remove(&key);
+            }
+        }
+    }
 }
 
 pub fn finite(v: f32) -> f32 {
@@ -181,7 +216,7 @@ impl Shaper<'_> {
             x += segment.width;
             segments.push(segment);
         }
-        Line { row: Row { range, cut: None }, width: x, segments }
+        Line::new(Row { range, cut: None }, x, segments)
     }
 
     fn cuts_word(&self, index: usize) -> bool {
@@ -256,33 +291,33 @@ impl Shaper<'_> {
 
     fn line(&self, row: &Row, base: &Style) -> Line {
         let Some(cut) = row.cut.clone() else {
-            let mut line = self.shape(row.range.clone());
+            let line = self.shape(row.range.clone());
             let ink = self.trimmed(row.range.clone());
             if ink != row.range {
-                line.width = self.shape(ink).width;
+                return Line::new(line.row, self.shape(ink).width, line.segments);
             }
             return line;
         };
-        let mut line = self.shape(row.range.start..cut.start);
-        let mut dots = self.segment(line.width, ELLIPSIS, cut.start, vec![(ELLIPSIS.len(), base.clone())]);
+        let head = self.shape(row.range.start..cut.start);
+        let mut width = head.width;
+        let mut segments = head.segments;
+        let mut dots = self.segment(width, ELLIPSIS, cut.start, vec![(ELLIPSIS.len(), base.clone())]);
         dots.len = 0;
-        line.width += dots.width;
-        line.segments.push(dots);
+        width += dots.width;
+        segments.push(dots);
         let tail = self.shape(self.trimmed(cut.end..row.range.end));
         for mut segment in tail.segments {
-            segment.x += line.width;
-            line.segments.push(segment);
+            segment.x += width;
+            segments.push(segment);
         }
-        line.width += tail.width;
-        line.row = row.clone();
-        line
+        width += tail.width;
+        Line::new(row.clone(), width, segments)
     }
 
-    fn block(&self, rows: &[Row], base: &Style, known: Option<&Block>) -> Block {
+    fn block_with_kept(&self, rows: &[Row], base: &Style, known: Option<&Block>, kept: usize) -> Block {
         let id = self.system.resolve_font(&base.font);
         let ascent = f32::from(self.system.ascent(id, px(base.size)));
         let descent = f32::from(self.system.descent(id, px(base.size))).abs();
-        let kept = known.map_or(0, |b| b.source.as_ref().filter(|s| s.base == *base).map_or(0, |s| self.unchanged(s)));
         let lines = rows.iter().enumerate().map(|(i, row)| {
             let same = known.and_then(|b| b.lines.get(i)).filter(|l| l.row == *row && row.range.end < kept);
             same.cloned().unwrap_or_else(|| Rc::new(self.line(row, base)))
@@ -290,10 +325,15 @@ impl Shaper<'_> {
         Block { lines: lines.collect(), source: None, ascent, descent }
     }
 
-    fn clusters(&self) -> Vec<LoomTextCluster> {
+    fn block(&self, rows: &[Row], base: &Style, known: Option<&Block>) -> Block {
+        let kept = known.map_or(0, |b| b.source.as_ref().filter(|s| s.base == *base).map_or(0, |s| self.unchanged(s)));
+        self.block_with_kept(rows, base, known, kept)
+    }
+
+    fn clusters(&self, clusters: &mut Vec<LoomTextCluster>) {
+        clusters.clear();
         let advances = self.shape(0..self.text.len()).glyphs();
         let mut graphemes = GraphemeClusterSegmenter::new().segment_str(self.text).peekable();
-        let mut clusters = Vec::<LoomTextCluster>::new();
         let (mut at, mut units) = (0, 0);
         while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
             let glyphs = advances[at..].iter().take_while(|(i, _)| *i < to).count();
@@ -307,7 +347,6 @@ impl Shaper<'_> {
             }
             units += length;
         }
-        clusters
     }
 }
 
@@ -408,6 +447,40 @@ fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<
 }
 
 impl Line {
+    fn new(row: Row, width: f32, segments: Vec<Segment>) -> Self {
+        let (mut left, mut right) = (0.0_f32, width.max(0.0));
+        let (mut min_gy, mut max_gy, mut max_size) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for s in &segments {
+            left = left.min(s.x).min(s.x + s.width);
+            right = right.max(s.x).max(s.x + s.width);
+            for (_, style) in &s.styles {
+                max_size = max_size.max(style.size);
+            }
+            if let Some(layout) = &s.layout {
+                for run in &layout.runs {
+                    for glyph in run.glyphs.iter() {
+                        let gx = s.x + f32::from(glyph.position.x);
+                        let gy = f32::from(glyph.position.y);
+                        left = left.min(gx);
+                        right = right.max(gx);
+                        min_gy = min_gy.min(gy);
+                        max_gy = max_gy.max(gy);
+                    }
+                }
+            }
+        }
+        let pad = max_size * 2.0;
+        Self {
+            row,
+            width,
+            segments,
+            reach_left: left - pad,
+            reach_top: min_gy - pad,
+            reach_right: right + pad,
+            reach_bottom: max_gy + pad,
+        }
+    }
+
     fn glyphs(&self) -> Vec<(usize, f32)> {
         let mut advances = vec![];
         for s in &self.segments {
@@ -502,51 +575,74 @@ impl Segment {
 
 impl Block {
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+        if !(opacity > 0.) {
+            return;
+        }
         let Some(line) = self.lines.get(line) else { return };
-        for s in &line.segments {
-            let Some(layout) = &s.layout else { continue };
-            let mut from = 0;
-            for (end, style) in &s.styles {
-                let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
-                from = *end;
-                let left = px(x + (s.x + a.min(b)) * scale);
-                let width = px((b - a).abs() * scale);
-                let color = ink.unwrap_or(style.color).opacity(opacity);
-                if style.background.a > 0. {
-                    let top = baseline - self.ascent * scale;
-                    let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
-                    window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
-                }
-                let thickness = px((style.size * scale / 14.).max(1.));
-                if style.underline {
-                    let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
-                    window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
-                }
-                if style.strike {
-                    let line = StrikethroughStyle { thickness, color: Some(color) };
-                    window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
-                }
-            }
-            for run in &layout.runs {
-                for glyph in run.glyphs.iter() {
-                    let style = s.style(glyph.index);
-                    let gx = s.x + f32::from(glyph.position.x);
-                    let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
-                    let side = px(style.size * scale);
+        if !line.segments.iter().any(|s| s.layout.is_some()) {
+            return;
+        }
+        let (left_a, left_b) = (x + line.reach_left * scale, x + line.reach_right * scale);
+        let (left, right) = (left_a.min(left_b), left_a.max(left_b));
+        let (top_a, top_b) = (
+            baseline + line.reach_top.min(-self.ascent * 1.5) * scale,
+            baseline + line.reach_bottom.max(self.descent * 1.5) * scale,
+        );
+        let (top, bottom) = (top_a.min(top_b), top_a.max(top_b));
+        let mask = window.content_mask().bounds;
+        if right <= f32::from(mask.left())
+            || left >= f32::from(mask.right())
+            || bottom <= f32::from(mask.top())
+            || top >= f32::from(mask.bottom())
+        {
+            return;
+        }
+        window.paint_layer(|window| {
+            for s in &line.segments {
+                let Some(layout) = &s.layout else { continue };
+                let mut from = 0;
+                for (end, style) in &s.styles {
+                    let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                    from = *end;
+                    let left = px(x + (s.x + a.min(b)) * scale);
+                    let width = px((b - a).abs() * scale);
                     let color = ink.unwrap_or(style.color).opacity(opacity);
-                    let result = if !glyph.is_emoji {
-                        window.paint_glyph(origin, run.font_id, glyph.id, side, color)
-                    } else if color.a > 0. {
-                        window.paint_emoji(origin, run.font_id, glyph.id, side)
-                    } else {
-                        Ok(())
-                    };
-                    if let Err(e) = result {
-                        eprintln!("Loom text: {e}");
+                    if style.background.a > 0. {
+                        let top = baseline - self.ascent * scale;
+                        let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
+                        window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
+                    }
+                    let thickness = px((style.size * scale / 14.).max(1.));
+                    if style.underline {
+                        let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
+                        window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
+                    }
+                    if style.strike {
+                        let line = StrikethroughStyle { thickness, color: Some(color) };
+                        window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
+                    }
+                }
+                for run in &layout.runs {
+                    for glyph in run.glyphs.iter() {
+                        let style = s.style(glyph.index);
+                        let gx = s.x + f32::from(glyph.position.x);
+                        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+                        let side = px(style.size * scale);
+                        let color = ink.unwrap_or(style.color).opacity(opacity);
+                        let result = if !glyph.is_emoji {
+                            window.paint_glyph(origin, run.font_id, glyph.id, side, color)
+                        } else if color.a > 0. {
+                            window.paint_emoji(origin, run.font_id, glyph.id, side)
+                        } else {
+                            Ok(())
+                        };
+                        if let Err(e) = result {
+                            eprintln!("Loom text: {e}");
+                        }
                     }
                 }
             }
-        }
+        });
     }
 }
 
@@ -654,15 +750,36 @@ pub fn loom_text_end() -> u32 {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
         let shaper = Shaper { system: &system, text: &s.text, spans: &s.spans };
-        let sources = s.blocks.values().filter(|b| b.source.is_some());
-        let known = sources.max_by_key(|b| b.source.as_ref().map(|source| shaper.unchanged(source)));
-        let mut block = shaper.block(&s.rows, &base, known.map(|b| &**b));
+        let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
+        let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
+            let ids = s.sources.get(&key)?;
+            ids.iter()
+                .filter_map(|id| s.blocks.get(id))
+                .filter_map(|candidate| {
+                    let source = candidate.source.as_ref()?;
+                    if source.base != base || source.text.len() <= first_end {
+                        return None;
+                    }
+                    let unchanged = shaper.unchanged(source);
+                    (unchanged > first_end).then_some((candidate, unchanged))
+                })
+                .max_by_key(|(_, unchanged)| *unchanged)
+        });
+        let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
+        let mut block = shaper.block_with_kept(&s.rows, &base, known, kept);
         if block.lines.len() > 2 {
             block.source = Some(Source { text: std::mem::take(&mut s.text), spans: std::mem::take(&mut s.spans), base });
         }
         s.next = s.next.wrapping_add(1).max(1);
-        s.blocks.insert(s.next, Rc::new(block));
-        s.next
+        let id = s.next;
+        if let Some(removed) = s.blocks.remove(&id) {
+            remove_source(&mut s.sources, id, &removed);
+        }
+        if let Some(key) = block.source.as_ref().and_then(|source| source_key(&source.text, &source.base)) {
+            s.sources.entry(key).or_default().push(id);
+        }
+        s.blocks.insert(id, Rc::new(block));
+        id
     })
 }
 
@@ -693,9 +810,9 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
         return 0;
     }
     let spans = [Span { range: 0..text.len(), style: text_style(family, size, weight, flags, 0, 0, kern) }];
-    let clusters = Shaper { system: &system, text, spans: &spans }.clusters();
+    let shaper = Shaper { system: &system, text, spans: &spans };
     STATE.with_borrow_mut(|s| {
-        s.clusters = clusters;
+        shaper.clusters(&mut s.clusters);
         s.clusters.len() as u32
     })
 }
@@ -708,14 +825,15 @@ pub fn loom_text_cluster(index: u32) -> LoomTextCluster {
 #[ffi_export]
 pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
     let text = text.to_str();
-    let (mut from, mut units) = (0, 0);
-    let breaks = LineSegmenter::new_for_non_complex_scripts(Default::default()).segment_str(text).map(|index| {
-        units += text[std::mem::replace(&mut from, index)..index].encode_utf16().count() as u32;
-        units
-    });
-    let breaks: Vec<_> = breaks.filter(|&index| index > 0).collect();
     STATE.with_borrow_mut(|s| {
-        s.breaks = breaks;
+        s.breaks.clear();
+        let (mut from, mut units) = (0, 0);
+        for index in LineSegmenter::new_for_non_complex_scripts(Default::default()).segment_str(text) {
+            units += text[std::mem::replace(&mut from, index)..index].encode_utf16().count() as u32;
+            if units > 0 {
+                s.breaks.push(units);
+            }
+        }
         s.breaks.len() as u32
     })
 }
@@ -739,7 +857,11 @@ pub fn loom_text_face(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u3
 
 #[ffi_export]
 pub fn loom_text_free(id: u32) {
-    STATE.with_borrow_mut(|s| s.blocks.remove(&id));
+    STATE.with_borrow_mut(|s| {
+        if let Some(removed) = s.blocks.remove(&id) {
+            remove_source(&mut s.sources, id, &removed);
+        }
+    });
 }
 
 fn read<T: Default>(id: u32, f: impl FnOnce(&Block) -> T) -> T {
@@ -833,7 +955,8 @@ mod tests {
             for kern in [0., 1.5] {
                 let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
                 let shaper = Shaper { system: &system, text, spans: &spans };
-                let clusters = shaper.clusters();
+                let mut clusters = Vec::new();
+                shaper.clusters(&mut clusters);
                 let mut at = 0;
                 for cluster in &clusters {
                     assert_eq!(cluster.start, at, "{text}");
@@ -1043,6 +1166,95 @@ mod tests {
         let ligature = line(c"fix", 4.);
         assert!(ligature.x(0) < ligature.x(1) && ligature.x(1) < ligature.x(2));
     }
+
+    #[test]
+    fn source_index_prefers_matching_base_and_frees_buckets() {
+        use std::ffi::CString;
+
+        reset();
+        install(system());
+        let build = |text: &str, color: u32| {
+            let c_text = CString::new(text).unwrap();
+            let l1 = text.find('\n').unwrap() as u32;
+            let l2 = (text[l1 as usize + 1..].find('\n').unwrap() + l1 as usize + 1) as u32;
+            loom_text_begin();
+            loom_text_span(c_text.as_c_str().into(), c".SystemUIFont".into(), 14., 400., 0, color, 0, 0.);
+            loom_text_line(0, l1, false, 0, 0);
+            loom_text_line(l1 + 1, l2, false, 0, 0);
+            loom_text_line(l2 + 1, text.len() as u32, false, 0, 0);
+            loom_text_end()
+        };
+        let id_match = build("alpha beta gamma line one\nsecond A\nthird A", 0x111111ff);
+        let id_wrong = build("alpha beta gamma line one\nsecond MATCHING LONGER\nthird B", 0xff0000ff);
+        let id_next = build("alpha beta gamma line one\nsecond MATCHING LONGER\nthird NEW", 0x111111ff);
+        let line0_match = block(id_match).unwrap().lines[0].clone();
+        let line0_wrong = block(id_wrong).unwrap().lines[0].clone();
+        let line0_next = block(id_next).unwrap().lines[0].clone();
+        assert!(Rc::ptr_eq(&line0_match, &line0_next));
+        assert!(!Rc::ptr_eq(&line0_wrong, &line0_next));
+        assert_eq!(STATE.with_borrow(|s| s.sources.len()), 1);
+        assert_eq!(STATE.with_borrow(|s| s.sources.values().map(Vec::len).sum::<usize>()), 3);
+
+        let neg_zero = Style { kern: -0.0, ..style(400., 0.0) };
+        let pos_zero = Style { kern: 0.0, ..style(400., 0.0) };
+        assert_eq!(source_key("alpha", &neg_zero), source_key("alpha", &pos_zero));
+
+        loom_text_begin();
+        loom_text_span(c"single line block".into(), c".SystemUIFont".into(), 14., 400., 0, 0x111111ff, 0, 0.);
+        loom_text_line(0, u32::MAX, false, 0, 0);
+        let id_single = loom_text_end();
+        assert_eq!(STATE.with_borrow(|s| s.sources.values().map(Vec::len).sum::<usize>()), 3);
+
+        loom_text_free(id_single);
+        loom_text_free(id_match);
+        loom_text_free(id_wrong);
+        loom_text_free(id_next);
+        assert!(STATE.with_borrow(|s| s.sources.is_empty() && s.blocks.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn shape_and_breaks_reuse_buffers_and_reset_frees_capacity() {
+        reset();
+        install(system());
+        let long_text = c"The quick brown fox jumps over the lazy dog and keeps going across many words.";
+        let short_text = c"Short words here.";
+        let count_long = loom_text_shape(long_text.into(), c".SystemUIFont".into(), 14., 400., 0, 0.);
+        assert!(count_long > 20);
+        let (clusters_ptr, clusters_cap) = STATE.with_borrow(|s| (s.clusters.as_ptr(), s.clusters.capacity()));
+        let count_short = loom_text_shape(short_text.into(), c".SystemUIFont".into(), 14., 400., 0, 0.);
+        assert!(count_short > 0 && count_short < count_long);
+        assert_eq!(STATE.with_borrow(|s| (s.clusters.as_ptr(), s.clusters.capacity())), (clusters_ptr, clusters_cap));
+
+        let breaks_long = loom_text_breaks(long_text.into());
+        assert!(breaks_long > 5);
+        let (breaks_ptr, breaks_cap) = STATE.with_borrow(|s| (s.breaks.as_ptr(), s.breaks.capacity()));
+        let breaks_short = loom_text_breaks(short_text.into());
+        assert!(breaks_short > 0 && breaks_short < breaks_long);
+        assert_eq!(STATE.with_borrow(|s| (s.breaks.as_ptr(), s.breaks.capacity())), (breaks_ptr, breaks_cap));
+
+        loom_text_begin();
+        loom_text_span(long_text.into(), c".SystemUIFont".into(), 14., 400., 0, 0x000000ff, 0, 0.);
+        loom_text_line(0, 20, false, 0, 0);
+        loom_text_line(20, 40, false, 0, 0);
+        loom_text_line(40, u32::MAX, false, 0, 0);
+        let _id = loom_text_end();
+        assert!(STATE.with_borrow(|s| !s.blocks.is_empty() && !s.sources.is_empty()));
+
+        reset();
+        STATE.with_borrow(|s| {
+            assert!(s.system.is_some());
+            assert_eq!(s.blocks.capacity(), 0);
+            assert_eq!(s.sources.capacity(), 0);
+            assert_eq!(s.text.capacity(), 0);
+            assert_eq!(s.spans.capacity(), 0);
+            assert_eq!(s.rows.capacity(), 0);
+            assert_eq!(s.clusters.capacity(), 0);
+            assert_eq!(s.breaks.capacity(), 0);
+            assert_eq!(s.next, 0);
+            assert!(s.base.is_none());
+        });
+    }
 }
 
 #[cfg(all(test, feature = "capture"))]
@@ -1093,5 +1305,154 @@ mod painted_emoji_tests {
         assert_ne!(pixels(c"👋", 0xff, 1.), blank);
         let hidden = [pixels(c"👋", 0, 1.), pixels(c"👋", 0xff, 0.)];
         assert_eq!(hidden.map(|shown| shown != blank), [false, false]);
+    }
+
+    #[test]
+    fn clipped_rich_lines_cull_offscreen_and_match_direct_paint() {
+        use gpui::ContentMask;
+        use std::ffi::CString;
+
+        enum Mode {
+            Blank,
+            AllViaBlock,
+            VisibleDirect,
+            OffscreenOnly,
+            SingleVisibleRed,
+        }
+
+        struct SceneView {
+            mode: Mode,
+        }
+
+        fn paint_line_direct(block: &Block, index: usize, x: f32, baseline: f32, window: &mut Window) {
+            let line = &block.lines[index];
+            for s in &line.segments {
+                let Some(layout) = &s.layout else { continue };
+                let mut from = 0;
+                for (end, style) in &s.styles {
+                    let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                    from = *end;
+                    let left = px(x + s.x + a.min(b));
+                    let width = px((b - a).abs());
+                    let color = style.color;
+                    if style.background.a > 0. {
+                        let top = baseline - block.ascent;
+                        let bounds = Bounds::new(point(left, px(top)), size(width, px(block.ascent + block.descent)));
+                        window.paint_quad(fill(bounds, style.background).corner_radii(px(4.)));
+                    }
+                    let thickness = px((style.size / 14.).max(1.));
+                    if style.underline {
+                        let ul = UnderlineStyle { thickness, color: Some(color), wavy: false };
+                        window.paint_underline(point(left, px(baseline + style.size * 0.12)), width, &ul);
+                    }
+                    if style.strike {
+                        let st = StrikethroughStyle { thickness, color: Some(color) };
+                        window.paint_strikethrough(point(left, px(baseline - style.size * 0.28)), width, &st);
+                    }
+                }
+                for run in &layout.runs {
+                    for glyph in run.glyphs.iter() {
+                        let style = s.style(glyph.index);
+                        let gx = s.x + f32::from(glyph.position.x);
+                        let origin = point(px(x + gx), px(baseline + f32::from(glyph.position.y)));
+                        let side = px(style.size);
+                        let result = if !glyph.is_emoji {
+                            window.paint_glyph(origin, run.font_id, glyph.id, side, style.color)
+                        } else if style.color.a > 0. {
+                            window.paint_emoji(origin, run.font_id, glyph.id, side)
+                        } else {
+                            Ok(())
+                        };
+                        result.unwrap();
+                    }
+                }
+            }
+        }
+
+        impl Render for SceneView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let mode = match self.mode {
+                    Mode::Blank => 0,
+                    Mode::AllViaBlock => 1,
+                    Mode::VisibleDirect => 2,
+                    Mode::OffscreenOnly => 3,
+                    Mode::SingleVisibleRed => 4,
+                };
+                let paint = move |_, _, window: &mut Window, _: &mut gpui::App| {
+                    if mode == 0 {
+                        return;
+                    }
+                    install(window.text_system().clone());
+                    let rows = [
+                        ("TOP OFFSCREEN", 0x000000ff, 0xff0000ff, 6),
+                        ("Partial top 👋", 0x112233ff, 0xffee88ff, 2),
+                        ("Middle rich 👋", 0x224466ff, 0xaaddffff, 4),
+                        ("Partial bot 👋", 0x331144ff, 0xffccddff, 6),
+                        ("BOT OFFSCREEN", 0x000000ff, 0xff0000ff, 6),
+                    ];
+                    let mut ranges = Vec::new();
+                    loom_text_begin();
+                    let mut pos = 0u32;
+                    for (text, color, bg, flags) in rows {
+                        let c = CString::new(text).unwrap();
+                        loom_text_span(c.as_c_str().into(), c".SystemUIFont".into(), 18., 400., flags, color, bg, 0.);
+                        let end = pos + text.len() as u32;
+                        loom_text_line(pos, end, false, 0, 0);
+                        ranges.push((pos, end));
+                        pos = end;
+                    }
+                    let id = loom_text_end();
+                    let blk = block(id).unwrap();
+                    let clip = Bounds::new(point(px(0.), px(62.)), size(px(220.), px(64.)));
+                    let baselines = [24., 68., 98., 128., 220.];
+                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                        match mode {
+                            1 => {
+                                for (i, &baseline) in baselines.iter().enumerate() {
+                                    blk.paint(i, 12., baseline, 1., 1., None, window);
+                                }
+                            }
+                            2 => {
+                                for i in 1..=3 {
+                                    paint_line_direct(&blk, i, 12., baselines[i], window);
+                                }
+                            }
+                            3 => {
+                                blk.paint(0, 12., baselines[0], 1., 1., None, window);
+                                blk.paint(4, 12., baselines[4], 1., 1., None, window);
+                            }
+                            4 => {
+                                blk.paint(0, 12., baselines[2], 1., 1., None, window);
+                            }
+                            _ => {}
+                        }
+                    });
+                    loom_text_free(id);
+                };
+                canvas(|_, _, _| {}, paint).size_full()
+            }
+        }
+
+        let render = |mode: Mode| {
+            let mut cx = HeadlessAppContext::with_platform(
+                gpui_platform::current_text_system(),
+                Arc::new(()),
+                gpui_platform::current_headless_renderer,
+            );
+            let window = cx.open_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            cx.capture_screenshot(window.into()).unwrap().into_bytes()
+        };
+
+        let blank = render(Mode::Blank);
+        let all_via_block = render(Mode::AllViaBlock);
+        let visible_direct = render(Mode::VisibleDirect);
+        let offscreen_only = render(Mode::OffscreenOnly);
+        let visible_red = render(Mode::SingleVisibleRed);
+
+        assert_ne!(all_via_block, blank);
+        assert_eq!(all_via_block, visible_direct);
+        assert_eq!(offscreen_only, blank);
+        assert_ne!(visible_red, blank);
     }
 }

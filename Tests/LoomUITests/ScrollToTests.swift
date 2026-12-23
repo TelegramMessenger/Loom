@@ -162,21 +162,21 @@ final class ScrollToTests: XCTestCase {
         view.handle("center")
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 255)
-        let first = layer.content.animation(forKey: LoomView.revealKey) as? CABasicAnimation
+        let first = layer.content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
         XCTAssertEqual(first?.fromValue as? CGFloat, 0)
         XCTAssertEqual(first?.toValue as? CGFloat, -255)
 
         view.handle("offset", [.bool(false)])
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 120)
-        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+        XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
 
         view.handle("center")
         view.updateNow()
         view.handle("offset", [.bool(true)])
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 120)
-        let last = layer.content.animation(forKey: LoomView.revealKey) as? CABasicAnimation
+        let last = layer.content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
         XCTAssertEqual(last?.toValue as? CGFloat, -120)
     }
 }

@@ -1,4 +1,3 @@
-import Foundation
 import LoomCore
 
 extension Element {
@@ -10,7 +9,7 @@ extension Element {
 }
 
 extension Renderer {
-    func stateBackground(_ e: Element, pressed on: Bool, hovered: Bool) -> LoomColor? {
+    func stateBackground(_ e: Element, pressed on: Bool, hovered: Bool) -> CGColor? {
         if on, let press = e.style.pressColor { return theme.color(press, default: "highlight") }
         if hovered, !e.style.disabled, let hover = e.style.hoverColor ?? (e.defaultHoverFeedback && e.style.pressColor == nil ? .token("highlight") : nil), let c = theme.colorOrNil(hover) { return c }
         if e.kind == .slider || e.kind == .progress || e.kind == .stepSlider { return nil }
@@ -26,7 +25,7 @@ extension Renderer {
         return nil
     }
 
-    func stateContent(_ e: Element) -> (image: String?, tint: LoomColor?) {
+    func stateContent(_ e: Element) -> (image: String?, tint: CGColor?) {
         let s = e.style
         guard s.hasStateContent, let t = Renderer.stateTarget(e) else { return (nil, nil) }
         statefulTargets.add(t)

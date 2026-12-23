@@ -168,7 +168,7 @@ final class HorizontalScrollViewTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(card.minX, bounds.minX)
             XCTAssertLessThanOrEqual(card.maxX, bounds.maxX)
             let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
-            XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+            XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
 
             view.scroll(strip, byX: -1000)
             view.setFrameSize(NSSize(width: 110, height: 400))
@@ -204,7 +204,7 @@ final class HorizontalScrollViewTests: XCTestCase {
             let tile = try XCTUnwrap(view.element(id: "t8"))
             XCTAssertEqual(view.renderedFrame(tile).midX, view.renderedFrame(strip).midX, accuracy: 0.5)
             let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
-            XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+            XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
         }
     }
 
@@ -220,7 +220,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         view.updateNow()
         let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
         XCTAssertEqual(layer.content.position.x, -620)
-        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+        XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
     }
 
     func testReselectingTheSameTargetAfterClearingRevealsItAgain() throws {
@@ -239,7 +239,7 @@ final class HorizontalScrollViewTests: XCTestCase {
             let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
             XCTAssertEqual(strip.scrollOffset.x, 620)
             XCTAssertEqual(layer.content.position.x, -620)
-            XCTAssertEqual(layer.content.animation(forKey: LoomView.revealKey) != nil, centered)
+            XCTAssertEqual(layer.content.animation(forKey: LoomRevealMotion.key) != nil, centered)
         }
     }
 
@@ -247,22 +247,22 @@ final class HorizontalScrollViewTests: XCTestCase {
         let (view, _, strip) = try make(reveal: "t8", center: true)
         let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
         XCTAssertEqual(layer.content.position.x, -620)
-        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey), "the first reveal is not animated")
+        XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key), "the first reveal is not animated")
         view.runtime.set("selected", .string("t2"))
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 80)
         XCTAssertEqual(layer.content.position.x, -80)
-        let spring = try XCTUnwrap(layer.content.animation(forKey: LoomView.revealKey) as? CASpringAnimation)
+        let spring = try XCTUnwrap(layer.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation)
         XCTAssertEqual(spring.keyPath, "position.x")
         XCTAssertEqual(spring.fromValue as? CGFloat, -620)
         XCTAssertEqual(spring.mass, 3)
         XCTAssertEqual(spring.stiffness, 1000)
         XCTAssertEqual(spring.damping, 500)
-        XCTAssertEqual(Double(spring.duration) / Double(spring.speed), LoomView.revealDuration, accuracy: 0.0001)
+        XCTAssertEqual(Double(spring.duration) / Double(spring.speed), LoomRevealMotion.duration, accuracy: 0.0001)
         XCTAssertEqual(layer.revealFrom, CGPoint(x: 620, y: 0))
         view.scrollWheel(with: wheel(dy: -40), at: onStrip)
         XCTAssertNil(layer.revealFrom)
-        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+        XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
     }
 
     func testNoIndicatorAndNoScrollCallbackForTheStrip() throws {

@@ -1,5 +1,5 @@
 #if DEBUG || LOOM_BENCH
-import Darwin
+import Foundation
 
 enum DarwinCounters {
     private typealias SelfCounts = @convention(c) (Int32, UnsafeMutablePointer<UInt64>, Int) -> Int32

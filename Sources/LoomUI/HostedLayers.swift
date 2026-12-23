@@ -251,13 +251,12 @@ extension Renderer {
 
     func updateHostedPlayback(visible: CGRect?) {
         var scrollOrigins: [ObjectIdentifier: CGPoint?] = [:]
-        let dwell = visible == nil ? 0 : hostedStartDwell
-        let now = dwell > 0 ? hostedStartClock() : 0
-        var budget = dwell > 0 ? hostedStartBudget : Int.max
+        var starts = LoomHostedStarts(dwell: visible == nil ? 0 : hostedStartDwell, budget: hostedStartBudget, clock: hostedStartClock)
+        let dwell = starts.dwell
         var scansIdle = visible != nil
         if dwell > 0 {
             hostedStartScans &+= 1
-            scansIdle = budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
+            scansIdle = starts.budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
             if !scansIdle, activeHosts.count < playingHosts.count { heldHostedStarts = true }
         }
         let previousVisible = lastHostedPlaybackVisible
@@ -306,19 +305,15 @@ extension Renderer {
                     }
                 }
                 hostedPlaybackChecks &+= 1
-                let area = hostedPlaybackArea(visible, playing: l.hostedPlaying && dwell == 0)
+                let area = LoomHostedPlayback.area(visible, playing: l.hostedPlaying && dwell == 0)
                 playable = !rect.isNull && rect.intersects(area)
                 if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             }
             if !playable { l.hostedVisibleSince = 0 }
             guard playable != l.hostedPlaying else { continue }
-            if playable && dwell > 0 {
-                if l.hostedVisibleSince == 0 { l.hostedVisibleSince = now }
-                guard now - l.hostedVisibleSince >= dwell, budget > 0, !leaves else {
-                    heldHostedStarts = true
-                    continue
-                }
-                budget -= 1
+            if playable, dwell > 0, !starts.admits(since: &l.hostedVisibleSince, leaves: leaves) {
+                heldHostedStarts = true
+                continue
             }
             l.hostedPlaying = playable
             if playable { activeHosts.add(l) } else { activeHosts.remove(l) }
@@ -329,19 +324,13 @@ extension Renderer {
         lastHostedPlaybackBackground = backgroundPlayback
     }
 
-    private func hostedPlaybackArea(_ visible: CGRect, playing: Bool) -> CGRect {
-        playing ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
-    }
-
     private func hostedScrollOrigin(_ l: LoomLayer, id: ObjectIdentifier, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> CGPoint? {
         if let cached = scrollOrigins[id] { return cached }
         guard let content = l.hostedScrollContent else {
             scrollOrigins[id] = .some(nil)
             return nil
         }
-        let zero = content.convert(CGPoint.zero, to: root)
-        let unit = content.convert(CGPoint(x: 1, y: 1), to: root)
-        let origin = abs(unit.x - zero.x - 1) < 0.0001 && abs(unit.y - zero.y - 1) < 0.0001 ? zero : nil
+        let origin = LoomHostedPlayback.scrollOrigin(zero: content.convert(CGPoint.zero, to: root), unit: content.convert(CGPoint(x: 1, y: 1), to: root))
         scrollOrigins[id] = .some(origin)
         return origin
     }
@@ -354,16 +343,7 @@ extension Renderer {
             oldVisible = previous.offsetBy(dx: -origin.x, dy: -origin.y)
             newVisible = visible.offsetBy(dx: -origin.x, dy: -origin.y)
         }
-        let rect = l.hostedRect
-        if l.hostedPlaying {
-            return hostedPlaybackContains(hostedPlaybackArea(oldVisible, playing: true), rect)
-                && hostedPlaybackContains(hostedPlaybackArea(newVisible, playing: true), rect)
-        }
-        return !rect.intersects(oldVisible) && !rect.intersects(newVisible)
-    }
-
-    private func hostedPlaybackContains(_ area: CGRect, _ rect: CGRect) -> Bool {
-        rect.minX >= area.minX && rect.minY >= area.minY && rect.maxX <= area.maxX && rect.maxY <= area.maxY
+        return LoomHostedPlayback.isUnchanged(l.hostedRect, playing: l.hostedPlaying, visible: newVisible, previous: oldVisible)
     }
 
     static let idleHostScanInterval = 3
@@ -380,7 +360,7 @@ extension Renderer {
                     return Self.attachedScrollContent(l, to: target) != nil
                 }
                 guard let anchor = l.hostedPlaybackAncestor, Self.attachedScrollContent(l, to: root) != nil else { return false }
-                return Self.viewportIntersectsElement(anchor, visible: viewport, view: view)
+                return LoomHostedPlayback.shows(anchor, in: viewport) { view.rect(of: $0) }
             } ?? false
             if playable || l.hostedPlaying {
                 l.hostedPlaying = playable
@@ -395,32 +375,7 @@ extension Renderer {
         return host.layer
     }
 
-    private static func viewportIntersectsElement(_ target: Element, visible: CGRect, view: LoomView) -> Bool {
-        guard !target.style.hidden else { return false }
-        var visible = visible
-        var ancestor = target.layoutParent
-        while let parent = ancestor {
-            if parent.style.hidden { return false }
-            if parent.kind.isScroll {
-                visible = visible.intersection(view.rect(of: parent))
-                if visible.isEmpty { return false }
-            }
-            ancestor = parent.layoutParent
-        }
-        return !view.rect(of: target).intersection(visible).isEmpty
-    }
-
     private static func attachedScrollContent(_ l: CALayer, to root: CALayer) -> CALayer? {
-        var content: CALayer?
-        var current: CALayer? = l
-        while let layer = current {
-            if layer === root { return content ?? root }
-            if layer.isHidden { return nil }
-            let parent = layer.superlayer
-            if content == nil, ScrollLayer.holding(layer) != nil { content = layer }
-            current = parent
-        }
-        return nil
+        LoomHostedPlayback.attachedContent(of: l, to: root, parent: { $0.superlayer }, isHidden: { $0.isHidden }, isContent: { ScrollLayer.holding($0) != nil })
     }
-
 }

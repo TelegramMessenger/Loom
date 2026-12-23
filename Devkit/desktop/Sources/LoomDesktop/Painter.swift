@@ -21,6 +21,8 @@ final class Painter {
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     private var window = CGRect.zero
+    private(set) var screen = CGSize.zero
+    var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
     var hovered: Element?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
@@ -46,9 +48,12 @@ final class Painter {
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
+    var trusted = true
+    var wall: () -> Double = { Date().timeIntervalSince1970 }
+    var fireTimers: [Element] = []
     var changingNodes: [Bool] = []
     var nativeControls: Set<NodeKind> = []
-    private var turn = 0
+    private(set) var turn = 0
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
     let glassLabels = GlassLabels()
@@ -79,8 +84,10 @@ final class Painter {
         tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
+        fireTimers.removeAll(keepingCapacity: true)
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.t.bounds(bounds)
+        screen = size
         canvas.fill(bounds, background)
         beginGlass()
         let look = look(root)
@@ -90,6 +97,7 @@ final class Painter {
         if particleOverlays.values.contains(where: { $0.turn != turn }) {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
+        if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn == turn } }
         glass.end()
         if let menu { paint(menu, on: canvas) }
         return wake
@@ -97,7 +105,7 @@ final class Painter {
 
     func look(_ e: Element) -> Look {
         let kept = e.renderObject
-        if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
+        if let known = (kept as? Look) ?? StoryRingState.of(e)?.look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
@@ -449,7 +457,8 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil && shader == nil ? (shown?.fill ?? fill(e)).ink : nil
+        let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
+        let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = s.desktopBackdrop
         if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let id = stencil {
@@ -463,6 +472,8 @@ final class Painter {
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
         if let look {
             glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
+        } else if let wallpaper {
+            paint(wallpaper, e, c, bounds, radii)
         } else {
             c.fill(bounds, radii, ink, gradient: gradient)
         }
@@ -565,11 +576,17 @@ final class Painter {
             to = CGPoint(x: (0.5 + cos(angle) / 2) * w, y: (0.5 + sin(angle) / 2) * h)
         }
         guard let from, let to else { return nil }
+        return linear(from, to, zip(places, inks).map { ($0, $1) }, bounds.size)
+    }
+
+    static func linear(_ from: CGPoint, _ to: CGPoint, _ stops: [(at: Double, ink: Ink)], _ size: CGSize) -> Gradient? {
+        guard let last = stops.last?.ink else { return nil }
+        let w = Double(size.width), h = Double(size.height)
         let dx = Double(to.x - from.x), dy = Double(to.y - from.y), length = hypot(dx, dy)
-        guard length > 0 else { return Gradient(stops: [(0, inks[inks.count - 1]), (1, inks[inks.count - 1])], angle: 180) }
+        guard length > 0 else { return Gradient(stops: [(0, last), (1, last)], angle: 180) }
         let ux = dx / length, uy = dy / length, span = max(0.001, abs(ux) * w + abs(uy) * h)
         let offset = Double(from.x) * ux + Double(from.y) * uy - (w / 2 * ux + h / 2 * uy - span / 2)
-        return Gradient(stops: zip(places, inks).map { ((offset + $0 * length) / span, $1) }, angle: atan2(dy, dx) * 180 / .pi + 90)
+        return Gradient(stops: stops.map { ((offset + $0.at * length) / span, $0.ink) }, angle: atan2(dy, dx) * 180 / .pi + 90)
     }
 
     func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect) -> (VectorContent, VectorNode, Canvas)? {
@@ -620,9 +637,9 @@ final class Painter {
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
-        case .fireTimer: ring(e, c, inner)
+        case .fireTimer: fireTimer(e, c, bounds)
         case .waveform: waveform(e, c, inner)
-        case .storyRing: stories(e, c, bounds)
+        case .storyRing: stories(e, look, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
@@ -1038,15 +1055,6 @@ final class Painter {
         if sweep < 2 * .pi { again(1.0 / 60) }
     }
 
-    private func ring(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        let side = Double(min(rect.width, rect.height)), width = Double(e.style.lineWidth ?? 2)
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let f = Double(Self.fraction(e))
-        let ink = palette.ink(e.style.tint ?? e.effectiveForeground, "accent")
-        c.arc(center, side / 2 - width / 2, 0, 2 * .pi, width: width, ink.faded(0.2))
-        c.arc(center, side / 2 - width / 2, -.pi / 2, -.pi / 2 + 2 * .pi * max(0.02, f), width: width, ink)
-    }
-
     private func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let s = e.style, d = bounds.width, half = Double(d) / 2
         let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
@@ -1118,29 +1126,15 @@ final class Painter {
         }
     }
 
-    private func stories(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        guard case let .record(r) = e.style.storyRing else { return }
-        let count = min(64, r["count"]?.asInt ?? 0), unseen = r["unseen"]?.asInt ?? 0
-        guard count > 0 else { return }
-        let wide = r["lineWidth"]?.asDouble ?? 2, thin = r["seenWidth"]?.asDouble ?? 1
-        let fresh = r["colors"]?.asList?.compactMap { palette.ink(ColorRef($0)) } ?? []
-        let from = fresh.first ?? palette.ink(.token("storyUnreadStart"), "accent"), to = fresh.last ?? palette.ink(.token("storyUnreadEnd"), "accent")
-        let seen = palette.ink(.token("storyRead"), "secondary")
-        let radius = Double(min(bounds.width, bounds.height)) / 2 - wide / 2
-        let gap = count > 1 ? min(0.2, .pi / Double(count) / 2) + wide / radius : 0
-        for i in 0..<count {
-            let isNew = i >= count - unseen
-            let start = -.pi / 2 + Double(i) / Double(count) * 2 * .pi + gap / 2, end = -.pi / 2 + Double(i + 1) / Double(count) * 2 * .pi - gap / 2
-            guard isNew else {
-                c.arc(CGPoint(x: bounds.midX, y: bounds.midY), radius, start, end, width: thin, seen)
-                continue
-            }
-            let parts = max(1, 16 / count)
-            for k in 0..<parts {
-                let a = start + (end - start) * Double(k) / Double(parts), b = start + (end - start) * Double(k + 1) / Double(parts)
-                c.arc(CGPoint(x: bounds.midX, y: bounds.midY), radius, a, b, width: wide, from.mixed(to, (sin((a + b) / 2) + 1) / 2), round: true)
-            }
+    private func stories(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect) {
+        let state: StoryRingState
+        if let known = StoryRingState.of(e) {
+            state = known
+        } else {
+            state = StoryRingState(e, look, palette: palette, at: time)
+            e.renderObject = state
         }
+        if state.draw(e, look, c, in: bounds, palette: palette, at: time, reducesMotion: reducesMotion) { again(1.0 / 60) }
     }
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

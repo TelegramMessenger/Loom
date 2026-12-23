@@ -84,7 +84,7 @@ struct Canvas {
         return (Area(shape.rect), shape.radii)
     }
 
-    private func outline(_ r: CGRect, _ radii: Radii) {
+    func outline(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = 0.5522847498
         loom_path_begin()
@@ -327,6 +327,15 @@ struct Canvas {
         guard r.width > 0, r.height > 0 else { return true }
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
+    }
+
+    func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {
+        let whole = t.area(picture)
+        let (r, c) = shaped(rect, radii)
+        guard r.width > 0, r.height > 0, alpha > 0 else { return }
+        _ = loom_pixels_draw(bgra, bgra.count, UInt32(width), Float(r.left), Float(r.top), Float(r.width), Float(r.height),
+                             Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                             Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), Float(alpha))
     }
 
     func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {

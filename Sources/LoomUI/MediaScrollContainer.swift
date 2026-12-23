@@ -163,16 +163,9 @@ extension LoomView {
     func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: CALayer) {
         guard let containerLayer = container.layer else { return }
         let space = containerLayer.superlayer == nil ? scroll : containerLayer
-        var geometry = LoomMediaScrollGeometry()
-        var ancestor = scroll.superlayer
-        while let layer = ancestor, layer !== renderer.root.superlayer {
-            if layer.masksToBounds {
-                let rect = layer.convert(layer.bounds, to: space)
-                geometry.clip(to: rect)
-            }
-            ancestor = layer.superlayer
-        }
-        container.clip(to: geometry)
+        container.clip(to: LoomMediaScrollGeometry(above: scroll, upTo: renderer.root.superlayer, parent: { $0.superlayer }, clips: { layer in
+            layer.masksToBounds ? layer.convert(layer.bounds, to: space) : nil
+        }))
     }
 
     func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {

@@ -31,6 +31,7 @@ public protocol LoomInputEvent: AnyObject {
     var rotation: Float { get }
     var keyCode: UInt16 { get }
     var isARepeat: Bool { get }
+    var characters: String? { get }
     var charactersIgnoringModifiers: String? { get }
 }
 

@@ -1,8 +1,7 @@
-import AppKit
 import LoomCore
 import LoomGeometry
 
-public final class LoomVariableBlur {
+extension LoomVariableBlur {
     typealias Fade = LoomVariableBlurMask.Fade
 
     struct MaskKey: Equatable {
@@ -12,22 +11,8 @@ public final class LoomVariableBlur {
         let scale: CGFloat
     }
 
-    static let layerName = "loom.variableBlur"
-    static let maskSourceName = "mask_source"
     private static let gradient = LoomVariableBlurMask.makeGradient(colorSpace: CGColorSpaceCreateDeviceRGB()) {
         CGColor(gray: 0, alpha: $0)
-    }
-
-    public static let backdropClass: CALayer.Type? = NSClassFromString("CABackdropLayer") as? CALayer.Type
-
-    public static func filter(_ name: String) -> NSObject? {
-        guard let cls = NSClassFromString("CAFilter"), let object = cls as AnyObject as? NSObjectProtocol else { return nil }
-        for selector in [Selector(("filterWithType:")), NSSelectorFromString("filterWithName:")] where object.responds(to: selector) {
-            if let result = object.perform(selector, with: name)?.takeUnretainedValue() as? NSObject {
-                return result
-            }
-        }
-        return nil
     }
 
     static func maskImage(height: CGFloat, edgeSize: CGFloat, fade: Fade, scale: CGFloat) -> CGImage? {
@@ -43,46 +28,8 @@ public final class LoomVariableBlur {
         return ctx.makeImage()
     }
 
-    let layer: CALayer
-    let radius: CGFloat
-    private let maskSource: CALayer?
-    private var maskKey: MaskKey?
-    private var mask: CGImage?
-
-    init?(radius: CGFloat) {
-        guard let cls = LoomVariableBlur.backdropClass else { return nil }
-        layer = cls.init()
-        layer.name = LoomVariableBlur.layerName
-        layer.anchorPoint = .zero
-        layer.delegate = LoomActionlessDelegate.shared
-        self.radius = radius
-        if #available(macOS 26.0, *) {
-            let source = CALayer()
-            source.name = LoomVariableBlur.maskSourceName
-            source.anchorPoint = .zero
-            source.delegate = LoomActionlessDelegate.shared
-            layer.addSublayer(source)
-            maskSource = source
-        } else {
-            maskSource = nil
-        }
-        applyFilter()
-    }
-
-    private func applyFilter() {
-        guard let blur = LoomVariableBlur.filter("variableBlur") else { return }
-        blur.setValue(radius, forKey: "inputRadius")
-        blur.setValue(true, forKey: "inputNormalizeEdges")
-        if maskSource != nil {
-            blur.setValue(LoomVariableBlur.maskSourceName, forKey: "inputSourceSublayerName")
-        } else {
-            guard let mask else { return }
-            blur.setValue(mask, forKey: "inputMaskImage")
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.filters = [blur]
-        CATransaction.commit()
+    convenience init?(radius: CGFloat) {
+        self.init(radius: radius, delegate: LoomActionlessDelegate.shared)
     }
 
     func update(size: CGSize, edgeSize: CGFloat, fade: Fade, scale: CGFloat, curve: LoomCurve?) {
@@ -91,14 +38,8 @@ public final class LoomVariableBlur {
             layer.setValue(backdropScale, forKey: "scale")
         }
         let key = MaskKey(height: size.height, edgeSize: min(size.height, max(1, edgeSize)), fade: fade, scale: scale)
-        if key != maskKey {
-            maskKey = key
-            mask = LoomVariableBlur.maskImage(height: key.height, edgeSize: key.edgeSize, fade: fade, scale: scale)
-            if let maskSource {
-                maskSource.contents = mask
-            } else {
-                applyFilter()
-            }
+        updateMask(key) {
+            LoomVariableBlur.maskImage(height: key.height, edgeSize: key.edgeSize, fade: fade, scale: scale)
         }
         let rect = CGRect(origin: .zero, size: size)
         for l in [layer, maskSource].compactMap({ $0 }) where l.bounds != rect {
@@ -153,32 +94,22 @@ struct LoomAlphaMorphology {
         self.limit = limit
         var chain: [NSObject] = []
         if plan.radius != 0 {
-            let name = plan.radius < 0 ? "CIMorphologyMinimum" : "CIMorphologyMaximum"
-            guard let f = CIFilter(name: name, parameters: [kCIInputRadiusKey: abs(plan.radius)]) else { return nil }
+            guard let f = LoomAlphaFilter.morphology(plan.radius) else { return nil }
             chain.append(f)
         }
         if plan.blur > 0 {
-            guard let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: plan.blur]) else { return nil }
+            guard let f = LoomAlphaFilter.blur(plan.blur) else { return nil }
             chain.append(f)
         }
-        let zero = CIVector(x: 0, y: 0, z: 0, w: 0)
-        func matrix(gain: CGFloat, bias: CIVector) -> CIFilter? {
-            CIFilter(name: "CIColorMatrix", parameters: [
-                "inputRVector": zero, "inputGVector": zero, "inputBVector": zero,
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: gain), "inputBiasVector": bias
-            ])
-        }
         if let ramp = plan.threshold {
-            guard let threshold = matrix(gain: ramp.gain, bias: CIVector(x: 0, y: 0, z: 0, w: ramp.bias)),
-                  let clamp = CIFilter(name: "CIColorClamp") else { return nil }
+            guard let threshold = LoomAlphaFilter.matrix(gain: ramp.gain, bias: ramp.bias), let clamp = LoomAlphaFilter.clamp() else { return nil }
             chain += [threshold, clamp]
         }
         guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
               let components = tint.converted(to: space, intent: .defaultIntent, options: nil)?.components,
               components.count == 4 else { return nil }
         let tintMatrix = plan.tintMatrix(alpha: components[3])
-        let bias = CIVector(x: components[0], y: components[1], z: components[2], w: tintMatrix.bias)
-        guard let color = matrix(gain: tintMatrix.gain, bias: bias) else { return nil }
+        guard let color = LoomAlphaFilter.matrix(gain: tintMatrix.gain, bias: tintMatrix.bias, red: components[0], green: components[1], blue: components[2]) else { return nil }
         chain.append(color)
         filters = chain
     }

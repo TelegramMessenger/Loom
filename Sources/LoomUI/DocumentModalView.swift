@@ -82,11 +82,11 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
         containerHost.frame = containerFrame
     }
 
-    override var retainWhilePresented: Bool { true }
-    override var passive: Bool { isPassivePreview }
-    override var blocksScroll: Bool { LoomDocumentModalViewPolicy.blocksScroll(redirectsMouse: redirectsMouse) }
+    public override var retainWhilePresented: Bool { true }
+    public override var passive: Bool { isPassivePreview }
+    public override var blocksScroll: Bool { LoomDocumentModalViewPolicy.blocksScroll(redirectsMouse: redirectsMouse) }
 
-    override func resize(from previous: CGSize) {
+    public override func resize(from previous: CGSize) {
         let newSize = bounds.size
         LoomDocumentModalView.joinRunLoopCommit()
         for (name, value) in LoomDocumentModalViewPolicy.resizeStateValues(size: newSize) {

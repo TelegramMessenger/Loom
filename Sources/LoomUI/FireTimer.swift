@@ -2,7 +2,7 @@ import AppKit
 import LoomCore
 
 final class FireTimerLayer: LoomLayer {
-    enum Event: String { case half, timeout }
+    typealias Event = FireTimerEvent
 
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "emitterPosition": NSNull(), "emitterCells": NSNull(), "birthRate": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "sublayers": NSNull(), "speed": NSNull(), "timeOffset": NSNull(), "beginTime": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
     static let sparkSide: CGFloat = 16
@@ -18,13 +18,13 @@ final class FireTimerLayer: LoomLayer {
         let cell = CAEmitterCell()
         cell.name = "spark"
         cell.contents = FireTimerLayer.spark
-        cell.birthRate = 60
-        cell.lifetime = 0.895
-        cell.lifetimeRange = 0.495
-        cell.velocity = 6.6
-        cell.velocityRange = 0.6
-        cell.emissionRange = 140 * .pi / 180
-        cell.alphaSpeed = -1.12
+        cell.birthRate = Float(FireTimerEmitter.rate)
+        cell.lifetime = Float(FireTimerEmitter.lifetime)
+        cell.lifetimeRange = Float(FireTimerEmitter.lifetimeRange)
+        cell.velocity = FireTimerEmitter.velocity
+        cell.velocityRange = FireTimerEmitter.velocityRange
+        cell.emissionRange = FireTimerEmitter.spread
+        cell.alphaSpeed = Float(-FireTimerEmitter.fade)
         return cell
     }()
 
@@ -41,40 +41,28 @@ final class FireTimerLayer: LoomLayer {
 
     struct Palette {
         let colors: [CGColor]
-        let components: [(CGFloat, CGFloat, CGFloat, CGFloat)?]
+        let mix: FireTimerBlend
 
         init(_ colors: [CGColor]) {
             self.colors = colors
-            components = colors.map { c in
+            mix = FireTimerBlend(colors.map { c in
                 guard let n = NSColor(cgColor: c)?.usingType(.componentBased), n.numberOfComponents >= 3 else { return nil }
-                return (n.redComponent, n.greenComponent, n.blueComponent, n.alphaComponent)
-            }
+                return SIMD4(Double(n.redComponent), Double(n.greenComponent), Double(n.blueComponent), Double(n.alphaComponent))
+            })
         }
 
-        func blend(_ progress: CGFloat) -> CGColor {
+        func blend(_ progress: Double) -> CGColor {
             guard colors.count > 1 else { return colors.first ?? CGColor(gray: 0, alpha: 1) }
-            let p = max(0, min(1, progress)) * CGFloat(colors.count - 1)
-            let i = min(Int(p), colors.count - 2)
-            let t = p - CGFloat(i)
-            guard let a = components[i], let b = components[i + 1] else { return colors[i] }
-            return CGColor(colorSpace: FireTimerLayer.device, components: [(1 - t) * a.0 + t * b.0, (1 - t) * a.1 + t * b.1, (1 - t) * a.2 + t * b.2, (1 - t) * a.3 + t * b.3]) ?? colors[i]
-        }
-
-        var perSecondStep: CGFloat {
-            var delta: CGFloat = 0
-            for i in 0 ..< max(0, components.count - 1) {
-                guard let a = components[i], let b = components[i + 1] else { continue }
-                delta = max(delta, abs(a.0 - b.0), abs(a.1 - b.1), abs(a.2 - b.2))
-            }
-            return delta * CGFloat(max(1, colors.count - 1))
+            let (index, color) = mix.at(progress)
+            guard let color else { return colors[index] }
+            return CGColor(colorSpace: FireTimerLayer.device, components: [CGFloat(color.x), CGFloat(color.y), CGFloat(color.z), CGFloat(color.w)]) ?? colors[index]
         }
     }
 
     static let device = CGColorSpaceCreateDeviceRGB()
 
     static func color(_ k: Key, _ palette: Palette, wall: Double) -> CGColor {
-        guard k.deadline.isFinite, k.deadline > 0, k.timeout > 0 else { return k.colors[0] }
-        return palette.blend(CGFloat(1 - (k.deadline.rounded(.down) - wall.rounded(.down)) / k.timeout))
+        FireTimerBlend.progress(deadline: k.deadline, timeout: k.timeout, wall: wall).map(palette.blend) ?? k.colors[0]
     }
 
     var discLayer: CALayer?
@@ -85,7 +73,7 @@ final class FireTimerLayer: LoomLayer {
     private var stopSparkFrames: (() -> Void)?
     let painter = FireTimerPainter()
     var key: Key?
-    private(set) var paused = false
+    var paused: Bool { state.paused }
     var clock: () -> Double = { Date().timeIntervalSince1970 }
     var mediaClock: () -> CFTimeInterval = CACurrentMediaTime {
         didSet { painter.setClock(mediaClock) }
@@ -95,8 +83,7 @@ final class FireTimerLayer: LoomLayer {
     var visible = false {
         didSet { if visible != oldValue { refresh() } }
     }
-    private var countdown = FireTimerCountdown()
-    private var sent: Set<Event> = []
+    private var state = FireTimerState()
     private var wake: DispatchSourceTimer?
     private(set) var wakeAt: Double?
     private(set) var moving = false
@@ -120,9 +107,7 @@ final class FireTimerLayer: LoomLayer {
     func reset() {
         key = nil
         onEvent = nil
-        paused = false
-        countdown = FireTimerCountdown()
-        sent = []
+        state = FireTimerState()
         disarm()
         painter.stop()
         discLayer?.isHidden = true
@@ -165,18 +150,10 @@ final class FireTimerLayer: LoomLayer {
     }
 
     func set(_ next: Key, paused: Bool, restart: Bool) {
-        let retimed = restart || key.map { $0.deadline != next.deadline || $0.timeout != next.timeout } ?? true
-        guard retimed || next != key || paused != self.paused else { return }
         let now = clock()
-        if retimed {
-            countdown.retime(paused: paused, at: now)
-            sent = []
-        } else if paused != self.paused {
-            countdown.setPaused(paused, at: now)
-        }
+        guard state.set(deadline: next.deadline, timeout: next.timeout, paused: paused, restart: restart, at: now) || next != key else { return }
         let was = key
         key = next
-        self.paused = paused
         if let was, still(was, next) {
             painter.retime(remaining: remaining(at: now), begin: convertTime(mediaClock(), from: nil), wall: now, key: next)
             arm()
@@ -191,14 +168,13 @@ final class FireTimerLayer: LoomLayer {
 
     var timed: Bool {
         guard let k = key else { return false }
-        return k.timeout > 0 && k.deadline > 0 && k.timeout.isFinite && !k.deadline.isNaN && k.lineWidth.isFinite && k.lineWidth > 0
+        return state.timed && k.lineWidth.isFinite && k.lineWidth > 0
     }
 
     var counting: Bool { timed && key?.deadline.isFinite == true }
 
     func remaining(at now: Double) -> Double {
-        guard timed, let k = key else { return 0 }
-        return countdown.remaining(deadline: k.deadline, timeout: k.timeout, at: now)
+        timed ? state.remaining(at: now) : 0
     }
 
     var currentShare: CGFloat {
@@ -303,7 +279,7 @@ final class FireTimerLayer: LoomLayer {
         if cellWidth != k.lineWidth {
             let cell = FireTimerLayer.cell.copy() as! CAEmitterCell
             cell.color = color
-            cell.scale = (k.lineWidth / 2 + 0.15) / FireTimerLayer.sparkSide
+            cell.scale = FireTimerEmitter.diameter(lineWidth: k.lineWidth) / FireTimerLayer.sparkSide
             em.emitterCells = [cell]
             cellWidth = k.lineWidth
         }
@@ -405,12 +381,12 @@ final class FireTimerLayer: LoomLayer {
     }
 
     func arm() {
-        guard visible, counting, let k = key else {
+        guard visible, counting else {
             disarm()
             return
         }
         let now = clock()
-        guard let due = FireTimerWake.due(now: now, deadline: k.deadline, timeout: k.timeout, remaining: remaining(at: now), hasEvents: onEvent != nil, halfSent: sent.contains(.half), timeoutSent: sent.contains(.timeout), paused: paused) else {
+        guard let due = state.due(at: now, hasEvents: onEvent != nil) else {
             disarm()
             return
         }
@@ -435,23 +411,14 @@ final class FireTimerLayer: LoomLayer {
 
     private func wakeUp() {
         wakeAt = nil
-        guard visible, counting, let k = key else { return }
-        let now = clock()
-        let events = FireTimerWake.events(now: now, deadline: k.deadline, timeout: k.timeout, remaining: remaining(at: now), hasEvents: onEvent != nil, halfSent: sent.contains(.half), timeoutSent: sent.contains(.timeout), paused: paused)
-        if events.half { fire(.half) }
-        if events.timeout { fire(.timeout) }
+        guard visible, counting else { return }
+        for event in state.events(at: clock(), hasEvents: onEvent != nil) { onEvent?(event) }
         arm()
     }
 
     private func holdEnded() {
         guard running, !moving, !holding else { return }
         refresh()
-    }
-
-    private func fire(_ event: Event) {
-        guard !sent.contains(event) else { return }
-        sent.insert(event)
-        onEvent?(event)
     }
 
     private func perform(_ event: Event) {
@@ -485,7 +452,7 @@ final class FireTimerPainter {
         }
 
         func delay(at elapsed: Double) -> Double? {
-            FireTimerPace.delay(remaining: left(at: elapsed), timeout: timeout, radius: Double(geometry.radius), scale: Double(scale), wall: wall + elapsed, colorCount: key.colors.count, perSecondStep: Double(palette.perSecondStep))
+            FireTimerPace.delay(remaining: left(at: elapsed), timeout: timeout, radius: Double(geometry.radius), scale: Double(scale), wall: wall + elapsed, colorCount: key.colors.count, perSecondStep: palette.mix.perSecondStep)
         }
     }
 

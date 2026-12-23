@@ -3929,7 +3929,7 @@ final class ScrollLayer: LoomLayer {
     private var appliedContentSize = CGSize.zero
     var contentStamp = LoomFollowStamp(serial: 0, at: 0)
     var minimalRevealActive = false
-    weak var pendingRevealFlash: CALayer?
+    weak var pendingRevealFlash: LoomHostLayer?
 
     override func commonInit() {
         super.commonInit()
@@ -4255,7 +4255,7 @@ final class ScrollLayer: LoomLayer {
         glideReach = 0
         glideBehind = 0
         clearGlideLead()
-        for key in content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) || key.hasPrefix(LoomView.revealKey) {
+        for key in content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) || key.hasPrefix(LoomRevealMotion.key) {
             content.removeAnimation(forKey: key)
             mirror?.removeAnimation(forKey: key)
             followHub?.note(self)
@@ -4367,6 +4367,54 @@ public enum LoomScrollIndicator {
     }
 
     public static var style: Style?
+}
+
+final class WaveformPlayedLayer: CALayer {
+    private(set) var draws = 0
+    var drawing = WaveformLayer.Drawing()
+    var inside: CGPath?
+    var coverage: CGImage?
+
+    override init() {
+        super.init()
+        needsDisplayOnBoundsChange = true
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+
+    override func action(forKey event: String) -> CAAction? {
+        NSNull()
+    }
+
+    override func draw(in ctx: CGContext) {
+        draws += 1
+        guard let inside, bounds.width > 0, bounds.height > 0 else { return }
+        orientWaveform(ctx)
+        WaveformLayer.fill(ctx, inside, drawing.played, coverage: coverage, in: bounds)
+    }
+}
+
+extension CALayer {
+    func orientWaveform(_ ctx: CGContext) {
+        if !contentsAreFlipped() {
+            ctx.translateBy(x: 0, y: bounds.height)
+            ctx.scaleBy(x: 1, y: -1)
+        }
+    }
+}
+
+final class LetterLayer: CALayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class LoomBakedGlassLayer: CALayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
 open class SimpleLayer: CALayer {

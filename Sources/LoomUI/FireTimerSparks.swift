@@ -41,7 +41,7 @@ final class FireTimerSparks {
         context.scaleBy(x: scale, y: -scale)
         context.translateBy(x: 0, y: -size.height)
         context.setFillColor(color)
-        let diameter = lineWidth / 2 + 0.15
+        let diameter = FireTimerEmitter.diameter(lineWidth: lineWidth)
         let radius = diameter / 2
         for particle in particles {
             context.setAlpha(particle.opacity(at: time))

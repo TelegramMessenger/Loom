@@ -20,6 +20,17 @@ struct LoomMediaScrollGeometry {
     }
 }
 
+extension LoomMediaScrollGeometry {
+    init<Layer: AnyObject>(above scroll: Layer, upTo root: Layer?, parent: (Layer) -> Layer?, clips: (Layer) -> CGRect?) {
+        self.init()
+        var ancestor = parent(scroll)
+        while let layer = ancestor, layer !== root {
+            if let rect = clips(layer) { clip(to: rect) }
+            ancestor = parent(layer)
+        }
+    }
+}
+
 enum LoomMediaScrollPolicy {
     static func pruneRaisedDecision(live: Bool, empty: @autoclosure () -> Bool) -> Bool {
         !live && empty()

@@ -170,3 +170,40 @@ extension ScrollLayer {
         glideChanged?()
     }
 }
+
+extension ScrollLayer {
+    func cancelReveal(keepMotion: Bool = false) {
+        guard revealFrom != nil else { return }
+        revealFrom = nil
+        minimalRevealActive = false
+        pendingRevealFlash?.removeFromSuperlayer()
+        pendingRevealFlash = nil
+        if !keepMotion {
+            for key in content.animationKeys() ?? [] where key.hasPrefix(LoomRevealMotion.key) {
+                content.removeAnimation(forKey: key)
+                mirror?.removeAnimation(forKey: key)
+                followHub?.note(self)
+            }
+            for sub in content.sublayers ?? [] where sub.zPosition == 1 {
+                for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix + LoomRevealMotion.key) { sub.removeAnimation(forKey: key) }
+            }
+        }
+        lastOffset = CGPoint(x: -1, y: -1)
+    }
+
+    func installReveal(from p0: CGFloat, to target: CGFloat, near: Bool, offset: CGFloat, serial: Int, completion: @escaping () -> Void) {
+        let a = LoomRevealMotion.position(near: near)
+        let s = max(1, contentsScale)
+        a.fromValue = NSValue(point: CGPoint(x: 0, y: (p0 * s).rounded() / s - (-target * s).rounded() / s))
+        a.toValue = NSValue(point: .zero)
+        a.isAdditive = true
+        a.isRemovedOnCompletion = true
+        a.delegate = LoomAnimationCompletion { [weak self] _ in
+            guard let self, revealFrom != nil, !(content.animationKeys() ?? []).contains(where: { $0.hasPrefix(LoomRevealMotion.key) }) else { return }
+            pendingRevealFlash = nil
+            cancelReveal()
+            completion()
+        }
+        installNavigation(a, bottom: false, target: offset, key: LoomRevealMotion.key + String(serial))
+    }
+}

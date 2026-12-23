@@ -2,6 +2,7 @@ use gpui::App;
 use image::{RgbaImage, imageops};
 use safer_ffi::prelude::*;
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::HashMap,
     io::Cursor,
@@ -253,12 +254,15 @@ fn resolve(name: &str, base: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn decode_image(bytes: &[u8]) -> Option<RgbaImage> {
-    let reader = || image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok();
-    let (width, height) = reader()?.into_dimensions().ok()?;
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let format = reader.format()?;
+    let (width, height) = reader.into_dimensions().ok()?;
     if width == 0 || height == 0 || width > SIDE_LIMIT || height > SIDE_LIMIT {
         return None;
     }
-    Some(reader()?.decode().ok()?.into_rgba8())
+    let mut decoder = image::ImageReader::new(Cursor::new(bytes));
+    decoder.set_format(format);
+    Some(decoder.decode().ok()?.into_rgba8())
 }
 
 fn load(path: &Path) -> Option<RgbaImage> {
@@ -280,7 +284,11 @@ fn fit(width: u32, height: u32, side: u32) -> Option<(u32, u32, u32, u32)> {
 
 fn pixels(image: &RgbaImage, side: u32) -> Option<Vec<u8>> {
     let (w, h, left, top) = fit(image.width(), image.height(), side)?;
-    let resized = if (w, h) == (image.width(), image.height()) { image.clone() } else { imageops::resize(image, w, h, imageops::FilterType::Lanczos3) };
+    let resized = if (w, h) == (image.width(), image.height()) {
+        Cow::Borrowed(image)
+    } else {
+        Cow::Owned(imageops::resize(image, w, h, imageops::FilterType::Lanczos3))
+    };
     let mut bytes = vec![0u8; side as usize * side as usize * 4];
     for (x, y, pixel) in resized.enumerate_pixels() {
         let at = ((top + y) as usize * side as usize + (left + x) as usize) * 4;
@@ -774,5 +782,22 @@ mod tests {
         std::mem::swap(&mut *mask, &mut info.hbmMask);
         let bitmap = color.GetObject().unwrap();
         assert_eq!((bitmap.bmWidth, bitmap.bmHeight, bitmap.bmBitsPixel), (side as i32, side as i32, 32));
+    }
+
+    #[test]
+    fn exact_size_icon_decodes_and_converts_without_resizing() {
+        let side = 32;
+        let mut source = RgbaImage::from_pixel(side, side, image::Rgba([10, 20, 30, 255]));
+        source.put_pixel(0, 0, image::Rgba([255, 0, 128, 200]));
+        let mut bytes = Vec::new();
+        source
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        let decoded = decode_image(&bytes).unwrap();
+        assert_eq!(decoded.dimensions(), (side, side));
+        let bgra = pixels(&decoded, side).unwrap();
+        assert_eq!(bgra.len(), side as usize * side as usize * 4);
+        assert_eq!(&bgra[0..4], &[128, 0, 255, 200]);
+        assert_eq!(&bgra[bgra.len() - 4..], &[30, 20, 10, 255]);
     }
 }

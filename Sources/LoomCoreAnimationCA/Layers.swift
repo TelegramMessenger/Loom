@@ -1,11 +1,111 @@
+import Foundation
 import LoomCoreAnimation
 import QuartzCore
+
+public enum LoomPlainLayer {
+    public static func make() -> CALayer { CALayer() }
+}
 
 public enum LoomPlaneLayer {
     public static func make() -> CALayer {
         let layer = CALayer()
         layer.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
         return layer
+    }
+}
+
+public enum LoomBlur {
+    public static let keyPath = LoomBlurFilter.keyPath
+    public static let animationKey = "loom.blur"
+    public static let keyframeKey = "loom.kf.blur"
+
+    public static func filter(_ radius: CGFloat) -> NSObject { LoomBlurFilter.make(radius) }
+
+    public static func radius(_ layer: CALayer) -> CGFloat {
+        guard layer.filters?.isEmpty == false, let n = layer.value(forKeyPath: keyPath) as? NSNumber else { return 0 }
+        return CGFloat(n.doubleValue)
+    }
+
+    public static func shownRadius(_ layer: CALayer) -> CGFloat {
+        guard layer.animation(forKey: animationKey) != nil || layer.animation(forKey: keyframeKey) != nil, let p = layer.presentation() else { return radius(layer) }
+        return radius(p)
+    }
+
+    public static func basic(from: CGFloat, to: CGFloat, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: keyPath)
+        a.fromValue = NSNumber(value: Double(from))
+        a.toValue = NSNumber(value: Double(to))
+        a.duration = duration
+        a.timingFunction = timing
+        return a
+    }
+}
+
+public final class LoomVariableBlur {
+    public static let layerName = "loom.variableBlur"
+    public static let maskSourceName = "mask_source"
+    public static let backdropClass: CALayer.Type? = NSClassFromString("CABackdropLayer") as? CALayer.Type
+
+    public static func filter(_ name: String) -> NSObject? {
+        guard let cls = NSClassFromString("CAFilter"), let object = cls as AnyObject as? NSObjectProtocol else { return nil }
+        for selector in [Selector(("filterWithType:")), NSSelectorFromString("filterWithName:")] where object.responds(to: selector) {
+            if let result = object.perform(selector, with: name)?.takeUnretainedValue() as? NSObject {
+                return result
+            }
+        }
+        return nil
+    }
+
+    public let layer: CALayer
+    public let radius: CGFloat
+    public let maskSource: CALayer?
+    private var maskKey: (any Equatable)?
+    private var mask: CGImage?
+
+    public init?(radius: CGFloat, delegate: CALayerDelegate) {
+        guard let cls = LoomVariableBlur.backdropClass else { return nil }
+        layer = cls.init()
+        layer.name = LoomVariableBlur.layerName
+        layer.anchorPoint = .zero
+        layer.delegate = delegate
+        self.radius = radius
+        if #available(macOS 26.0, *) {
+            let source = CALayer()
+            source.name = LoomVariableBlur.maskSourceName
+            source.anchorPoint = .zero
+            source.delegate = delegate
+            layer.addSublayer(source)
+            maskSource = source
+        } else {
+            maskSource = nil
+        }
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        guard let blur = LoomVariableBlur.filter("variableBlur") else { return }
+        blur.setValue(radius, forKey: "inputRadius")
+        blur.setValue(true, forKey: "inputNormalizeEdges")
+        if maskSource != nil {
+            blur.setValue(LoomVariableBlur.maskSourceName, forKey: "inputSourceSublayerName")
+        } else {
+            guard let mask else { return }
+            blur.setValue(mask, forKey: "inputMaskImage")
+        }
+        LoomLayerTransaction.still {
+            layer.filters = [blur]
+        }
+    }
+
+    public func updateMask<Key: Equatable>(_ key: Key, makeImage: () -> CGImage?) {
+        guard key != (maskKey as? Key) else { return }
+        maskKey = key
+        mask = makeImage()
+        if let maskSource {
+            maskSource.contents = mask
+        } else {
+            applyFilter()
+        }
     }
 }
 

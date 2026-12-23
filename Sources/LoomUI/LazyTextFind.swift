@@ -1,18 +1,6 @@
 import Foundation
 import LoomCore
 
-public struct LoomTextFindProjection {
-    public var localize: ((String, [Value]) -> String?)?
-    public var evaluate: ((String, [Value]) -> Value?)?
-    public var image: ((String) -> LoomPixelImage?)?
-
-    public init(localize: ((String, [Value]) -> String?)? = nil, evaluate: ((String, [Value]) -> Value?)? = nil, image: ((String) -> LoomPixelImage?)? = nil) {
-        self.localize = localize
-        self.evaluate = evaluate
-        self.image = image
-    }
-}
-
 public struct LoomTextFindLocation: Hashable {
     fileprivate let list: ObjectIdentifier
     fileprivate let key: Value
@@ -42,11 +30,8 @@ public final class LoomLazyTextSearch {
     private weak var view: LoomView?
     private weak var list: Element?
     private weak var runtime: LoomRuntime?
-    private let state: [Value]
-    private let stateNames: [String]
-    private let width: CGFloat
+    private let scope: LoomTextFindScope
     private let themeIdentity: Int
-    private let displayOrder: [Int]?
     private let visibilityGeneration: UInt64
     private let viewSize: CGSize
     private let query: String
@@ -58,11 +43,8 @@ public final class LoomLazyTextSearch {
         self.view = view
         self.list = list
         self.runtime = view.runtime
-        self.stateNames = view.runtime.textProjectionSlots(for: list).map { view.runtime.document.state[$0].name }
-        self.state = stateNames.map { view.runtime.value(of: $0) ?? .null }
-        self.width = list.layoutParent!.frame.width - list.layoutParent!.style.padding.horizontal
+        self.scope = LoomTextFindScope(of: list, in: view.runtime)
         self.themeIdentity = view.theme.identity
-        self.displayOrder = list.displayOrder
         self.visibilityGeneration = view.textVisibilityGeneration
         self.viewSize = view.bounds.size
         self.query = query
@@ -118,10 +100,10 @@ public final class LoomLazyTextSearch {
             textSystem.sharedBoxes = nil
             textSystem.scale = view.renderer.scale
             let layout = LayoutEngine(measurer: textSystem)
-            let size = layout.size(root, CGSize(width: width, height: .infinity))
+            let size = layout.size(root, CGSize(width: scope.width, height: .infinity))
             guard size.width.isFinite, size.height.isFinite, size.height > 0, size.height <= 32_768 else { buffer.markOmitted(); continue }
-            layout.place(root, CGRect(x: 0, y: 0, width: width, height: size.height))
-            let renderer = Renderer(theme: projectionTheme, offscreen: CGSize(width: width, height: size.height))
+            layout.place(root, CGRect(x: 0, y: 0, width: scope.width, height: size.height))
+            let renderer = Renderer(theme: projectionTheme, offscreen: CGSize(width: scope.width, height: size.height))
             renderer.scale = view.renderer.scale
             renderer.textSystem = textSystem
             renderer.flattenRows = false
@@ -218,29 +200,13 @@ public final class LoomLazyTextSearch {
               !view.isHiddenOrHasHiddenAncestor, view.interactionHidden.isEmpty,
               view.theme.identity == themeIdentity,
               view.textVisibilityGeneration == visibilityGeneration, view.bounds.size == viewSize,
-              !list.isInactiveAlternative, list.rowCount == totalRows, list.displayOrder == displayOrder, let parent = list.layoutParent,
-              parent.frame.width - parent.style.padding.horizontal == width,
-              stateNames.map({ runtime.value(of: $0) ?? .null }) == state else {
+              scope.holds(for: list, in: runtime) else {
             buffer.invalidate()
             releaseSelection()
             matches.removeAll()
             return false
         }
-        var ancestor: Element? = list
-        while let element = ancestor {
-            guard !element.style.hidden, element.style.opacity > 0, !element.isPager else {
-                buffer.invalidate()
-                releaseSelection()
-                matches.removeAll()
-                return false
-            }
-            if element === runtime.root { return true }
-            ancestor = element.parent
-        }
-        buffer.invalidate()
-        releaseSelection()
-        matches.removeAll()
-        return false
+        return true
     }
 
     private func supports(_ root: Element) -> Bool {
@@ -307,55 +273,11 @@ public final class LoomLazyTextSearch {
     }
 }
 
-private final class LoomFindProjectionEnvironment: LoomEnvironment {
-    let functions: [String]
-    let projection: LoomTextFindProjection
-    let loomLocale: Locale
-    let loomTimeZone: TimeZone
-    var unsupported = false
-
-    init(functions: [String], projection: LoomTextFindProjection, live: LoomEnvironment?) {
-        self.functions = functions
-        self.projection = projection
-        loomLocale = live?.loomLocale ?? LoomEnvironmentDefaults.locale
-        loomTimeZone = live?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
-    }
-
-    func localized(_ key: String) -> String {
-        guard let result = projection.localize?(key, []) else { unsupported = true; return key }
-        return result
-    }
-
-    func formatted(_ key: String, _ args: [Value]) -> String? {
-        guard let result = projection.localize?(key, args) else { unsupported = true; return nil }
-        return result
-    }
-
-    func imageSize(_ name: String) -> CGSize? {
-        unsupported = true
-        return nil
-    }
-
-    func host(_ index: Int32, _ args: [Value]) -> Value {
-        guard functions.indices.contains(Int(index)), let result = projection.evaluate?(functions[Int(index)], args) else { unsupported = true; return .null }
-        return result
-    }
-}
-
 extension LoomView {
     public func makeTextSearch(in list: Element, query: String, projection: LoomTextFindProjection = LoomTextFindProjection()) -> LoomLazyTextSearch? {
         precondition(Thread.isMainThread)
         guard trust == .app, !hasPendingUpdate, !isHiddenOrHasHiddenAncestor, interactionHidden.isEmpty,
-              list.isLazy, !list.isInactiveAlternative, list.layoutParent?.kind == .list, !list.isLazyGrid,
-              !runtime.hasLazyRowResources else { return nil }
-        var ancestor: Element? = list
-        while let element = ancestor {
-            let style = element.style
-            guard !style.hidden, style.opacity > 0, !element.isPager, !style.hasNonShapeEffects, (!style.clip || element.kind.isScroll),
-                  style.scale == 1, style.scaleX == 1, style.scaleY == 1, style.rotation == 0 else { return nil }
-            if element === runtime.root { return LoomLazyTextSearch(view: self, list: list, query: query, projection: projection) }
-            ancestor = element.parent
-        }
-        return nil
+              LoomTextFindScope.canSearch(list, in: runtime) else { return nil }
+        return LoomLazyTextSearch(view: self, list: list, query: query, projection: projection)
     }
 }

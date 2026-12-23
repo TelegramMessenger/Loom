@@ -22,6 +22,7 @@ final class InputEventStub: LoomInputEvent {
     var rotation: Float = 0
     var keyCode: UInt16 = 0
     var isARepeat = false
+    var characters: String?
     var charactersIgnoringModifiers: String?
 
     init(dx: CGFloat = 0, dy: CGFloat = 0, phase: LoomEventPhase = [], momentum: LoomEventPhase = [], at time: TimeInterval = 0) {

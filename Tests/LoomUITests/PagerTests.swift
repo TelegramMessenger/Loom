@@ -70,7 +70,7 @@ final class PagerTests: XCTestCase {
     func element(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
     func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? .nan }
     func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
-    func spring(_ pager: Element) -> CASpringAnimation? { (pager.renderObject as? ScrollLayer)?.content.animation(forKey: LoomView.revealKey) as? CASpringAnimation }
+    func spring(_ pager: Element) -> CASpringAnimation? { (pager.renderObject as? ScrollLayer)?.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation }
     func waitUntil(_ condition: () -> Bool, timeout: Double = 5, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline {

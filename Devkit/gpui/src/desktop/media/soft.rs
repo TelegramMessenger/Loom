@@ -63,11 +63,19 @@ impl Media {
 
     pub(super) fn retire_soft(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
         self.soft.retain_mut(|soft| {
-            let (used, unused) = std::mem::take(&mut soft.images).into_iter().partition(|known| known.used);
-            soft.images = used;
-            retired.extend(unused.into_iter().map(|known: SoftImage| known.image));
-            for known in &mut soft.images {
-                known.used = false;
+            let mut keep = 0;
+            let len = soft.images.len();
+            for index in 0..len {
+                if soft.images[index].used {
+                    soft.images[index].used = false;
+                    if keep != index {
+                        soft.images.swap(keep, index);
+                    }
+                    keep += 1;
+                }
+            }
+            for known in soft.images.drain(keep..) {
+                retired.push(known.image);
             }
             !soft.images.is_empty()
         });
@@ -226,5 +234,37 @@ mod tests {
         reset();
         stage::reset();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn retire_soft_preserves_order_and_capacity_without_reallocating() {
+        let mut media = Media { pixels: Some(Pixmap::from_rgba(1, 1, vec![200, 100, 50, 255])), ..Media::default() };
+        let shape = blur::Shape::new([100., 100.], [0., 0., 100., 100.], 10.).unwrap();
+        let mut retired = Vec::new();
+        let a = media.soften(shape, (0, 100)).unwrap();
+        let b = media.soften(shape, (0, 150)).unwrap();
+        let c = media.soften(shape, (0, 200)).unwrap();
+        let d = media.soften(shape, (0, 255)).unwrap();
+        let (ptr, cap) = (media.soft[0].images.as_ptr(), media.soft[0].images.capacity());
+        media.soft[0].images[1].used = false;
+        media.retire_soft(&mut retired);
+        assert_eq!(media.soft[0].images.as_ptr(), ptr);
+        assert_eq!(media.soft[0].images.capacity(), cap);
+        assert_eq!(retired.len(), 1);
+        assert!(Arc::ptr_eq(&retired[0], &b));
+        let kept: Vec<_> = media.soft[0].images.iter().map(|known| known.image.clone()).collect();
+        assert_eq!(kept.len(), 3);
+        assert!(Arc::ptr_eq(&kept[0], &a));
+        assert!(Arc::ptr_eq(&kept[1], &c));
+        assert!(Arc::ptr_eq(&kept[2], &d));
+        for _ in 0..8 {
+            for known in &mut media.soft[0].images {
+                known.used = true;
+            }
+            media.retire_soft(&mut retired);
+            assert_eq!(media.soft[0].images.as_ptr(), ptr);
+            assert_eq!(media.soft[0].images.capacity(), cap);
+            assert_eq!(retired.len(), 1);
+        }
     }
 }
