@@ -2239,6 +2239,7 @@ public final class LoomRuntime {
     private var selectorSeen: [Int: Value] = [:]
     private var pending = UpdateResult()
     private var pendingAnimation: Double = 0
+    private var actionAnimation: Double = 0
     private var pendingAnimationCurve: LoomCurve?
     private let exprs: [Expr]
     private var fusedExprs: [Expr] = []
@@ -3799,8 +3800,16 @@ public final class LoomRuntime {
             if trust < .app { beginRestrictedAction() }
         }
         var locals = locals
+        let animation = actionAnimation
         run(ops, locals: &locals)
-        if !outer { running = false }
+        if !outer {
+            running = false
+            discardUnusedAnimation(since: animation)
+        }
+    }
+
+    private func discardUnusedAnimation(since previous: Double) {
+        if !hasPendingChanges { actionAnimation = min(actionAnimation, previous) }
     }
 
     public static let actionStepLimit = 100_000
@@ -4172,7 +4181,7 @@ public final class LoomRuntime {
             guard actionCanProceed() else { return }
             switch op {
             case let .animate(d, inner):
-                pendingAnimation = max(pendingAnimation, Double(d) / 1000)
+                actionAnimation = max(actionAnimation, Double(d) / 1000)
                 run(inner, locals: &locals)
             case let .ifElse(c, t, o):
                 run(eval(c, locals).isTruthy ? t : o, locals: &locals)
@@ -4232,7 +4241,13 @@ public final class LoomRuntime {
             actionSteps = 0
             if trust < .app { beginRestrictedAction() }
         }
-        defer { if !outer { running = false } }
+        let animation = actionAnimation
+        defer {
+            if !outer {
+                running = false
+                discardUnusedAnimation(since: animation)
+            }
+        }
         var current = startAction
         #if DEBUG || LOOM_DIAGNOSTICS
         var canPause = debugEntry
@@ -4280,7 +4295,7 @@ public final class LoomRuntime {
             guard actionCanProceed() else { return .aborted }
             switch op {
             case let .animate(d, inner):
-                pendingAnimation = max(pendingAnimation, Double(d) / 1000)
+                actionAnimation = max(actionAnimation, Double(d) / 1000)
                 let base = locals.count
                 let r = runAsyncOps(inner, locals: &locals, exclusiveKey: exclusiveKey)
                 guard case .finished = r else { return r }
@@ -4586,12 +4601,13 @@ public final class LoomRuntime {
         if !valueChanges.isEmpty { runValueChanges() }
         var result = UpdateResult()
         swap(&result, &pending)
-        result.animation = pendingAnimation
+        result.animation = max(pendingAnimation, actionAnimation)
         if var curve = pendingAnimationCurve, result.animation > 0 {
             curve.duration = result.animation
             result.animationCurve = curve
         }
         pendingAnimation = 0
+        actionAnimation = 0
         pendingAnimationCurve = nil
         return result
     }
