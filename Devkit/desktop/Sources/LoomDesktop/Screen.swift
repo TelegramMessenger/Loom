@@ -116,7 +116,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var documentLiveScrollOffset: CGFloat = 0
     var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
-    private var initialFieldText: [String: String] = [:]
+    private var pendingFieldText: [String: String] = [:]
     private var shown = false
     private var drawing = false
     private weak var frameRoot: Screen?
@@ -166,6 +166,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private(set) lazy var physicsSimulation = makePhysics()
     private var syncedBodies: BodySyncStamp?
     private var secretInputs: [String: DesktopSecretInput] = [:]
+    private var refreshingInputs = false
     private(set) lazy var sound = LoomAudioPlugin.applies(to: document) ? LoomAudioPlugin(view: self) : nil
     private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
     #endif
@@ -321,7 +322,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         child.sizedBy = self
         child.follow(scale: scale)
         child.session.engine.scale = CGFloat(scale)
-        return child.session.size(maxWidth: offered.width)
+        let result = child.session.size(maxWidth: offered.width)
+        child.syncInputs()
+        return result
     }
 
     private func dress(_ state: Value?) {
@@ -435,47 +438,43 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if parent == nil { GlassSetting.report() }
         stepSlides(at: time)
         stepEdge()
-        var root = session.layout(in: size)
-        if !initialFieldText.isEmpty {
-            for (name, text) in initialFieldText { painter.texts[textKey(name)] = text }
-            initialFieldText.removeAll()
-        }
-        let scrolling = scrollActions.update(self, session: session, size: size, time: time)
-        if followBar() { root = session.layout(in: size) }
+        var root = layout(in: size)
+        let scrolling = scrollActions.update(self, session: session, time: time)
+        if followBar() { root = layout(in: size) }
         if let e = unrevealed {
             unrevealed = nil
             if e === painter.field?.element || e === painter.timeEntry?.element || e === focused {
                 reveal(e, pages: false)
-                root = session.layout(in: size)
+                root = layout(in: size)
             }
         }
         if documentLiveScroll != nil {
             if liveScrollRests { endLiveScroll() } else { followLiveScroll() }
-            root = runtime.hasPendingChanges ? session.layout(in: size) : runtime.root
+            root = runtime.hasPendingChanges ? layout(in: size) : runtime.root
         }
         for _ in 0..<4 {
             let appeared = session.runAppearanceHandlers(), cleared = clearQueries(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
             guard appeared || cleared || measured else { break }
-            root = session.layout(in: size)
+            root = layout(in: size)
         }
         if let field = leaving {
             leaving = nil
             if painter.field === field {
                 focus(nil)
-                root = session.layout(in: size)
+                root = layout(in: size)
             }
         }
         if let wanted = wantedFocus, hasKeyboard() {
             wantedFocus = nil
-            if focusField(wanted.id, selectAll: wanted.selectAll) { root = session.layout(in: size) }
+            if focusField(wanted.id, selectAll: wanted.selectAll) { root = layout(in: size) }
         }
         if !wantedShakes.isEmpty {
             let wanted = wantedShakes
             wantedShakes = [:]
             for (id, silent) in wanted { shake(id, silent: silent) }
-            root = session.layout(in: size)
+            root = layout(in: size)
         }
-        if startSlides(at: time) { root = session.layout(in: size) }
+        if startSlides(at: time) { root = layout(in: size) }
         checkReorder()
         if let e = focused, !LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) { focused = nil }
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
@@ -492,7 +491,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if !fieldIsVisible(e) || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
         }
         if let field = painter.field {
-            if !field.ownsInput || field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
+            if field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
                 focus(nil)
             } else {
                 let changed = field.sync()
@@ -507,15 +506,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
         if tokens != tokenState {
             dress(tokens)
-            if !themeListeners.isEmpty { root = session.layout(in: size) }
+            if !themeListeners.isEmpty { root = layout(in: size) }
         }
-        #if os(Linux) || os(Windows)
-        var count: Int
-        repeat {
-            count = secretInputs.count
-            for input in secretInputs.values { input.refresh() }
-        } while secretInputs.count != count
-        #endif
         painter.tabs?.sync(self)
         let swiping = painter.swipes.update(root: root)
         if parent == nil {
@@ -605,12 +597,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         session.engine.scale = CGFloat(scale)
         session.engine.holdsHiddenPages = false
         let viewport = CGSize(width: width, height: shown ? size.height : limit)
-        var root = session.layout(in: viewport)
+        var root = layout(in: viewport)
         let list = topList(root)
         if let list, !list.hasStyleContentInsets, list.contentInsetTop != inset {
             list.contentInsetTop = inset
             list.invalidateLayout()
-            root = session.layout(in: viewport)
+            root = layout(in: viewport)
         }
         return (session.engine.size(root, CGSize(width: width, height: .infinity)).height, list)
     }
@@ -1088,7 +1080,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard reorder.drag.phase == .dragging else { return }
         autoscroll(reorder, p)
         reorder.follow(p, at: clock.now)
-        reorder.moveHole(under: p, in: size, at: clock.now)
+        reorder.moveHole(under: p, in: self, at: clock.now)
     }
 
     private func autoscroll(_ reorder: Reorder, _ p: CGPoint) {
@@ -1136,7 +1128,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.reorder = nil
         reorder.cancelHold?()
         guard reorder.drag.isActive else { return cancelled }
-        reorder.revert(in: size)
+        reorder.revert(in: self)
         loom_host_redraw()
         return true
     }
@@ -1147,7 +1139,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         layOut()
     }
 
-    func layOut() { _ = session.layout(in: size) }
+    func layOut() { relayout() }
 
     private func checkReorder() {
         guard let reorder = painter.reorder else { return }
@@ -2372,7 +2364,34 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return e
     }
 
-    func relayout() { _ = session.layout(in: size) }
+    private func layout(in viewport: CGSize) -> Element {
+        let root = session.layout(in: viewport)
+        syncInputs()
+        return root
+    }
+
+    private func syncInputs() {
+        if let field = painter.field, !field.ownsInput || !fieldIsVisible(field.element) { focus(nil) }
+        guard shown else { return }
+        for (name, text) in pendingFieldText {
+            guard let key = textKey(name) else { continue }
+            pendingFieldText[name] = nil
+            setText(key, text)
+        }
+        #if os(Linux) || os(Windows)
+        guard !secretInputs.isEmpty else { return }
+        let nested = refreshingInputs
+        refreshingInputs = true
+        defer { refreshingInputs = nested }
+        var count: Int
+        repeat {
+            count = secretInputs.count
+            for input in secretInputs.values { input.refresh(canAttach: !nested) }
+        } while secretInputs.count != count
+        #endif
+    }
+
+    func relayout() { _ = layout(in: size) }
 
     func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
         guard let action = pager.style.onPage else { return }
@@ -2463,7 +2482,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func layoutChanges() {
         guard runtime.hasPendingChanges else { return }
         keepElements()
-        _ = session.layout(in: size)
+        _ = layout(in: size)
     }
 
     private func settleEntry(_ e: Element) -> Bool {
@@ -2688,23 +2707,33 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func holds(_ key: String) -> Bool { input(key) != nil }
 
-    private func textKey(_ name: String) -> FieldTexts.Key {
-        guard shown, let e = input(name) else { return .secret(name) }
+    private func textKey(_ name: String) -> FieldTexts.Key? {
+        #if os(Linux) || os(Windows)
+        if secretInputs[name] != nil { return .secret(name) }
+        #endif
+        guard shown, let e = input(name) else { return nil }
         return e.style.secretField == name ? .secret(name) : .id(name)
     }
 
-    func text(_ key: String) -> String { initialFieldText[key] ?? painter.texts[textKey(key)] }
+    func text(_ key: String) -> String {
+        pendingFieldText[key] ?? textKey(key).map { painter.texts[$0] } ?? ""
+    }
 
     func setText(_ key: String, _ text: String, caret: Int? = nil) {
-        guard shown else {
-            initialFieldText[key] = text
+        guard let target = textKey(key) else {
+            pendingFieldText[key] = text
             return
         }
-        setText(textKey(key), text, caret: caret)
+        pendingFieldText[key] = nil
+        setText(target, text, caret: caret)
     }
 
     func setText(_ key: FieldTexts.Key, _ text: String, caret: Int? = nil) {
-        painter.texts[key] = text
+        if case let .secret(name) = key, shown, let e = input(name, secretOnly: true) {
+            painter.texts[key] = FieldTexts.value(text, for: e)
+        } else {
+            painter.texts[key] = text
+        }
         loom_host_redraw()
         guard let field = painter.field, let e = field.element, FieldTexts.key(e) == key else { return }
         _ = field.sync()
@@ -2946,7 +2975,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func publish() {
         if let entry = painter.timeEntry { return loom_host_field(entry.session, "", true, 0, 0, .max, .max, 0, 0, 0, 0) }
         if painter.field == nil, parent != nil || nested.values.contains(where: \.editing) { return }
-        let e = painter.field?.element, edit = painter.field?.edit, secure = e.map { Field.secret($0) || KeyEntry.holds($0) } ?? false
+        let e = painter.field?.element, edit = painter.field?.edit, secure = painter.field?.ownsInput == false || (e.map { Field.secret($0) || KeyEntry.holds($0) } ?? false)
         let marked = edit?.marked, none = UInt32.max
         let caret = painter.field.flatMap { self.caret($0.session, $0.edit.selection) } ?? CGRect.zero
         loom_host_field(painter.field?.session ?? 0, secure ? "" : edit?.text ?? "", secure, UInt32(edit?.anchor ?? 0), UInt32(edit?.caret ?? 0),
@@ -3226,7 +3255,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let changed = runtime.hasPendingChanges
         if changed {
             keepElements()
-            _ = session.layout(in: size)
+            _ = layout(in: size)
         }
         guard let field = painter.field, field.element.map(Field.opens) == true, fieldIsVisible(field.element) else { return false }
         if changed, field.sync() {
@@ -3589,7 +3618,7 @@ extension Screen: LoomSecretFieldHost {
         if let input = secretInputs[name] { return input.field }
         let input = DesktopSecretInput(screen: self, name: name)
         secretInputs[name] = input
-        if shown && !drawing { input.refresh() }
+        if shown && !drawing { syncInputs() }
         return input.field
     }
 }

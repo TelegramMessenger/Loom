@@ -21,6 +21,10 @@ final class FieldTexts {
         return s.binding == nil && s.onChange == nil && !s.id.isEmpty ? .id(s.id) : nil
     }
 
+    static func value(_ text: String, for e: Element) -> String {
+        e.kind == .codeField ? LoomCodeEntry.digits(in: text).prefix(Field.limit(e)).map(String.init).joined() : text
+    }
+
     subscript(key: Key) -> String {
         get { kept[key] ?? "" }
         set { kept[key] = newValue }

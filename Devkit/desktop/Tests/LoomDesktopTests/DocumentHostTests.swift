@@ -273,5 +273,116 @@ final class DocumentHostTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().first?.value, "")
         XCTAssertEqual(screen.runtime.value(of: "events"), .list([]))
     }
+
+    func testSynchronousLayoutRetiresASecretEditorBeforeTheNextFrame() throws {
+        let document = try LoomCompiler.compile("""
+        state hidden = true
+        VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let host: any LoomSecretFieldHost = screen
+        let field = host.secretField("key")
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        let verbose = Log.verbose, record = Log.record
+        defer { Log.verbose = verbose; Log.record = record }
+        var messages: [String] = []
+        Log.verbose = true
+        Log.record = { messages.append($0) }
+        for update in [host.updateNow, screen.relayout, screen.layOut] {
+            XCTAssertTrue(field.focus())
+            field.set("Synthetic")
+            host.runtime.set("hidden", .bool(false))
+            update()
+            XCTAssertNil(screen.painter.field)
+            XCTAssertFalse(field.isAttached)
+            XCTAssertEqual(field.text, "")
+            XCTAssertEqual(screen.accessNodes().first?.value, "")
+            screen.key("left", modifiers: 0)
+            XCTAssertNil(screen.painter.field)
+            XCTAssertFalse(messages.contains { $0.contains("Synthetic") })
+            host.runtime.set("hidden", .bool(true))
+            update()
+            XCTAssertTrue(field.isAttached)
+            XCTAssertEqual(field.text, "")
+        }
+    }
+
+    func testResizingACodeFieldTruncatesTheStoredAndFocusedCode() throws {
+        let document = try LoomCompiler.compile("""
+        state length = 6
+        VStack { CodeField(count: length).secretField("code") }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let field = screen.secretField("code")
+        var submissions: [String] = []
+        field.onSubmit = { submissions.append($0) }
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertTrue(field.focus())
+        field.set("123456")
+        screen.runtime.set("length", .int(4))
+        screen.updateNow()
+        XCTAssertEqual(field.text, "1234")
+        XCTAssertEqual(screen.painter.field?.edit.text, "1234")
+        field.submit()
+        screen.frame(screen.initialSize, scale: 1, time: 1)
+        screen.key("enter", modifiers: 0)
+        XCTAssertEqual(submissions, ["1234", "1234"])
+        screen.runtime.set("length", .int(6))
+        screen.updateNow()
+        XCTAssertEqual(screen.painter.field?.edit.limit, 6)
+        field.submit()
+        XCTAssertEqual(field.text, "1234")
+        XCTAssertEqual(submissions, ["1234", "1234"])
+    }
+
+    func testLegacyValuesWaitForTheirFieldAndNeverPopulateAPublicNamesake() throws {
+        let document = try LoomCompiler.compile("""
+        state ready = false
+        VStack {
+            TextField("Public").id("key")
+            if ready {
+                TextField("Password").secretField("key")
+                TextField("Name").id("name")
+            }
+        }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 140), state: [:])
+        let field = screen.secretField("key")
+        screen.setText("name", "Public name")
+        screen.setText("key", "Synthetic")
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertFalse(field.isAttached)
+        XCTAssertEqual(screen.accessNodes().map(\.value), [""])
+        screen.setText("key", "Second")
+        XCTAssertEqual(screen.accessNodes().map(\.value), [""])
+        screen.runtime.set("ready", .bool(true))
+        screen.updateNow()
+        XCTAssertTrue(field.isAttached)
+        XCTAssertEqual(field.text, "Second")
+        XCTAssertEqual(screen.accessNodes().map(\.value), ["", "", "Public name"])
+    }
+
+    func testAttachmentCanHideItsFieldSynchronouslyWithoutReenteringAttachment() throws {
+        let document = try LoomCompiler.compile("""
+        state hidden = true
+        VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let field = screen.secretField("key")
+        var attachments = 0
+        field.onAttach = { [weak screen, weak field] in
+            guard let screen, let field else { return }
+            attachments += 1
+            field.set("Synthetic")
+            screen.runtime.set("hidden", .bool(false))
+            screen.updateNow()
+            XCTAssertFalse(field.isAttached)
+            XCTAssertEqual(field.text, "")
+            XCTAssertEqual(screen.accessNodes().first?.value, "")
+        }
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertEqual(attachments, 1)
+        XCTAssertFalse(field.isAttached)
+    }
 }
 #endif
