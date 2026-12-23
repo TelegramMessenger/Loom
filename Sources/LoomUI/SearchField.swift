@@ -49,6 +49,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         submits = element.style.onTap != nil
+        search.label = element.style.accessibilityLabel
         let key = LoomSearchFieldControl.key(element, theme)
         if key != self.key {
             self.key = key

@@ -250,6 +250,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         didSet { if isBare != oldValue { applyStyle() } }
     }
 
+    var label = "" {
+        didSet { if label != oldValue { input.setAccessibilityLabel(spokenLabel) } }
+    }
+
+    private var spokenLabel: String { label.isEmpty ? style.placeholder : label }
+
     private func applyStyle() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -261,7 +267,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         input.font = style.inputFont
         input.textColor = style.textColor.native
         input.insertionPointColor = style.textColor.native
-        input.setAccessibilityLabel(style.placeholder)
+        input.setAccessibilityLabel(spokenLabel)
         input.setAccessibilityPlaceholderValue(style.placeholder)
         let image = LoomTokenizedView.lineImage(style.placeholder, font: style.font, color: style.grayTextColor, maxWidth: .greatestFiniteMagnitude, scale: scale)
         placeholderText.contents = image.image
