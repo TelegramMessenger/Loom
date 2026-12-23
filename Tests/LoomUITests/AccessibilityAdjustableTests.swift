@@ -124,4 +124,16 @@ final class AccessibilityAdjustableTests: XCTestCase {
         XCTAssertFalse(ax.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformIncrement)))
         XCTAssertFalse(ax.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformDecrement)))
     }
+
+    func testAnAdjustableTextImageOrProgressReadsAsASlider() throws {
+        let view = try makeView("", extra: """
+        Text("Speed").accessibility("Speed", value: "\\(round(size * 100))%")\(adjustable)
+        Image("dial").frame(width: 30, height: 30)\(adjustable)
+        Progress(size).accessibilityLabel("Seek")\(adjustable)
+        """)
+        let sliders = (view.accessibilityChildren() ?? []).compactMap { $0 as? LoomAccessibilityElement }.filter { $0.accessibilityRole() == .slider }
+        XCTAssertEqual(sliders.map { $0.accessibilityLabel() }, ["Speed", "", "Seek"])
+        XCTAssertTrue(sliders.allSatisfy { $0.accessibilityPerformIncrement() })
+        XCTAssertEqual(size(view), 0.8, accuracy: 1e-9)
+    }
 }
