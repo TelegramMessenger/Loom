@@ -111,6 +111,14 @@ pub fn finite(v: f32) -> f32 {
     if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0. }
 }
 
+fn joins(c: char) -> bool {
+    c.is_alphabetic() && matches!(c as u32, 0x600..=0x8ff | 0xfb50..=0xfdff | 0xfe70..=0xfefc)
+}
+
+fn is_mark(c: char) -> bool {
+    matches!(c as u32, 0x610..=0x61a | 0x64b..=0x65f | 0x670 | 0x6d6..=0x6ed | 0x8d3..=0x8ff)
+}
+
 fn right_to_left(text: &str) -> bool {
     text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc))
 }
@@ -134,7 +142,8 @@ impl Shaper<'_> {
                 break;
             }
         }
-        text.min(end)
+        let shared = text.min(end);
+        (0..=shared).rev().find(|&i| self.text.is_char_boundary(i)).unwrap_or(0)
     }
 
     fn shape(&self, range: Range<usize>) -> Line {
@@ -163,17 +172,59 @@ impl Shaper<'_> {
                 styles.push((end - start, self.spans[i].style.clone()));
                 i += 1;
             }
-            let segment = self.segment(x, &self.text[start..end], start, styles);
+            let (text, before, after) = (&self.text[start..end], self.letter_before(start), self.letter_after(end));
+            let segment = if before.is_empty() && after.is_empty() {
+                self.segment(x, text, start, styles)
+            } else {
+                placed(x, text, start, self.layout_in_word(text, before, after, &styles), styles)
+            };
             x += segment.width;
             segments.push(segment);
         }
         Line { row: Row { range, cut: None }, width: x, segments }
     }
 
+    fn cuts_word(&self, index: usize) -> bool {
+        if !self.text[..index].ends_with(joins) || !self.text[index..].starts_with(joins) {
+            return false;
+        }
+        let [a, b] = [index - 1, index].map(|i| &self.spans[self.spans.partition_point(|s| s.range.end <= i)].style);
+        a.font == b.font && a.size == b.size && a.kern == b.kern && a.attachment.is_none() && b.attachment.is_none()
+    }
+
+    fn letter_before(&self, index: usize) -> &str {
+        let mut letters = self.text[..index].char_indices().rev().take(8);
+        let start = letters.find(|(_, c)| !is_mark(*c)).filter(|_| self.cuts_word(index)).map_or(index, |(i, _)| i);
+        &self.text[start..index]
+    }
+
+    fn letter_after(&self, index: usize) -> &str {
+        let letter = self.text[index..].chars().next().filter(|_| self.cuts_word(index));
+        &self.text[index..index + letter.map_or(0, char::len_utf8)]
+    }
+
+    fn layout_in_word(&self, text: &str, before: &str, after: &str, styles: &[(usize, Style)]) -> Arc<LineLayout> {
+        let line = SharedString::from(format!("{before}{}{after}", clean_line(text)));
+        let shape = |splits: &[usize]| {
+            let mut runs = runs(styles, splits);
+            runs[0].len += before.len();
+            runs[styles.len() - 1].len += after.len();
+            within(&self.system.layout_line(line.clone(), px(styles[0].1.size), &runs, None), before.len()..before.len() + text.len())
+        };
+        let layout = shape(&[]);
+        let splits = changes_inside_glyphs(&layout, styles);
+        Arc::new(if splits.is_empty() { layout } else { shape(&splits) })
+    }
+
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
+        let layout = self.layout(text, &styles);
+        placed(x, text, start, layout, styles)
+    }
+
+    fn layout(&self, text: &str, styles: &[(usize, Style)]) -> Arc<LineLayout> {
         let clean = clean_line(text);
         let size = px(styles[0].1.size);
-        let mut layout = if let [(len, style)] = styles.as_slice() {
+        if let [(len, style)] = styles {
             let run = [plain_run(*len, &style.font)];
             self.system.layout_line(clean, size, &run, None)
         } else if styles.len() <= 4 {
@@ -184,23 +235,19 @@ impl Shaper<'_> {
                 plain_run(len, &style.font)
             });
             let mut layout = self.system.layout_line(clean.as_ref(), size, &buf[..styles.len()], None);
-            let splits = changes_inside_glyphs(&layout, &styles);
+            let splits = changes_inside_glyphs(&layout, styles);
             if !splits.is_empty() {
-                layout = self.system.layout_line(clean, size, &runs(&styles, &splits), None);
+                layout = self.system.layout_line(clean, size, &runs(styles, &splits), None);
             }
             layout
         } else {
-            let mut layout = self.system.layout_line(clean.as_ref(), size, &runs(&styles, &[]), None);
-            let splits = changes_inside_glyphs(&layout, &styles);
+            let mut layout = self.system.layout_line(clean.as_ref(), size, &runs(styles, &[]), None);
+            let splits = changes_inside_glyphs(&layout, styles);
             if !splits.is_empty() {
-                layout = self.system.layout_line(clean, size, &runs(&styles, &splits), None);
+                layout = self.system.layout_line(clean, size, &runs(styles, &splits), None);
             }
             layout
-        };
-        if styles[0].1.kern != 0. {
-            layout = Arc::new(spaced(&layout, px(styles[0].1.kern)));
         }
-        Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles }
     }
 
     fn trimmed(&self, range: Range<usize>) -> Range<usize> {
@@ -302,6 +349,32 @@ fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
             }
         })
         .collect()
+}
+
+fn placed(x: f32, text: &str, start: usize, mut layout: Arc<LineLayout>, styles: Vec<(usize, Style)>) -> Segment {
+    if styles[0].1.kern != 0. {
+        layout = Arc::new(spaced(&layout, px(styles[0].1.kern)));
+    }
+    Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles }
+}
+
+fn within(layout: &LineLayout, range: Range<usize>) -> LineLayout {
+    let places = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.position.x).skip(1).chain([layout.width]);
+    let mut next = places.collect::<Vec<_>>().into_iter();
+    let mut dropped = px(0.);
+    let mut kept = |run: &ShapedRun| {
+        let glyphs = run.glyphs.iter().filter_map(|glyph| {
+            let end = next.next()?;
+            if !range.contains(&glyph.index) {
+                dropped += end - glyph.position.x;
+                return None;
+            }
+            let position = point(glyph.position.x - dropped, glyph.position.y);
+            Some(ShapedGlyph { index: glyph.index - range.start, position, ..glyph.clone() })
+        });
+        ShapedRun { font_id: run.font_id, glyphs: glyphs.collect() }
+    };
+    LineLayout { runs: layout.runs.iter().map(&mut kept).collect(), width: layout.width - dropped, len: range.len(), ..*layout }
 }
 
 fn spaced(layout: &LineLayout, kern: Pixels) -> LineLayout {
@@ -900,6 +973,29 @@ mod tests {
             let (left, right) = (spaced.x(i), spaced.x(i + 1));
             assert_eq!(spaced.index(left + (right - left) * 0.25), i);
             assert_eq!(spaced.index(left + (right - left) * 0.75), i + 1);
+        }
+    }
+
+    #[test]
+    fn arabic_letters_stay_joined_where_a_word_is_cut() {
+        let system = system();
+        let text = "السلام عليكم مُحَمَّد";
+        let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+        let shaper = Shaper { system: &system, text, spans: &spans };
+        let glyphs = |line: &Line| -> Vec<(usize, u32)> {
+            let runs = line.segments.iter().filter(|s| s.len > 0).flat_map(|s| s.layout.iter().map(move |l| (s.start, l)));
+            let mut glyphs: Vec<_> = runs.flat_map(|(start, l)| l.runs.iter().flat_map(move |r| r.glyphs.iter().map(move |g| (start + g.index, g.id.0)))).collect();
+            glyphs.sort_unstable();
+            glyphs
+        };
+        let whole = glyphs(&shaper.shape(0..text.len()));
+        for cut in text.char_indices().map(|(i, _)| i).filter(|&i| i > 0 && whole.iter().any(|(index, _)| *index == i)) {
+            let parts = [0..cut, cut..text.len()].map(|range| glyphs(&shaper.shape(range)));
+            assert_eq!(parts.concat(), whole, "{cut}");
+            let row = Row { range: 0..text.len(), cut: Some(cut..text.len()) };
+            assert_eq!(glyphs(&shaper.line(&row, &spans[0].style)), parts[0], "{cut}");
+            let widths = [0..cut, cut..text.len(), 0..text.len()].map(|range| shaper.shape(range).width);
+            assert!((widths[0] + widths[1] - widths[2]).abs() < 0.01, "{cut}");
         }
     }
 
