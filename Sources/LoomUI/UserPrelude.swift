@@ -976,7 +976,10 @@ public final class LoomUserPrelude {
     private func warm(_ list: [Screen]?, skin: LoomScreenResolver.Skin?, ids: Set<String>?, prelude: LoomPreludeText, preludeKey: String, generation: Int, host: Host, started: Date) {
         guard isCurrent(generation) else { return finish() }
         guard let list else {
-            locked { sourcesUnavailable = true }
+            locked {
+                sourcesUnavailable = true
+                if let ids { rewarming.subtract(ids) }
+            }
             return finish()
         }
         locked { sourcesUnavailable = false }
