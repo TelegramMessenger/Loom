@@ -1,4 +1,5 @@
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 import QuartzCore
 
@@ -14,15 +15,26 @@ public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
     }
 }
 
+private extension LoomAnimationTiming.Preset {
+    var mediaName: CAMediaTimingFunctionName {
+        switch self {
+        case .linear: return .linear
+        case .easeIn: return .easeIn
+        case .easeOut: return .easeOut
+        case .easeInOut: return .easeInEaseOut
+        case .default: return .default
+        }
+    }
+}
+
 public extension LoomTiming {
     var function: CAMediaTimingFunction {
         switch self {
-        case .named("linear"): return CAMediaTimingFunction(name: .linear)
-        case .named("easeIn"): return CAMediaTimingFunction(name: .easeIn)
-        case .named("easeOut"): return CAMediaTimingFunction(name: .easeOut)
-        case .named("easeInOut"): return CAMediaTimingFunction(name: .easeInEaseOut)
-        case .named: return CAMediaTimingFunction(name: .default)
-        case let .bezier(a, b, c, d): return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
+        case let .named(name):
+            let preset = LoomAnimationTiming.Preset(rawValue: name) ?? .default
+            return CAMediaTimingFunction(name: preset.mediaName)
+        case let .bezier(a, b, c, d):
+            return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
         }
     }
 }
@@ -83,7 +95,7 @@ extension LoomCurve {
         case let .bezier(x1, y1, x2, y2):
             a = CABasicAnimation(keyPath: keyPath)
             a.duration = duration
-            a.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+            a.timingFunction = LoomTiming.bezier(x1, y1, x2, y2).function
         }
         a.fromValue = from
         if let to = to { a.toValue = to }

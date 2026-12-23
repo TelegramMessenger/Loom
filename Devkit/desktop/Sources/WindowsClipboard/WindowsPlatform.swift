@@ -39,12 +39,12 @@ public final class WindowsPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(_ owner: ClipboardOwner, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil) {
+    init(_ owner: ClipboardOwner, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil) {
         base = Platform.current
         input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
-        application = items == nil && appearance == nil ? base.application
-            : WindowsHostApplication(base: base.application, makeStatusItem: items?.make, appearance: appearance)
+        application = items == nil && appearance == nil && taskbar == nil ? base.application
+            : WindowsHostApplication(base: base.application, makeStatusItem: items?.make, appearance: appearance, taskbar: taskbar)
         accessibility = appearance.map { WindowsAccessibility(appearance: $0, assistive: UnwatchedAssistiveTechnology()) } ?? base.accessibility
         pasteboard = WindowsPasteboard(Clipboard(owner))
         #if os(Windows)
@@ -100,13 +100,16 @@ public final class WindowsPlatform: PlatformServicing {
         WindowsIdleTime(lastInput: { UInt32(exactly: loom_idle_last_input()) }, ticks: { loom_idle_ticks() })
     }
 
+    public static var describeUnread: (Int32) -> String = { "\($0) unread" }
+
     public static func install() {
         ProcessIsolatedBackend.install()
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
         loom_input_observe { WindowsPlatform.idle?.inputReceived() }
         let platform = WindowsPlatform(NativeOwner(), idle: { idle.current }, tray: NativeTray.shared,
-                                       appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain))
+                                       appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
+                                       taskbar: .host(describeUnread: { describeUnread($0) }))
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

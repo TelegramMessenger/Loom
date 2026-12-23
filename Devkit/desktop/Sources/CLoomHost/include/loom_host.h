@@ -31,14 +31,17 @@ typedef struct {
 typedef struct {
     float ascent, descent, cap_height;
 } LoomTextFace;
+typedef struct {
+    float left, right, gap;
+} LoomTextExtent;
 uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
 LoomTextCluster loom_text_cluster(uint32_t index);
 uint32_t loom_text_breaks(const char *_Nonnull text);
 uint32_t loom_text_break(uint32_t index);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
 void loom_text_begin(void);
-void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, uint32_t background, float kern);
-void loom_text_attachment(const char *_Nonnull text, float size, float width);
+void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, float gap, float kern);
+void loom_text_attachment(const char *_Nonnull text, float size, float width, float gap);
 void loom_text_base(const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color);
 void loom_text_line(uint32_t start, uint32_t end, bool truncated, uint32_t head, uint32_t tail);
 uint32_t loom_text_end(void);
@@ -47,6 +50,7 @@ float loom_text_ascent(uint32_t id);
 float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
+LoomTextExtent loom_text_extent(uint32_t id, uint32_t line, uint32_t start, uint32_t end);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
@@ -189,6 +193,8 @@ void loom_notify_icon_item(uint32_t depth, uint32_t command, uint32_t flags, con
 bool loom_notify_icon_add(uint32_t id);
 bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
+bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull description);
+void loom_taskbar_flash(uint32_t times);
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 bool loom_workspace_open(const char *_Nonnull path);
@@ -278,6 +284,8 @@ void loom_tray_command(int32_t id, int32_t parent, const char *_Nonnull label, b
 void loom_tray_publish(const char *_Nonnull id, const char *_Nonnull title, const char *_Nonnull icon, const char *_Nonnull tooltip);
 bool loom_tray_register(void);
 void loom_tray_withdraw(void);
+bool loom_launcher_connect(void (*_Nonnull restarted)(void));
+bool loom_launcher_update(const char *_Nonnull uri, int64_t count);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;
