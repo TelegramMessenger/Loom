@@ -419,6 +419,7 @@ struct FlatImageKey: Hashable {
     private var radii: [LoomCornerRadii] = []
     private var images: [CGImage] = []
     private var modes: [String] = []
+    private var palettes: [Int] = []
     private var space: CGColorSpace
 
     init?(_ ops: [DrawOp], size: CGSize, scale: CGFloat, space: CGColorSpace) {
@@ -435,6 +436,7 @@ struct FlatImageKey: Hashable {
                 numbers += [1, r.minX, r.minY, r.width, r.height, box.width, inset.top, inset.leading, inset.bottom, inset.trailing, CGFloat(align.rawValue)]
                 colors.append(c)
                 texts.append(box.key)
+                if box.themed { palettes.append(box.paletteIdentity) }
             case let .image(r, img, mode, imgScale, alpha, radius):
                 numbers += [2, r.minX, r.minY, r.width, r.height, imgScale, alpha, radius]
                 images.append(img)
