@@ -1119,10 +1119,10 @@ extension LoomCoreTextBackend {
                 backgrounds.append((run.range, color, CTFontGetAscent(font), CTFontGetDescent(font), run.badge, run.block, pad, run.pill))
                 backgroundInks.append(bg)
                 if run.badge || run.block || run.pill || pad == 0 { continue }
-                let last = NSRange(location: NSMaxRange(run.range) - 1, length: 1)
+                let last = out.mutableString.rangeOfComposedCharacterSequence(at: NSMaxRange(run.range) - 1)
                 out.addAttribute(.kern, value: CGFloat(run.kern ?? 0) + pad, range: last)
                 if run.location > 0 {
-                    let before = NSRange(location: run.location - 1, length: 1)
+                    let before = out.mutableString.rangeOfComposedCharacterSequence(at: run.location - 1)
                     let k0 = (out.attribute(.kern, at: before.location, effectiveRange: nil) as? CGFloat) ?? 0
                     out.addAttribute(.kern, value: k0 + pad, range: before)
                 }

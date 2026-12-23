@@ -675,4 +675,25 @@ final class RichSpanTests: XCTestCase {
             XCTAssertEqual(color.blueComponent, CGFloat(0x33) / 255, accuracy: 0.01)
         }
     }
+
+    func testABackgroundKeepsTheEmojiAtItsEdgesWhole() throws {
+        for emoji in ["😀", "🇩🇪", "👨‍👩‍👧"] {
+            let (view, window) = try render("""
+            VStack(alignment: .leading) {
+                Text(spans: [["text": "a "], ["text": "b \(emoji)", "background": "accent@0.2"], ["text": " c"]])
+                Text(spans: [["text": "a "], ["text": "b \(emoji)"], ["text": " c"]])
+                Text(spans: [["text": "a \(emoji)"], ["text": "b", "background": "accent@0.2"], ["text": " c"]])
+                Text(spans: [["text": "a \(emoji)"], ["text": "b"], ["text": " c"]])
+            }
+            """)
+            let boxes = texts(view).compactMap { $0.textLayout as? TextBox }
+            XCTAssertEqual(boxes.count, 4)
+            for (highlighted, plain) in [(boxes[0], boxes[1]), (boxes[2], boxes[3])] {
+                XCTAssertEqual(CTLineGetGlyphCount(highlighted.lines[0]), CTLineGetGlyphCount(plain.lines[0]), emoji)
+                XCTAssertEqual(CTLineGetTypographicBounds(highlighted.lines[0], nil, nil, nil),
+                               CTLineGetTypographicBounds(plain.lines[0], nil, nil, nil) + 8, accuracy: 0.01, "4 pt on each side of the run with \(emoji)")
+            }
+            _ = window
+        }
+    }
 }
