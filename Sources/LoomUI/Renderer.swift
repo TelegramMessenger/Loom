@@ -239,40 +239,20 @@ final class Renderer {
     var prefersSharedTextRasters = false
     weak var images: LoomImageSource? {
         didSet {
-            if images !== oldValue { clearImageHandoff() }
+            if images !== oldValue { imageHandoff.removeAll() }
         }
     }
 
-    enum ImageHandoffKey: Hashable {
-        case name(String, LoomImageOptions?, CGColorSpace?, UInt64?)
-        case identity(String, UInt64?)
+    private(set) var imageHandoff = LoomImageHandoff<Any>()
 
-        init(_ key: ImageLayer.SourceKey, source: LoomImageSource) {
-            let identity = source.contentIdentity(key.name)
-            self = identity == key.name ? .name(key.name, key.options, key.space, key.tint) : .identity(identity, key.tint)
-        }
-    }
-
-    private(set) var imageHandoff: [ImageHandoffKey: (key: ImageLayer.SourceKey, contents: Any)] = [:]
-    private var imageVariants: [ImageLayer.SourceKey: Any] = [:]
-
-    func handedOffImage(for key: ImageLayer.SourceKey, source: LoomImageSource) -> Any? {
+    func handedOffImage(for key: LoomSourceImageKey, source: LoomImageSource) -> Any? {
         guard !imageHandoff.isEmpty, source === images else { return nil }
-        guard let previous = imageHandoff[ImageHandoffKey(key, source: source)] else { return nil }
-        if previous.key != key, let exact = imageVariants[key] { return exact }
-        if key.hasBakedBlur, !previous.key.hasBakedBlur { return nil }
-        return previous.contents
+        return imageHandoff.contents(for: key, identity: source.contentIdentity(key.name))
     }
 
-    func handedOffResize(for key: ImageLayer.SourceKey, source: LoomImageSource) -> (key: ImageLayer.SourceKey, contents: Any)? {
-        guard !imageHandoff.isEmpty, source === images, imageVariants[key] == nil,
-              let previous = imageHandoff[ImageHandoffKey(key, source: source)], key.differsOnlyInSize(from: previous.key) else { return nil }
-        return previous
-    }
-
-    private func clearImageHandoff() {
-        if !imageHandoff.isEmpty { imageHandoff.removeAll() }
-        if !imageVariants.isEmpty { imageVariants.removeAll() }
+    func handedOffResize(for key: LoomSourceImageKey, source: LoomImageSource) -> (key: LoomSourceImageKey, contents: Any)? {
+        guard !imageHandoff.isEmpty, source === images else { return nil }
+        return imageHandoff.otherSize(of: key, identity: source.contentIdentity(key.name))
     }
 
     var rigidListRows = false
@@ -802,10 +782,8 @@ final class Renderer {
         if let i = l as? ImageLayer {
             i.sublayers?.first(where: { $0.name == ImageLayer.placeholderName })?.removeFromSuperlayer()
             if i.swapFade == 0, let key = i.sourceKey, let contents = i.contents, let source = i.source, source === images {
-                let identity = ImageHandoffKey(key, source: source)
-                if let previous = imageHandoff.updateValue((key, contents), forKey: identity), previous.key != key {
-                    imageVariants[previous.key] = previous.contents
-                }
+                let identity = source.contentIdentity(key.name)
+                imageHandoff.leave(contents, key: key, identity: identity)
             }
             i.reset()
         }
@@ -1527,7 +1505,7 @@ final class Renderer {
         if !metalGlass.isEmpty { scheduleMetalGlass() }
         matched.removeAll()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
-        clearImageHandoff()
+        imageHandoff.removeAll()
     }
 
     private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat) -> Bool? {
@@ -1643,7 +1621,7 @@ final class Renderer {
         if !metalGlass.isEmpty { scheduleMetalGlass() }
         matched.removeAll()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
-        clearImageHandoff()
+        imageHandoff.removeAll()
         initial = false
     }
 
