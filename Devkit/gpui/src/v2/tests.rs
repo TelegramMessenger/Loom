@@ -1324,6 +1324,8 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
     }
 }
 
+const WHOLE_WINDOW: usize = 2804 * 704 * 4;
+
 fn large_group(width: f32, height: f32, step: u32) -> Vec<u8> {
     large_group_beside(width, height, step, 0.)
 }
@@ -1355,7 +1357,7 @@ fn a_group_that_grows_and_shrinks_keeps_its_textures() {
     }
     assert_eq!(warm.cache.rasters, 40);
     assert!(warm.cache.targets <= 4, "{} textures", warm.cache.targets);
-    assert!(most <= 2 * 2560 * 640 * 4, "{most} bytes");
+    assert!(most <= 2 * WHOLE_WINDOW, "{most} bytes");
     for _ in 0..4 {
         warm.painted = false;
         warm.pending = Damage::Full;
@@ -1416,6 +1418,82 @@ fn a_changing_group_as_large_as_a_scratch_page_keeps_its_textures() {
 }
 
 #[test]
+fn targets_needed_every_frame_are_kept_over_the_budget() {
+    let mut warm = surface(2040, 2040);
+    for step in 0..12 {
+        let mut list = List::new();
+        list.quad([0., 0., 2040., 2040.], WHITE);
+        for (i, color) in [RED, GREEN, BLUE, RED].into_iter().enumerate() {
+            list.push(9, &[F(0.5)]);
+            list.quad([0., 300. * i as f32, 2000., 1100.], color);
+            list.quad([step as f32, 300. * i as f32, 30., 30.], WHITE);
+            list.push(10, &[]);
+        }
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2040, 2040).read(&frame).unwrap(), "step {step}");
+    }
+    assert_eq!(warm.cache.targets, 4);
+    let used = 4 * crate::budget::scratch_page_bytes(crate::budget::PAGE);
+    assert_eq!(warm.cache.target_bytes(), (0, used));
+    let budget = crate::budget::pool_budget(2040, 2040);
+    assert!(used > budget);
+    for _ in 0..2 {
+        warm.cache.skip_paint();
+    }
+    assert!(warm.cache.target_bytes().1 <= budget);
+}
+
+#[test]
+fn a_changing_group_keeps_its_textures_while_the_window_is_resized() {
+    let mut warm = surface(2300, 640);
+    for step in 0..40 {
+        let (w, h) = (2300 + step * 3, 640 + step);
+        warm.resize(w, h, 1.).unwrap();
+        let frame = large_group(w as f32, 600., step);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(w, h).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 6, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn a_masked_group_in_a_large_window_keeps_its_textures() {
+    for (width, height, resizes) in [(3456, 2234, 0), (4600, 2700, 2), (6000, 3380, 0)] {
+        let mut warm = surface(width, height);
+        let mut settled = 0;
+        for step in 0..24 {
+            warm.resize(width + step * resizes, height, 1.).unwrap();
+            let (w, h) = (width as f32 * 0.8, height as f32 * 0.8);
+            let mut list = List::new();
+            list.push(66, &[]);
+            list.quad([0., 0., w + step as f32 * 2., h], WHITE);
+            list.push(67, &[]);
+            list.quad([0., 0., width as f32, h], BLUE);
+            list.quad([step as f32, 0., 30., 30.], GREEN);
+            list.push(68, &[]);
+            warm.read(&list.finish()).unwrap();
+            if step == 8 {
+                settled = warm.cache.targets;
+            }
+        }
+        assert_eq!(warm.cache.targets, settled, "{width} x {height}");
+    }
+}
+
+#[test]
+fn a_group_that_opens_to_the_whole_window_needs_few_textures() {
+    let mut warm = surface(1200, 2600);
+    for step in 0..40 {
+        let part = 0.8 + step as f32 / 195.;
+        let frame = large_group(1200. * part, 2600. * part, step);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(1200, 2600).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 4, "{} textures", warm.cache.targets);
+}
+
+#[test]
 fn a_steady_group_leaves_the_scratch_pages_alone() {
     let mut warm = surface(2100, 1700);
     for step in 0..20 {
@@ -1457,19 +1535,19 @@ fn a_still_group_in_a_changing_group_is_drawn_as_often_as_before() {
 #[test]
 fn a_group_that_crosses_a_rounding_step_holds_two_textures() {
     for frames in 1..=3 {
-        let mut warm = surface(2800, 700);
+        let mut warm = surface(4400, 1000);
         let mut most = 0;
         for step in 0..60 * frames {
             let frame = large_group(2480. + (step / frames) as f32 * 3., 600., step);
             let pixels = warm.read(&frame).unwrap();
-            assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+            assert!(pixels == surface(4400, 1000).read(&frame).unwrap(), "step {step}");
             if step >= 6 * frames {
                 let (layers, pool) = warm.cache.target_bytes();
                 most = most.max(layers + pool);
             }
         }
         assert!(warm.cache.targets <= 8, "{} textures", warm.cache.targets);
-        assert!(most <= 2 * 2816 * 640 * 4, "{most} bytes for {frames}");
+        assert!(most <= 2 * 3072 * 640 * 4, "{most} bytes for {frames}");
     }
 }
 
@@ -1529,7 +1607,7 @@ fn a_group_that_stops_changing_gets_an_exact_texture() {
     for step in 0..6 {
         warm.read(&large_group(2300. + step as f32, 600., step)).unwrap();
     }
-    assert_eq!(warm.cache.target_bytes().0, 2560 * 640 * 4);
+    assert_eq!(warm.cache.target_bytes().0, WHOLE_WINDOW);
     let rasters = warm.cache.rasters;
     for step in 1..40 {
         let frame = large_group_beside(2305., 600., 5, step as f32);
@@ -1558,7 +1636,7 @@ fn a_group_that_stops_growing_frees_its_rounded_textures() {
         let pixels = warm.read(&frame).unwrap();
         assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
         let (layers, pool) = warm.cache.target_bytes();
-        assert!(layers + pool <= 2 * 2560 * 640 * 4, "step {step}: {layers} and {pool}");
+        assert!(layers + pool <= 2 * WHOLE_WINDOW, "step {step}: {layers} and {pool}");
     }
     assert_eq!(warm.cache.target_bytes(), (2309 * 604 * 4, 2309 * 604 * 4));
 }
