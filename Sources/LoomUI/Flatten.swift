@@ -1,5 +1,7 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 enum DrawOp {
     case fill(CGRect, CGColor, CGFloat, ellipse: Bool)
@@ -103,12 +105,11 @@ final class FlatLayer: LoomLayer {
 
     override func render(in context: CGContext) {
         guard let scene, let picture = scene.picture else { return super.render(in: context) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         super.contents = picture
         super.render(in: context)
         super.contents = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
     #else
     var isPainted: Bool { paintedContents != nil }
@@ -172,12 +173,12 @@ final class FlatLayer: LoomLayer {
         for o in removed { o?.removeFromSuperlayer() }
     }
 
-    func orderOverlays(above lifted: [CALayer?]) {
+    func orderOverlays(above lifted: [LoomHostLayer?]) {
         guard !overlays.isEmpty else { return }
-        var chain: [CALayer] = []
-        for (i, l) in lifted.enumerated() {
-            if let l, l.superlayer === self { chain.append(l) }
-            if i < overlays.count, let o = overlays[i] { chain.append(o) }
+        let chain = lifted.enumerated().flatMap { index, layer in
+            let mounted = layer?.appKitLayer.flatMap { $0.superlayer === self ? $0 : nil }
+            let overlay = index < overlays.count ? overlays[index] : nil
+            return [mounted, overlay].compactMap { $0 }
         }
         guard chain.count > 1, let subs = sublayers else { return }
         var last = subs.firstIndex(of: chain[0]) ?? 0

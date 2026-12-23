@@ -1,4 +1,7 @@
-import AppKit
+import Foundation
+import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 enum LoomImageThumbnails {
     static let side = 24
@@ -72,7 +75,9 @@ extension LoomView {
 
     private func releaseImages() {
         var shown: [(layer: ImageLayer, image: CGImage)] = []
-        if let root = layer { collectReleasableImages(root, into: &shown) }
+        forEachOwnImageLayer { image in
+            if let contents = image.releasableImage { shown.append((image, contents)) }
+        }
         renderer.imagesReleased = true
         imageReleaseGeneration &+= 1
         pendingImageRelease = shown
@@ -91,30 +96,27 @@ extension LoomView {
         let shown = pendingImageRelease
         pendingImageRelease = []
         guard shown.count == thumbnails.count else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for (entry, thumbnail) in zip(shown, thumbnails) { _ = entry.layer.releaseContents(showing: entry.image, thumbnail: thumbnail) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func restoreImages() {
         renderer.imagesReleased = false
+        LoomLayerTransaction.begin(animated: false)
+        forEachOwnImageLayer { image in
+            if image.released { image.restoreContents() }
+        }
+        LoomLayerTransaction.commit()
+    }
+
+    private func forEachOwnImageLayer(_ visit: (ImageLayer) -> Void) {
         guard let root = layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        restoreReleasedImages(root)
-        CATransaction.commit()
-    }
-
-    private func collectReleasableImages(_ layer: CALayer, into shown: inout [(layer: ImageLayer, image: CGImage)]) {
-        if let view = (layer.delegate as AnyObject?) as? LoomView, view !== self { return }
-        if let image = layer as? ImageLayer, image.imageRenderer === renderer, let contents = image.releasableImage { shown.append((image, contents)) }
-        layer.sublayers?.forEach { collectReleasableImages($0, into: &shown) }
-    }
-
-    private func restoreReleasedImages(_ layer: CALayer) {
-        if let view = (layer.delegate as AnyObject?) as? LoomView, view !== self { return }
-        if let image = layer as? ImageLayer, image.imageRenderer === renderer, image.released { image.restoreContents() }
-        layer.sublayers?.forEach { restoreReleasedImages($0) }
+        var pending = [root]
+        while let next = pending.popLast() {
+            if let view = (next.delegate as AnyObject?) as? LoomView, view !== self { continue }
+            if let image = next as? ImageLayer, image.imageRenderer === renderer { visit(image) }
+            pending += (next.sublayers ?? []).reversed()
+        }
     }
 }
