@@ -1,19 +1,19 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 extension LoomCubeState {
-    func transform(face index: Int, at progress: CGFloat, in box: CGRect) -> CATransform3D {
-        let local = CATransform3DConcat(Renderer.cubeFaceTransform(index: index, width: box.width, direction: direction),
-                                        Renderer.cubeSublayerTransform(progress: progress, direction: direction, half: box.width / 2))
-        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-box.midX, -box.midY, 0), local), CATransform3DMakeTranslation(box.midX, box.midY, 0))
+    func transform(face index: Int, at progress: CGFloat, in box: CGRect) -> LoomTransform3D {
+        let local = Renderer.cubeFaceTransform(index: index, width: box.width, direction: direction)
+            .concatenating(Renderer.cubeSublayerTransform(progress: progress, direction: direction, half: box.width / 2))
+        return Renderer.cubePivoted(local, dx: box.midX, dy: box.midY)
     }
 }
 
 extension Renderer {
-    static let cubeSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
-    static let cubeFadeCurve = CAMediaTimingFunction(name: .easeOut)
-    static let cubePerspective: CATransform3D = {
-        var t = CATransform3DIdentity
+    static let cubePerspective: LoomTransform3D = {
+        var t = LoomTransform3D.identity
         t.m34 = 1.0 / -3500
         return t
     }()
@@ -46,29 +46,29 @@ extension Renderer {
         return (container, index)
     }
 
-    static func cubeFaceTransform(index: Int, width: CGFloat, direction: CGFloat) -> CATransform3D {
-        guard index == 1 else { return CATransform3DIdentity }
-        var t = CATransform3DMakeTranslation(0, 0, 0)
+    static func cubeFaceTransform(index: Int, width: CGFloat, direction: CGFloat) -> LoomTransform3D {
+        guard index == 1 else { return .identity }
+        var t = LoomTransform3D.identity
         if direction > 0 {
-            t = CATransform3DTranslate(t, -width, 0, 0)
-            t = CATransform3DRotate(t, -.pi / 2, 0, 1, 0)
+            t = t.translatedBy(x: -width, y: 0, z: 0)
+            t = t.rotatedBy(angle: -.pi / 2, x: 0, y: 1, z: 0)
         } else {
-            t = CATransform3DRotate(t, .pi / 2, 0, 1, 0)
-            t = CATransform3DTranslate(t, width, 0, 0)
+            t = t.rotatedBy(angle: .pi / 2, x: 0, y: 1, z: 0)
+            t = t.translatedBy(x: width, y: 0, z: 0)
         }
         let d = width / 2
-        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-d, 0, 0), t), CATransform3DMakeTranslation(d, 0, 0))
+        return cubePivoted(t, dx: d, dy: 0)
     }
 
-    static func cubeSublayerTransform(progress: CGFloat, direction: CGFloat, half: CGFloat) -> CATransform3D {
-        let rotation = CATransform3DMakeRotation(direction * (.pi / 2) * progress, 0, 1, 0)
-        let translation = CATransform3DMakeTranslation(direction * half * progress, 0, -half * progress)
-        return CATransform3DConcat(CATransform3DConcat(rotation, translation), Renderer.cubePerspective)
+    static func cubeSublayerTransform(progress: CGFloat, direction: CGFloat, half: CGFloat) -> LoomTransform3D {
+        let rotation = LoomTransform3D(rotationAngle: direction * (.pi / 2) * progress, x: 0, y: 1, z: 0)
+        let translation = LoomTransform3D.identity.translatedBy(x: direction * half * progress, y: 0, z: -half * progress)
+        return rotation.concatenating(translation).concatenating(Renderer.cubePerspective)
     }
 
-    static func cubePivoted(_ t: CATransform3D, dx: CGFloat, dy: CGFloat) -> CATransform3D {
+    static func cubePivoted(_ t: LoomTransform3D, dx: CGFloat, dy: CGFloat) -> LoomTransform3D {
         guard dx != 0 || dy != 0 else { return t }
-        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-dx, -dy, 0), t), CATransform3DMakeTranslation(dx, dy, 0))
+        return LoomTransform3D.identity.translatedBy(x: -dx, y: -dy, z: 0).concatenating(t).concatenating(LoomTransform3D.identity.translatedBy(x: dx, y: dy, z: 0))
     }
 
     private static func cubeBoxOffset(_ state: LoomCubeState, center: CGPoint) -> CGVector {
@@ -84,7 +84,7 @@ extension Renderer {
                 endCube(l)
                 for element in Renderer.cubeFaces(of: e) {
                     guard let face = element.renderObject as? LoomLayer else { continue }
-                    face.transform = CATransform3DIdentity
+                    face.transform = .init(LoomTransform3D.identity)
                     face.opacity = Float(element.style.opacity)
                     face.isDoubleSided = !element.style.hidesBackface
                 }
@@ -95,17 +95,12 @@ extension Renderer {
         let offset = Renderer.cubeBoxOffset(state, center: CGPoint(x: l.bounds.midX, y: l.bounds.midY))
         let settling = state.shouldSettle(from: previous)
         let sublayer = Renderer.cubePivoted(Renderer.cubeSublayerTransform(progress: state.progress, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy)
-        if !CATransform3DEqualToTransform(l.sublayerTransform, sublayer) { l.sublayerTransform = sublayer }
+        if LoomTransform3D(l.sublayerTransform) != sublayer { l.sublayerTransform = .init(sublayer) }
         if settling {
             let from = previous ?? 0
             cubeSettles[id] = from
             let start = Renderer.cubePivoted(Renderer.cubeSublayerTransform(progress: from, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy)
-            let settle = CABasicAnimation(keyPath: "sublayerTransform")
-            settle.fromValue = NSValue(caTransform3D: start)
-            settle.toValue = NSValue(caTransform3D: sublayer)
-            settle.duration = 0.25
-            settle.timingFunction = Renderer.cubeSettleCurve
-            l.add(settle, forKey: "cube")
+            Renderer.addCubeSettle(l, from: start, to: sublayer)
         } else if !state.settle {
             l.removeAnimation(forKey: "cube")
         }
@@ -118,7 +113,7 @@ extension Renderer {
     func endCube(_ l: LoomLayer) {
         cubes[ObjectIdentifier(l)] = nil
         l.removeAnimation(forKey: "cube")
-        l.sublayerTransform = CATransform3DIdentity
+        l.sublayerTransform = .init(LoomTransform3D.identity)
     }
 
     func applyCubeFace(_ e: Element, _ l: LoomLayer) {
@@ -131,16 +126,11 @@ extension Renderer {
         let offset = Renderer.cubeBoxOffset(state, center: l.position)
         let t = Renderer.cubePivoted(Renderer.cubeFaceTransform(index: index, width: state.box?.width ?? l.bounds.width, direction: state.direction), dx: offset.dx, dy: offset.dy)
         let opacity = state.faceOpacity(index, at: state.progress)
-        if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
+        if LoomTransform3D(l.transform) != t { l.transform = .init(t) }
         let from = previous.map { state.faceOpacity(index, at: $0) } ?? opacity
         if l.modelOpacity != opacity { l.opacity = opacity }
         if animated, from != opacity {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = from
-            fade.toValue = opacity
-            fade.duration = 0.25
-            fade.timingFunction = Renderer.cubeFadeCurve
-            l.add(fade, forKey: "cubeFade")
+            Renderer.addCubeFade(l, from: from, to: opacity)
         }
     }
 }
