@@ -364,6 +364,28 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<FontSpec>.size, 53)
     }
 
+    func testChangingAnInheritedLineHeightLaysOutTheTextAgain() throws {
+        final class LineMeasurer: TextMeasurer {
+            func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+                CGSize(width: 40, height: element.effectiveFont.lineHeight(pointSize: 10) ?? 12)
+            }
+            func imageSize(_ element: Element) -> CGSize { .zero }
+        }
+        for modifier in ["lineHeight(loose ? 2 : 1)", "lineHeight(points: loose ? 20 : 10)"] {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            state loose = false
+            VStack(spacing: 0) { HStack { Text("Note").id("note") } }.\(modifier)
+            """))
+            let engine = LayoutEngine(measurer: LineMeasurer())
+            for (loose, height) in [(false, 10), (true, 20), (false, 10)] as [(Bool, CGFloat)] {
+                runtime.set("loose", .bool(loose))
+                _ = runtime.flush()
+                engine.layout(runtime.root, in: CGSize(width: 200, height: 200))
+                XCTAssertEqual(find(runtime.root, "note").frame.height, height, "\(modifier) loose \(loose)")
+            }
+        }
+    }
+
     func testAspectHeightFollowsTheLimitedWidth() throws {
         let root = try layout("""
         VStack(spacing: 0) {
