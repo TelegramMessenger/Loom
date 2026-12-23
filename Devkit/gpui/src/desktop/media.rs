@@ -242,9 +242,32 @@ struct Store {
     generation: u64,
     last_ticket: u64,
     vacant: Vec<u32>,
+    samples: HashMap<u32, Vec<u32>>,
     items: Vec<Media>,
     paths: HashMap<String, u32>,
     retired: Vec<Arc<RenderImage>>,
+}
+
+impl Store {
+    fn place(&mut self, media: Media) -> u32 {
+        if let Some(id) = self.vacant.pop() {
+            self.items[id as usize] = media;
+            return id;
+        }
+        let id = self.items.len() as u32;
+        self.items.push(media);
+        id
+    }
+
+    fn release(&mut self, index: u32) {
+        let mut media = std::mem::take(&mut self.items[index as usize]);
+        if media.handle != 0 {
+            loom_media_close(media.handle);
+        }
+        self.retired.extend(media.prepared.drain().map(|(_, image)| image));
+        media.retire_soft(&mut self.retired);
+        self.vacant.push(index);
+    }
 }
 
 thread_local! {
@@ -318,6 +341,7 @@ pub fn reset() {
             }
         }
         s.vacant.clear();
+        s.samples.clear();
         s.paths.clear();
         s.retired.clear();
     });
@@ -495,14 +519,8 @@ pub fn loom_image_open_lottie(json: Option<safer_ffi::slice::Ref<'_, u8>>) -> Lo
     STORE.with_borrow_mut(|s| {
         let Some(ticket) = s.last_ticket.checked_add(1) else { return LottieImage::default() };
         s.last_ticket = ticket;
-        let media = Media { ticket, ..Media::default() };
-        let id = s.vacant.pop().unwrap_or(s.items.len() as u32);
-        let request = media.request(s.generation, id);
-        if id as usize == s.items.len() {
-            s.items.push(media);
-        } else {
-            s.items[id as usize] = media;
-        }
+        let id = s.place(Media { ticket, ..Media::default() });
+        let request = Request { generation: s.generation, id, ticket };
         submit(Job::Open(request, OpenInput::Lottie(json.to_vec())));
         LottieImage { id: id + 1, ticket }
     })
@@ -517,14 +535,12 @@ pub fn loom_image_lottie_exists(image: LottieImage) -> bool {
 pub fn loom_image_close_lottie(image: LottieImage) {
     if image.ticket == 0 { return }
     STORE.with_borrow_mut(|s| {
-        let Some(slot) = s.items.get_mut(image.id.wrapping_sub(1) as usize).filter(|media| media.ticket == image.ticket) else { return };
-        let mut media = std::mem::take(slot);
-        if media.handle != 0 {
-            loom_media_close(media.handle);
+        let index = image.id.wrapping_sub(1);
+        if !s.items.get(index as usize).is_some_and(|media| media.ticket == image.ticket) { return }
+        if let Some(samples) = s.samples.remove(&index) {
+            for sample in samples { s.release(sample); }
         }
-        s.retired.extend(media.prepared.drain().map(|(_, image)| image));
-        media.retire_soft(&mut s.retired);
-        s.vacant.push(image.id - 1);
+        s.release(index);
     });
 }
 
@@ -783,6 +799,25 @@ pub mod tests {
         });
         loom_image_close_lottie(LottieImage { id: 1, ticket: 2 });
         assert_eq!(loom_media_width(current_handle), 0);
+        reset();
+    }
+
+    #[test]
+    fn closing_a_registered_lottie_releases_its_sampled_images() {
+        let _guard = exclusive();
+        reset();
+        let image = LottieImage { id: 1, ticket: 1 };
+        STORE.with_borrow_mut(|s| {
+            assert_eq!(s.place(Media { ticket: 1, ..Media::default() }), 0);
+        });
+        let pixels = [0, 0, 255, 255];
+        let sample = still::loom_image_lottie_sample(image, pixels.as_slice().into(), 1);
+        assert_ne!(sample, 0);
+        assert_eq!(loom_image_width(sample), 1);
+        loom_image_close_lottie(image);
+        assert_eq!(loom_image_width(sample), 0);
+        assert_eq!(still::loom_image_lottie_sample(image, pixels.as_slice().into(), 1), 0);
+        STORE.with_borrow(|s| assert_eq!(s.vacant, vec![sample - 1, image.id - 1]));
         reset();
     }
 

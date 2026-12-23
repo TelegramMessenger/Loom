@@ -79,13 +79,16 @@ final class Images {
     }
 
     private func closeRegisteredImage(_ id: String) {
-        if let item = registeredImages.removeValue(forKey: id) { loom_image_close_lottie(item.image) }
+        if let item = registeredImages.removeValue(forKey: id) {
+            samples.discard(item.image.id)
+            loom_image_close_lottie(item.image)
+        }
     }
 
-    func registeredPicture(_ source: LoomMediaSource) -> (id: UInt32, revision: Int)? {
+    func registeredPicture(_ source: LoomMediaSource) -> (image: LoomLottieImage, revision: Int)? {
         guard source.kind == "lottie", let id = source.dataID, let payload = source.payload else { return nil }
         if let known = registeredImages[id], known.revision == payload.revision, loom_image_lottie_exists(known.image) {
-            return (known.image.id, known.revision)
+            return known
         }
         closeRegisteredImage(id)
         guard !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { return nil }
@@ -93,7 +96,7 @@ final class Images {
         let image = loom_image_load_lottie(bytes, bytes.count)
         guard image.id != 0 else { return nil }
         registeredImages[id] = (payload.revision, image)
-        return (image.id, payload.revision)
+        return (image, payload.revision)
     }
 
     private func open(_ url: URL) -> UInt32 {

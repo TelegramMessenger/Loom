@@ -68,10 +68,37 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertNil(images.registeredPicture(source))
     }
 
-    private func lottie(color: String) -> Data {
+    func testReplacingASampledLottieUpdatesAnOpenWindow() throws {
+        let id = UUID().uuidString
+        let source = LoomMediaData.source(id: id)
+        let body = """
+        ZStack {
+            Media("\(source):still").sampling("nearest").contentMode("stretch").frame(width: 64, height: 64)
+                .onTap { emit("tap", "replace") }
+        }
+        """
+        let steps = ["--wait", "0.1", "--click", "50,40", "--wait", "0.1"]
+        let red = lottie(color: "#FF0000", frames: 1), blue = lottie(color: "#0000FF", frames: 1)
+        defer { LoomMediaData.remove(id: id) }
+
+        LoomMediaData.register(red, id: id)
+        let initial = try shot(body, steps: steps, withManifest: false)
+        var replacements = 0
+        let replaced = try shot(body, steps: steps, emitted: { values in
+            guard values.first?.text == "replace" else { return }
+            replacements += 1
+            LoomMediaData.register(blue, id: id)
+        }, withManifest: false)
+        let expected = try shot(body, steps: steps, withManifest: false)
+        XCTAssertEqual(replacements, 1)
+        XCTAssertNotEqual(initial, expected)
+        XCTAssertEqual(replaced, expected)
+    }
+
+    private func lottie(color: String, frames: Int = 4) -> Data {
         Data(#"""
-        {"v":"5.7.4","fr":24,"ip":0,"op":4,"w":8,"h":8,"layers":[
-            {"ty":1,"ind":1,"sw":8,"sh":8,"sc":"\#(color)","ip":0,"op":4,"st":0,"sr":1,
+        {"v":"5.7.4","fr":24,"ip":0,"op":\#(frames),"w":8,"h":8,"layers":[
+            {"ty":1,"ind":1,"sw":8,"sh":8,"sc":"\#(color)","ip":0,"op":\#(frames),"st":0,"sr":1,
              "ks":{"o":{"k":100},"r":{"k":0},"p":{"k":[0,0,0]},"a":{"k":[0,0,0]},"s":{"k":[100,100,100]}}}
         ]}
         """#.utf8)
