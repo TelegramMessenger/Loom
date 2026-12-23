@@ -63,6 +63,7 @@ final class Painter {
     private var window = CGRect.zero
     private(set) var screen = CGSize.zero
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
+    let portableFills: PortableFills
     var hovered: Element?
     var focusRing: (() -> KeyboardFocus.Ring?)?
     var overlays: ((Canvas) -> Double?)?
@@ -170,6 +171,7 @@ final class Painter {
         repeats = uses([.replicate])
         headers = LoomHeaderPins(document)
         transitions = Transitions(document)
+        portableFills = PortableFills(document)
     }
 
     func again(_ seconds: Double) {
@@ -187,6 +189,7 @@ final class Painter {
     }
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
+        images.samples.beginFrame()
         (wake, paced) = (nil, nil)
         (showsGuarded, isGuarded) = (false, false)
         strips.removeAll(keepingCapacity: true)
@@ -224,6 +227,7 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
         if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn == turn } }
+        portableFills.finish(turn: turn)
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
@@ -1192,7 +1196,10 @@ final class Painter {
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {
             let ink = glass.keyWindow() ? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
-            for rect in type.placed(e).rects(selection.range) { c.fill(rect, ink) }
+            let rects = type.placed(e).rects(selection.range)
+            if let height = rects.map(\.height).min() {
+                c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink)
+            }
         }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
         if let path = look.path {

@@ -384,7 +384,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
-        let installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
+        var installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
+        #if os(Linux) || os(Windows)
+        if let scenes { installed = scenes.install(in: installed) }
+        #endif
         func makeSession() -> LoomLayoutSession {
             LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: trust, visibleRowsOnly: true,
                               imageSizes: { images.size($0) })
@@ -496,6 +499,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             root = runtime.hasPendingChanges ? layout(in: size) : runtime.root
         }
         for _ in 0..<4 {
+            #if os(Linux) || os(Windows)
+            scenes?.pendingLayout = true
+            #endif
             let appeared = session.runAppearanceHandlers(), cleared = clearQueries(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
             guard appeared || cleared || measured else { break }
             root = layout(in: size)
@@ -1121,6 +1127,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let reorder = painter.reorder, gesture?.active != true else { return }
         if !reorder.drag.isActive { guard reorder.startsLift(at: p), liftRow(reorder) else { return } }
         guard reorder.drag.phase == .dragging else { return }
+        guard reorder.reconcile(in: self) else {
+            painter.reorder = nil
+            loom_host_redraw()
+            return
+        }
         autoscroll(reorder, p)
         reorder.follow(p, at: clock.now)
         reorder.moveHole(under: p, in: self, at: clock.now)
@@ -1155,7 +1166,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func landRow() {
         guard let reorder = painter.reorder else { return }
         painter.reorder = nil
-        if reorder.drag.hasMoved { runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole) }
+        if reorder.drag.hasMoved, reorder.reconcile(in: self) {
+            runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole)
+        }
         loom_host_redraw()
     }
 
@@ -3493,11 +3506,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func accessNodes() -> [Access.Node] {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
-        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
+        let current = focused ?? painter.field?.element ?? painter.timeEntry?.element
+        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
-        if let focused {
-            let own = nodes.indices.filter { nodes[$0].element === focused && nodes[$0].link == nil }
-            if let index = own.first(where: { nodes[$0].on == true }) ?? own.first { nodes[index].focused = true }
+        if !nodes.contains(where: \.focused), let current {
+            for e in sequence(first: current, next: \.parent) {
+                let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil }
+                guard let index = own.first(where: { nodes[$0].on == true }) ?? own.first else { continue }
+                nodes[index].focused = true
+                break
+            }
         }
         return nodes
     }
