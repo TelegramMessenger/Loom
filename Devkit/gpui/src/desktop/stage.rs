@@ -598,13 +598,18 @@ impl Item {
     }
 }
 
-fn clip_run_end(items: &[Item], start: usize) -> usize {
-    let clip = items[start].clip;
-    let mut end = start + 1;
-    while end < items.len() && items[end].clip == clip {
-        end += 1;
-    }
-    end
+fn following_items_with_clip<'a>(
+    remaining: &mut &'a [Item],
+    clip: Bounds<Pixels>,
+) -> impl Iterator<Item = &'a Item> {
+    std::iter::from_fn(move || {
+        let (next, rest) = remaining.split_first()?;
+        if next.clip != clip {
+            return None;
+        }
+        *remaining = rest;
+        Some(next)
+    })
 }
 
 impl Scene {
@@ -618,12 +623,13 @@ impl Scene {
         let stops = self.stops();
         group::begin_frame();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
-        let mut i = 0;
-        while i < items.len() {
-            let end = clip_run_end(items, i);
-            let clip = items[i].clip;
-            let run = &items[i..end];
+        let mut remaining = items;
+        while let Some((first, rest)) = remaining.split_first() {
+            remaining = rest;
+            let clip = first.clip;
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                let run =
+                    std::iter::once(first).chain(following_items_with_clip(&mut remaining, clip));
                 for item in run {
                     match item.curve {
                         CornerCurve::Circular => item.shape.paint(stops, window, &mut last_text),
@@ -631,7 +637,6 @@ impl Scene {
                     }
                 }
             });
-            i = end;
         }
     }
 }
@@ -1685,7 +1690,7 @@ mod speck_tests {
     }
 
     #[test]
-    fn clip_run_end_groups_adjacent_equal_clips() {
+    fn paint_groups_adjacent_equal_clips() {
         let a = rect(0., 0., 100., 100.);
         let b = rect(10., 10., 40., 40.);
         let make = |clip| Item {
@@ -1696,10 +1701,12 @@ mod speck_tests {
         let items = vec![make(a), make(a), make(b), make(b), make(b), make(a)];
         let mut runs = Vec::new();
         let mut i = 0;
-        while i < items.len() {
-            let end = clip_run_end(&items, i);
-            runs.push((i..end, items[i].clip));
-            i = end;
+        let mut remaining = items.as_slice();
+        while let Some((first, rest)) = remaining.split_first() {
+            remaining = rest;
+            let run_len = 1 + following_items_with_clip(&mut remaining, first.clip).count();
+            runs.push((i..i + run_len, first.clip));
+            i += run_len;
         }
         assert_eq!(runs, vec![(0..2, a), (2..5, b), (5..6, a)]);
     }
