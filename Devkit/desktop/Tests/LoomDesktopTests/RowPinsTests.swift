@@ -414,6 +414,52 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(pair.pins.hit(CGPoint(x: 50, y: 210), Screen.interactive)?.element.style.id, "day")
     }
 
+    func testTheListUnderThePinsScrollsAndTakesClicks() throws {
+        let pair = try Pair(Self.days, over: Self.rows.replacingOccurrences(of: ".fillWidth() }.rowHeight", with: ".fillWidth().onTap { emit(\"row\", row) } }.rowHeight"))
+        pair.pins.passesThroughNonInteractive = true
+        var events: [String] = []
+        for screen in [pair.list, pair.pins] {
+            screen.emitted = { name, arguments in
+                events.append("\(name) \(arguments[0].text)")
+                return true
+            }
+        }
+        func click(_ y: CGFloat) {
+            pair.page.down(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
+            pair.page.up(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
+        }
+        XCTAssertTrue(pair.page.scroll(CGPoint(x: 50, y: 100), dx: 0, dy: -700, precise: true))
+        pair.frame()
+        XCTAssertEqual(pair.scroll.scrollOffset.y, 700)
+        for y in [4, 15, 40] as [CGFloat] { click(y) }
+        XCTAssertEqual(events, ["row 14", "day 1", "row 14"])
+    }
+
+    func testAPinThatMovesUnderTheRestingPointerIsHovered() throws {
+        func hovers(_ name: String) -> String { ".onHover { emit(\"\(name)\", hovering) }" }
+        let pair = try Pair(Self.days.replacingOccurrences(of: ".onTap { emit(\"day\", day) }", with: ".onTap { }" + hovers("day")),
+                            over: Self.rows.replacingOccurrences(of: ".fillWidth() }.rowHeight", with: ".fillWidth()\(hovers("row")) }.rowHeight"))
+        pair.pins.passesThroughNonInteractive = true
+        var hovered: [String] = []
+        for screen in [pair.list, pair.pins] {
+            screen.emitted = { name, arguments in
+                hovered = arguments[0].isTruthy ? hovered + [name] : hovered.filter { $0 != name }
+                return true
+            }
+        }
+        pair.scroll(to: 440)
+        pair.page.move(CGPoint(x: 50, y: 40), held: false)
+        XCTAssertEqual(hovered, ["row"])
+        for (way, name) in [(-25, "day"), (-20, "row")] {
+            XCTAssertTrue(pair.page.scroll(CGPoint(x: 50, y: 40), dx: 0, dy: Double(way), precise: true))
+            pair.frame()
+            XCTAssertEqual(hovered, [name])
+        }
+        XCTAssertEqual(pair.scroll.scrollOffset.y, 485)
+        pair.frame()
+        XCTAssertEqual(pair.pins.painter.rowPins?.moved, false)
+    }
+
     func testTheDocumentBuildsOnlyThePinsNearTheViewport() throws {
         let pair = try Pair("""
         state near = [0, -1]

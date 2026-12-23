@@ -51,6 +51,7 @@ final class RowPins {
     private var floating: [String: Bool] = [:]
     private var seen: View?
     private var scrolled: View?
+    private(set) var moved = false
     private var moving = false
     private var cancelRest: () -> Void = {}
 
@@ -85,6 +86,7 @@ final class RowPins {
     }
 
     func update(_ screen: Screen) {
+        moved = false
         for pass in 0...4 {
             guard place(screen), pass < 4 else { return }
             screen.layOut()
@@ -115,6 +117,7 @@ final class RowPins {
             if before == nil, !screen.reducesMotion, let previous, let old = previous.leader, let leader = pin.leader, old != leader, abs(previous.top - pin.top) > 0.25 {
                 pin.moves.append(Move(start: time, duration: Self.hop, curve: LoomTimingCurve(LoomRevealMotion.far), progress: [0, 1], values: [previous.top - pin.top, 0]))
             }
+            moved = moved || previous?.shift != pin.shift
             placed[id] = pin
         }
         if let before, let release {
