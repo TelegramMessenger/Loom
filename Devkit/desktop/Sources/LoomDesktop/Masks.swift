@@ -12,6 +12,7 @@ enum ElementMask {
     case shape(CGRect, radius: Double)
     case path(VectorContent, VectorNode, box: CGRect, strokes: [Stroke], evenOdd: Bool)
     case image(UInt32, CGSize, mode: String)
+    case vectorImage(LoomVector)
     case content(Element)
 
     var isImage: Bool {
@@ -25,7 +26,7 @@ enum ElementMask {
         case let .path(_, _, box, strokes, _):
             let reach = strokes.map { $0.width }.max() ?? 0
             return box.insetBy(dx: CGFloat(-reach), dy: CGFloat(-reach))
-        case .image: return bounds
+        case .image, .vectorImage: return bounds
         case let .content(mask): return bounds.union(mask.frame)
         }
     }
@@ -60,9 +61,15 @@ extension Painter {
             }
             return .path(vector.content, node, box: box, strokes: Self.strokes(fields), evenOdd: fields["fillRule"]?.asString == "evenOdd")
         }
-        if let fields, let name = fields["image"]?.asString, let id = images.picture(name) {
-            let scale = max(1, fields["assetScale"]?.asDouble ?? 1)
-            return .image(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mode: fields["slice"]?.asString ?? "")
+        if let fields, let name = fields["image"]?.asString {
+            if let id = images.picture(name) {
+                let scale = max(1, fields["assetScale"]?.asDouble ?? 1)
+                return .image(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mode: fields["slice"]?.asString ?? "")
+            }
+            if fields["slice"] == nil, case let .vector(vector, icon)? = images.art(name),
+               icon.base == nil, icon.flip != true, icon.mirror != true, icon.tint == nil {
+                return .vectorImage(vector)
+            }
         }
         switch value.asString ?? fields?["value"]?.asString {
         case "circle":
@@ -88,7 +95,7 @@ extension Painter {
         guard let ink = ink(e) else { return true }
         switch mask {
         case .image: return e.kind != .circle
-        case .content: return false
+        case .content, .vectorImage: return false
         case let .shape(rect, radius):
             guard e.kind != .circle || radius == radii.tl else { return false }
             c.fill(rect, Radii(radius), ink)
@@ -122,6 +129,9 @@ extension Painter {
         case .content: break
         case let .shape(rect, radius): c.fill(rect, Radii(radius), ink)
         case let .image(id, size, mode): stencil(id, size, mode, c, bounds, ink)
+        case let .vectorImage(vector):
+            let frame = LoomImagePlacement.fit.rect(of: vector.size, in: bounds)
+            c.vector(vector, frame, current: ink, tint: nil, clipToFrame: true)
         case let .path(vector, node, _, strokes, evenOdd):
             guard !strokes.isEmpty else {
                 loom_path_begin()
