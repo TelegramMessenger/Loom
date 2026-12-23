@@ -307,21 +307,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let held = heldScrolls[ObjectIdentifier(s)], held.movesRows {
                 anchor = held.index ?? runtime.lazyIndex(of: held.position.key, in: fe, hint: nil)
             }
-            if anchor == nil {
-                let lo = m.offset - m.top
-                anchor = m.offsets.indices.first { m.offsets[$0] + m.heights[$0] > lo }
-            }
-            guard let i = anchor, i >= 0, i < m.offsets.count else { continue }
-            let oldTop = m.top + m.offsets[i] - m.offset
-            let newTop = m.top + fe.rowOffsets[i] - s.scrollOffset.y
-            let above = oldTop - newTop
-            let below = oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
-            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: i, above: above, below: below)
-            if abs(fe.rowHeightList[i] - m.heights[i]) > 0.5, let row = fe.children.first(where: { $0.locals.last?.asInt == i }), let old = m.rows[row.key] {
+            let y = s.scrollOffset.y
+            guard let origin = LoomRowMotionOrigin(from: LoomRowPlaces(offsets: m.offsets, heights: m.heights, scroll: m.offset),
+                                                   to: LoomRowPlaces(offsets: fe.rowOffsets, heights: fe.rowHeightList, scroll: y), top: m.top, anchor: anchor) else { continue }
+            blocks[ObjectIdentifier(fe)] = origin
+            if origin.resizesAnchor, let row = fe.children.first(where: { $0.locals.last?.asInt == origin.anchor }), let old = m.rows[row.key] {
                 renderer.ghostRow(old, key: row.key)
             }
-            let y = s.scrollOffset.y
-            layer.extendTrail(y + min(0, -above, -below), y + max(0, -above, -below), until: m.until)
+            layer.extendTrail(y + origin.reach.low, y + origin.reach.high, until: m.until)
         }
         return blocks
     }

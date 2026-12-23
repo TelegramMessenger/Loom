@@ -41,21 +41,6 @@ struct LoomListRowCrossfade {
     let scrollShift: CGFloat
 }
 
-struct LoomRowMotionOrigin {
-    let offsets: [CGFloat]
-    let heights: [CGFloat]
-    let anchor: Int
-    let above: CGFloat
-    let below: CGFloat
-}
-
-struct LoomRowMotionLinger {
-    let origin: LoomRowMotionOrigin
-    let start: CFTimeInterval
-    let end: CFTimeInterval
-    let curve: LoomCurve
-}
-
 final class Renderer {
     var theme: LoomTheme {
         didSet {
@@ -1390,10 +1375,10 @@ final class Renderer {
         pendingGhosts.removeAll()
     }
 
-    private static func ghostFade(from: Float, to: Float, start: Double, end: Double, duration: Double) -> CAAnimation {
+    private static func ghostFade(from: Float, to: Float, during part: ClosedRange<Double>, duration: Double) -> CAAnimation {
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = [from, from, to, to]
-        fade.keyTimes = [0, NSNumber(value: start), NSNumber(value: end), 1]
+        fade.keyTimes = [0, NSNumber(value: part.lowerBound), NSNumber(value: part.upperBound), 1]
         fade.duration = duration
         fade.calculationMode = .linear
         return fade
@@ -1406,8 +1391,8 @@ final class Renderer {
     }
 
     private func morphGhost(_ ghost: CALayer, into l: CALayer, from: CGPoint, oldSize: CGSize, to center: CGPoint, size: CGSize) {
-        let grows = size.height > oldSize.height
-        if grows { ghostClips.append(l) }
+        let morph = LoomRowGhost(from: oldSize, to: size)
+        if morph.grows { ghostClips.append(l) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ghost.bounds = CGRect(origin: .zero, size: size)
@@ -1415,9 +1400,9 @@ final class Renderer {
         addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
-        ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, start: grows ? 0 : 0.45, end: grows ? 0.2 : 1, duration: animation), forKey: "ghostRetire")
+        ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, during: morph.leaves, duration: animation), forKey: "ghostRetire")
         ghost.opacity = 0
-        l.add(Renderer.ghostFade(from: 0, to: l.opacity, start: grows ? 0.08 : 0.3, end: grows ? 0.4 : 0.75, duration: animation), forKey: "ghostAppear")
+        l.add(Renderer.ghostFade(from: 0, to: l.opacity, during: morph.arrives, duration: animation), forKey: "ghostAppear")
         CATransaction.commit()
         CATransaction.commit()
     }
@@ -3264,17 +3249,16 @@ final class Renderer {
     private func rowBlockShift(_ e: Element) -> CGFloat? {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
-        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
-              list.rowCount == origin.offsets.count, i != origin.anchor else { return nil }
-        return i < origin.anchor ? origin.above : origin.below
+        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt else { return nil }
+        return origin.shift(of: i, count: list.rowCount)
     }
 
     private func lingeringShift(_ e: Element) -> (shift: CGFloat, linger: LoomRowMotionLinger)? {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
         guard let list = row.parent, let linger = lingeringMotions[ObjectIdentifier(list)], CACurrentMediaTime() < linger.end,
-              let i = row.locals.last?.asInt, list.rowCount == linger.origin.offsets.count, i != linger.origin.anchor else { return nil }
-        return (i < linger.origin.anchor ? linger.origin.above : linger.origin.below, linger)
+              let i = row.locals.last?.asInt, let shift = linger.origin.shift(of: i, count: list.rowCount) else { return nil }
+        return (shift, linger)
     }
 
     private final class MotionReference {
@@ -3317,12 +3301,8 @@ final class Renderer {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
         guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
-              list.rowCount == origin.offsets.count, i >= 0, i < origin.offsets.count, i < list.rowOffsets.count, i < list.rowHeightList.count else { return nil }
-        let dy = origin.offsets[i] - list.rowOffsets[i]
-        let height = list.rowHeightList[i]
-        guard row === e || abs(e.frame.height - height) < 0.5 else { return (CGPoint(x: center.x, y: center.y + dy), size) }
-        let dh = origin.heights[i] - height
-        return (CGPoint(x: center.x, y: center.y + dy + dh / 2), CGSize(width: size.width, height: max(0, size.height + dh)))
+              list.rowCount == origin.offsets.count else { return nil }
+        return origin.place(of: i, offsets: list.rowOffsets, heights: list.rowHeightList, partHeight: row === e ? nil : e.frame.height, center: center, size: size)
     }
 
     private func nestedWindowMoves(_ e: Element, _ visible: CGRect?) -> Bool {
