@@ -20,6 +20,7 @@ public final class LoomWallpaperPattern {
     public private(set) var name = ""
     public private(set) var image: LoomPixelImage?
     public var args: LoomWallpaperPatternArgs?
+    private var asked = CGSize.zero
     private var cancel: (() -> Void)?
     private var generation = 0
 
@@ -27,14 +28,23 @@ public final class LoomWallpaperPattern {
 
     deinit { cancel?() }
 
-    public func load(_ next: String, start: (_ done: @escaping (LoomPixelImage?) -> Void) -> (() -> Void)?, arrived: @escaping () -> Void) -> LoomPixelImage? {
-        if next == name { return image }
-        drop()
-        name = next
+    public func load(_ next: String, pixels: CGSize, start: (_ done: @escaping (LoomPixelImage?) -> Void) -> (() -> Void)?, arrived: @escaping () -> Void) -> LoomPixelImage? {
+        if next == name {
+            guard pixels.width > asked.width || pixels.height > asked.height else { return image }
+            cancel?()
+            cancel = nil
+            generation += 1
+        } else {
+            drop()
+            name = next
+        }
+        asked = pixels
         let current = generation
+        var sharpens = image != nil
         var synchronous = true
         let started = start { [weak self] image in
-            guard let self, self.generation == current else { return }
+            guard let self, self.generation == current, image != nil || !sharpens else { return }
+            sharpens = false
             self.image = image
             if !synchronous { arrived() }
         }

@@ -63,6 +63,31 @@ final class WallpaperPatternTests: XCTestCase {
         XCTAssertEqual(arrivals, ["waves"])
     }
 
+    func testAPatternIsLoadedAgainOnlyWhenItNeedsMorePixels() throws {
+        let source = Source(), pattern = LoomWallpaperPattern(), dots = try image(), sharp = try image()
+        var arrivals = 0
+        func load(_ size: CGSize, _ scale: CGFloat) -> LoomPixelImage? { pattern.load("dots", from: source, size: size, scale: scale) { arrivals += 1 } }
+        XCTAssertNil(load(.zero, 1))
+        XCTAssertNil(load(size, 1))
+        XCTAssertEqual(source.cancelled, [0])
+        guard source.loads.count == 2 else { return XCTFail("a bigger size loaded nothing") }
+        source.loads[1].deliver(dots, false)
+        pattern.args = args
+        XCTAssertTrue(load(CGSize(width: 90, height: 200), 1) === dots)
+        XCTAssertEqual(source.loads.count, 2)
+        XCTAssertTrue(load(size, 2) === dots)
+        XCTAssertEqual(source.loads.last?.scale, 2)
+        XCTAssertEqual(pattern.args, args)
+        source.loads[1].deliver(nil, false)
+        source.loads[2].deliver(nil, false)
+        XCTAssertTrue(pattern.image === dots)
+        source.loads[2].deliver(sharp, false)
+        XCTAssertTrue(pattern.image === sharp)
+        XCTAssertEqual(arrivals, 2)
+        XCTAssertTrue(load(CGSize(width: 101, height: 10), 2) === sharp)
+        XCTAssertEqual(source.loads.last?.size, CGSize(width: 101, height: 10))
+    }
+
     func testDroppingAPatternCancelsItAndForgetsHowItWasDrawn() throws {
         let source = Source(), pattern = LoomWallpaperPattern(), dots = try image()
         pattern.drop()
