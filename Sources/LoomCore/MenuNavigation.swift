@@ -35,7 +35,7 @@ public struct LoomMenuEntry {
     }
 
     public var searchable: String {
-        String(String.UnicodeScalarView(title.lowercased().unicodeScalars.filter { !$0.properties.isEmojiPresentation })).trimmingCharacters(in: .whitespacesAndNewlines)
+        title.filter { $0.isASCII || !$0.unicodeScalars.contains(where: \.properties.isEmoji) }.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func purify(_ entries: [LoomMenuEntry]) -> [LoomMenuEntry] {
