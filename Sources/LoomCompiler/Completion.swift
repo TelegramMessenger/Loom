@@ -534,6 +534,16 @@ public enum LoomCompletion {
                 return .init(LoomCompletionItem(label: w, insert: w, detail: "font weight", kind: .token, signature: ".\(w)", summary: e.summary, doc: e))
             }
             return LoomCompletionIndex.rank(index.fontStyles + weights, partial: partial)
+        } else if call == "weight" || call == "fontWeight" || (call == "symbol" && context?.activeLabel == "weight") {
+            return rankValues(weightValues, detail: "font weight", partial: partial)
+        } else if call == "frame", ["maxWidth", "maxHeight"].contains(context?.activeLabel) {
+            return rankValues(["infinity"], detail: "size", partial: partial)
+        } else if call == "layoutDirection" {
+            return rankValues(["leftToRight", "rightToLeft"], detail: "layout direction", partial: partial)
+        } else if call == "ZStack" {
+            return rankValues(anchorValues, detail: "alignment", partial: partial)
+        } else if call == "ScrollView", context?.activeLabel == "anchor" {
+            return rankValues(["bottom"], detail: "scroll anchor", partial: partial)
         } else if call == "fontDesign" {
             return rankValues(fontDesignValues, detail: "font design", partial: partial)
         } else if call == "justify" {
@@ -577,7 +587,7 @@ public enum LoomCompletion {
             return rankValues(["horizontal", "vertical"], detail: "axis", partial: partial)
         } else if call == "Chart" || call == "ChartPreview" || call == "ChartLegend" {
             return rankValues(["line", "area", "stackedArea", "bars", "stackedBars", "percent", "step", "pie", "glass", "classic", "glassFill", "auto", "day", "hour", "minutes5", "timeOfDay"], detail: "chart", partial: partial)
-        } else if let call, ["align", "alignment", "alignSelf", "textAlign", "VStack", "HStack", "ZStack"].contains(call) {
+        } else if let call, ["align", "alignment", "alignSelf", "textAlign", "VStack", "HStack"].contains(call) {
             let list = alignValues + (call == "textAlign" ? ["natural"] : []) + (call == "HStack" || call == "align" || call == "alignment" ? ["firstBaseline"] : [])
             return rankValues(list, detail: "alignment", partial: partial)
         }
