@@ -577,23 +577,31 @@ pub(super) fn read(
             {
                 let Changes { glyphs, texts, .. } = changes;
                 texts.replace(&resources.texts, p, || {
-                    p[20..]
-                        .as_chunks::<20>()
-                        .0
-                        .iter()
-                        .map(|spot| {
-                            check_floats(&spot[8..16])?;
-                            let (_, mask) = glyphs
-                                .get(&resources.glyphs, wide(spot, 0))
-                                .context("missing glyph")?;
-                            Ok(Glyph {
-                                mask: mask.clone(),
-                                x: scalar(spot, 8),
-                                y: scalar(spot, 12),
-                                color: rgba(word(spot, 16)).into(),
-                            })
-                        })
-                        .collect()
+                    let spots = p[20..].as_chunks::<20>().0;
+                    let mut run = Vec::with_capacity(spots.len());
+                    let mut previous = None;
+                    for spot in spots {
+                        check_floats(&spot[8..16])?;
+                        let (_, mask) = glyphs
+                            .get(&resources.glyphs, wide(spot, 0))
+                            .context("missing glyph")?;
+                        let ink = word(spot, 16);
+                        let color = match previous {
+                            Some((last, color)) if last == ink => color,
+                            _ => {
+                                let color = rgba(ink).into();
+                                previous = Some((ink, color));
+                                color
+                            }
+                        };
+                        run.push(Glyph {
+                            mask: mask.clone(),
+                            x: scalar(spot, 8),
+                            y: scalar(spot, 12),
+                            color,
+                        });
+                    }
+                    Ok(run.into())
                 })?;
                 continue;
             }
