@@ -27,4 +27,37 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertEqual(try shot("Image(\"no.such.symbol\").symbol(size: 12)"), blank)
         XCTAssertNotEqual(try shot("Image(\"no.such.symbol\")"), blank)
     }
+
+    private func star(_ view: String) throws -> Data {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("<svg width=\"24\" height=\"12\" viewBox=\"0 0 24 12\"><path d=\"M0 0H24V12H0Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("star.svg"))
+        let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
+        try Data("ZStack { \(view) }".utf8).write(to: page)
+        let options = try Options([page.path, "--icons", folder.path, "--size", "60,60", "--shot", file.path])
+        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        return try Data(contentsOf: file)
+    }
+
+    private func bar(_ width: Int, _ height: Int) -> String { "Rect().fill(\"#00aa44\").frame(width: \(width), height: \(height))" }
+
+    func testASymbolHasItsSizeAndNotThatOfTheFrame() throws {
+        let frame = ".frame(width: 40, height: 40)"
+        XCTAssertEqual(try star("Image(\"star\")\(frame)"), try star(bar(40, 20)))
+        XCTAssertEqual(try star("Image(\"star\").symbol(size: 12)\(frame)"), try star(bar(12, 6)))
+        XCTAssertEqual(try star("Image(\"star\").symbol(size: 90)\(frame)"), try star(bar(40, 20)))
+        XCTAssertEqual(try star("Image(\"star\").symbol(weight: .semibold)\(frame)"), try star(bar(40, 20)))
+    }
+
+    func testAContentModePlacesTheSymbolAsAPictureOfItsSize() throws {
+        let frame = ".symbol(size: 12).frame(width: 40, height: 40)"
+        XCTAssertEqual(try star("Image(\"star\").contentMode(\"center\")\(frame)"), try star(bar(12, 6)))
+        XCTAssertEqual(try star("Image(\"star\").contentMode(\"fit\")\(frame)"), try star(bar(40, 20)))
+        XCTAssertEqual(try star("Image(\"star\").contentMode(\"center\").symbol(size: 48).frame(width: 20, height: 40)"), try star(bar(20, 24)))
+    }
+
+    func testASymbolWithoutAFrameTakesItsOwnRoom() throws {
+        XCTAssertEqual(try star("HStack { Image(\"star\").symbol(size: 12) \(bar(4, 4)) }"), try star("HStack { \(bar(12, 6)) \(bar(4, 4)) }"))
+    }
 }

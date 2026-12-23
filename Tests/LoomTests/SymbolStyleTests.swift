@@ -1,8 +1,7 @@
 import XCTest
 import LoomCore
-@testable import LoomUI
 
-final class SymbolImageModelTests: XCTestCase {
+final class SymbolStyleTests: XCTestCase {
     func testInitClampsSizeAndDropsEmptyStrings() {
         XCTAssertNil(LoomSymbolStyle(.string("invalid")))
 
@@ -46,6 +45,16 @@ final class SymbolImageModelTests: XCTestCase {
         }), "fallback.icon")
         XCTAssertEqual(availabilityChecks, 1)
         XCTAssertNil(LoomSymbolStyle.fallback(from: value, isSymbol: true, available: { true }))
+    }
+
+    func testAPictureIsScaledToTheSizeOfItsSymbol() {
+        let style = LoomSymbolStyle(.record(["size": .double(12)]))
+        XCTAssertEqual(style?.natural(CGSize(width: 24, height: 24)), CGSize(width: 12, height: 12))
+        XCTAssertEqual(style?.natural(CGSize(width: 10, height: 20)), CGSize(width: 6, height: 12))
+        XCTAssertEqual(style?.natural(CGSize(width: 6, height: 3)), CGSize(width: 12, height: 6))
+        XCTAssertNil(style?.natural(.zero))
+        XCTAssertNil(style?.natural(CGSize(width: CGFloat.infinity, height: 1)))
+        XCTAssertNil(LoomSymbolStyle(.record(["weight": .string("bold")]))?.natural(CGSize(width: 24, height: 24)))
     }
 
     func testRasterSizeAndDrawRect() {

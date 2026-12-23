@@ -903,7 +903,7 @@ final class Painter {
     }
 
     private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double) {
-        let next = face(e, e.style.image)
+        let next = face(e, e.style.image), (c, rect, radii) = symbolPlace(e, next.name, c, rect, radii)
         guard let shown = look.changes else { return image(e, next, c, rect, radii, blur: blur) }
         if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
         guard let swap = shown.fade else { return image(e, shown.face ?? next, c, rect, radii, blur: blur) }
