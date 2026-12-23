@@ -2318,9 +2318,7 @@ final class Renderer {
     static let residualFoldLimit = 2
 
     func addResidual(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize, curve: LoomCurve) {
-        var dx = from.x - to.x, dy = from.y - to.y
-        var dh = oldSize.height - newSize.height, dw = oldSize.width - newSize.width
-        guard abs(dx) > 0.001 || abs(dy) > 0.001 || dh != 0 || dw != 0 else { return }
+        guard var motion = LoomResidualMotion(from: from, to: to, oldSize: oldSize, newSize: newSize) else { return }
         let flagged = (l as? LoomLayer)?.mayMove ?? true
         (l as? LoomLayer)?.mayMove = true
         if flagged, let keys = l.animationKeys(), keys.count >= Renderer.residualFoldLimit {
@@ -2328,22 +2326,19 @@ final class Renderer {
             var foreign = false
             for k in keys {
                 guard let a = l.animation(forKey: k) as? CABasicAnimation else { continue }
-                if k.hasPrefix(Renderer.residualPrefix) { residuals.append((k, a)) } else if let path = a.keyPath, path.hasPrefix("position") || path.hasPrefix("bounds") { foreign = true }
+                if k.hasPrefix(Renderer.residualPrefix) { residuals.append((k, a)) } else if LoomResidualMotion.disturbs(a.keyPath) { foreign = true }
             }
             if !foreign && residuals.count >= Renderer.residualFoldLimit {
                 let now = l.convertTime(CACurrentMediaTime(), from: nil)
                 for (k, a) in residuals {
-                    let left = CGFloat(1 - LoomResidualCurve.progress(a, elapsed: a.beginTime == 0 ? 0 : now - a.beginTime))
+                    let left = CGFloat(1 - LoomResidualCurve.progress(a, elapsed: LoomResidualMotion.elapsed(since: a.beginTime, now: now)))
                     switch a.keyPath {
                     case "position":
-                        if let p = (a.fromValue as? NSValue)?.pointValue {
-                            dx += p.x * left
-                            dy += p.y * left
-                        }
+                        if let p = (a.fromValue as? NSValue)?.pointValue { motion.fold(offset: p, left: left) }
                     case "bounds.size.height":
-                        dh += CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0) * left
+                        motion.fold(height: CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0), left: left)
                     case "bounds.size.width":
-                        dw += CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0) * left
+                        motion.fold(width: CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0), left: left)
                     default:
                         break
                     }
@@ -2351,17 +2346,17 @@ final class Renderer {
                 }
             }
         }
-        if abs(dx) > 0.001 || abs(dy) > 0.001 {
+        if motion.moves {
             slideSerial &+= 1
-            l.add(curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: dx, y: dy)), to: NSValue(point: .zero), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
+            l.add(curve.animation(keyPath: "position", from: NSValue(point: motion.offset), to: NSValue(point: .zero), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
         }
-        if abs(dh) > 0.001 {
+        if motion.changesHeight {
             slideSerial &+= 1
-            l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(dh)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
+            l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(motion.growth.height)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
         }
-        if abs(dw) > 0.001 {
+        if motion.changesWidth {
             slideSerial &+= 1
-            l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(dw)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
+            l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(motion.growth.width)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
         }
     }
 
@@ -2376,23 +2371,22 @@ final class Renderer {
         let now = l.convertTime(CACurrentMediaTime(), from: nil)
         for k in ["position", "bounds"] where keys.contains(k) {
             guard let a = l.animation(forKey: k) as? CABasicAnimation, !a.isAdditive, a.toValue == nil else { continue }
-            let elapsed = a.beginTime == 0 ? 0 : now - a.beginTime
-            let left = 1 - LoomResidualCurve.progress(a, elapsed: elapsed)
+            let elapsed = LoomResidualMotion.elapsed(since: a.beginTime, now: now)
+            let rest = LoomResidualRest(progress: LoomResidualCurve.progress(a, elapsed: elapsed), duration: a.duration, speed: a.speed, elapsed: elapsed)
             l.removeAnimation(forKey: k)
-            guard left > 0.0005 else { continue }
-            let speed = a.speed == 0 ? 1 : Double(a.speed)
-            let curve = LoomCurve(kind: .timing("easeOut"), duration: max(0.02, a.duration / speed - elapsed), delay: 0)
+            guard let rest else { continue }
+            let left = rest.left, curve = rest.curve
             if k == "position", let from = (a.fromValue as? NSValue)?.pointValue {
-                let d = CGPoint(x: (from.x - l.position.x) * CGFloat(left), y: (from.y - l.position.y) * CGFloat(left))
+                let d = CGPoint(x: (from.x - l.position.x) * left, y: (from.y - l.position.y) * left)
                 residualSerial &+= 1
                 l.add(curve.animation(keyPath: "position", from: NSValue(point: d), to: NSValue(point: .zero), additive: true), forKey: Renderer.residualPrefix + "i" + String(residualSerial))
             } else if k == "bounds", let from = (a.fromValue as? NSValue)?.rectValue {
-                let dh = (from.height - l.bounds.height) * CGFloat(left), dw = (from.width - l.bounds.width) * CGFloat(left)
-                if abs(dh) > 0.001 {
+                let dh = (from.height - l.bounds.height) * left, dw = (from.width - l.bounds.width) * left
+                if LoomResidualMotion.shows(dh) {
                     residualSerial &+= 1
                     l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(dh)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + "i" + String(residualSerial))
                 }
-                if abs(dw) > 0.001 {
+                if LoomResidualMotion.shows(dw) {
                     residualSerial &+= 1
                     l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(dw)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + "i" + String(residualSerial))
                 }
