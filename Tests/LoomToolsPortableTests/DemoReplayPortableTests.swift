@@ -81,6 +81,21 @@ final class DemoReplayPortableTests: XCTestCase {
         XCTAssertNoThrow(try LoomFixtureBlock.parse("test \"t\" { \(code) }", keyword: "test"))
     }
 
+    func testExportedSmallAndHugeNumbersParse() throws {
+        var log = DemoReplayLog()
+        for number in [0.00001, -5.551115123125783e-17, 1e16, -1.5e300] {
+            log.start(state: [:], scrollStarts: ["list": CGPoint(x: 0, y: number)])
+            log.append(.set("n", .double(number)))
+            log.append(.scroll("list", number))
+            let code = try XCTUnwrap(log.test)
+            let steps = try XCTUnwrap(LoomFixtureBlock.parse(code, keyword: "test").first?.steps)
+            XCTAssertEqual(steps.map(\.name), ["scroll", "set", "scroll"])
+            for step in steps {
+                XCTAssertEqual(try step.arguments.first?.expression.constant(), .double(number), code)
+            }
+        }
+    }
+
     func testRuntimeSnapshotExcludesSecretTaintedSourceAndLargeSlots() throws {
         let feed = LoomLibrary(name: "feed", summary: "", functions: [
             LoomFunction("watch", ["query"], kind: .source, access: .public, summary: "")
