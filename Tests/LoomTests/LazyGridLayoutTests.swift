@@ -664,6 +664,30 @@ final class LazyGridLayoutTests: XCTestCase {
         }
     }
 
+    func testCellsWithAPercentageKeepTheirShareOfTheColumn() throws {
+        let cells = [
+            "Rect().frame(width: \"50%\", height: 20).id(\"half\")",
+            "Rect().frame(width: \"100%\", height: 20).id(\"whole\")",
+            "Rect().frame(height: 20).id(\"free\")"
+        ]
+        let loop = "for i in items key i { if i == 0 { \(cells[0]) } else if i == 1 { \(cells[1]) } else { \(cells[2]) } }"
+        for (lazy, body) in [(true, loop), (false, cells.joined(separator: "\n"))] {
+            let document = try LoomCompiler.compile("""
+            state items = range(3)
+            ScrollView { LazyGrid(columns: 3, spacing: 10) { \(body) } }
+            """)
+            let rt = LoomRuntime(document: document)
+            XCTAssertEqual(rt.lazyForEaches.isEmpty, !lazy)
+            realiseAll(rt, LayoutEngine(measurer: FixedMeasurer()))
+            let frames = try ["half", "whole", "free"].map { try XCTUnwrap(LayoutEngine.descendant(of: rt.root, id: $0)).frame }
+            XCTAssertEqual(frames, [
+                CGRect(x: 0, y: 0, width: 50, height: 20),
+                CGRect(x: 110, y: 0, width: 100, height: 20),
+                CGRect(x: 220, y: 0, width: 100, height: 20)
+            ])
+        }
+    }
+
     func testUniformGridUsesItsCellHeightBeforeRealizationAndReflowsTheFirstHeader() throws {
         let document = try LoomCompiler.compile("""
         state items = range(7)
