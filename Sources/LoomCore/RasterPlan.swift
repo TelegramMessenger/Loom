@@ -32,7 +32,7 @@ public struct LoomRasterPlan: Equatable {
     }
 
     public static func cut(_ rect: CGRect, from canvas: CGSize, scale: CGFloat) -> Pixels? {
-        guard LoomRuntimeLimits.isSane(rect), scale > 0, let whole = LoomRuntimeLimits.bitmap(width: canvas.width, height: canvas.height, scale: scale) else { return nil }
+        guard LoomRuntimeLimits.isSane(rect), !rect.isEmpty, scale > 0, let whole = LoomRuntimeLimits.bitmap(width: canvas.width, height: canvas.height, scale: scale) else { return nil }
         func edge(_ value: CGFloat, _ rounding: FloatingPointRoundingRule, _ limit: Int) -> Int {
             let pixels = value * scale, near = pixels.rounded()
             return min(limit, max(0, Int(abs(pixels - near) < 0.001 ? near : pixels.rounded(rounding))))
