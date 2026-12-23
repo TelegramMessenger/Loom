@@ -7505,6 +7505,7 @@ public final class LoomRuntime {
         let itemSlot = locals.count - 2
         var first = Int.max
         func appendHeader(at index: Int, item: Value, to group: inout StickyRows, position: Int) {
+            guard edited.reach == 0 else { return }
             locals[itemSlot] = item
             locals[itemSlot + 1] = .int(index)
             noteStickyRow(node, template: template, index: position, locals: locals, rows: &group)

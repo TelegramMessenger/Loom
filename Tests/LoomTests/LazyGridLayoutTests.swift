@@ -277,6 +277,30 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(rt.rowKey(of: row), .string("row:42"))
     }
 
+    func testPrependChecksDayHeadersOnceAcrossThePageBoundary() throws {
+        let document = try LoomCompiler.compile("""
+        state items = []
+        ScrollView {
+            List {
+                for item, i in items key item.id {
+                    if i == 0 || item.h != items[i - 1].h { Rect().sticky() }
+                    Rect().frame(height: 40)
+                }
+            }
+        }
+        """)
+        let items = (100..<500).map { cell($0, h: Double($0 / 60)) }
+        let rt = LoomRuntime(document: document, initialState: ["items": .list(items)], trust: .app)
+        let rows = try forEach(rt)
+        LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 320, height: 480))
+        let page = (0..<100).map { LoomListOp.insert(at: $0, record: cell($0, h: Double($0 / 60))) }
+        let before = rt.stats.evaluations
+        XCTAssertTrue(rt.applyListOps("items", page))
+        _ = rt.flush()
+        XCTAssertEqual(rows.stickyRows, Array(stride(from: 0, to: 500, by: 60)))
+        XCTAssertLessThanOrEqual(rt.stats.evaluations - before, page.count + 1)
+    }
+
     func testHeadersThatReadNeighboursFollowListOps() throws {
         let conditions = [
             ("i == 0 || item.h != items[i - 1].h", true),
