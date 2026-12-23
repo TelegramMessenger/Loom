@@ -405,12 +405,23 @@ fn prepare(pixels: &mut Pixmap, tint: u32, opacity: u8) -> Option<Arc<RenderImag
         PixmapData::Shared { image, .. } => image.as_bytes(0)?,
     };
     let data = if ta > 0 {
-        let tinted: [[u8; 4]; 256] = std::array::from_fn(|alpha| {
-            let alpha = alpha as u32;
+        let pixels = source.as_chunks::<4>().0;
+        let tint = |alpha: u32| {
             let channel = |color| (u32::from(color) * alpha / 255 * strength / 255) as u8;
-            [channel(tb), channel(tg), channel(tr), (alpha * strength / 255) as u8]
-        });
-        source.as_chunks::<4>().0.iter().map(|p| tinted[usize::from(p[3])]).collect::<Vec<_>>().into_flattened()
+            let mut color = [channel(tr), channel(tg), channel(tb), (alpha * strength / 255) as u8];
+            gpui::swap_rgba_pa_to_bgra(&mut color);
+            color
+        };
+        let data = if pixels.len() <= 64 * 64 {
+            let mut tinted = [None; 256];
+            pixels.iter().map(|p| {
+                *tinted[usize::from(p[3])].get_or_insert_with(|| tint(u32::from(p[3])))
+            }).collect::<Vec<_>>()
+        } else {
+            let tinted: [_; 256] = std::array::from_fn(|alpha| tint(alpha as u32));
+            pixels.iter().map(|p| tinted[usize::from(p[3])]).collect()
+        };
+        data.into_flattened()
     } else if matches!(&pixels.data, PixmapData::Shared { translucent: true, .. }) {
         let faded = |&[b, g, r, a]: &[u8; 4]| {
             let alpha = u16::from(a);
@@ -431,7 +442,11 @@ fn prepare(pixels: &mut Pixmap, tint: u32, opacity: u8) -> Option<Arc<RenderImag
         }
         data
     };
-    let image = BgraImage::from_premultiplied_bgra(pixels.width, pixels.height, data).ok()?;
+    let image = if ta > 0 {
+        BgraImage::from_bgra(pixels.width, pixels.height, data)
+    } else {
+        BgraImage::from_premultiplied_bgra(pixels.width, pixels.height, data)
+    }.ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
 
