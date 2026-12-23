@@ -723,6 +723,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func lift() -> Bool {
         endScrollGesture(.ended)
         guard painter.swipes.tracks else { return liftScroll() }
+        titleWheel = TitleWheel()
         painter.swipes.lift()
         scrollRouter.reset()
         return true
@@ -996,6 +997,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         exitChild(at: point)
         endScrollGesture(.cancelled)
         scrollRouter.reset()
+        titleWheel = TitleWheel()
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
         painter.ripples.end(at: clock.now)
@@ -1845,7 +1847,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let continues = elements.contains { id, e in pageSwipes[ObjectIdentifier(e)] != nil || scrollRouter.ownerID == id && scrollRouter.isLocked(at: clock.now) }
         let titles = !continues && (abs(dx) > abs(dy) || precise) ? hit(p, painter.scrollsTitles)?.element : nil
         var (dx, dy) = (dx, dy), turnsTitles = false
-        if precise, Self.reportsLift, let titles {
+        if precise, Self.reportsLift, !isHeldBack, let titles {
             guard let move = titleWheel.move(titles, dx: dx, dy: dy, at: p, time: clock.now, timeout: scrollRouter.gestureTimeout) else {
                 if pointerChanged { hoverAfterScroll(p) }
                 return true
