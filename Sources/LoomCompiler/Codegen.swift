@@ -628,7 +628,8 @@ struct Codegen {
             throw error("requires \(requirement.name) needs `state \(requirement.name) = …`: a document requires `account` or its own state slots", requirement.loc)
         }
         if !file.requirements.isEmpty { meta["requires"] = .list(file.requirements.map { .string($0.name) }) }
-        let bound = file.imports.filter { libraries.libraries[$0]?.binding != nil }.sorted()
+        let imported = modules?.imports.values.reduce(into: file.imports) { $0.formUnion($1) } ?? file.imports
+        let bound = imported.filter { libraries.libraries[$0]?.binding != nil }.sorted()
         if !bound.isEmpty { meta["libraries"] = .list(bound.map(Value.string)) }
     }
 
