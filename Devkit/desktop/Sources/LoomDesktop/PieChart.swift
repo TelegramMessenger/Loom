@@ -36,6 +36,7 @@ final class PieChart {
     private(set) var bubble: (badge: Value, origin: CGPoint)?
     private(set) var fade = PieChartFade()
     private(set) var roll: LoomCounterRoll?
+    var drift = PieChartDrift()
     private var countUp = PieChartCountUp()
     private var hover = PieChartHover()
     private var size = CGSize.zero
@@ -145,8 +146,10 @@ extension Painter {
         chart.update(e, palette, type.generation, size: bounds.size, pointer: hovered === e ? chartPointer : nil, still: reducesMotion || isFixture, at: time)
         let layout = chart.layout, model = chart.model, moved = c.moved(Double(layout.chartFrame.minX), Double(layout.chartFrame.minY), opacity: 1)
         for sector in chart.sectors { slice(sector, model, layout, moved) }
+        let drifts = !reducesMotion && glass.keyWindow() && model.items.contains { $0.particle.flatMap(images.art) != nil }, drifted = reducesMotion ? 0 : chart.drift.time(at: time, runs: drifts)
+        if drifts { again(1.0 / 60) }
         for sector in chart.sectors {
-            if let name = model.items[sector.index].particle { drift(name, in: sector, layout, moved) }
+            if let name = model.items[sector.index].particle { drift(name, in: sector, layout, moved, at: drifted) }
             guard let text = layout.percentage(sector.count, total: chart.total) else { continue }
             let (size, center) = layout.label(sector.middle, sector.radius), block = type.line(text, Self.pieFace(Double(size)), model.labelColor ?? Ink(1, 1, 1))
             moved.text(block, x: Double(center.x - block.size.width / 2), y: Double(center.y - block.size.height / 2), width: Double(block.size.width), align: .start)
@@ -192,9 +195,9 @@ extension Painter {
         loom_path_stroke(packed, width, 0, 1)
     }
 
-    private func drift(_ name: String, in sector: PieChartSector, _ layout: PieChartLayout, _ c: Canvas) {
+    private func drift(_ name: String, in sector: PieChartSector, _ layout: PieChartLayout, _ c: Canvas, at now: Double) {
         guard let art = images.art(name), let base = images.size(name) else { return }
-        let turn = 2 * Double.pi / Double(PieChartParticles.instances), now = reducesMotion ? 0 : time
+        let turn = 2 * Double.pi / Double(PieChartParticles.instances)
         for copy in 0..<PieChartParticles.instances {
             for track in PieChartParticles.tracks {
                 let (life, distance) = track.at(now + PieChartParticles.lead - Double(copy) * PieChartParticles.delay)
@@ -212,7 +215,6 @@ extension Painter {
                 }
             }
         }
-        if !reducesMotion { again(1.0 / 60) }
     }
 
     private func sum(_ chart: PieChart, _ e: Element, _ c: Canvas, _ bounds: CGRect) {
