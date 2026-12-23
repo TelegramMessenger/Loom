@@ -450,7 +450,8 @@ extension LoomView {
             }
             return LoomAccessibilityInfo(role: role, label: t, value: value, help: explicitHelp, enabled: enabled)
         case .toggle:
-            return LoomAccessibilityInfo(role: role, label: explicitLabel, value: NSNumber(value: e.style.value != 0 ? 1 : 0), help: explicitHelp, enabled: enabled)
+            let label = explicitLabel.isEmpty ? e.children.first.map { text(of: $0) } ?? "" : explicitLabel
+            return LoomAccessibilityInfo(role: role, label: label, value: NSNumber(value: e.style.value != 0 ? 1 : 0), help: explicitHelp, enabled: enabled)
         case .image where !e.style.checkmark.isEmpty:
             return LoomAccessibilityInfo(role: LoomView.role(named: e.style.accessibilityRole) ?? .checkBox, label: explicitLabel, value: NSNumber(value: e.style.value != 0 ? 1 : 0), help: explicitHelp, enabled: enabled)
         case .slider, .progress:

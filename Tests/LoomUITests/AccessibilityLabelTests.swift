@@ -162,4 +162,12 @@ final class AccessibilityLabelTests: XCTestCase {
         XCTAssertEqual(items.dropFirst(2).first?.accessibilityValue() as? String, "13 points")
         XCTAssertEqual(items.last?.accessibilityValue() as? String, "Plain")
     }
+
+    func testASwitchWithATitleIsNamedByIt() throws {
+        let (_, items) = try elements("""
+        state on = true
+        VStack { Toggle("Wi-Fi", isOn: $on); Toggle("Wi-Fi", isOn: $on).accessibilityLabel("Wireless") }
+        """)
+        XCTAssertEqual(items.map { $0.accessibilityLabel() }, ["Wi-Fi", "Wireless"])
+    }
 }
