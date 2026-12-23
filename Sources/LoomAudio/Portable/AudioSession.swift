@@ -30,7 +30,7 @@ final class LoomAudioVoice {
     var pan: Float = 0
     var pitch: Float = 1
     var gain: Float = 1
-    var ends = 0.0
+    var clipEnds = 0.0
     var began = 0.0
     var remaining = 0.0
     var serial = 0
@@ -38,6 +38,7 @@ final class LoomAudioVoice {
     var fadeLength = 0.0
     var fadeFrom: Float = 1
     var fading = false
+    var ends: Double { fading ? min(clipEnds, fadeStart + fadeLength) : clipEnds }
     var range: Float = 0
     var appliedVolume: Float = -1
     var appliedPan: Float = -2
@@ -258,8 +259,8 @@ public final class LoomAudioSession {
         v.appliedVolume = -1
         v.appliedPan = -2
         v.appliedPoint = SIMD3(.nan, .nan, .nan)
-        let rate = Double(v.pitch)
-        v.ends = loop ? .infinity : now + clip.duration / rate + 0.05
+        let rate = v.spatial ? Double(v.pitch) : 1
+        v.clipEnds = loop ? .infinity : now + clip.duration / rate + 0.05
         v.remaining = v.ends - now
         if v.spatial {
             v.player.usesHRTF = spatial3D && settings.hrtf
@@ -301,7 +302,6 @@ public final class LoomAudioSession {
         v.fadeLength = fade
         v.fadeFrom = v.gain
         v.loop = false
-        v.ends = now + fade
     }
 
     public func set(key: String, volume: Float?, pitch: Float?) {
@@ -313,8 +313,9 @@ public final class LoomAudioSession {
                 if v.spatial {
                     v.player.rate = v.pitch
                     let now = timelineNow
-                    if !v.loop, !v.fading, v.ends > now {
-                        v.ends = now + max(0, v.ends - 0.05 - now) * Double(old) / Double(v.pitch) + 0.05
+                    let rest = v.clipEnds - 0.05 - now
+                    if rest > 0 {
+                        v.clipEnds = now + rest * Double(old) / Double(v.pitch) + 0.05
                     }
                 }
             }
@@ -409,7 +410,7 @@ public final class LoomAudioSession {
                 if v.fading {
                     let k = Float(clamp((now - v.fadeStart) / max(0.001, v.fadeLength), 0, 1))
                     v.gain = v.fadeFrom * (1 - k)
-                    if k >= 1 {
+                    if k >= 1 || v.ends <= now {
                         v.halt()
                         v.active = false
                         v.element = nil
@@ -456,7 +457,7 @@ public final class LoomAudioSession {
         incoming.active = true
         incoming.loop = loop
         incoming.began = now
-        incoming.ends = loop ? .infinity : now + clip.duration + 0.05
+        incoming.clipEnds = loop ? .infinity : now + clip.duration + 0.05
         load(incoming, clip, loop: loop)
         var from = decks.map { $0.player.volume }
         from[next] = 0
@@ -488,20 +489,22 @@ public final class LoomAudioSession {
         musicLoop = loop
         d.loop = loop
         d.began = now - offset
-        d.ends = loop ? .infinity : now + clip.duration - offset + 0.05
+        d.clipEnds = loop ? .infinity : now + clip.duration - offset + 0.05
         load(d, clip, loop: loop, from: offset)
         if !paused { startPlayer(d) }
     }
 
     public func stopMusic(fade: Double = 1) {
-        guard !decks.isEmpty, !musicName.isEmpty else { return }
+        guard decks.contains(where: { $0.active }) else { return }
+        let now = timelineNow
+        if fade > 0, musicName.isEmpty, let musicFade, musicFade.start + musicFade.length <= now + fade { return }
         musicName = ""
         if fade <= 0 || paused {
             for d in decks { d.halt(); d.active = false; d.clip = nil; d.player.volume = 0 }
             musicFade = nil
             return
         }
-        musicFade = (engine.now, fade, decks.map { $0.player.volume }, [0, 0])
+        musicFade = (now, fade, decks.map { $0.player.volume }, [0, 0])
     }
 
     public var musicVolumes: [Float] { decks.map { $0.player.volume } }
@@ -528,11 +531,16 @@ public final class LoomAudioSession {
     }
 
     private func endFinishedMusic(_ now: Double) {
-        if !paused, !musicName.isEmpty, !musicLoop, !decks.isEmpty, decks[deck].ends <= now {
-            decks[deck].halt()
-            decks[deck].active = false
-            decks[deck].clip = nil
-            musicName = ""
+        guard !paused else { return }
+        for (i, d) in decks.enumerated() where d.active && d.ends <= now {
+            d.halt()
+            d.active = false
+            d.clip = nil
+            if i == deck { musicName = "" }
+        }
+        if let fade = musicFade, !decks.contains(where: { $0.active }) {
+            for (i, d) in decks.enumerated() { d.player.volume = fade.to[i] }
+            musicFade = nil
         }
     }
 
@@ -557,6 +565,10 @@ public final class LoomAudioSession {
         let want = userPaused || gamePaused || hidden
         guard want != paused else { return }
         let now = engine.now
+        if want {
+            reap(now)
+            stepMusic(now)
+        }
         paused = want
         if want {
             pausedAt = now
@@ -569,7 +581,7 @@ public final class LoomAudioSession {
             let shift = now - pausedAt
             if attached { engine.ensureRunning() }
             for v in voices + decks where v.active {
-                if !v.loop { v.ends += shift }
+                v.clipEnds += shift
                 v.began += shift
                 if v.fading { v.fadeStart += shift }
                 startPlayer(v)
@@ -599,7 +611,7 @@ public final class LoomAudioSession {
             let d = decks[deck]
             load(d, clip, loop: musicLoop)
             d.began = now
-            d.ends = musicLoop ? .infinity : now + clip.duration
+            d.clipEnds = musicLoop ? .infinity : now + clip.duration
             if !paused { startPlayer(d) }
         }
     }
