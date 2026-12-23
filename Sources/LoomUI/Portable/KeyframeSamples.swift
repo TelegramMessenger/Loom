@@ -30,7 +30,8 @@ enum LoomKeyframeSamples {
         guard widths != nil || heights != nil else { return nil }
         if let widths, let heights, widths.count != heights.count { return nil }
         return (0..<(widths?.count ?? heights?.count ?? 0)).map { index in
-            max(0, min(widths?[index] ?? Double(size.width), heights?[index] ?? Double(size.height))) / 2
+            let width = widths?[index] ?? Double(size.width), height = heights?[index] ?? Double(size.height)
+            return max(0, min(width, height)) / 2
         }
     }
 
