@@ -2,6 +2,14 @@
 import AppKit
 import LoomGeometry
 
+extension GPUIDisplayEncoder: GPUIRecordWriter {}
+
+extension GPUILayerState: GPUIRosterMember, GPUIRecordedLayer {
+    var firstRecord: Int? { emitted?.items.lowerBound }
+    var hasNoRecords: Bool { emitted?.isEmpty == true }
+    func forgetRecords() { emitted = nil }
+}
+
 protocol GPUIMirrorHook: AnyObject {
     func paint(_ node: GPUIMirrorNode, in mirror: GPUIMirror) -> GPUIMirrorPainted
     func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)?
@@ -35,7 +43,6 @@ final class GPUIMirror {
         var uploadSeconds = 0.0
     }
 
-    private static let forgottenPerFrame = 24
     static var makeHook: () -> GPUIMirrorHook? = {
         (NSClassFromString("LoomGPUIMirrorShapes") as? NSObject.Type)?.init() as? GPUIMirrorHook
     }
@@ -57,12 +64,10 @@ final class GPUIMirror {
     private var lastItems: [GPUIItem] = []
     private var lastNatives: [CGRect] = []
     private var shownNatives: [CGRect] = []
-    private var reuses: [(start: Int, range: Range<Int>)] = []
+    private var reuses = GPUIRepeats()
     private var emitted: [GPUILayerState] = []
-    private var states: [ObjectIdentifier: GPUILayerState] = [:]
-    private var roster: [GPUILayerState] = []
-    private var checked = 0
-    private var dropped: [GPUILayerState] = []
+    private var roster = GPUIRoster<GPUILayerState>()
+    private var dropped = GPUIDropped<GPUILayerState>()
     private(set) var missedChanges = 0
     private var rootState: GPUILayerState?
     private var volatile = 0
@@ -102,8 +107,7 @@ final class GPUIMirror {
     }
 
     private func forgetTree() {
-        for state in roster { state.detach() }
-        states.removeAll()
+        for state in roster.members { state.detach() }
         roster.removeAll()
         rootState = nil
         dropped.removeAll()
@@ -137,7 +141,7 @@ final class GPUIMirror {
 
     private func applyChanges() {
         guard let changes = GPUIMirrorChanges.shared.take(self) else { return forgetTree() }
-        for change in changes { states[change.id]?.expire(change.parts) }
+        for change in changes { roster[change.id]?.expire(change.parts) }
     }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double, sink: GPUIDisplaySink) -> (natives: [CGRect], animates: Bool) {
@@ -188,40 +192,14 @@ final class GPUIMirror {
             for item in items { sink.draw(item) }
             return
         }
-        var next = 0, last = 0
-        for reuse in reuses {
-            draw(next ..< reuse.start, over: last ..< max(last, reuse.range.lowerBound))
-            encoder.keep(reuse.range)
-            next = reuse.start + reuse.range.count
-            last = reuse.range.upperBound
-        }
-        draw(next ..< items.count, over: last ..< max(last, lastItems.count))
-    }
-
-    private func draw(_ range: Range<Int>, over last: Range<Int>) {
-        let shared = min(range.count, last.count)
-        var head = 0
-        while head < shared, items[range.lowerBound + head] == lastItems[last.lowerBound + head] { head += 1 }
-        var tail = 0
-        while tail < shared - head, items[range.upperBound - 1 - tail] == lastItems[last.upperBound - 1 - tail] { tail += 1 }
-        encoder.keep(last.lowerBound ..< last.lowerBound + head)
-        for offset in head ..< range.count - tail {
-            let index = range.lowerBound + offset, known = last.lowerBound + offset
-            if range.count == last.count, items[index] == lastItems[known] {
-                encoder.keep(known ..< known + 1)
-            } else {
-                encoder.draw(items[index])
-            }
-        }
-        encoder.keep(last.upperBound - tail ..< last.upperBound)
+        reuses.write(items, over: lastItems, to: encoder)
     }
 
     @discardableResult
     private func checkRoster() -> Bool {
         var missed = false
-        for _ in 0 ..< min(roster.count, max(2, roster.count / 960)) {
-            checked = checked + 1 < roster.count ? checked + 1 : 0
-            let state = roster[checked]
+        for _ in 0 ..< roster.checksPerFrame {
+            let state = roster.nextToCheck()
             guard !state.isStale, !state.isAnimated else { continue }
             let fresh = GPUILayerState(state.layer, colors: colors)
             fresh.isRoot = state.isRoot
@@ -238,7 +216,7 @@ final class GPUIMirror {
 
     private func state(for layer: CALayer, parent: GPUILayerState?) -> GPUILayerState {
         let id = ObjectIdentifier(layer)
-        if let known = states[id] {
+        if let known = roster[id] {
             if known.parent !== parent {
                 adoptions += 1
                 timing += 1
@@ -248,20 +226,14 @@ final class GPUIMirror {
         }
         let state = GPUILayerState(layer, colors: colors)
         state.parent = parent
-        state.index = roster.count
-        states[id] = state
-        roster.append(state)
+        roster.add(state, as: id)
         return state
     }
 
     private func drop(_ state: GPUILayerState, from parent: GPUILayerState) {
-        guard state.parent === parent, states[ObjectIdentifier(state.layer)] === state else { return }
-        states[ObjectIdentifier(state.layer)] = nil
-        let last = roster.removeLast()
-        if last !== state {
-            roster[state.index] = last
-            last.index = state.index
-        }
+        let id = ObjectIdentifier(state.layer)
+        guard state.parent === parent, roster[id] === state else { return }
+        roster.remove(state, as: id)
         state.parent = nil
         state.emitted = nil
         for child in state.children { drop(child, from: state) }
@@ -271,7 +243,7 @@ final class GPUIMirror {
     }
 
     private func forgetDropped(all: Bool) {
-        dropped.removeLast(all ? dropped.count : min(dropped.count, max(Self.forgottenPerFrame, dropped.count / 16)))
+        dropped.release(all: all)
     }
 
     private func children(of state: GPUILayerState) -> [GPUILayerState] {
@@ -279,13 +251,10 @@ final class GPUIMirror {
         state.needsChildren = false
         let sublayers = state.layer.sublayers ?? []
         let old = state.children
-        func isKept(_ child: GPUILayerState, _ layer: CALayer) -> Bool { child.layer === layer && child.parent === state }
-        var first = 0
-        while first < old.count, first < sublayers.count, isKept(old[first], sublayers[first]) { first += 1 }
-        guard first < old.count || first < sublayers.count else { return old }
-        var tail = 0
-        while tail < min(old.count, sublayers.count) - first, isKept(old[old.count - 1 - tail], sublayers[sublayers.count - 1 - tail]) { tail += 1 }
-        let new = sublayers[first ..< sublayers.count - tail], gone = first ..< old.count - tail
+        let change = GPUIListChange(from: old.lazy.map { $0.parent === state ? ObjectIdentifier($0.layer) : nil },
+                                    to: sublayers.lazy.map { Optional(ObjectIdentifier($0)) })
+        guard change.head < old.count || change.head < sublayers.count else { return old }
+        let new = sublayers[change.head ..< sublayers.count - change.tail], gone = change.head ..< old.count - change.tail
         let added = new.map { self.state(for: $0, parent: state) }
         state.children.replaceSubrange(gone, with: added)
         state.checksBlend = true
@@ -316,19 +285,8 @@ final class GPUIMirror {
     }
 
     private func forgetReuse(from first: Int) {
-        while let last = reuses.last, last.start >= first { reuses.removeLast() }
-        var end = emitted.count
-        while end > 0, (emitted[end - 1].emitted?.items.lowerBound ?? first) >= first { end -= 1 }
-        for index in end ..< emitted.count {
-            let state = emitted[index]
-            if state.emitted?.isEmpty == true {
-                emitted[end] = state
-                end += 1
-            } else {
-                state.emitted = nil
-            }
-        }
-        emitted.removeLast(emitted.count - end)
+        reuses.forget(from: first)
+        emitted.forget(from: first)
     }
 
     private func walkRoot(_ root: CALayer, size: CGSize) {
