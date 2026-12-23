@@ -184,14 +184,28 @@ extension LoomElementSource {
             let name = try identifier(field("component"))
             guard file.components[name] == nil else { throw problem("Duplicate component") }
             guard nodes("@" + name).isEmpty else { throw problem("The document already uses a view named " + name) }
-            let component = ["component " + name + "() {", "    " + reindent(target, to: "    "), "}", "", ""].joined(separator: lineEnding)
-            let result = try replace([(range, name + "()")])
+            let names = try namesRead(in: target)
+            let header = "component " + name + "(" + names.joined(separator: ", ") + ") {"
+            let component = [header, "    " + reindent(target, to: "    "), "}", "", ""].joined(separator: lineEnding)
+            let hasContent = tokens.contains { range.contains($0.loc.offset) && $0.kind == .ident("content") && !nameOffsets.contains($0.loc.offset) }
+            let call = name + "(" + names.map { $0 + ": " + $0 }.joined(separator: ", ") + ")" + (hasContent ? " { content }" : "")
+            let result = try replace([(range, call)])
             guard let start = file.roots.compactMap({ item -> Int? in
                 if case let .call(_, _, _, _, _, location) = item { return location.offset }
                 return nil
             }).first, start <= range.lowerBound else { throw problem("Extract from a root call or its children") }
             return (result as NSString).replacingCharacters(in: NSRange(location: start, length: 0), with: component)
         default: throw problem("Unknown edit operation " + action)
+        }
+    }
+
+    private func namesRead(in target: Node) throws -> [String] {
+        let words = tokens.indices.filter { target.range.contains(tokens[$0].loc.offset) }
+        return try namesAround(target).reduce(into: []) { names, name in
+            let isRead = try words.contains {
+                try nameOffsets.contains(tokens[$0].loc.offset) && refers(to: name, tokens, at: $0) || interpolation(tokens[$0], refersTo: name)
+            }
+            if isRead, !names.contains(name) { names.append(name) }
         }
     }
 

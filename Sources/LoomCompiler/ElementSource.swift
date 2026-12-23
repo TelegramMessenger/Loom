@@ -60,6 +60,33 @@ public struct LoomElementSource {
         return found
     }
 
+    func namesAround(_ node: Node) -> [String] {
+        var found = [String]()
+        func walk(_ views: [ViewAST], _ outer: [String]) {
+            var names = outer
+            for view in views {
+                switch view {
+                case let .call(_, _, children, _, modifiers, location):
+                    if location.offset == node.range.lowerBound { found = names }
+                    walk(children ?? [], names)
+                    for case let .slot(_, arguments, body?, _) in children ?? [] {
+                        walk(body, names + arguments.compactMap { if case let .ident(name, _) = $0 { return name }; return nil })
+                    }
+                    for modifier in modifiers { walk(modifier.views ?? [], names) }
+                case let .conditional(_, yes, no): walk(yes, names); walk(no ?? [], names)
+                case let .forEach(item, index, _, _, body, _, _), let .inlineFor(item, index, _, body, _):
+                    walk(body, names + [item, index].compactMap { $0 })
+                case let .slot(_, _, body, _): walk(body ?? [], names)
+                case let .local(name, _, _, _): names.append(name)
+                case .content: break
+                }
+            }
+        }
+        walk(file.roots, [])
+        for component in file.components.values { walk(component.body, component.params.map(\.0)) }
+        return found
+    }
+
     func problem(_ message: String) -> CompileError { CompileError(message: message, line: 1, column: 1) }
 
     func modifierRanges(_ node: Node) throws -> [Range<Int>] {

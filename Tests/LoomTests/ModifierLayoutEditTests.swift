@@ -173,6 +173,23 @@ final class ModifierLayoutEditTests: XCTestCase {
         XCTAssertEqual(try LoomCompiler.compile(result), try LoomCompiler.compile(source))
     }
 
+    func testExtractedComponentReceivesTheNamesOfItsSurroundings() throws {
+        let documents = [
+            ("VStack { let size = 4 Text(\"a\").frame(width: size, height: size).id(\"t\") }", "Part(size: size)"),
+            ("VStack { inline for item, i in [[\"name\": \"a\"]] { Text(\"\\(i) \\(item.name)\").id(\"t\") } }", "Part(item: item, i: i)"),
+            ("VStack { for item in [\"a\", \"b\"] key item { let size = 4 let gap = 2 Text(item).padding(size).id(\"t\") } }", "Part(item: item, size: size)"),
+            ("component Rows() { VStack { slot row(1) } }\nRows { slot row(value) { Text(str(value)).id(\"t\") } }", "Part(value: value)"),
+            ("Card(title: \"a\")\ncomponent Card(title, note = \"\") { VStack { Text(title).id(\"t\") } }", "Part(title: title)"),
+            ("state size = 1\nVStack { let size = 4 Text(\"a\").padding(size).onTap { emit(\"tap\") }.id(\"t\") }", "Part(size: size)"),
+            ("Card { Text(\"a\") }\ncomponent Card() { ZStack { VStack { content }.id(\"t\") } }", "Part() { content }"),
+        ]
+        for (source, call) in documents {
+            let result = try LoomElementSource.edit(source, ["op": "extract", "element": "t", "component": "Part"])
+            XCTAssertTrue(result.contains(call), result)
+            XCTAssertEqual(try LoomCompiler.compile(result), try LoomCompiler.compile(source), result)
+        }
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))
