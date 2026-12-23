@@ -59,17 +59,25 @@ extension TextSystem {
             e.textLayout = c
             return c
         }
-        let boxes = segments.map { box(for: textKey($0.text)) }
+        var boxes = segments.map { box(for: textKey($0.text)) }
         let whole = box(for: textKey(s.text))
         var offsets: [CGFloat] = []
         var advances: [CGFloat] = []
         if let line = whole.lines.first {
             var u = 0
-            for seg in segments {
-                let a = CGFloat(CTLineGetOffsetForStringIndex(line, u, nil))
-                u += seg.text.utf16.count
-                offsets.append(a + whole.origins[0].x)
-                advances.append(CGFloat(CTLineGetOffsetForStringIndex(line, u, nil)) - a)
+            for (i, seg) in segments.enumerated() {
+                let range = NSRange(location: u, length: seg.text.utf16.count)
+                let spans = line.visualSpans(range)
+                let left = spans[0].lowerBound + whole.origins[0].x, width = spans[spans.count - 1].upperBound - spans[0].lowerBound
+                u = NSMaxRange(range)
+                if !seg.numeric, line.containsRightToLeft {
+                    boxes[i] = whole.piece(TextPieceRange(from: range.location, to: u))
+                    offsets.append(0)
+                    advances.append(2 * left + width)
+                } else {
+                    offsets.append(left)
+                    advances.append(width)
+                }
             }
         } else {
             var x: CGFloat = 0

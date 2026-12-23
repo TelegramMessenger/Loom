@@ -464,4 +464,21 @@ final class CounterTests: XCTestCase {
         drain { weakView == nil }
         XCTAssertNil(weakView, "LoomView leaked after counter animations")
     }
+
+    func testWordsBesideACounterKeepTheirPlaceInRightToLeftText() throws {
+        for (text, count) in [("5 הודעות", "5"), ("הודעות: 57", "57"), ("Alice ועוד 5 אחרים", "5")] {
+            func picture(_ counter: String) throws -> Data {
+                let view = try makeView("VStack(alignment: .leading) { Text(\"\(text)\").font(size: 20).monospaced(\"digits\")\(counter) }")
+                CATransaction.flush()
+                let scale = view.renderer.scale
+                let bitmap = try XCTUnwrap(LoomBitmap(width: Int(300 * scale), height: Int(200 * scale), space: CGColorSpaceCreateDeviceRGB()))
+                bitmap.context.scaleBy(x: scale, y: scale)
+                view.layer?.render(in: bitmap.context)
+                return try XCTUnwrap(bitmap.makeImage()?.dataProvider?.data as Data?)
+            }
+            let plain = try picture("")
+            XCTAssertTrue(plain.contains { $0 < 128 })
+            XCTAssertTrue(try picture(".counter(count: \"\(count)\")") == plain, "\(text) looks the same with a counter")
+        }
+    }
 }
