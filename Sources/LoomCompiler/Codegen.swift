@@ -3295,6 +3295,21 @@ struct Codegen {
             let index = try slot(name, loc, scope: scope)
             return file.stateTypes[file.state[Int(index)].0]
         }
+        func indexedType(_ type: LoomType, _ index: ExprAST, _ loc: Location) throws -> LoomType? {
+            if let element = type.element { return element }
+            guard case let .record(fields)? = declaration(type) else { return nil }
+            guard case let .literal(.string(field)) = index, let expected = fields[field] else {
+                throw error("use a declared field to update \(type)", loc)
+            }
+            return expected
+        }
+        func fieldType(_ type: LoomType, _ field: String, _ loc: Location) throws -> LoomType? {
+            if case let .dictionary(_, element) = type.unwrapped { return element }
+            let holder = type.element ?? type
+            guard case let .record(fields)? = declaration(holder) else { return nil }
+            guard let expected = fields[field] else { throw error("unknown field \(field) on \(holder)", loc) }
+            return expected
+        }
         switch statement {
         case let .assign(name, value, loc):
             if scope.lookupMutable(name) == nil, let type = try targetType(name, loc) { try requireType(value, type, scope: scope, loc: loc) }
@@ -3305,21 +3320,13 @@ struct Codegen {
         case let .append(name, value, loc):
             if let element = try targetType(name, loc)?.element { try requireType(value, element, scope: scope, loc: loc) }
         case let .setIndex(name, index, value, loc):
-            if let type = try targetType(name, loc) {
-                if let element = type.element {
-                    try requireType(value, element, scope: scope, loc: loc)
-                } else if case let .record(fields)? = declaration(type) {
-                    guard case let .literal(.string(field)) = index, let expected = fields[field] else {
-                        throw error("use a declared field to update \(type)", loc)
-                    }
-                    try requireType(value, expected, scope: scope, loc: loc)
-                }
+            if let type = try targetType(name, loc), let expected = try indexedType(type, index, loc) {
+                try requireType(value, expected, scope: scope, loc: loc)
             }
-        case let .setField(name, _, field, value, loc):
-            if let type = try targetType(name, loc), case let .record(fields)? = declaration(type.element ?? type) {
-                guard let expected = fields[field] else {
-                    throw error("unknown field \(field) on \(type.element ?? type)", loc)
-                }
+        case let .setField(name, index, field, value, loc):
+            if let type = try targetType(name, loc),
+               let holder = try index.map({ try indexedType(type, $0, loc) }) ?? type,
+               let expected = try fieldType(holder, field, loc) {
                 try requireType(value, expected, scope: scope, loc: loc)
             }
         default:

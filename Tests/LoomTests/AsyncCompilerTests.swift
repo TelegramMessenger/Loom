@@ -48,6 +48,42 @@ final class AsyncCompilerTests: XCTestCase {
         return out
     }
 
+    func testFieldAssignmentsUseTheTypeOfTheRecordTheyChange() throws {
+        let declarations = """
+        type Person { name: string }
+        type Sound { volume: int }
+        type Settings { sound: Sound, limits: [string: int] }
+        state people: [string: Person] = [:]
+        state scores: [string: int] = ["ann": 1]
+        state settings: Settings = ["sound": ["volume": 1], "limits": ["day": 1]]
+
+        """
+        let doc = try LoomCompiler.compile(declarations + """
+        on change() {
+            people.ann = ["name": "Ann"]
+            people["ann"].name = "Anna"
+            scores.ann += 2
+            settings["sound"].volume = 3
+            settings["limits"].day = 4
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: doc)
+        XCTAssertTrue(runtime.handle("change"))
+        XCTAssertEqual(runtime.value(of: "people"), .record(["ann": .record(["name": "Anna"])]))
+        XCTAssertEqual(runtime.value(of: "scores"), .record(["ann": 3]))
+        XCTAssertEqual(runtime.value(of: "settings"), .record(["sound": .record(["volume": 3]), "limits": .record(["day": 4])]))
+        for (mutation, expected) in [
+            ("people.ann = \"Ann\"", "expected Person, got string"),
+            ("scores.ann = \"high\"", "expected int, got string"),
+            ("settings[\"sound\"].volume = \"high\"", "expected int, got string"),
+            ("settings[\"sound\"].sound = 1", "unknown field sound on Sound"),
+            ("settings[\"voice\"].volume = 1", "use a declared field to update Settings")
+        ] {
+            assertCompileFails(declarations + "on change() { \(mutation) }\nText(\"\")", containing: expected)
+        }
+    }
+
     func testTypedStateMutationsAfterAwait() {
         for (mutation, expected) in [
             ("n = \"bad\"", "expected int, got string"),
