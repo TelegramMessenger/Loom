@@ -426,6 +426,17 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "raised").frame.size, CGSize(width: 100, height: 50))
     }
 
+    func testAspectWidthFollowsTheLimitedHeight() throws {
+        let root = try layout("""
+        HStack(spacing: 0) {
+            Rect().frame(height: "100%", maxHeight: 50).aspect(2).id("capped")
+            Rect().frame(height: 40, minHeight: 60).aspect(2).id("raised")
+        }
+        """, CGSize(width: 400, height: 200))
+        XCTAssertEqual(find(root, "capped").frame.size, CGSize(width: 100, height: 50))
+        XCTAssertEqual(find(root, "raised").frame.size, CGSize(width: 120, height: 60))
+    }
+
     func testBoxPropertiesCompile() throws {
         let doc = try LoomCompiler.compile("""
         VStack {
