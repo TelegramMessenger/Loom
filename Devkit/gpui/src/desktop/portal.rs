@@ -19,6 +19,8 @@ const SERVICE: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 const OPEN: &str = "org.freedesktop.portal.OpenURI";
+const INHIBIT: &str = "org.freedesktop.portal.Inhibit";
+const IDLE: u32 = 8;
 const MANAGER: &str = "org.freedesktop.FileManager1";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
@@ -265,6 +267,12 @@ pub fn loom_portal_start_session(id: u32, session: char_p::Ref<'_>, token: char_
     let session = ObjectPath::try_from(session.to_str()).unwrap_or_default();
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
     call(id, location::INTERFACE, "Start", &(session, "", options));
+}
+
+#[ffi_export]
+pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
+    let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("reason", Value::from(reason.to_str()))]);
+    call(id, INHIBIT, "Inhibit", &("", IDLE, options));
 }
 
 fn close(handle: &str, interface: &str) {

@@ -34,6 +34,26 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertEqual(base.dockBadgeLabel, "2")
     }
 
+    func testDisplayStaysAwakeThroughThePortal() throws {
+        let bus = InhibitBus(), base = Platform.current.application
+        let application = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle()).application
+        XCTAssertEqual(application.isRunning, base.isRunning)
+        XCTAssertEqual(application.makeStatusItem() == nil, base.makeStatusItem() == nil)
+
+        let request = try XCTUnwrap(application.keepDisplayAwake(reason: "Video Playing"))
+        XCTAssertEqual(bus.reasons, ["Video Playing"])
+        bus.lose()
+        XCTAssertEqual(bus.reasons, ["Video Playing", "Video Playing"])
+        request.cancel()
+        request.cancel()
+        XCTAssertEqual(bus.closed, ["/request/2"])
+    }
+
+    func testWithoutAPortalTheInstalledPlatformKeepsTheDisplayAwake() {
+        let application = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), status: Tray()).application
+        XCTAssertEqual(application.keepDisplayAwake(reason: "Video Playing") == nil, Platform.current.application.keepDisplayAwake(reason: "Video Playing") == nil)
+    }
+
     func testIdleTimeComesFromTheReadings() {
         let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(mutter: 90_000))
         XCTAssertEqual(platform.input.idleTime, 90)
@@ -57,6 +77,36 @@ final class LinuxPlatformTests: XCTestCase {
         func update(_ item: StatusNotifierItemDescriptor) { shown = item }
         func remove() { shown = nil }
         func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+    }
+
+    private final class InhibitBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus {
+        var reasons: [String] = []
+        var closed: [String] = []
+        var uniqueName: String { ":1.1" }
+        private var losses: [() -> Void] = []
+
+        func lose() { losses.forEach { $0() } }
+        func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) {
+            reasons.append(reason)
+            reply("/request/\(reasons.count)")
+        }
+        func close(handle: String) { closed.append(handle) }
+        func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
+            losses.append(handler)
+            return PlatformBlockObservation {}
+        }
+        func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func onLocation(session: String, _ handler: @escaping (PortalLocationUpdate) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func onSessionClosed(session: String, _ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func createSession(token: String, accuracy: UInt32, reply: @escaping (String?) -> Void) { reply(nil) }
+        func start(session: String, token: String, reply: @escaping (String?) -> Void) { reply(nil) }
+        func close(session: String) {}
+        func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) { reply(nil) }
+        func openURI(_ uri: String) -> Bool { false }
+        func openFile(_ path: String) -> Bool { false }
+        func openDirectory(containing path: String) {}
+        func showItems(_ uris: [String]) -> Bool { false }
     }
 
     private func idle(mutter: UInt64? = nil) -> LinuxIdleTime {

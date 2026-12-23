@@ -4,14 +4,22 @@ import PlatformServices
 
 final class HostApplication: PlatformApplication {
     private let base: PlatformApplication
-    private let status: StatusNotifierBus
+    private let status: StatusNotifierBus?
+    private let displayAwake: PortalDisplayAwake?
 
-    init(base: PlatformApplication, status: StatusNotifierBus) {
+    init(base: PlatformApplication, status: StatusNotifierBus?, portal: PortalInhibitBus?) {
         self.base = base
         self.status = status
+        displayAwake = portal.map { PortalDisplayAwake(bus: $0) }
     }
 
-    func makeStatusItem() -> PlatformStatusItem? { LinuxStatusItem(bus: status, id: "telegram", title: "Telegram") }
+    func makeStatusItem() -> PlatformStatusItem? {
+        status.map { LinuxStatusItem(bus: $0, id: "telegram", title: "Telegram") } ?? base.makeStatusItem()
+    }
+
+    func keepDisplayAwake(reason: String) -> PlatformObservation? {
+        displayAwake?.request(reason: reason) ?? base.keepDisplayAwake(reason: reason)
+    }
 
     var isRunning: Bool { base.isRunning }
     var isRightToLeft: Bool { base.isRightToLeft }
@@ -58,7 +66,6 @@ final class HostApplication: PlatformApplication {
     func terminate() { base.terminate() }
     func relaunchAfterExit() throws { try base.relaunchAfterExit() }
     func requestUserAttention(_ request: PlatformAttentionRequest) -> Int { base.requestUserAttention(request) }
-    func keepDisplayAwake(reason: String) -> PlatformObservation? { base.keepDisplayAwake(reason: reason) }
     func systemColor(_ color: PlatformSystemColor, appearance: PlatformAppearance?) -> PlatformColor { base.systemColor(color, appearance: appearance) }
     func hasWindow(named name: String) -> Bool { base.hasWindow(named: name) }
     func showDefinition(_ text: String, at pointInWindow: CGPoint, in window: AnyObject) { base.showDefinition(text, at: pointInWindow, in: window) }

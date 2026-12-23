@@ -191,6 +191,7 @@ void loom_portal_rule(uint32_t kind, const char *_Nonnull pattern);
 void loom_portal_send(uint32_t id, const char *_Nonnull member, const char *_Nonnull parent, const char *_Nonnull title);
 void loom_portal_create_session(uint32_t id, const char *_Nonnull token, uint32_t accuracy);
 void loom_portal_start_session(uint32_t id, const char *_Nonnull session, const char *_Nonnull token);
+void loom_portal_inhibit(uint32_t id, const char *_Nonnull token, const char *_Nonnull reason);
 void loom_portal_close(const char *_Nonnull handle);
 void loom_portal_close_session(const char *_Nonnull session);
 bool loom_portal_open_uri(const char *_Nonnull uri);
