@@ -395,8 +395,8 @@ struct SVGBuilder {
         collectIds(root)
         try applyStyleSheets(root)
         let box = SVGBuilder.numbers(root.attrs["viewBox"] ?? "")
-        let w = root.attrs["width"].flatMap { SVGBuilder.absoluteLength($0) }
-        let h = root.attrs["height"].flatMap { SVGBuilder.absoluteLength($0) }
+        let w = rootLength(root, "width")
+        let h = rootLength(root, "height")
         var vb: [Double]
         if box.count == 4, box[2] > 0, box[3] > 0 {
             vb = box
@@ -413,6 +413,11 @@ struct SVGBuilder {
         (c.align, c.slice) = SVGBuilder.aspect(root.attrs["preserveAspectRatio"])
         viewport = CGSize(width: vb[2], height: vb[3])
         try element(root, isRoot: true, style: SVGStyle(), pending: .identity)
+    }
+
+    func rootLength(_ root: XMLElement, _ name: String) -> Double? {
+        let styled = props(root)[name].flatMap { SVGBuilder.absoluteLength($0) }
+        return styled ?? root.attrs[name].flatMap { SVGBuilder.absoluteLength($0) }
     }
 
     mutating func scanUnsafe(_ attrs: [String: String]) {

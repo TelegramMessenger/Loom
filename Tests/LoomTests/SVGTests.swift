@@ -187,6 +187,18 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.points.last, 48)
     }
 
+    func testRootSizeReadsTheStyleAttribute() throws {
+        let (icon, _) = try vector("<svg style='width:24px;height:24px' viewBox='0 0 512 512'><path d='M0 0h512v512z'/></svg>")
+        XCTAssertEqual([icon.width, icon.height], [24, 24])
+        XCTAssertEqual(icon.viewBox, [0, 0, 512, 512])
+        let (oneSide, _) = try vector("<svg width='90' height='60' style='height:10px' viewBox='0 0 30 20'><path d='M0 0h9v9z'/></svg>")
+        XCTAssertEqual([oneSide.width, oneSide.height], [90, 10])
+        let (relative, _) = try vector("<svg width='24' height='12' style='width:100%;height:auto' viewBox='0 0 512 256'><path d='M0 0h9v9z'/></svg>")
+        XCTAssertEqual([relative.width, relative.height], [24, 12])
+        let skinIcon = try LoomSkinIcons.vector("<svg style='width:24px;height:24px' viewBox='0 0 512 512'><path d='M0 0h512v512z'/></svg>")
+        XCTAssertEqual(skinIcon.content.width, 24)
+    }
+
     func testInlineSvgCompilesIntoTheDocument() throws {
         let doc = try LoomCompiler.compile(##"Svg("""<svg viewBox="0 0 24 24"><path d="M2 2h20v20H2z" fill="#f00"/></svg>""").id("icon")"##)
         XCTAssertEqual(doc.vectors.count, 1)
