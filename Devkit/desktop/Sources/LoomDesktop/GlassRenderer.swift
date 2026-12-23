@@ -8,6 +8,13 @@ struct GlassMember {
     var look: GlassLook
     var path: GlassPath?
     var press: MetalGlassPress.State?
+
+    func sharesPass(with other: GlassMember) -> Bool {
+        var shared = look
+        shared.radius = other.look.radius
+        let side = min(rect.width, rect.height), otherSide = min(other.rect.width, other.rect.height)
+        return shared == other.look && abs(side - otherSide) < 0.01 && path == nil && other.path == nil
+    }
 }
 
 struct GlassKey: Equatable {
@@ -68,7 +75,7 @@ final class GlassRenderer {
         return builder.finish()?.encoded()
     }
 
-    func glass(_ members: [GlassMember], id: ObjectIdentifier, spacing: Double?, opacity: Double) -> Bool {
+    func glass(_ members: [GlassMember], id: ObjectIdentifier, tier: Int = 0, spacing: Double?, opacity: Double) -> Bool {
         let members = Array(members.filter { $0.rect.width >= 1 && $0.rect.height >= 1 }.prefix(MetalGlassUniforms.maxElements))
         guard !members.isEmpty, GlassHost.size.width >= 1, GlassHost.size.height >= 1 else { return false }
         var key = GlassKey(numbers: [spacing ?? -2, opacity], text: [])
@@ -77,7 +84,7 @@ final class GlassRenderer {
             if let p = m.press { key.numbers += Self.glow(p) }
             key.paths.append(m.path)
         }
-        return draw(GlassCacheID(element: id, part: spacing == nil ? 0 : 1), key) {
+        return draw(GlassCacheID(element: id, part: spacing == nil ? 0 : tier == 0 ? 1 : 3 + tier), key) {
             Self.build(members, spacing: spacing, opacity: opacity)
         }
     }
