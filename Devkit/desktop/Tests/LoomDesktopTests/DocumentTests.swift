@@ -306,5 +306,170 @@ final class DocumentTests: XCTestCase {
             XCTAssertTrue(summary.contains(fragment), summary)
         }
     }
+
+    func testQueryValidateAndJournalOptionRules() throws {
+        let screen = folder.appendingPathComponent("sample.loom").path
+        let out = folder.appendingPathComponent("journal.json").path
+
+        let query = try Options([screen, "--query", "kind=text", "--width", "320", "--tokens", "500", "--scenario", "dark"])
+        XCTAssertEqual(query.screen?.path, screen)
+        XCTAssertEqual(query.query, "kind=text")
+        XCTAssertEqual(query.width, 320)
+        XCTAssertEqual(query.tokens, 500)
+        XCTAssertEqual(query.scenario, "dark")
+        XCTAssertFalse(query.followsSystem)
+
+        let validate = try Options([screen, "--validate", "--width", "360", "--inset", "16"])
+        XCTAssertTrue(validate.validate)
+        XCTAssertEqual(validate.width, 360)
+        XCTAssertEqual(validate.inset, 16)
+        XCTAssertFalse(validate.followsSystem)
+
+        let journal = try Options([screen, "--journal", out, "--scenario", "reply"])
+        XCTAssertEqual(journal.journal?.path, out)
+        XCTAssertEqual(journal.scenario, "reply")
+        XCTAssertFalse(journal.followsSystem)
+
+        XCTAssertThrowsError(try Options(["--query", "kind=text"]))
+        XCTAssertThrowsError(try Options(["--validate"]))
+        XCTAssertThrowsError(try Options(["--journal", out]))
+        XCTAssertThrowsError(try Options([screen, "--query", "kind=text", "--validate"]))
+        XCTAssertThrowsError(try Options([screen, "--query", "kind=text", "--journal", out]))
+        XCTAssertThrowsError(try Options([screen, "--validate", "--journal", out]))
+        XCTAssertThrowsError(try Options([screen, "--query", "kind=text", "--inset", "8"]))
+        XCTAssertThrowsError(try Options([screen, "--validate", "--tokens", "500"]))
+        XCTAssertThrowsError(try Options([screen, "--journal", out, "--width", "320"]))
+        XCTAssertThrowsError(try Options([screen, "--tokens", "500"]))
+        XCTAssertThrowsError(try Options([screen, "--inset", "8"]))
+        XCTAssertThrowsError(try Options([screen, "--width", "320"]))
+        XCTAssertThrowsError(try Options([screen, "--validate", "--width", "0"]))
+        XCTAssertThrowsError(try Options([screen, "--validate", "--inset", "-1"]))
+        XCTAssertThrowsError(try Options([screen, "--query", "kind=text", "--tokens", "0"]))
+    }
+
+    func testQueryAndValidateUseRealDesktopFontMetrics() throws {
+        try write("metrics.loom", """
+        VStack(spacing: 8) {
+            Text("Illinois hill lilt till it fills").font(size: 15).lineLimit(1).frame(width: 220).id("narrow")
+            Text("WWWWWWWWWWWWWWWWWW").font(size: 15).lineLimit(1).frame(width: 220).id("wide")
+        }.padding(8)
+        """)
+        let screen = folder.appendingPathComponent("metrics.loom")
+
+        let queryOptions = try Options([screen.path, "--query", "kind=text and truncated"])
+        let queryResult = try DesktopDocumentTests.query(screen, predicate: "kind=text and truncated", options: queryOptions)
+        let matches = try XCTUnwrap(queryResult["matches"] as? [[String: Any]])
+        let matchedIDs = matches.compactMap { $0["id"] as? String }
+        XCTAssertEqual(matchedIDs, ["wide"])
+
+        let validateOptions = try Options([screen.path, "--validate"])
+        let findings = try DesktopDocumentTests.validate(screen, options: validateOptions)
+        let truncations = findings.filter { $0["rule"] as? String == "truncation" }
+        XCTAssertEqual(Set(truncations.compactMap { $0["element"] as? String }), ["wide"])
+        XCTAssertEqual(Set(truncations.compactMap { $0["theme"] as? String }), ["light", "dark"])
+    }
+
+    func testQueryAndValidateHonorScenarioWidthAndInset() throws {
+        try write("check.loom", """
+        state title = "Initial"
+        VStack(spacing: 8) {
+            Text(title).color("#FFFFFF").background("#FFFFFF").id("low-contrast")
+            Button("Tap") { title = "Tapped" }.frame(width: 16, height: 16).id("tiny")
+        }.padding(4)
+        """)
+        try write("check.mock.json", """
+        {"scenarios":{"tapped":{"actions":[{"tap":"tiny"}]}}}
+        """)
+        let screen = folder.appendingPathComponent("check.loom")
+
+        let queryOptions = try Options([screen.path, "--query", "id=low-contrast", "--scenario", "tapped", "--width", "320"])
+        let queryPayload = try DesktopDocumentTests.query(screen, predicate: "id=low-contrast", options: queryOptions)
+        let matches = try XCTUnwrap(queryPayload["matches"] as? [[String: Any]])
+        XCTAssertEqual(matches.first?["text"] as? String, "Tapped")
+
+        let validateOptions = try Options([screen.path, "--validate", "--width", "320", "--inset", "8"])
+        let findings = try DesktopDocumentTests.validate(screen, options: validateOptions)
+        let rules = Set(findings.compactMap { $0["rule"] as? String })
+        XCTAssertTrue(rules.contains("contrast"), "\(findings)")
+        XCTAssertTrue(rules.contains("target"), "\(findings)")
+        XCTAssertTrue(rules.contains("overflow"), "\(findings)")
+        XCTAssertEqual(Set(findings.compactMap { $0["theme"] as? String }), ["light", "dark"])
+    }
+
+    func testJournalRecordsScenarioAndWritesVersionOneJSON() throws {
+        try write("counter.loom", """
+        import text
+        state digits = ""
+        VStack(spacing: 8) {
+            Text(digits).id("digits")
+            Button("Go") {
+                digits = text.digits("a42")
+                emit("done", digits)
+            }.id("go")
+        }.padding(12)
+        """)
+        try write("counter.mock.json", """
+        {"scenarios":{"increment":{"actions":[{"tap":"go"}]}}}
+        """)
+        let screen = folder.appendingPathComponent("counter.loom")
+        let output = folder.appendingPathComponent("counter.journal.json")
+        let options = try Options([screen.path, "--journal", output.path, "--scenario", "increment"])
+
+        let journal = try DesktopDocumentTests.journal(screen, writing: output, options: options)
+        XCTAssertEqual(journal.entries.map(\.kind), ["call", "state", "event"])
+        let data = try Data(contentsOf: output)
+        let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(payload["version"] as? Int, 1)
+        let entries = try XCTUnwrap(payload["entries"] as? [[String: Any]])
+        XCTAssertEqual(entries.count, journal.entries.count)
+        XCTAssertTrue(entries.contains { $0["kind"] as? String == "event" && $0["name"] as? String == "done" }, "\(entries)")
+    }
+
+    func testJournalWritesErrorEntryWhenScenarioFails() throws {
+        try write("broken.loom", #"Text("Hello").id("label")"#)
+        try write("broken.mock.json", #"{"scenarios":{"bad":{"actions":[{"tap":"missing"}]}}}"#)
+        let screen = folder.appendingPathComponent("broken.loom")
+        let output = folder.appendingPathComponent("broken.journal.json")
+        let options = try Options([screen.path, "--journal", output.path, "--scenario", "bad"])
+
+        XCTAssertThrowsError(try DesktopDocumentTests.journal(screen, writing: output, options: options))
+        let data = try Data(contentsOf: output)
+        let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let entries = try XCTUnwrap(payload["entries"] as? [[String: Any]])
+        XCTAssertTrue(entries.contains { $0["kind"] as? String == "error" }, "\(entries)")
+    }
+
+    func testRecipesRunThroughQueryValidateAndJournal() throws {
+        let recipes = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
+        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+
+        let cases: [(screen: String, scenario: String)] = [
+            ("chat.recipe.loom", "reply"),
+            ("media.recipe.loom", "selecting"),
+            ("profile.recipe.loom", "edit"),
+        ]
+        for entry in cases {
+            let screen = recipes.appendingPathComponent(entry.screen)
+            let queryOptions = try Options([screen.path, "--query", "kind=text"])
+            let queryPayload = try DesktopDocumentTests.query(screen, predicate: "kind=text", options: queryOptions)
+            XCTAssertGreaterThan(queryPayload["count"] as? Int ?? 0, 0, entry.screen)
+
+            let validateOptions = try Options([screen.path, "--validate"])
+            let findings = try DesktopDocumentTests.validate(screen, options: validateOptions)
+            XCTAssertTrue(findings.allSatisfy { ["light", "dark"].contains($0["theme"] as? String ?? "") }, entry.screen)
+
+            let output = folder.appendingPathComponent(entry.screen + ".journal.json")
+            let journalOptions = try Options([screen.path, "--journal", output.path, "--scenario", entry.scenario])
+            let journal = try DesktopDocumentTests.journal(screen, writing: output, options: journalOptions)
+            XCTAssertFalse(journal.entries.isEmpty, entry.screen)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: output.path), entry.screen)
+        }
+    }
 }
 #endif

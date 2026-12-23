@@ -60,7 +60,10 @@ let package = Package(
 )
 
 if !capture.isEmpty {
-    package.targets.first { $0.name == "LoomDesktop" }?.dependencies.append(.product(name: "LoomTools", package: "Loom", condition: .when(platforms: [.linux, .windows])))
+    package.targets.first { $0.name == "LoomDesktop" }?.dependencies += [
+        .product(name: "LoomTools", package: "Loom", condition: .when(platforms: [.linux, .windows])),
+        .product(name: "LoomUI", package: "Loom", condition: .when(platforms: [.linux, .windows])),
+    ]
 }
 
 let services = Context.environment["LOOM_PLATFORM_SERVICES"] ?? Context.packageDirectory + "/../../../PlatformServices"

@@ -62,6 +62,22 @@ do {
         print(report.summary)
         exit(report.failed == 0 ? 0 : 1)
     }
+    if let predicate = options.query, let screen = options.screen {
+        let payload = try DesktopDocumentTests.query(screen, predicate: predicate, options: options)
+        print(try DesktopDocumentTests.jsonString(payload))
+        exit(0)
+    }
+    if options.validate, let screen = options.screen {
+        let findings = try DesktopDocumentTests.validate(screen, options: options)
+        print(try DesktopDocumentTests.jsonString(findings))
+        exit(0)
+    }
+    if let output = options.journal, let screen = options.screen {
+        let journal = try DesktopDocumentTests.journal(screen, writing: output, options: options)
+        let errors = journal.entries.filter { $0.kind == "error" }.map { $0.value?.asString ?? $0.name }
+        print((["Recorded \(journal.entries.count) entries in \(output.path)"] + errors.prefix(8)).joined(separator: "\n"))
+        exit(0)
+    }
     #endif
     #if os(macOS)
     ReducedMotion.install()

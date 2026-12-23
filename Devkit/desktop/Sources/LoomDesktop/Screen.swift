@@ -15,6 +15,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let registry: LoomLibraries
         let libraries: (LoomLibraries) -> LoomLibraries
         let prepare: (LoomRuntime) -> Void
+        var diagnostics: LoomDiagnostics? = nil
+        var profiler: LoomProfiler? = nil
     }
 
     private var fixture: Fixture?
@@ -327,10 +329,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         let installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
-        let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: .app, visibleRowsOnly: true,
-                                     imageSizes: { images.size($0) })
+        func makeSession() -> LoomLayoutSession {
+            LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: .app, visibleRowsOnly: true,
+                              imageSizes: { images.size($0) })
+        }
+        let made = fixture?.diagnostics.map { $0.withRecording(makeSession) } ?? makeSession()
         made.engine.rightToLeft = rightToLeft
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
+        made.runtime.profiler = fixture?.profiler
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         fixture?.prepare(made.runtime)
         made.runtime.delegate = self

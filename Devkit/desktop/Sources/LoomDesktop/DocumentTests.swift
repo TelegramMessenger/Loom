@@ -3,37 +3,126 @@ import CLoomHost
 import Foundation
 import LoomCore
 @_spi(LoomDesktop) import LoomTools
+import LoomUI
 
 enum DesktopDocumentTests {
     private static var runOnce: (() -> Void)?
 
-    static func run(_ path: URL, options: Options) throws -> LoomTestReport {
+    private static func withHost<T>(scale: Double, _ body: @escaping () throws -> T) throws -> T {
         guard runOnce == nil else { throw Failure("a desktop test run is already active") }
         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }
-        var result: Result<LoomTestReport, Error>?
-        runOnce = {
-            result = Result {
-                try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
-                    var file = try Options([url.path])
-                    file.prelude = options.prelude ?? file.prelude
-                    let prelude = try Prelude.cached(file.prelude)
-                    let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
-                    let document = try LoomTestReport.compileFixture(url) {
-                        try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
-                    }
-                    return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
-                }
-            }
-        }
+        var result: Result<T, Error>?
+        runOnce = { result = Result(catching: body) }
         defer { runOnce = nil }
-        let captured = loom_host_capture(image.path, 16, 16, Float(options.scale), { _, _, _, _ in }, { _, _, _, _, _, _ in },
+        let captured = loom_host_capture(image.path, 16, 16, Float(scale), { _, _, _, _ in }, { _, _, _, _, _, _ in },
                                          { _, _, _, _, _ in }, { _, _, _ in }, { _ in
             DesktopDocumentTests.runOnce?()
             return false
         })
         guard captured, let result else { throw Failure("could not start the headless desktop test host") }
         return try result.get()
+    }
+
+    private static func prepare(_ screen: URL, options: Options, width: Double? = nil) throws -> (document: Document, registry: LoomLibraries, scenario: LoomScenario, options: Options) {
+        let prelude = try Prelude.cached(options.prelude)
+        let registry = try LoomPortableCheck.fixtureRegistry(for: screen, base: prelude.libraries)
+        let document = try Screen.compile(screen, prelude: prelude, registry: registry)
+        var scenario = try LoomScenarioFile.load(beside: screen).resolve(options.scenario)
+        if let width {
+            guard width.isFinite, (1...4096).contains(width) else { throw Failure("width must be 1...4096") }
+            scenario.width = width
+        }
+        return (document, registry, scenario, options)
+    }
+
+    static func jsonString(_ object: Any) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func run(_ path: URL, options: Options) throws -> LoomTestReport {
+        try withHost(scale: options.scale) {
+            try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
+                var file = try Options([url.path])
+                file.prelude = options.prelude ?? file.prelude
+                let prelude = try Prelude.cached(file.prelude)
+                let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
+                let document = try LoomTestReport.compileFixture(url) {
+                    try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
+                }
+                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
+            }
+        }
+    }
+
+    static func query(_ screen: URL, predicate: String, options: Options) throws -> [String: Any] {
+        try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options, width: options.width)
+            let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: prepared.scenario, options: prepared.options)
+            try session.playScenario()
+            let rows = session.screen.elementInspector().inspectionOfEverything()
+            return try LoomElementIndex(rows).query(predicate, tokens: options.tokens ?? 2000)
+        }
+    }
+
+    static func validate(_ screen: URL, options: Options) throws -> [[String: Any]] {
+        let inset = options.inset ?? 0
+        guard (options.width ?? 1).isFinite, (1...4096).contains(options.width ?? 1), inset.isFinite, (0...1024).contains(inset) else {
+            throw Failure("Invalid width or inset")
+        }
+        return try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options, width: options.width)
+            return try ["light", "dark"].flatMap { theme -> [[String: Any]] in
+                var scenario = prepared.scenario
+                scenario.theme = theme
+                let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: scenario, options: prepared.options)
+                try session.playScenario()
+                let safeArea = CGRect(origin: .zero, size: session.screen.size).insetBy(dx: CGFloat(inset), dy: CGFloat(inset))
+                let rows = session.screen.elementInspector().inspectionOfEverything()
+                return LoomElementIndex(rows).validate(safeArea: safeArea, dark: session.screen.type.palette.isDark).map { issue in
+                    var issue = issue
+                    issue["theme"] = theme
+                    return issue
+                }
+            }
+        }
+    }
+
+    static func journal(_ screen: URL, writing output: URL? = nil, options: Options) throws -> LoomJournal {
+        guard LoomDiagnostics.isAvailable else {
+            throw Failure("journal requires a diagnostics build: a Debug build or one compiled with -DLOOM_DIAGNOSTICS")
+        }
+        let journal = LoomJournal()
+        let profiler = LoomProfiler()
+        profiler.onFault = { [weak journal] fault in
+            journal?.diagnostics.record("error", fault.message, value: .string(fault.description))
+        }
+        func save() throws {
+            if let output { try journal.write(to: output) }
+        }
+        do {
+            try withHost(scale: options.scale) {
+                let prepared = try prepare(screen, options: options)
+                let session = try DesktopTestScreen(
+                    prepared.document,
+                    registry: prepared.registry,
+                    scenario: prepared.scenario,
+                    options: prepared.options,
+                    diagnostics: journal.diagnostics,
+                    recordCalls: false,
+                    profiler: profiler
+                )
+                try session.playScenario()
+                session.screen.runtime.profiler = nil
+            }
+        } catch {
+            journal.diagnostics.record("error", String(describing: error))
+            try save()
+            throw error
+        }
+        try save()
+        return journal
     }
 }
 
@@ -43,8 +132,16 @@ private final class DesktopTestScreen: LoomTestScreen {
     let scale: Double
     var runtime: LoomRuntime { screen.runtime }
 
-    init(_ document: Document, registry: LoomLibraries, scenario: LoomScenario, options: Options) throws {
-        let test = try LoomTestState(scenario, for: document, registry: registry)
+    init(
+        _ document: Document,
+        registry: LoomLibraries,
+        scenario: LoomScenario,
+        options: Options,
+        diagnostics: LoomDiagnostics? = nil,
+        recordCalls: Bool = true,
+        profiler: LoomProfiler? = nil
+    ) throws {
+        let test = try LoomTestState(scenario, for: document, registry: registry, recordCalls: recordCalls)
         self.test = test
         scale = options.scale
         var settings = options
@@ -54,8 +151,15 @@ private final class DesktopTestScreen: LoomTestScreen {
         values.strings = scenario.strings
         values.theme = scenario.theme
         values.rightToLeft = scenario.direction == "rtl"
-        let fixture = Screen.Fixture(document: document, scenario: values, registry: registry,
-                                     libraries: { test.libraries($0, for: document) }, prepare: test.installClocks)
+        let fixture = Screen.Fixture(
+            document: document,
+            scenario: values,
+            registry: registry,
+            libraries: { test.libraries($0, for: document) },
+            prepare: test.installClocks,
+            diagnostics: diagnostics,
+            profiler: profiler
+        )
         screen = try Screen(settings, fixture: fixture)
         screen.clock.uptime = { test.seconds }
         screen.emitted = { name, args in
