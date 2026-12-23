@@ -9,6 +9,26 @@ final class SegmentSelectionTests: XCTestCase {
         selection.update(to: index, position: position, shown: shown, count: 3, overlapping: overlapping, contentChanged: contentChanged)
     }
 
+    func testOverlappingTitlesRespectADocumentSelectionWhilePressed() {
+        for (overlaps, next, shouldHold) in [(true, 2, false), (true, 0, true), (false, 2, true)] {
+            var state = LoomSegmentsState()
+            state.layout.overlapping = overlaps
+            state.layout.bounds = CGRect(x: 0, y: 0, width: 240, height: 40)
+            state.layout.labelSizes = Array(repeating: CGSize(width: 30, height: 16), count: 3)
+            _ = state.apply(index: 0, position: nil, count: 3, resets: false, clears: true)
+            let middle = CGPoint(x: state.slots[1].midX, y: 20)
+            XCTAssertTrue(state.press(at: middle))
+            _ = state.lift(permitted: true)
+            _ = state.apply(index: next, position: nil, count: 3, resets: false, clears: true)
+            XCTAssertEqual(state.isTracking, shouldHold)
+            if !shouldHold {
+                XCTAssertFalse(state.lifted)
+                XCTAssertEqual(state.selectedIndex, next)
+            }
+            XCTAssertEqual(state.release(at: middle).pick?.index, shouldHold ? 1 : nil)
+        }
+    }
+
     func testExactIndexRejectsValuesOutsideTheTitles() {
         XCTAssertEqual(values.map { LoomSegmentSelection.exactIndex(of: $0, count: 3) }, [nil, 0, 0, 1, 2, nil, nil, nil, nil, nil])
         XCTAssertNil(LoomSegmentSelection.exactIndex(of: 0, count: 0))
