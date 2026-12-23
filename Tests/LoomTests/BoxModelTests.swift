@@ -145,6 +145,29 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(z.frame.origin, CGPoint(x: 7, y: 5))
     }
 
+    func testLaterPaddingAndMarginSidesSurviveAChangeOfTheEarlierValue() throws {
+        let chains = [
+            ".padding(compact ? 6 : 12).padding(top: 0)",
+            ".padding(h: compact ? 6 : 12).padding(leading: 2)",
+            ".padding(top: compact ? 6 : 12).padding(3)",
+            ".padding(compact ? 6 : 12).padding(bottom: compact ? 1 : 2)",
+            ".margin(compact ? 6 : 12).margin(bottom: 1)",
+            ".margin(leading: compact ? 6 : 12).margin(h: 4)"
+        ]
+        for chain in chains {
+            let document = try LoomCompiler.compile("state compact = false\nVStack { Text(\"Title\")\(chain).id(\"title\") }")
+            let runtime = LoomRuntime(document: document)
+            for compact in [true, false] {
+                runtime.set("compact", .bool(compact))
+                _ = runtime.flush()
+                let fresh = LoomRuntime(document: document, initialState: ["compact": .bool(compact)])
+                let updated = find(runtime.root, "title").style, expected = find(fresh.root, "title").style
+                XCTAssertEqual(updated.padding, expected.padding, "\(chain) compact \(compact)")
+                XCTAssertEqual(updated.margin, expected.margin, "\(chain) compact \(compact)")
+            }
+        }
+    }
+
     func testPercentSizes() throws {
         let root = try layout("""
         VStack(spacing: 0, alignment: .leading) {

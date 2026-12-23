@@ -5242,8 +5242,27 @@ public final class LoomRuntime {
                     parentChange.recordBeforeApplying(key, to: e)
                 }
                 e.updateStyle { $0.apply(key, v) }
+                if !initial { reapplyOverlapping(e, key, after: i) }
             }
             }
+
+    private func reapplyOverlapping(_ e: Element, _ key: PropKey, after index: Int) {
+        let overlapping = key.overlapping
+        guard !overlapping.isEmpty else { return }
+        var slot = -1
+        for p in nodes[Int(e.node)].props {
+            let value: Value
+            switch p.value {
+            case .action: continue
+            case let .constant(c): value = c
+            case .expr, .binding:
+                slot += 1
+                value = e.values[slot]
+                if slot == index { continue }
+            }
+            if slot >= index, overlapping.contains(p.key) { e.updateStyle { $0.apply(p.key, value) } }
+        }
+    }
 
     private func updateProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
         let plan = propPlan(Int(e.node)).dynamic
@@ -5489,6 +5508,7 @@ public final class LoomRuntime {
                     parentChange.recordBeforeApplying(p.key, to: e)
                 }
                 e.updateStyle { $0.apply(p.key, v) }
+                if !initial { reapplyOverlapping(e, p.key, after: slot) }
             }
         }
         if !initial && !dirty.isEmpty {
