@@ -113,11 +113,14 @@ public struct LoomElementSource {
         guard a.name == b.name else { throw problem("Element kind changed") }
         let previous = try old.range(a, property: property)
         let current = try range(b, property: property)
-        if current.isEmpty, let index = a.modifiers.firstIndex(where: { $0.name == property }) {
-            return try insertingModifier(at: index, of: a, from: old, into: b)
+        let before = a.modifiers.firstIndex { $0.name == property }, after = b.modifiers.firstIndex { $0.name == property }
+        if after == nil, let before { return try insertingModifier(at: before, of: a, from: old, into: b) }
+        let result: String
+        if let after {
+            result = try replacingModifier(at: after, of: b, with: before.map { try old.modifierTexts(a)[$0] } ?? "")
+        } else {
+            result = source.replacingCharacters(in: NSRange(current), with: old.source.substring(with: NSRange(previous)))
         }
-        let replacement = old.source.substring(with: NSRange(previous))
-        let result = source.replacingCharacters(in: NSRange(current), with: replacement)
         guard result != source as String else { throw problem("Nothing to restore") }
         return result
     }

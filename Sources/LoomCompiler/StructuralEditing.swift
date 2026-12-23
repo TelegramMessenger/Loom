@@ -49,6 +49,29 @@ extension LoomElementSource {
         return bounds + [isOnItsOwnLine ? lineEnd(node.range.upperBound) : node.range.upperBound]
     }
 
+    func modifierTexts(_ node: Node) throws -> [String] {
+        let bounds = try modifierBounds(node)
+        return zip(bounds, bounds.dropFirst()).map { text($0..<$1) }
+    }
+
+    func replacingModifier(at index: Int, of target: Node, with item: String) throws -> String {
+        var modifiers = try modifierTexts(target)
+        modifiers[index] = item
+        return try joining(modifiers, of: target, bounds: modifierBounds(target))
+    }
+
+    private func joining(_ modifiers: [String], of target: Node, bounds: [Int]) throws -> String {
+        let range = target.range, padding = indent(range.lowerBound)
+        let head = range.lowerBound..<(bounds.first ?? range.upperBound), tail = bounds.last ?? range.upperBound
+        let view = modifiers.reduce(text(head)) { separating($0, from: $1, indent: padding + "    ") + $1 }
+        let line = source.lineRange(for: NSRange(location: tail, length: 0))
+        let closed = separating(view, from: text(tail..<(line.location + line.length)), indent: padding)
+        let result = try replace([(range.lowerBound..<tail, closed)])
+        let end = LoomSyntax.lexed(view).tokens.last { $0.kind != .eof }?.end ?? 0
+        guard try LoomElementSource(result).spans[range.lowerBound] == range.lowerBound + end else { throw problem("Expected a modifier") }
+        return result
+    }
+
     func insertingModifier(at index: Int, of prior: Node, from old: LoomElementSource, into target: Node) throws -> String {
         var following = Dictionary(grouping: prior.modifiers.dropFirst(index + 1), by: \.name).mapValues(\.count)
         var position = target.modifiers.count
@@ -135,14 +158,7 @@ extension LoomElementSource {
                 } ?? modifiers.count
                 modifiers.insert(item, at: index)
             }
-            let head = range.lowerBound..<(bounds.first ?? range.upperBound), tail = bounds.last ?? range.upperBound
-            let view = modifiers.reduce(text(head)) { separating($0, from: $1, indent: padding + "    ") + $1 }
-            let line = source.lineRange(for: NSRange(location: tail, length: 0))
-            let closed = separating(view, from: text(tail..<(line.location + line.length)), indent: padding)
-            let result = try replace([(range.lowerBound..<tail, closed)])
-            let end = LoomSyntax.lexed(view).tokens.last { $0.kind != .eof }?.end ?? 0
-            guard try LoomElementSource(result).spans[range.lowerBound] == range.lowerBound + end else { throw problem("Expected a modifier") }
-            return result
+            return try joining(modifiers, of: target, bounds: bounds)
         case "replace":
             let value = try field("value")
             let fragment = try LoomElementSource(value)

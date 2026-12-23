@@ -41,6 +41,36 @@ final class ModifierRestoreTests: XCTestCase {
         XCTAssertEqual(restored, prior.replacingOccurrences(of: "12", with: "20"))
     }
 
+    func testRestoringAModifierKeepsTheCommentOfTheNextOne() throws {
+        let current = """
+        Text("a").id("t")
+            .padding(8)
+            // brand colour
+            .color(.red)
+        """
+        let prior = """
+        Text("a").id("t")
+            .padding(4) // inset
+            .color(.red)
+        """
+        XCTAssertEqual(try restore("padding", in: current, from: prior), """
+        Text("a").id("t")
+            .padding(4) // inset
+            // brand colour
+            .color(.red)
+        """)
+        XCTAssertEqual(try restore("padding", in: current, from: "Text(\"a\").id(\"t\").color(.red)"), """
+        Text("a").id("t")
+            // brand colour
+            .color(.red)
+        """)
+        XCTAssertEqual(try restore("padding", in: "HStack { Text(\"a\").id(\"t\").padding(8) }", from: prior), """
+        HStack { Text("a").id("t")
+            .padding(4) // inset
+         }
+        """)
+    }
+
     func testRestoreKeepsAmbiguousPropertiesAnError() {
         let once = #"Rect().id("t").padding(4)"#
         let twice = once + ".padding(6)"
