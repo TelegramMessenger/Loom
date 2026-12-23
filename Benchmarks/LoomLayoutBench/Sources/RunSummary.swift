@@ -10,8 +10,8 @@ public struct RunSummary: Codable {
     public let gpuMs: Double
     public let peakMegabytes: Double
     public let steadyMegabytes: Double
-    public let settledPeakMegabytes: Double
-    public let settledGrowthMegabytes: Double
+    public let settledPeakMegabytes: Double?
+    public let settledGrowthMegabytes: Double?
 
     init(_ run: RunRecord) {
         let frames = run.frames.map(\.frame)

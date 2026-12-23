@@ -16,8 +16,8 @@ public struct LoomScreenBenchReport: Codable {
         public var megaCycles = 0.0
         public var millijoules = 0.0
         public var megabytes = 0.0
-        public var settledMegabytes = 0.0
-        public var settledGrowthMegabytes = 0.0
+        public var settledMegabytes: Double?
+        public var settledGrowthMegabytes: Double?
         public var heapBlocks = 0.0
         public var layers = 0.0
     }

@@ -43,8 +43,8 @@ public struct ScenarioResult: Codable {
     public let heapKilobytesPerFrame: Spread
     public let peakMegabytes: Double
     public let grownMegabytes: Double
-    public let settledPeakMegabytes: Double
-    public let settledGrowthMegabytes: Double
+    public let settledPeakMegabytes: Double?
+    public let settledGrowthMegabytes: Double?
     public let gpuMsPerFrame: Double
     public let submissions: Double
     public let submissionsPerFrame: Double?
