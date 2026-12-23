@@ -41,6 +41,20 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(file(["GIO_LAUNCHED_DESKTOP_FILE": "/usr/share/applications/terminal.desktop", "GIO_LAUNCHED_DESKTOP_FILE_PID": "40"]), "telegram.desktop")
     }
 
+    func testLauncherUsesTheDesktopIDRelativeToTheApplicationsDirectory() {
+        func file(_ path: String) -> String {
+            HostLauncher.desktopFile(environment: [
+                "XDG_DATA_HOME": "/home/me/.local/share",
+                "XDG_DATA_DIRS": "/usr/local/share:/opt/share/",
+                "GIO_LAUNCHED_DESKTOP_FILE": path,
+                "GIO_LAUNCHED_DESKTOP_FILE_PID": "41"
+            ], process: 41)
+        }
+        XCTAssertEqual(file("/home/me/.local/share/applications/vendor/chat/Telegram.desktop"), "vendor-chat-Telegram.desktop")
+        XCTAssertEqual(file("/opt/share/applications/work/Telegram.desktop"), "work-Telegram.desktop")
+        XCTAssertEqual(file("/tmp/applications/work/Telegram.desktop"), "Telegram.desktop")
+    }
+
     func testTheCountOnTheSessionBus() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_LAUNCHER_SMOKE"] == "1")
         XCTAssertTrue(LinuxPlatform.install())
