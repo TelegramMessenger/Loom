@@ -215,6 +215,7 @@ final class GPUIMirror {
             guard !state.isStale, !state.isAnimated else { continue }
             let fresh = GPUILayerState(state.layer, colors: colors)
             fresh.isRoot = state.isRoot
+            fresh.parent = state.parent
             fresh.read(in: self)
             if !fresh.matches(state) || !state.hasCurrentTree {
                 missedChanges += 1
