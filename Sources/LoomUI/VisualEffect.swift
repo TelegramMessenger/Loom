@@ -586,6 +586,13 @@ enum VoiceBlobFrame {
     }
 }
 
+extension FireTimerLayer.Palette {
+    static func components(_ color: CGColor) -> SIMD4<Double>? {
+        guard let n = NSColor(cgColor: color)?.usingType(.componentBased), n.numberOfComponents >= 3 else { return nil }
+        return SIMD4(Double(n.redComponent), Double(n.greenComponent), Double(n.blueComponent), Double(n.alphaComponent))
+    }
+}
+
 extension StoryRingLayer {
     var ringLayer: CALayer { layers.ring }
 }
