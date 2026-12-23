@@ -26,7 +26,7 @@ use tlottie::Composition;
 
 const MAX_INPUT: usize = 32 << 20;
 const MAX_INFO: usize = 128 << 10;
-const MAX_JSON: usize = 4 << 20;
+pub const MAX_LOTTIE_JSON_BYTES: usize = 4 << 20;
 const MAX_EDGE: u32 = 8192;
 const MAX_PIXELS: usize = 16 << 20;
 const MAX_OUTPUT: usize = 256 << 20;
@@ -204,15 +204,15 @@ impl Media {
     }
 
     fn sticker(data: &[u8]) -> Option<Self> {
-        Self::lottie(&read_bounded(GzDecoder::new(data), MAX_JSON)?)
+        Self::lottie(&read_bounded(GzDecoder::new(data), MAX_LOTTIE_JSON_BYTES)?)
     }
 
     fn lottie(json: &[u8]) -> Option<Self> {
-        if json.len() > MAX_JSON {
+        if json.len() > MAX_LOTTIE_JSON_BYTES {
             return None;
         }
         let limits = tlottie::Limits {
-            max_input_bytes: MAX_JSON,
+            max_input_bytes: MAX_LOTTIE_JSON_BYTES,
             max_dimension: 1024,
             ..Default::default()
         };

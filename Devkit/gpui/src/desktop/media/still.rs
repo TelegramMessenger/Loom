@@ -23,7 +23,7 @@ pub fn loom_image_read(id: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
         }
         if media.handle != 0 && media.wanted.is_none() && !media.failed {
             media.wanted = Some(0);
-            submit(Job::Frame(s.generation, index, media.handle, 0, media.softens));
+            submit(Job::Frame(media.request(s.generation, index), media.handle, 0, media.softens));
         }
         false
     })

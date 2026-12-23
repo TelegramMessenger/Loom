@@ -47,7 +47,7 @@ fn gzip(json: &[u8]) -> Vec<u8> {
 fn limits_and_bad_headers() {
     for data in [
         gzip(b"{"),
-        gzip(&vec![b' '; MAX_JSON + 1]),
+        gzip(&vec![b' '; MAX_LOTTIE_JSON_BYTES + 1]),
         gzip(br#"{"w":999999,"h":512,"fr":30,"ip":0,"op":10,"layers":[]}"#),
         vec![0; MAX_INPUT + 1],
         Vec::new(),
@@ -81,7 +81,7 @@ fn bounded_read_distinguishes_exact_fit_from_overflow() {
 #[test]
 fn registered_lottie_json_uses_the_same_limits_and_pixels_as_a_sticker() {
     let sticker = include_bytes!("../fixtures/plane.tgs");
-    let json = read_bounded(GzDecoder::new(sticker.as_slice()), MAX_JSON).unwrap();
+    let json = read_bounded(GzDecoder::new(sticker.as_slice()), MAX_LOTTIE_JSON_BYTES).unwrap();
     let stored = loom_media_open_bytes(sticker.as_slice().into());
     let registered = loom_media_open_lottie_json(&json);
 
@@ -101,5 +101,5 @@ fn registered_lottie_json_uses_the_same_limits_and_pixels_as_a_sticker() {
     loom_media_close(registered);
 
     assert_eq!(loom_media_open_lottie_json(b"{"), 0);
-    assert_eq!(loom_media_open_lottie_json(&vec![b' '; MAX_JSON + 1]), 0);
+    assert_eq!(loom_media_open_lottie_json(&vec![b' '; MAX_LOTTIE_JSON_BYTES + 1]), 0);
 }
