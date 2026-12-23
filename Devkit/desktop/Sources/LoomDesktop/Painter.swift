@@ -364,15 +364,15 @@ final class Painter {
     func animated(_ e: Element) -> Shown? {
         guard animations.covers(e) else { return nil }
         let shown = shown(e)
-        guard shown.running else { return nil }
-        again(1.0 / 60)
+        guard shown.running || e.style.scrub != nil else { return nil }
+        if shown.running { again(1.0 / 60) }
         return shown.look
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style
         return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)))
+                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), reduced: reducesMotion)
     }
 
     private static func stretches(_ e: Element) -> Bool {
