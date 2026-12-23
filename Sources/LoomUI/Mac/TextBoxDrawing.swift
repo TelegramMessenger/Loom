@@ -398,13 +398,11 @@ extension TextBox {
     }
 
     static func fillBlock(_ rects: [CGRect], color: CGColor, in ctx: CGContext) {
-        guard !rects.isEmpty else { return }
-        let outer = rects.count == 1 ? rects[0].height / 2 : 10
-        LoomSelectionShape.fillBlock(rects, color: color, outerRadius: outer, innerRadius: blockInnerRadius, in: ctx)
+        LoomSelectionShape.fillBlock(rects, color: color, outerRadius: LoomBackgroundFigure.blockOuterRadius(rects), innerRadius: LoomBackgroundFigure.blockInnerRadius, in: ctx)
     }
 }
 
-extension TextBox.BackgroundFigure {
+extension LoomBackgroundFigure {
     func fill(_ color: CGColor, fills: LoomTextFills, in ctx: CGContext) {
         switch self {
         case let .rounded(rect, radius):
