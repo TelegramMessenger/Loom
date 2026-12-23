@@ -37,6 +37,7 @@ pub(super) struct List {
     pub items: Vec<Item>,
     pub casts: bool,
     pub reads_below: bool,
+    below_count: usize,
     bytes: Vec<u8>,
     stack: Vec<Open>,
 }
@@ -119,7 +120,7 @@ fn path_area(p: &[u8], commands: &[u8]) -> Option<Area> {
     Some(dilate([left, top, right - left, bottom - top], margin + 1.))
 }
 
-fn local_area(op: u32, p: &[u8], path: Option<&Rc<[u8]>>) -> Option<Area> {
+fn local_area(op: u32, p: &[u8]) -> Option<Area> {
     match op {
         3 => {
             let area = floats::<4>(p, 0);
@@ -133,7 +134,6 @@ fn local_area(op: u32, p: &[u8], path: Option<&Rc<[u8]>>) -> Option<Area> {
         }
         4 | 64 | 65 | 69 | 76 => Some(floats::<4>(p, 0)),
         5 | 21 => Some(floats::<4>(p, 16)),
-        6 => path_area(p, path?),
         _ => None,
     }
 }
@@ -163,6 +163,8 @@ impl List {
     pub fn clear(&mut self) {
         self.items.clear();
         self.bytes.clear();
+        self.reads_below = false;
+        self.below_count = 0;
     }
 
     pub fn push(
@@ -175,6 +177,10 @@ impl List {
         text: Option<Rc<[Glyph]>>,
     ) -> Result<()> {
         ensure!(self.items.len() < LIMIT, "too many records");
+        if matches!(op, 69 | 72) {
+            self.below_count += 1;
+            self.reads_below = true;
+        }
         self.items.push(Item {
             op,
             at: self.bytes.len(),
@@ -182,7 +188,7 @@ impl List {
             curve,
             end: 0,
             split: 0,
-            local: local_area(op, &raw[8..], path.as_ref()),
+            local: None,
             world: None,
             image,
             path,
@@ -203,17 +209,28 @@ impl List {
         let (start, base) = (first.at, self.bytes.len());
         self.bytes
             .extend_from_slice(&from.bytes[start..last.at + last.len]);
-        self.items.extend(kept.iter().map(|item| Item {
-            at: item.at - start + base,
-            ..item.clone()
+        let whole = old == 0 && count == from.items.len();
+        let scan_below = from.reads_below && !whole;
+        let mut below = if whole { from.below_count } else { 0 };
+        self.items.extend(kept.iter().map(|item| {
+            if scan_below && matches!(item.op, 69 | 72) {
+                below += 1;
+            }
+            Item {
+                at: item.at - start + base,
+                ..item.clone()
+            }
         }));
+        if below != 0 {
+            self.below_count += below;
+            self.reads_below = true;
+        }
         Ok(Run { old, new, count })
     }
 
     pub fn link(&mut self, viewport: Size<DevicePixels>, scale: f32) -> Result<()> {
         let mut stack = std::mem::take(&mut self.stack);
         stack.clear();
-        self.reads_below = self.items.iter().any(|item| matches!(item.op, 69 | 72));
         let result = if self.reads_below {
             self.link_with_stack::<false>(viewport, scale, &mut stack)
         } else {
@@ -326,8 +343,22 @@ impl List {
             if !TRACK_BOUNDS {
                 continue;
             }
-            item.world = item
-                .local
+            let p = &self.bytes[item.at + 8..item.at + item.len];
+            let local = if op == 6 {
+                if let Some(area) = item.local {
+                    Some(area)
+                } else {
+                    let area = item
+                        .path
+                        .as_deref()
+                        .and_then(|commands| path_area(p, commands));
+                    item.local = area;
+                    area
+                }
+            } else {
+                local_area(op, p)
+            };
+            item.world = local
                 .and_then(|area| map(m, area))
                 .zip(space.clip)
                 .and_then(|(a, b)| intersection(a, b));
@@ -425,5 +456,105 @@ mod tests {
         assert_eq!(list.stack.capacity(), cap);
         assert_eq!(list.stack.as_ptr(), ptr);
         assert!(list.stack.is_empty());
+    }
+
+    #[test]
+    fn reads_below_tracks_push_keep_and_clear_incrementally() {
+        let viewport = size(DevicePixels(64), DevicePixels(64));
+        let mut list = List::default();
+        assert!(!list.reads_below);
+        assert_eq!(list.below_count, 0);
+
+        list.push(69, &raw(69, &[]), None, None, None, None).unwrap();
+        assert!(list.reads_below);
+        assert_eq!(list.below_count, 1);
+
+        list.push(72, &raw(72, &[]), None, None, None, None).unwrap();
+        list.push(73, &raw(73, &[]), None, None, None, None).unwrap();
+        assert_eq!(list.below_count, 2);
+
+        let mut kept_all = List::default();
+        kept_all.keep(&list, 0, 3).unwrap();
+        assert!(kept_all.reads_below);
+        assert_eq!(kept_all.below_count, 2);
+
+        let mut kept_none = List::default();
+        kept_none.keep(&list, 2, 1).unwrap();
+        assert!(!kept_none.reads_below);
+        assert_eq!(kept_none.below_count, 0);
+
+        let mut kept_one = List::default();
+        kept_one.keep(&list, 1, 2).unwrap();
+        assert!(kept_one.reads_below);
+        assert_eq!(kept_one.below_count, 1);
+        kept_one.link(viewport, 1.).unwrap();
+        assert!(kept_one.reads_below);
+
+        kept_all.clear();
+        assert!(!kept_all.reads_below);
+        assert_eq!(kept_all.below_count, 0);
+    }
+
+    #[test]
+    fn path_local_area_is_deferred_when_tracking_bounds_is_skipped() {
+        let viewport = size(DevicePixels(100), DevicePixels(100));
+        let mut commands = Vec::new();
+        for (op, x, y) in [(0u32, 10f32, 12f32), (1, 30., 12.), (1, 30., 40.)] {
+            commands.extend_from_slice(&op.to_le_bytes());
+            commands.extend_from_slice(&x.to_le_bytes());
+            commands.extend_from_slice(&y.to_le_bytes());
+            commands.extend_from_slice(&[0u8; 16]);
+        }
+        let path: Rc<[u8]> = Rc::from(commands);
+        let mut path_payload = vec![0u32; 15];
+        path_payload[4] = 1;
+        path_payload[6] = 2f32.to_bits();
+        path_payload[10] = 1f32.to_bits();
+        let quad_payload = [
+            4f32.to_bits(),
+            6f32.to_bits(),
+            20f32.to_bits(),
+            10f32.to_bits(),
+            0,
+            0,
+            0,
+            0,
+            0xffffffff,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+
+        let mut with_backdrop = List::default();
+        with_backdrop
+            .push(3, &raw(3, &quad_payload), None, None, None, None)
+            .unwrap();
+        with_backdrop
+            .push(6, &raw(6, &path_payload), None, None, Some(path), None)
+            .unwrap();
+        with_backdrop
+            .push(69, &raw(69, &[0; 17]), None, None, None, None)
+            .unwrap();
+        assert!(with_backdrop.items[0].local.is_none());
+        assert!(with_backdrop.items[1].local.is_none());
+
+        with_backdrop.link(viewport, 1.).unwrap();
+        assert!(with_backdrop.items[0].local.is_none());
+        assert!(with_backdrop.items[1].local.is_none());
+        assert!(with_backdrop.items[0].world.is_none());
+        assert!(with_backdrop.items[1].world.is_none());
+
+        let mut without_backdrop = List::default();
+        without_backdrop.keep(&with_backdrop, 0, 2).unwrap();
+        assert!(!without_backdrop.reads_below);
+        assert!(without_backdrop.items[1].local.is_none());
+        without_backdrop.link(viewport, 1.).unwrap();
+        assert_eq!(without_backdrop.items[0].world, Some([4., 6., 20., 10.]));
+        assert_eq!(without_backdrop.items[1].local, Some([7., 9., 26., 34.]));
+        assert_eq!(without_backdrop.items[1].world, Some([7., 9., 26., 34.]));
     }
 }

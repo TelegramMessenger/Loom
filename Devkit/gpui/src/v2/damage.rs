@@ -75,8 +75,20 @@ pub(super) fn between(
     runs: &[Run],
     viewport: Size<DevicePixels>,
 ) -> Damage {
+    if (old.reads_below || new.reads_below) && old.bytes() == new.bytes() {
+        return Damage::None;
+    }
+    between_changed(old, new, runs, viewport)
+}
+
+pub(super) fn between_changed(
+    old: &List,
+    new: &List,
+    runs: &[Run],
+    viewport: Size<DevicePixels>,
+) -> Damage {
     if old.reads_below || new.reads_below {
-        return if old.bytes() == new.bytes() { Damage::None } else { Damage::Full };
+        return Damage::Full;
     }
     let mut dirty = Dirty {
         viewport,
@@ -378,5 +390,24 @@ mod tests {
         assert_eq!(diff(&base, &concat(&[upload, base.clone()]), 500, 500, 1.), Damage::None);
         let big = quad(0., 0., 400., 400., 0xff0000ff);
         assert_eq!(diff(&base, &big, 500, 500, 1.), Damage::Full);
+    }
+
+    #[test]
+    fn between_changed_matches_between_for_distinct_lists() {
+        let viewport = size(DevicePixels(500), DevicePixels(500));
+        let glass = enc(
+            69,
+            &[
+                0, 0, 100f32.to_bits(), 40f32.to_bits(), 0, 0, 0, 0, 20f32.to_bits(), 1f32.to_bits(), 0,
+                1f32.to_bits(), 0, 0, 0xffffffff, 0, 0,
+            ],
+        );
+        let mut prev = list(&concat(&[quad(10., 50., 10., 10., 0xff0000ff), glass.clone()]));
+        let mut curr = list(&concat(&[quad(12., 50., 10., 10., 0xff0000ff), glass]));
+        prev.link(viewport, 1.).unwrap();
+        curr.link(viewport, 1.).unwrap();
+        assert_eq!(between(&prev, &curr, &[], viewport), Damage::Full);
+        assert_eq!(between_changed(&prev, &curr, &[], viewport), Damage::Full);
+        assert_eq!(between(&curr, &curr, &[], viewport), Damage::None);
     }
 }

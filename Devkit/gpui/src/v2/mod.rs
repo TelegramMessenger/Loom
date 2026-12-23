@@ -159,7 +159,7 @@ impl Surface {
             self.list.sequence = self.spare.sequence;
         } else {
             self.spare.link(self.viewport, self.scale)?;
-            let damage = damage::between(&self.list, &self.spare, &runs, self.viewport);
+            let damage = damage::between_changed(&self.list, &self.spare, &runs, self.viewport);
             std::mem::swap(&mut self.list, &mut self.spare);
             self.pending = self.pending.join(damage, self.viewport);
             self.painted = false;

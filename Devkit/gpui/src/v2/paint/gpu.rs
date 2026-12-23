@@ -10,18 +10,18 @@ use std::f32::consts::TAU;
 
 pub(in crate::v2) type GpuTexture = Retained<ProtocolObject<dyn MTLTexture>>;
 
-const SOURCE: &str = r#"
+const MSL_HEADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
-
 struct LoomOut {
     float4 position [[position]];
     float2 uv;
     float2 local;
 };
+"#;
 
+const MSL_RRECT: &str = r#"
 constant float LOOM_CONTINUOUS_REACH = 1.528665;
-
 static float loom_continuous_corner(float2 d, float2 h, float rad) {
     const float extension = LOOM_CONTINUOUS_REACH - 1.;
     float2 circle = d / rad + 1.;
@@ -36,7 +36,6 @@ static float loom_continuous_corner(float2 d, float2 h, float rad) {
     float square = squares.x + squares.y;
     return square == 0. ? max(d.x, d.y) : (square - sqrt(square)) / (slopes.x + slopes.y);
 }
-
 static float loom_rrect(float2 p, float4 r, float4 radii, bool continuous) {
     float2 h = r.zw * 0.5;
     float2 q = p - (r.xy + h);
@@ -49,17 +48,9 @@ static float loom_rrect(float2 p, float4 r, float4 radii, bool continuous) {
     float2 n = rad > 0. && d.x > 0. && d.y > 0. ? normalize(d) : float2(1., 0.);
     return saturate(0.5 - dist / (n.x + n.y));
 }
+"#;
 
-// Six vertices of [ndc.x, ndc.y, u, v, device.x, device.y].
-vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *v [[buffer(5)]]) {
-    constant float *p = v + id * 6;
-    LoomOut o;
-    o.position = float4(p[0], p[1], 0., 1.);
-    o.uv = float2(p[2], p[3]);
-    o.local = float2(p[4], p[5]);
-    return o;
-}
-
+const MSL_RIM: &str = r#"
 static float loom_rim(float2 p, float4 r, float4 radii, bool continuous, float width) {
     float2 h = r.zw * 0.5;
     float2 q = p - (r.xy + h);
@@ -69,8 +60,32 @@ static float loom_rim(float2 p, float4 r, float4 radii, bool continuous, float w
     float up = d.x > 0. && d.y > 0. && rad > 0. ? d.y / length(d) : float(d.y >= d.x);
     return saturate(0.5 + dist + width) * up;
 }
+"#;
 
-// u: opacity, mask, rounded (2 when continuous), clip x y w h, radii tl tr br bl, mask uv offset.
+const MSL_DECODE: &str = r#"
+static float3 loom_decode(float3 c) {
+    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+}
+"#;
+
+const MSL_ENCODE: &str = r#"
+static float3 loom_encode(float3 c) {
+    return select(1.055 * pow(c, 1. / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+}
+"#;
+
+const MSL_LAYER_VS: &str = r#"
+vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *v [[buffer(5)]]) {
+    constant float *p = v + id * 6;
+    LoomOut o;
+    o.position = float4(p[0], p[1], 0., 1.);
+    o.uv = float2(p[2], p[3]);
+    o.local = float2(p[4], p[5]);
+    return o;
+}
+"#;
+
+const MSL_LAYER_FS: &str = r#"
 fragment float4 loom_layer_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         texture2d<float> a [[texture(0)]], texture2d<float> b [[texture(1)]], sampler s [[sampler(0)]]) {
     float4 c = a.sample(s, in.uv) * u[0];
@@ -82,7 +97,9 @@ fragment float4 loom_layer_fragment(LoomOut in [[stage_in]], constant float *u [
     }
     return c;
 }
+"#;
 
+const MSL_GRADIENT_VS: &str = r#"
 vertex LoomOut loom_gradient_vertex(uint id [[vertex_id]], constant float *u [[buffer(4)]]) {
     float2 corner = float2((id == 1 || id == 4 || id == 5) ? 1. : 0., (id == 2 || id == 3 || id == 5) ? 1. : 0.);
     LoomOut o;
@@ -91,9 +108,9 @@ vertex LoomOut loom_gradient_vertex(uint id [[vertex_id]], constant float *u [[b
     o.local = corner * float2(u[2], u[3]);
     return o;
 }
+"#;
 
-// u: kind, alpha, w, h, start x y, end x y, radii tl tr br bl, count, continuous,
-// then count stops of [location, r, g, b, a] with straight alpha.
+const MSL_GRADIENT_FS: &str = r#"
 fragment float4 loom_gradient_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]]) {
     float2 p = in.uv - float2(u[4], u[5]);
     float2 d = float2(u[6] - u[4], u[7] - u[5]);
@@ -124,7 +141,9 @@ fragment float4 loom_gradient_fragment(LoomOut in [[stage_in]], constant float *
     float cover = loom_rrect(in.local, float4(0., 0., u[2], u[3]), float4(u[8], u[9], u[10], u[11]), u[13] > 0.5);
     return float4(c.rgb * c.a, c.a) * (u[1] * cover);
 }
+"#;
 
+const MSL_RING_FS: &str = r#"
 fragment float4 loom_ring_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]]) {
     const float tau = 6.28318530717958647692;
     float alpha = u[0], radius = u[4], half_width = u[5];
@@ -150,15 +169,9 @@ fragment float4 loom_ring_fragment(LoomOut in [[stage_in]], constant float *u [[
     float4 c = mix(top, bottom, saturate(in.uv.y));
     return float4(c.rgb * c.a, c.a) * (alpha * cover);
 }
+"#;
 
-static float3 loom_decode(float3 c) {
-    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
-}
-
-static float3 loom_encode(float3 c) {
-    return select(1.055 * pow(c, 1. / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
-}
-
+const MSL_BACKDROP_VS: &str = r#"
 vertex LoomOut loom_backdrop_vertex(uint id [[vertex_id]]) {
     float2 corner = float2((id == 1 || id == 4 || id == 5) ? 1. : 0., (id == 2 || id == 3 || id == 5) ? 1. : 0.);
     LoomOut o;
@@ -167,7 +180,9 @@ vertex LoomOut loom_backdrop_vertex(uint id [[vertex_id]]) {
     o.local = corner;
     return o;
 }
+"#;
 
+const MSL_BACKDROP_FS: &str = r#"
 fragment float4 loom_backdrop_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         constant float4 &area [[buffer(6)]], texture2d<float> below [[texture(0)]], sampler s [[sampler(0)]]) {
     float2 p = in.position.xy;
@@ -188,7 +203,9 @@ fragment float4 loom_backdrop_fragment(LoomOut in [[stage_in]], constant float *
     float cover = loom_rrect(p, bounds, radii, u[23] > 0.5);
     return float4(color, 1.) * (u[0] * cover);
 }
+"#;
 
+const MSL_BLEND_FS: &str = r#"
 fragment float4 loom_blend_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         constant float4 &area [[buffer(6)]], texture2d<float> below [[texture(0)]],
         texture2d<float> a [[texture(1)]], sampler s [[sampler(0)]]) {
@@ -213,7 +230,9 @@ fragment float4 loom_blend_fragment(LoomOut in [[stage_in]], constant float *u [
                           base - (1. - 2. * top) * base * (1. - base), top <= 0.5);
     return float4(loom_encode(mix(base, mixed, c.a)), 1.);
 }
+"#;
 
+const MSL_SHADOW_FS: &str = r#"
 fragment float4 loom_shadow_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         texture2d<float> a [[texture(0)]], sampler s [[sampler(0)]]) {
     float2 uv = in.uv - clamp(in.uv - float2(u[17], u[18]), 0., float2(u[19], u[20]));
@@ -222,20 +241,49 @@ fragment float4 loom_shadow_fragment(LoomOut in [[stage_in]], constant float *u 
 }
 "#;
 
-/// GPUI hashes a custom pass's source on every draw to find its pipeline, so
-/// passes use a copy without comments and indentation.
-static SHADERS: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {
+fn minify(parts: &[&str]) -> &'static str {
     let mut out = String::new();
-    for line in SOURCE.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with("//") {
-            continue;
+    for part in parts {
+        for line in part.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
         }
-        out.push_str(line);
-        out.push('\n');
     }
     out.leak()
+}
+
+static LAYER_SHADER: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_RRECT, MSL_LAYER_VS, MSL_LAYER_FS]));
+static BLEND_SHADER: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {
+    minify(&[
+        MSL_HEADER,
+        MSL_RRECT,
+        MSL_DECODE,
+        MSL_ENCODE,
+        MSL_LAYER_VS,
+        MSL_BLEND_FS,
+    ])
 });
+static SHADOW_SHADER: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_LAYER_VS, MSL_SHADOW_FS]));
+static BACKDROP_SHADER: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {
+    minify(&[
+        MSL_HEADER,
+        MSL_RRECT,
+        MSL_RIM,
+        MSL_ENCODE,
+        MSL_BACKDROP_VS,
+        MSL_BACKDROP_FS,
+    ])
+});
+static GRADIENT_SHADER: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_RRECT, MSL_GRADIENT_VS, MSL_GRADIENT_FS]));
+static RING_SHADER: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_GRADIENT_VS, MSL_RING_FS]));
 
 /// The largest stop count that fits the custom pass uniform limit.
 pub(super) const MAX_GPU_STOPS: usize = (1023 - 14) / 5;
@@ -307,22 +355,22 @@ pub(super) fn layer(
             r.bottom_left.0,
         ]);
     }
-    let fragment = match layer.style {
-        Style::Normal => "loom_layer_fragment",
+    let (source, fragment) = match layer.style {
+        Style::Normal => (*LAYER_SHADER, "loom_layer_fragment"),
         Style::Blend(mode) => {
             uniforms[13] = mode as f32;
-            "loom_blend_fragment"
+            (*BLEND_SHADER, "loom_blend_fragment")
         }
         Style::Shadow(color, repeated) => {
             uniforms[13..17].copy_from_slice(&components(color));
             uniforms[17..21].copy_from_slice(&repeated);
-            "loom_shadow_fragment"
+            (*SHADOW_SHADER, "loom_shadow_fragment")
         }
     };
     let pass = CustomPass {
         bounds: layer.bounds,
         content_mask: state.mask(),
-        source: *SHADERS,
+        source,
         vertex: "loom_layer_vertex",
         fragment,
         uniforms: &uniforms,
@@ -394,7 +442,7 @@ pub(super) fn backdrop(
         CustomPass {
             bounds,
             content_mask: state.mask(),
-            source: *SHADERS,
+            source: *BACKDROP_SHADER,
             vertex: "loom_backdrop_vertex",
             fragment: "loom_backdrop_fragment",
             uniforms: &uniforms,
@@ -462,7 +510,7 @@ pub(super) fn gradient(
         CustomPass {
             bounds,
             content_mask: state.mask(),
-            source: *SHADERS,
+            source: *GRADIENT_SHADER,
             vertex: "loom_gradient_vertex",
             fragment: "loom_gradient_fragment",
             uniforms,
@@ -516,7 +564,7 @@ pub(super) fn ring(
         CustomPass {
             bounds,
             content_mask: state.mask(),
-            source: *SHADERS,
+            source: *RING_SHADER,
             vertex: "loom_gradient_vertex",
             fragment: "loom_ring_fragment",
             uniforms,
@@ -525,4 +573,56 @@ pub(super) fn ring(
         },
         [None, None],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_shaders_contain_only_required_entrypoints_and_shrink_source() {
+        let combined = minify(&[
+            MSL_HEADER,
+            MSL_RRECT,
+            MSL_RIM,
+            MSL_DECODE,
+            MSL_ENCODE,
+            MSL_LAYER_VS,
+            MSL_LAYER_FS,
+            MSL_GRADIENT_VS,
+            MSL_GRADIENT_FS,
+            MSL_RING_FS,
+            MSL_BACKDROP_VS,
+            MSL_BACKDROP_FS,
+            MSL_BLEND_FS,
+            MSL_SHADOW_FS,
+        ]);
+        let passes = [
+            (*LAYER_SHADER, "loom_layer_vertex", "loom_layer_fragment"),
+            (*BLEND_SHADER, "loom_layer_vertex", "loom_blend_fragment"),
+            (*SHADOW_SHADER, "loom_layer_vertex", "loom_shadow_fragment"),
+            (*BACKDROP_SHADER, "loom_backdrop_vertex", "loom_backdrop_fragment"),
+            (*GRADIENT_SHADER, "loom_gradient_vertex", "loom_gradient_fragment"),
+            (*RING_SHADER, "loom_gradient_vertex", "loom_ring_fragment"),
+        ];
+        for (source, vertex, fragment) in passes {
+            assert!(!source.is_empty());
+            assert!(source.contains("#include <metal_stdlib>"));
+            assert!(source.contains("using namespace metal;"));
+            assert!(source.contains("struct LoomOut"));
+            assert!(source.contains(vertex), "{fragment} missing {vertex}");
+            assert!(source.contains(fragment), "missing {fragment}");
+            assert_eq!(source.matches(&format!("{vertex}(")).count(), 1);
+            assert_eq!(source.matches(&format!("{fragment}(")).count(), 1);
+            assert!(
+                source.len() < combined.len(),
+                "{fragment} len {} >= combined {}",
+                source.len(),
+                combined.len()
+            );
+        }
+        assert!(!SHADOW_SHADER.contains("loom_rrect"));
+        assert!(!RING_SHADER.contains("loom_rrect"));
+        assert!(!BACKDROP_SHADER.contains("loom_decode"));
+    }
 }
