@@ -154,6 +154,27 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(field.edit.selection, 0..<2)
     }
 
+    func testAnUnfinishedDraftReachesTheBindingOnlyWithoutAnAllowPattern() throws {
+        let cases = [("", ["12x", "12xy"]), (".allow(\"[0-9]\")", []), (".allow(\"[a-z]\")", ["12xy"])]
+        for (modifier, expected) in cases {
+            let size = CGSize(width: 300, height: 100)
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state amount = "12"
+            VStack { TextField("Amount", text: $amount).id("amount")\(modifier).onChange { emit("changed", amount) } }
+            """), title: "", size: size, state: [:])
+            var session: UInt64?, changes: [String] = []
+            screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
+            screen.emitted = { _, args in changes.append(args.map(\.text).joined()); return true }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "amount"))
+            let id = UInt32(try XCTUnwrap(session))
+            for draft in ["x", "xy"] { screen.edit(1, session: id, range: nil, text: draft, selected: nil) }
+            XCTAssertEqual(changes, modifier.isEmpty ? ["12x", "12xy"] : [], modifier)
+            screen.edit(2, session: id, range: nil, text: "", selected: nil)
+            XCTAssertEqual(changes, expected, modifier)
+        }
+    }
+
     func testBoundFieldShowsAValueRestoredByItsAction() throws {
         let (session, field) = try open("""
         state code = ""
