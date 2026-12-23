@@ -4997,7 +4997,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         case .began:
             swipeDeltaX = 0
             let vertical = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
-            swipeTarget = vertical ? nil : hit(runtime.root, p, { $0.style.onSwipe != nil })?.0
+            swipeTarget = vertical ? nil : hit(runtime.root, p, { $0.style.onSwipe != nil && !$0.style.disabled })?.0
             return swipeTarget != nil && event.scrollingDeltaY == 0
         case .changed:
             guard swipeTarget != nil else { return false }
