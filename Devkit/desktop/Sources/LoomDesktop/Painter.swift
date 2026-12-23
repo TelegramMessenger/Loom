@@ -236,6 +236,7 @@ final class Painter {
         if !leaf {
             if look.groups, glass.enabled { group(e, c) }
             let scrolls = e.kind.isScroll
+            if e.isPager, e.pagerOffset == 0 { e.pagerKeep = -1 }
             if look.clips || scrolls {
                 func descend(_ clipped: Canvas, _ area: Area) {
                     var inner = clipped
