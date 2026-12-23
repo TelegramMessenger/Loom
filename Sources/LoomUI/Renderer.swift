@@ -478,16 +478,8 @@ final class Renderer {
     func inlineMediaAdded() { onInlineMedia?() }
 
     func leavesBeforeFirstFrame(_ rect: CGRect, visible: CGRect) -> Bool {
-        let v = hostedScrollVelocity
-        var remaining = CGFloat.greatestFiniteMagnitude
-        if v.y > 0 { remaining = min(remaining, (rect.maxY - visible.minY) / v.y) }
-        if v.y < 0 { remaining = min(remaining, (visible.maxY - rect.minY) / -v.y) }
-        if v.x > 0 { remaining = min(remaining, (rect.maxX - visible.minX) / v.x) }
-        if v.x < 0 { remaining = min(remaining, (visible.maxX - rect.minX) / -v.x) }
-        return remaining < Renderer.hostedStartMinimumRemaining
+        LoomHostedStarts.leaves(rect, visible: visible, velocity: hostedScrollVelocity)
     }
-
-    static let hostedStartMinimumRemaining: CGFloat = 0.25
 
     func addPlayingHost(_ l: LoomLayer) {
         guard l.playingHostIndex == nil else { return }
