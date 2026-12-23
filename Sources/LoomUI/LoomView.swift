@@ -4042,6 +4042,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         runtime.handle("link", [.string(target)])
     }
 
+    static func cursor(named name: String) -> NSCursor? { LoomHostCursor.named(name) }
+    func textCursor(at p: CGPoint) -> NSCursor? { textCursorName(at: p).flatMap(LoomHostCursor.named) }
+    func textActionCursor(at p: CGPoint) -> NSCursor? { textActionCursorName(at: p).flatMap(LoomHostCursor.named) }
+    func elementCursor(at p: CGPoint) -> NSCursor? { elementCursorName(at: p).flatMap(LoomHostCursor.named) }
+
+    public func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: NSCursor)? {
+        guard let hit = textActionHit(at: point), let e = hit.element else { return nil }
+        let origin = rect(of: e).origin
+        return (hit.action.id, hit.action.payload, hit.rect.offsetBy(dx: origin.x, dy: origin.y), LoomHostCursor.named(hit.action.cursor) ?? .pointingHand)
+    }
+
     private func resolvedCursor(at p: CGPoint) -> NSCursor? {
         if let cursor = keyEntryCursor(at: p) { return cursor }
         if let pointerCursor { return textActionCursor(at: p) ?? pointerCursor(p) }
