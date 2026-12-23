@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Metal
 
 public enum LoomGlassBackend: String, CaseIterable {
