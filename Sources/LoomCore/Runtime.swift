@@ -5881,7 +5881,7 @@ public final class LoomRuntime {
         if hasFlushListOps && e.kind == .forEach, let binding = forEachBinding(e.node), let batch = flushListOps[binding.target] {
             updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
             let node = nodes[Int(e.node)]
-            if batch.structural && e.isLazyGrid { e.captureGridAnchor(editing: true) }
+            if e.isLazyGrid { e.captureGridAnchor(editing: true) }
             let handled = e.isLazy
                 ? applyLazyOps(e, node: node, target: binding.target, batch: batch, changed: changed, localsChanged: localsChanged)
                 : applyEagerOps(e, node: node, target: binding.target, batch: batch, changed: changed, localsChanged: localsChanged)

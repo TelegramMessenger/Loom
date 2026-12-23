@@ -691,6 +691,113 @@ final class LazyGridLayoutTests: XCTestCase {
     }
     """
 
+    func testKeyedUpdatesAboveTheViewportPreserveTheFirstVisibleCell() throws {
+        let items = (0..<200).map { cell($0) }
+        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), state: ["items": .list(items)],
+                                        measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 320, height: 180)
+        _ = session.layout(in: size)
+        let rows = try forEach(session.runtime)
+        let scroll = try XCTUnwrap(rows.layoutParent?.layoutParent)
+        scroll.scrollOffset.y = rows.rowOffsets[40] + 7
+        _ = session.layout(in: size)
+        let anchor = try XCTUnwrap(rows.lazyRows?[40]?.layoutChildren.first)
+        XCTAssertEqual(anchor.frame.minY - scroll.scrollOffset.y, -7)
+        XCTAssertTrue(session.runtime.applyListOps("items", [.patch(key: 36, fields: ["h": 80])]))
+        _ = session.layout(in: size)
+        XCTAssertEqual(anchor.frame.minY, 650)
+        XCTAssertEqual(anchor.frame.minY - scroll.scrollOffset.y, -7)
+        XCTAssertTrue(session.runtime.applyListOps("items", [.update(key: 36, record: cell(36, head: true))]))
+        _ = session.layout(in: size)
+        XCTAssertEqual(rows.sectionRows, [36])
+        XCTAssertEqual(anchor.frame.minY, 594)
+        XCTAssertEqual(anchor.frame.minY - scroll.scrollOffset.y, -7)
+        XCTAssertLessThan(rows.children.count, items.count)
+    }
+
+    func testPaintOnlyPatchDoesNotPinTheNextGridEditToAnOldViewport() throws {
+        let (rt, engine) = try runtime("""
+        state items = []
+        state columns = 4
+        ScrollView {
+            LazyGrid(columns: columns, spacing: 8, rowSpacing: 12) {
+                for item in items key item.id {
+                    VStack { VStack { Rect().frame(height: item.h).opacity(item.head ? 0.5 : 1) } }
+                }
+            }
+        }
+        """, items: (0..<120).map { cell($0) })
+        let rows = try forEach(rt)
+        let scroll = try XCTUnwrap(rows.layoutParent?.layoutParent)
+        let size = CGSize(width: 320, height: 480)
+        scroll.scrollOffset.y = rows.rowOffsets[20] + 7
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 20, fields: ["head": true])]))
+        XCTAssertFalse(rt.flush().needsLayout)
+        scroll.scrollOffset.y = rows.rowOffsets[40] + 7
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 36, fields: ["h": 80])]))
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(rows.rowOffsets[40], 650)
+        XCTAssertEqual(rows.rowOffsets[40] - scroll.scrollOffset.y, -7)
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 20, fields: ["head": false])]))
+        XCTAssertFalse(rt.flush().needsLayout)
+        scroll.scrollOffset.y = rows.rowOffsets[60] + 7
+        rt.set("columns", 3)
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(rows.rowOffsets[60] - scroll.scrollOffset.y, -7)
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 36, fields: ["h": 50])]))
+        _ = rt.flush()
+        scroll.scrollOffset.y = 951
+        engine.layout(rt.root, in: CGSize(width: 350, height: 480))
+        XCTAssertEqual(scroll.scrollOffset.y, 951)
+    }
+
+    func testPaintOnlyPatchDoesNotFollowARecycledGridCell() throws {
+        let (rt, engine) = try runtime("""
+        state items = []
+        ScrollView {
+            LazyGrid(columns: 4, spacing: 8, rowSpacing: 12) {
+                for item in items key item.id {
+                    Rect().frame(height: item.h).background(item.head ? "#DD7722" : "#2266AA")
+                }
+            }
+        }
+        """, items: (0..<120).map { cell($0) })
+        let rows = try forEach(rt)
+        let scroll = try XCTUnwrap(rows.layoutParent?.layoutParent)
+        let size = CGSize(width: 320, height: 480)
+        rt.unrealize(rows, row: 100)
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        let offset = rows.rowOffsets[40] + 7
+        scroll.scrollOffset.y = offset
+        let first = try XCTUnwrap(rows.lazyRows?[40])
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 40, fields: ["head": true])]))
+        XCTAssertFalse(rt.flush().needsLayout)
+        rt.unrealize(rows, row: 40)
+        XCTAssertTrue(rt.realize(rows, row: 100) === first)
+        rt.realize(rows, row: 40)
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(scroll.scrollOffset.y, offset)
+    }
+
+    func testContentAndDeletionBeforePlacementPreserveTheFirstSurvivor() throws {
+        let (rt, engine) = try runtime(source, items: (0..<120).map { cell($0) })
+        let rows = try forEach(rt)
+        let scroll = try XCTUnwrap(rows.layoutParent?.layoutParent)
+        scroll.scrollOffset.y = rows.rowOffsets[40] + 7
+        let survivor = try XCTUnwrap(rows.lazyRows?[44]?.layoutChildren.first)
+        let y = survivor.frame.minY - scroll.scrollOffset.y
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 36, fields: ["h": 80])]))
+        _ = rt.flush()
+        XCTAssertTrue(rt.applyListOps("items", (40..<44).map { .remove(key: .int($0)) }))
+        _ = rt.flush()
+        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        XCTAssertEqual(survivor.frame.minY - scroll.scrollOffset.y, y)
+    }
+
     func testReflowWithStickyHeadersAndKeyedEdits() throws {
         let doc = try LoomCompiler.compile(Self.adaptive)
         var items = (0..<180).map { cell($0, head: $0 % 31 == 0) }
