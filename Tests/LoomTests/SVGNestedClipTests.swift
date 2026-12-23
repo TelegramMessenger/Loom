@@ -1,5 +1,6 @@
 @testable import LoomCompiler
 import LoomCore
+import LoomGeometry
 import XCTest
 
 final class SVGNestedClipTests: XCTestCase {
