@@ -274,36 +274,17 @@ extension LoomView {
 
 
 extension LoomView {
-    @_spi(LoomTools) public func automationVisible(_ element: Element) -> Bool {
-        let frame = AutomationInspectionPolicy.clippedFrame(element, bounds: bounds, drawnFrameInRoot: drawnFrameInRoot)
-        return !frame.isNull && !frame.isEmpty
+    private func reach(_ element: Element) -> LoomElementReach {
+        LoomElementReach(element, in: bounds) { self.drawnFrameInRoot($0) }
     }
 
+    private static let reachAdvice = LoomElementReach.Advice(outside: "scroll to it with scroll(…) or set width and height in the mock file",
+                                                             clipped: "scroll to it with scroll(…, id:)")
+
+    @_spi(LoomTools) public func automationVisible(_ element: Element) -> Bool { reach(element).isVisible }
+
     @_spi(LoomTools) public func automationHiddenReason(_ element: Element) -> String? {
-        guard !automationVisible(element) else { return nil }
-        var ancestor: Element? = element
-        while let current = ancestor {
-            if current.style.hidden || current.style.opacity <= 0 {
-                let name = current === element ? "it is" : (current.style.id.isEmpty ? "a view around it is" : "#\(current.style.id) around it is")
-                return "\(name) hidden or fully transparent"
-            }
-            ancestor = current.parent
-        }
-        let frame = drawnFrameInRoot(element)
-        let describe = AutomationInspectionPolicy.describeRect
-        if frame.isEmpty { return "it has no size (\(describe(frame)))" }
-        if frame.intersection(bounds).isEmpty {
-            return "it is outside the \(Int(bounds.width))×\(Int(bounds.height)) viewport (\(describe(frame))); scroll to it with scroll(…) or set width and height in the mock file"
-        }
-        ancestor = element.parent
-        while let current = ancestor {
-            if current.kind.isScroll || current.style.clip, frame.intersection(drawnFrameInRoot(current)).isEmpty {
-                let name = current.style.id.isEmpty ? (current.kind.isScroll ? "its scroll view" : "a clipping view around it") : "#\(current.style.id)"
-                return "it is clipped by \(name) (\(describe(frame))); scroll to it with scroll(…, id:)"
-            }
-            ancestor = current.parent
-        }
-        return "it is not visible (\(describe(frame)))"
+        reach(element).hiddenReason(Self.reachAdvice)
     }
 
     @_spi(LoomTools) public func automationSelect(_ element: Element, index: Int) -> Bool {
@@ -339,12 +320,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationTapProblem(_ element: Element) -> String? {
-        if let hidden = automationHiddenReason(element) { return hidden }
-        if element.style.disabled && element.kind == .button { return nil }
-        guard isInteractive(element) || element.style.disabled else {
-            return "it does not respond to taps; give it .onTap { … }, or tap the Button, Toggle or other control itself"
-        }
-        return nil
+        reach(element).tapProblem(Self.reachAdvice, responds: isInteractive)
     }
 
     @_spi(LoomTools) public func developerTapTarget(at point: CGPoint) -> Element? {

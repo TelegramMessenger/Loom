@@ -8,6 +8,7 @@ enum Desktop {
     static var back: (() -> Bool)?
     static var draw: ((Double) -> Void)?
     static var pause: ((Double) -> Void)?
+    static var problem: Error?
 
     static func run(_ screen: Screen, _ options: Options) throws -> Bool {
         Desktop.screen = screen
@@ -19,12 +20,15 @@ enum Desktop {
         defer { PressFades.areInstant = false }
         if let shot = options.shot {
             #if LOOM_CAPTURE
-            return loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
+            problem = nil
+            let captured = loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                          { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
                 guard Int(index) < Desktop.steps.count else { return false }
                 perform(Desktop.steps[Int(index)])
                 return true
             })
+            if let problem { throw problem }
+            return captured
             #else
             throw Failure("this build cannot capture \(shot)")
             #endif
@@ -105,6 +109,13 @@ func perform(_ step: Options.Step) {
     }
     switch step {
     case let .click(x, y): press(x, y, false)
+    case let .tap(id):
+        do {
+            guard let p = try Desktop.screen?.tapPoint(id) else { return }
+            press(Double(p.x), Double(p.y), false)
+        } catch {
+            Desktop.problem = Desktop.problem ?? error
+        }
     case let .select(from, to, clicks):
         for (kind, p) in [(0, from), (1, from), (3, to), (2, to)] as [(UInt32, CGPoint)] { loom_host_send_mouse(kind, Float(p.x), Float(p.y), false, clicks) }
     case let .menu(x, y): press(x, y, true)
