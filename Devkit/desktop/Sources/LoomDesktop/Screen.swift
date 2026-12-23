@@ -1692,7 +1692,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func edited(_ field: Field, _ change: (inout LoomTextEdit) -> Void) {
         change(&field.edit)
         if field.element?.kind == .codeField {
-            let digits = field.edit.text.filter { $0.isASCII && $0.isNumber }
+            let digits = Self.accepted(field.edit.text, to: field)
             if digits != field.edit.text { _ = field.editor.reset(text: digits) }
         }
         save(field)
@@ -1783,6 +1783,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if field.edit.marked != nil { edited(field) { $0.unmark() } }
     }
 
+    private static func accepted(_ text: String, to field: Field) -> String {
+        field.element?.kind == .codeField ? text.filter { $0.isASCII && $0.isNumber } : text
+    }
+
     private func finishImeEdit(_ field: Field, _ result: LoomFieldEditResult) -> Bool {
         guard !result.rejected else { return false }
         if result.committed { save(field) }
@@ -1806,13 +1810,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return true
         }
         guard let field = painter.field, field.element != nil, field.editor.sessionID == session else { return false }
-        return finishImeEdit(field, field.editor.setComposingText(text, newCursorPosition: cursor, session: session))
+        return finishImeEdit(field, field.editor.setComposingText(Self.accepted(text, to: field), newCursorPosition: cursor, session: session))
     }
 
     func imeCommitText(_ text: String, cursor: Int, session: UInt64) -> Bool {
         if let e = imeEntry(session) { return imeEnter(e, text.isEmpty ? [] : [KeyEntry.text("insert", text)]) }
         guard let field = painter.field, field.element != nil, field.editor.sessionID == session else { return false }
-        return finishImeEdit(field, field.editor.commitText(text, newCursorPosition: cursor, session: session))
+        return finishImeEdit(field, field.editor.commitText(Self.accepted(text, to: field), newCursorPosition: cursor, session: session))
     }
 
     func imeSetComposingRegion(start: Int, end: Int, session: UInt64) -> Bool {
@@ -1838,7 +1842,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func imeReplaceText(start: Int, end: Int, text: String, cursor: Int, session: UInt64) -> Bool {
         if let e = imeEntry(session) { return imeEnter(e, text.isEmpty ? [] : [KeyEntry.text("insert", text)]) }
         guard let field = painter.field, field.element != nil, field.editor.sessionID == session else { return false }
-        return finishImeEdit(field, field.editor.replaceText(utf16Start: start, utf16End: end, text: text, newCursorPosition: cursor, session: session))
+        return finishImeEdit(field, field.editor.replaceText(utf16Start: start, utf16End: end, text: Self.accepted(text, to: field), newCursorPosition: cursor, session: session))
     }
 
     func imeDeleteSurrounding(before: Int, after: Int, codePoints: Bool, session: UInt64) -> Bool {
