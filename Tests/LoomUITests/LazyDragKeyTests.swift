@@ -50,14 +50,12 @@ final class LazyDragKeyTests: XCTestCase {
 
     private func recycleFirstRow(_ view: LoomView) throws {
         let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        weak var before: Element?
-        autoreleasepool {
-            before = grid.lazyRows?[0] ?? nil
-            view.runtime.unrealize(grid, row: 0)
-            view.updateNow()
-        }
-        XCTAssertNil(before)
+        let before = try XCTUnwrap(grid.lazyRows?[0])
+        view.runtime.unrealize(grid, row: 0)
+        XCTAssertTrue(view.runtime.realize(grid, row: 200) === before)
+        view.updateNow()
         let after = try XCTUnwrap(view.runtime.realize(grid, row: 0))
+        XCTAssertFalse(after === before)
         view.updateNow()
         XCTAssertNotNil(after.parent)
     }

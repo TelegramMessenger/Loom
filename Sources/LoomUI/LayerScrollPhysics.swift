@@ -111,6 +111,7 @@ extension LoomLayerScrollMotion {
         } else {
             place(e, y)
         }
+        movedUnderPointer = e
         (e.renderObject as? ScrollLayer)?.flashIndicator()
     }
 

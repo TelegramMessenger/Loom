@@ -165,6 +165,27 @@ final class OverlayEffectTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "done")?.asInt, 2, "without an effect the completion still arrives")
     }
 
+    @MainActor func testAnEffectWithoutAFiniteSizeOrInsetKeepsItsDefaults() throws {
+        let document = try LoomCompiler.compile("""
+        import effects
+        state size = 0.0
+        state inset = 0.0
+        on go() { effects.play("effect:9", "row", ["size": size, "anchor": "leading", "inset": inset]) }
+        ZStack(alignment: .topLeading) {
+            Rect().fill("blue").frame(width: 200, height: 30).offset(x: 10, y: 100).id("row")
+        }.frame(width: 300, height: 300)
+        """, trust: .user)
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .user)
+        let effect = TestOverlayEffect()
+        view.overlayEffects = { _, _ in effect }
+        view.runtime.set("size", .double(.infinity))
+        view.runtime.set("inset", .double(.nan))
+        view.runtime.handle("go", [])
+        let row = view.rect(of: try XCTUnwrap(view.element(id: "row")))
+        XCTAssertEqual(effect.layer.frame, row.offsetBy(dx: -row.width / 2, dy: 0))
+        XCTAssertEqual(view.overlayEffectCount, 1)
+    }
+
     @MainActor func testReduceMotionSkipsTheFlight() throws {
         LoomStandardLibrary.reduceMotionOverride = true
         defer { LoomStandardLibrary.reduceMotionOverride = nil }

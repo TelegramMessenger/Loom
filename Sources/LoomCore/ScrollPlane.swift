@@ -15,9 +15,11 @@ package enum LoomScrollPlane {
 
     package static func move(_ plane: LoomScrollPlane, in planes: [LoomScrollPlane]) -> Move? {
         guard let index = planes.firstIndex(of: plane) else { return nil }
-        guard let ceiling = Self.ceiling(of: plane, in: planes) else {
-            return index == planes.count - 1 ? nil : .top
-        }
+        return move(from: index, below: ceiling(of: plane, in: planes), count: planes.count)
+    }
+
+    package static func move(from index: Int, below ceiling: Int?, count: Int) -> Move? {
+        guard let ceiling else { return index == count - 1 ? nil : .top }
         return index == ceiling - 1 ? nil : .below(ceiling)
     }
 

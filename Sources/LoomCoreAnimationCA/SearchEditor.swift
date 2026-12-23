@@ -206,7 +206,7 @@ open class LoomSearchEditor: NSObject, NSTextViewDelegate, LoomSlotField {
     }
 
     private func title(_ input: NSTextView, _ title: String) {
-        input.setAccessibilityLabel(title)
+        input.setAccessibilityLabel(accessibleTitle)
         input.setAccessibilityPlaceholderValue(title)
     }
 

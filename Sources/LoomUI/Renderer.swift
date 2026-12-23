@@ -41,21 +41,6 @@ struct LoomListRowCrossfade {
     let scrollShift: CGFloat
 }
 
-struct LoomRowMotionOrigin {
-    let offsets: [CGFloat]
-    let heights: [CGFloat]
-    let anchor: Int
-    let above: CGFloat
-    let below: CGFloat
-}
-
-struct LoomRowMotionLinger {
-    let origin: LoomRowMotionOrigin
-    let start: CFTimeInterval
-    let end: CFTimeInterval
-    let curve: LoomCurve
-}
-
 final class Renderer {
     var theme: LoomTheme {
         didSet {
@@ -1083,37 +1068,24 @@ final class Renderer {
     }
 
     static func containerTransition(_ e: Element) -> CATransition {
+        let swap = LoomContainerSwap(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft)
         let t = CATransition()
-        let transition = e.style.contentTransition
-        t.duration = transition == "flipOrFade" ? 0.2 : (e.style.animation > 0 ? e.style.animation : 0.18)
-        if transition != "fadeWithDefaultTiming" {
-            t.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        }
-        switch transition {
-        case "pushFromLeft":
+        t.duration = swap.duration
+        if swap.easesOut { t.timingFunction = CAMediaTimingFunction(name: .easeOut) }
+        switch swap.move {
+        case .fade:
+            t.type = .fade
+        case .pushFromLeft:
             t.type = .push
-            t.subtype = e.rightToLeft ? .fromRight : .fromLeft
-        case "pushFromRight":
+            t.subtype = .fromLeft
+        case .pushFromRight:
             t.type = .push
-            t.subtype = e.rightToLeft ? .fromLeft : .fromRight
-        case "moveInFromTop":
+            t.subtype = .fromRight
+        case .moveInFromTop:
             t.type = .moveIn
             t.subtype = .fromTop
-        default:
-            t.type = .fade
         }
         return t
-    }
-
-    static func sideTiming(_ curve: LoomTransition.Side.Curve?) -> CAMediaTimingFunction? {
-        switch curve {
-        case .linear?: return CAMediaTimingFunction(name: .linear)
-        case .easeIn?: return CAMediaTimingFunction(name: .easeIn)
-        case .easeOut?: return CAMediaTimingFunction(name: .easeOut)
-        case .easeOutCirc?: return LoomEasing.easeOutCirc
-        case .easeInOut?: return CAMediaTimingFunction(name: .easeInEaseOut)
-        case .spring?, nil: return nil
-        }
     }
 
     static func sideOpacity(from: Float?, to: Float?, curve: LoomTransition.Side.Curve?, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
@@ -1138,9 +1110,8 @@ final class Renderer {
     }
 
     static func motion(_ side: LoomTransition.Side, owner: Element) -> (duration: Double, timing: CAMediaTimingFunction) {
-        let timing = sideTiming(side.curve)
-        guard let duration = side.duration else { return (isSoft(side.name) ? 0.3 : motionDuration(owner), timing ?? motionTiming(owner)) }
-        return (duration, timing ?? CAMediaTimingFunction(name: .easeInEaseOut))
+        let motion = LoomSideMotion(side, animation: owner.style.animation, curve: owner.style.animationCurve)
+        return (motion.duration, LoomCurve.timingFunction(motion.timing))
     }
 
     static func hasExit(_ e: Element) -> Bool {
@@ -1160,19 +1131,11 @@ final class Renderer {
     }
 
     static func motionDuration(_ e: Element) -> Double {
-        e.style.animation > 0 ? e.style.animation : 0.2
+        LoomSideMotion.duration(e.style.animation)
     }
 
     static func motionTiming(_ e: Element) -> CAMediaTimingFunction {
-        switch e.style.animationCurve?.kind {
-        case let .timing(name)?: return LoomCurve.standard.timingFunction(name)
-        case let .bezier(a, b, c, d)?: return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
-        default: return CAMediaTimingFunction(name: .easeInEaseOut)
-        }
-    }
-
-    static func isSoft(_ name: Substring) -> Bool {
-        name == "softGrow" || name == "softGrowHold" || name == "softShrink" || name == "nativeSoftGrow" || name == "nativeSoftShrink"
+        LoomCurve.timingFunction(LoomSideMotion.timing(ofView: e.style.animationCurve))
     }
 
     static func softScaleAnimation(from: CGFloat, to: CGFloat, duration: Double) -> CABasicAnimation {
@@ -1259,7 +1222,7 @@ final class Renderer {
             CATransaction.commit()
             return
         }
-        let soft = Renderer.isSoft(side.name)
+        let soft = LoomSideMotion.isSoft(side.name)
         let from = l.presentation()?.opacity ?? l.opacity
         let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: duration, timing: timing)
         CATransaction.begin()
@@ -1411,10 +1374,10 @@ final class Renderer {
         pendingGhosts.removeAll()
     }
 
-    private static func ghostFade(from: Float, to: Float, start: Double, end: Double, duration: Double) -> CAAnimation {
+    private static func ghostFade(from: Float, to: Float, during part: ClosedRange<Double>, duration: Double) -> CAAnimation {
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = [from, from, to, to]
-        fade.keyTimes = [0, NSNumber(value: start), NSNumber(value: end), 1]
+        fade.keyTimes = [0, NSNumber(value: part.lowerBound), NSNumber(value: part.upperBound), 1]
         fade.duration = duration
         fade.calculationMode = .linear
         return fade
@@ -1427,8 +1390,8 @@ final class Renderer {
     }
 
     private func morphGhost(_ ghost: CALayer, into l: CALayer, from: CGPoint, oldSize: CGSize, to center: CGPoint, size: CGSize) {
-        let grows = size.height > oldSize.height
-        if grows { ghostClips.append(l) }
+        let morph = LoomRowGhost(from: oldSize, to: size)
+        if morph.grows { ghostClips.append(l) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ghost.bounds = CGRect(origin: .zero, size: size)
@@ -1436,9 +1399,9 @@ final class Renderer {
         addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
-        ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, start: grows ? 0 : 0.45, end: grows ? 0.2 : 1, duration: animation), forKey: "ghostRetire")
+        ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, during: morph.leaves, duration: animation), forKey: "ghostRetire")
         ghost.opacity = 0
-        l.add(Renderer.ghostFade(from: 0, to: l.opacity, start: grows ? 0.08 : 0.3, end: grows ? 0.4 : 0.75, duration: animation), forKey: "ghostAppear")
+        l.add(Renderer.ghostFade(from: 0, to: l.opacity, during: morph.arrives, duration: animation), forKey: "ghostAppear")
         CATransaction.commit()
         CATransaction.commit()
     }
@@ -1594,6 +1557,7 @@ final class Renderer {
         layer.lastOffset = scroll.scrollOffset
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
         updateStickyPins(in: list, scroll: layer, visible: viewport)
+        if !viewportImages.isEmpty { placeViewportImages() }
         return (layer, needsPrefetch)
     }
 
@@ -3145,17 +3109,16 @@ final class Renderer {
     private func rowBlockShift(_ e: Element) -> CGFloat? {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
-        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
-              list.rowCount == origin.offsets.count, i != origin.anchor else { return nil }
-        return i < origin.anchor ? origin.above : origin.below
+        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt else { return nil }
+        return origin.shift(of: i, count: list.rowCount)
     }
 
     private func lingeringShift(_ e: Element) -> (shift: CGFloat, linger: LoomRowMotionLinger)? {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
         guard let list = row.parent, let linger = lingeringMotions[ObjectIdentifier(list)], CACurrentMediaTime() < linger.end,
-              let i = row.locals.last?.asInt, list.rowCount == linger.origin.offsets.count, i != linger.origin.anchor else { return nil }
-        return (i < linger.origin.anchor ? linger.origin.above : linger.origin.below, linger)
+              let i = row.locals.last?.asInt, let shift = linger.origin.shift(of: i, count: list.rowCount) else { return nil }
+        return (shift, linger)
     }
 
     private final class MotionReference {
@@ -3198,12 +3161,8 @@ final class Renderer {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
         guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
-              list.rowCount == origin.offsets.count, i >= 0, i < origin.offsets.count, i < list.rowOffsets.count, i < list.rowHeightList.count else { return nil }
-        let dy = origin.offsets[i] - list.rowOffsets[i]
-        let height = list.rowHeightList[i]
-        guard row === e || abs(e.frame.height - height) < 0.5 else { return (CGPoint(x: center.x, y: center.y + dy), size) }
-        let dh = origin.heights[i] - height
-        return (CGPoint(x: center.x, y: center.y + dy + dh / 2), CGSize(width: size.width, height: max(0, size.height + dh)))
+              list.rowCount == origin.offsets.count else { return nil }
+        return origin.place(of: i, offsets: list.rowOffsets, heights: list.rowHeightList, partHeight: row === e ? nil : e.frame.height, center: center, size: size)
     }
 
     private func nestedWindowMoves(_ e: Element, _ visible: CGRect?) -> Bool {

@@ -24,8 +24,43 @@ final class EditorCompletionTests: XCTestCase {
         view.complete(nil)
         let index = try XCTUnwrap(view.popup.items.firstIndex { $0.label == label })
         view.popup.move(index)
+        XCTAssertEqual(view.popup.selected?.label, label)
         view.doCommand(by: command)
         return editor.text
+    }
+
+    func testCompletionPanelUpdatesItsDocumentationAndReturnsToAPlainList() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let popup = CompletionPopup()
+        defer {
+            popup.hide()
+            window.close()
+        }
+        let plain = LoomCompletionItem(label: "total", insert: "total", detail: "", kind: .field)
+        let doc = LoomDocEntry(name: "top", category: "Geometry", kind: .field, signature: "top: Int", returnType: "Int", summary: "")
+        let top = LoomCompletionItem(label: doc.name, insert: doc.name, detail: "", kind: .field, doc: doc)
+        let range = NSRange(location: 2, length: 1)
+        let anchor = CGRect(x: 100, y: 300, width: 1, height: 16)
+        popup.show(items: [plain, top], range: range, partial: "t", anchor: anchor, parent: window)
+        let panel = try XCTUnwrap(window.childWindows?.first as? NSPanel)
+        let detail = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? DocDetailView }.first)
+        XCTAssertEqual(panel.frame.size, CGSize(width: 811, height: 210))
+        XCTAssertFalse(detail.isHidden)
+        XCTAssertEqual(detail.frame, CGRect(x: 451, y: 0, width: 360, height: 210))
+        XCTAssertNil(detail.entry)
+        popup.move(1)
+        XCTAssertEqual(popup.selectedDoc, doc)
+        XCTAssertEqual(detail.entry, doc)
+        popup.show(items: [plain], range: range, partial: "t", anchor: anchor, parent: window)
+        XCTAssertEqual(panel.frame.size, CGSize(width: 450, height: 48))
+        XCTAssertTrue(detail.isHidden)
+        XCTAssertNil(detail.entry)
+        XCTAssertEqual(popup.selected, plain)
+        XCTAssertEqual(popup.range, range)
+        popup.hide()
+        XCTAssertNil(panel.parent)
     }
 
     func testCompletionReplacesTheRestOfTheBinding() throws {
@@ -71,9 +106,9 @@ final class EditorCompletionTests: XCTestCase {
     }
 
     func testACompletionInsideMultilineTextLeavesTheSuffixAlone() throws {
-        let source = "Text(\"\"\"\nTex|tOnlyHere\n\"\"\")"
-        let result = try accept(source, "Text", using: #selector(NSResponder.insertNewline(_:)))
-        XCTAssertTrue(result.hasSuffix("tOnlyHere\n\"\"\")"))
+        let source = "formatDate(0, \"\"\"\nsho|DateTime\n\"\"\")"
+        let result = try accept(source, "short", using: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(result, "formatDate(0, \"\"\"\nshortDateTime\n\"\"\")")
     }
 
     func testInsertingAnArgumentLabelPreservesTheExistingValue() throws {

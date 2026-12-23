@@ -700,5 +700,35 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(field.state, .none)
         XCTAssertFalse(window.firstResponder === field.input)
     }
+
+    func testTabLeavesSearchAndTokenFieldsInDocumentOrder() throws {
+        let (window, view) = try document("""
+        VStack {
+            Button("Before") { }.id("before")
+            SearchField("Search", text: $q).id("search")
+            TokenField("Add", text: $names, tokens: []).id("tokens")
+            Button("After") { }.id("after")
+        }
+        """, decls: "state q = \"\"\nstate names = \"\"")
+        defer { window.close() }
+        func press(_ selector: Selector, typing text: String = "") throws {
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            if !text.isEmpty { editor.insertText(text, replacementRange: editor.selectedRange()) }
+            editor.doCommand(by: selector)
+            view.updateNow()
+        }
+        XCTAssertTrue(view.focusField(id: "search"))
+        try press(#selector(NSResponder.insertTab(_:)), typing: "a")
+        XCTAssertEqual(view.searchField(for: try XCTUnwrap(view.element(id: "search")))?.query, "a")
+        XCTAssertEqual(view.focusedInputElement?.style.id, "tokens")
+        try press(#selector(NSResponder.insertTab(_:)), typing: "b")
+        XCTAssertEqual(view.runtime.value(of: "names"), .string("b"))
+        XCTAssertEqual(view.focused?.style.id, "after")
+        XCTAssertTrue(view.focusField(id: "tokens"))
+        try press(#selector(NSResponder.insertBacktab(_:)))
+        XCTAssertEqual(view.focusedInputElement?.style.id, "search")
+        try press(#selector(NSResponder.insertBacktab(_:)))
+        XCTAssertEqual(view.focused?.style.id, "before")
+    }
 }
 

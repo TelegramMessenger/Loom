@@ -38,7 +38,7 @@ extension TextBox {
     func wordRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
         let index = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
         guard index != -1, index < string.length else { return nil }
-        return links.first(where: { NSLocationInRange(index, $0.range) })?.range ?? TextUnits.word(in: string, at: index)
+        return links.first(where: { NSLocationInRange(index, $0.range) })?.range ?? TextUnits.word(in: string, at: index).map(string.rangeOfComposedCharacterSequences)
     }
 
     func paragraphRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {

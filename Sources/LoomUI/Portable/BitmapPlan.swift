@@ -1,0 +1,83 @@
+import Foundation
+
+struct LoomBitmapPlan {
+    static let ownedLimit = 32 << 10
+
+    let bytesPerRow: Int
+    let reusesSurface: Bool
+
+    init?(width: Int, height: Int, bitsPerComponent: Int = 8) {
+        let bytesPerPixel = bitsPerComponent == 16 ? 8 : 4
+        guard width > 0, height > 0, width <= Int(Int32.max) / bytesPerPixel else { return nil }
+        let row = LoomBitmapPlan.rowBytes(width, bytesPerPixel: bytesPerPixel)
+        let (total, overflow) = row.multipliedReportingOverflow(by: height)
+        guard !overflow, bitsPerComponent == 8 || bitsPerComponent == 16 else { return nil }
+        bytesPerRow = row
+        reusesSurface = total < LoomBitmapPlan.ownedLimit
+    }
+
+    static func rowBytes(_ width: Int, bytesPerPixel: Int = 4) -> Int {
+        (width * bytesPerPixel + 63) & ~63
+    }
+
+    static func canvasWidth(_ width: Int, height: Int, sharingStride: Bool) -> Int {
+        guard sharingStride, width > 0, width < ownedLimit / 4, height > 0, height <= (ownedLimit - 1) / rowBytes(width) else { return width }
+        return rowBytes(width) / 4
+    }
+
+    static func side(_ points: CGFloat, scale: CGFloat) -> Int {
+        max(1, Int(max(1, points) * scale))
+    }
+
+    static func holds(_ byteCount: Int, width: Int, height: Int, bytesPerRow: Int) -> Bool {
+        width > 0 && height > 0 && bytesPerRow / 4 >= width && byteCount / bytesPerRow >= height
+    }
+
+    static func offset(of point: CGPoint, scale: CGFloat, width: Int, height: Int, bytesPerRow: Int) -> Int? {
+        let x = Int(point.x * scale), y = Int(point.y * scale)
+        guard x >= 0, x < width, y >= 0, y < height else { return nil }
+        return y * bytesPerRow + x * 4
+    }
+}
+
+final class LoomBitmapPool<Key: Hashable, Surface> {
+    final class Slot {
+        let key: Key
+        fileprivate var surface: Surface?
+
+        fileprivate init(_ key: Key) { self.key = key }
+    }
+
+    private let lock = NSLock()
+    private let limit: Int
+    private var slots: [Key: Slot] = [:]
+    private var recent: Slot?
+
+    init(limit: Int) { self.limit = limit }
+
+    func take(_ key: Key) -> (slot: Slot, surface: Surface?) {
+        lock.lock()
+        defer { lock.unlock() }
+        let slot: Slot
+        if let recent, recent.key == key {
+            slot = recent
+        } else if let known = slots[key] {
+            slot = known
+            recent = known
+        } else {
+            if slots.count >= limit { slots.removeAll(keepingCapacity: true) }
+            slot = Slot(key)
+            slots[key] = slot
+            recent = slot
+        }
+        let surface = slot.surface
+        slot.surface = nil
+        return (slot, surface)
+    }
+
+    func put(_ surface: Surface, in slot: Slot) {
+        lock.lock()
+        slot.surface = surface
+        lock.unlock()
+    }
+}

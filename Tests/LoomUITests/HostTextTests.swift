@@ -764,13 +764,11 @@ final class HostTextTests: XCTestCase {
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        weak var firstElement: Element?
         weak var firstBox: TextBox?
         let firstRaster = try autoreleasepool {
             let element = try XCTUnwrap(view.element(id: "host-row"))
             let layer = try XCTUnwrap(element.renderObject as? TextLayer)
             let box = try XCTUnwrap(layer.box)
-            firstElement = element
             firstBox = box
             return try XCTUnwrap(TextRasterizer.shared.cached(box, color: layer.color, size: layer.bounds.size, scale: layer.contentsScale,
                                                               inset: layer.inset, align: layer.align, space: layer.rasterSpace))
@@ -782,7 +780,7 @@ final class HostTextTests: XCTestCase {
             view.updateNow()
         }
         XCTAssertNil(rows.lazyRows?[0])
-        XCTAssertNil(firstElement)
+        XCTAssertNil(view.element(id: "host-row"))
         XCTAssertNotNil(firstBox)
 
         let renders = TextRasterizer.shared.rendered

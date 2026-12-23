@@ -279,7 +279,7 @@ final class LazyRowResourceTests: XCTestCase {
         let detaches = view.layerDetaches
         view.renderer.scale = window.backingScaleFactor == 1 ? 2 : 1
         view.viewDidChangeBackingProperties()
-        XCTAssertGreaterThan(view.layerDetaches, detaches)
+        XCTAssertEqual(view.layerDetaches, detaches)
         view.update(context: probe.context())
         XCTAssertTrue(list.lazyRows?[0] === row)
         XCTAssertTrue(probe.lifetime("r0") === lifetime)

@@ -67,24 +67,36 @@ public enum ChartLegendLayout {
         titles: [String],
         measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
     ) -> (frames: [CGRect], height: CGFloat) {
-        guard titles.count > 1 else { return ([], 0) }
-        var frames: [CGRect] = []
-        frames.reserveCapacity(titles.count)
+        let layout = arrange(titles, width: width, title: { $0 }, measureTextWidth: measureTextWidth) { _, frame, _ in frame }
+        return (layout.items, layout.height)
+    }
+
+    static func arrange<Source, Item>(
+        _ sources: [Source],
+        width: CGFloat,
+        title: (Source) -> String,
+        measureTextWidth: (String) -> CGFloat,
+        makeItem: (Int, CGRect, String) -> Item
+    ) -> (items: [Item], height: CGFloat) {
+        guard sources.count > 1 else { return ([], 0) }
+        var items: [Item] = []
+        items.reserveCapacity(sources.count)
         var x = sidePadding
         var y: CGFloat = 0
         let maxX = width - sidePadding
         let rowWidth = max(0, maxX - sidePadding)
-        for title in titles {
-            let fitted = measuredTitle(title, width: width, measureTextWidth: measureTextWidth)
+        for (index, source) in sources.enumerated() {
+            let fitted = measuredTitle(title(source), width: width, measureTextWidth: measureTextWidth)
             let itemW = min(ceil(fitted.width + itemTextPadding), rowWidth)
             if x > sidePadding && x + itemW > maxX {
                 x = sidePadding
                 y += itemHeight + itemSpacing
             }
-            frames.append(CGRect(x: x, y: y, width: itemW, height: itemHeight))
+            let frame = CGRect(x: x, y: y, width: itemW, height: itemHeight)
+            items.append(makeItem(index, frame, fitted.text))
             x += itemW + itemSpacing
         }
-        return (frames, y + itemHeight)
+        return (items, y + itemHeight)
     }
 
     public static func skeletonHeight(

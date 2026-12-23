@@ -138,4 +138,42 @@ final class DocumentEventsTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("on windowInput(a, b, c, d, e, f, g, h) {}\nText(\"x\")"))
         XCTAssertNoThrow(try LoomCompiler.compile("on liveScroll(phase) {}\nText(\"x\")"))
     }
+
+    private func turnWheel(_ view: LoomView, _ lines: Int32, at p: CGPoint = CGPoint(x: 100, y: 100)) throws {
+        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0))
+        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)), at: p)
+        view.layerScrollMotion.flush()
+    }
+
+    func testAMouseWheelRunsLiveScrollFromItsFirstStepUntilItRests() throws {
+        let (view, _) = try make(source)
+        var works: [DispatchWorkItem] = []
+        view.layerScrollMotion.scheduleLiveEndWork = { _, work in works.append(work) }
+        var observed: [Bool] = []
+        view.addLiveScrollObserver { _, started in observed.append(started) }
+        try turnWheel(view, 1)
+        XCTAssertTrue(list(view, "phases").isEmpty, "a wheel turned at the top scrolls nothing")
+        try turnWheel(view, -1)
+        try turnWheel(view, -2)
+        XCTAssertEqual(list(view, "phases").map { $0.first?.asString }, ["began", "changed", "changed"])
+        XCTAssertEqual(list(view, "phases").map { $0[1].asDouble }, [0, 24, 72])
+        works.filter { !$0.isCancelled }.forEach { $0.perform() }
+        XCTAssertEqual(list(view, "phases").map { $0.first?.asString }, ["began", "changed", "changed", "ended"])
+        XCTAssertTrue(observed.isEmpty, "hosts observe gestures only")
+    }
+
+    func testAWheelThatMovesToAnotherScrollViewEndsTheFirstLiveScroll() throws {
+        let (view, _) = try make("""
+        state phases = []
+        on liveScroll(phase, y, id) { phases = phases + [[phase, id]] }
+        HStack(spacing: 0) {
+            for name in ["left", "right"] key name {
+                ScrollView { Rect().frame(height: 2000).fillWidth() }.frame(width: 150).fillHeight().id(name)
+            }
+        }
+        """)
+        try turnWheel(view, -1, at: CGPoint(x: 50, y: 100))
+        try turnWheel(view, -1, at: CGPoint(x: 200, y: 100))
+        XCTAssertEqual(list(view, "phases").map { $0.compactMap(\.asString) }, [["began", "left"], ["changed", "left"], ["ended", "left"], ["began", "right"], ["changed", "right"]])
+    }
 }

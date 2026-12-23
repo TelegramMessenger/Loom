@@ -234,11 +234,12 @@ final class TextRoll {
         }
         var images: [String: CGImage] = [:]
         for (d, steps) in zip(digits, stepCounts) {
-            let finalAdvance = CTLineGetOffsetForStringIndex(line, d.index + 1, nil) - CTLineGetOffsetForStringIndex(line, d.index, nil)
+            let span = line.visualSpans(NSRange(location: d.index, length: 1))[0]
+            let finalAdvance = span.upperBound - span.lowerBound
             let (font, cacheIndex, variants) = source.variants(at: d.index, through: min(steps, 9))
             let advances = variants.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) }
             let widest = max(finalAdvance, advances.max() ?? 0)
-            let glyphMinX = pen + CTLineGetOffsetForStringIndex(line, d.index, nil)
+            let glyphMinX = pen + span.lowerBound
             let center = glyphMinX + finalAdvance / 2
             let minX = floor(center - widest / 2) - 2
             let maxX = ceil(center + widest / 2) + 2

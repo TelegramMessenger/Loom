@@ -16,6 +16,8 @@ final class ShaderFillTests: XCTestCase {
 
         func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
 
+        func reduceMotion() { painter.reducesMotion = true }
+
         func nextFrame(at time: Double) -> Double? {
             let size = CGSize(width: 200, height: 200)
             painter.time = time
@@ -45,10 +47,32 @@ final class ShaderFillTests: XCTestCase {
     func testOnlyBuiltInMetalViewsAreFills() {
         func fill(_ fields: [String: Value]) -> ShaderFill? { ShaderFill(.record(LoomRecord(fields))) }
         XCTAssertEqual(fill(["value": .string("blob"), "fill": .bool(true)]), .blob)
+        XCTAssertEqual(fill(["value": .string("aurora"), "fill": .bool(true)]), .aurora)
         XCTAssertNil(fill(["value": .string("blob")]))
         XCTAssertNil(fill(["value": .string("glowPulse"), "fill": .bool(true)]))
         XCTAssertNil(fill(["value": .string("blob"), "fill": .bool(true), "instances": .list([])]))
         XCTAssertNil(ShaderFill(.null))
+    }
+
+    func testOnlyAMovingGridAsksForFrames() throws {
+        for (name, moves) in [("gradient", false), ("aurora", true), ("meshGradient", true)] {
+            func view(_ animated: Bool) throws -> Stage {
+                try Stage("MetalView(\"\(name)\", \"red\", \"blue\", animated: \(animated)).frame(width: 60, height: 60)")
+            }
+            XCTAssertNil(try view(false).nextFrame(at: 0), name)
+            XCTAssertEqual(try view(true).nextFrame(at: 0) != nil, moves, name)
+        }
+    }
+
+    func testAnimatedFillsStandStillWhenMotionIsReduced() throws {
+        for name in ["aurora", "meshGradient", "blob"] {
+            let stage = try Stage("MetalView(\"\(name)\", animated: true).frame(width: 60, height: 60).id(\"fill\")")
+            XCTAssertNotNil(stage.nextFrame(at: 0), name)
+            XCTAssertNotNil(stage.nextFrame(at: 0.5), name)
+            stage.reduceMotion()
+            XCTAssertNil(stage.nextFrame(at: 2), name)
+            XCTAssertEqual(try stage.seconds("fill"), 0.5, accuracy: 1e-9, name)
+        }
     }
 
     func testArgumentsArePackedLikeUniforms() throws {

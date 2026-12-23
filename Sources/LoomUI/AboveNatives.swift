@@ -323,24 +323,24 @@ extension Renderer {
     }
 
     static func dropRaised(_ l: CALayer, animation: Double, fade: Double) {
-        let retiring = max(fade, (l.sublayers ?? []).compactMap { $0.animation(forKey: "retire")?.duration }.max() ?? 0)
-        if retiring > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + retiring + 0.02) { l.removeFromSuperlayer() }
-            return
-        }
-        guard animation > 0, l.sublayers?.isEmpty == false else {
+        let sublayers = l.sublayers ?? []
+        let retiring = sublayers.compactMap { $0.animation(forKey: "retire")?.duration }
+        switch LoomRaisedRetirement(animation: animation, fade: fade, retiring: retiring, empty: sublayers.isEmpty) {
+        case let .remove(delay):
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { l.removeFromSuperlayer() }
+        case .removeNow:
             l.removeFromSuperlayer()
-            return
+        case let .fadeOut(duration):
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = l.presentation()?.opacity ?? l.opacity
+            fade.toValue = 0
+            fade.duration = duration
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { l.removeFromSuperlayer() }
+            l.opacity = 0
+            l.add(fade, forKey: "retire")
+            CATransaction.commit()
         }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = l.presentation()?.opacity ?? l.opacity
-        fade.toValue = 0
-        fade.duration = animation
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { l.removeFromSuperlayer() }
-        l.opacity = 0
-        l.add(fade, forKey: "retire")
-        CATransaction.commit()
     }
 
     func raisedFrame(_ l: CALayer, frame: CGRect) -> CGRect? {
@@ -398,29 +398,38 @@ extension LoomView {
     }
 
     @discardableResult
-    private func prunePlane(below: Bool, delay: Double, tries: Int = 20) -> Bool {
-        guard let view = below ? belowView : raisedView, below ? renderer.lowered.isEmpty : renderer.raised.isEmpty else { return false }
-        if view.subviews.isEmpty, view.content.sublayers?.isEmpty != false {
+    private func prunePlane(below: Bool, delay: Double, tries: Int = LoomRaisedPrune.tries) -> Bool {
+        guard let view = below ? belowView : raisedView else { return false }
+        let used = below ? !renderer.lowered.isEmpty : !renderer.raised.isEmpty
+        switch LoomRaisedPrune(used: used, empty: view.subviews.isEmpty && view.content.sublayers?.isEmpty != false, delay: delay, tries: tries) {
+        case .keep:
+            return false
+        case .remove:
             view.removeFromSuperview()
             if below { belowView = nil } else { raisedView = nil }
             return true
-        }
-        if tries > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.05) { [weak self] in
-                self?.prunePlane(below: below, delay: 0.1, tries: tries - 1)
+        case let .retry(wait, tries):
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                self?.prunePlane(below: below, delay: LoomRaisedPrune.retryDelay, tries: tries)
             }
+            return false
         }
-        return false
     }
 
     func raiseAboveNatives() {
         guard let v = raisedView, v.superview === self else { return }
         let lift = reorder?.lift?.host ?? dropShield.flatMap { $0.superview === self ? $0 : nil }
-        if let lift {
-            guard let i = subviews.firstIndex(of: v), let j = subviews.firstIndex(of: lift), i != j - 1 else { return }
-            addSubview(v, positioned: .below, relativeTo: lift)
-        } else if subviews.last !== v {
-            addSubview(v, positioned: .above, relativeTo: nil)
+        restack(v, below: lift)
+    }
+
+    private func restack(_ view: NSView, below ceiling: NSView?) {
+        let views = subviews
+        guard let index = views.firstIndex(of: view) else { return }
+        let limit = ceiling.flatMap { views.firstIndex(of: $0) }
+        guard ceiling == nil || limit != nil, let move = LoomScrollPlane.move(from: index, below: limit, count: views.count) else { return }
+        switch move {
+        case let .below(neighbour): addSubview(view, positioned: .below, relativeTo: views[neighbour])
+        case .top: addSubview(view, positioned: .above, relativeTo: nil)
         }
     }
 
@@ -475,13 +484,7 @@ extension LoomView {
     }
 
     private func keepAboveNatives(_ c: NSView) {
-        let ceiling = raisedView.flatMap { $0.superview === self ? $0 : nil } ?? reorder?.lift?.host
-        if let ceiling {
-            guard let i = subviews.firstIndex(of: c), let j = subviews.firstIndex(of: ceiling), i != j - 1 else { return }
-            addSubview(c, positioned: .below, relativeTo: ceiling)
-        } else if subviews.last !== c {
-            addSubview(c, positioned: .above, relativeTo: nil)
-        }
+        restack(c, below: raisedView.flatMap { $0.superview === self ? $0 : nil } ?? reorder?.lift?.host)
     }
 
     func pruneScrollRaisedViews(retry: Bool) {

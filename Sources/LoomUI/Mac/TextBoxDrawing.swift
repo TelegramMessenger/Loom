@@ -286,19 +286,16 @@ extension TextBox {
     }
 
     func underlines(_ line: CTLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [TextPieceSlab]?)] {
-        (CTLineGetGlyphRuns(line) as! [CTRun]).compactMap { run in
+        zip(CTLineGetGlyphRuns(line) as! [CTRun], line.directionRuns).compactMap { run, place in
             let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { return nil }
-            let range = CTRunGetStringRange(run)
-            let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
-            let upper = ceil(CTLineGetOffsetForStringIndex(line, range.location + range.length, nil))
+            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil, let extent = place.extent else { return nil }
             let slabs = piece.map { piece -> [TextPieceSlab] in
                 if attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil {
                     return piece.holdsToken ? [.whole] : []
                 }
                 return piece.slabs(of: run)
             }
-            return (min(lower, upper), max(lower, upper), attributes, slabs)
+            return (floor(extent.minX), ceil(extent.maxX), attributes, slabs)
         }
     }
 

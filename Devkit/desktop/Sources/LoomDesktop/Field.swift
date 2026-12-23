@@ -100,6 +100,7 @@ final class Field {
     }
 
     func unsaved() -> String? {
+        guard edit.marked == nil || edit.allow.isEmpty else { return nil }
         let text = element?.kind == .searchField ? LoomSearchFieldText.query(edit.text) : edit.text
         guard !matchesSyncedText(text) else { return nil }
         synced = text

@@ -213,7 +213,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard rowProxy != false else { return }
         super.setAccessibilityFocused(focused)
         guard focused, !isDetachedVisibleRowProxy, let view = view, let element = element else { return }
-        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil {
+        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil || view.textField(for: element)?.isEnabled == true {
             view.focus(element)
             return
         }
@@ -255,7 +255,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
             view.openLink(element, target)
             return true
         }
-        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil {
+        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil || view.textField(for: element) != nil {
             view.focus(element)
             return true
         }
@@ -661,10 +661,11 @@ extension LoomView {
             } else if ancestor.kind == .scroll {
                 let frame = absoluteFrame(e)
                 let viewport = absoluteFrame(ancestor)
-                if frame.minY < viewport.minY {
-                    scroll(ancestor, by: frame.minY - viewport.minY)
-                } else if frame.maxY > viewport.maxY {
-                    scroll(ancestor, by: min(frame.maxY - viewport.maxY, frame.minY - viewport.minY))
+                let top = viewport.minY + ancestor.contentInsetTop, bottom = viewport.maxY - ancestor.contentInsetBottom
+                if frame.minY < top {
+                    scroll(ancestor, by: frame.minY - top)
+                } else if frame.maxY > bottom {
+                    scroll(ancestor, by: min(frame.maxY - bottom, frame.minY - top))
                 }
                 if !allScrollAncestors { return }
             }

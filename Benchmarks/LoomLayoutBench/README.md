@@ -53,6 +53,7 @@ Take both reports on the same machine, one after the other. `Baselines/` holds o
 - **`submissionsPerFrame`**, **`maxSubmissionsInFrame`**, **`idleSubmissionsPerFrame`**: GPUI frames handed over per scripted frame, and per frame once the script has stopped and the screen has settled. The last one is left out for a screen where something keeps playing, and should be zero everywhere else.
 - **`perRun`**: per run and frame, the whole process: mean and p95 frame time, instructions, cycles, energy in millijoules, GPU time of this process, peak and steady memory. The [arena](../../tools/arena/README.md) scores these.
 - **`peakMegabytes`**: physical footprint. Every scenario has its own process.
+- **`settled`**: the peak footprint and its growth over the 600 frames after the scripted ones, while the scene keeps animating. These passes come after the timed runs. `--unpaced` and `--work-only` leave them out.
 
 Each frame index takes its median over the runs, and the percentiles are over those medians. That drops noise that hits one run and keeps a spike that comes back at the same frame.
 

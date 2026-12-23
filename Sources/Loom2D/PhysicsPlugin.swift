@@ -2156,3 +2156,90 @@ extension LoomPhysicsPlugin {
         }
     }
 }
+
+final class P2DeformableLayers {
+    weak var maskedLayer: CALayer?
+    var priorMask: CALayer?
+    weak var hiddenLayer: CALayer?
+    let clipping = CAShapeLayer()
+    let drawing = CAShapeLayer()
+
+    func contains(_ point: CGPoint) -> Bool { drawing.path?.contains(point) == true }
+
+    func intersects(_ rect: CGRect) -> Bool { drawing.path?.boundingBox.intersects(rect) == true }
+
+    func remove(from element: Element?) {
+        if let layer = maskedLayer, layer.mask === clipping { layer.mask = priorMask }
+        maskedLayer = nil
+        priorMask = nil
+        if let element, let layer = hiddenLayer { layer.opacity = Float(element.style.opacity) }
+        hiddenLayer = nil
+        drawing.removeFromSuperlayer()
+    }
+}
+
+extension LoomPhysicsPlugin {
+    func renderDeformables(alpha: Float) {
+        guard let host = container?.renderObject as? CALayer else { return }
+        for model in deformables where model.dirty {
+            guard let element = model.element, let layer = element.renderObject as? CALayer else { continue }
+            let state = model.body
+            let fraction: Float = state.sleeping ? 1 : alpha
+            let positions = state.positions.indices.map { state.sample($0, alpha: fraction) }
+            let center = positions.reduce(.zero, +) / Float(positions.count)
+            model.displayedCenter = center
+            let path = CGMutablePath()
+            func point(_ p: SIMD3<Float>) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
+            let color = layer.backgroundColor ?? model.layers.drawing.fillColor ?? NSColor.systemTeal.cgColor
+            let inset = SIMD3(Float(layer.bounds.midX), Float(layer.bounds.midY), 0)
+            switch state.kind {
+            case .soft:
+                let clip = CGMutablePath()
+                path.move(to: point(positions[0]))
+                clip.move(to: point(positions[0] - center + inset))
+                for p in positions.dropFirst() {
+                    path.addLine(to: point(p))
+                    clip.addLine(to: point(p - center + inset))
+                }
+                path.closeSubpath()
+                clip.closeSubpath()
+                if layer.mask !== model.layers.clipping {
+                    model.layers.priorMask = layer.mask
+                    layer.mask = model.layers.clipping
+                    model.layers.maskedLayer = layer
+                }
+                model.layers.clipping.path = clip
+                layer.transform = view?.composedTransform(element, from: self, deformableTransform(model)) ?? deformableTransform(model)
+                model.layers.drawing.fillColor = layer.backgroundColor
+            case .rope, .chain, .cloth:
+                for edge in state.edges where edge.intact {
+                    path.move(to: point(positions[edge.a]))
+                    path.addLine(to: point(positions[edge.b]))
+                }
+                model.layers.drawing.fillColor = nil
+                model.layers.drawing.strokeColor = color
+                model.layers.drawing.lineCap = .round
+                model.layers.drawing.lineWidth = state.kind == .cloth ? 2 : CGFloat(state.radius * 2)
+                layer.opacity = 0
+                model.layers.hiddenLayer = layer
+            case .fluid, .particles:
+                let radius = CGFloat(state.radius * (state.kind == .fluid ? 1.45 : 1))
+                for particle in positions {
+                    let p = point(particle)
+                    path.addEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
+                }
+                model.layers.drawing.fillColor = color
+                layer.opacity = 0
+                model.layers.hiddenLayer = layer
+            }
+            if model.layers.drawing.superlayer !== host { host.insertSublayer(model.layers.drawing, at: 0) }
+            model.layers.drawing.opacity = Float(element.style.opacity)
+            model.layers.drawing.path = path
+            model.dirty = false
+        }
+    }
+
+    func deformableTransform(_ model: P2Deformable) -> CATransform3D {
+        CATransform3DMakeTranslation(CGFloat(model.displayedCenter.x) - model.layout.x, CGFloat(model.displayedCenter.y) - model.layout.y, 0)
+    }
+}

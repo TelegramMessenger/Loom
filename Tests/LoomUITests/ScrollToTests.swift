@@ -179,4 +179,71 @@ final class ScrollToTests: XCTestCase {
         let last = layer.content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
         XCTAssertEqual(last?.toValue as? CGFloat, -120)
     }
+
+    func testScrollToAViewInALoopInsideARowThatIsNotCreated() throws {
+        let view = try make("""
+        import scroll
+        state days = map(range(80), d => ["id": d, "messages": map(range(5), m => ["id": d * 5 + m])])
+        ScrollView {
+            List(spacing: 0) {
+                for day in days key day.id {
+                    VStack(spacing: 0) {
+                        Text("Day \\(day.id)").frame(height: 20).fillWidth()
+                        for m in day.messages key m.id { Rect().frame(height: 40).fillWidth().id("m-\\(m.id)") }
+                    }
+                }
+            }
+        }.fillWidth().fillHeight().id("s")
+        on show(id) { scroll.to("m-\\(id)", "top", false) }
+        """)
+        let scroll = try XCTUnwrap(view.element(id: "s"))
+        XCTAssertNil(view.element(id: "m-302"))
+        view.handle("show", [.int(302)])
+        view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 60 * 220 + 20 + 2 * 40)
+        XCTAssertEqual(view.element(id: "m-302").map { view.absoluteFrame($0).minY }, view.absoluteFrame(scroll).minY)
+    }
+
+    func testScrollToATileOfAStripInARowThatIsNotCreated() throws {
+        let view = try make("""
+        import scroll
+        state shelves = map(range(80), s => ["id": s, "books": map(range(60), b => ["id": s * 100 + b])])
+        ScrollView {
+            List(spacing: 0) {
+                for shelf in shelves key shelf.id {
+                    ScrollView(.horizontal) {
+                        List(.horizontal, spacing: 0) { for b in shelf.books key b.id { Rect().frame(width: 60, height: 40).id("b-\\(b.id)") } }
+                    }.frame(height: 40).fillWidth().id("shelf-\\(shelf.id)")
+                }
+            }
+        }.fillWidth().fillHeight().id("s")
+        on show(id) { scroll.to("b-\\(id)", "leading", false) }
+        """)
+        view.handle("show", [.int(7030)])
+        view.updateNow()
+        XCTAssertEqual(view.element(id: "shelf-70")?.scrollOffset.x, 30 * 60)
+        XCTAssertNotNil(view.element(id: "b-7030"))
+    }
+
+    func testScrollToAViewThatNoRowShowsCreatesOnlyOneRow() throws {
+        let view = try make("""
+        import scroll
+        ScrollView {
+            List(spacing: 0) {
+                for row in range(400) key row {
+                    ViewThatFits {
+                        Rect().frame(height: 40).fillWidth()
+                        Rect().frame(height: 40).fillWidth().id("spare")
+                    }
+                }
+            }
+        }.fillWidth().fillHeight()
+        on show() { scroll.to("spare", "top", false) }
+        """)
+        let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let created = rows.children.count
+        view.handle("show")
+        view.updateNow()
+        XCTAssertEqual(rows.children.count, created + 1)
+    }
 }

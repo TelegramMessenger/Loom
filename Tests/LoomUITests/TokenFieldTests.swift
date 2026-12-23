@@ -336,4 +336,61 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertNil(f.input.superview)
         XCTAssertEqual(token.accessibilityFrame(), .zero)
     }
+
+    func testTextLongerThanTheFieldScrollsWithTheCaret() throws {
+        for text in ["a search for many people with long names", "חיפוש אחר אנשים רבים עם שמות ארוכים מאוד"] {
+            let (_, _, f) = try make("""
+            state q = "\(text)"
+            VStack(spacing: 0, alignment: .leading) { TokenField("Find", text: $q, tokens: [["id": 1, "title": "Alice"]]).id("t").frame(width: 220); Spacer() }
+            """)
+            let manager = try XCTUnwrap(f.input.layoutManager), container = try XCTUnwrap(f.input.textContainer)
+            func isVisible(_ character: Int) -> Bool {
+                manager.ensureLayout(for: container)
+                let glyph = manager.glyphIndexForCharacter(at: character)
+                guard NSLocationInRange(glyph, manager.glyphRange(for: container)) else { return false }
+                let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).offsetBy(dx: f.input.textContainerOrigin.x, dy: 0)
+                return rect.minX >= -0.5 && rect.maxX <= f.input.bounds.width + 0.5
+            }
+            let last = text.utf16.count - 1
+            XCTAssertTrue(isVisible(0) && !isVisible(last), "a field without focus shows the start of \(text)")
+            f.focus()
+            f.input.string = ""
+            for character in text { f.input.insertText(String(character), replacementRange: f.input.selectedRange()) }
+            XCTAssertTrue(isVisible(last) && !isVisible(0), "the end of \(text) is shown while it is typed")
+            f.input.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
+            XCTAssertTrue(isVisible(0), text)
+            f.input.doCommand(by: #selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)))
+            XCTAssertTrue(isVisible(last), text)
+            f.input.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            XCTAssertEqual(f.input.textContainerOrigin.x, 0, text)
+        }
+    }
+
+    func testTypingShowsTheLastRowOfAnOverflowingField() throws {
+        let tokens = (1...20).map { "[\"id\": \($0), \"title\": \"Person \($0)\"]" }.joined(separator: ", ")
+        let (_, _, f) = try make("""
+        state q = ""
+        VStack(spacing: 0, alignment: .leading) { TokenField("Find", text: $q, tokens: [\(tokens)]).id("t").frame(width: 340); Spacer() }
+        """)
+        XCTAssertTrue(f.scrolls)
+        f.focus()
+        f.input.insertText("a", replacementRange: f.input.selectedRange())
+        XCTAssertTrue(f.frame.contains(f.input.frame))
+    }
+
+    func testTheLeftArrowMovesIntoRightToLeftText() throws {
+        let (_, _, f) = try make(TokenFieldTests.source)
+        let left = #selector(NSResponder.moveLeft(_:)), backspace = #selector(NSResponder.deleteBackward(_:))
+        f.focus()
+        f.input.insertText("שלום", replacementRange: f.input.selectedRange())
+        f.input.setSelectedRange(NSRange(location: 0, length: 0))
+        f.input.doCommand(by: left)
+        XCTAssertEqual(f.input.selectedRange(), NSRange(location: 1, length: 0))
+        f.input.setSelectedRange(NSRange(location: 0, length: 0))
+        for command in [backspace, left, backspace] { f.input.doCommand(by: command) }
+        XCTAssertEqual(f.tokens.map(\.title), ["Alice", "Charlie Brown"], "with a token selected, the arrow goes to the token before it")
+        f.setString("")
+        for command in [left, backspace] { f.input.doCommand(by: command) }
+        XCTAssertEqual(f.tokens.map(\.title), ["Alice"])
+    }
 }

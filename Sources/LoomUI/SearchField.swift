@@ -10,6 +10,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
     private var binding = LoomSearchFieldBinding()
     private var key: Key?
     var onSubmit: ((String) -> Void)?
+    var onCommand: ((Selector) -> Bool)?
     var onFocus: ((_ focused: Bool, _ responder: Bool, _ animated: Bool) -> Void)?
     private var border: (width: CGFloat, color: CGColor?) = (0, nil)
     private var submits = false
@@ -36,6 +37,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
             self.onFocus?(self.search.state == .focus, responder, true)
         }
         search.onCommand = { [weak self] selector in
+            if self?.onCommand?(selector) == true { return true }
             guard let self, self.submits, LoomFieldCommand(selector) == .submit, let onSubmit = self.onSubmit else { return false }
             onSubmit(self.search.query)
             return true
@@ -49,6 +51,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         submits = element.style.onTap != nil
+        search.label = element.style.accessibilityLabel
         let key = LoomSearchFieldControl.key(element, theme)
         if key != self.key {
             self.key = key

@@ -108,6 +108,7 @@ final class Painter {
         if let known = (kept as? Look) ?? StoryRingState.of(e)?.look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
+        made.checkmark = (kept as? Look)?.checkmark
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -130,7 +131,7 @@ final class Painter {
         }
     }
 
-    static func pose(_ e: Element) -> Affine { Turn(e.style).pose(e.frame) }
+    static func pose(_ e: Element) -> Affine { Turn(e).pose(e.frame) }
 
     static func window(_ e: Element) -> Affine {
         var pose = pose(e), parent = e.parent
@@ -386,7 +387,7 @@ final class Painter {
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style
-        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
+        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
                                          edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), reduced: reducesMotion)
     }
 
@@ -628,7 +629,9 @@ final class Painter {
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
         case .text: text(e, look, c, inner)
-        case .image: picture(e, look, c, inner, s.clip ? radii : Radii())
+        case .image:
+            picture(e, look, c, inner, s.clip ? radii : Radii())
+            if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
         case .svg:
             if let vector = s.vector { c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint)) }
         case .media: media(e, c, inner, radii)
@@ -653,7 +656,8 @@ final class Painter {
         case .particles: particles(e, c, bounds, Particles.of(e))
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
         case .timePicker: if look.clips { c.clipping(bounds, Radii()) { timePicker(e, $0) } } else { timePicker(e, c) }
-        case .glassWave, .scene3D:
+        case .glassWave: if glassWave(e, c, bounds) { again(1.0 / 60) }
+        case .scene3D:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -768,6 +772,10 @@ final class Painter {
                 if !s.hoverImage.isEmpty { name = s.hoverImage }
                 tint = palette.ink(s.hoverTint) ?? tint
             }
+        }
+        if case let .record(symbol) = s.symbol, Images.isSymbol(name), images.art(name) == nil {
+            name = symbol["fallback"]?.asString ?? ""
+            tint = tint ?? palette.ink(e.effectiveForeground, "accent")
         }
         return ShownContent.Face(name: name, tint: tint)
     }
@@ -940,9 +948,8 @@ final class Painter {
     static func segmentFrames(_ e: Element, _ type: Typesetter) -> [CGRect] {
         let options = LoomSegmentOption.read(e.style.steps)
         guard !options.isEmpty else { return [] }
-        let face = type.palette.face(e.effectiveFont)
-        let widths = options.map { type.line($0.title, face, Ink(0, 0, 0)).size.width + 32 }
-        let room = e.frame.width - 6, total = widths.reduce(0, +)
+        let widths = type.segmentWidths(options, e)
+        let room = max(0, e.frame.width - 6), total = widths.reduce(0, +)
         let equal = widths.allSatisfy { $0 <= room / CGFloat(options.count) }
         var x: CGFloat = 3
         return widths.map { width in
@@ -959,13 +966,22 @@ final class Painter {
         c.fill(bounds, Radii(Double(bounds.height) / 2), palette.ink(s.background, clear ? "surface" : "card"))
         let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
         for (i, frame) in Self.segmentFrames(e, type).enumerated() {
-            let selected = i == picked
+            let option = options[i], selected = i == picked
             if selected {
                 c.shadow(frame, radius: Double(frame.height) / 2, dx: 0, dy: 1, blur: 3, Ink(0, 0, 0, 0.12))
                 c.fill(frame, Radii(Double(frame.height) / 2), palette.ink(.token("card"), "card"))
             }
-            let label = type.line(options[i].title, face, selected ? palette.ink(s.tint, "accent") : palette.ink(e.effectiveForeground, "text"), width: Double(frame.width))
-            c.text(label, x: Double(frame.minX), y: Double(frame.midY - label.size.height / 2), width: Double(frame.width), align: .center)
+            let ink = selected ? palette.ink(s.tint, "accent") : palette.ink(e.effectiveForeground, "text")
+            let room = max(0, frame.width - option.iconsWidth), left = e.rightToLeft ? frame.maxX - room : frame.minX
+            let label = type.line(option.title, face, ink, width: Double(room)), side = max(0, room - label.size.width) / 2
+            if room > 0 { c.text(label, x: Double(left), y: Double(frame.midY - label.size.height / 2), width: Double(room), align: .center) }
+            guard !option.icons.isEmpty else { continue }
+            c.clipping(frame, Radii()) { c in
+                for (k, name) in option.icons.enumerated() {
+                    let away = 2 + CGFloat(k) * 19, x = e.rightToLeft ? left + side - away - 18 : left + room - side + away
+                    draw(name, c, CGRect(x: x, y: frame.midY - 9, width: 18, height: 18), Radii(), mode: "", current: ink, tint: nil)
+                }
+            }
         }
     }
 

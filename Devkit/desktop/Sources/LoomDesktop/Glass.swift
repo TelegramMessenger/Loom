@@ -33,24 +33,13 @@ enum GlassHost {
     static var capturing = false
 }
 
-struct GlassLook: Equatable {
-    var dark = false
-    var clear = false
-    var keyWindow = true
-    var interacting = false
-    var tint: [Double]?
-    var radius = 16.0
-    var clip = false
-    var contentLensing = false
+typealias GlassLook = MetalGlassLook
 
+extension MetalGlassLook {
     static func appearance(_ value: Value, _ palette: Palette) -> Bool {
-        switch value.fields?["appearance"]?.text {
-        case "dark": return true
-        case "light": return false
-        case "chrome":
+        isDark(value, darkTheme: palette.isDark) {
             let ink = palette.ink(.token("background"), "background")
-            return 0.2126 * ink.r + 0.7152 * ink.g + 0.0722 * ink.b < 0.5
-        default: return palette.isDark
+            return 0.2126 * ink.r + 0.7152 * ink.g + 0.0722 * ink.b
         }
     }
 
@@ -65,13 +54,8 @@ struct GlassLook: Equatable {
 
     static func of(_ e: Element, _ palette: Palette, keyWindow: Bool, pressed: Bool) -> GlassLook? {
         let value = e.style.backdrop
-        guard isGlass(value), let fields = value.fields else { return nil }
-        var look = GlassLook()
-        look.dark = appearance(value, palette)
-        look.clear = fields["style"]?.text == "clear"
-        look.keyWindow = keyWindow
-        look.interacting = pressed && interactive(e)
-        if let named = fields["tint"], named != .null {
+        guard isGlass(value) else { return nil }
+        return GlassLook(value, cornerRadius: e.style.cornerRadius, dark: appearance(value, palette), keyWindow: keyWindow, interacting: pressed && interactive(e)) { named, alpha in
             var tint: Ink
             if let parts = named.asList, parts.count == 3 || parts.count == 4 {
                 let c = parts.map { max(0, min(1, $0.asDouble ?? 0)) }
@@ -79,21 +63,12 @@ struct GlassLook: Equatable {
             } else {
                 tint = palette.ink(ColorRef(named), "card")
             }
-            if let alpha = fields["tintAlpha"]?.asDouble { tint.a = max(0, min(1, alpha)) }
-            look.tint = [tint.r, tint.g, tint.b, tint.a]
+            if let alpha { tint.a = max(0, min(1, alpha)) }
+            return [tint.r, tint.g, tint.b, tint.a]
         }
-        look.radius = (fields["radius"] ?? fields["cornerRadius"])?.asDouble ?? (e.style.cornerRadius > 0 ? Double(e.style.cornerRadius) : 16)
-        look.clip = fields["clip"]?.isTruthy ?? false
-        look.contentLensing = fields["contentLensing"]?.isTruthy ?? false
-        return look
     }
 
     var numbers: [Double] {
-        [dark, clear, keyWindow, interacting, clip, contentLensing].map { $0 ? 1 : 0 } + [radius] + (tint ?? [-1])
-    }
-
-    func recipe(smoothness: Double) -> MetalGlassRecipe {
-        MetalGlassRecipe(dark: dark, style: clear ? .clear : .regular, keyWindow: keyWindow, interacting: interacting,
-                         tint: tint.map { MetalGlassTintRule.tint(color: $0, dark: dark, clear: clear, keyWindow: keyWindow) }, smoothness: smoothness)
+        [dark, clear, keyWindow, interacting, clip, contentLensing].map { $0 ? 1 : 0 } + [Double(radius)] + (tint ?? [-1])
     }
 }

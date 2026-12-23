@@ -854,4 +854,31 @@ final class LayerScrollPhysicsTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, before)
         XCTAssertFalse(view.layerScrollMotion.glide.owned)
     }
+
+    func testTheHoverFollowsTheRowsThatGlideUnderAStationaryPointer() throws {
+        let button = LoomView.primaryButtonDown
+        defer { LoomView.primaryButtonDown = button }
+        LoomView.primaryButtonDown = { false }
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state over = -1
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(300) key i { Rect().frame(height: 40).fillWidth().onHover { if hovering { over = i } } }
+            }
+        }
+        """), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        view.updateNow()
+        view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
+        view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: 100, y: 100), to: nil),
+            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0)))
+        XCTAssertEqual(view.runtime.value(of: "over"), .int(2))
+        try flick(view, speed: 3000)
+        XCTAssertTrue(view.layerScrollMotion.glide.owned)
+        let lifted = view.runtime.value(of: "over")
+        advance(view, frames: 600)
+        XCTAssertFalse(view.layerScrollMotion.glide.owned)
+        let offset = try XCTUnwrap(view.firstScroll()).scrollOffset.y
+        XCTAssertNotEqual(view.runtime.value(of: "over"), lifted)
+        XCTAssertEqual(view.runtime.value(of: "over"), .int(Int((offset + 100) / 40)))
+    }
 }

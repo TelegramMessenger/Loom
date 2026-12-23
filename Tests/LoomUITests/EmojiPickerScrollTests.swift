@@ -18,8 +18,10 @@ private final class GridPlayer: LoomHostedLayer {
 
 final class EmojiPickerScrollTests: XCTestCase {
     private var windows: [NSWindow] = []
+    private var made: [String: GridPlayer] = [:]
 
     override func tearDown() {
+        made = [:]
         windows.forEach { $0.contentView = nil; $0.close() }
         windows = []
         Renderer.skipsCoveredGridWalks = true
@@ -31,11 +33,11 @@ final class EmojiPickerScrollTests: XCTestCase {
     private func host(_ source: String, size: CGSize = CGSize(width: 360, height: 480), items: [Value], players: Bool = false) throws -> (LoomView, [String: GridPlayer]) {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: NSRect(origin: .zero, size: size), rendersInitially: false)
-        var made: [String: GridPlayer] = [:]
+        made = [:]
         if players {
-            view.hostedLayers = { element in
+            view.hostedLayers = { [weak self] element in
                 let player = GridPlayer(key: element.style.image)
-                made[element.style.image] = player
+                self?.made[element.style.image] = player
                 return player
             }
         }
@@ -75,9 +77,10 @@ final class EmojiPickerScrollTests: XCTestCase {
     }.grow()
     """
 
-    private func layerDump(_ view: LoomView) -> [String] {
+    private func visibleLayers(_ view: LoomView) -> [String] {
         var out: [String] = []
         func visit(_ layer: CALayer, _ depth: Int) {
+            guard layer.convert(layer.bounds, to: view.renderer.root).intersects(view.renderer.root.bounds) else { return }
             out.append("\(depth) \(type(of: layer)) \(layer.frame) \(layer.isHidden) \(layer.zPosition)")
             for child in layer.sublayers ?? [] { visit(child, depth + 1) }
         }
@@ -96,34 +99,48 @@ final class EmojiPickerScrollTests: XCTestCase {
         return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
     }
 
+    private func finishPrefetch(_ view: LoomView) {
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while view.hasPendingPrefetch, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005)) }
+        XCTAssertFalse(view.hasPendingPrefetch)
+    }
+
     @MainActor func testCoveredGridScrollMovesTheLayerWithoutWalkingUnchangedCells() throws {
         let (view, _) = try host(grid, items: cells(400, headersEvery: 40))
         let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 80)
+        view.scroll(scroll, by: 79)
+        finishPrefetch(view)
+        view.scroll(scroll, by: 1)
+        finishPrefetch(view)
         let renders = view.renderer.renders
         let walked = view.renderCounters.walked
         view.scroll(scroll, by: 2)
         XCTAssertEqual(view.renderer.renders, renders)
-        XCTAssertEqual(view.renderCounters.walked, walked)
+        XCTAssertEqual(view.renderCounters.walked, walked + 1, "only the pinned header is drawn again")
         XCTAssertEqual((scroll.renderObject as? ScrollLayer)?.content.position.y ?? 0, -82, accuracy: 0.5)
         let pin = try XCTUnwrap(view.runtime.lazyForEaches.first?.pinnedRow)
         XCTAssertGreaterThan(pin.dy, 0)
     }
 
     @MainActor func testCoveredGridScrollMatchesAFullWalk() throws {
-        func run(skips: Bool) throws -> (layers: [String], pixels: Data, pin: CGFloat) {
+        func run(skips: Bool) throws -> (layers: [String], pixels: Data, pin: CGFloat, renders: Int) {
             Renderer.skipsCoveredGridWalks = skips
             Renderer.skipsUnchangedRevisits = skips
             let (view, _) = try host(grid, items: cells(240, headersEvery: 30))
             let scroll = try XCTUnwrap(view.firstScroll())
-            for step in [12, 12, 40, 8, -20, 90] as [CGFloat] { view.scroll(scroll, by: step) }
+            for step in [12, 12, 40, 8, -20, 90] as [CGFloat] {
+                finishPrefetch(view)
+                view.scroll(scroll, by: step)
+            }
             view.layoutSubtreeIfNeeded()
-            return (layerDump(view), try pixels(view), view.runtime.lazyForEaches.first?.pinnedRow?.dy ?? -1)
+            return (visibleLayers(view), try pixels(view), view.runtime.lazyForEaches.first?.pinnedRow?.dy ?? -1, view.renderer.renders)
         }
         let fast = try run(skips: true)
         windows.forEach { $0.contentView = nil; $0.close() }
         windows = []
         let full = try run(skips: false)
+        XCTAssertLessThan(fast.renders, full.renders)
+        XCTAssertGreaterThan(full.layers.count, 40)
         XCTAssertEqual(fast.layers, full.layers)
         XCTAssertEqual(fast.pixels, full.pixels)
         XCTAssertEqual(fast.pin, full.pin, accuracy: 0.5)
@@ -153,7 +170,7 @@ final class EmojiPickerScrollTests: XCTestCase {
         let (view, players) = try host(grid, items: cells(200, animated: true), players: true)
         XCTAssertFalse(players.isEmpty)
         let scroll = try XCTUnwrap(view.firstScroll())
-        func playing(_ key: String) -> Bool { players[key]?.playable.last == true }
+        func playing(_ key: String) -> Bool { made[key]?.playable.last == true }
         let initiallyVisible = players.keys.filter { key in
             guard let element = view.element(id: "c\(key.dropFirst(6))") else { return false }
             return view.rect(of: element).intersects(view.visibleRect)
@@ -172,7 +189,7 @@ final class EmojiPickerScrollTests: XCTestCase {
                 XCTAssertFalse(playing(key), key)
             }
         }
-        let nowVisible = players.keys.filter { key in
+        let nowVisible = made.keys.filter { key in
             guard let element = view.element(id: "c\(key.dropFirst(6))") else { return false }
             return view.rect(of: element).intersects(view.visibleRect)
         }

@@ -170,4 +170,65 @@ final class AccessibilityLabelTests: XCTestCase {
         """)
         XCTAssertEqual(items.map { $0.accessibilityLabel() }, ["Wi-Fi", "Wireless"])
     }
+
+    func testVoiceOverReadsTheLabelOfSearchAndTokenFields() throws {
+        _ = NSApplication.shared
+        let source = """
+        state query = ""
+        state title = "Search members"
+        VStack {
+            SearchField("Search", text: $query).accessibilityLabel(title).id("search")
+            TokenField("Add", text: $query, tokens: []).accessibilityLabel("Recipients").id("tokens")
+            SearchField("Find", text: $query).id("plain")
+        }
+        """
+        let frame = CGRect(x: 0, y: 0, width: 320, height: 160)
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        view.updateNow()
+        func labels() -> [String?] {
+            (view.accessibilityChildren() ?? []).map { ($0 as? NSAccessibilityProtocol)?.accessibilityLabel() }
+        }
+        XCTAssertEqual(labels(), ["Search members", "Recipients", "Find"])
+        view.runtime.set("title", .string("Search chats"))
+        view.updateNow()
+        XCTAssertEqual(labels().first, "Search chats")
+        let search = try XCTUnwrap(view.searchField(for: try XCTUnwrap(view.element(id: "search"))))
+        search.change(state: .focus, animated: false)
+        XCTAssertEqual(search.textInput.accessibilityLabel(), "Search chats")
+    }
+
+    func testVoiceOverPutsTheCursorIntoATextFieldInsteadOfSubmittingIt() throws {
+        _ = NSApplication.shared
+        let source = """
+        state name = ""
+        state sent = 0
+        state locked = false
+        VStack { TextField("Name", text: $name).onTap { sent += 1 }.disabled(locked).id("name") }
+        """
+        let frame = CGRect(x: 0, y: 0, width: 320, height: 100)
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        view.updateNow()
+        let field = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        XCTAssertEqual(field.accessibilityRole(), .textField)
+        field.setAccessibilityFocused(true)
+        XCTAssertEqual(view.focusedFieldId, "name")
+        view.focus(nil)
+        window.makeFirstResponder(nil)
+        XCTAssertNil(view.focusedFieldId)
+        XCTAssertTrue(field.accessibilityPerformPress())
+        XCTAssertEqual(view.focusedFieldId, "name")
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        _ = field.accessibilityPerformPress()
+        XCTAssertNil(view.focusedFieldId)
+        XCTAssertEqual(view.runtime.value(of: "sent"), .int(0))
+    }
 }

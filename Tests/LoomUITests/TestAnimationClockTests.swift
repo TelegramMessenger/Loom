@@ -2,7 +2,7 @@
 import AppKit
 import XCTest
 @testable import LoomCompiler
-@testable import LoomUI
+@_spi(LoomBench) @testable import LoomUI
 
 final class TestAnimationClockTests: XCTestCase {
     @MainActor func testChangingOnlyTheMaximumRetargetsTheVoiceBlobLayer() throws {
@@ -13,11 +13,41 @@ final class TestAnimationClockTests: XCTestCase {
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         let layer = try XCTUnwrap(view.element(id: "speaker")?.renderObject as? VoiceBlobLayer)
-        XCTAssertEqual(layer.audioLevel, 1)
+        XCTAssertEqual(layer.playback.heard, 1)
         view.runtime.set("limit", .double(2))
         clock.advance()
         XCTAssertTrue(view.element(id: "speaker")?.renderObject === layer)
-        XCTAssertEqual(layer.audioLevel, 0.5)
+        XCTAssertEqual(layer.playback.heard, 0.5)
+    }
+
+    @MainActor func testAReplayedVoiceBlobFollowsItsLevelAndRestsWhereItStops() throws {
+        SnapshotReplay.begin(7)
+        defer { SnapshotReplay.end() }
+        let document = try LoomCompiler.compile("""
+        state on = true
+        VoiceBlob(level: 1, max: 1, animated: on, blobs: [[0.5, 1], [0.7, 0.8], [0, 0]]).id("speaker")
+        """)
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "speaker")?.renderObject as? VoiceBlobLayer)
+        let circle = layer.blobs[2].shape, wave = layer.blobs[1].shape
+        XCTAssertNotNil(layer.waves.animation(forKey: "transform"))
+        XCTAssertNil(circle.animation(forKey: VoiceBlobShape.levelKey))
+        SnapshotReplay.advance(0.1)
+        let grow = try XCTUnwrap(circle.animation(forKey: VoiceBlobShape.levelKey) as? CAKeyframeAnimation)
+        let scales = try XCTUnwrap(grow.values as? [Double])
+        XCTAssertEqual(scales.first ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(scales.last ?? 0, 0.9995, accuracy: 1e-6)
+        XCTAssertEqual(scales.count, 9)
+        XCTAssertEqual(grow.timingFunctions?.count, 8)
+        XCTAssertEqual(circle.transform.m11, 1)
+        XCTAssertNotNil(wave.animation(forKey: VoiceBlobShape.morphKey))
+        SnapshotReplay.advance(0.2)
+        view.runtime.set("on", .bool(false))
+        view.updateNow()
+        XCTAssertNil(circle.animation(forKey: VoiceBlobShape.levelKey))
+        XCTAssertNil(wave.animation(forKey: VoiceBlobShape.morphKey))
+        XCTAssertEqual(circle.transform.m11, 1 - 0.5 * pow(0.9, 6), accuracy: 1e-6)
     }
 
     @MainActor func testSubscribersUseExactFrameIntervalsAndStayLocalToTheView() throws {

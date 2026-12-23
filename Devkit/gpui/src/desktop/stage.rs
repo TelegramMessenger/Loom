@@ -1,6 +1,6 @@
 mod conic;
 
-use super::{glass::Glass, media, text};
+use super::{glass::Glass, media, shader, text};
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
@@ -153,6 +153,7 @@ fn oversized_stops(capacity: usize) -> bool {
 }
 
 pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
+    shader::begin();
     STAGE.with_borrow_mut(|s| {
         s.scale = scale;
         s.frame.items.clear();

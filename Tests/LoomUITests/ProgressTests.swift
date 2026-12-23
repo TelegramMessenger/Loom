@@ -162,6 +162,28 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(l.model.ring.displayedProgress, 0.7, accuracy: 0.0001)
     }
 
+    func testReducedMotionKeepsAGlyphChangeStillAcrossARelayout() throws {
+        let previous = RadialProgressLayer.reduceMotion
+        RadialProgressLayer.reduceMotion = { true }
+        defer { RadialProgressLayer.reduceMotion = previous }
+        let v = try view("""
+        state s = "play"
+        state tint = "#ffffff"
+        ZStack { RadialProgress(s).frame(width: 40, height: 40).color(tint).id("r") }
+        """)
+        let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
+        v.runtime.set("s", .string("success"))
+        v.updateNow()
+        v.runtime.set("tint", .string("#ff0000"))
+        v.updateNow()
+        let swap = try XCTUnwrap(l.model.swapTrack)
+        l.draw(at: swap.start + swap.duration / 2)
+        guard case let .body(key, _, _)? = l.body.part else { return XCTFail("no body picture") }
+        XCTAssertNotNil(key.old)
+        XCTAssertEqual(key.scale, 1)
+        XCTAssertEqual(key.oldScale, 1)
+    }
+
     func testRadialProgressCanFinishRingFadeWhenProgressChanges() throws {
         let v = try view("""
         HStack {
@@ -265,14 +287,19 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(l.shape.strokeEnd, 0.5)
     }
 
-    func testAResetInfiniteProgressForgetsItsArc() throws {
+    func testAReusedInfiniteProgressFillsFromEmpty() throws {
         let v = try view("""
-        ZStack { InfiniteProgress(0.9).frame(width: 30, height: 30).id("i") }
+        state p = 0.9
+        ZStack { InfiniteProgress(p, lineWidth: 2).frame(width: 30, height: 30).id("i") }
         """)
         let l = try XCTUnwrap(v.element(id: "i")?.renderObject as? InfiniteProgressLayer)
-        XCTAssertEqual(l.shape.strokeEnd, 0.9, accuracy: 0.001)
+        XCTAssertEqual(l.shape.strokeEnd, 0.9)
         l.reset()
-        XCTAssertEqual(l.shape.strokeEnd, 0)
+        v.runtime.set("p", .double(0.2))
+        v.updateNow()
+        let a = try XCTUnwrap(l.shape.animation(forKey: "progressDeterminate") as? CABasicAnimation)
+        XCTAssertEqual(a.fromValue as? Double, 0)
+        XCTAssertEqual(a.toValue as? Double, 0.2)
     }
 
     func testLinearPlaybackResumesWhenTheViewReturnsToAWindow() throws {

@@ -305,21 +305,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let held = heldScrolls[ObjectIdentifier(s)], held.movesRows {
                 anchor = held.index ?? runtime.lazyIndex(of: held.position.key, in: fe, hint: nil)
             }
-            if anchor == nil {
-                let lo = m.offset - m.top
-                anchor = m.offsets.indices.first { m.offsets[$0] + m.heights[$0] > lo }
-            }
-            guard let i = anchor, i >= 0, i < m.offsets.count else { continue }
-            let oldTop = m.top + m.offsets[i] - m.offset
-            let newTop = m.top + fe.rowOffsets[i] - s.scrollOffset.y
-            let above = oldTop - newTop
-            let below = oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
-            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: i, above: above, below: below)
-            if abs(fe.rowHeightList[i] - m.heights[i]) > 0.5, let row = fe.children.first(where: { $0.locals.last?.asInt == i }), let old = m.rows[row.key] {
+            let y = s.scrollOffset.y
+            guard let origin = LoomRowMotionOrigin(from: LoomRowPlaces(offsets: m.offsets, heights: m.heights, scroll: m.offset),
+                                                   to: LoomRowPlaces(offsets: fe.rowOffsets, heights: fe.rowHeightList, scroll: y), top: m.top, anchor: anchor) else { continue }
+            blocks[ObjectIdentifier(fe)] = origin
+            if origin.resizesAnchor, let row = fe.children.first(where: { $0.locals.last?.asInt == origin.anchor }), let old = m.rows[row.key] {
                 renderer.ghostRow(old, key: row.key)
             }
-            let y = s.scrollOffset.y
-            layer.extendTrail(y + min(0, -above, -below), y + max(0, -above, -below), until: m.until)
+            layer.extendTrail(y + origin.reach.low, y + origin.reach.high, until: m.until)
         }
         return blocks
     }
@@ -516,27 +509,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var scheduleScrollCompletion: (Double, @escaping () -> Void) -> Void = { duration, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
-    private final class ChartLegendPress {
-        let element: Element
-        let index: Int
-        let seriesID: String
-        var windowPoint: CGPoint
-        var soloed = false
-        var work: DispatchWorkItem?
 
-        init(element: Element, index: Int, seriesID: String, windowPoint: CGPoint) {
-            self.element = element
-            self.index = index
-            self.seriesID = seriesID
-            self.windowPoint = windowPoint
-        }
-
-        func target(in view: LoomView) -> ChartLegendLayer? {
-            guard let layer = element.renderObject as? ChartLegendLayer, layer.owner === element,
-                  layer.series.indices.contains(index), layer.series[index].id == seriesID else { return nil }
-            let point = layer.convert(view.convert(windowPoint, from: nil), from: view.content)
-            return layer.hitChip(at: point) == index ? layer : nil
-        }
+    private func chartLegend(of e: Element, at windowPoint: CGPoint) -> ChartLegendPress.Place? {
+        guard let layer = e.renderObject as? ChartLegendLayer, layer.owner === e else { return nil }
+        return (layer, layer.convert(convert(windowPoint, from: nil), from: content))
     }
 
     private final class WindowPointerPress {
@@ -2911,6 +2887,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if n is LoomTokenFieldControl { tokenFieldControls += 1 }
         if n is LoomSearchFieldControl { searchFieldControls += 1 }
         if let input = n as? LoomNativeTextInput {
+            let takesCommand: (Selector) -> Bool = { [weak self, weak e] selector in
+                guard let self, let e else { return false }
+                return self.takesFieldKey(selector, e, event: self.ownKeyEvent(NSApp.currentEvent)) || self.movesFocus(selector, from: e)
+            }
+            (n as? LoomTokenFieldControl)?.field.onCommand = takesCommand
+            (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
                 if !e.style.secretField.isEmpty {
@@ -3446,14 +3428,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
         let event = ownKeyEvent(NSApp.currentEvent)
-        if routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
-           let name = LoomView.fieldKeyName(selector, event: event),
-           refreshingEditor(id, e, control, textView, {
-               handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.eventModifiers ?? [])],
-                            directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
-           }) {
-            return true
-        }
+        if refreshingEditor(id, e, control, textView, { takesFieldKey(selector, e, event: event) }) { return true }
         if selector == #selector(NSResponder.deleteBackward(_:)), let remove = e.style.onRemove, textView.string.isEmpty {
             refreshingEditor(id, e, control, textView) { runtime.perform(action: remove, on: e, arguments: [.null]) }
             return true
@@ -3471,6 +3446,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         return true
+    }
+
+    private func movesFocus(_ selector: Selector, from e: Element) -> Bool {
+        let forward = selector == #selector(NSResponder.insertTab(_:))
+        guard forward || selector == #selector(NSResponder.insertBacktab(_:)) else { return false }
+        focused = e
+        moveFocus(forward: forward)
+        return true
+    }
+
+    private func takesFieldKey(_ selector: Selector, _ e: Element, event: NSEvent?) -> Bool {
+        guard routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
+              let name = LoomView.fieldKeyName(selector, event: event) else { return false }
+        return handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.eventModifiers ?? [])],
+                            directInput: event.map { !$0.isARepeat } == true)
     }
 
     private func refreshingEditor<T>(_ id: ObjectIdentifier, _ e: Element, _ control: NSControl, _ textView: NSTextView, _ edit: () -> T) -> T {
@@ -3807,9 +3797,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let e = e { applyStateBackground(e, pressed: pressed === e) }
     }
 
-    private func updateHover(_ p: CGPoint?) {
+    private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
         renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
-        if runtime.hoverHandlers { updateHoverHandler(p) }
+        if runtime.hoverHandlers { updateHoverHandler(p, scrolled: scroll) }
         if runtime.scrubHandlers { updateScrubHover(p) }
         updateStateHover(p)
         updateSegmentsHover(p)
@@ -3829,30 +3819,30 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let layer, let p { layer.hover(at: layer.convert(p, from: content)) }
     }
 
-    private func refreshStripHover(_ strip: Element) {
-        guard runtime.hoverHandlers, let point = hoverWindowPoint,
+    func refreshHover(scrolled scroll: Element) {
+        guard let point = hoverWindowPoint,
               tracksPointerInActiveApp ? Self.appIsActive() : window?.isKeyWindow != false,
               pointerLockState == nil, !Self.primaryButtonDown(), !isHiddenOrHasHiddenAncestor, !isCoveredByViewAbove(at: point) else { return }
         let local = convert(point, from: nil)
         withPointerHits(at: local) {
-            if horizontalScroll(at: local) === strip { updateHoverHandler(local, scrolled: strip) }
+            if hit(runtime.root, local, { $0 === scroll }) != nil { updateHover(local, scrolled: scroll) }
         }
     }
 
-    private func updateHoverHandler(_ p: CGPoint?, scrolled strip: Element? = nil) {
+    private func updateHoverHandler(_ p: CGPoint?, scrolled scroll: Element? = nil) {
         let found = p.flatMap { hit(runtime.root, $0, { $0.style.onHover != nil && !$0.style.disabled }) }
         let e = found?.0
         guard hoverHandler !== e else {
-            if let e, let local = found?.1, e.style.hoverPoint, strip == nil || local != lastHoverPoint, let action = e.style.onHover {
+            if let e, let local = found?.1, e.style.hoverPoint, scroll == nil || local != lastHoverPoint, let action = e.style.onHover {
                 runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, local))
             }
             return
         }
         if let old = hoverHandler, let action = old.style.onHover {
-            hoverHandler = strip == nil ? e : nil
+            hoverHandler = scroll == nil ? e : nil
             runtime.perform(action: action, on: old, arguments: hoverArguments(old, false, p.map { hoverLocal(old, $0) }))
-            if let strip {
-                if hoverHandler == nil { refreshStripHover(strip) }
+            if let scroll {
+                if hoverHandler == nil { refreshHover(scrolled: scroll) }
                 return
             }
         } else {
@@ -4323,20 +4313,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if e.kind == .chartLegend, let l = e.renderObject as? ChartLegendLayer {
-            let localPt = l.convert(p, from: content)
-            if let idx = l.hitChip(at: localPt), l.series.indices.contains(idx) {
-                chartLegendPressed?.work?.cancel()
-                let press = ChartLegendPress(element: e, index: idx, seriesID: l.series[idx].id, windowPoint: event.locationInWindow)
+            if let press = ChartLegendPress(on: l, at: l.convert(p, from: content), windowPoint: event.locationInWindow,
+                                            find: { [weak self] in self?.chartLegend(of: e, at: $0) }, choose: { [weak self] in self?.applyChartVisible(e, $0) }) {
+                chartLegendPressed?.cancel()
                 chartLegendPressed = press
-                let work = DispatchWorkItem { [weak self, weak press] in
-                    guard let self, let press, self.chartLegendPressed === press else { return }
-                    press.soloed = true
-                    if let ids = press.target(in: self)?.solo(index: press.index) {
-                        self.applyChartVisible(press.element, ids)
-                    }
-                }
-                press.work = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+                press.waitForSolo()
             }
             return
         }
@@ -4436,8 +4417,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if let legend = chartLegendPressed {
-            legend.windowPoint = event.locationInWindow
-            if legend.target(in: self) == nil { legend.work?.cancel() }
+            legend.move(to: event.locationInWindow)
             return
         }
         if dragToggle(to: p) { return }
@@ -4521,12 +4501,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if let legend = chartLegendPressed {
-            legend.work?.cancel()
             chartLegendPressed = nil
-            legend.windowPoint = event.locationInWindow
-            if !legend.soloed, let ids = legend.target(in: self)?.toggle(index: legend.index) {
-                applyChartVisible(legend.element, ids)
-            }
+            legend.release(at: event.locationInWindow)
             return
         }
         let started = sliderScrub
@@ -4954,7 +4930,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard shouldScroll?(event) ?? true else { return }
             let previous = strip.scrollOffset.x
             scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
-            if strip.scrollOffset.x != previous { refreshStripHover(strip) }
+            if strip.scrollOffset.x != previous { refreshHover(scrolled: strip) }
             return
         }
         if !releasedStripEvents.isEmpty {
@@ -6474,6 +6450,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         CATransaction.setDisableActions(true)
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
         CATransaction.commit()
+        if !renderer.viewportImages.isEmpty { renderer.placeViewportImages() }
         return true
     }
 
@@ -7174,6 +7151,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 }
+
+extension ChartLegendLayer: ChartLegendPressTarget {}
 
 final class LoomControlTimeline {
     static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }

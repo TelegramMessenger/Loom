@@ -41,6 +41,28 @@ final class ChartLegendChipTests: XCTestCase {
         XCTAssertEqual(wrapped[2].frame, CGRect(x: 16, y: 38, width: 168, height: 30))
     }
 
+    func testChipsUseTheFittedTitleFromTheFrameMeasurement() {
+        let names = ["Joined", "A very long series name", "🇮🇹 Café"]
+        let series = names.map { ChartSeries(id: $0, name: $0, color: nil, darkColor: nil, values: []) }
+        for width: CGFloat in [240, 104, 72, 240] {
+            var measurements: [String] = []
+            let layout = ChartLegendLayout.frames(width: width, titles: names) { text in
+                measurements.append(text)
+                return CGFloat(text.count) * 8
+            }
+            var rendered: [String] = []
+            let chips = ChartLegendChip.all(for: series, visible: [false, true], width: width, glass: false, dark: false) { text in
+                rendered.append(text)
+                return CGFloat(text.count) * 8
+            }
+            XCTAssertEqual(rendered, measurements)
+            XCTAssertEqual(rendered.filter { names.contains($0) }, names)
+            XCTAssertEqual(chips.map(\.frame), layout.frames)
+            let titles = names.map { name in ChartLegendLayout.fittedTitle(name, width: width) { CGFloat($0.count) * 8 } }
+            XCTAssertEqual(chips.map(\.title), [titles[0], "✓ " + titles[1], "✓ " + titles[2]])
+        }
+    }
+
     func testTheSheenOfATinyChipHasNoNegativeSize() {
         let chip = ChartLegendChip(title: "", frame: CGRect(x: 0, y: 0, width: 1, height: 1), isOn: true, glass: true, dark: false)
         XCTAssertEqual(chip.sheen?.frame, CGRect(x: 1, y: 1, width: 0, height: 0))

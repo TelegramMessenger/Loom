@@ -393,4 +393,29 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(slot(view, "log"), .list([]))
     }
+
+    func testKeysTypedIntoSearchAndTokenFieldsReachTheDocument() throws {
+        let (window, view) = try make("""
+        state query = ""
+        state name = ""
+        state log = []
+        VStack { SearchField("Search", text: $query).id("search"); TokenField("Add", text: $name, tokens: []).id("tokens") }
+        on fieldKey(name, id) { log.append(name + ":" + id) }
+        """)
+        func press(_ id: String) throws {
+            let editor = try XCTUnwrap(view.textInputResponder(id: id) as? NSTextView)
+            XCTAssertTrue(window.makeFirstResponder(editor))
+            for selector in [#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)), #selector(NSResponder.moveLeft(_:))] {
+                editor.doCommand(by: selector)
+            }
+            view.updateNow()
+        }
+        try press("search")
+        try press("tokens")
+        XCTAssertEqual(slot(view, "log"), .list([]))
+        view.routesShortcutKeys = true
+        try press("search")
+        try press("tokens")
+        XCTAssertEqual(slot(view, "log"), .list(["up:search", "down:search", "tab:search", "up:tokens", "down:tokens", "tab:tokens"].map { .string($0) }))
+    }
 }

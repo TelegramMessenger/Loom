@@ -1,5 +1,7 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
+import Foundation
+import LoomCore
+import LoomGeometry
 
 struct GPUIPictureWork: Equatable {
     var count = 0
@@ -9,7 +11,7 @@ struct GPUIPictureWork: Equatable {
     mutating func add(_ size: Int, since started: Double) {
         count += 1
         bytes += size
-        seconds += CACurrentMediaTime() - started
+        seconds += LoomHostClock.now - started
     }
 }
 
@@ -47,7 +49,7 @@ final class GPUIMirrorResources {
         var looped = false
         var pixels: Data?
         var preparedAs: Key?
-        weak var waveform: CALayer?
+        weak var waveform: AnyObject?
         var draws: Int?
 
         init(owner: AnyObject?, size: CGSize, opaque: Bool) {
@@ -57,6 +59,9 @@ final class GPUIMirrorResources {
         }
 
         var bytes: Int { Int(size.width * size.height) * 4 }
+        var use: GPUIPictureUse {
+            GPUIPictureUse(bytes: bytes, firstFrame: firstFrame, lastFrame: lastFrame, registered: registered, animates: animates, looped: looped, named: named)
+        }
         var image: AnyObject? { owner ?? resting }
 
         func restsAlive() -> Bool {
@@ -148,21 +153,17 @@ final class GPUIMirrorResources {
     static let maximumSide = GPUIRasterSize.maximumSide
     static let maximumPixels = GPUIRasterSize.maximumPixels
     static let maximumCommands = 100_000
-    static let retainedFrames: UInt64 = 2
-    static let spareBytes = 8 << 20
-    static let steadyFrames: UInt64 = 4
-    static let loopBytes = 16 << 20
-    static let loopFrames: UInt64 = 600
-    static let loopSweep: UInt64 = 16
+    static let spareBytes = GPUIPictureLifetime.spareBytes
+    static let loopBytes = GPUIPictureLifetime.loopBytes
+    static let loopFrames = GPUIPictureLifetime.loopFrames
+    static let loopSweep = GPUIPictureLifetime.loopSweep
     static let quickFrames: UInt64 = 16
     static let spareGlyphs = 2048
     static let batchPixels = 16_384
     static let imagePixels = 4096
-    static let preparedFrames: UInt64 = 120
     static let gatheredFrames: UInt64 = 4
     private static let queue = DispatchQueue(label: "loom.gpui.mirror.images", qos: .userInteractive)
     private static let workers = DispatchQueue(label: "loom.gpui.mirror.conversions", qos: .userInteractive, attributes: .concurrent)
-    private static let slotBits: UInt64 = 20
     private static var serial: UInt64 = 0
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -174,11 +175,10 @@ final class GPUIMirrorResources {
     private var epoch = 0
     private var images: [Key: Entry] = [:]
     private var loops: [Key: Entry] = [:]
-    private var loopedBytes = 0
+    private var lifetime = GPUIPictureLifetime()
     private var paths: [ObjectIdentifier: Entry] = [:]
     private var prepared: [Key: Conversion] = [:]
-    private var slots: [Entry?] = []
-    private var freeSlots: [Int] = []
+    private var slots = GPUIHandleSlots<Entry>()
     private var conversions: [Conversion] = []
     private var needed = Batch()
     private var ahead = Batch()
@@ -199,30 +199,18 @@ final class GPUIMirrorResources {
 
     static func makeHandle() -> GPUIResource {
         serial += 1
-        return GPUIResource(handle: serial << slotBits | (1 << slotBits - 1))
+        return GPUIResource(handle: GPUIHandle.make(serial))
     }
 
     private func install(_ entry: Entry) {
-        let slot = freeSlots.popLast() ?? slots.count
-        if slot == slots.count { slots.append(entry) } else { slots[slot] = entry }
         Self.serial += 1
-        entry.resource.handle = Self.serial << Self.slotBits | UInt64(slot)
+        entry.resource.handle = slots.insert(entry, serial: Self.serial)
         entry.lastFrame = frame
     }
 
-    private static func slot(_ resource: GPUIResource) -> Int { Int(resource.handle & (1 << slotBits - 1)) }
+    private func installed(_ resource: GPUIResource) -> Entry? { slots.find(resource.handle) }
 
-    private func installed(_ resource: GPUIResource) -> Entry? {
-        let slot = Self.slot(resource)
-        guard slot < slots.count, let entry = slots[slot], entry.resource.handle == resource.handle else { return nil }
-        return entry
-    }
-
-    private func remove(_ entry: Entry) {
-        let slot = Self.slot(entry.resource)
-        slots[slot] = nil
-        freeSlots.append(slot)
-    }
+    private func remove(_ entry: Entry) { slots.remove(entry.resource.handle) }
 
     func reset() {
         epoch += 1
@@ -230,7 +218,6 @@ final class GPUIMirrorResources {
         paths.removeAll()
         prepared.removeAll()
         slots.removeAll()
-        freeSlots.removeAll()
         conversions.removeAll()
         needed = Batch()
         ahead = Batch()
@@ -242,7 +229,7 @@ final class GPUIMirrorResources {
         newGlyphs.removeAll()
         outdated.removeAll()
         loops.removeAll()
-        loopedBytes = 0
+        lifetime = GPUIPictureLifetime()
     }
 
     func text(_ text: GPUIText) -> GPUIResource {
@@ -268,7 +255,7 @@ final class GPUIMirrorResources {
         var waiting = false
         var released = false
         for (key, entry) in texts where entry.lastFrame != frame {
-            if frame - entry.lastFrame < Self.retainedFrames {
+            if GPUIPictureLifetime.waits(since: entry.lastFrame, at: frame) {
                 waiting = true
                 continue
             }
@@ -297,12 +284,12 @@ final class GPUIMirrorResources {
     func beginFrame() { frame += 1 }
 
     func contents(_ contents: GPUILayerContents, of state: GPUILayerState) -> Shown? {
-        guard let image = contents.image else { return raster(contents, of: state.layer) }
+        guard let image = contents.image else { return raster(contents, of: state) }
         var shown = state.shownImage.flatMap(installed), pending = state.pendingImage.flatMap(installed)
         if let ended = pending, !ended.converting { (shown, pending) = (ended, nil) }
         if shown?.owner === image {
             pending = nil
-        } else if let entry = entry(for: image, of: state.layer, makes: pending == nil || image.width * image.height <= asynchronousPixels) {
+        } else if let entry = entry(for: image, from: state.layer.mirrorSource, makes: pending == nil || image.width * image.height <= asynchronousPixels) {
             if let shown, shown !== entry, let first = shown.firstFrame, frame - first < Self.quickFrames { entry.animates = true }
             if entry.converting { pending = entry } else { (shown, pending) = (entry, nil) }
         }
@@ -313,13 +300,13 @@ final class GPUIMirrorResources {
         return shown.flatMap(self.shown)
     }
 
-    func picture(_ image: CGImage, in layer: CALayer) -> Shown? { entry(for: image, of: layer, makes: true).flatMap(shown) }
+    func picture(_ image: CGImage, from source: @autoclosure () -> String) -> Shown? { entry(for: image, from: source(), makes: true).flatMap(shown) }
 
     func keep(_ item: GPUIItem) {
         switch item {
-        case let .image(image): slots[Self.slot(image.resource)]?.lastFrame = frame
-        case let .path(path): slots[Self.slot(path.resource)]?.lastFrame = frame
-        case let .text(text): slots[Self.slot(text.resource)]?.lastFrame = frame
+        case let .image(image): slots.occupant(image.resource.handle)?.lastFrame = frame
+        case let .path(path): slots.occupant(path.resource.handle)?.lastFrame = frame
+        case let .text(text): slots.occupant(text.resource.handle)?.lastFrame = frame
         default: break
         }
     }
@@ -338,19 +325,12 @@ final class GPUIMirrorResources {
     private func forget(_ entry: Entry) {
         guard entry.looped else { return }
         entry.looped = false
-        loopedBytes -= entry.bytes
-    }
-
-    private func keepsLooping(_ entry: Entry) -> Bool {
-        guard entry.registered, entry.animates, entry.looped || loopedBytes + entry.bytes <= Self.loopBytes, entry.restsAlive() || entry.named else { return false }
-        if !entry.looped { loopedBytes += entry.bytes }
-        entry.looped = true
-        return true
+        lifetime.forgetLoop(entry.bytes)
     }
 
     private func sweepLoops(in sink: GPUIDisplaySink) {
-        guard frame % Self.loopSweep == 0 else { return }
-        for (key, entry) in loops where frame - entry.lastFrame >= Self.loopFrames || entry.image == nil && !entry.named {
+        guard GPUIPictureLifetime.sweepsLoops(at: frame) else { return }
+        for (key, entry) in loops where GPUIPictureLifetime.endsLoop(entry.use, at: frame, isAlive: entry.image != nil) {
             loops[key] = nil
             forget(entry)
             remove(entry)
@@ -358,13 +338,7 @@ final class GPUIMirrorResources {
         }
     }
 
-    private func source(_ layer: CALayer) -> String {
-        let name = String(describing: type(of: layer))
-        guard name == "CALayer" || name == "LoomLayer", let parent = layer.superlayer else { return name }
-        return name + "<" + String(describing: type(of: parent))
-    }
-
-    private func entry(for image: CGImage, of layer: CALayer, makes: Bool) -> Entry? {
+    private func entry(for image: CGImage, from source: @autoclosure () -> String, makes: Bool) -> Entry? {
         let key = Key.of(image)
         if let entry = known(key, image) {
             entry.lastFrame = frame
@@ -382,7 +356,7 @@ final class GPUIMirrorResources {
         guard makes, let entry = makeEntry(image, as: key) else { return nil }
         images[key] = entry
         entry.firstFrame = frame
-        if GPUIFrameLog.enabled { fallbacks[source(layer), default: 0] += 1 }
+        if GPUIFrameLog.enabled { fallbacks[source(), default: 0] += 1 }
         convertLater(entry, image, as: key)
         return entry
     }
@@ -458,11 +432,13 @@ final class GPUIMirrorResources {
         return Shown(resource: entry.resource, size: entry.size, opaque: entry.opaque)
     }
 
-    private func raster(_ contents: GPUILayerContents, of layer: CALayer) -> Shown? {
+    private func raster(_ contents: GPUILayerContents, of state: GPUILayerState) -> Shown? {
+        let layer = state.layer
         let object = contents.value, key = Key.object(ObjectIdentifier(object))
         let surface = contents.surface
         let known = known(key, object)
-        let redrawsInPlace = surface == nil && !(object is NSImage)
+        let imageSize = contents.imageSize
+        let redrawsInPlace = surface == nil && imageSize == nil
         let isNew = redrawsInPlace && !contents.isRastered
         let generation = surface?.generation ?? (known?.resource.generation ?? 0) + (isNew || known == nil ? 1 : 0)
         contents.isRastered = true
@@ -470,8 +446,8 @@ final class GPUIMirrorResources {
             known.lastFrame = frame
             return shown(known)
         }
-        let started = CACurrentMediaTime()
-        let points = surface?.pixels ?? (object as? NSImage)?.size ?? layer.bounds.size
+        let started = LoomHostClock.now
+        let points = surface?.pixels ?? imageSize ?? layer.bounds.size
         guard let raster = GPUIRasterSize(readback: points, scale: surface == nil ? layer.contentsScale : 1) else { return nil }
         let width = raster.width, height = raster.height
         let size = CGSize(width: width, height: height)
@@ -480,11 +456,8 @@ final class GPUIMirrorResources {
             known.lastFrame = frame
             return shown(known)
         }
-        let canvas = CALayer()
-        canvas.bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        canvas.contents = object
         guard let context = Self.context(width, height) else { return nil }
-        canvas.render(in: context)
+        contents.render(in: context, size: size)
         guard let data = context.makeImage()?.dataProvider?.data as Data? else { return nil }
         work.readbacks.add(data.count, since: started)
         let entry = known ?? Entry(owner: object, size: size, opaque: false)
@@ -558,7 +531,7 @@ final class GPUIMirrorResources {
         if frame % Self.gatheredFrames == 0 { startAhead() }
         if !needed.isEmpty { needed = Batch() }
         if !conversions.isEmpty {
-            let started = CACurrentMediaTime()
+            let started = LoomHostClock.now
             for job in conversions.reversed() { job.run() }
             var converted = 0
             for job in conversions {
@@ -588,8 +561,7 @@ final class GPUIMirrorResources {
         var waiting = releaseTexts(in: sink)
         for resource in outdated { sink.release(image: resource) }
         outdated.removeAll(keepingCapacity: true)
-        var spare: [(key: Key, entry: Entry)] = []
-        var spareBytes = 0
+        var spare: [(key: Key, use: GPUIPictureUse)] = []
         func drop(_ key: Key, _ entry: Entry) {
             images[key] = nil
             forget(entry)
@@ -598,27 +570,22 @@ final class GPUIMirrorResources {
         }
         sweepLoops(in: sink)
         for (key, entry) in images where entry.lastFrame != frame {
-            if frame - entry.lastFrame < Self.retainedFrames {
-                waiting = true
-            } else if keepsLooping(entry) {
+            let use = entry.use
+            switch lifetime.fate(of: use, at: frame, restsAlive: entry.restsAlive) {
+            case .waits: waiting = true
+            case .repeats:
+                entry.looped = true
                 images[key] = nil
                 loops[key] = entry
-            } else if entry.registered, let first = entry.firstFrame, entry.lastFrame - first >= Self.steadyFrames, entry.bytes <= Self.spareBytes / 4, entry.restsAlive() {
-                spare.append((key, entry))
-                spareBytes += entry.bytes
-            } else {
-                drop(key, entry)
+            case .rests: spare.append((key, use))
+            case .leaves: drop(key, entry)
             }
         }
-        if spareBytes > Self.spareBytes {
-            for (key, entry) in spare.sorted(by: { $0.entry.lastFrame < $1.entry.lastFrame }) {
-                drop(key, entry)
-                spareBytes -= entry.bytes
-                if spareBytes <= Self.spareBytes { break }
-            }
+        for key in GPUIPictureLifetime.surplus(spare) {
+            if let entry = images[key] { drop(key, entry) }
         }
         for (key, entry) in paths where entry.lastFrame != frame {
-            if frame - entry.lastFrame < Self.retainedFrames {
+            if GPUIPictureLifetime.waits(since: entry.lastFrame, at: frame) {
                 waiting = true
                 continue
             }
@@ -626,8 +593,8 @@ final class GPUIMirrorResources {
             remove(entry)
             sink.release(path: entry.resource)
         }
-        if frame % (Self.preparedFrames / 4) == 0 {
-            for (key, conversion) in prepared where frame - conversion.entry.lastFrame >= Self.preparedFrames {
+        if GPUIPictureLifetime.sweepsPrepared(at: frame) {
+            for (key, conversion) in prepared where GPUIPictureLifetime.endsPrepared(since: conversion.entry.lastFrame, at: frame) {
                 prepared[key] = nil
                 remove(conversion.entry)
             }

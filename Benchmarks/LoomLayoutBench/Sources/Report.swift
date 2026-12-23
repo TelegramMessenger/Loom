@@ -1,4 +1,5 @@
 import Foundation
+import LoomBenchScenes
 
 public struct Spread: Codable, Equatable {
     public let p50: Double
@@ -49,10 +50,12 @@ public struct ScenarioResult: Codable {
     public let maxSubmissionsInFrame: Double?
     public let idleSubmissionsPerFrame: Double?
     public let perRun: [RunSummary]?
+    public let settled: [SettledMemory]?
     public let mirrorStages: MirrorStages?
     public let stillMirrorStages: MirrorStages?
 
-    init(_ runs: [RunRecord], counted: RunRecord) {
+    init(_ runs: [RunRecord], counted: RunRecord, settled: [SettledMemory]?) {
+        self.settled = settled
         let frames = FrameSample.medians(runs.map(\.frames))
         let counters = RunCounters.medians(runs.map(\.counters))
         let budget = Stage.period * 1000

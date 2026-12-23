@@ -1,7 +1,5 @@
 import AppKit
 import LoomCore
-import LoomCoreAnimationCA
-import LoomGeometry
 
 struct LoomGlassPlacementMotion {
     private static let installationKey = "loomGlassMotionInstallation"
@@ -367,9 +365,8 @@ extension LoomView {
     }
 }
 
-extension LoomHostedSubviewPress {
-    func animate(_ change: LoomHostedSubviewPressModel.Change, in view: LoomView) {
-        let region = change.region, pressed = change.pressed
+extension LoomHostedSubviewPressModel.Change {
+    func animate(in view: LoomView, key: String) {
         let center = view.convertToLayer(CGPoint(x: region.rect.midX, y: region.rect.midY))
         for subview in view.subviews where region.rect.contains(subview.frame) {
             guard let layer = subview.layer else { continue }
@@ -377,7 +374,7 @@ extension LoomHostedSubviewPress {
             let spring = LoomView.pressSpring(keyPath: "transform", on: pressed)
             spring.fromValue = NSValue(caTransform3D: pressed ? CATransform3DIdentity : target)
             spring.toValue = NSValue(caTransform3D: pressed ? target : CATransform3DIdentity)
-            layer.add(spring, forKey: Self.animationKey)
+            layer.add(spring, forKey: key)
         }
     }
 }
@@ -408,39 +405,8 @@ extension LoomView {
         return true
     }
 
-    @discardableResult
-    public func pressScale(_ e: Element, on: Bool) -> Bool {
-        guard e.style.pressScale != 1, let l = e.renderObject as? CALayer else { return false }
-        if on && !Self.allowsPressScaling { return true }
-        if LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
-        return true
-    }
-
-    public func hostedGlassFrame(id: String) -> CGRect? {
-        guard let root = layer, let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
-        let target: CALayer
-        if let slot = l.surface?.hostedGlass, slot.group != nil, let placed = slot.placedLayers.first {
-            target = placed
-        } else {
-            target = l
-        }
-        guard let parent = target.superlayer else { return nil }
-        let frame: CGRect
-        if target.animationKeys()?.isEmpty == false, let presentation = target.presentation() {
-            frame = presentation.frame
-        } else {
-            frame = target.frame
-        }
-        return parent.convert(frame, to: root)
-    }
-
     public func hostedGlassView(id: String) -> NSView? {
         guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
         return l.surface?.hostedGlass?.glass.view
-    }
-
-    public func removeLayerAnimations(id: String) {
-        guard let e = element(id: id), let l = e.renderObject as? CALayer else { return }
-        l.removeAllAnimations()
     }
 }

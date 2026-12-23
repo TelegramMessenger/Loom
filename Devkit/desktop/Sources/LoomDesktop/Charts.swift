@@ -30,25 +30,12 @@ struct ChartPlane {
     let right: ClosedRange<Double>?
     let mask: [Bool]
     let isPreview: Bool
-    let low: Double
-    let high: Double
 
     init(_ data: ChartData, _ type: ChartType, size: CGSize, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, mask: [Bool], isPreview: Bool = false) {
         (self.data, self.type, self.size, self.range, self.left, self.right, self.mask, self.isPreview) = (data, type, size, range, left, right, mask, isPreview)
-        let start = data.xMin - Self.leading(data, type), span = max(1e-9, data.xMax - start)
-        low = start + range.lowerBound * span
-        high = start + range.upperBound * span
     }
 
     static func leading(_ data: ChartData, _ type: ChartType) -> Double { type.usesTrailingBuckets ? data.stepInterval : 0 }
-
-    func x(_ value: Double) -> CGFloat { CGFloat((value - low) / max(1e-9, high - low)) * size.width }
-
-    func y(_ value: Double, _ range: ClosedRange<Double>) -> CGFloat {
-        size.height - CGFloat((value - range.lowerBound) / max(1e-9, range.upperBound - range.lowerBound)) * size.height
-    }
-
-    func axis(_ series: Int) -> ClosedRange<Double> { series == 1 ? right ?? left : left }
 
     func shapes(_ layout: ChartShapes, hovered: Int? = nil) -> [ChartShape] {
         layout.makePaths(ChartPlotInput(data: data, type: type, size: size, scale: 2, range: range, left: left, right: right, weights: weights,
@@ -120,11 +107,9 @@ final class ChartState {
     private(set) var zoom: ChartPieZoom?
     var zoomOut = CGRect.zero
     private let cache: ChartDataCache
-    private var givenRange = Value.null
     private var givenSeries = Value.null
-    private var pickedRange: ClosedRange<Double>?
+    private var selection = ChartRangeSelection()
     private var pickedSeries: [String]?
-    private var overview: ClosedRange<Double>?
     private var drag: ChartPreviewInteraction.Drag?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
@@ -162,23 +147,19 @@ final class ChartState {
             small = nil
         }
         if options.dualAxis != self.options.dualAxis { small = nil }
-        if options.zoomed != self.options.zoomed {
-            (pickedRange, overview) = options.zoomed ? (nil, pickedRange) : (overview, nil)
-        } else if changed || s.chartRange != givenRange {
-            pickedRange = nil
-        }
+        selection.configure(ChartRange.parse(s.chartRange, minRange: options.minRange), zoomed: options.zoomed, changedData: changed)
         if s.chartVisible != givenSeries { pickedSeries = nil }
-        (self.data, self.type, self.options, givenRange, givenSeries) = (data, type, options, s.chartRange, s.chartVisible)
+        (self.data, self.type, self.options, givenSeries) = (data, type, options, s.chartVisible)
         update()
     }
 
     private func update() {
-        range = zoom?.range ?? pickedRange ?? ChartRange.parse(givenRange, minRange: options.minRange)
+        range = zoom?.range ?? selection.range
         mask = ChartVisibility.parse(pickedSeries.map { .list($0.map { .string($0) }) } ?? givenSeries, series: data.series)
     }
 
     func select(_ range: ClosedRange<Double>) {
-        if zoom != nil { zoom?.range = range } else { pickedRange = range }
+        if zoom != nil { zoom?.range = range } else { selection.select(range) }
         update()
     }
 

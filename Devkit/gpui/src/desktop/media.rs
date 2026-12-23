@@ -204,9 +204,9 @@ thread_local! {
 
 pub struct Draw {
     pub bounds: Bounds<Pixels>,
-    image: Bounds<Pixels>,
-    radii: Corners<Pixels>,
-    data: Arc<RenderImage>,
+    pub image: Bounds<Pixels>,
+    pub radii: Corners<Pixels>,
+    pub data: Arc<RenderImage>,
 }
 
 impl PartialEq for Draw {
@@ -270,6 +270,10 @@ pub fn reset() {
             loom_media_close(handle);
         }
     }
+}
+
+pub fn retire(image: Arc<RenderImage>) {
+    STORE.with_borrow_mut(|s| s.retired.push(image));
 }
 
 fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {

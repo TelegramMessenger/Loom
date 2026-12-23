@@ -535,7 +535,11 @@ public final class LoomSearchField: LoomSearchEditor {
         isEnabled && !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || model.showsSpinner)
     }
 
-    public override var accessibleTitle: String { style.placeholder }
+    public override var accessibleTitle: String { label.isEmpty ? style.placeholder : label }
+
+    var label = "" {
+        didSet { if label != oldValue { styleInput(ink: style.textColor, title: style.placeholder) } }
+    }
 
     public override var clearScreenFrame: CGRect {
         guard window != nil else { return .zero }

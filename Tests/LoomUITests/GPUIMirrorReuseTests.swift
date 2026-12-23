@@ -401,7 +401,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
         let layers = (0 ..< 3).map { box(CGRect(x: $0 * 30, y: 0, width: 20, height: 20), color(0, 0, 1), in: root) }
         let mirror = GPUIMirror()
         _ = mirror.frame(root: root, size: size, scale: 2, time: 1)
-        for step in 0 ... GPUIMirrorChanges.capacity { layers[step % 2].opacity = step % 3 == 0 ? 0.5 : 1 }
+        for step in 0 ... GPUIMirrorLog.capacity { layers[step % 2].opacity = step % 3 == 0 ? 0.5 : 1 }
         layers[2].backgroundColor = color(1, 0, 0)
         check(mirror, root, "overflow")
     }

@@ -554,6 +554,35 @@ final class ChartRendererTests: XCTestCase {
         }
     }
 
+    func testLegendClearsAndRestoresTheSameLabelWhenEvenTheEllipsisDoesNotFit() throws {
+        let view = try mount("""
+        state series = []
+        state visible = ["y1"]
+        ChartLegend(series: series, visible: $visible).id("legend")
+        """, state: ["series": sampleData().series])
+        let legend = try XCTUnwrap(view.element(id: "legend")?.renderObject as? ChartLegendLayer)
+        let wide = legend.bounds
+        let first = try XCTUnwrap(legend.chipFrames.first)
+        let chip = try XCTUnwrap(legend.sublayers?.first { $0.frame == first })
+        let label = try XCTUnwrap(chip.sublayers?.last)
+        XCTAssertFalse(legend.visibleMask[0])
+        XCTAssertNotNil(label.contents)
+        let fullLabel = label.frame
+
+        legend.bounds.size.width = ChartLegendLayout.sidePadding * 2 + ChartLegendLayout.itemTextPadding
+        legend.renderLegend()
+        XCTAssertTrue(chip.superlayer === legend)
+        XCTAssertFalse(chip.isHidden)
+        XCTAssertNil(label.contents)
+
+        legend.bounds = wide
+        legend.renderLegend()
+        XCTAssertTrue(chip.sublayers?.last === label)
+        XCTAssertEqual(chip.frame, first)
+        XCTAssertNotNil(label.contents)
+        XCTAssertEqual(label.frame, fullLabel)
+    }
+
     func testLegendPressCannotToggleAReplacementSeries() throws {
         let sample = sampleData()
         let view = try mount("""

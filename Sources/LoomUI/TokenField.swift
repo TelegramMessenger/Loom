@@ -63,6 +63,7 @@ final class LoomTokenFieldControl: LoomHostProvider, LoomFocusProvider, LoomHost
             field.style = LoomTokenFieldControl.style(key, theme)
         }
         if field.isBare != element.style.stripWheel { field.isBare = element.style.stripWheel }
+        field.label = element.style.accessibilityLabel
         applying = true
         defer { applying = false }
         if let list = state.update(tokens: element.style.steps) { field.setTokens(list, animated: animated) }

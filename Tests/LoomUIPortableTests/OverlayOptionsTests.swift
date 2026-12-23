@@ -34,6 +34,18 @@ final class OverlayOptionsTests: XCTestCase {
         XCTAssertEqual(size(.null), CGSize(width: 30, height: 20))
     }
 
+    func testNumbersThatAreNotFiniteFallBackToTheDefaults() {
+        for bad in [Value.double(.nan), .double(.infinity), .double(-.infinity), .string("inf")] {
+            let options = LoomOverlayOptions(.record(["size": bad, "inset": bad, "anchor": .string("leading"), "elevation": bad, "scale": bad]))
+            XCTAssertEqual(options.size(fallback: row.size), row.size)
+            XCTAssertEqual(options.center(in: row, rightToLeft: false), CGPoint(x: 10, y: 115))
+            XCTAssertEqual(options.elevation, 50)
+            XCTAssertEqual(options.scale, 2)
+            XCTAssertEqual(LoomOverlayOptions(.record(["size": .list([bad, .int(12)])])).size(fallback: row.size), CGSize(width: 200, height: 12))
+            XCTAssertEqual(LoomOverlayOptions(.record(["size": .list([.int(12), bad])])).size(fallback: row.size), CGSize(width: 12, height: 12))
+        }
+    }
+
     func testTheAnchorFollowsTheReadingDirection() {
         func center(_ anchor: String, rightToLeft: Bool = false) -> CGPoint {
             LoomOverlayOptions(.record(["anchor": .string(anchor), "inset": .int(14)])).center(in: row, rightToLeft: rightToLeft)

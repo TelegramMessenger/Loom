@@ -48,6 +48,7 @@ final class Look {
     private var text: Text?
     var changes: ShownContent?
     let hasParticleOverlay: Bool
+    var checkmark: Checkmark?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll

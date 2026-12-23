@@ -51,10 +51,19 @@ final class LoomAllowFilter {
     }
 }
 
+private extension NSTextField {
+    func joinsLines(_ textView: NSTextView, _ range: NSRange, _ replacement: String?) -> Bool {
+        guard cell?.usesSingleLineMode == true, let replacement, replacement.contains(where: \.isNewline) else { return false }
+        textView.insertText(replacement.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: range)
+        return true
+    }
+}
+
 final class LoomTextInputField: NSTextField, NSTextViewDelegate {
     let filter = LoomAllowFilter()
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if joinsLines(textView, affectedCharRange, replacementString) { return false }
         filter.willChange(textView, affectedCharRange, replacementString)
         return true
     }
@@ -75,6 +84,7 @@ final class LoomSecureTextInputField: NSSecureTextField, NSTextViewDelegate {
     let filter = LoomAllowFilter()
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if joinsLines(textView, affectedCharRange, replacementString) { return false }
         filter.willChange(textView, affectedCharRange, replacementString)
         return true
     }

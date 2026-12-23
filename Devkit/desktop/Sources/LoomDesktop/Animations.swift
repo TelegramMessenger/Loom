@@ -39,15 +39,20 @@ extension Radii: Blended {
 
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
-    let anchor: CGPoint
+    let anchor: CGPoint, inset: Insets
 
-    init(_ s: ElementStyle) {
+    init(_ e: Element) {
+        let s = e.style
         sx = Double(s.scale * s.scaleX) * (s.flipsForRightToLeft ? -1 : 1)
         sy = Double(s.scale * s.scaleY)
         angle = Double(s.rotation)
         x = Double(s.offsetX)
         y = Double(s.offsetY)
         anchor = s.transformAnchor
+        switch e.kind {
+        case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
+        default: inset = Insets()
+        }
     }
 
     func blended(_ to: Turn, _ t: Double) -> Turn {
@@ -63,7 +68,8 @@ struct Turn: Blended {
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
         guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 else { return place }
-        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
+        let w = Double(inset.leading + max(0, frame.width - inset.horizontal) * anchor.x)
+        let h = Double(inset.top + max(0, frame.height - inset.vertical) * anchor.y)
         return Affine.translation(-w, -h).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
