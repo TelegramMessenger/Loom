@@ -218,7 +218,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     private func adjust(up: Bool) -> Bool {
         guard let view, let element, !view.isBusy(element) else { return false }
-        guard link == nil, mountedRowProxy != false, view.adjust(element, up: up) else { return view.step(element, up: up) }
+        let adjusted = link == nil && mountedRowProxy != false && view.adjust(element, up: up)
+        guard adjusted || view.step(element, up: up) else { return false }
         NSAccessibility.post(element: self, notification: .valueChanged)
         return true
     }
@@ -670,6 +671,7 @@ extension LoomView {
         guard let e = e, e.kind == .slider, e.style.binding != nil || e.style.onChange != nil, !e.style.disabled else { return false }
         let step = sliderStep(e)
         setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (up ? step : -step))))
+        updateNow()
         return true
     }
 
