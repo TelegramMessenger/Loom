@@ -87,6 +87,37 @@ final class ChildSwapTests: XCTestCase {
         XCTAssertEqual(try children(screen).entered.map { $0.style.id }, ["new"])
     }
 
+    func testAMovingChildLeavesWithTheOldPageFromItsOldPlace() throws {
+        for (stays, turns) in [(".animation(duration: 1)", "page = 1"), ("", "withAnimation(1) { page = 1 }")] {
+            for transition in ["pushFromRight", "moveInFromTop", "flip"] {
+                let screen = try Screen(document: LoomCompiler.compile("""
+                state page = 0
+                on turn() { \(turns) }
+                ZStack(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        Image("stays").frame(width: 10, height: 10).margin(leading: page == 0 ? 10 : 50)\(stays)
+                        if page == 0 { Rect().frame(width: 80, height: 40) }
+                    }.frame(width: 100, height: 100).contentTransition("\(transition)").animation(duration: 1)
+                }.fillWidth().fillHeight()
+                """), title: "", size: size, state: [:])
+                var drawn: [CGFloat] = []
+                screen.painter.art = { _, canvas, rect in
+                    drawn.append(canvas.t.bounds(rect).minX)
+                    return true
+                }
+                screen.frame(size, scale: 1, time: 0)
+                _ = screen.runtime.handle("turn", [])
+                drawn = []
+                screen.frame(size, scale: 1, time: 1)
+                XCTAssertEqual(drawn.first, 10, transition + stays)
+                guard transition == "moveInFromTop" else { continue }
+                drawn = []
+                screen.frame(size, scale: 1, time: 1.5)
+                XCTAssertEqual(drawn.first, 10, stays)
+            }
+        }
+    }
+
     func testAClickReachesTheNewChildDuringTheSwap() throws {
         let screen = try open("pushFromRight")
         turn(screen, to: 1, at: 1)
