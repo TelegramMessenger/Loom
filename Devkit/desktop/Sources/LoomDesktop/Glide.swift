@@ -143,6 +143,7 @@ extension Screen {
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage, velocity = LoomPagingState.velocity(at: clock.now, samples: swipe.samples)
         let target = max(0, min(pager.pageCount - 1, LoomPagingState.target(selected: selected, offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity)))
+        pager.revealAnimationFrom = pager.scrollOffset.x
         pager.pagerOffset = 0
         pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: swipe.width)
         if cancelled {
@@ -157,5 +158,6 @@ extension Screen {
             relayout()
         }
         firePage(pager, position: CGFloat(pager.selectedPage), animated: true)
+        loom_host_redraw()
     }
 }

@@ -72,6 +72,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
+    var slides: [ObjectIdentifier: Slide] = [:]
+    var landed = false
     private var swipePress = false
     private var shown = false
     private var drawing = false
@@ -288,6 +290,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             laidOutGlass = backend
         }
         if parent == nil { GlassSetting.report() }
+        stepSlides(at: time)
         var root = session.layout(in: size)
         let scrolling = scrollActions.update(self, session: session, size: size, time: time)
         if followBar() { root = session.layout(in: size) }
@@ -314,6 +317,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             wantedFocus = nil
             if focusField(wanted.id, selectAll: wanted.selectAll) { root = session.layout(in: size) }
         }
+        if startSlides(at: time) { root = session.layout(in: size) }
         checkReorder()
         if let e = focused, !LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) { focused = nil }
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
@@ -362,8 +366,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
-        let rowsChanged = hoveredRows != session.rowGeneration
+        let rowsChanged = hoveredRows != session.rowGeneration || landed
         hoveredRows = session.rowGeneration
+        landed = false
         if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
             exitChild(at: nil)
             hoverAfterScroll(childPointer)
@@ -386,7 +391,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
-        if let next = [wake, due, swiping || scrolling ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
+        if let next = [wake, due, swiping || scrolling || !slides.isEmpty ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
 
     var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
@@ -1756,6 +1761,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func apply(_ step: ScrollStep, to e: Element, fromAction: Bool = false) {
         if !fromAction { scrollActions.cancel(e) }
+        slides[ObjectIdentifier(e)] = nil
+        _ = e.takeRevealAnimation()
         if step.axis == .vertical {
             e.scrollOffset.y = CGFloat(step.newOffset)
             e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
@@ -2843,7 +2850,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
-            guard scroll.kind.isScroll, pages || !scroll.isPager, let back = window(scroll).inverse else { continue }
+            guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
+            land(scroll)
+            guard let back = window(scroll).inverse else { continue }
             let frame = window(e).then(back).bounds(part ?? CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
             let top = max(0, scroll.contentInsetTop), bottom = size.height - max(0, scroll.contentInsetBottom)
             let room = top < bottom ? (top: top, bottom: bottom) : (top: 0, bottom: size.height)

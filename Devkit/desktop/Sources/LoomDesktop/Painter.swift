@@ -44,6 +44,7 @@ final class Painter {
     var hostMenu: HostMenu?
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
+    private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     private(set) var wake: Double?
@@ -82,6 +83,7 @@ final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
         (showsGuarded, isGuarded) = (false, false)
+        strips.removeAll(keepingCapacity: true)
         presses.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
         animations.begin(at: time, size: size, tracking: followsPointer)
@@ -295,6 +297,10 @@ final class Painter {
             if look.groups, glass.enabled { group(e, c) }
             let scrolls = e.kind.isScroll
             if e.isPager, e.pagerOffset == 0 { e.pagerKeep = -1 }
+            if e.kind == .hscroll {
+                strips.append(e.link)
+                _ = e.takeRevealAnimation()
+            }
             if look.clips || scrolls {
                 func descend(_ clipped: Canvas, _ area: Area) {
                     var inner = clipped
