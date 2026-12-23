@@ -78,6 +78,30 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "footer").frame.minY, 50)
     }
 
+    func testGridCellsWithAFrameKeepTheirSize() throws {
+        let root = try layout("""
+        Grid(columns: 2, spacing: 10) {
+            Circle().frame(width: 28, height: 28).id("dot")
+            Text("Short").frame(height: 20).id("short")
+            Rect().frame(width: "50%", height: 40).id("half")
+            Rect().frame(height: 60).margin(h: 5).id("tall")
+            Text("Free").id("free")
+            Rect().frame(width: 150, height: 30).id("wide")
+            Rect().frame(width: "100%", height: "infinity").id("filling")
+            Rect().frame(width: 20, height: 24).id("small")
+        }.frame(width: 210)
+        """, CGSize(width: 210, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "dot").frame, CGRect(x: 0, y: 0, width: 28, height: 28))
+        XCTAssertEqual(find(root, "short").frame, CGRect(x: 110, y: 0, width: 100, height: 20))
+        XCTAssertEqual(find(root, "half").frame, CGRect(x: 0, y: 38, width: 50, height: 40))
+        XCTAssertEqual(find(root, "tall").frame, CGRect(x: 115, y: 38, width: 90, height: 60))
+        XCTAssertEqual(find(root, "free").frame, CGRect(x: 0, y: 108, width: 100, height: 30))
+        XCTAssertEqual(find(root, "wide").frame, CGRect(x: 110, y: 108, width: 100, height: 30))
+        XCTAssertEqual(find(root, "filling").frame, CGRect(x: 0, y: 148, width: 100, height: 24))
+        XCTAssertEqual(find(root, "small").frame, CGRect(x: 110, y: 148, width: 20, height: 24))
+        XCTAssertEqual(root.frame.height, 172)
+    }
+
     func testWrapRemeasuresFillChildWhenMarginsForceANewRow() throws {
         let root = try layout("""
         Wrap(spacing: 4) {
