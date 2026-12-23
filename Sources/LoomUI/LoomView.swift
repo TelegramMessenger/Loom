@@ -4253,6 +4253,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         takeFocus(at: p)
         if e.kind == .slider {
+            let local = sliderLocal(e, p) ?? local
             sliderScrub = nil
             if e.style.knob != nil, e.style.lineWidth == nil, !e.style.vertical {
                 if event.clickCount == 2 {
@@ -4713,11 +4714,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
+    private func sliderLocal(_ e: Element, _ p: CGPoint) -> CGPoint? {
+        e.insetsLayer ? (e.renderObject as? BarLayer)?.convert(projectedPoint(fromView: p), from: content) : nil
+    }
+
     private func scrubValue(_ e: Element, _ local: CGPoint) -> Double {
         let fraction: Double
         if let l = e.renderObject as? BarLayer, let bar = l.linear {
             fraction = bar.scrubFraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale)
-        } else if let l = e.renderObject as? BarLayer, l.knobSize != nil {
+        } else if let l = e.renderObject as? BarLayer {
             fraction = Double(Float(l.knobFraction(atX: local.x)))
         } else {
             fraction = Double(Float(max(0, min(1, local.x / max(1, e.frame.width)))))
@@ -4732,8 +4737,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             scrubHoverValue = nil
             scrub(old, "hover", nil)
         }
-        guard let (e, local) = target else { return }
-        let v = scrubValue(e, local)
+        guard let p, let (e, local) = target else { return }
+        let v = scrubValue(e, sliderLocal(e, p) ?? local)
         if scrubHover === e, scrubHoverValue == v { return }
         scrubHover = e
         scrubHoverValue = v
@@ -4762,7 +4767,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             setSlider(e, e.style.minValue + Double(l.knobFraction(atX: local.x)) * (e.style.maxValue - e.style.minValue))
             return
         }
-        let w = max(1, e.frame.width)
+        let w = max(1, (e.renderObject as? CALayer)?.bounds.width ?? e.frame.width)
         var f = Double(max(0, min(1, local.x / w)))
         if e.style.lineWidth != nil { f = Double(Float(f)) }
         setSlider(e, e.style.minValue + f * (e.style.maxValue - e.style.minValue))
