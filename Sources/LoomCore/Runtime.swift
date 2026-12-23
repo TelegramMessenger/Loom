@@ -1905,6 +1905,7 @@ public final class LoomRuntime {
     private func parkLazyRow(_ row: Element, list: Element) {
         remove(row)
         dropGeometryTargets(in: row)
+        guard !document.hasAppearanceHandlers || !handlesAppearance(row) else { return }
         let id = ObjectIdentifier(list)
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(row)
@@ -1916,6 +1917,10 @@ public final class LoomRuntime {
         }
         parkedLazyRows[id] = pool
         if list.rowCount == 0 { discardParkedLazyRows(list) }
+    }
+
+    private func handlesAppearance(_ e: Element) -> Bool {
+        e.style.onAppear != nil || e.style.onDisappear != nil || e.children.contains(where: handlesAppearance)
     }
 
     private func noteLazyRowWindow(_ list: Element) {
