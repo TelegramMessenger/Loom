@@ -107,6 +107,17 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(wrapped.glyphs.map(\.range.location), [4, 5])
     }
 
+    func testNumbersKeepRightToLeftWordsInReadingOrder() {
+        func order(_ text: String) -> [Int] { content(text).breaker().rest(at: 0).glyphs.map(\.range.location) }
+        XCTAssertEqual(order("ab שלו 12 אב"), [0, 1, 2, 11, 10, 9, 7, 8, 6, 5, 4, 3])
+        XCTAssertEqual(order("12 שלו"), [5, 4, 3, 2, 0, 1])
+        XCTAssertEqual(order("שלו 12 ab"), [7, 8, 6, 4, 5, 3, 2, 1, 0])
+        XCTAssertEqual(order("שלו 1.5 25%"), [8, 9, 10, 7, 4, 5, 6, 3, 2, 1, 0])
+        XCTAssertEqual(order("שלו ab 12"), [4, 5, 6, 7, 8, 3, 2, 1, 0])
+        XCTAssertEqual(order("ab 12 cd"), Array(0..<8))
+        XCTAssertEqual(order("ab, 12."), Array(0..<7))
+    }
+
     func testTruncationKeepsTheAskedEnd() {
         let content = content("abcdefgh")
         let line = content.breaker().rest(at: 0)
