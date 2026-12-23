@@ -135,6 +135,25 @@ final class FastTreeTests: XCTestCase {
         }
     }
 
+    func testAppExpressionsKeepTheirStepBudgetAfterWarmUp() throws {
+        let doc = try LoomCompiler.compile("""
+        state kind = "none"
+        on scan(text) {
+            kind = regexMatches(text, "[0-9]+ (USD|EUR|GBP)$") ? "price" : regexMatches(text, "[a-z]+@[a-z]+[.]com$") ? "mail" : "text"
+        }
+        VStack { Text(kind) }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        let message = Value.string(String(repeating: "Lorem ipsum dolor sit amet. ", count: 90) + "write to someone@example.com")
+        for round in 0..<400 {
+            rt.handle("scan", [message])
+            XCTAssertEqual(rt.value(of: "kind"), .string("mail"), "round \(round)")
+            rt.handle("scan", [.string("12 USD")])
+            XCTAssertEqual(rt.value(of: "kind"), .string("price"), "round \(round)")
+        }
+    }
+
     func testIntegerFastPathMatchesTheGeneralOperators() {
         let edge = [0, 1, -1, 2, 3, -3, 7, -7, Int.max, Int.min, Int.max - 1, Int.min + 1, (1 << 53) + 1, (1 << 53), -(1 << 53) - 1, 1 << 62]
         let ops: [BinaryOp] = [.add, .sub, .mul, .div, .mod, .eq, .ne, .lt, .le, .gt, .ge, .and, .or, .coalesce]

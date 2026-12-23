@@ -2307,6 +2307,14 @@ public final class LoomRuntime {
         return t
     }
 
+    private func runTree(_ tree: FastTree, _ locals: ValueBuffer) -> Value {
+        let start = VM.stepLimit - Swift.max(VM.stepLimit, LoomRuntimeLimits.appExpressionSteps)
+        var steps = start
+        let value = tree.eval(slots, locals, tree.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
+        work += steps - start
+        return value
+    }
+
     private static let treeWarm = 256
     private static let fuseAfter: UInt8 = 16
 
@@ -3763,21 +3771,11 @@ public final class LoomRuntime {
         if stats.evaluations > LoomRuntime.treeWarm {
             if treeState.isEmpty { treeState = [UInt8](repeating: 0, count: exprs.count) }
             let state = treeState[i]
-            if state == LoomRuntime.treeReady, let t = trees[i] {
-                var steps = 0
-                let r = t.eval(slots, locals, t.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
-                work += steps
-                return r
-            }
+            if state == LoomRuntime.treeReady, let t = trees[i] { return runTree(t, locals) }
             if state < LoomRuntime.treeAfter {
                 setTreeState(i, state + 1)
             } else if state == LoomRuntime.treeAfter {
-                if let t = buildTree(i) {
-                    var steps = 0
-                    let r = t.eval(slots, locals, t.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
-                    work += steps
-                    return r
-                }
+                if let t = buildTree(i) { return runTree(t, locals) }
                 fuse(from: i)
             }
         }
