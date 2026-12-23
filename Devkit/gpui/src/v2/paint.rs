@@ -106,7 +106,12 @@ impl State {
         let shape = self.shape(item);
         let [x, y, w, h] = floats(p, 48);
         let opacity = scalar(p, 64).clamp(0., 1.);
-        if shape.bounds.is_empty() || w <= 0. || h <= 0. || opacity <= 0. {
+        if shape.bounds.is_empty()
+            || !shape.bounds.intersects(&self.clip)
+            || w <= 0.
+            || h <= 0.
+            || opacity <= 0.
+        {
             return;
         }
         let image = item.image.unwrap();
@@ -138,7 +143,7 @@ impl State {
             let (x0, x1) = edges(&kept.x, full[0], left, width, shape.bounds.left(), shape.bounds.size.width);
             let (y0, y1) = edges(&kept.y, full[1], top, height, shape.bounds.top(), shape.bounds.size.height);
             state = self.with_content_mask(rect(x0, y0, x1 - x0, y1 - y0));
-            if state.clip.is_empty() {
+            if state.clip.is_empty() || !shape.bounds.intersects(&state.clip) {
                 return;
             }
         }
@@ -161,7 +166,7 @@ impl State {
         let (sx, sy) = (m.sx * w / wide, m.sy * h / tall);
         let content_mask = self.mask();
         let glyphs = item.text.unwrap();
-        scene.push_layer();
+        let mut opened = false;
         for glyph in glyphs.iter() {
             let tile = glyph.mask.tile;
             let bounds = rect(
@@ -172,6 +177,10 @@ impl State {
             );
             if !bounds.intersects(&self.clip) {
                 continue;
+            }
+            if !opened {
+                scene.push_layer();
+                opened = true;
             }
             if tile.texture_id.kind == AtlasTextureKind::Polychrome {
                 let shape = Shape {
@@ -192,8 +201,10 @@ impl State {
                 });
             }
         }
-        scene.pop_layer();
-        retained.push(glyphs.clone());
+        if opened {
+            scene.pop_layer();
+            retained.push(glyphs.clone());
+        }
     }
 
     fn paint_drop_shadows(self, scene: &mut Scene, shape: Shape, p: &[u8]) {
@@ -212,6 +223,9 @@ impl State {
         let blur_radius = Px(groups::shadow_sigma(blur.max(0.) * scale));
         let color = rgba(color).opacity(self.alpha).into();
         if blur_radius.0 == 0. {
+            if !shape_bounds.intersects(&self.clip) {
+                return;
+            }
             scene.insert_primitive(Quad {
                 order: 0,
                 bounds: shape_bounds,
@@ -224,10 +238,14 @@ impl State {
                 border_color: Default::default(),
             });
         } else {
+            let bounds = shape_bounds.dilate(blur_radius * 3.);
+            if !bounds.intersects(&self.clip) {
+                return;
+            }
             scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
-                bounds: shape_bounds.dilate(blur_radius * 3.),
+                bounds,
                 corner_radii: Default::default(),
                 content_mask: self.mask(),
                 color,
@@ -259,6 +277,9 @@ impl State {
             return;
         }
         self.paint_drop_shadows(scene, shape, p);
+        if !shape.bounds.intersects(&self.clip) {
+            return;
+        }
         let (fill, border) = (word(p, 32), word(p, 40));
         let width = scalar(p, 36).max(0.) * self.matrix.sx.min(self.matrix.sy);
         if fill & 255 == 0 && (width == 0. || border & 255 == 0) {

@@ -78,6 +78,15 @@ fn shown<T: Default>(f: impl FnOnce(&Content) -> T) -> T {
     player(|p| f(&p.shown)).unwrap_or_default()
 }
 
+fn replace_str(dst: &mut String, src: &str) -> bool {
+    if dst == src {
+        return false;
+    }
+    dst.clear();
+    dst.push_str(src);
+    true
+}
+
 impl Content {
     fn metadata(&self) -> Fields {
         let mut fields = Fields::from([("mpris:trackid", Value::from(self.track.clone()))]);
@@ -93,20 +102,76 @@ impl Content {
         fields
     }
 
-    fn changes(&self, old: &Content) -> Fields {
+    fn apply(
+        &mut self,
+        status: &str,
+        rate: f64,
+        track: &str,
+        length: Option<i64>,
+        title: &str,
+        artists: Vec<String>,
+        next: bool,
+        previous: bool,
+        seek: bool,
+    ) -> Fields {
         let mut fields = Fields::new();
-        if self.status != old.status {
+        if replace_str(&mut self.status, status) {
             fields.insert("PlaybackStatus", self.status.clone().into());
         }
-        if self.rate != old.rate {
-            fields.extend([("Rate", self.rate.into()), ("MinimumRate", self.rate.min(1.0).into()), ("MaximumRate", self.rate.max(1.0).into())]);
+        if self.rate != rate {
+            self.rate = rate;
+            fields.extend([
+                ("Rate", rate.into()),
+                ("MinimumRate", rate.min(1.0).into()),
+                ("MaximumRate", rate.max(1.0).into()),
+            ]);
         }
-        if (&self.track, self.length, &self.title, &self.artists) != (&old.track, old.length, &old.title, &old.artists) {
+        let track_changed = if self.track.as_str() == track {
+            false
+        } else {
+            let parsed = OwnedObjectPath::try_from(track)
+                .unwrap_or_else(|_| ObjectPath::from_static_str_unchecked(NO_TRACK).into());
+            let changed = parsed != self.track;
+            self.track = parsed;
+            changed
+        };
+        let length_changed = self.length != length;
+        if length_changed {
+            self.length = length;
+        }
+        let title_changed = replace_str(&mut self.title, title);
+        let artists_changed = self.artists != artists;
+        self.artists = artists;
+        if track_changed || length_changed || title_changed || artists_changed {
             fields.insert("Metadata", self.metadata().into());
         }
-        let flags = [("CanGoNext", self.next, old.next), ("CanGoPrevious", self.previous, old.previous), ("CanSeek", self.seek, old.seek)];
-        fields.extend(flags.into_iter().filter(|(_, new, old)| new != old).map(|(name, new, _)| (name, new.into())));
+        for (name, field, value) in [
+            ("CanGoNext", &mut self.next, next),
+            ("CanGoPrevious", &mut self.previous, previous),
+            ("CanSeek", &mut self.seek, seek),
+        ] {
+            if *field != value {
+                *field = value;
+                fields.insert(name, value.into());
+            }
+        }
         fields
+    }
+
+    #[cfg(test)]
+    fn changes(&self, old: &Content) -> Fields {
+        let mut updated = old.clone();
+        updated.apply(
+            &self.status,
+            self.rate,
+            self.track.as_str(),
+            self.length,
+            &self.title,
+            self.artists.clone(),
+            self.next,
+            self.previous,
+            self.seek,
+        )
     }
 }
 
@@ -307,12 +372,19 @@ pub fn loom_player_artist(name: char_p::Ref<'_>) {
 
 #[ffi_export]
 pub fn loom_player_publish(status: char_p::Ref<'_>, rate: f64, track: char_p::Ref<'_>, length: i64, title: char_p::Ref<'_>, next: bool, previous: bool, seek: bool) {
-    let track = OwnedObjectPath::try_from(track.to_string()).unwrap_or_else(|_| Content::default().track);
     let Some(Some((connection, changes))) = player(|p| {
         let artists = std::mem::take(&mut p.artists);
-        let new = Content { status: status.to_string(), rate, track, length: (length >= 0).then_some(length), title: title.to_string(), artists, next, previous, seek };
-        let changes = new.changes(&p.shown);
-        p.shown = new;
+        let changes = p.shown.apply(
+            status.to_str(),
+            rate,
+            track.to_str(),
+            (length >= 0).then_some(length),
+            title.to_str(),
+            artists,
+            next,
+            previous,
+            seek,
+        );
         (p.exported && !changes.is_empty()).then(|| (p.connection.clone(), changes))
     }) else {
         return;
@@ -401,5 +473,60 @@ mod tests {
         controls.set_position(ObjectPath::try_from("/a").unwrap(), 7);
         assert!(controls.open_uri("file:///a").is_err());
         assert_eq!(*EVENTS.lock().unwrap(), [(PLAY_PAUSE, 0), (SEEK, -5), (SET_POSITION, 7)]);
+    }
+
+    #[test]
+    fn apply_reuses_buffers_and_announces_only_changes() {
+        let mut content = Content::default();
+        content.status.reserve(32);
+        content.title.reserve(32);
+        let status_ptr = content.status.as_ptr();
+        let title_ptr = content.title.as_ptr();
+        assert!(content
+            .apply("Stopped", 1.0, NO_TRACK, None, "", Vec::new(), false, false, false)
+            .is_empty());
+        assert_eq!(content.status.as_ptr(), status_ptr);
+        assert_eq!(content.title.as_ptr(), title_ptr);
+        let changed = content.apply(
+            "Playing",
+            1.0,
+            "/org/telegram/desktop/track/2",
+            Some(42),
+            "Track",
+            vec!["Artist".into()],
+            true,
+            false,
+            false,
+        );
+        assert_eq!(names(changed), ["CanGoNext", "Metadata", "PlaybackStatus"]);
+        assert_eq!(content.status.as_ptr(), status_ptr);
+        assert_eq!(content.title.as_ptr(), title_ptr);
+        assert!(content
+            .apply(
+                "Playing",
+                1.0,
+                "/org/telegram/desktop/track/2",
+                Some(42),
+                "Track",
+                vec!["Artist".into()],
+                true,
+                false,
+                false,
+            )
+            .is_empty());
+        assert!(content
+            .apply(
+                "Playing",
+                1.0,
+                "invalid",
+                Some(42),
+                "Track",
+                vec!["Artist".into()],
+                true,
+                false,
+                false,
+            )
+            .contains_key("Metadata"));
+        assert_eq!(content.track.as_str(), NO_TRACK);
     }
 }

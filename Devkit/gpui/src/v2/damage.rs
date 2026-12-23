@@ -81,6 +81,7 @@ pub(super) fn between(
     };
     let mut gone = Vec::<Range<usize>>::new();
     let mut fresh = Vec::<Range<usize>>::new();
+    let mut changed = false;
     let end = Run {
         old: old.items.len(),
         new: new.items.len(),
@@ -101,20 +102,34 @@ pub(super) fn between(
         }
         old.items[i..last].iter().for_each(|item| dirty.add(item.world));
         new.items[j..until].iter().for_each(|item| dirty.add(item.world));
-        gone.push(i..last);
-        fresh.push(j..until);
+        if i < last {
+            changed = true;
+            if old.casts {
+                gone.push(i..last);
+            }
+        }
+        if j < until {
+            changed = true;
+            if new.casts {
+                fresh.push(j..until);
+            }
+        }
         for k in 0..run.count {
             let (i, j) = (run.old + k, run.new + k);
             if !stays(old, i, new, j) {
                 dirty.add(old.items[i].world);
                 dirty.add(new.items[j].world);
-                gone.push(i..i + 1);
-                fresh.push(j..j + 1);
+                changed = true;
+                if old.casts {
+                    gone.push(i..i + 1);
+                }
+                if new.casts {
+                    fresh.push(j..j + 1);
+                }
             }
         }
         (a, b) = (run.old + run.count, run.new + run.count);
     }
-    let changed = gone.iter().chain(&fresh).any(|part| !part.is_empty());
     if changed && (old.reads_below || new.reads_below) {
         return Damage::Full;
     }

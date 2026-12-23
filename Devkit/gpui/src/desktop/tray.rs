@@ -78,27 +78,45 @@ fn owned(value: impl Into<Value<'static>>) -> Option<OwnedValue> {
     value.into().try_into().ok()
 }
 
+fn replace_str(dst: &mut String, src: &str) -> bool {
+    if dst == src {
+        return false;
+    }
+    dst.clear();
+    dst.push_str(src);
+    true
+}
+
 impl Content {
     fn children(&self, parent: i32) -> impl Iterator<Item = &Row> {
         self.rows.iter().filter(move |row| row.parent == parent)
     }
 
     fn properties(&self, id: i32) -> Option<Properties> {
-        let mut fields = Vec::new();
+        let mut properties = Properties::with_capacity(6);
+        let mut insert = |name: &str, value: Option<OwnedValue>| {
+            if let Some(value) = value {
+                properties.insert(name.to_owned(), value);
+            }
+        };
         if id != 0 {
             let row = self.rows.iter().find(|row| row.id == id)?;
             match &row.label {
-                None => fields.push(("type", owned("separator"))),
-                Some(label) => fields.extend([("label", owned(label.clone())), ("enabled", owned(row.enabled))]),
+                None => insert("type", owned("separator")),
+                Some(label) => {
+                    insert("label", owned(label.clone()));
+                    insert("enabled", owned(row.enabled));
+                }
             }
             if row.checked {
-                fields.extend([("toggle-type", owned("checkmark")), ("toggle-state", owned(1i32))]);
+                insert("toggle-type", owned("checkmark"));
+                insert("toggle-state", owned(1i32));
             }
         }
         if id == 0 || self.children(id).next().is_some() {
-            fields.push(("children-display", owned("submenu")));
+            insert("children-display", owned("submenu"));
         }
-        Some(fields.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))).collect())
+        Some(properties)
     }
 
     fn layout(&self, parent: i32, depth: i32) -> Option<(i32, Properties, Vec<OwnedValue>)> {
@@ -331,22 +349,26 @@ pub fn loom_tray_command(id: i32, parent: i32, label: char_p::Ref<'_>, checked: 
 
 #[ffi_export]
 pub fn loom_tray_publish(id: char_p::Ref<'_>, title: char_p::Ref<'_>, icon: char_p::Ref<'_>, tooltip: char_p::Ref<'_>) {
-    let Some((connection, old, new, revision)) = tray(|t| {
+    let Some((connection, icon_changed, tooltip_changed, rows_changed, revision)) = tray(|t| {
         let rows = std::mem::take(&mut t.staged);
-        let new = Content { id: id.to_string(), title: title.to_string(), icon: icon.to_string(), tooltip: tooltip.to_string(), rows };
-        let old = std::mem::replace(&mut t.shown, new.clone());
+        replace_str(&mut t.shown.id, id.to_str());
+        replace_str(&mut t.shown.title, title.to_str());
+        let icon_changed = replace_str(&mut t.shown.icon, icon.to_str());
+        let tooltip_changed = replace_str(&mut t.shown.tooltip, tooltip.to_str());
+        let rows_changed = t.shown.rows != rows;
+        t.shown.rows = rows;
         t.revision = t.revision.wrapping_add(1);
-        t.name.is_some().then(|| (t.connection.clone(), old, new, t.revision))
+        t.name.is_some().then(|| (t.connection.clone(), icon_changed, tooltip_changed, rows_changed, t.revision))
     })
     .flatten() else {
         return;
     };
-    let changed = [("NewIcon", old.icon != new.icon), ("NewToolTip", old.tooltip != new.tooltip)];
+    let changed = [("NewIcon", icon_changed), ("NewToolTip", tooltip_changed)];
     let sent = changed
         .into_iter()
         .filter(|(_, changed)| *changed)
         .try_for_each(|(signal, _)| connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, signal, &()))
-        .and_then(|()| if old.rows == new.rows { Ok(()) } else { connection.emit_signal(None::<&str>, MENU_PATH, MENU, "LayoutUpdated", &(revision, 0i32)) });
+        .and_then(|()| if !rows_changed { Ok(()) } else { connection.emit_signal(None::<&str>, MENU_PATH, MENU, "LayoutUpdated", &(revision, 0i32)) });
     if let Err(e) = sent {
         eprintln!("Loom tray: {e}");
     }
@@ -441,5 +463,17 @@ mod tests {
         assert!(nested(0, 0).unwrap().is_empty());
         assert_eq!(nested(9, -1).unwrap(), [0]);
         assert_eq!(nested(1, -1), None);
+    }
+
+    #[test]
+    fn replace_str_reuses_buffer_and_reports_changes() {
+        let mut value = String::with_capacity(32);
+        value.push_str("alpha");
+        let ptr = value.as_ptr();
+        assert!(!replace_str(&mut value, "alpha"));
+        assert_eq!(value.as_ptr(), ptr);
+        assert!(replace_str(&mut value, "beta"));
+        assert_eq!(value, "beta");
+        assert_eq!(value.as_ptr(), ptr);
     }
 }

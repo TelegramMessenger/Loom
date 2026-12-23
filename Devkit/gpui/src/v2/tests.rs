@@ -2659,3 +2659,94 @@ fn a_group_shadow_follows_the_corner_curve() {
         assert!(close(&continuous, &frame(op, CONTINUOUS, true), 1), "opcode {op}");
     }
 }
+
+#[test]
+fn draw_if_needed_restores_observer_without_chaining() {
+    let mut s = surface(64, 64);
+    let observer: gpui_renderer_metal::FrameObserver = Arc::new(|_| {});
+    let weak = Arc::downgrade(&observer);
+    s.renderer.observer = Some(observer.clone());
+    let mut list = List::new();
+    list.quad([0., 0., 16., 16.], BLUE);
+    s.prepare(&[&list.finish()]).unwrap();
+    for _ in 0..5 {
+        s.pending = Damage::Full;
+        s.draw_if_needed();
+        assert_eq!(weak.strong_count(), 2);
+        assert!(
+            s.renderer
+                .observer
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &observer))
+        );
+    }
+    s.pending = Damage::None;
+    s.draw_if_needed();
+    assert_eq!(weak.strong_count(), 2);
+    assert!(
+        s.renderer
+            .observer
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &observer))
+    );
+    drop(observer);
+    s.renderer.observer = None;
+    assert_eq!(weak.strong_count(), 0);
+}
+
+#[test]
+fn offscreen_primitives_and_text_are_culled_by_clip() {
+    let mut list = List::new();
+    list.upload(1);
+    list.push(
+        17,
+        &[1, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE],
+    );
+    list.push(19, &[1, 0, 1, 0, 1, 1, 0, F(0.), F(0.), WHITE]);
+    list.quad([200., 200., 24., 24.], RED);
+    list.push(
+        3,
+        &[
+            F(200.), F(200.), F(24.), F(24.),
+            0, 0, 0, 0,
+            0, F(4.), WHITE,
+            F(0.), F(0.), F(0.), F(0.), 0x000000ff,
+        ],
+    );
+    list.push(
+        3,
+        &[
+            F(200.), F(200.), F(24.), F(24.),
+            0, 0, 0, 0,
+            0, 0, 0,
+            F(0.), F(0.), F(10.), F(0.), 0x000000ff,
+        ],
+    );
+    list.image(1, 200., 200.);
+    list.push(21, &[1, 0, 1, 0, F(200.), F(200.), F(4.), F(4.), F(4.), F(4.), F(1.)]);
+    let mut s = surface(64, 64);
+    s.prepare(&[&list.finish()]).unwrap();
+    assert!(s.scene.quads.is_empty());
+    assert!(s.scene.shadows.is_empty());
+    assert!(s.scene.polychrome_sprites.is_empty());
+    assert!(s.scene.monochrome_sprites.is_empty());
+
+    let mut reaching = List::new();
+    reaching.push(
+        3,
+        &[
+            F(70.), F(10.), F(20.), F(20.),
+            0, 0, 0, 0,
+            RED, 0, 0,
+            F(0.), F(0.), F(20.), F(0.), 0x000000ff,
+        ],
+    );
+    reaching.push(17, &[1, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE]);
+    reaching.push(19, &[1, 0, 1, 0, 1, 1, 0, F(0.), F(0.), WHITE]);
+    reaching.push(21, &[1, 0, 1, 0, F(8.), F(8.), F(4.), F(4.), F(4.), F(4.), F(1.)]);
+    let mut s = surface(64, 64);
+    s.prepare(&[&reaching.finish()]).unwrap();
+    assert!(s.scene.quads.is_empty());
+    assert_eq!(s.scene.shadows.len(), 1);
+    assert_eq!(s.scene.monochrome_sprites.len(), 1);
+}
