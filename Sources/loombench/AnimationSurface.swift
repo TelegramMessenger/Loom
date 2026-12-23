@@ -18,6 +18,8 @@ final class AnimationSurface {
     private var hasFrame = false
     var deviceID: UInt64 { texture.device.registryID }
 
+    static func makeLayer() -> CALayer { CALayer() }
+
     init(width: Int, height: Int) throws {
         guard (1...16384).contains(width), (1...16384).contains(height) else {
             throw SurfaceError("Invalid Metal surface size \(width) × \(height)")
