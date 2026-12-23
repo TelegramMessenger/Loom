@@ -72,6 +72,10 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
+        if name == "menu" {
+            if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
+            return
+        }
         if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true || Int(code) >= Screen.editKeys.count { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }

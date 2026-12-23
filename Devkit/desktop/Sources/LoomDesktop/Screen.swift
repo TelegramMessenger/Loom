@@ -1675,6 +1675,21 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         showMenu(e, action, local, p)
     }
 
+    func openFocusedMenu() {
+        hideTooltips()
+        guard painter.menu == nil, painter.hostMenu == nil else { return }
+        if let child = keyboardChild { return child.openFocusedMenu() }
+        guard let e = painter.field?.element ?? painter.timeEntry?.element ?? focused, !isBusy(e) else { return }
+        if let field = painter.field, !KeyEntry.holds(e), !Self.opensMenu(e) {
+            guard let caret = caret(field.session, field.edit.caret..<field.edit.caret), let p = placement.inverse?.apply(CGPoint(x: caret.minX, y: caret.maxY)) else { return }
+            return editMenu(e, p, placing: false)
+        }
+        let p = window(e).apply(CGPoint(x: e.frame.width / 2, y: e.frame.height / 2))
+        guard let owner = Self.chain(e).first(where: Self.opensMenu), let action = owner.style.onMenu, !isBusy(owner), !yields(owner, at: p),
+              let local = window(owner).inverse?.apply(p) else { return }
+        showMenu(owner, action, local, p)
+    }
+
     private func showMenu(_ e: Element, _ action: Int32, _ local: CGPoint, _ p: CGPoint) {
         var arguments: [Value] = []
         if e.style.menuPoint {
@@ -1718,13 +1733,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    private func editMenu(_ e: Element, _ p: CGPoint) {
+    private func editMenu(_ e: Element, _ p: CGPoint, placing: Bool = true) {
         hideTooltips()
         painter.selection = nil
         focus(e, notify: false)
         guard let field = painter.field, field.element === e else { return }
         settle(field)
-        if !field.edit.selection.contains(character(e, field, under: p)) { field.place(spot(e, field, p)) }
+        if placing, !field.edit.selection.contains(character(e, field, under: p)) { field.place(spot(e, field, p)) }
         onFieldSync?(field, true)
         let edit = field.edit
         var enabled: Set<EditMenu.Command> = [.paste]
@@ -2694,7 +2709,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     static let editKeys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
-    static let keys = editKeys + "bdefghijklmnopqrstuwy0123456789".map(String.init)
+    static let keys = editKeys + "bdefghijklmnopqrstuwy0123456789".map(String.init) + ["menu"]
     private static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
