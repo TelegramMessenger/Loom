@@ -4522,12 +4522,18 @@ public final class LoomRuntime {
             pass += 1
             var batch: [ValueChange] = []
             swap(&batch, &valueChanges)
-            for change in batch where change.element.parent != nil || change.element === root {
+            for change in batch where isInTree(change.element) {
                 perform(action: change.action, on: change.element, arguments: [change.new, change.old])
             }
             applyChangedSlots()
         }
         valueChanges.removeAll()
+    }
+
+    private func isInTree(_ e: Element) -> Bool {
+        var top = e
+        while let parent = top.parent { top = parent }
+        return top === root
     }
 
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
@@ -4559,8 +4565,8 @@ public final class LoomRuntime {
             let outerChanges = activeSlotChanges
             activeSlotChanges.formUnion(changed)
             lazyRowRetirementChanges?.slots.formUnion(changed)
-            runSelectors(changed)
             update(root, changed: changed, localsChanged: false)
+            runSelectors(changed)
             activeSlotChanges = outerChanges
             discardParkedLazyRows(reading: changed)
             if hasFlushListOps {
