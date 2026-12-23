@@ -133,6 +133,24 @@ pub extern "C" fn loom_clip_pop() {
         s.clips.pop();
     });
 }
+
+#[cfg(test)]
+mod culling_tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_outside_the_clip_takes_no_room_in_the_atlas() {
+        let mut stage = Stage::default();
+        stage.begin([100, 100], 1.);
+        let data = vec![255; SIDE * SIDE];
+        let side = SIDE as f32;
+        stage.mask([0., 500., side, side], [1.; 4], &data);
+        stage.mask([0., 0., 10., 10.], [1.; 4], &data[..100]);
+        let drawn: Vec<Rect> = stage.items.iter().map(|item| item[0]).collect();
+        assert_eq!(drawn, [[0., 0., 10., 10.]]);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_gradient(angle: f32) {
     stage(|s| {
