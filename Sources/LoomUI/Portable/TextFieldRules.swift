@@ -38,13 +38,6 @@ struct LoomAllowRule {
     }
 }
 
-enum LoomSingleLine {
-    static func joined(_ text: String) -> String? {
-        guard text.contains(where: \.isNewline) else { return nil }
-        return text.split(whereSeparator: \.isNewline).joined(separator: " ")
-    }
-}
-
 enum LoomFieldLines {
     static func count(filling height: CGFloat, lineHeight: CGFloat, limit: Int) -> Int {
         min(max(1, Int((height / max(1, lineHeight)).rounded())), max(1, limit))

@@ -74,7 +74,7 @@ extension MetalGlassLook {
     }
 
     static func of(_ e: Element, _ palette: Palette, keyWindow: Bool, pressed: Bool) -> GlassLook? {
-        let value = e.style.backdrop
+        let value = e.glassBackdrop
         guard isGlass(value) else { return nil }
         return GlassLook(value, cornerRadius: e.style.cornerRadius, dark: appearance(value, palette), keyWindow: keyWindow, interacting: pressed && interactive(e)) { named, alpha in
             let ink = Self.tint(named, palette, alpha: alpha)

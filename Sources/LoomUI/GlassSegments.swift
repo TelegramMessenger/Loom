@@ -367,10 +367,9 @@ final class SegmentsLayer: LoomLayer {
         let allowsNoSelection = s.overlapping || s.value == -1
         let index = allowsNoSelection ? LoomSegmentSelection.exactIndex(of: s.value, count: next.titles.count)
             : LoomSegmentSelection.nearestIndex(of: s.value, count: next.titles.count)
-        let dark = LoomSurfaceValues.field(s.backdrop, "appearance")?.text == "dark"
-        let tinted = LoomSegmentsGeometry.isTinted(s.backdrop)
-        let color = dark || tinted ? LoomTheme.rgb(0xFFFFFF) : theme.color(.token("text"), default: "text")
-        let tint = color.copy(alpha: LoomSegmentsContent<CGColor>.tintAlpha(tinted: tinted, dark: dark || theme.isDark)) ?? color
+        let inks = LoomSegmentsInks(backdrop: s.backdrop, darkTheme: theme.isDark)
+        let color = inks.isWhite ? LoomTheme.rgb(0xFFFFFF) : theme.color(.token("text"), default: "text")
+        let tint = color.copy(alpha: inks.pillAlpha) ?? color
         next.ink = color
         next.inactiveInk = next.compactStyle.map { theme.color($0.inactiveText, default: "secondary") }
         let change = content.update(to: next, index: index, selected: selectedIndex, isTracking: isTracking)

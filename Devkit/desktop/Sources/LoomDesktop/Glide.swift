@@ -161,11 +161,10 @@ extension Screen {
     }
 
     func swipe(_ pager: Element, to x: CGFloat) {
-        let width = pager.frame.width - pager.style.padding.horizontal
+        let width = pager.pageWidth
         guard width > 0 else { return }
         let selected = pager.selectedPage, id = ObjectIdentifier(pager)
-        let delta = x - LayoutEngine.pagerRest(pager, page: selected, width: width)
-        let offset = max(-width, min(width, pager.rightToLeft ? delta : -delta))
+        let offset = max(-width, min(width, pager.pagerOffset(showing: x)))
         var swipe = pageSwipes[id] ?? PageSwipe(pager, width: width)
         swipe.cancel()
         swipe.samples.append(LoomPagingState.Sample(timestamp: clock.now, delta: Double(offset - pager.pagerOffset)))

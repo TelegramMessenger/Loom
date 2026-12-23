@@ -16,7 +16,7 @@ struct Options {
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
                        [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
-                       [--shot out.png] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
+                       [--shot out.png] [--element id] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
@@ -36,6 +36,7 @@ struct Options {
     var size: CGSize?
     var scale = 2.0
     var shot: String?
+    var element: String?
     var steps: [Step] = []
     var verbose = false
     var bench: String?
@@ -122,6 +123,7 @@ struct Options {
                 size = CGSize(width: v[0], height: v[1])
             case "--scale": scale = try numbers(value, 1, argument)[0]
             case "--shot": shot = value
+            case "--element": element = value
             case "--click": let v = try numbers(value, 2, argument); steps.append(.click(v[0], v[1]))
             case "--tap": steps.append(.tap(value))
             case "--select": let v = try numbers(value, 5, argument); steps.append(.select(CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[3]), clicks: UInt32(max(1, min(3, v[4])))))
@@ -157,6 +159,7 @@ struct Options {
             default: throw Failure("unknown option \(argument)\n" + Self.usage)
             }
         }
+        if element != nil, shot == nil { throw Failure("--element needs --shot") }
         home = screen == nil && bench == nil
         if let screen {
             self.screen = URL(fileURLWithPath: screen)

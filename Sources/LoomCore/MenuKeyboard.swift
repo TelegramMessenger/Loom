@@ -8,9 +8,13 @@ public struct LoomMenuKeyPress {
     let returnKey: LoomMenuNavigation.ReturnKey?
     let shortcut: String?
 
-    public init(key: String?) {
-        self.init(key: key, characters: "", command: false, isRepeat: false,
-                  returnKey: LoomMenuNavigation.ReturnKey(control: false, option: false, shift: false, command: false), shortcut: nil)
+    public init(key: String?, modifiers: LoomModifierFlags = [], isRepeat: Bool = false) {
+        self.init(key: key, characters: "", command: modifiers.contains(.command), isRepeat: isRepeat, returnKey: LoomMenuNavigation.ReturnKey(modifiers), shortcut: nil)
+    }
+
+    public init(command characters: String) {
+        self.init(key: nil, characters: characters, command: true, isRepeat: false, returnKey: nil,
+                  shortcut: LoomMenuNavigation.commandKey(characters: characters, fallback: nil))
     }
 
     package init(key: String?, characters: String, command: Bool, isRepeat: Bool, returnKey: LoomMenuNavigation.ReturnKey?, shortcut: String?) {

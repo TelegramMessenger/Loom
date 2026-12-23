@@ -1,5 +1,4 @@
 import LoomCore
-@testable import LoomUI
 import XCTest
 
 final class RasterPlanTests: XCTestCase {
@@ -42,5 +41,22 @@ final class RasterPlanTests: XCTestCase {
         XCTAssertNil(LoomRasterPlan(CGRect(x: 2e9, y: 0, width: 10, height: 10), scale: 1, flipped: false))
         XCTAssertNil(LoomRasterPlan(CGRect(x: 0, y: 0, width: CGFloat(LoomRuntimeLimits.bitmapSide + 1), height: 10), scale: 1, flipped: false))
         XCTAssertNil(LoomRasterPlan(CGRect(x: 0, y: 0, width: CGFloat.nan, height: 10), scale: 1, flipped: false))
+    }
+
+    func testACutCoversEveryPixelItTouches() {
+        let canvas = CGSize(width: 100, height: 50)
+        XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: 10, y: 20, width: 30, height: 5), from: canvas, scale: 2), .init(x: 20, y: 40, width: 60, height: 10))
+        XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: 10.3, y: 20.7, width: 1, height: 1), from: canvas, scale: 1), .init(x: 10, y: 20, width: 2, height: 2))
+        XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: 0.1 + 0.2, y: 0, width: 0.7, height: 1), from: canvas, scale: 10), .init(x: 3, y: 0, width: 7, height: 10))
+    }
+
+    func testACutStaysInsideTheCanvas() {
+        let canvas = CGSize(width: 100, height: 50)
+        XCTAssertEqual(LoomRasterPlan.cut(CGRect(x: -20, y: 40, width: 500, height: 500), from: canvas, scale: 1), .init(x: 0, y: 40, width: 100, height: 10))
+        XCTAssertNil(LoomRasterPlan.cut(CGRect(x: 100, y: 0, width: 10, height: 10), from: canvas, scale: 1))
+        XCTAssertNil(LoomRasterPlan.cut(CGRect(x: 5, y: 5, width: 0, height: 10), from: canvas, scale: 1))
+        XCTAssertNil(LoomRasterPlan.cut(.null, from: canvas, scale: 1))
+        XCTAssertNil(LoomRasterPlan.cut(CGRect(x: 0, y: 0, width: 1e12, height: 1), from: canvas, scale: 1))
+        XCTAssertNil(LoomRasterPlan.cut(CGRect(x: 0, y: 0, width: 9, height: 9), from: canvas, scale: 0))
     }
 }

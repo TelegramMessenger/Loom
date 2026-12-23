@@ -69,6 +69,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var selectingText = false
     private var selectionGrew = false
     private var clearing = false
+    private var legendPress: ChartLegendPress?
     private var traced = ""
     private var longPress: (() -> Void)?
     let tooltips: Tooltips
@@ -407,6 +408,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         sound?.didRender()
         #endif
         for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
+        for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due, swiping || scrolling || !slides.isEmpty ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
@@ -496,6 +498,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     static func modifiers(_ mask: UInt32) -> Value {
         let names: [(bit: UInt32, name: String)] = [(1, "shift"), (8, "cmd"), (4, "option"), (2, "ctrl")]
         return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
+    }
+
+    private static func flags(_ mask: UInt32) -> LoomModifierFlags {
+        var flags: LoomModifierFlags = []
+        if mask & 1 != 0 { flags.insert(.shift) }
+        if mask & 4 != 0 { flags.insert(.option) }
+        if mask & 16 != 0 { flags.insert(.command) }
+        if mask & 2 != 0, mask & 24 != 16 { flags.insert(.control) }
+        return flags
     }
 
     private static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
@@ -735,13 +746,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if held { pressedPoint = p }
+        if held { legendPress?.move(to: p) }
         if !held { cancelGlass() }
         if held, dragGlass(p) { return loom_host_redraw() }
         if held, let e = painter.pressed, e.kind == .segments, let local = window(e).inverse?.apply(p) { painter.dragTitles(e, to: local) }
         if held, let e = drag {
             if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
         }
-        if held, let e = painter.pressed, e.kind == .chartLegend, pressedChip(e, at: p) == nil { cancelLongPress() }
         if held, selecting, let field = painter.field, let e = field.element {
             if KeyEntry.holds(e) {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
@@ -1058,6 +1069,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         buttonPressCancelled = false
         selectingText = false
         (painter.pressed, painter.leftPress) = (nil, nil)
+        legendPress = nil
         painter.presses.end(at: clock.now)
         release(at: pressedPoint)
         pressedPoint = p
@@ -1177,13 +1189,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         travel = LoomPressTravel(from: p)
-        if e.kind == .chartLegend, let i = chip(e, local) {
-            longPress = clock.schedule(0.4) { [weak self, weak e] in
-                guard let self, let e, self.painter.pressed === e, self.pressedChip(e, at: self.pressedPoint) == i else { return }
-                self.painter.pressed = nil
-                self.toggleSeries(e, i, alone: true)
-            }
-            return
+        if e.kind == .chartLegend, let press = pressLegend(e, local, at: p) {
+            legendPress = press
+            return press.waitForSolo { clock.schedule($0, $1) }
         }
         if e.kind == .segments, !e.style.disabled { painter.holdTitles(e, at: local) }
         if !selectingText, pressedLink == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
@@ -1251,6 +1259,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pressedSpoiler = nil
             if spoiler(at: p) === e { uncover(e) }
             return
+        }
+        if let press = legendPress {
+            legendPress = nil
+            if buttonPressCancelled { press.cancel() } else { press.release(at: p) }
+            painter.pressed = nil
         }
         let pressed = painter.pressed
         painter.pressed = nil
@@ -1383,7 +1396,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if e.kind == .chartLegend, !s.disabled {
-            if let i = pressedChip(e, at: p) { toggleSeries(e, i, alone: false) }
+            if let ids = legendTarget(e).hitChip(at: local).flatMap(legendTarget(e).toggle) { showSeries(ids, in: e) }
             return
         }
         if e.kind == .chart, !s.disabled, zoomChart(e, local) { return }
@@ -1409,18 +1422,21 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    private func chip(_ e: Element, _ p: CGPoint) -> Int? {
-        ChartLegendLayout.hit(at: p, frames: ChartLegend.of(e).frames(type, width: e.frame.width))
-    }
-
-    private func pressedChip(_ e: Element, at p: CGPoint) -> Int? {
-        guard let back = window(e).inverse, let i = chip(e, back.apply(p)), chip(e, back.apply(pressStart)) == i else { return nil }
-        return i
-    }
-
-    private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {
+    private func legendTarget(_ e: Element) -> ChartLegendTarget {
         let legend = ChartLegend.of(e)
-        guard let ids = legend.state.change(index, solo: alone, display: legend) else { return }
+        return ChartLegendTarget(legend: legend, frames: legend.frames(type, width: e.frame.width))
+    }
+
+    private func pressLegend(_ e: Element, _ local: CGPoint, at p: CGPoint) -> ChartLegendPress? {
+        ChartLegendPress(on: legendTarget(e), at: local, windowPoint: p, find: { [weak self, weak e] p in
+            guard let self, let e, painter.pressed === e, fieldIsVisible(e), !e.style.disabled, !isBusy(e), let local = window(e).inverse?.apply(p) else { return nil }
+            return (legendTarget(e), local)
+        }, choose: { [weak self, weak e] ids in
+            if let self, let e { showSeries(ids, in: e) }
+        })
+    }
+
+    private func showSeries(_ ids: [String], in e: Element) {
         let choice = ChartChoice.series(in: e)
         if choice.movesSiblings {
             let near = ChartState.neighbours(e)
@@ -2495,7 +2511,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func edit(_ kind: UInt32, session: UInt32, range: Range<Int>?, text: String, selected: Range<Int>?) {
-        if painter.hostMenu != nil, [0, 1, 4].contains(kind), (owner(session) ?? self).painter.field?.edit.marked == nil { return }
+        if painter.hostMenu != nil, [0, 1, 4].contains(kind), (owner(session) ?? self).painter.field?.edit.marked == nil {
+            if kind == 0, !text.isEmpty {
+                painter.hostMenu?.type(text)
+                loom_host_redraw()
+            }
+            return
+        }
         if let owner = owner(session), owner !== self { return owner.edit(kind, session: session, range: range, text: text, selected: selected) }
         if kind == 0, painter.timeEntry?.session == session { return type(text) }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
@@ -2563,7 +2585,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard !refuses(text, in: field) else { return }
         if let e = field.element, KeyEntry.holds(e) { return enter(e, KeyEntry.text("paste", text)) }
         if let e = field.element, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
-        edited(field) { $0.replace(with: text) }
+        edited(field) { $0.replace(with: $0.multiline ? text : LoomSingleLine.joined(text) ?? text) }
     }
 
     private func pasteCode(_ text: String, into field: Field, element e: Element) {
@@ -2698,6 +2720,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func takesShortcut(_ name: String, modifiers: UInt32) -> Bool {
+        if let menu = painter.hostMenu, name.count == 1 {
+            if modifiers & 16 != 0, modifiers & 5 == 0 { menu.press(LoomMenuKeyPress(command: name)) }
+            loom_host_redraw()
+            return true
+        }
         guard modifiers & 30 == 18, LoomKeyNames.shortcut(0, characters: name, modifiers: .control) != nil, !keepsShortcuts else { return false }
         if editing ? ["a", "c", "x", "z"].contains(name) : name == "c" && selectedText != nil { return false }
         if let child = keyboardChild, child.takesShortcut(name, modifiers: modifiers) { return true }
@@ -2781,7 +2808,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func key(_ name: String, modifiers: UInt32) {
         hideTooltips()
         if let menu = painter.hostMenu {
-            menu.press(Self.documented[name])
+            if name == "space" { menu.type(" ") } else { menu.press(LoomMenuKeyPress(key: Self.documented[name], modifiers: Self.flags(modifiers), isRepeat: modifiers & 32 != 0)) }
             return loom_host_redraw()
         }
         if name == "escape", cancelReorder() || cancelToggle() { return }
@@ -2973,7 +3000,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 runtime.perform(action: action, on: e, arguments: [.string(swipes[index - names.count].id)], directInput: true)
             } else {
                 let step = charts[index - names.count - swipes.count].step
-                if case let .series(series) = step { return toggleSeries(e, series, alone: false) }
+                if case let .series(series) = step { return legendTarget(e).toggle(index: series).map { showSeries($0, in: e) } ?? () }
                 if let range = ChartState.of(e).range(after: step) { choose(range, in: e) }
             }
         case .reveal: break

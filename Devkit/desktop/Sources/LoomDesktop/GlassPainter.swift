@@ -25,14 +25,13 @@ extension Painter {
 
     func flatOutline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame?) {
         let backdrop = e.style.desktopBackdrop
-        let fields = backdrop.fields ?? [:]
-        guard backdrop.asString == "glass" || fields["material"]?.text == "glass" || fields["tint"] != nil,
+        guard GlassPanel.covers(backdrop),
               let (vector, node, inner) = outline(e, c, bounds, frame: frame) else { return }
-        let coat = GlassLook.isBaked(backdrop) ? (fill: BakedGlass(backdrop, palette, size: bounds.size).inside, line: nil) : panel(fields)
+        let flat = GlassLook.isBaked(backdrop) ? nil : panel(backdrop)
         loom_path_begin()
         inner.trace(vector, node)
-        loom_path_fill(coat.fill.faded(c.alpha).packed, e.style.fillRule == "evenOdd")
-        guard let line = coat.line else { return }
+        loom_path_fill((flat?.fill ?? BakedGlass(backdrop, palette, size: bounds.size).inside).faded(c.alpha).packed, e.style.fillRule == "evenOdd")
+        guard let line = flat?.line else { return }
         loom_path_begin()
         inner.trace(vector, node)
         loom_path_stroke(line.faded(c.alpha).packed, Float(0.5 * c.t.magnitude), 0, 0)

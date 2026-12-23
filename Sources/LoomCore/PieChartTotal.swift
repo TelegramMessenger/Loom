@@ -1,19 +1,18 @@
 import Foundation
-import LoomCore
 
-struct PieChartTotal<Glyph> {
-    struct Cell {
-        let text: String
-        let glyph: Glyph
-        let x: CGFloat
-        let advance: CGFloat
+public struct PieChartTotal<Glyph> {
+    public struct Cell {
+        public let text: String
+        public let glyph: Glyph
+        public let x: CGFloat
+        public let advance: CGFloat
     }
 
-    let fontSize: CGFloat
-    let cells: [Cell]
-    let size: CGSize
+    public let fontSize: CGFloat
+    public let cells: [Cell]
+    public let size: CGSize
 
-    init(_ text: String, fontSize: CGFloat, width: CGFloat, digitWidth: CGFloat, height: CGFloat,
+    public init(_ text: String, fontSize: CGFloat, width: CGFloat, digitWidth: CGFloat, height: CGFloat,
          glyph: (_ text: String, _ remaining: CGFloat) -> (glyph: Glyph, width: CGFloat)) {
         var cells: [Cell] = []
         var remaining = width
@@ -38,11 +37,11 @@ struct PieChartTotal<Glyph> {
     private static var spaceWidth: CGFloat { 4 }
     private static func isDigit(_ text: String) -> Bool { Int(text) != nil }
 
-    var segments: [LoomCounterText.Segment] {
+    public var segments: [LoomCounterText.Segment] {
         cells.map { LoomCounterText.Segment(text: $0.text, numeric: Self.isDigit($0.text)) }
     }
 
-    static func fitting(_ limit: CGFloat, make: (_ fontSize: CGFloat, _ width: CGFloat) -> Self) -> Self {
+    public static func fitting(_ limit: CGFloat, make: (_ fontSize: CGFloat, _ width: CGFloat) -> Self) -> Self {
         var fontSize: CGFloat = 15
         var total = make(fontSize, .greatestFiniteMagnitude)
         while total.size.width > limit && fontSize > 1 {

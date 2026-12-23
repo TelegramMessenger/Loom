@@ -1,7 +1,7 @@
 use super::stage::{self, corners, rect};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, Pixels, RenderImage, Window};
-use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_frame_count, loom_media_height, loom_media_open_path, loom_media_take_still, loom_media_width};
+use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_frame_count, loom_media_frame_start, loom_media_height, loom_media_open_path, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -17,6 +17,7 @@ use std::{
 mod pattern;
 mod pixels;
 mod soft;
+mod still;
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -449,7 +450,7 @@ fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
 
 #[ffi_export]
 pub fn loom_image_state(id: u32) -> u32 {
-    read(id, |m| if m.failed { 2 } else { u32::from(m.handle != 0) })
+    read(id, |m| if m.failed { 2 } else { u32::from(m.handle != 0 || m.pixels.is_some()) })
 }
 
 #[ffi_export]
@@ -470,6 +471,11 @@ pub fn loom_image_duration(id: u32) -> f64 {
 #[ffi_export]
 pub fn loom_image_frame_count(id: u32) -> u32 {
     read(id, |m| m.frames)
+}
+
+#[ffi_export]
+pub fn loom_image_frame_start(id: u32, index: u32) -> f64 {
+    read(id, |m| loom_media_frame_start(m.handle, index))
 }
 
 fn playback_tick(time: f64, duration: f64) -> i64 {
@@ -508,7 +514,7 @@ pub fn loom_image_paint(
     let data = STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
-        if media.handle == 0 {
+        if media.handle == 0 && media.pixels.is_none() {
             return None;
         }
         let tick = playback_tick(time, media.duration);

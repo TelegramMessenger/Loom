@@ -288,6 +288,12 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     sent.then_some(at as u32)
 }
 
+fn typed(stroke: &Keystroke) -> Option<&str> {
+    let held = stroke.modifiers.control || stroke.modifiers.platform || stroke.modifiers.function;
+    let text = stroke.key_char.as_deref().filter(|_| !held && !field::active())?;
+    (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
+}
+
 fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
     let (control, shift) = (Modifiers::control(), Modifiers::shift());
     match stroke.key.as_str() {
@@ -315,6 +321,8 @@ impl Render for Screen {
                     paste(cx);
                 } else if let Some(code) = code(key, modifiers) {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
+                } else if let Some(text) = typed(&event.keystroke) {
+                    field::type_without_field(text);
                 } else {
                     return;
                 }
@@ -600,6 +608,17 @@ pub fn loom_host_run(
 }
 
 #[cfg(feature = "capture")]
+thread_local! {
+    static CUT: std::cell::Cell<Option<[u32; 4]>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_cut(x: u32, y: u32, width: u32, height: u32) {
+    CUT.set(Some([x, y, width, height]));
+}
+
+#[cfg(feature = "capture")]
 #[ffi_export]
 pub fn loom_host_capture(
     path: char_p::Ref<'_>,
@@ -613,6 +632,7 @@ pub fn loom_host_capture(
     step: extern "C" fn(u32) -> bool,
 ) -> bool {
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
+    CUT.set(None);
     let result = (|| -> gpui::Result<()> {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
@@ -660,7 +680,15 @@ pub fn loom_host_capture(
         for p in pixels.chunks_exact_mut(4) {
             p.swap(0, 2);
         }
-        image::save_buffer(path.to_str(), &pixels, extent.width.0 as u32, extent.height.0 as u32, image::ColorType::Rgba8)?;
+        let (width, height) = (extent.width.0 as u32, extent.height.0 as u32);
+        let Some([x, y, w, h]) = CUT.take() else {
+            image::save_buffer(path.to_str(), &pixels, width, height, image::ColorType::Rgba8)?;
+            return Ok(());
+        };
+        if w > 0 && h > 0 {
+            let whole = image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| std::io::Error::other("a frame without all of its pixels"))?;
+            image::imageops::crop_imm(&whole, x, y, w, h).to_image().save(path.to_str())?;
+        }
         Ok(())
     })();
     surface::recycle();
@@ -1363,6 +1391,44 @@ mod tests {
         assert!(reported(pressed("down")));
         assert!(reported(pressed("q")));
         assert!(!reported(gpui::PlatformInput::MouseExited(MouseExitEvent { position, pressed_button: None, modifiers: Modifiers::default() })));
+    }
+
+    #[test]
+    fn text_typed_without_a_field_has_no_session() {
+        thread_local! {
+            static TYPED: RefCell<Vec<(u32, u32)>> = RefCell::default();
+        }
+        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            TYPED.with_borrow_mut(|typed| typed.push((kind, session)));
+        }
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
+            field::LoomHostRect::default()
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 {
+            0
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        field::reset();
+        field::loom_host_text_input(edited, rect, index);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        let mut press = |key: &str, text: Option<&str>, modifiers| {
+            let keystroke = Keystroke { modifiers, key: key.into(), key_char: text.map(Into::into) };
+            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)).unwrap();
+            TYPED.take()
+        };
+        assert_eq!(press("d", Some("d"), Modifiers::default()), [(0, 0)]);
+        assert_eq!(press("d", Some("D"), Modifiers::shift()), [(0, 0)]);
+        assert!(press("d", Some("d"), Modifiers::control()).is_empty());
+        assert!(press("tab", Some("\t"), Modifiers::default()).is_empty());
+        assert!(press("f5", None, Modifiers::default()).is_empty());
+        assert!(press("space", Some(" "), Modifiers::default()).is_empty());
+        RECEIVED.take();
+        field::reset();
     }
 
     #[test]

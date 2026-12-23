@@ -26,12 +26,12 @@ struct Slide {
         guard let strip else { return }
         strip.scrollOffset.x = min(max(0, offset ?? target), strip.stripLimit)
         guard strip.isPager else { return }
-        strip.pagerOffset = strip.rightToLeft ? strip.scrollOffset.x - target : target - strip.scrollOffset.x
+        strip.pagerOffset = strip.pagerOffset(showing: strip.scrollOffset.x)
     }
 
     private var target: CGFloat {
         guard let strip, strip.isPager else { return place }
-        return LayoutEngine.pagerRest(strip, page: strip.selectedPage, width: strip.frame.width - strip.style.padding.horizontal)
+        return strip.pagerRest
     }
 }
 

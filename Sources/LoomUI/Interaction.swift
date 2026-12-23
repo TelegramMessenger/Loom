@@ -909,7 +909,7 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
         }
     }
 
-    func reattachContainer(_ view: NSView) {
+    func reattachContainer(_ view: LoomHost) {
         guard view === containerHost else { return }
         loomView.addSubview(containerHost)
         containerHost.frame = containerFrame

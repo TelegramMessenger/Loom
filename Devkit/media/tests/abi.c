@@ -27,6 +27,7 @@ int main(void) {
     LoomMedia animation = loom_media_open_path((LoomMediaBytes){gif, sizeof gif - 1});
     assert(animation && animation != still);
     assert(loom_media_frame_count(animation) == 4);
+    assert(loom_media_frame_start(animation, 0) == 0 && loom_media_frame_start(animation, 2) == 0.3 && loom_media_frame_start(animation, 4) == 0);
     assert(loom_media_clock(animation, 1.25, true) == 0.25);
     assert(!loom_media_width(still));
     loom_media_close(animation);

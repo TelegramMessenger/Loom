@@ -40,6 +40,19 @@ final class FieldTests: XCTestCase {
         return screen
     }
 
+    func testLinesPastedIntoAOneLineFieldKeepASpaceBetweenThem() throws {
+        prepareDesktopText()
+        for (limit, expected) in [("", "one two three"), (".lineLimit(4)", "one\ntwo\n\nthree\n")] {
+            let document = try LoomCompiler.compile("VStack { TextField(\"Name\").id(\"name\")\(limit) }"), size = CGSize(width: 300, height: 200)
+            let screen = try Screen(document: document, title: "", size: size, state: [:])
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "name"))
+            screen.frame(size, scale: 1, time: 0)
+            screen.paste("one\r\ntwo\n\nthree\n")
+            XCTAssertEqual(screen.painter.field?.edit.text, expected)
+        }
+    }
+
     func testExternalReplacementBringsTheCaretBackIntoView() throws {
         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }

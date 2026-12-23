@@ -18,6 +18,7 @@ LoomMedia loom_media_open_bytes(LoomMediaBytes data);
 uint32_t loom_media_width(LoomMedia media);
 uint32_t loom_media_height(LoomMedia media);
 uint32_t loom_media_frame_count(LoomMedia media);
+double loom_media_frame_start(LoomMedia media, uint32_t index);
 double loom_media_duration(LoomMedia media);
 double loom_media_clock(LoomMedia media, double elapsed_seconds, bool repeat);
 bool loom_media_frame_at(LoomMedia media, double seconds, LoomMediaBuffer rgba);
