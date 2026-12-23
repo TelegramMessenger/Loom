@@ -38,7 +38,7 @@ enum BoxEdge {
     init?(_ e: Element, _ shown: Moving? = nil) {
         let s = e.style
         if s.borderSides.fields != nil {
-            self = .sides(shown?.sides ?? Painter.sides(s), clipped: s.clip)
+            self = .sides(shown?.sides ?? Insets(borderSides: s.borderSides), clipped: s.clip)
             return
         }
         let width = shown?.border ?? Double(s.borderWidth)
@@ -59,15 +59,10 @@ enum BoxEdge {
                 c.fill(bounds, radii, nil, border: width, borderInk: ink, dash: dash)
             }
         case let .sides(sides, clipped):
-            let top = min(bounds.height, sides.top), bottom = min(bounds.height - top, sides.bottom)
-            let leading = min(bounds.width, sides.leading), trailing = min(bounds.width - leading, sides.trailing)
-            let middle = bounds.height - top - bottom
+            let top = min(bounds.height, sides.top), leading = min(bounds.width, sides.leading)
+            let fitted = Insets(top: top, leading: leading, bottom: min(bounds.height - top, sides.bottom), trailing: min(bounds.width - leading, sides.trailing))
             func paint(_ canvas: Canvas) {
-                if top > 0 { canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: top), ink) }
-                if bottom > 0 { canvas.fill(CGRect(x: 0, y: bounds.height - bottom, width: bounds.width, height: bottom), ink) }
-                guard middle > 0 else { return }
-                if leading > 0 { canvas.fill(CGRect(x: 0, y: top, width: leading, height: middle), ink) }
-                if trailing > 0 { canvas.fill(CGRect(x: bounds.width - trailing, y: top, width: trailing, height: middle), ink) }
+                for rect in fitted.borderRects(in: bounds.size) { canvas.fill(rect, ink) }
             }
             if clipped, !radii.isZero { c.clipping(bounds, radii, paint) } else { paint(c) }
         }
