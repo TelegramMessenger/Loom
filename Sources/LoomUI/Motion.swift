@@ -543,6 +543,10 @@ extension Renderer {
         }
         l.add(position, forKey: LoomNativeFollow.matchedPositionKey)
         l.add(size, forKey: LoomNativeFollow.matchedSizeKey)
+        for gradient in Renderer.gradientLayers(l) {
+            gradient.frame = CGRect(origin: .zero, size: start.size)
+            LoomWallpaperFrame.set(gradient, l.bounds, curve: curve)
+        }
         l.noteMatchedMove()
         if !revealShifts.isEmpty { followReveal(e, l) }
         return true

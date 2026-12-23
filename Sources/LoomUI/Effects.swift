@@ -706,10 +706,14 @@ extension Renderer {
             l.hasEffectSublayers = true
             fx.gradient = layer
             if l.paintHost === l { fx.boxGradient = layer }
+            if shapeCurve != nil { (layer.frame, layer.cornerRadius) = (l.displayed.bounds, l.displayed.cornerRadius) }
             if let k = l.keyframes, k.lists["gradientColors"] != nil || k.lists["gradientStops"] != nil || k.values["startAngle"] != nil { l.keyframes = nil }
         }
-        if layer.frame != l.bounds { layer.frame = l.bounds }
-        if layer.cornerRadius != l.cornerRadius { layer.cornerRadius = l.cornerRadius }
+        LoomWallpaperFrame.set(layer, l.bounds, curve: shapeCurve)
+        if layer.cornerRadius != l.cornerRadius {
+            if layer.mask == nil, !l.geometryOnly, let shapeCurve { layer.add(shapeCurve.animation(keyPath: "cornerRadius", from: (layer.presentation() ?? layer).cornerRadius), forKey: "cornerRadius") }
+            layer.cornerRadius = l.cornerRadius
+        }
         if layer.masksToBounds != (l.cornerRadius > 0) { layer.masksToBounds = l.cornerRadius > 0 }
         l.backgroundColor = nil
         guard layer.applied != gradient || layer.appliedTheme != themeGeneration else { return }

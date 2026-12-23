@@ -76,4 +76,48 @@ final class EffectMotionTests: XCTestCase {
         XCTAssertEqual((growth.fromValue as! CGPath).boundingBoxOfPath.height, 20)
         XCTAssertEqual(growth.duration, 0.2)
     }
+
+    func testAGradientGrowsTogetherWithItsView() throws {
+        let view = try render("Rect().gradient(colors: [\"red\", \"blue\"]).cornerRadius(on ? 20 : 4).frame(width: on ? 140 : 40, height: 40)")
+        let gradient = try XCTUnwrap(try layer(view).sublayers?.first { $0 is LoomGradientLayer })
+        turn(view)
+        let growth = try XCTUnwrap(gradient.animation(forKey: "bounds") as? CABasicAnimation, "the gradient follows the size")
+        XCTAssertEqual((growth.fromValue as? NSValue)?.rectValue.width, 40)
+        XCTAssertEqual(gradient.bounds.width, 140)
+        XCTAssertNotNil(gradient.animation(forKey: "position"))
+        let rounding = try XCTUnwrap(gradient.animation(forKey: "cornerRadius") as? CABasicAnimation, "the gradient follows the corners")
+        XCTAssertEqual((rounding.fromValue as? NSNumber)?.doubleValue, 4)
+        XCTAssertEqual(gradient.cornerRadius, 20)
+    }
+
+    func testAGradientThatReplacesAFillStartsWithItsSizeAndCorners() throws {
+        let view = try render("Rect().fill(\"yellow\").gradient(on ? [\"colors\": [\"red\", \"blue\"]] : nil).cornerRadius(10).frame(width: on ? 140 : 40, height: 40)", onScreen: true)
+        turn(view)
+        let gradient = try XCTUnwrap(try layer(view).sublayers?.first { $0 is LoomGradientLayer })
+        let growth = try XCTUnwrap(gradient.animation(forKey: "bounds") as? CABasicAnimation, "the gradient starts with the size of the fill")
+        XCTAssertEqual((growth.fromValue as? NSValue)?.rectValue.width, 40)
+        XCTAssertEqual(gradient.cornerRadius, 10)
+        XCTAssertNil(gradient.animation(forKey: "cornerRadius"), "the corners were round before")
+    }
+
+    func testAMatchedGradientGrowsOutOfTheOldView() throws {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state on = false
+        ZStack(alignment: .topLeading) {
+            if on {
+                Rect().gradient(colors: ["red", "blue"]).frame(width: 140, height: 80).matchedGeometry("card").animation(duration: 1, curve: "linear").id("box")
+            } else {
+                Rect().gradient(colors: ["red", "blue"]).frame(width: 40, height: 30).matchedGeometry("card").animation(duration: 1, curve: "linear")
+            }
+        }
+        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        view.structuralAnimation = 0
+        view.updateNow()
+        turn(view)
+        let gradient = try XCTUnwrap(try layer(view).sublayers?.first { $0 is LoomGradientLayer })
+        let growth = try XCTUnwrap(gradient.animation(forKey: "bounds") as? CABasicAnimation, "the gradient follows the size")
+        XCTAssertEqual((growth.fromValue as? NSValue)?.rectValue.size, CGSize(width: 40, height: 30))
+        XCTAssertEqual((gradient.animation(forKey: "position") as? CABasicAnimation)?.fromValue as? CGPoint, CGPoint(x: 20, y: 15))
+        XCTAssertEqual(gradient.frame, CGRect(x: 0, y: 0, width: 140, height: 80))
+    }
 }
