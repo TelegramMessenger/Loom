@@ -528,6 +528,14 @@ struct Codegen {
             for name in modules.orderedConstants {
                 guard let (expression, loc) = modules.constants[name] else { continue }
                 let module = modules.origins[name] ?? 0
+                if let type = modules.constantTypes[name] {
+                    do {
+                        try validateType(type, loc)
+                        try requireType(expression, type, scope: Scope(parent: nil, module: module), loc: loc)
+                    } catch let error as CompileError {
+                        throw Self.located(error, in: module, of: modules)
+                    }
+                }
                 guard let value = try constant(expression, Scope(parent: nil, module: module)) else {
                     throw Self.located(error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc), in: module, of: modules)
                 }
