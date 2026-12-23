@@ -18,12 +18,10 @@ final class VectorOverlapTests: XCTestCase {
     }
 
     func testBlocksPreserveFoundationIntersectionSemantics() {
-        // The hull spans -100 to 0.1. Storing that span as a CGRect and
-        // recomputing its maxX could round the right edge down.
-        let first = CGRect(x: 0, y: 0, width: 0.1, height: 1)
-        let rest = (0..<63).map { CGRect(x: -100, y: 4 * $0, width: 1, height: 1) }
-        let corner = CGRect(x: first.maxX, y: first.maxY, width: 0, height: 0)
-        let boxes = [first] + rest + [corner, .null, corner, rest[31], rest[62]]
+        let fractionalEdge = CGRect(x: 0, y: 0, width: 0.1, height: 1)
+        let farLeft = (0..<63).map { CGRect(x: -100, y: 4 * $0, width: 1, height: 1) }
+        let corner = CGRect(x: fractionalEdge.maxX, y: fractionalEdge.maxY, width: 0, height: 0)
+        let boxes = [fractionalEdge] + farLeft + [corner, .null, corner, farLeft[31], farLeft[62]]
         var areas = VectorPaintAreas(), reference: [CGRect] = []
         for box in boxes {
             let expected = reference.contains(where: box.intersects)
