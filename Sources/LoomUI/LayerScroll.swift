@@ -40,6 +40,8 @@ final class LoomLayerScrollMotion {
     weak var touchedScroll: Element?
     var trackpadGestureEnded = false
     var trackpadDirty = false
+    private weak var wheeled: Element?
+    private var wheelEnd: DispatchWorkItem?
     var scheduleLiveEndWork: (Double, DispatchWorkItem) -> Void = {
         DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
     }
@@ -52,6 +54,7 @@ final class LoomLayerScrollMotion {
         stopFrames?()
         releaseGestureRate()
         for s in states.values { s.liveEnd?.cancel() }
+        wheelEnd?.cancel()
     }
 
     var isMoving: Bool { stopFrames != nil }
@@ -218,10 +221,31 @@ final class LoomLayerScrollMotion {
     private func scrollByWheel(_ dy: CGFloat, on e: Element) {
         guard let view else { return }
         if e.overscrollY != 0 { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
+        if min(max(0, e.scrollOffset.y + dy), e.maxScrollOffset) != e.scrollOffset.y { reportWheel(e) }
         view.scrollMotionStep = true
         view.scrollByUser(e, by: dy)
         view.scrollMotionStep = false
         (e.renderObject as? ScrollLayer)?.flashIndicator()
+    }
+
+    private func reportWheel(_ e: Element) {
+        guard let view, view.handlesLiveScroll, !state(e).live else { return }
+        if wheeled !== e {
+            endWheel()
+            wheeled = e
+            view.notifyLiveScroll(e, started: true, gesture: false)
+        }
+        wheelEnd?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.endWheel() }
+        wheelEnd = work
+        scheduleLiveEndWork(LoomLayerScrollMotion.idleHold, work)
+    }
+
+    private func endWheel() {
+        wheelEnd?.cancel()
+        guard let e = wheeled else { return }
+        wheeled = nil
+        view?.notifyLiveScroll(e, started: false, gesture: false)
     }
 
     func place(_ e: Element, _ y: CGFloat, force: Bool = false) {
@@ -299,6 +323,7 @@ final class LoomLayerScrollMotion {
     }
 
     private func beginLive(_ s: State, _ e: Element) {
+        endWheel()
         s.liveEnd?.cancel()
         s.liveEnd = nil
         guard !s.live else { return }
@@ -477,8 +502,10 @@ extension LoomView {
         if e.scrollOffset.y != before { (e.renderObject as? ScrollLayer)?.flashIndicator() }
     }
 
-    func notifyLiveScroll(_ e: Element, started: Bool) {
-        for (_, observer) in liveScrollObservers { observer(e, started) }
+    var handlesLiveScroll: Bool { runtime.hasHandler(Self.liveScrollHandler) }
+
+    func notifyLiveScroll(_ e: Element, started: Bool, gesture: Bool = true) {
+        if gesture { for (_, observer) in liveScrollObservers { observer(e, started) } }
         reportLiveScroll(e, started: started)
     }
 
