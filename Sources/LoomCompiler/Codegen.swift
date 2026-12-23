@@ -1613,6 +1613,7 @@ struct Codegen {
                 props.append(Prop(.binding, try bindingSlot(e, loc, scope, advice: Codegen.bindingAdvice(kind, label))))
                 return
             case (.vstack, "alignment"), (.hstack, "alignment"), (.zstack, "alignment"):
+                lintValue(.align, e, of: "alignment:", scope: scope, loc: loc)
                 props.append(Prop(.align, try propValue(e, scope)))
                 return
             case (.hscroll, "reveal"):
@@ -1690,6 +1691,7 @@ struct Codegen {
                 guard let key = PropKey.named(label) else { throw error("unknown argument \(label)", loc) }
                 let value = try propValue(e, scope)
                 lintTheme(key, value, e, scope: scope, loc: loc)
+                lintValue(key, e, of: label + ":", scope: scope, loc: loc)
                 props.append(Prop(key, value))
                 return
             }
@@ -2415,6 +2417,7 @@ struct Codegen {
                 let value = try propValue(e, scope)
                 if k == .prefix || k == .suffix, case .constant(.string("")) = value { continue }
                 lintTheme(k, value, e, scope: scope, loc: loc)
+                lintValue(k, e, of: "." + m.name, scope: scope, loc: loc)
                 props.append(Prop(k, value))
             }
         }
