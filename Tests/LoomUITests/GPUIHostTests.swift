@@ -220,6 +220,65 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertNil(content.layer?.mask)
     }
 
+    private func mirroredBox() -> (target: GPUIWindowMirror.Target, box: CALayer) {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 80), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let frame = CALayer(), root = CALayer(), box = CALayer()
+        for layer in [frame, root, box] { layer.frame = CGRect(x: 0, y: 0, width: 80, height: 80) }
+        box.delegate = LoomActionlessDelegate.shared
+        box.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        root.addSublayer(box)
+        frame.addSublayer(root)
+        return (GPUIWindowMirror.Target(window: window, root: root, frame: frame), box)
+    }
+
+    func testARestingMirrorKeepsItsLayerAndMakesANewSurfaceForTheNextFrame() throws {
+        let before = LoomGPUIRenderer.shared
+        let renderer = RecordingRenderer()
+        LoomGPUIRenderer.shared = renderer
+        defer { LoomGPUIRenderer.shared = before }
+        let target = mirroredBox().target
+        let mirror = GPUIWindowMirror()
+        _ = mirror.present(target, at: 0, ticking: false, stop: {})
+        let layer = try XCTUnwrap(target.frame.sublayers?.first { $0 is LoomGPUISurfaceLayer })
+        let mask = try XCTUnwrap(target.root.mask)
+        let calls = renderer.calls.count
+        mirror.rest()
+        mirror.rest()
+        XCTAssertEqual(renderer.calls.dropFirst(calls).map { $0.first as? String }, ["resize", "destroy"])
+        XCTAssertFalse(mirror.showsFrames)
+        XCTAssertTrue(layer.superlayer === target.frame)
+        XCTAssertTrue(target.root.mask === mask)
+        guard case .presented(changed: true, animates: false) = mirror.present(target, at: 1, ticking: false, stop: {}) else { return XCTFail("The mirror did not draw again") }
+        XCTAssertEqual(renderer.count("create"), 2)
+        XCTAssertEqual(renderer.count("submit"), 2)
+        XCTAssertEqual(target.frame.sublayers?.filter { $0 is LoomGPUISurfaceLayer }.count, 1)
+        mirror.release()
+    }
+
+    func testARestingMirrorShowsItsLastFrameUntilTheNextOne() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
+        try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "needs Metal")
+        let (target, box) = mirroredBox()
+        let mirror = GPUIWindowMirror()
+        let red: [UInt8] = [255, 0, 0, 255], blue: [UInt8] = [0, 0, 255, 255]
+        let deadline = Date().addingTimeInterval(10)
+        var shown: [UInt8] = []
+        _ = mirror.present(target, at: 0, ticking: false, stop: {})
+        while shown != red, Date() < deadline { shown = Array(try pixels(target.frame, side: 80).prefix(4)) }
+        XCTAssertEqual(shown, red)
+        mirror.rest()
+        let barrier = try XCTUnwrap(LoomGPUIRenderer.call(["create", LoomGPUISurfaceLayer(), 1, 1, 1.0]) as? NSNumber)
+        XCTAssertTrue(LoomGPUIRenderer.succeeds(["destroy", barrier]))
+        box.backgroundColor = CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
+        XCTAssertEqual(Array(try pixels(target.frame, side: 80).prefix(4)), red)
+        _ = mirror.present(target, at: 1, ticking: false, stop: {})
+        while shown == red, Date() < deadline { shown = Array(try pixels(target.frame, side: 80).prefix(4)) }
+        XCTAssertEqual(shown, blue)
+        mirror.release()
+    }
+
     func testAStillWindowSubmitsNothingAndStopsItsClock() throws {
         let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
         LoomGPUIRenderer.shared = RecordingRenderer()
