@@ -111,9 +111,9 @@ public enum LoomCompiler {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache).document
     }
 
-    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, theme: LoomThemeVocabulary?, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
+    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, theme: theme, warnings: warnings,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings,
                             includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
