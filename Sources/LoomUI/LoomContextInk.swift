@@ -387,6 +387,12 @@ public final class LoomContextInk {
         LoomCoreTextBackend.Label(style.text, font: font, color: color, kern: style.kerning != 0 ? style.kerning : nil)
     }
 
+    private static func readsMarkdown(_ style: ElementStyle) -> Bool {
+        if style.markdown.isEmpty { return false }
+        if style.markdown == LoomRichMarkdown.mode { return LoomRichMarkdown.parse(style.text).string != style.text }
+        return LoomMarkdown.parse(style.text, bold: style.markdown != LoomMarkdown.linksOnly).string != style.text
+    }
+
     private final class InkMeasurer: TextMeasurer {
         let system: TextSystem
 
@@ -645,6 +651,7 @@ public final class LoomContextInk {
                 let label = source.replacingForeground(color)
                 return [.text(label, CGRect(origin: frame.origin, size: label.size))]
             }
+            guard style.spans.isNull, !style.strikethrough, !style.underline, !readsMarkdown(style) else { return nil }
             let text = label(style, font: font, color: color)
             if style.lineLimit == 1 {
                 guard let layout = text.singleLine(maxWidth: frame.width), let line = layout.lines.first else { return [] }
@@ -652,7 +659,9 @@ public final class LoomContextInk {
                 let x = CGFloat(CTLineGetPenOffsetForFlush(line, flush, Double(frame.width)))
                 return [.line(line, CGPoint(x: frame.minX + x, y: frame.minY + layout.origins[0].y), frame, style.smoothFonts)]
             }
-            return [.text(text, CGRect(origin: frame.origin, size: text.size))]
+            let size = text.size
+            guard size.width <= frame.width + 1 || frame.height < size.height * 1.5 else { return nil }
+            return [.text(text, CGRect(origin: frame.origin, size: size))]
         }
         switch element.kind {
         case .rect, .circle, .zstack, .vstack, .hstack, .spacer: break
