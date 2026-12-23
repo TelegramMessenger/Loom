@@ -3569,23 +3569,11 @@ extension Renderer {
         return nil
     }
 
-    private func keyframeChain(for l: LoomLayer, stopAt stop: CALayer, row: LoomLayer?) -> (bubble: LoomLayer?, row: LoomLayer?) {
-        var first: LoomLayer? = l.keyframes != nil ? l : nil
-        var last: LoomLayer? = first
-        var current = l.superlayer
-        while let candidate = current, candidate !== stop {
-            if let loom = candidate as? LoomLayer, loom.keyframes != nil {
-                if first == nil { first = loom }
-                last = loom
-            }
-            if candidate === row { break }
-            current = candidate.superlayer
+    private func keyframeChain(for l: LoomLayer, stopAt stop: CALayer, row: LoomLayer?) -> LoomKeyframeChain<LoomLayer> {
+        LoomKeyframeChain(from: l, to: stop, row: row, parent: { $0.superlayer }) { layer in
+            guard let l = layer as? LoomLayer, l.keyframes != nil else { return nil }
+            return l
         }
-        if let row {
-            let bubble = first !== row ? first : nil
-            return (bubble, row.keyframes != nil ? row : nil)
-        }
-        return first !== last ? (first, last) : (first, nil)
     }
 
     private func syncViewportFlight(_ l: LoomLayer, stopAt stop: CALayer, row: LoomLayer?, resting: CGRect, attached g: CGRect, contentsFlipped: Bool) {
