@@ -292,7 +292,7 @@ extension Codegen {
         var objects: [LoomMapObject] = []
         for (name, text) in sources {
             var rows = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }.map(String.init)
-            if rows.last?.isEmpty == true { rows.removeLast() }
+            if let last = rows.last, last.trimmingCharacters(in: .whitespaces).isEmpty { rows.removeLast() }
             if !markers.isEmpty {
                 for (y, row) in rows.enumerated() {
                     var cleaned = ""

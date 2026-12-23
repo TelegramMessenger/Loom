@@ -50,6 +50,17 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         XCTAssertEqual(map.objects[0].y, 8)
     }
 
+    func testTilemapDropsTheIndentedLineOfTheClosingQuotes() throws {
+        for (last, height) in [("", 3), ("  ", 3), ("\n  ", 4)] {
+            let document = try LoomCompiler.compile("tilemap level(tileset: \"tiles.png\", tile: 8, columns: 1, legend: [\"#\": 0], data: \"\"\"\n  \n##\n  \n\(last)\"\"\")\nTilemap(\"level\")")
+            let prop = try XCTUnwrap(document.nodes.flatMap(\.props).first { $0.key == .game })
+            guard case let .constant(.record(game)) = prop.value else { return XCTFail("expected tilemap") }
+            let map = try XCTUnwrap(LoomGameValues.tilemap(game["map"])).map
+            XCTAssertEqual(map.height, height, "closing line \(last.debugDescription)")
+            XCTAssertEqual(Array(try XCTUnwrap(map.layers.first).gids.prefix(4)), [0, 0, 1, 1])
+        }
+    }
+
     func testIntegerValuesAndLocationsAcrossLexerStorageModes() throws {
         let input = "0, 007, 999999999999999, 1000000000000000, 9007199254740993, 1_024, 12.5, 05%, 7%3"
         let values: [Value] = [
