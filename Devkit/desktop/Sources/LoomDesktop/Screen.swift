@@ -1882,6 +1882,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: e.style.secretField.isEmpty ? [.string(text)] : [], directInput: true) }
     }
 
+    private func removes(_ e: Element, before edit: LoomTextEdit) -> Bool {
+        guard let action = e.style.onRemove, edit.selection == 0..<0,
+              e.kind == .textField ? edit.length == 0 : e.kind == .tokenField && e.style.stepCount == 0 else { return false }
+        runtime.perform(action: action, on: e, arguments: [.null])
+        return true
+    }
+
     private func input(_ key: String) -> Element? {
         var found: Element?
         forEachVisibleField { if found == nil, $0.style.id == key || $0.style.secretField == key { found = $0 } }
@@ -2015,7 +2022,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if action == 6 { focus(nil) } else { return finishImeEdit(field, LoomFieldEditResult()) }
         case 5, 107: tab(back: false, selectAll: false)
         case 7, 108: tab(back: true, selectAll: false)
-        case 101: return erase(1, 0)
+        case 101:
+            guard removes(e, before: edit) else { return erase(1, 0) }
+            takeBoundText(field)
+            return finishImeEdit(field, LoomFieldEditResult())
         case 102: return erase(0, 1)
         case 103: return move(selection.isEmpty ? edit.before(edit.caret) : selection.lowerBound)
         case 104: return move(selection.isEmpty ? edit.after(edit.caret) : selection.upperBound)
@@ -2233,9 +2243,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 return
             }
             if Field.multiline(e) { edited(field) { $0.replace(with: "\n") } }
-        case "backspace" where edit.length == 0 && e.kind == .textField && e.style.onRemove != nil:
-            if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [.null]) }
-        case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
+        case "backspace":
+            if removes(e, before: edit) { return }
+            edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
         case "left": move(steps ? left() : selection.lowerBound)
         case "right": move(steps ? right() : selection.upperBound)

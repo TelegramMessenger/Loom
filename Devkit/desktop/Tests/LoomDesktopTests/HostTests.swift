@@ -426,6 +426,27 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(sent, ["hi", "a", "bob!", "b"])
     }
 
+    func testBackspaceAtTheStartOfATokenFieldWithoutTokensRunsOnRemove() throws {
+        func removals(_ field: String, _ text: String) throws -> Int {
+            let screen = try open("""
+            state query = "\(text)"
+            VStack { \(field).id("input").onRemove { emit("remove") } }
+            """)
+            var count = 0
+            screen.emitted = { _, _ in count += 1; return true }
+            let session = try focus(screen)
+            screen.key("home", modifiers: 0)
+            screen.key("backspace", modifiers: 0)
+            XCTAssertTrue(screen.imePerformAction(101, session: session))
+            return count
+        }
+        XCTAssertEqual(try removals(#"TokenField("Add", text: $query, tokens: [])"#, ""), 2)
+        XCTAssertEqual(try removals(#"TokenField("Add", text: $query, tokens: [])"#, "ab"), 2)
+        XCTAssertEqual(try removals(#"TokenField("Add", text: $query, tokens: [["id": 1, "title": "Ann"]])"#, ""), 0)
+        XCTAssertEqual(try removals(#"TextField("Add", text: $query)"#, ""), 2)
+        XCTAssertEqual(try removals(#"TextField("Add", text: $query)"#, "ab"), 0)
+    }
+
     func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
         let screen = try open("""
         state name = ""
