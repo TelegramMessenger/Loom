@@ -76,7 +76,7 @@ final class Character3DTests: XCTestCase {
     func testCharacterRidesARisingPlatform() throws {
         let p = try make("""
         import g3d
-        Scene3D {
+        Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {
             Mesh(.box).size([3, 0.2, 3]).position([0, 0.1, 0]).body3d(.kinematic, velocity: [0, 1, 0]).id("lift")
             Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 1.2, 0]).body3d(.character).id("rider")
         }.frame(height: 300)
@@ -106,7 +106,7 @@ final class Character3DTests: XCTestCase {
     func testPlacedCharacterDropsItsFallSpeed() throws {
         let p = try make("""
         import g3d
-        Scene3D {
+        Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {
             Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 5, 0]).body3d(.character).id("hero")
         }.frame(height: 300)
         """)

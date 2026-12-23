@@ -72,7 +72,7 @@ final class Vehicle3DTests: XCTestCase {
         let doc = try LoomCompiler.compile("""
         import g3d
         state changed = false
-        Scene3D {
+        Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {
             Mesh(.plane).size([200, 1, 200]).body3d(.static)
             Mesh(.box).size([1.6, 0.5, 3]).position([0, 1, 0]).body3d(.vehicle).id("car")
             Mesh(.box).size([1.6, 0.5, 3]).position([2, 1, 0]).body3d(.vehicle).id("trailer")
