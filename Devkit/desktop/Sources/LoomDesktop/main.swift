@@ -11,7 +11,6 @@ import WindowsClipboard
 #endif
 
 extension Desktop {
-    static var home: Screen?
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
     static var displays: PlatformObservation?
     static var network: PlatformObservation?
@@ -23,8 +22,7 @@ extension Desktop {
         SystemTheme.isDark = application.effectiveAppearance == .dark
         appearance = application.observeAppearance {
             SystemTheme.isDark = application.effectiveAppearance == .dark
-            home?.followSystemTheme()
-            if screen !== home { screen?.followSystemTheme() }
+            for shown in [screen] + layers.flatMap({ [$0.screen, $0.document] }) { shown?.followSystemTheme() }
         }
         LoomStandardLibrary.reduceMotionSource = (
             current: { Platform.current.accessibility.reduceMotion },
@@ -39,27 +37,18 @@ extension Desktop {
         let base = screenURL.deletingLastPathComponent().deletingLastPathComponent()
         let screens = try DemoScreens.list(base)
         let made = try Screen(options, state: ["screens": DemoScreens.value(screens)])
-        made.emitted = { name, args in
-            guard name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
+        made.emitted = { [weak made] name, args in
+            guard let made, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
             do {
-                screen = try Screen(Options([screens[index].file.path]))
+                try show(Screen(Options([screens[index].file.path])), from: made)
             } catch {
                 Log.warn("\(error)")
-                home?.show(["problem": .string("\(error)")])
+                made.show(["problem": .string("\(error)")])
             }
-            loom_host_redraw()
             return true
         }
-        home = made
-        back = close
+        begin(with: Layer(document: made, card: nil))
         return made
-    }
-
-    static func close() -> Bool {
-        guard let home, screen !== home else { return false }
-        screen = home
-        loom_host_redraw()
-        return true
     }
 }
 
@@ -132,7 +121,7 @@ do {
         throw Failure("this build cannot measure \(name)")
         #endif
     } else {
-        screen = try options.home ? Desktop.start(options) : Screen(options)
+        screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
     }
     let finished = try Desktop.run(screen, options)
     exit(finished ? 0 : 1)

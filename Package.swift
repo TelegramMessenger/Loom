@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "LoomUI", targets: ["LoomUI"]),
         .library(name: "LoomUIShared", targets: ["LoomUI"]),
         .library(name: "LoomNavigation", targets: ["LoomNavigation"]),
+        .library(name: "LoomLayoutPlans", targets: ["LoomLayoutPlans"]),
         .library(name: "LoomCoreAnimation", targets: ["LoomCoreAnimation"]),
         .library(name: "LoomCoreAnimationCA", targets: ["LoomCoreAnimationCA"]),
         .library(name: "LoomGeometry", type: .static, targets: ["LoomGeometry"]),

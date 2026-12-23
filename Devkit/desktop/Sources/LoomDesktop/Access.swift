@@ -319,7 +319,10 @@ extension Screen {
 
     func perform(_ id: UInt64, part: UInt32, action: UInt32, value: Double, text: String) {
         guard let action = Access.Action(rawValue: action), let node = described[Described(id: id, part: part)], let owner = node.screen else { return }
-        if action == .focus || action == .edit || action == .press && Field.takes(node.element) { release(except: owner) }
+        if action == .focus || action == .edit || action == .press && Field.takes(node.element) {
+            guard owner.hasKeyboard() else { return }
+            release(except: owner)
+        }
         owner.perform(node, action, value: value, text: text)
     }
 }

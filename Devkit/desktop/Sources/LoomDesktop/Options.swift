@@ -208,6 +208,21 @@ struct Options {
         media = media ?? find("media/media.json")
     }
 
+    func sibling(_ name: String) throws -> Options? {
+        guard let folder = screen?.deletingLastPathComponent(), Self.isScreenName(name) else { return nil }
+        let file = folder.appendingPathComponent(name + ".loom")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        var next = try Options([file.path])
+        (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
+        (next.icons, next.strings, next.media) = (icons, strings, media)
+        return next
+    }
+
+    private static func isScreenName(_ name: String) -> Bool {
+        (1...96).contains(name.count) && !name.contains("..") && !name.hasPrefix(".") && name != "components" && !name.hasSuffix(".default")
+            && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
+    }
+
     private static func preedit(_ value: String) -> Step {
         guard let mark = value.lastIndex(of: "@") else { return .preedit(value, .max, .max) }
         let offsets = value[value.index(after: mark)...].split(separator: ",", omittingEmptySubsequences: false)

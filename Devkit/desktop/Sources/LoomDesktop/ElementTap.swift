@@ -4,16 +4,22 @@ import LoomCore
 extension Screen {
     private static let tapAdvice = LoomElementReach.Advice(outside: "scroll to it with --scroll or choose a larger --size", clipped: "scroll to it with --scroll")
 
-    private func reach(_ id: String, to act: String) throws -> LoomElementReach {
+    private func find(_ id: String) -> Element? {
         var found: Element? = runtime.root.style.id == id ? runtime.root : nil
         runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        guard let found else { throw Failure("cannot \(act) #\(id): no element has this id") }
+        return found
+    }
+
+    func hasElement(_ id: String) -> Bool { find(id) != nil }
+
+    private func reach(_ id: String, to act: String) throws -> LoomElementReach {
+        guard let found = find(id) else { throw Failure("cannot \(act) #\(id): no element has this id") }
         return LoomElementReach(found, in: CGRect(origin: .zero, size: size)) { self.window($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) }
     }
 
     func elementCut(_ id: String, scale: Double) throws -> LoomRasterPlan.Pixels {
         let reach = try reach(id, to: "save a picture of")
-        guard let cut = LoomRasterPlan.cut(reach.visibleFrame, from: size, scale: CGFloat(scale)) else {
+        guard let cut = LoomRasterPlan.cut(placement.bounds(reach.visibleFrame), from: top.viewport, scale: CGFloat(scale)) else {
             throw Failure("cannot save a picture of #\(id): \(reach.hiddenReason(Self.tapAdvice) ?? "it has no visible pixels")")
         }
         return cut
@@ -23,7 +29,7 @@ extension Screen {
         let reach = try reach(id, to: "tap")
         if let problem = reach.tapProblem(Self.tapAdvice, responds: Self.interactive) { throw Failure("cannot tap #\(id): \(problem)") }
         let shown = reach.visibleFrame
-        return CGPoint(x: shown.midX, y: shown.midY)
+        return placement.apply(CGPoint(x: shown.midX, y: shown.midY))
     }
 
     func fill(_ id: String, _ text: String) -> Bool {

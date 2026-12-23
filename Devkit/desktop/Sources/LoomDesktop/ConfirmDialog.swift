@@ -178,12 +178,16 @@ extension Screen {
     }
 
     func present(_ panel: HostPanel) {
+        makeWay()
+        painter.hostMenu = panel
+        loom_host_redraw()
+    }
+
+    func makeWay() {
         painter.hostMenu?.finish(nil)
         settlePress()
         hideTooltips()
         painter.menu = nil
-        painter.hostMenu = panel
-        loom_host_redraw()
     }
 
     static func implementConfirm(in registry: LoomLibraries) {
