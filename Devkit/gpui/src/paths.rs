@@ -4,26 +4,68 @@ use gpui::{
     rgba,
 };
 use tiny_skia_path::{
-    LineCap, LineJoin, Path, PathBuilder, PathSegment, Point, Stroke, StrokeDash, Transform,
+    LineCap, LineJoin, Path, PathBuilder, PathSegment, PathVerb, Point, Stroke, StrokeDash,
+    Transform,
 };
 
+const MAX_COORD_BITS: u32 = 1e7_f32.to_bits();
+const ABS_MASK: u32 = 0x7fff_ffff;
+
+#[inline(always)]
+fn decode_chunk(chunk: &[u8; 28]) -> Option<(u32, [u32; 6])> {
+    let words = chunk.as_chunks::<4>().0;
+    let verb = u32::from_le_bytes(words[0]);
+    let w1 = u32::from_le_bytes(words[1]);
+    let w2 = u32::from_le_bytes(words[2]);
+    let w3 = u32::from_le_bytes(words[3]);
+    let w4 = u32::from_le_bytes(words[4]);
+    let w5 = u32::from_le_bytes(words[5]);
+    let w6 = u32::from_le_bytes(words[6]);
+    let bad = ((w1 & ABS_MASK) > MAX_COORD_BITS)
+        | ((w2 & ABS_MASK) > MAX_COORD_BITS)
+        | ((w3 & ABS_MASK) > MAX_COORD_BITS)
+        | ((w4 & ABS_MASK) > MAX_COORD_BITS)
+        | ((w5 & ABS_MASK) > MAX_COORD_BITS)
+        | ((w6 & ABS_MASK) > MAX_COORD_BITS);
+    if bad {
+        return None;
+    }
+    Some((verb, [w1, w2, w3, w4, w5, w6]))
+}
+
 fn decode(commands: &[u8]) -> Option<PathBuilder> {
-    let mut input = Packet(commands);
-    let mut path = PathBuilder::new();
-    while !input.0.is_empty() {
-        let verb = input.word()?;
-        if path.is_empty() && verb != 0 {
-            return None;
-        }
-        let mut coordinate = || input.scalar().filter(|n| n.abs() <= 1e7);
-        let (x, y) = (coordinate()?, coordinate()?);
-        let (u, v) = (coordinate()?, coordinate()?);
-        let (s, t) = (coordinate()?, coordinate()?);
+    let (chunks, tail) = commands.as_chunks::<28>();
+    if !tail.is_empty() {
+        return None;
+    }
+    let Some((first, rest)) = chunks.split_first() else {
+        return Some(PathBuilder::new());
+    };
+    let (verb, c) = decode_chunk(first)?;
+    if verb != 0 {
+        return None;
+    }
+    let mut path = PathBuilder::with_capacity(chunks.len(), chunks.len() * 2);
+    path.move_to(f32::from_bits(c[0]), f32::from_bits(c[1]));
+    for chunk in rest {
+        let (verb, c) = decode_chunk(chunk)?;
         match verb {
-            0 => path.move_to(x, y),
-            1 => path.line_to(x, y),
-            2 => path.quad_to(x, y, u, v),
-            3 => path.cubic_to(x, y, u, v, s, t),
+            0 => path.move_to(f32::from_bits(c[0]), f32::from_bits(c[1])),
+            1 => path.line_to(f32::from_bits(c[0]), f32::from_bits(c[1])),
+            2 => path.quad_to(
+                f32::from_bits(c[0]),
+                f32::from_bits(c[1]),
+                f32::from_bits(c[2]),
+                f32::from_bits(c[3]),
+            ),
+            3 => path.cubic_to(
+                f32::from_bits(c[0]),
+                f32::from_bits(c[1]),
+                f32::from_bits(c[2]),
+                f32::from_bits(c[3]),
+                f32::from_bits(c[4]),
+                f32::from_bits(c[5]),
+            ),
             4 => path.close(),
             _ => return None,
         }
@@ -31,8 +73,123 @@ fn decode(commands: &[u8]) -> Option<PathBuilder> {
     Some(path)
 }
 
+#[inline(always)]
 fn lerp(a: Point, b: Point, f: f32) -> Point {
     a + (b - a) * Point::from_xy(f, f)
+}
+
+#[inline(always)]
+fn dist(a: Point, b: Point) -> f32 {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    (dx * dx + dy * dy).sqrt()
+}
+
+#[inline(always)]
+fn dist4(p: [Point; 4], q: [Point; 4]) -> [f32; 4] {
+    let px = [p[0].x, p[1].x, p[2].x, p[3].x];
+    let py = [p[0].y, p[1].y, p[2].y, p[3].y];
+    let qx = [q[0].x, q[1].x, q[2].x, q[3].x];
+    let qy = [q[0].y, q[1].y, q[2].y, q[3].y];
+    let mut out = [0.0f32; 4];
+    for i in 0..4 {
+        let dx = px[i] - qx[i];
+        let dy = py[i] - qy[i];
+        out[i] = (dx * dx + dy * dy).sqrt();
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct CubicFrame(Point, Point, Point, Point, u8);
+
+impl CubicFrame {
+    const ZERO: Self = Self(
+        Point { x: 0., y: 0. },
+        Point { x: 0., y: 0. },
+        Point { x: 0., y: 0. },
+        Point { x: 0., y: 0. },
+        0,
+    );
+}
+
+struct CubicScratch {
+    stack: [CubicFrame; 16],
+    left_acc: [f32; 16],
+}
+
+impl CubicScratch {
+    const ZERO: Self = Self {
+        stack: [CubicFrame::ZERO; 16],
+        left_acc: [0.; 16],
+    };
+}
+
+fn cubic_length(
+    a: Point,
+    b: Point,
+    c: Point,
+    d: Point,
+    depth: u8,
+    scratch: &mut CubicScratch,
+) -> f32 {
+    let [dab, dbc, dcd, chord] = dist4([a, b, c, a], [b, c, d, d]);
+    let polygon = dab + dbc + dcd;
+    if depth == 0 || polygon - chord < 0.01 {
+        return (polygon + chord) * 0.5;
+    }
+    let mut sp = 0usize;
+    let mut has_left: u16 = 0;
+    let mut cur = CubicFrame(a, b, c, d, depth.min(11));
+    loop {
+        let CubicFrame(ca, cb, cc, cd_pt, rem) = cur;
+        let ab = lerp(ca, cb, 0.5);
+        let bc = lerp(cb, cc, 0.5);
+        let cd = lerp(cc, cd_pt, 0.5);
+        let p = lerp(ab, bc, 0.5);
+        let q = lerp(bc, cd, 0.5);
+        let [l_dab, r_dcd, l_dbc, r_dbc] = dist4([ca, cd, ab, q], [ab, cd_pt, p, cd]);
+        let mid = lerp(p, q, 0.5);
+        let [l_dcd, r_dab, l_chord, r_chord] = dist4([p, mid, ca, mid], [mid, q, mid, cd_pt]);
+        let next = rem - 1;
+        let l_poly = l_dab + l_dbc + l_dcd;
+        let r_poly = r_dab + r_dbc + r_dcd;
+        let l_leaf = next == 0 || l_poly - l_chord < 0.01;
+        let r_leaf = next == 0 || r_poly - r_chord < 0.01;
+        match (l_leaf, r_leaf) {
+            (true, true) => {
+                let mut val = (l_poly + l_chord) * 0.5 + (r_poly + r_chord) * 0.5;
+                let mut lvl = (rem as usize) & 15;
+                while has_left & (1u16 << lvl) != 0 {
+                    has_left ^= 1u16 << lvl;
+                    val += scratch.left_acc[lvl];
+                    lvl = (lvl + 1) & 15;
+                }
+                if sp == 0 {
+                    return val;
+                }
+                scratch.left_acc[lvl] = val;
+                has_left |= 1u16 << lvl;
+                sp -= 1;
+                cur = scratch.stack[sp & 15];
+            }
+            (true, false) => {
+                scratch.left_acc[(next as usize) & 15] = (l_poly + l_chord) * 0.5;
+                has_left |= 1u16 << next;
+                cur = CubicFrame(mid, q, cd, cd_pt, next);
+            }
+            (false, true) => {
+                scratch.left_acc[(next as usize) & 15] = (r_poly + r_chord) * 0.5;
+                has_left |= 1u16 << next;
+                cur = CubicFrame(ca, ab, p, mid, next);
+            }
+            (false, false) => {
+                scratch.stack[sp & 15] = CubicFrame(mid, q, cd, cd_pt, next);
+                sp += 1;
+                cur = CubicFrame(ca, ab, p, mid, next);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -57,21 +214,6 @@ impl Edge {
         }
     }
 
-    fn length(self, depth: u8) -> f32 {
-        match self {
-            Self::Line(a, b) => a.distance(b),
-            Self::Cubic(a, b, c, d) => {
-                let chord = a.distance(d);
-                let polygon = a.distance(b) + b.distance(c) + c.distance(d);
-                if depth == 0 || polygon - chord < 0.01 {
-                    return (polygon + chord) * 0.5;
-                }
-                let (left, right) = self.split(0.5);
-                left.length(depth - 1) + right.length(depth - 1)
-            }
-        }
-    }
-
     fn append(self, out: &mut PathBuilder, moved: bool) {
         if moved || out.is_empty() {
             let (Self::Line(p, _) | Self::Cubic(p, ..)) = self;
@@ -85,113 +227,299 @@ impl Edge {
 }
 
 #[derive(Clone, Copy)]
-struct Contour {
+struct ClosedContour {
+    index: usize,
     start: f32,
     end: f32,
-    closed: bool,
 }
 
 fn close_retained(
     out: &mut PathBuilder,
     contour: Option<usize>,
-    contours: &[Contour],
-    start: f32,
-    end: f32,
-    tolerance: f32,
+    closed: &[ClosedContour],
+    cursor: &mut usize,
+    window: (f32, f32, f32),
 ) {
+    let (start, end, tolerance) = window;
     if let Some(index) = contour {
-        let contour = contours[index];
-        if contour.closed && start <= contour.start + tolerance && end + tolerance >= contour.end {
+        while *cursor < closed.len() && closed[*cursor].index < index {
+            *cursor += 1;
+        }
+        if let Some(&c) = closed.get(*cursor)
+            && c.index == index
+            && start <= c.start + tolerance
+            && end + tolerance >= c.end
+        {
             out.close();
         }
     }
 }
 
+fn trim_polyline(points: &[Point], from: f32, to: f32) -> Option<Path> {
+    let lengths: Vec<f32> = points.windows(2).map(|w| dist(w[0], w[1])).collect();
+    let mut total = 0.;
+    for &length in &lengths {
+        total += length;
+    }
+    if total <= 0. {
+        return None;
+    }
+    let (start, end) = (total * from, total * to);
+    let frac = (to - from).clamp(0., 1.);
+    let cap = ((lengths.len() as f32 * frac) as usize + 4).min(points.len());
+    let mut out = PathBuilder::with_capacity(cap, cap);
+    let mut offset = 0.;
+    let mut started = false;
+    for (i, &length) in lengths.iter().enumerate() {
+        if length > 0. {
+            if offset >= end {
+                break;
+            }
+            if offset + length > start {
+                let a = points[i];
+                let b = points[i + 1];
+                if offset >= start && end - offset >= length {
+                    if !started {
+                        out.move_to(a.x, a.y);
+                        started = true;
+                    }
+                    out.line_to(b.x, b.y);
+                } else {
+                    let t0 = ((start - offset) / length).max(0.);
+                    let t1 = ((end - offset) / length).min(1.);
+                    let p1 = if t1 < 1. { lerp(a, b, t1) } else { b };
+                    let p0 = if t0 > 0. { lerp(a, p1, t0 / t1) } else { a };
+                    if !started {
+                        out.move_to(p0.x, p0.y);
+                        started = true;
+                    }
+                    out.line_to(p1.x, p1.y);
+                }
+            }
+            offset += length;
+        }
+    }
+    out.finish()
+}
+
 fn trim(path: &Path, from: f32, to: f32) -> Option<Path> {
-    let mut edges = Vec::with_capacity(path.len());
-    let mut contours = Vec::new();
+    if path.is_empty() {
+        return None;
+    }
+    let verbs = path.verbs();
+    let points = path.points();
+    if verbs.len() >= 2
+        && verbs.len() == points.len()
+        && verbs[0] == PathVerb::Move
+        && verbs[1..].iter().all(|&v| v == PathVerb::Line)
+    {
+        return trim_polyline(points, from, to);
+    }
+    let mut lengths = Vec::with_capacity(verbs.len());
+    let mut closed = Vec::new();
+    let mut cubic_scratch = None;
     let mut total = 0.;
     let mut contour_start = 0.;
+    let mut contour_index = 0usize;
     let mut in_contour = false;
     let mut pos = Point::default();
     let mut first = pos;
-    for segment in path.segments() {
-        if let PathSegment::MoveTo(p) = segment {
-            if in_contour {
-                contours.push(Contour {
+    let mut quad_count = 0usize;
+    let mut pts = points.iter();
+    for &verb in verbs {
+        match verb {
+            PathVerb::Move => {
+                let &p = pts.next()?;
+                if in_contour {
+                    contour_index += 1;
+                }
+                in_contour = true;
+                contour_start = total;
+                first = p;
+                pos = p;
+            }
+            PathVerb::Line => {
+                let &p = pts.next()?;
+                if !in_contour {
+                    in_contour = true;
+                    contour_start = total;
+                    first = pos;
+                }
+                let length = dist(pos, p);
+                pos = p;
+                lengths.push(length);
+                total += length;
+            }
+            PathVerb::Quad => {
+                quad_count += 1;
+                let &c = pts.next()?;
+                let &p = pts.next()?;
+                if !in_contour {
+                    in_contour = true;
+                    contour_start = total;
+                    first = pos;
+                }
+                let a = lerp(pos, c, 2. / 3.);
+                let b = lerp(p, c, 2. / 3.);
+                let scratch = cubic_scratch.get_or_insert(CubicScratch::ZERO);
+                let length = cubic_length(pos, a, b, p, 10, scratch);
+                pos = p;
+                lengths.push(length);
+                total += length;
+            }
+            PathVerb::Cubic => {
+                let &a = pts.next()?;
+                let &b = pts.next()?;
+                let &p = pts.next()?;
+                if !in_contour {
+                    in_contour = true;
+                    contour_start = total;
+                    first = pos;
+                }
+                let scratch = cubic_scratch.get_or_insert(CubicScratch::ZERO);
+                let length = cubic_length(pos, a, b, p, 10, scratch);
+                pos = p;
+                lengths.push(length);
+                total += length;
+            }
+            PathVerb::Close => {
+                if !in_contour {
+                    contour_start = total;
+                    first = pos;
+                }
+                let length = dist(pos, first);
+                pos = first;
+                lengths.push(length);
+                total += length;
+                closed.push(ClosedContour {
+                    index: contour_index,
                     start: contour_start,
                     end: total,
-                    closed: false,
                 });
+                contour_index += 1;
+                in_contour = false;
+            }
+        }
+    }
+    if total <= 0. {
+        return None;
+    }
+    let (start, end) = (total * from, total * to);
+    let window = (start, end, total * f32::EPSILON * 2.);
+    let frac = (to - from).clamp(0., 1.);
+    let verbs_cap = ((verbs.len() as f32 * frac) as usize + 4).min(verbs.len());
+    let out_points = points.len() + quad_count;
+    let points_cap = ((out_points as f32 * frac) as usize + 8).min(out_points);
+    let mut out = PathBuilder::with_capacity(verbs_cap, points_cap);
+    let mut offset = 0.;
+    let mut output_contour = None;
+    let mut closed_cursor = 0usize;
+    let mut contour = 0usize;
+    let mut in_contour = false;
+    let mut pos = Point::default();
+    let mut first = pos;
+    let mut pts = points.iter();
+    let mut lens = lengths.iter();
+    for &verb in verbs {
+        if verb == PathVerb::Move {
+            let &p = pts.next()?;
+            if in_contour {
+                contour += 1;
             }
             in_contour = true;
-            contour_start = total;
             first = p;
             pos = p;
             continue;
         }
         if !in_contour {
             in_contour = true;
-            contour_start = total;
             first = pos;
         }
-        let close = matches!(segment, PathSegment::Close);
-        let edge = match segment {
-            PathSegment::MoveTo(_) => unreachable!(),
-            PathSegment::LineTo(p) => Edge::Line(pos, p),
-            PathSegment::QuadTo(c, p) => {
-                Edge::Cubic(pos, lerp(pos, c, 2. / 3.), lerp(p, c, 2. / 3.), p)
+        let &length = lens.next()?;
+        let (next_pos, ctrl1, ctrl2, is_close) = match verb {
+            PathVerb::Line => (*pts.next()?, Point::default(), Point::default(), false),
+            PathVerb::Quad => {
+                let &c = pts.next()?;
+                let &p = pts.next()?;
+                (p, c, Point::default(), false)
             }
-            PathSegment::CubicTo(a, b, p) => Edge::Cubic(pos, a, b, p),
-            PathSegment::Close => Edge::Line(pos, first),
+            PathVerb::Cubic => {
+                let &a = pts.next()?;
+                let &b = pts.next()?;
+                let &p = pts.next()?;
+                (p, a, b, false)
+            }
+            PathVerb::Close => (first, Point::default(), Point::default(), true),
+            PathVerb::Move => unreachable!(),
         };
-        let (Edge::Line(_, p) | Edge::Cubic(_, _, _, p)) = edge;
-        pos = p;
-        let length = edge.length(10);
         if length > 0. {
-            edges.push((edge, length, contours.len()));
-            total += length;
+            if offset >= end {
+                break;
+            }
+            if offset + length > start {
+                let starts_contour = output_contour != Some(contour);
+                if starts_contour {
+                    close_retained(
+                        &mut out,
+                        output_contour,
+                        &closed,
+                        &mut closed_cursor,
+                        window,
+                    );
+                    output_contour = Some(contour);
+                }
+                if offset >= start && end - offset >= length {
+                    if starts_contour {
+                        out.move_to(pos.x, pos.y);
+                    }
+                    match verb {
+                        PathVerb::Line | PathVerb::Close => out.line_to(next_pos.x, next_pos.y),
+                        PathVerb::Quad => {
+                            let a = lerp(pos, ctrl1, 2. / 3.);
+                            let b = lerp(next_pos, ctrl1, 2. / 3.);
+                            out.cubic_to(a.x, a.y, b.x, b.y, next_pos.x, next_pos.y);
+                        }
+                        PathVerb::Cubic => {
+                            out.cubic_to(
+                                ctrl1.x, ctrl1.y, ctrl2.x, ctrl2.y, next_pos.x, next_pos.y,
+                            );
+                        }
+                        PathVerb::Move => unreachable!(),
+                    }
+                } else {
+                    let edge = match verb {
+                        PathVerb::Line | PathVerb::Close => Edge::Line(pos, next_pos),
+                        PathVerb::Quad => Edge::Cubic(
+                            pos,
+                            lerp(pos, ctrl1, 2. / 3.),
+                            lerp(next_pos, ctrl1, 2. / 3.),
+                            next_pos,
+                        ),
+                        PathVerb::Cubic => Edge::Cubic(pos, ctrl1, ctrl2, next_pos),
+                        PathVerb::Move => unreachable!(),
+                    };
+                    let t0 = ((start - offset) / length).max(0.);
+                    let t1 = ((end - offset) / length).min(1.);
+                    let part = if t1 < 1. { edge.split(t1).0 } else { edge };
+                    let part = if t0 > 0. { part.split(t0 / t1).1 } else { part };
+                    part.append(&mut out, starts_contour);
+                }
+            }
+            offset += length;
         }
-        if close {
-            contours.push(Contour {
-                start: contour_start,
-                end: total,
-                closed: true,
-            });
+        pos = next_pos;
+        if is_close {
+            contour += 1;
             in_contour = false;
         }
     }
-    if in_contour {
-        contours.push(Contour {
-            start: contour_start,
-            end: total,
-            closed: false,
-        });
-    }
-    let (start, end) = (total * from, total * to);
-    let tolerance = total * f32::EPSILON * 2.;
-    let mut offset = 0.;
-    let mut out = PathBuilder::new();
-    let mut output_contour = None;
-    for (edge, length, contour) in edges {
-        if offset >= end {
-            break;
-        }
-        if offset + length > start {
-            let t0 = ((start - offset) / length).max(0.);
-            let t1 = ((end - offset) / length).min(1.);
-            let part = if t1 < 1. { edge.split(t1).0 } else { edge };
-            let part = if t0 > 0. { part.split(t0 / t1).1 } else { part };
-            let starts_contour = output_contour != Some(contour);
-            if starts_contour {
-                close_retained(&mut out, output_contour, &contours, start, end, tolerance);
-                output_contour = Some(contour);
-            }
-            part.append(&mut out, starts_contour);
-        }
-        offset += length;
-    }
-    close_retained(&mut out, output_contour, &contours, start, end, tolerance);
+    close_retained(
+        &mut out,
+        output_contour,
+        &closed,
+        &mut closed_cursor,
+        window,
+    );
     out.finish()
 }
 
@@ -493,5 +821,22 @@ mod tests {
         assert!(decode(&bytes[..55]).is_none());
         bytes[32..36].copy_from_slice(&f32::INFINITY.to_le_bytes());
         assert!(decode(&bytes).is_none());
+    }
+
+    #[test]
+    fn decode_coordinate_bounds_and_unused_slots() {
+        let mut bytes = [0u8; 56];
+        bytes[4..8].copy_from_slice(&(-1e7_f32).to_le_bytes());
+        bytes[8..12].copy_from_slice(&1e7_f32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&(-0.0_f32).to_le_bytes());
+        bytes[28] = 4;
+        assert!(decode(&bytes).is_some());
+        bytes[52..56].copy_from_slice(&f32::from_bits(1e7_f32.to_bits() + 1).to_le_bytes());
+        assert!(decode(&bytes).is_none());
+        bytes[52..56].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode(&bytes).is_none());
+        let mut bad_start = [0u8; 28];
+        bad_start[0] = 1;
+        assert!(decode(&bad_start).is_none());
     }
 }
