@@ -83,7 +83,10 @@ public struct LoomScreenResolver {
     }
 
     public static var activeSkin: (() -> Skin?)?
-    public static var lockedScreen: ((String) -> Bool)?
+    public static var lockedScreen: ((String) -> Bool)? {
+        get { LoomSourceCatalog.lockedScreen }
+        set { LoomSourceCatalog.lockedScreen = newValue }
+    }
     public static var versioning: LoomOverrideVersioning?
 
     public var directory: URL?

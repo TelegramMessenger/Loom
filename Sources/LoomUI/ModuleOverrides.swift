@@ -14,7 +14,6 @@ extension LoomScreenResolver {
 
     public func moduleLock(_ id: String) -> String? {
         guard let catalog = LoomScreenResolver.sources, catalog.isModule(id) else { return nil }
-        catalog.lockedScreen = LoomScreenResolver.lockedScreen
         return catalog.lockReason(of: id)
     }
 

@@ -27,7 +27,21 @@ public final class LoomSourceCatalog {
     private var lockReasons: [String: String]?
     private var check: Validate?
     private var version = 0
-    public var lockedScreen: ((String) -> Bool)?
+    private static let lockedScreenLock = NSLock()
+    private static var lockedScreenStorage: ((String) -> Bool)?
+
+    public static var lockedScreen: ((String) -> Bool)? {
+        get {
+            lockedScreenLock.lock()
+            defer { lockedScreenLock.unlock() }
+            return lockedScreenStorage
+        }
+        set {
+            lockedScreenLock.lock()
+            lockedScreenStorage = newValue
+            lockedScreenLock.unlock()
+        }
+    }
 
     public init() {}
 
@@ -195,6 +209,7 @@ public final class LoomSourceCatalog {
             return cached[module]
         }
         lock.unlock()
+        let lockedScreen = LoomSourceCatalog.lockedScreen
         var reasons: [String: String] = [:]
         var sensitive: [String: Bool] = [:]
         for (id, screens) in importers() {
