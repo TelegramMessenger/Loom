@@ -496,15 +496,21 @@ public protocol LoomEnvironment: AnyObject {
 }
 
 public enum LoomEnvironmentDefaults {
-    public static var locale: Locale {
-        guard let name = ProcessInfo.processInfo.environment["LOOM_LOCALE"], !name.isEmpty else { return .current }
-        return Locale(identifier: name)
+    struct Overrides {
+        let locale: Locale?
+        let timeZone: TimeZone?
+
+        init(_ environment: [String: String] = ProcessInfo.processInfo.environment) {
+            func value(_ name: String) -> String? { environment[name].flatMap { $0.isEmpty ? nil : $0 } }
+            locale = value("LOOM_LOCALE").map(Locale.init(identifier:))
+            timeZone = value("LOOM_TIMEZONE").flatMap(TimeZone.init(identifier:))
+        }
     }
 
-    public static var timeZone: TimeZone {
-        guard let name = ProcessInfo.processInfo.environment["LOOM_TIMEZONE"], !name.isEmpty else { return .current }
-        return TimeZone(identifier: name) ?? .current
-    }
+    static var overrides = Overrides()
+
+    public static var locale: Locale { overrides.locale ?? .current }
+    public static var timeZone: TimeZone { overrides.timeZone ?? .current }
 }
 
 extension LoomEnvironment {

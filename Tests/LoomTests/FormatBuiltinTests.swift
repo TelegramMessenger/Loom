@@ -401,13 +401,19 @@ final class FormatBuiltinTests: XCTestCase {
         return String(full.prefix(places)).allSatisfy { $0 == "0" }
     }
 
-    func testProcessEnvironmentVariablesSetTheDefaultLocaleAndZone() throws {
-        setenv("LOOM_LOCALE", "ru", 1)
-        setenv("LOOM_TIMEZONE", "Asia/Tokyo", 1)
-        defer {
+    private func setVariables(locale: String, zone: String) {
+        setenv("LOOM_LOCALE", locale, 1)
+        setenv("LOOM_TIMEZONE", zone, 1)
+        LoomEnvironmentDefaults.overrides = .init()
+        addTeardownBlock {
             unsetenv("LOOM_LOCALE")
             unsetenv("LOOM_TIMEZONE")
+            LoomEnvironmentDefaults.overrides = .init()
         }
+    }
+
+    func testProcessEnvironmentVariablesSetTheDefaultLocaleAndZone() throws {
+        setVariables(locale: "ru", zone: "Asia/Tokyo")
         let doc = try LoomCompiler.compile("state out = nil\nstate hour = nil\non run { out = formatPercent(0.5)\nhour = dateParts(1710498030).hour }\nText(\"\")")
         let runtime = LoomRuntime(document: doc, environment: DefaultEnvironment())
         _ = runtime.handle("run")
@@ -418,13 +424,24 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "hour"), .int(19))
     }
 
-    func testProcessEnvironmentVariablesApplyWithoutAnEnvironmentObject() throws {
+    func testProcessEnvironmentVariablesAreReadOnce() {
+        setVariables(locale: "ru", zone: "Asia/Tokyo")
         setenv("LOOM_LOCALE", "de", 1)
-        setenv("LOOM_TIMEZONE", "Asia/Tokyo", 1)
-        defer {
-            unsetenv("LOOM_LOCALE")
-            unsetenv("LOOM_TIMEZONE")
+        setenv("LOOM_TIMEZONE", "UTC", 1)
+        XCTAssertEqual(LoomEnvironmentDefaults.locale.identifier, "ru")
+        XCTAssertEqual(LoomEnvironmentDefaults.timeZone.identifier, "Asia/Tokyo")
+    }
+
+    func testMissingEmptyAndUnknownVariablesKeepTheSystemDefaults() {
+        for environment in [[:], ["LOOM_LOCALE": "", "LOOM_TIMEZONE": ""], ["LOOM_TIMEZONE": "Nowhere/Town"]] {
+            let overrides = LoomEnvironmentDefaults.Overrides(environment)
+            XCTAssertNil(overrides.locale)
+            XCTAssertNil(overrides.timeZone)
         }
+    }
+
+    func testProcessEnvironmentVariablesApplyWithoutAnEnvironmentObject() throws {
+        setVariables(locale: "de", zone: "Asia/Tokyo")
         let doc = try LoomCompiler.compile("state out = nil\nstate hour = nil\non run { out = formatUnits(1234567, 3)\nhour = dateParts(1710498030).hour }\nText(\"\")")
         let runtime = LoomRuntime(document: doc)
         _ = runtime.handle("run")
@@ -433,6 +450,7 @@ final class FormatBuiltinTests: XCTestCase {
     }
 
     func testSystemClockAndChartDatesFollowASystemZoneWithAFormerName() {
+        setVariables(locale: "", zone: "")
         let previous = ProcessInfo.processInfo.environment["TZ"]
         func use(_ zone: String?) {
             if let zone { setenv("TZ", zone, 1) } else { unsetenv("TZ") }
@@ -443,6 +461,7 @@ final class FormatBuiltinTests: XCTestCase {
         func outputs(_ zone: String) -> [String] {
             use(zone)
             XCTAssertEqual(TimeZone.current.identifier, zone)
+            XCTAssertEqual(LoomEnvironmentDefaults.timeZone.identifier, zone)
             return [1_704_067_200.0, 1_719_792_000, now].flatMap { seconds in
                 let clocks = ["format.time", "format.dateTime"].map { LoomLibraries.standard.callPure($0, [.double(seconds)]).asString ?? "" }
                 let pattern = (try? eval("formatDatePattern(\(Int(seconds)), \"HH:mm\", \"en_US\", \"Asia/Tokyo\", \"current\")"))?.asString ?? ""
@@ -512,14 +531,8 @@ final class FormatBuiltinTests: XCTestCase {
 
     #if !canImport(ObjectiveC)
     func testTemperatureUsesTheLoomLocale() {
-        let previous = ProcessInfo.processInfo.environment["LOOM_LOCALE"]
-        defer {
-            if let previous {
-                setenv("LOOM_LOCALE", previous, 1)
-            } else {
-                unsetenv("LOOM_LOCALE")
-            }
-        }
+        let previous = LoomEnvironmentDefaults.overrides
+        defer { LoomEnvironmentDefaults.overrides = previous }
 
         let cases = [
             ("en_US", "68°F"), ("en_GB", "20°C"), ("es_US", "68°F"), ("en", "68°F"),
@@ -532,7 +545,7 @@ final class FormatBuiltinTests: XCTestCase {
             ("fa_IR", "\u{6F2}\u{6F0}°C"),
         ]
         for (identifier, expected) in cases {
-            XCTAssertEqual(setenv("LOOM_LOCALE", identifier, 1), 0)
+            LoomEnvironmentDefaults.overrides = .init(["LOOM_LOCALE": identifier])
             XCTAssertEqual(LoomLocaleFormatters.temperature(20), expected, identifier)
         }
         XCTAssertFalse(LoomLocaleFormatters.usesFahrenheit(Locale(identifier: "")))
