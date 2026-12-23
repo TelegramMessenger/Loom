@@ -361,6 +361,8 @@ System dialogs that don't name a window belong to the app window: file panels, o
 
 Notifications go through `org.freedesktop.Notifications` in the same way. The host accepts signals only from the owner of that name, with at most 64 KiB of text each. `LOOM_NOTIFICATION_SMOKE` names a program that clicks, counts and replies to alerts for the native test.
 
+Each alert names the desktop file of the app in the `desktop-entry` hint. After a click the server may send an `ActivationToken` first. On X11 the host keeps the time of the click from it for 5 seconds, and the next `activate()` hands it to the window manager. Without that time KWin leaves the window behind the others and only marks it in the taskbar. On Wayland the token isn't used yet.
+
 ## GNOME Shell search
 
 Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path.

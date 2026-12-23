@@ -311,6 +311,8 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     if pending.activate {
         window.activate_window();
+        #[cfg(target_os = "linux")]
+        super::activation::raise(window);
     }
     if pending.attention {
         window.request_attention();

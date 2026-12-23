@@ -7,6 +7,7 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+const FROM_THE_APP: u32 = 1;
 const FROM_THE_USER: u32 = 2;
 const LIST_LIMIT: u32 = 4096;
 
@@ -49,10 +50,16 @@ impl Programs {
         windows.into_iter().rev().find(|window| self.process(*window) == Some(process))
     }
 
-    fn activate(&self, window: Window) -> Result<(), ReplyError> {
-        let request = ClientMessageEvent::new(32, window, self.active, [FROM_THE_USER, x11rb::CURRENT_TIME, 0, 0, 0]);
+    fn activate(&self, window: Window, source: u32, time: u32) -> Result<(), ReplyError> {
+        let request = ClientMessageEvent::new(32, window, self.active, [source, time, 0, 0, 0]);
         let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
         self.connection.send_event(false, self.root, mask, request)?.check()
+    }
+}
+
+pub fn raise(window: Window, time: u32) {
+    if let Some(programs) = Programs::connect() {
+        _ = programs.activate(window, FROM_THE_APP, time);
     }
 }
 
@@ -79,13 +86,13 @@ pub fn loom_programs_window(process: i32) -> u32 {
 #[ffi_export]
 pub fn loom_programs_activate(window: u32) {
     if let Some(programs) = programs() {
-        _ = programs.activate(window);
+        _ = programs.activate(window, FROM_THE_USER, x11rb::CURRENT_TIME);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FROM_THE_USER, Programs};
+    use super::{FROM_THE_APP, FROM_THE_USER, Programs, raise};
     use std::env;
     use x11rb::{
         connection::Connection,
@@ -125,8 +132,11 @@ mod tests {
 
         let events = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
         manager.connection.change_window_attributes(manager.root, &events).unwrap().check().unwrap();
-        programs.activate(lower).unwrap();
-        let Event::ClientMessage(request) = manager.connection.wait_for_event().unwrap() else { panic!("no request") };
-        assert_eq!((request.window, request.type_, request.data.as_data32()[0]), (lower, manager.active, FROM_THE_USER));
+        programs.activate(lower, FROM_THE_USER, x11rb::CURRENT_TIME).unwrap();
+        raise(upper, 4123456);
+        for (window, source, time) in [(lower, FROM_THE_USER, 0), (upper, FROM_THE_APP, 4123456)] {
+            let Event::ClientMessage(request) = manager.connection.wait_for_event().unwrap() else { panic!("no request") };
+            assert_eq!((request.window, request.type_, request.data.as_data32()), (window, manager.active, [source, time, 0, 0, 0]));
+        }
     }
 }

@@ -1,3 +1,4 @@
+use super::activation::{self, Alerts};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -28,6 +29,7 @@ struct Notifications {
     connection: Connection,
     event: Event,
     owner: String,
+    alerts: Alerts,
     pending: HashMap<NonZeroU32, Call>,
     actions: Vec<String>,
     hints: HashMap<String, Value<'static>>,
@@ -36,6 +38,7 @@ struct Notifications {
 #[derive(Debug, PartialEq)]
 enum Signal {
     Closed(u32),
+    Token(u32, String),
     Invoked(u32, String),
     Replied(u32, String),
 }
@@ -77,6 +80,7 @@ fn signal(member: &str, message: &Message) -> Option<Signal> {
     let text = || body.deserialize::<(u32, String)>().ok().filter(|(_, text)| accepts(text));
     match member {
         "NotificationClosed" => body.deserialize::<(u32, u32)>().ok().map(|(id, _)| Signal::Closed(id)),
+        "ActivationToken" => text().map(|(id, token)| Signal::Token(id, token)),
         "ActionInvoked" => text().map(|(id, action)| Signal::Invoked(id, action)),
         "NotificationReplied" => text().map(|(id, reply)| Signal::Replied(id, reply)),
         _ => None,
@@ -99,6 +103,9 @@ fn receive(event: Event, message: &Message) {
                 }
                 Some(Call::Notify(id)) => {
                     let shown = replied.then(|| message.body().deserialize::<u32>().ok()).flatten().unwrap_or(0);
+                    if shown != 0 {
+                        notifications(|n| n.alerts.show(shown));
+                    }
                     emit(event, 3, id, shown, "");
                 }
                 None => {}
@@ -106,8 +113,19 @@ fn receive(event: Event, message: &Message) {
         }
         Type::Signal => match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
             (Some(SERVICE), Some(member)) if notifications(|n| n.owner == sender) == Some(true) => match signal(member, message) {
-                Some(Signal::Closed(id)) => emit(event, 4, id, 0, ""),
-                Some(Signal::Invoked(id, action)) => emit(event, 5, id, 0, &action),
+                Some(Signal::Closed(id)) => {
+                    notifications(|n| n.alerts.close(id));
+                    emit(event, 4, id, 0, "");
+                }
+                Some(Signal::Token(id, token)) => {
+                    notifications(|n| n.alerts.offer(id, token));
+                }
+                Some(Signal::Invoked(id, action)) => {
+                    if let Some(token) = notifications(|n| n.alerts.invoke(id)).flatten() {
+                        activation::clicked(&token);
+                    }
+                    emit(event, 5, id, 0, &action);
+                }
                 Some(Signal::Replied(id, reply)) => emit(event, 6, id, 0, &reply),
                 None => {}
             },
@@ -115,7 +133,7 @@ fn receive(event: Event, message: &Message) {
                 if let Ok((name, _, new)) = message.body().deserialize::<(String, String, String)>()
                     && name == SERVICE
                 {
-                    notifications(|n| n.owner = new);
+                    notifications(|n| (n.owner, n.alerts) = (new, Alerts::default()));
                     emit(event, 7, 0, 0, "");
                 }
             }
@@ -136,7 +154,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
     let owner = bus.get_name_owner(SERVICE.try_into()?).map(|name| name.to_string()).unwrap_or_default();
-    *lock() = Some(Notifications { connection, event, owner, pending: HashMap::new(), actions: Vec::new(), hints: HashMap::new() });
+    *lock() = Some(Notifications { connection, event, owner, alerts: Alerts::default(), pending: HashMap::new(), actions: Vec::new(), hints: HashMap::new() });
     thread::Builder::new().name("loom-notifications".into()).spawn(move || {
         for message in messages {
             match message {
@@ -221,6 +239,7 @@ mod tests {
     #[test]
     fn signals_carry_the_server_id() {
         assert_eq!(parsed("NotificationClosed", &(7u32, 2u32)), Some(Signal::Closed(7)));
+        assert_eq!(parsed("ActivationToken", &(7u32, "host_TIME5")), Some(Signal::Token(7, "host_TIME5".into())));
         assert_eq!(parsed("ActionInvoked", &(7u32, "default")), Some(Signal::Invoked(7, "default".into())));
         assert_eq!(parsed("NotificationReplied", &(7u32, "да")), Some(Signal::Replied(7, "да".into())));
     }
