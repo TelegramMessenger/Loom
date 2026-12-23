@@ -2353,6 +2353,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return layer.animationKeys() == nil || layer.animation(forKey: LoomGlassTouch.key) == nil
     }
 
+    private func hostedPlace(_ parent: NSView?) -> LoomHostedPlace {
+        guard let parent, parent !== self else { return .screen }
+        if parent is LoomPresentationHost { return .presentation }
+        if parent === raisedView || (!scrollRaisedViews.isEmpty && parent is LoomRaisedView) { return .raised }
+        return parent is LoomMediaScrollContainer.Document ? .scrolledDocument : .screen
+    }
+
     private func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false) {
         defer { accessibilityGroupContext = nil }
         var walked = Set<ObjectIdentifier>()
@@ -2431,35 +2438,35 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 control = n
                 created = false
             } else {
-                guard trust == .app || natives.count < LoomRuntimeLimits.nativeViews else { continue }
+                guard LoomHostedField.admits(replacing: false, trusted: trust == .app, count: natives.count) else { continue }
                 guard let n = attachNative(e, id: id, into: container?.view.document ?? raisedParent) else { continue }
                 control = n
                 created = true
                 noteFollowCandidate(id, control)
             }
             if let presentationHost, created || control.view.superview !== presentationHost { presentedChanged = true }
-            if let container, control.view.superview !== container.view.document {
-                noteFollowCandidate(id, control)
-                container.view.document.addMedia(control.view)
-            } else if let raisedParent, control.view.superview !== raisedParent {
-                raisedParent.addSubview(control.view)
-            } else if container == nil, raisedParent == nil, control.view.superview is LoomPresentationHost {
-                addSubview(control.view)
-            } else if container == nil, raisedParent == nil, raisedView != nil, control.view.superview === raisedView {
-                addSubview(control.view, positioned: .below, relativeTo: raisedView)
-            } else if container == nil, raisedParent == nil, !scrollRaisedViews.isEmpty, let from = control.view.superview as? LoomRaisedView, from !== raisedView {
-                if let raisedView { addSubview(control.view, positioned: .below, relativeTo: raisedView) } else { addSubview(control.view) }
-            } else if container == nil, raisedParent == nil, control.view.superview is LoomMediaScrollContainer.Document {
-                if let raisedView { addSubview(control.view, positioned: .below, relativeTo: raisedView) } else { addSubview(control.view) }
+            if let container {
+                if control.view.superview !== container.view.document {
+                    noteFollowCandidate(id, control)
+                    container.view.document.addMedia(control.view)
+                }
+            } else if let raisedParent {
+                if control.view.superview !== raisedParent { raisedParent.addSubview(control.view) }
+            } else {
+                switch hostedPlace(control.view.superview).returnToScreen(hasRaisedView: raisedView != nil) {
+                case .onTop: addSubview(control.view)
+                case .belowRaisedView: addSubview(control.view, positioned: .below, relativeTo: raisedView)
+                case nil: break
+                }
             }
             let followsTransforms = control.followsAncestorTransforms && e.kind == .media && container == nil && raisedSpace == nil && raisedParent == nil
             if followsTransforms { rect = unposedFrameInRoot(e) }
             let stampSize = layerlessFrame?.size ?? (e.kind == .media ? e.frame.size : .zero)
             let stamp = NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: stampSize,
                                     listRow: tracksListMoveRows ? listMoveRowOwner(e) : nil)
-            let stale = created || nativeStamps[id] != stamp
-            let placed = e.kind == .media && (stale || !resizeOnly) ? self.rect(of: e) : nil
-            if stale || (!resizeOnly && (placed == nil || mediaRects[id] != placed)) {
+            let refresh = LoomHostedRefresh(isStale: created || nativeStamps[id] != stamp, resizeOnly: resizeOnly)
+            let placed = e.kind == .media && refresh.measuresPlace ? self.rect(of: e) : nil
+            if refresh.updates(place: placed, last: mediaRects[id]) {
                 nativeStamps[id] = stamp
                 if let placed { mediaRects[id] = placed }
                 control.update(e, theme: appliedTheme, animated: !created && !renderer.suppressesLayoutAnimations)
@@ -2489,31 +2496,29 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 if control.followsAncestorOpacity { followStaticOpacity(control, e, container?.view) } else { resetFollowedOpacity(control.view) }
                 if !control.followsAncestorMotion, let layer = control.view.layer { LoomNativeFollow.apply([:], to: layer, tracked: followedTargets) }
             }
-            if created, committed, !nativeAppearSuppressed, !renderer.quietAppears, !renderer.suppressesLayoutAnimations, let motion, !adoptedNativeIds.contains(id), container == nil || LoomView.drawsAppear(e), !lastLiveNatives.contains(id),
-               !natives.contains(where: { $0.key != id && $0.value.view === control.view }) {
+            let entrance = LoomHostedEntrance(isCommitted: committed, isSuppressed: nativeAppearSuppressed, isQuiet: renderer.quietAppears, holdsStill: renderer.suppressesLayoutAnimations)
+            if let motion, entrance.plays(created: created, wasAdopted: adoptedNativeIds.contains(id), isShown: container == nil || LoomView.drawsAppear(e), wasLive: lastLiveNatives.contains(id),
+                                          isShared: natives.contains(where: { $0.key != id && $0.value.view === control.view })) {
                 control.view.frame = frame
                 motion.appear(control, springPivot: nativeAppearanceSpringPivot?(e, control.view))
-            } else if control.view.frame != frame {
-                if e.kind == .media, container == nil, nativeMovesFollowCurve || control is LoomNativeMotionControl {
-                    let curve: LoomCurve? = created || renderer.tracking || renderer.suppressesLayoutAnimations ? nil : animation > 0 ? renderer.flushCurve ?? LoomCurve(kind: .timing("easeOut"), duration: animation, delay: 0) : moveMotion?.curve
-                    if let curve { suppressFollow(id, for: curve.duration + curve.delay) }
-                    LoomNativeMotion.move(control, to: frame, curve: curve)
-                } else if animation == 0, !created, let moveMotion {
-                    suppressFollow(id, for: moveMotion.duration)
-                    moveMotion.move(control.view, to: frame)
-                } else if animation > 0, !created, let curve = renderer.flushCurve {
-                    suppressFollow(id, for: curve.duration + curve.delay)
-                    LoomNativeMotion.move(control, to: frame, curve: curve)
-                } else if animation > 0 && !created {
-                    suppressFollow(id, for: animation)
+            } else {
+                let move = LoomHostedMove.next(moved: control.view.frame != frame, created: created,
+                                               takesCurve: e.kind == .media && container == nil && (nativeMovesFollowCurve || control is LoomNativeMotionControl),
+                                               holdsStill: renderer.tracking || renderer.suppressesLayoutAnimations, animation: animation, flushCurve: renderer.flushCurve,
+                                               transitionCurve: moveMotion?.curve, transitionDuration: moveMotion?.duration)
+                if let pause = move.followPause { suppressFollow(id, for: pause) }
+                switch move {
+                case .stay: break
+                case .place: control.view.frame = frame
+                case let .follow(curve): LoomNativeMotion.move(control, to: frame, curve: curve)
+                case .transition: moveMotion?.move(control.view, to: frame)
+                case let .ease(duration):
                     NSAnimationContext.runAnimationGroup { ctx in
-                        ctx.duration = animation
+                        ctx.duration = duration
                         ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                         ctx.allowsImplicitAnimation = true
                         control.view.animator().frame = frame
                     }
-                } else {
-                    control.view.frame = frame
                 }
             }
             if turnsWithCube || cubeFollowers.contains(id) {
@@ -2627,7 +2632,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 field = f
                 created = false
             } else {
-                guard previous != nil || trust == .app || fields.count < LoomRuntimeLimits.nativeViews else { continue }
+                guard LoomHostedField.admits(replacing: previous != nil, trusted: trust == .app, count: fields.count) else { continue }
                 field = e.style.secure ? LoomSecureTextInputField() : LoomTextInputField()
                 if let previous {
                     field.stringValue = previous.stringValue
@@ -2694,8 +2699,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if multiline {
                 r = LoomMultilineField.frame(in: rect)
             } else {
-                let h = !updatedField && field.frame.height > 0 ? field.frame.height : ceil(field.intrinsicContentSize.height)
-                r = CGRect(x: rect.minX + textFieldInset, y: rect.minY + (rect.height - h) / 2, width: max(0, rect.width - 2 * textFieldInset), height: h)
+                let height = LoomHostedField.height(current: field.frame.height, updated: updatedField, natural: field.intrinsicContentSize.height)
+                r = LoomHostedField.frame(in: rect, height: height, inset: textFieldInset)
             }
             if field.frame != r { field.frame = r }
             if let selection {
