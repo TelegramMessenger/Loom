@@ -281,6 +281,7 @@ struct Parser {
         if isSymbol("{") {
             let savedP = p
             let savedDepth = depth
+            let savedWarningCount = warnings.count
             var pureFailure: CompileError? = nil
             var actionFailure: CompileError? = nil
             do {
@@ -294,6 +295,7 @@ struct Parser {
             }
             p = savedP
             depth = savedDepth
+            warnings.removeLast(warnings.count - savedWarningCount)
             var actionBody: [StmtAST]? = nil
             do {
                 actionBody = try actionBlock()
@@ -315,6 +317,7 @@ struct Parser {
             }
             p = savedP
             depth = savedDepth
+            warnings.removeLast(warnings.count - savedWarningCount)
             next()
             do {
                 let body = try expr()

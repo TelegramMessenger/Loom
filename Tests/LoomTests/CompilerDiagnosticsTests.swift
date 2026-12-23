@@ -529,6 +529,26 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertFalse(found.contains(where: \.strict))
     }
 
+    func testAnUnknownEscapeInAFunctionBodyIsReportedOnce() throws {
+        var found: [CompileError] = []
+        let source = """
+        state status = ""
+        func save(text) {
+            let order = "Order \\(regexExtract(text, "\\d+"))"
+            status = order
+        }
+        func update(text) {
+            if status != "Order \\(regexExtract(text, "\\w+"))" { save(text) }
+        }
+        func suffix(text) { trim("\\(regexExtract(text, "\\s.+"))") }
+        func unit(text) { return "\\(regexExtract(text, "\\D+"))" }
+        Button(suffix(unit(status))) { update("No. 42") }
+        """
+        _ = try LoomCompiler.compile(source, warnings: { found.append($0) })
+        XCTAssertEqual(found.map(\.line), [3, 7, 9, 10])
+        XCTAssertEqual(found.map { $0.message.prefix(2) }, ["\\d", "\\w", "\\s", "\\D"])
+    }
+
     func testATextTransitionOutsideATextIsAWarning() throws {
         var found: [CompileError] = []
         let source = """
