@@ -65,8 +65,10 @@ final class TextLayout {
         let limit = key.limit > 0 ? key.limit : shortens ? 1 : Int.max
         let breaker = text.breaker()
         let measurer = LoomClusterBreaker.Measurer(breaker)
+        var lastRoom = width
         func last(_ start: Int, _ count: Int, _ room: CGFloat) -> (line: LoomClusterBreaker.Measurer.Line, source: LoomClusterBreaker.Measurer.Line, isCut: Bool) {
-            measurer.lastLine(at: start, count: count, width: room, truncation: key.truncation.cut) {
+            lastRoom = room
+            return measurer.lastLine(at: start, count: count, width: room, truncation: key.truncation.cut) {
                 LoomClusterText([.init("\u{2026}", style: shaper.style(face))], shaper: shaper).breaker().rest(at: 0)
             }
         }
@@ -84,8 +86,8 @@ final class TextLayout {
         } else {
             let layout = TextQuoteLayout(measurer, length: text.length, width: width, limit: limit, quotes: key.quotes.map { ($0.range, $0.quote) },
                                          headerWidths: headerWidths, lineHeight: grid.lineHeight, spacing: grid.spacing, lift: 0,
-                                         clips: key.truncation == .clip) { start, _ in
-                let fitted = last(start, measurer.count(at: start, width: width), width)
+                                         clips: key.truncation == .clip) { start, _, room in
+                let fitted = last(start, measurer.count(at: start, width: room), room)
                 return (fitted.line, fitted.isCut)
             }
             (flowed, origins, truncated) = (layout.lines, layout.origins, layout.truncated)
@@ -122,7 +124,7 @@ final class TextLayout {
         }
         ellipsisAt = flowed.last.flatMap { last in
             guard last.cut != nil else { return nil }
-            return min(text.length - 1, breaker.clusterEnd(at: last.characterRange.location, width: width - origins[flowed.count - 1].x))
+            return min(text.length - 1, breaker.clusterEnd(at: last.characterRange.location, width: lastRoom))
         }
         var bounds = flowed.map { byte($0.characterRange.location)..<end($0) }
         var cuts = flowed.map { $0.cut.map { byte($0.lowerBound)..<byte($0.upperBound) } }

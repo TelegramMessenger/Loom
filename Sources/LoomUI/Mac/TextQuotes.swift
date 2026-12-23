@@ -30,10 +30,8 @@ extension TextSystem {
         let lift = attrs.font.map { LoomTextBaseline.lift($0, lineHeight: lineHeight, spacing: spacing) } ?? 0
         let mode: LoomLineTruncation = truncation == 1 ? .middle : (truncation == 2 ? .start : .end)
         let layout = TextQuoteLayout(breaker, length: breaker.length, width: width, limit: limit, quotes: quotes, headerWidths: headers.map { $0?.width },
-                                     lineHeight: lineHeight, spacing: spacing, lift: lift, clips: truncation == Int(TextKey.clip)) { start, original in
-            let inset = quotes.first { NSLocationInRange(start, $0.range) }.map { CGFloat($0.quote.space) * 2 + TextQuoteMetrics.gap } ?? 0
-            let room = width > inset ? width - inset : width
-            return LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: room, truncation: mode) { attrs.truncationToken }.map { ($0, true) }
+                                     lineHeight: lineHeight, spacing: spacing, lift: lift, clips: truncation == Int(TextKey.clip)) { start, original, room in
+            LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: room, truncation: mode) { attrs.truncationToken }.map { ($0, true) }
                 ?? LoomTypesetter.truncate(original, maxWidth: room, truncation: mode) { attrs.truncationToken }
         }
         let boxes = layout.boxes.map { rect in
