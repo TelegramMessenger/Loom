@@ -69,9 +69,23 @@ struct Request {
     ticket: u64,
 }
 
+type PendingLottie = Arc<Mutex<Option<Vec<u8>>>>;
+
 enum OpenInput {
     Path(String),
-    Lottie(Vec<u8>),
+    Lottie(PendingLottie),
+}
+
+impl OpenInput {
+    fn open(self) -> Option<u64> {
+        match self {
+            Self::Path(path) => Some(loom_media_open_path(path.as_bytes().into())),
+            Self::Lottie(pending) => {
+                let json = pending.lock().ok()?.take()?;
+                Some(loom_media_open_lottie_json(&json))
+            }
+        }
+    }
 }
 
 enum Job {
@@ -123,11 +137,13 @@ fn next_frame(jobs: &Receiver<Job>) -> Option<Job> {
 fn work(mut next: impl FnMut() -> Option<Job>) {
     while let Some(job) = next() {
         let mut done = match job {
-            Job::Open(request, input) => (request.generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Opened(request, match input {
-                    OpenInput::Path(path) => loom_media_open_path(path.as_bytes().into()),
-                    OpenInput::Lottie(json) => loom_media_open_lottie_json(&json),
-                })),
+            Job::Open(request, input) => {
+                if request.generation == GENERATION.load(Ordering::Acquire) {
+                    input.open().map(|handle| Done::Opened(request, handle))
+                } else {
+                    None
+                }
+            }
             Job::Frame(request, media, tick, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
                 .then(|| Done::Frame(request, tick, decoded(media, tick as f64 * TICK, softens))),
             Job::Reduce(request, tick, image, size) => (request.generation == GENERATION.load(Ordering::Acquire))
@@ -243,6 +259,7 @@ struct Store {
     last_ticket: u64,
     vacant: Vec<u32>,
     samples: HashMap<u32, Vec<u32>>,
+    pending_lottie: HashMap<u32, PendingLottie>,
     items: Vec<Media>,
     paths: HashMap<String, u32>,
     retired: Vec<Arc<RenderImage>>,
@@ -260,6 +277,11 @@ impl Store {
     }
 
     fn release(&mut self, index: u32) {
+        if let Some(pending) = self.pending_lottie.remove(&index)
+            && let Ok(mut json) = pending.lock()
+        {
+            json.take();
+        }
         let mut media = std::mem::take(&mut self.items[index as usize]);
         if media.handle != 0 {
             loom_media_close(media.handle);
@@ -342,6 +364,9 @@ pub fn reset() {
         }
         s.vacant.clear();
         s.samples.clear();
+        for pending in s.pending_lottie.drain().map(|(_, pending)| pending) {
+            if let Ok(mut json) = pending.lock() { json.take(); }
+        }
         s.paths.clear();
         s.retired.clear();
     });
@@ -376,6 +401,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                         }
                         continue;
                     };
+                    s.pending_lottie.remove(&request.id);
                     if media.handle != 0 && media.handle != handle {
                         loom_media_close(media.handle);
                     }
@@ -521,7 +547,9 @@ pub fn loom_image_open_lottie(json: Option<safer_ffi::slice::Ref<'_, u8>>) -> Lo
         s.last_ticket = ticket;
         let id = s.place(Media { ticket, ..Media::default() });
         let request = Request { generation: s.generation, id, ticket };
-        submit(Job::Open(request, OpenInput::Lottie(json.to_vec())));
+        let pending = Arc::new(Mutex::new(Some(json.to_vec())));
+        s.pending_lottie.insert(id, Arc::clone(&pending));
+        submit(Job::Open(request, OpenInput::Lottie(pending)));
         LottieImage { id: id + 1, ticket }
     })
 }
@@ -800,6 +828,31 @@ pub mod tests {
         loom_image_close_lottie(LottieImage { id: 1, ticket: 2 });
         assert_eq!(loom_media_width(current_handle), 0);
         reset();
+    }
+
+    #[test]
+    fn closing_or_resetting_a_lottie_drops_queued_json_before_it_opens() {
+        let _guard = exclusive();
+        reset();
+        let queued = |ticket| {
+            let pending = Arc::new(Mutex::new(Some(vec![b'{'])));
+            let id = STORE.with_borrow_mut(|s| {
+                let index = s.place(Media { ticket, ..Media::default() });
+                s.pending_lottie.insert(index, Arc::clone(&pending));
+                index + 1
+            });
+            (LottieImage { id, ticket }, OpenInput::Lottie(pending))
+        };
+        let (closed, cancelled) = queued(1);
+        loom_image_close_lottie(closed);
+        let (reopened, pending) = queued(2);
+        assert_eq!(closed.id, reopened.id);
+        assert!(cancelled.open().is_none());
+        assert_eq!(pending.open(), Some(0));
+
+        let (_, cancelled_by_reset) = queued(3);
+        reset();
+        assert!(cancelled_by_reset.open().is_none());
     }
 
     #[test]
