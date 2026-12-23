@@ -387,7 +387,7 @@ struct Codegen {
     var lintedPadding: Set<Int> = []
     var lintedTransparent: Set<String> = []
     var opaquePreludeScreens: Set<String> = []
-    var jointSources: [PropValue: [ExprAST]] = [:]
+    var jointSources: [PropValue: [(ExprAST, Scope)]] = [:]
     var in3D = false
     var panel3D = false
     var voxelCache: [String: Value] = [:]
@@ -2152,14 +2152,24 @@ struct Codegen {
                 fields.append((label, e))
             }
             if !fields.contains(where: { $0.0 == "kind" }) { fields.append(("kind", .literal(.string("spring")))) }
-            var items: [ExprAST] = [.record(fields)]
+            var sources: [(ExprAST, Scope)] = [(.record(fields), scope)]
             if let i = props.lastIndex(where: { $0.key == .joint }) {
-                items = (jointSources[props[i].value] ?? []) + items
+                sources = (jointSources[props[i].value] ?? []) + sources
                 props.remove(at: i)
             }
-            guard items.count <= 16 else { throw error("at most 16 joints per element", m.loc) }
-            let value = try propValue(.list(items), scope)
-            jointSources[value] = items
+            guard sources.count <= 16 else { throw error("at most 16 joints per element", m.loc) }
+            let merged = Scope(parent: scope)
+            var items: [ExprAST] = []
+            for (index, (expression, origin)) in sources.enumerated() {
+                if origin === scope {
+                    items.append(expression)
+                } else {
+                    merged.params["$joint\(index)"] = (expression, origin)
+                    items.append(.ident("$joint\(index)", m.loc))
+                }
+            }
+            let value = try propValue(.list(items), merged)
+            jointSources[value] = sources
             props.append(Prop(.joint, value))
         case "glassGroup":
             guard m.args.count <= 1 else { throw error("glassGroup takes one value, spacing:", m.loc) }
