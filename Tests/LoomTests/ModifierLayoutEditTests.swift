@@ -213,6 +213,30 @@ final class ModifierLayoutEditTests: XCTestCase {
                        "Text(\"a\").id(\"t\").onTap(max(3, 4)) { emit(\"tap\") }")
     }
 
+    func testUnwrappingKeepsTheCommentsOfTheContainer() throws {
+        let source = """
+        VStack {
+            HStack { // the header
+                // shown in bold
+                Text("a")
+                    .bold() // for now
+            }.id("t")
+            Divider()
+        }
+        """
+        XCTAssertEqual(try LoomElementSource.edit(source, ["op": "unwrap", "element": "t"]), """
+        VStack {
+            // the header
+            // shown in bold
+            Text("a")
+                .bold() // for now
+            Divider()
+        }
+        """)
+        XCTAssertEqual(try LoomElementSource.edit("HStack { VStack { Text(\"a\") // label\n}.id(\"t\"); Divider() }", ["op": "unwrap", "element": "t"]),
+                       "HStack { Text(\"a\") // label\n; Divider() }")
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))

@@ -170,10 +170,12 @@ extension LoomElementSource {
             let replacement = container + " {" + newline + padding + "    " + reindent(target, to: padding + "    ") + newline + padding + "}"
             return try replace([(range, replacement)])
         case "unwrap":
-            guard target.children.count == 1, case let .call(_, _, _, _, _, loc) = target.children[0],
-                  let end = spans[loc.offset] else { throw problem("Unwrap needs exactly one child call") }
+            guard target.children.count == 1, case let .call(_, _, _, _, _, loc) = target.children[0], let end = spans[loc.offset],
+                  let open = tokens.last(where: { $0.end <= loc.offset }), let close = tokens.first(where: { $0.loc.offset >= end }) else { throw problem("Unwrap needs exactly one child call") }
             let child = Node(name: "", range: loc.offset..<end, modifiers: [], children: [])
-            return try replace([(range, reindent(child, to: padding))])
+            let content = reindent(child, range: open.end..<close.loc.offset, to: padding).trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = source.lineRange(for: NSRange(location: range.upperBound, length: 0))
+            return try replace([(range, separating(content, from: text(range.upperBound..<(line.location + line.length)), indent: padding))])
         case "move":
             let offset: Int, newIndent: String, insertion: String
             if let before = op["before"] {
