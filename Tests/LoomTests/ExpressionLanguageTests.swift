@@ -596,6 +596,32 @@ final class ExpressionLanguageTests: XCTestCase {
         """))
     }
 
+    func testSpreadsOfTypedRecordsKeepTheFieldsTheyAdd() throws {
+        let doc = try LoomCompiler.compile("""
+        type Message { id: int, text: string }
+        state messages: [Message] = [["id": 1, "text": "Hi"], ["id": 2, "text": "Yo"]]
+        state selected = 2
+        VStack {
+            for message in slice(messages, 0, 2) key message.id {
+                let row = [...message, "selected": message.id == selected]
+                Text(row.text + (row.selected ? " on" : " off"))
+            }
+            Text(mergeRecord(messages[0], ["draft": "later"]).draft)
+        }
+        """)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["Hi off", "Yo on", "later"])
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        type Message { id: int, text: string }
+        state message: Message = ["id": 1, "text": "Hi"]
+        VStack {
+            let edited = [...message, "text": "Hello"]
+            Text(edited.body)
+        }
+        """)) { error in
+            XCTAssertTrue(String(describing: error).contains("unknown field body on Message"), "\(error)")
+        }
+    }
+
     func testLambdasCaptureRowLocalsAndReactToThem() throws {
         let doc = try LoomCompiler.compile("""
         state groups = [["id": 1, "min": 2], ["id": 2, "min": 5]]
