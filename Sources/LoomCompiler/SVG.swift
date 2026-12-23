@@ -56,8 +56,6 @@ struct XMLReader {
     let maxDepth: Int
     var i = 0
     var elements = 0
-    var prefixes: Set<Substring> = ["svg"]
-    var linkPrefix: Substring = "xlink"
 
     init(bytes: [UInt8], maxElements: Int, maxDepth: Int) {
         self.bytes = bytes
@@ -110,12 +108,12 @@ struct XMLReader {
 
     mutating func parse() throws -> XMLElement {
         let document = XMLElement(name: "#document", attrs: [:])
-        var stack = [document]
+        var stack = [(element: document, namespaces: Namespaces())]
         while i < bytes.count {
             guard bytes[i] == UInt8(ascii: "<") else {
                 let start = i
                 while i < bytes.count, bytes[i] != UInt8(ascii: "<") { i += 1 }
-                if let parent = stack.last, parent.name == "style" { parent.text += XMLReader.decodeEntities(bytes[start..<i]) }
+                if let parent = stack.last?.element, parent.name == "style" { parent.text += XMLReader.decodeEntities(bytes[start..<i]) }
                 continue
             }
             if starts("<!--") {
@@ -125,7 +123,7 @@ struct XMLReader {
                 i += 9
                 let start = i
                 try skip(past: "]]>")
-                if let parent = stack.last, parent.name == "style" { parent.text += String(decoding: bytes[start..<i - 3], as: UTF8.self) }
+                if let parent = stack.last?.element, parent.name == "style" { parent.text += String(decoding: bytes[start..<i - 3], as: UTF8.self) }
             } else if starts("<!") {
                 var bracket = 0
                 while i < bytes.count {
@@ -141,7 +139,7 @@ struct XMLReader {
                 i += 2
                 let n = try name()
                 try skip(past: ">")
-                guard stack.count > 1, stack.last?.name == local(n) else { throw SVGError(message: "mismatched </\(n)>") }
+                guard stack.count > 1, let opened = stack.last, opened.element.name == opened.namespaces.local(n) else { throw SVGError(message: "mismatched </\(n)>") }
                 stack.removeLast()
             } else {
                 i += 1
@@ -171,36 +169,51 @@ struct XMLReader {
                 }
                 elements += 1
                 guard elements <= maxElements else { throw SVGError(message: "more than \(maxElements) elements") }
-                declareNamespaces(&attrs)
-                let e = XMLElement(name: local(n), attrs: attrs)
-                if let parent = stack.last {
+                var namespaces = stack[stack.count - 1].namespaces
+                namespaces.apply(to: &attrs)
+                let e = XMLElement(name: namespaces.local(n), attrs: attrs)
+                if let parent = stack.last?.element {
                     e.parent = parent
                     parent.children.append(e)
                 }
                 if !closed {
-                    stack.append(e)
+                    stack.append((e, namespaces))
                     guard stack.count <= maxDepth else { throw SVGError(message: "elements nested deeper than \(maxDepth)") }
                 }
             }
         }
         guard stack.count == 1 else {
-            throw SVGError(message: "unclosed <\(stack.last?.name ?? "")>")
+            throw SVGError(message: "unclosed <\(stack.last?.element.name ?? "")>")
         }
         guard let root = document.children.first else { throw SVGError(message: "no root element") }
         return root
     }
 
-    private mutating func declareNamespaces(_ attrs: inout [String: String]) {
-        for (key, value) in attrs where key.hasPrefix("xmlns:") {
-            if value == "http://www.w3.org/2000/svg" { prefixes.insert(key.dropFirst(6)) }
-            if value == "http://www.w3.org/1999/xlink" { linkPrefix = key.dropFirst(6) }
-        }
-        if linkPrefix != "xlink", let link = attrs["\(linkPrefix):href"] { attrs["xlink:href"] = link }
-    }
+    private struct Namespaces {
+        var svg: Set<Substring> = ["svg"]
+        var xlink: Set<Substring> = ["xlink"]
 
-    func local(_ name: String) -> String {
-        guard let colon = name.firstIndex(of: ":"), prefixes.contains(name[..<colon]) else { return name }
-        return String(name[name.index(after: colon)...])
+        mutating func apply(to attrs: inout [String: String]) {
+            for (key, value) in attrs where key.hasPrefix("xmlns:") {
+                let prefix = key.dropFirst(6)
+                if value == "http://www.w3.org/2000/svg" { svg.insert(prefix) } else { svg.remove(prefix) }
+                if value == "http://www.w3.org/1999/xlink" { xlink.insert(prefix) } else { xlink.remove(prefix) }
+            }
+            if xlink.contains("xlink") {
+                if xlink.count == 1 || attrs["xlink:href"] != nil { return }
+            } else {
+                attrs.removeValue(forKey: "xlink:href")
+            }
+            for (key, value) in attrs where key.hasSuffix(":href") && xlink.contains(key.dropLast(5)) {
+                attrs["xlink:href"] = value
+                break
+            }
+        }
+
+        func local(_ name: String) -> String {
+            guard let colon = name.firstIndex(of: ":"), svg.contains(name[..<colon]) else { return name }
+            return String(name[name.index(after: colon)...])
+        }
     }
 
     static func normalizeSpace(_ raw: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
