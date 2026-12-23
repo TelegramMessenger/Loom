@@ -41,14 +41,6 @@ final class LoomHostedGlassGroupSlot {
     func beginMembershipWalk() { membershipWalks += 1 }
 }
 
-struct LoomBlendingGlassRole: Equatable {
-    let isBoundary: Bool
-    let isBlocked: Bool
-    let hasGlass: Bool
-    let isInteractive: Bool
-    let paintsBetweenMembers: Bool
-}
-
 final class LoomBlendingGlassContext {
     weak var group: LoomHostedGlassGroupSlot?
     let walk: Int

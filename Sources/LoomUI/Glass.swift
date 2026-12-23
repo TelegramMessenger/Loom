@@ -9,12 +9,6 @@ final class LoomGlassOutlineMask: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-struct LoomGlassKey: Hashable {
-    let dark: Bool
-    let tint: [CGFloat]
-    var shaped = false
-}
-
 enum LoomGlassTemplates {
     static let side: CGFloat = 64
     static var cache: [LoomGlassKey: Data] = [:]
@@ -136,8 +130,7 @@ final class LoomGlass {
     }
 
     static func metrics(_ size: CGSize) -> (bleed: CGFloat, refraction: CGFloat, refractionHeight: CGFloat) {
-        let s = min(size.width, size.height)
-        return (s * 0.35, -min(s / 2, 60), min(s / 4, 20))
+        LoomGlassMetrics.metrics(size)
     }
 
     func layout(size: CGSize, radius: CGFloat, curve: LoomCurve?) {
