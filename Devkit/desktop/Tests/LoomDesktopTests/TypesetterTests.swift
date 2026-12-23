@@ -201,6 +201,42 @@ final class TypesetterTests: XCTestCase {
         XCTAssertEqual(fixed.size.height, 30)
     }
 
+    func testATextIsSplitOnceForAllItsWidths() throws {
+        let spans = [Span(text: "Plain text at 12:45\n", face: face), Span(text: "שלום עולם one ", face: face, ink: Ink(1, 0, 0), kern: 0.5),
+                     Span(text: "\u{fffc}", face: face, attachment: 17), Span(text: " 日本語のテキスト 👩‍👩‍👧", face: face, gap: 3)]
+        for (limit, truncation) in [(0, Typesetter.Truncation.end), (2, .end), (1, .middle)] {
+            for width in stride(from: 20.0, through: 340, by: 40) {
+                let key = Typesetter.Key(spans: spans, width: width, limit: limit, truncation: truncation)
+                let made = type.block(key), alone = try Typesetter(palette: type.palette, images: type.images).block(key)
+                XCTAssertEqual(made.size, alone.size)
+                XCTAssertEqual(made.truncated, alone.truncated)
+                XCTAssertEqual(made.widths, alone.widths)
+                XCTAssertEqual(made.baselines, alone.baselines)
+                XCTAssertEqual((0..<made.lines).map { made.start($0)..<made.end($0) }, (0..<alone.lines).map { alone.start($0)..<alone.end($0) })
+            }
+        }
+        XCTAssertEqual(Set(type.splits.values.joined().map { $0.spans.map(\.text).joined() }), [spans.map(\.text).joined(), "\u{2026}"])
+    }
+
+    func testASplitTextIsForgottenAfterAFewFrames() throws {
+        _ = block("some words", width: 60)
+        let first = try XCTUnwrap(type.splits.values.first?.first)
+        for _ in 0..<8 { type.sweep() }
+        XCTAssertTrue(type.splits.isEmpty)
+        _ = block("some words", width: 50)
+        XCTAssertTrue(type.splits.values.first?.first === first)
+        for _ in 0..<16 { type.sweep() }
+        _ = block("some words", width: 40)
+        XCTAssertFalse(type.splits.values.first?.first === first)
+    }
+
+    func testOnlySoMuchSplitTextIsKept() {
+        let part = String(repeating: "word ", count: 1000)
+        for index in 0..<10 { _ = block("\(index)" + part, limit: 1) }
+        XCTAssertEqual(type.splits.values.joined().count, Typesetter.splitCapacity / 5001)
+        XCTAssertEqual(block("9" + part, limit: 1).end(0), 5001)
+    }
+
     func testShapingIsSharedBetweenColorsAndForgetsOldText() {
         let shaper = HostTextShaper(), style = shaper.style(face)
         let first = shaper.clusters(of: "shared text\nsecond", style: style)
@@ -313,7 +349,7 @@ final class TypesetterTests: XCTestCase {
                                      base: Bool.random(using: &random) ? face : nil, editing: Bool.random(using: &random), natural: Bool.random(using: &random))
             let plain = key.unpainted
             if plain.spans.count < spans.count { shared += 1 }
-            let expected = TextLayout(key, shaper: type.shaper), made = TextLayout(plain, shaper: type.shaper)
+            let expected = TextLayout(key, type: type), made = TextLayout(plain, type: type)
             XCTAssertEqual(made.size, expected.size, "\(index)")
             XCTAssertEqual(made.truncated, expected.truncated, "\(index)")
             XCTAssertEqual(made.bounds, expected.bounds, "\(index)")

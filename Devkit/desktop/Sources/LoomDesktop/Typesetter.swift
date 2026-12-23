@@ -18,6 +18,12 @@ struct Span: Hashable {
             && lhs.kern == rhs.kern && lhs.attachment == rhs.attachment && lhs.text.utf8.elementsEqual(rhs.text.utf8)
     }
 
+    func hash(into hasher: inout Hasher) {
+        let text = text.utf8
+        hasher.combine(text.suffix(16).reduce(UInt64(text.count)) { $0 &* 257 &+ UInt64($1) })
+        hasher.combine(ink.packed)
+    }
+
     func shapes(like other: Self) -> Bool {
         face == other.face && flags & 1 == other.flags & 1 && kern == other.kern && gap == 0 && other.gap == 0
             && attachment == nil && other.attachment == nil
@@ -44,10 +50,8 @@ final class TextLayout {
     let ellipsisAt: Int?
     fileprivate var stamp = 0
 
-    init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], shaper: HostTextShaper) {
-        let text = LoomClusterText(key.spans.map { span in
-            .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
-        }, shaper: shaper)
+    init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
+        let shaper = type.shaper, split = type.split(key.spans, keeps: !key.secret), text = split.text, breaker = split.breaker
         let face = key.base ?? key.spans.first?.face ?? Face(family: "", size: 13, weight: 400)
         self.face = face
         let metrics = shaper.metrics(face)
@@ -63,13 +67,12 @@ final class TextLayout {
         height = Double(grid.advance)
         let width = CGFloat(key.width), shortens = key.truncation == .middle || key.truncation == .start
         let limit = key.limit > 0 ? key.limit : shortens ? 1 : Int.max
-        let breaker = text.breaker()
         let measurer = LoomClusterBreaker.Measurer(breaker)
         var lastRoom = width
         func last(_ start: Int, _ count: Int, _ room: CGFloat) -> (line: LoomClusterBreaker.Measurer.Line, source: LoomClusterBreaker.Measurer.Line, isCut: Bool) {
             lastRoom = room
             return measurer.lastLine(at: start, count: count, width: room, truncation: key.truncation.cut) {
-                LoomClusterText([.init("\u{2026}", style: shaper.style(face))], shaper: shaper).breaker().rest(at: 0)
+                type.split([Span(text: "\u{2026}", face: face)]).breaker.rest(at: 0)
             }
         }
         let flowed: [LoomClusterBreaker.Measurer.Line]
@@ -341,11 +344,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         func hash(into hasher: inout Hasher) {
             hasher.combine(width)
             hasher.combine(limit)
-            for span in spans {
-                let text = span.text.utf8
-                hasher.combine(text.suffix(16).reduce(UInt64(text.count)) { $0 &* 257 &+ UInt64($1) })
-                hasher.combine(span.ink.packed)
-            }
+            hasher.combine(spans)
         }
 
         var unpainted: Self {
@@ -381,6 +380,20 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         }
     }
 
+    final class Split {
+        let spans: [Span]
+        let text: LoomClusterText
+        let breaker: LoomClusterBreaker
+
+        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper) {
+            self.spans = spans
+            text = LoomClusterText(spans.map { span in
+                .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
+            }, shaper: shaper)
+            breaker = text.breaker()
+        }
+    }
+
     var palette: Palette { didSet { generation += 1 } }
     private(set) var generation = 0
     let images: Images
@@ -402,6 +415,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
     private var pieces: [PieceKey: (piece: LoomTextPiece, stamp: Int)] = [:]
     private(set) var layouts: [Key: TextLayout] = [:]
+    private(set) var splits: [Int: [Split]] = [:]
+    private var olderSplits: [Int: [Split]] = [:]
+    private var splitLength = 0
+    static let splitCapacity = 1 << 15
     private var secrets: [String: String] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
@@ -428,6 +445,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         }
         frame += 1
         guard frame % 8 == 0 else { return }
+        (olderSplits, splits, splitLength) = (splits, [:], 0)
         let stale = blocks.compactMap { key, block in block.stamp + (block.lines > 24 ? 8 : 128) > frame ? nil : key }
         for key in stale { blocks[key] = nil }
         for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
@@ -447,7 +465,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func block(_ key: Key) -> TextBlock {
-        if key.secret { return shaper.withoutRemembering { TextBlock(key, layout: TextLayout(key.unpainted, shaper: shaper), shaper: shaper) } }
+        if key.secret { return shaper.withoutRemembering { TextBlock(key, layout: TextLayout(key.unpainted, type: self), shaper: shaper) } }
         if let known = blocks[key] {
             known.stamp = frame
             return known
@@ -461,8 +479,18 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     private func layout(_ key: Key, _ headerWidths: [CGFloat?]) -> TextLayout {
         if let known = layouts[key] { return known }
-        let made = TextLayout(key, headerWidths: headerWidths, shaper: shaper)
+        let made = TextLayout(key, headerWidths: headerWidths, type: self)
         layouts[key] = made
+        return made
+    }
+
+    fileprivate func split(_ spans: [Span], keeps: Bool = true) -> Split {
+        let mark = spans.hashValue
+        if let made = splits[mark]?.first(where: { $0.spans == spans }) { return made }
+        let made = olderSplits[mark]?.first { $0.spans == spans } ?? Split(spans, shaper)
+        guard keeps, splitLength + made.text.length <= Self.splitCapacity else { return made }
+        splitLength += made.text.length
+        splits[mark, default: []].append(made)
         return made
     }
 
