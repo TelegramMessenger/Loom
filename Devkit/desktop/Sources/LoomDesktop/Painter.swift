@@ -225,7 +225,7 @@ final class Painter {
             paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
         case .custom: paintBorder = box(e, c, bounds, radii, resting: resting)
         }
-        if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), radii, visible) }
+        if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible) }
         if look.hasParticleOverlay {
             if look.bounded {
                 c.clipping(bounds, radii) { particleOverlay(e, $0, bounds) }
@@ -367,13 +367,20 @@ final class Painter {
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style, endless = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        return animations.shown(e, Shown(frame: e.frame, opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, endless), fill: fill(e), border: Double(s.borderWidth),
+        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, endless), fill: fill(e), border: Double(s.borderWidth),
                                          edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)))
     }
 
-    private func contentBounds(_ e: Element, _ bounds: CGRect) -> CGRect {
+    private static func stretches(_ e: Element) -> Bool {
         switch e.kind {
-        case .image, .svg, .media, .divider, .progress: return bounds
+        case .image, .svg, .media, .divider, .progress: return true
+        default: return false
+        }
+    }
+
+    private func contentBounds(_ e: Element, _ bounds: CGRect) -> CGRect {
+        if Self.stretches(e) { return bounds }
+        switch e.kind {
         case .text:
             let x = e.style.textAlign == .center ? (bounds.width - e.frame.width) / 2 : e.style.textAlign == .end ? bounds.width - e.frame.width : 0
             return CGRect(x: x, y: (bounds.height - e.frame.height) / 2, width: e.frame.width, height: e.frame.height)
@@ -563,8 +570,8 @@ final class Painter {
         loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }
 
-    private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
-        let s = e.style, padding = look.padding
+    private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area) {
+        let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
         case .text: text(e, look, c, inner)
