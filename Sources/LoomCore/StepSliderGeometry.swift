@@ -22,18 +22,18 @@ public struct LoomStepOption: Equatable {
 public struct LoomStepSliderGeometry: Equatable {
     public static let thumbSize = CGSize(width: 32, height: 20)
     public static let liftedThumbSize = CGSize(width: 46, height: 28)
-    public static let square: CGFloat = 10
+    package static let square: CGFloat = 10
     public static let dot: CGFloat = 4
 
     public let size: CGSize
     public let count: Int
-    public let leading: CGFloat
-    public let trailing: CGFloat
-    public let top: CGFloat
-    public let shift: CGFloat
-    public let markerWidths: [CGFloat]
+    private let leading: CGFloat
+    private let trailing: CGFloat
+    private let top: CGFloat
+    private let shift: CGFloat
+    package let markerWidths: [CGFloat]
     public let minX: CGFloat
-    public let lineWidth: CGFloat
+    package let lineWidth: CGFloat
     public let per: CGFloat
 
     public init(size: CGSize, count: Int, insets: Insets, titled: Bool, markerWidths: [CGFloat], scale: CGFloat) {
@@ -54,13 +54,13 @@ public struct LoomStepSliderGeometry: Equatable {
         per = even < Self.dot ? even : (even * s).rounded(.down) / s
     }
 
-    public func focusX(_ width: CGFloat) -> CGFloat { ((size.width - width) / 2).rounded() }
-    public func focusY(_ height: CGFloat) -> CGFloat { ((size.height - height) / 2).rounded() + shift }
+    private func focusX(_ width: CGFloat) -> CGFloat { ((size.width - width) / 2).rounded() }
+    private func focusY(_ height: CGFloat) -> CGFloat { ((size.height - height) / 2).rounded() + shift }
 
-    public var lineY: CGFloat { focusY(2) }
-    public var lineEnd: CGFloat { minX + lineWidth }
-    public var squareY: CGFloat { focusY(Self.square) }
-    public var thumbCenterY: CGFloat { focusY(Self.thumbSize.height) + Self.thumbSize.height / 2 }
+    package var lineY: CGFloat { focusY(2) }
+    package var lineEnd: CGFloat { minX + lineWidth }
+    private var squareY: CGFloat { focusY(Self.square) }
+    package var thumbCenterY: CGFloat { focusY(Self.thumbSize.height) + Self.thumbSize.height / 2 }
 
     public var marks: Range<Int> { 0..<(per < Self.dot ? 0 : max(0, count)) }
 
@@ -73,7 +73,7 @@ public struct LoomStepSliderGeometry: Equatable {
         return Int(min(max(value.rounded(), 0), Double(count - 1)))
     }
 
-    public func centerX(at position: CGFloat) -> CGFloat {
+    package func centerX(at position: CGFloat) -> CGFloat {
         guard count > 0 else { return minX }
         let clamped = min(max(position, 0), CGFloat(count - 1))
         let lower = Int(clamped.rounded(.down))
@@ -83,7 +83,7 @@ public struct LoomStepSliderGeometry: Equatable {
 
     public static func isPassed(_ index: Int, at position: CGFloat) -> Bool { CGFloat(index) <= position + 0.001 }
 
-    public func remainder(after position: CGFloat) -> CGFloat { max(0, lineEnd - (minX + per * position)) }
+    package func remainder(after position: CGFloat) -> CGFloat { max(0, lineEnd - (minX + per * position)) }
 
     public func position(atX x: CGFloat) -> CGFloat {
         guard count > 1, per > 0 else { return 0 }
@@ -123,7 +123,7 @@ public struct LoomStepSliderGeometry: Equatable {
         return CGRect(x: centerX(at: position) - s.width / 2, y: thumbCenterY - s.height / 2, width: s.width, height: s.height)
     }
 
-    public func liftedRect(around rest: CGRect) -> CGRect {
+    package func liftedRect(around rest: CGRect) -> CGRect {
         let s = Self.liftedThumbSize
         return CGRect(x: rest.midX - s.width / 2, y: rest.midY - s.height / 2, width: s.width, height: s.height)
     }
@@ -134,7 +134,7 @@ public struct LoomStepSliderGeometry: Equatable {
         return CGRect(x: first - 20, y: thumbCenterY - 16, width: last - first + 40, height: 32)
     }
 
-    public var stepRects: [CGRect] {
+    package var stepRects: [CGRect] {
         let y = focusY(20)
         return (0..<count).map { CGRect(x: center($0) - 10, y: y, width: 20, height: 20) }
     }
