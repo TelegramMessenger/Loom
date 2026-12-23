@@ -164,24 +164,13 @@ impl Shaper<'_> {
     }
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
-        let clean = text.replace(['\n', '\r'], " ");
-        let mut at = 0;
-        let runs: Vec<_> = styles
-            .iter()
-            .map(|(end, style)| {
-                let len = end - at;
-                at = *end;
-                TextRun {
-                    len,
-                    font: style.font.clone(),
-                    color: style.color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }
-            })
-            .collect();
-        let layout = self.system.layout_line(SharedString::from(clean), px(styles[0].1.size), &runs, None);
+        let clean = SharedString::from(text.replace(['\n', '\r'], " "));
+        let size = px(styles[0].1.size);
+        let mut layout = self.system.layout_line(clean.clone(), size, &runs(&styles, &[]), None);
+        let splits = changes_inside_glyphs(&layout, &styles);
+        if !splits.is_empty() {
+            layout = self.system.layout_line(clean, size, &runs(&styles, &splits), None);
+        }
         let glyphs: usize = layout.runs.iter().map(|r| r.glyphs.len()).sum();
         let width = f32::from(layout.width) + styles[0].1.kern * glyphs as f32;
         Segment { x, width, start, len: text.len(), layout: Some(layout), styles }
@@ -372,6 +361,37 @@ impl Shaper<'_> {
         }
         Block { lines, source: None, truncated, ascent, descent }
     }
+}
+
+fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
+    let mut start = 0;
+    let mut color = Hsla::default();
+    styles
+        .iter()
+        .map(|(end, style)| {
+            if splits.binary_search(&start).is_ok() {
+                color.a = 1. - color.a;
+            }
+            TextRun {
+                len: end - std::mem::replace(&mut start, *end),
+                font: style.font.clone(),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }
+        })
+        .collect()
+}
+
+fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<usize> {
+    let changes = &styles[..styles.len() - 1];
+    if changes.is_empty() {
+        return vec![];
+    }
+    let mut starts: Vec<_> = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.index).collect();
+    starts.sort_unstable();
+    changes.iter().map(|(end, _)| *end).filter(|end| starts.binary_search(end).is_err()).collect()
 }
 
 fn settle(places: &[usize], near: impl Fn(usize) -> bool, holds: impl Fn(usize) -> bool) -> usize {
@@ -857,6 +877,65 @@ mod tests {
                 assert!(settled > 160, "{settled}");
             }
         }
+    }
+
+    fn colored(text: &str, changes: &[usize]) -> Vec<Span> {
+        let ends = changes.iter().copied().chain([text.len()]);
+        let starts = [0].into_iter().chain(changes.iter().copied());
+        let color = |i: usize| if i % 2 == 0 { rgba(0x000000ff) } else { rgba(0x3390ecff) };
+        starts.zip(ends).enumerate().map(|(i, (start, end))| Span { range: start..end, style: Style { color: color(i).into(), ..style(400., 0.) } }).collect()
+    }
+
+    #[test]
+    fn a_text_keeps_its_layout_when_a_highlight_moves() {
+        let system = system();
+        for text in ["Mara met Ty and the office staff at the station", "Привет, встреча на станции", "مرحبا بالعالم"] {
+            let segment = |changes: &[usize]| {
+                let spans = colored(text, changes);
+                Shaper { system: &system, text, spans: &spans }.shape(0..text.len()).segments.remove(0)
+            };
+            let plain = segment(&[]);
+            let layout = plain.layout.clone().unwrap();
+            let places: Vec<_> = text.char_indices().map(|(i, _)| i).filter(|i| *i > 0 && layout.runs.iter().any(|r| r.glyphs.iter().any(|g| g.index == *i))).collect();
+            assert!(places.len() > 8, "{text}");
+            for pair in places.windows(3).map(|p| [p[0], p[2]]) {
+                let highlighted = segment(&pair);
+                assert!(Arc::ptr_eq(&layout, highlighted.layout.as_ref().unwrap()), "{text} {pair:?}");
+                assert_eq!(highlighted.width, plain.width);
+                for glyph in layout.runs.iter().flat_map(|r| r.glyphs.iter()) {
+                    let accent = highlighted.style(glyph.index).color == rgba(0x3390ecff).into();
+                    assert_eq!(accent, (pair[0]..pair[1]).contains(&glyph.index), "{text} {pair:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_color_change_inside_a_glyph_splits_the_text() {
+        let system = system();
+        let text = "Ty met 👩\u{200d}👩\u{200d}👧 there";
+        let inside = text.find('\u{200d}').unwrap() + 3;
+        let spans = colored(text, &[1, inside]);
+        let shaper = Shaper { system: &system, text, spans: &spans };
+        let styles: Vec<_> = spans.iter().map(|s| (s.range.end, s.style.clone())).collect();
+        let whole = system.layout_line(SharedString::from(text), px(13.), &runs(&styles, &[]), None);
+        assert_eq!(changes_inside_glyphs(&whole, &styles), [inside]);
+        let split = system.layout_line(SharedString::from(text), px(13.), &runs(&styles, &[inside]), None);
+        assert!(Arc::ptr_eq(&split, shaper.shape(0..text.len()).segments[0].layout.as_ref().unwrap()));
+        assert_eq!(split.x_for_index(1), whole.x_for_index(1));
+        assert_eq!(split.x_for_index(2), whole.x_for_index(2));
+    }
+
+    #[test]
+    fn thousands_of_colors_in_one_line_are_placed_quickly() {
+        let system = system();
+        let text = "ab ".repeat(20_000);
+        let changes: Vec<_> = (1..text.len()).filter(|i| i % 3 == 1).collect();
+        let styles: Vec<_> = colored(&text, &changes).into_iter().map(|s| (s.range.end, s.style)).collect();
+        let layout = system.layout_line(SharedString::from(text.clone()), px(13.), &runs(&styles, &[]), None);
+        let begun = std::time::Instant::now();
+        assert!(changes_inside_glyphs(&layout, &styles).is_empty());
+        assert!(begun.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]
