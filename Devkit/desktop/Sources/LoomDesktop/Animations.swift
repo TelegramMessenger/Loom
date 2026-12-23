@@ -130,14 +130,43 @@ struct Shown {
     var fill: Tone
     var border: Double
     var edge: Tone
+    var dividerInk: Ink?
+}
+
+private struct KeyframeFill {
+    let colors: [ColorRef?]
+    let positions: LoomKeyframeTrack
+
+    init?(_ frames: LoomKeyframes, for element: Element) {
+        let shape = element.kind == .rect || element.kind == .circle || element.kind == .divider || !element.style.pathData.isEmpty
+        let name = shape && frames.colors["foreground"] != nil ? "foreground" : "background"
+        guard let values = frames.colors[name], values.count >= 2 else { return nil }
+        colors = values.map { ColorRef($0) }
+        positions = LoomKeyframeTrack(values.indices.map { Double($0) }, in: frames, named: name)
+    }
+
+    func ink(at progress: Double, palette: Palette) -> Ink? {
+        let position = positions.value(at: progress)
+        guard position.isFinite else { return nil }
+        let bounded = min(Double(colors.count - 1), max(0, position))
+        let index = Int(bounded)
+        func resolve(_ i: Int) -> Ink {
+            colors[i].map { palette.ink($0, "text") } ?? Ink(0, 0, 0, 0)
+        }
+        let first = resolve(index)
+        let fraction = bounded - Double(index)
+        return fraction == 0 ? first : first.mixedPremultiplied(resolve(index + 1), fraction)
+    }
 }
 
 private struct DesktopKeyframes {
     let source: LoomKeyframes
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
+    let fill: KeyframeFill?
 
-    init(_ k: LoomKeyframes, at now: Double) {
+    init(_ k: LoomKeyframes, for element: Element, at now: Double) {
+        fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
         var start = (k.since ?? now) + k.delay
         if k.globalPhase && k.since == nil {
@@ -154,9 +183,9 @@ private struct DesktopKeyframes {
         tracks = channels
     }
 
-    func apply(_ e: Element, to look: inout Shown, at now: Double) -> Bool {
+    func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }
-        guard !tracks.isEmpty, let u = scrub ?? clock.progress(at: now) else { return false }
+        guard fill != nil || !tracks.isEmpty, let u = scrub ?? clock.progress(at: now) else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
@@ -169,6 +198,10 @@ private struct DesktopKeyframes {
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
         if let value = sample("cornerRadius") { look.radii = Radii(max(0, value)) }
+        if let ink = fill?.ink(at: u, palette: palette) {
+            if e.kind == .divider { look.dividerInk = ink }
+            else { look.fill.ink = ink }
+        }
         return scrub == nil
     }
 }
@@ -243,16 +276,16 @@ final class Animations {
         return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
     }
 
-    func shown(_ e: Element, _ look: Shown, reduced: Bool) -> (look: Shown, running: Bool) {
+    func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
         let id = ObjectIdentifier(e), s = e.style
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
             guard !reduced, let k = s.keyframes else {
                 motion.frames = nil
                 return (model, motion.running)
             }
-            if motion.frames?.source != k { motion.frames = DesktopKeyframes(k, at: time) }
+            if motion.frames?.source != k { motion.frames = DesktopKeyframes(k, for: e, at: time) }
             var output = model
-            let playing = motion.frames?.apply(e, to: &output, at: time) == true
+            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
             return (output, playing || motion.running)
         }
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
