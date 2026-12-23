@@ -34,7 +34,8 @@ final class Screen: LoomRuntimeDelegate {
     private weak var pressedSpoiler: Element?
     private var pressedLink: (Element, String)?
     var files: [String] = []
-    private var dropTargets: [Element] = []
+    private var drops = LoomDropTargets()
+    private var dropTargets: [Element] { drops.elements }
     private var pressStart = CGPoint.zero
     private var buttonPressCancelled = false
     private weak var pinched: Element?
@@ -1095,10 +1096,7 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
-    private static func takesFiles(_ e: Element) -> Bool {
-        let s = e.style
-        return (s.onDrop != nil || s.onDropHover != nil) && !s.disabled && s.dropKinds & DropKinds.files != 0
-    }
+    private static func takesFiles(_ e: Element) -> Bool { LoomDropTargets.accepts(e, kinds: DropKinds.files) }
 
     func dragFiles(to p: CGPoint?) {
         let under = p.flatMap { point in child(point) { Self.interactive($0) || Self.takesFiles($0) } }
@@ -1108,19 +1106,13 @@ final class Screen: LoomRuntimeDelegate {
             under.files = files
             under.dragFiles(to: under.local(p))
         }
-        var chain: [Element] = [], next = p.flatMap { hit($0, Self.takesFiles)?.element }
-        while let e = next {
-            if Self.takesFiles(e) { chain.append(e) }
-            next = e.parent
-        }
-        let old = dropTargets
-        dropTargets = chain
-        let content: [Value] = [DropKinds.list(DropKinds.files), .list(files.map { .string($0) }), .string("")]
+        let (left, entered) = drops.move(to: LoomDropTargets.chain(from: p.flatMap { hit($0, Self.takesFiles)?.element }, kinds: DropKinds.files))
+        let content = LoomDropContents(kinds: DropKinds.files, files: files).hoverArguments(revealed: true)
         func report(_ e: Element, _ inside: Bool) {
             if let action = e.style.onDropHover { runtime.perform(action: action, on: e, arguments: [.bool(inside)] + content) }
         }
-        for e in old where !chain.contains(where: { $0 === e }) { report(e, false) }
-        for e in chain.reversed() where !old.contains(where: { $0 === e }) { report(e, true) }
+        for e in left { report(e, false) }
+        for e in entered { report(e, true) }
         if p == nil { files = [] }
         loom_host_redraw()
     }
@@ -1130,7 +1122,7 @@ final class Screen: LoomRuntimeDelegate {
         dragFiles(to: p)
         var dropped = draggedChild.map { $0.dropFiles(at: $0.local(p)) } ?? false
         if !dropped, let e = hit(p, { Self.takesFiles($0) && $0.style.onDrop != nil })?.element, let action = e.style.onDrop {
-            runtime.perform(action: action, on: e, arguments: [DropKinds.list(DropKinds.files), .list(files.map { .string($0) }), .string(""), .string("")])
+            runtime.perform(action: action, on: e, arguments: LoomDropContents(kinds: DropKinds.files, files: files).dropArguments)
             dropped = true
         }
         dragFiles(to: nil)
