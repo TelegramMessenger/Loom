@@ -63,6 +63,16 @@ final class ColorPickerStateTests: XCTestCase {
         XCTAssertEqual(state.color, LoomHSV(hue: 0.4, saturation: 0, brightness: 1))
     }
 
+    func testAPressFollowsThePointerThatIsStillOnScreen() {
+        let shown = LoomColorPickerGeometry(size: size).pointer(1), above = CGPoint(x: shown.midX, y: shown.minY + 2)
+        var state = picker("#800000")
+        XCTAssertEqual(state.press(at: above, in: size, shownPointer: shown), "#ff0000")
+        state = picker("#800000")
+        _ = state.press(at: above, in: size)
+        XCTAssertEqual(state.color.brightness, 128.0 / 255, accuracy: 0.0001)
+        XCTAssertLessThan(state.color.saturation, 0.1)
+    }
+
     func testOnlyADragKeepsAPointFromTheLeadingEdge() {
         var state = picker("#2481cc")
         _ = state.press(at: CGPoint(x: 0, y: 30), in: size)

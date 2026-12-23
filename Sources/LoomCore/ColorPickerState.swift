@@ -66,8 +66,8 @@ public struct LoomColorPickerGeometry {
         return CGRect(x: bar.minX - size.width / 2 + bar.width * (1 - brightness), y: bar.minY - 6, width: size.width, height: size.height)
     }
 
-    public func part(at point: CGPoint, brightness: CGFloat) -> Part {
-        bar.width > 0 && (bar.contains(point) || pointer(brightness).contains(point)) ? .brightness : .color
+    public func part(at point: CGPoint, pointer: CGRect) -> Part {
+        bar.width > 0 && (bar.contains(point) || pointer.contains(point)) ? .brightness : .color
     }
 
     public func pick(_ part: Part, at point: CGPoint, from color: LoomHSV) -> LoomHSV {
@@ -99,8 +99,9 @@ public struct LoomColorPickerState {
         shown = next
     }
 
-    public mutating func press(at point: CGPoint, in size: CGSize) -> String {
-        let geometry = LoomColorPickerGeometry(size: size), part = geometry.part(at: point, brightness: color.brightness)
+    public mutating func press(at point: CGPoint, in size: CGSize, shownPointer: CGRect? = nil) -> String {
+        let geometry = LoomColorPickerGeometry(size: size)
+        let part = geometry.part(at: point, pointer: shownPointer ?? geometry.pointer(color.brightness))
         self.part = part
         color = geometry.pick(part, at: point, from: color)
         return color.hex
