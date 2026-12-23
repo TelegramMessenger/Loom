@@ -213,11 +213,14 @@ final class Painter {
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         if let color = tilt?.color { c.fill(bounds, radii, color) }
+        let paintBorder: (() -> Void)?
         switch look.surface {
-        case _ where shown != nil: box(e, c, bounds, radii, shown, resting: resting)
-        case .none: break
-        case let .plain(ink, border, line): c.fill(bounds, radii, ink, border: border, borderInk: line)
-        case .custom: box(e, c, bounds, radii, resting: resting)
+        case _ where shown != nil: paintBorder = box(e, c, bounds, radii, shown, resting: resting)
+        case .none: paintBorder = nil
+        case let .plain(ink, border, line):
+            c.fill(bounds, radii, ink)
+            paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
+        case .custom: paintBorder = box(e, c, bounds, radii, resting: resting)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), radii, visible) }
         if look.hasParticleOverlay {
@@ -227,21 +230,30 @@ final class Painter {
                 particleOverlay(e, c, bounds)
             }
         }
-        guard !leaf else { return }
-        if look.groups, glass.enabled { group(e, c) }
-        let scrolls = e.kind.isScroll
-        guard look.clips || scrolls else { return drawChildren(e, c, visible) }
-        func descend(_ clipped: Canvas, _ area: Area) {
-            var inner = clipped
-            if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
-            let carried = animations.carried
-            if scrolls { animations.carried = animations.scrolled(e) }
-            drawChildren(e, inner, visible.shared(area))
-            animations.carried = carried
+        if !leaf {
+            if look.groups, glass.enabled { group(e, c) }
+            let scrolls = e.kind.isScroll
+            if look.clips || scrolls {
+                func descend(_ clipped: Canvas, _ area: Area) {
+                    var inner = clipped
+                    if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
+                    let carried = animations.carried
+                    if scrolls { animations.carried = animations.scrolled(e) }
+                    drawChildren(e, inner, visible.shared(area))
+                    animations.carried = carried
+                }
+                if look.clips {
+                    c.clipping(bounds, radii) { descend($0, area) }
+                } else {
+                    descend(c, visible)
+                }
+                paintBorder?()
+                if scrolls { scroller(e, c) }
+                return
+            }
+            drawChildren(e, c, visible)
         }
-        guard look.clips else { return descend(c, visible) }
-        c.clipping(bounds, radii) { descend($0, area) }
-        if scrolls { scroller(e, c) }
+        paintBorder?()
     }
 
     private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
@@ -379,9 +391,9 @@ final class Painter {
         }
     }
 
-    private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine) {
+    private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine) -> (() -> Void)? {
         let s = e.style
-        if e.kind == .searchField, s.stripWheel { return }
+        if e.kind == .searchField, s.stripWheel { return nil }
         var radii = radii
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
@@ -397,7 +409,7 @@ final class Painter {
             if look == nil { flatOutline(e, c, bounds) }
             path(e, c, bounds, shown)
             if let look { glassPath(e, look, c, resting, bounds, shown) }
-            return
+            return nil
         }
         let gradient = Self.gradient(s.gradient, bounds, palette)
         #if os(Android)
@@ -410,7 +422,7 @@ final class Painter {
             }
             if names.count == 1, let name = names.first, case let .vector(vector, _)? = images.art(name) {
                 c.vector(vector, bounds, current: tint, tint: tint)
-                return
+                return nil
             }
         }
         #endif
@@ -420,23 +432,36 @@ final class Painter {
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
-            return
+            return nil
         }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
         if let look {
-            glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: border, borderInk: edge)
+            glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
         } else {
-            c.fill(bounds, radii, ink, gradient: gradient, border: border, borderInk: edge)
+            c.fill(bounds, radii, ink, gradient: gradient)
         }
-        guard let sides else { return }
+        guard let sides else {
+            guard border > 0 else { return nil }
+            let dash = (s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []).compactMap(\.asDouble)
+            return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
+        }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
         func side(_ name: String) -> CGFloat { CGFloat(max(0, sides[name]?.asDouble ?? 0)) }
-        c.fill(CGRect(x: 0, y: 0, width: bounds.width, height: side("top")), line)
-        c.fill(CGRect(x: 0, y: bounds.height - side("bottom"), width: bounds.width, height: side("bottom")), line)
-        c.fill(CGRect(x: 0, y: 0, width: side("leading"), height: bounds.height), line)
-        c.fill(CGRect(x: bounds.width - side("trailing"), y: 0, width: side("trailing"), height: bounds.height), line)
+        let paintSides: (Canvas) -> Void = { canvas in
+            canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: side("top")), line)
+            canvas.fill(CGRect(x: 0, y: bounds.height - side("bottom"), width: bounds.width, height: side("bottom")), line)
+            canvas.fill(CGRect(x: 0, y: 0, width: side("leading"), height: bounds.height), line)
+            canvas.fill(CGRect(x: bounds.width - side("trailing"), y: 0, width: side("trailing"), height: bounds.height), line)
+        }
+        return {
+            if !radii.isZero, e.style.clip {
+                c.clipping(bounds, radii, paintSides)
+            } else {
+                paintSides(c)
+            }
+        }
     }
 
     func surface(_ value: Value, _ c: Canvas, _ bounds: CGRect, _ own: Radii) {
