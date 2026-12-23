@@ -27,7 +27,7 @@ final class VectorOverlapTests: XCTestCase {
         var areas = VectorPaintAreas(), reference: [CGRect] = []
         for box in boxes {
             let expected = reference.contains(where: box.intersects)
-            XCTAssertEqual(areas.insert(box), expected, "\(box)")
+            XCTAssertEqual(areas.intersectsPreviousOrAppend(box), expected, "\(box)")
             if !expected { reference.append(box) }
         }
     }

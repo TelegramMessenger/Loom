@@ -1,7 +1,5 @@
 import Foundation
 
-/// Accumulates painted bounds in document order. Checks each new box immediately
-/// so intersecting fills still stop the group traversal at the first match.
 struct VectorPaintAreas {
     private static let block = 32
     private var boxes: [CGRect] = []
@@ -27,7 +25,7 @@ struct VectorPaintAreas {
         }
     }
 
-    mutating func insert(_ box: CGRect) -> Bool {
+    mutating func intersectsPreviousOrAppend(_ box: CGRect) -> Bool {
         if blocks.isEmpty || !indexed {
             if boxes.contains(where: box.intersects) { return true }
         } else {

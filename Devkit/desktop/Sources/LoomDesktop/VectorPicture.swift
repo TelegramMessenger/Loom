@@ -69,7 +69,7 @@ extension VectorContent {
             if !n.fill.isNone, n.isStroked { return true }
             let reach = n.isStroked ? Double(n.strokeWidth) * t.magnitude * max(n.join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
             let area = pathBounds(n, at: t).insetBy(dx: -reach, dy: -reach)
-            return areas.insert(area)
+            return areas.intersectsPreviousOrAppend(area)
         }
         return visit(index, t)
     }
