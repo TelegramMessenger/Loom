@@ -120,6 +120,27 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(recycled.children.first?.children.first?.style.id, "12")
     }
 
+    func testParkedRowsAreReleasedWithTheirRemovedList() throws {
+        let source = """
+        state show = true
+        state items = ["a", "b", "c"]
+        VStack {
+            if show { List { for item in items key item { Text(item) } } }
+        }
+        """
+        let rt = try runtime(source)
+        let rows = try list(rt)
+        weak var parked: Element?
+        parked = rt.realize(rows, row: 0)
+        _ = rt.flush()
+        XCTAssertNotNil(parked)
+        rt.unrealize(rows, row: 0)
+        _ = rt.flush()
+        rt.set("show", .bool(false))
+        _ = rt.flush()
+        XCTAssertNil(parked)
+    }
+
     func testConditionalBranchesMatchFreshTrees() throws {
         let source = """
         state items = []
