@@ -1422,6 +1422,7 @@ public final class LoomMenuPresenter {
             load { [weak self, weak level, title = entry.title, weak source = entry.source] entries in
                 guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }) else { return }
                 level.loading = nil
+                let entries = LoomMenuEntry.purify(entries)
                 guard !entries.isEmpty, row < level.entries.count, level.entries[row].opensSubmenu(titled: title, from: source) else { return }
                 level.entries[row].submenu = entries
                 level.entries[row].loadSubmenu = nil
