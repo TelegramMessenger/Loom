@@ -45,6 +45,16 @@ final class VectorShotTests: XCTestCase {
         XCTAssertNotEqual(try shot("<rect x='10' y='10' width='80' height='80' fill='#0000ff'/>"), round)
     }
 
+    func testSvgDashOffsetRepeatsWithThePatternCycle() throws {
+        func line(_ offset: Int) throws -> Data {
+            try shot("<path d='M5 50 H95' fill='none' stroke='#000000' stroke-width='4' stroke-dasharray='12 6' stroke-dashoffset='\(offset)'/>")
+        }
+        XCTAssertEqual(try line(0), try line(18))
+        XCTAssertEqual(try line(2), try line(20))
+        XCTAssertEqual(try line(-4), try line(14))
+        XCTAssertNotEqual(try line(0), try line(2))
+    }
+
     func testACurvedPathFillsItsFrame() throws {
         func drawn(_ modifier: String) throws -> Data {
             try render("ZStack { Path(\"M0 0 Q50 100 100 0 Z\").fill(.red)\(modifier).frame(width: 100, height: 50) }")
