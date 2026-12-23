@@ -233,36 +233,17 @@ extension LoomView {
     }
 
     public func setPresentationHosts(_ hosts: [(element: Element, host: LoomPresentationHost)]) {
-        let previous = renderer.presentations
-        var next: [ObjectIdentifier: LoomHostedPresentation] = [:]
         for (element, host) in hosts {
             host.owner = self
             host.element = element
-            let id = ObjectIdentifier(element)
-            if let current = previous[id], current.element === element, current.host === host {
-                next[id] = current
-            } else {
-                next[id] = LoomHostedPresentation(element: element, host: host)
-            }
         }
-        let changed = previous.values.filter { value in
-            guard let element = value.element else { return false }
-            return next[ObjectIdentifier(element)] !== value
-        } + next.values.filter { value in
-            guard let element = value.element else { return false }
-            return previous[ObjectIdentifier(element)] !== value
-        }
-        renderer.presentations = next
+        let (routes, changed) = LoomPresentationPlan.routes(hosts, previous: renderer.presentations, shown: { ($0.element, $0.host) }, make: LoomHostedPresentation.init)
+        renderer.presentations = routes
         guard !changed.isEmpty else { return }
         renderer.presentationRoutesChanged = true
         LoomLayer.geometryGeneration &+= 1
         for value in changed {
-            value.element?.forEachDescendant { $0.touched = true }
-            var current = value.element
-            while let element = current {
-                element.touched = true
-                current = element.parent
-            }
+            if let element = value.element { LoomPresentationPlan.markForRender(element) }
         }
         updateForReorder(animation: 0, curve: nil)
     }
@@ -271,12 +252,12 @@ extension LoomView {
         for presentation in renderer.presentations.values {
             guard let element = presentation.element, let host = presentation.host, host.followsElementFrame, host.superview === self else { continue }
             let frame = frameInRoot(element)
-            guard host.frame != frame else { continue }
-            if animation > 0, let layer = host.layer {
-                let curve = curve ?? LoomCurve(kind: .timing("easeOut"), duration: animation, delay: 0)
+            switch LoomPresentationPlan.move(from: host.frame, to: frame, animation: host.layer == nil ? 0 : animation, curve: curve) {
+            case .none: continue
+            case .jump: host.frame = frame
+            case let .animate(curve):
+                guard let layer = host.layer else { continue }
                 LoomCurve.update(layer, properties: [.position, .bounds], curve: curve) { host.frame = frame }
-            } else {
-                host.frame = frame
             }
         }
     }
