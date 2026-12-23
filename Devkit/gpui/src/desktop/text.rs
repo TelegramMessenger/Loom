@@ -2,6 +2,7 @@ use gpui::{
     Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun, SharedString,
     TextRun, UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, font, point, px, rgba, size,
 };
+use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
 use std::{
@@ -691,8 +692,7 @@ fn clean_line(text: &str) -> Cow<'_, str> {
 }
 
 fn mirrored(c: char) -> char {
-    const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>'), ('\u{ab}', '\u{bb}')];
-    PAIRS.iter().find_map(|&(a, b)| if c == a { Some(b) } else if c == b { Some(a) } else { None }).unwrap_or(c)
+    CodePointMapData::<BidiMirroringGlyph>::new().get(c).mirroring_glyph.filter(|glyph| glyph.len_utf8() == c.len_utf8()).unwrap_or(c)
 }
 
 fn plain_run(len: usize, font: &Font) -> TextRun {
@@ -1885,6 +1885,23 @@ mod tests {
         let space = text.rfind(' ').unwrap();
         assert!(line.extents(space..space + 1)[0].start < at(')'));
         assert_eq!((mirrored('('), mirrored('\u{bb}'), mirrored('4')), (')', '\u{ab}', '4'));
+    }
+
+    #[test]
+    fn signs_between_numbers_face_the_way_they_do_between_hebrew_words() {
+        let system = system();
+        let sign = |text: &str, sign: char| {
+            let spans = sized(text, &[(text.len(), 13.)]);
+            let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+            let index = text.find(sign).unwrap();
+            let glyphs = line.segments.iter().flat_map(|s| s.layout.iter().flat_map(|l| &l.runs).flat_map(|r| &r.glyphs).map(|g| (s.start + g.index, g.id)));
+            glyphs.into_iter().find(|(at, _)| *at == index).map(|(_, id)| id)
+        };
+        for c in ['(', '<', '\u{ab}', '‹', '›', '≤', '≥', '⟨', '∝', '4'] {
+            let between_words = sign(&format!("אב {c} גד"), c);
+            assert!(between_words.is_some());
+            assert_eq!(sign(&format!("אב 3 {c} 5"), c), between_words, "{c}");
+        }
     }
 
     #[test]
