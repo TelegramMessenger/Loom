@@ -159,12 +159,6 @@ struct ChartPlot {
 }
 
 final class ChartState {
-    enum Drag {
-        case lower(offset: Double)
-        case upper(offset: Double)
-        case pan(from: ClosedRange<Double>, anchor: Double)
-    }
-
     private(set) var data = ChartData.empty
     private(set) var type = ChartType.line
     private(set) var options = ChartOptions()
@@ -179,7 +173,7 @@ final class ChartState {
     private var pickedSeries: [String]?
     private var overview: ClosedRange<Double>?
     private var zoomRange = 0.0...1.0
-    private var drag: Drag?
+    private var drag: ChartPreviewInteraction.Drag?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
 
@@ -273,58 +267,25 @@ final class ChartState {
 
     static func preview(_ size: CGSize) -> CGRect { CGRect(x: 16, y: 1, width: max(1, size.width - 32), height: max(1, size.height - 2)) }
 
-    private func edges(_ area: CGRect) -> (low: CGFloat, high: CGFloat) {
-        (area.minX + CGFloat(range.lowerBound) * area.width, area.minX + CGFloat(range.upperBound) * area.width)
-    }
-
-    private func grip(_ x: CGFloat, _ area: CGRect) -> (lower: Bool, upper: Bool) {
-        guard zoom == nil, !options.paged else { return (false, false) }
-        let edges = edges(area)
-        return (abs(edges.low - x - 12.5) < 25, abs(edges.high - x + 12.5) < 25)
-    }
-
     func cursor(at p: CGPoint, in size: CGSize) -> String {
         let area = Self.preview(size)
         guard area.contains(p) else { return "" }
-        let grip = grip(p.x, area)
-        return grip.lower || grip.upper ? "resizeHorizontal" : "pointer"
+        switch ChartPreviewInteraction.hit(at: p.x, in: area, range: range, paged: zoom != nil || options.paged) {
+        case .lowerHandle, .upperHandle: return "resizeHorizontal"
+        case .pan, .recenter: return "pointer"
+        }
     }
 
     func press(at p: CGPoint, in size: CGSize, clicks: Int) -> ClosedRange<Double>? {
-        let area = Self.preview(size), at = Double((p.x - area.minX) / area.width)
         drag = nil
-        if clicks > 1, zoom == nil, !options.paged { return 0...1 }
-        let grip = grip(p.x, area), edges = edges(area)
-        if grip.upper {
-            drag = .upper(offset: at - range.upperBound)
-        } else if grip.lower {
-            drag = .lower(offset: at - range.lowerBound)
-        } else if p.x >= edges.low, p.x <= edges.high {
-            drag = .pan(from: range, anchor: at)
-        } else {
-            let next = moved(range, to: at - (range.upperBound - range.lowerBound) / 2)
-            drag = .pan(from: next, anchor: at)
-            return next
-        }
-        return nil
+        guard let start = ChartPreviewInteraction.begin(at: p.x, in: Self.preview(size), range: range, clicks: clicks, paged: zoom != nil || options.paged, pageCount: zoom?.count) else { return nil }
+        drag = start.drag
+        return start.range
     }
 
     func drag(to p: CGPoint, in size: CGSize) -> ClosedRange<Double>? {
         guard let drag else { return nil }
-        let area = Self.preview(size), at = Double((p.x - area.minX) / area.width), least = max(0.01, options.minRange)
-        let next: ClosedRange<Double>
-        switch drag {
-        case let .lower(offset): next = max(0, min(range.upperBound - least, at - offset))...range.upperBound
-        case let .upper(offset): next = range.lowerBound...min(1, max(range.lowerBound + least, at - offset))
-        case let .pan(from, anchor): next = moved(from, to: from.lowerBound + at - anchor)
-        }
-        return abs(next.lowerBound - range.lowerBound) > 1e-5 || abs(next.upperBound - range.upperBound) > 1e-5 ? next : nil
-    }
-
-    private func moved(_ range: ClosedRange<Double>, to start: Double) -> ClosedRange<Double> {
-        let span = range.upperBound - range.lowerBound, low = max(0, min(1 - span, start))
-        guard let zoom else { return low...(low + span) }
-        return ChartMath.pagedRange(index: ChartMath.pagedIndex(center: low + span / 2, count: zoom.count), count: zoom.count)
+        return ChartPreviewInteraction.continueDrag(drag, to: p.x, in: Self.preview(size), range: range, minRange: options.minRange, pageCount: zoom?.count)
     }
 }
 
