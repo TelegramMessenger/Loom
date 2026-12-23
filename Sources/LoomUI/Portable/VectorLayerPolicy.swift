@@ -31,15 +31,11 @@ struct VectorLayerPolicy {
 
     func usesLayers(_ style: ElementStyle) -> Bool {
         let forced: Bool? = style.rasterize == .null ? nil : style.rasterize.isTruthy
-        return layerable && (forced == false || (forced == nil && (Self.changesStrokes(style) || (cost <= Self.budget && !gradientPaint))))
+        return layerable && (forced == false || (forced == nil && (LoomStrokeOverride(style) != nil || (cost <= Self.budget && !gradientPaint))))
     }
 
     static func strokeStyle(_ style: ElementStyle) -> String {
-        changesStrokes(style) ? "\(style.lineCap)|\(style.lineJoin)|\(style.dash)" : ""
-    }
-
-    private static func changesStrokes(_ style: ElementStyle) -> Bool {
-        style.stroke != .null || style.dash != .null || !style.lineCap.isEmpty || !style.lineJoin.isEmpty
+        LoomStrokeOverride(style) == nil ? "" : "\(style.lineCap)|\(style.lineJoin)|\(style.dash)"
     }
 }
 

@@ -23,6 +23,32 @@ final class VectorShotTests: XCTestCase {
         XCTAssertNotEqual(implicit, triangle)
     }
 
+    func testAViewDashesTheStrokesOfItsDrawing() throws {
+        for group in ["", "opacity='0.5'"] {
+            func line(_ attributes: String, _ modifiers: String = "", side: Int = 100) throws -> Data {
+                let path = "<path d='M10 25 H40' stroke='#ff0000' stroke-width='6' fill='none' \(attributes)/>"
+                let svg = "<svg viewBox=\"0 0 50 50\"><g \(group)>\(path)\(path)</g></svg>"
+                return try render("ZStack { Svg(\"\"\"\(svg)\"\"\")\(modifiers).frame(width: \(side), height: \(side)).scale(\(100 / side)) }.frame(width: 100, height: 100)")
+            }
+            let dashed = try line("stroke-dasharray='6 4'"), moved = try line("stroke-dasharray='3 4 6 4 6 4 6 4'")
+            XCTAssertEqual(Set([try line(""), dashed, moved, try line("", ".dash([6, 4])")]).count, 4, group)
+            XCTAssertEqual(try line("", ".dash([12, 8])"), dashed, group)
+            XCTAssertEqual(try line("", ".dash([6, 4])", side: 50), dashed, group)
+            XCTAssertEqual(try line("stroke-dasharray='2 1' stroke-dashoffset='1'", ".dash([12, 8])"), dashed, group)
+            XCTAssertEqual(try line("", ".dash([\"pattern\": [12, 8], \"phase\": 6])"), moved, group)
+        }
+    }
+
+    func testDrawingsWithOtherDashesDoNotShareAPicture() throws {
+        let path = "<path d='M10 25 H40' stroke='#ff0000' stroke-width='6'/>"
+        let svg = "Svg(\"\"\"<svg viewBox=\"0 0 50 50\"><g opacity=\"0.5\">\(path)\(path)</g></svg>\"\"\")"
+        let short = svg + ".dash([3, 2]).frame(width: 48, height: 48)", long = svg + ".dash([6, 4]).frame(width: 48, height: 48)"
+        let grown = "ZStack { \(svg).dash([3, 2]).frame(width: 24, height: 24).scale(2) }.frame(width: 48, height: 48)"
+        func pair(_ left: String, _ right: String) throws -> Data { try render("HStack(spacing: 0) {\n\(left)\n\(right)\n}.frame(width: 100, height: 100)") }
+        XCTAssertNotEqual(try pair(short, long), try pair(short, short))
+        XCTAssertEqual(try pair(short, grown), try pair(short, long))
+    }
+
     func testAnEmptyClipPathHidesWhatItClips() throws {
         let kept = "<rect x='60' y='60' width='20' height='20' fill='#0000ff'/>"
         let expected = try shot(kept)

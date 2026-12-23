@@ -28,16 +28,7 @@ enum LoomSurfaceStyle {
         case filter(String)
     }
 
-    static func dashPattern(_ v: Value) -> [Double]? {
-        let list: [Value]
-        switch v {
-        case let .list(d): list = d
-        case .record: list = LoomSurfaceValues.field(v, "pattern", "value")?.asList ?? []
-        default: return nil
-        }
-        guard !list.isEmpty else { return nil }
-        return list.map { max(0, $0.asDouble ?? 0) }
-    }
+    static func dashPattern(_ v: Value) -> [Double]? { LoomStrokeDash(v)?.pattern }
 
     private static let blendModes: Set<String> = ["multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "sourceAtop", "sourceIn", "sourceOut", "sourceOver", "linearBurn", "linearDodge", "subtract", "divide"]
 

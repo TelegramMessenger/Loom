@@ -885,11 +885,7 @@ final class Painter {
         }
         guard let sides else {
             guard border > 0 else { return nil }
-            let values = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []
-            let pattern = values.compactMap { value -> Double? in
-                guard let length = value.asDouble, length.isFinite, length >= 0 else { return nil }
-                return length
-            }
+            let pattern = LoomStrokeDash(s.dash)?.pattern ?? []
             guard let dash = Self.borderIntervals(pattern) else { return nil }
             return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
         }
@@ -1023,18 +1019,8 @@ final class Painter {
         let border = shown?.border ?? Double(s.borderWidth)
         guard border > 0 else { return }
         loom_path_begin()
-        let lengths = (s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []).compactMap(\.asDouble)
-        let phase = shown?.dashPhase ?? s.dash.fields?["phase"]?.asDouble ?? 0
-        let dash = StrokeDash(lengths, phase: phase, scale: c.t.magnitude / inner.t.magnitude)
-        let trim = shown?.pathStroke ?? StrokeTrim(s.stroke)
-        let complete = inner.trace(vector, node, stroke: trim, dash: dash)
-        if !complete {
-            loom_path_begin()
-            inner.trace(vector, node, stroke: trim)
-        }
-        if dash == nil || !complete {
-            for length in lengths { loom_path_dash(Float(length * c.t.magnitude)) }
-        }
+        let dash = LoomStrokeDash(s.dash).map { LoomStrokeDash(pattern: $0.pattern, phase: shown?.dashPhase ?? $0.phase) }
+        inner.traceStroke(vector, node, trim: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash, unit: c.t.magnitude)
         loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(LoomStrokeCap(named: s.lineCap).rawValue), UInt32(LoomStrokeJoin(named: s.lineJoin).rawValue))
     }
 
@@ -1048,8 +1034,7 @@ final class Painter {
             if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
         case .svg:
             if let vector = s.vector {
-                let stockStroke = s.stroke == .null && s.lineCap.isEmpty && s.lineJoin.isEmpty
-                let stroke = stockStroke ? nil : VectorStroke(trim: StrokeTrim(s.stroke), capOverride: s.lineCap, joinOverride: s.lineJoin)
+                let stroke = VectorStroke(LoomStrokeOverride(s), trim: shown?.pathStroke, unit: c.t.magnitude)
                 c.vector(vector, inner, current: palette.ink(foreground(e), "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
             }
         case .media: media(e, c, inner, radii)

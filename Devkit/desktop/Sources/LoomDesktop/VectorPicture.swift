@@ -106,6 +106,7 @@ private struct VectorPicture {
     let c: VectorContent
     let current: Ink
     let stroke: VectorStroke?
+    let unit: Double
 
     func nodes(_ from: Int, _ to: Int, at t: Affine) {
         var i = from
@@ -130,10 +131,10 @@ private struct VectorPicture {
         return true
     }
 
-    private func trace(_ n: VectorNode, at t: Affine, trim: StrokeTrim? = nil) {
+    private func trace(_ n: VectorNode, at t: Affine) {
         loom_drawing_place(t.matrix)
         loom_path_begin()
-        Canvas().trace(c, n, stroke: trim)
+        Canvas().trace(c, n)
     }
 
     private func shape(_ n: VectorNode, at t: Affine, opacity: Double) {
@@ -142,9 +143,10 @@ private struct VectorPicture {
             loom_drawing_fill(ink.packed, n.evenOdd)
         }
         if n.isStroked, let ink = paint(n.stroke, on: n, opacity: opacity * Double(n.strokeOpacity)) {
-            trace(n, at: t, trim: stroke?.trim)
-            for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(c.dashes[i]) }
-            loom_drawing_stroke(ink.packed, LoomStroke(width: n.strokeWidth, miter: n.miter, offset: n.dashOffset,
+            loom_drawing_place(t.matrix)
+            loom_path_begin()
+            Canvas().traceStroke(c, n, stroke, unit: unit / t.magnitude)
+            loom_drawing_stroke(ink.packed, LoomStroke(width: n.strokeWidth, miter: n.miter, offset: stroke?.dash == nil ? n.dashOffset : 0,
                                                        cap: stroke?.cap(n) ?? UInt32(n.cap), join: stroke?.join(n) ?? UInt32(n.join)))
         }
     }
@@ -179,6 +181,8 @@ extension Canvas {
         key.combine(stroke?.trim.end)
         key.combine(stroke?.capOverride)
         key.combine(stroke?.joinOverride)
+        key.combine(stroke?.dash)
+        key.combine(stroke?.unit)
         let id = UInt64(bitPattern: Int64(key.finalize()))
         var flat = self
         flat.t = Affine()
@@ -196,7 +200,7 @@ extension Canvas {
             loom_drawing_clip(false)
             loom_drawing_open_group(1, true)
         }
-        VectorPicture(c: v.content, current: current, stroke: stroke).nodes(0, v.content.nodes.count, at: at)
+        VectorPicture(c: v.content, current: current, stroke: stroke, unit: (stroke?.unit ?? 1) * frame.place.magnitude).nodes(0, v.content.nodes.count, at: at)
         return loom_drawing_end(id, tint?.packed ?? 0) && paint()
     }
 }

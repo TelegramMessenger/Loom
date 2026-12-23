@@ -24,7 +24,17 @@ extension VectorContent {
 
 struct VectorStroke {
     let trim: StrokeTrim
+    let dash: LoomStrokeDash?
     let capOverride, joinOverride: String
+    let unit: Double
+
+    init?(_ change: LoomStrokeOverride?, trim: StrokeTrim?, unit: Double) {
+        guard change != nil || trim != nil else { return nil }
+        self.trim = trim ?? change?.trim ?? StrokeTrim(start: 0, end: 1)
+        dash = change?.dash
+        (capOverride, joinOverride) = (change?.cap ?? "", change?.join ?? "")
+        self.unit = unit
+    }
 
     func cap(_ node: VectorNode) -> UInt32 {
         UInt32(LoomStrokeCap(stored: Int(node.cap), override: capOverride).rawValue)
@@ -52,6 +62,23 @@ extension Canvas {
             }
             last = p.last ?? start
         }
+    }
+
+    func traceStroke(_ c: VectorContent, _ n: VectorNode, trim: StrokeTrim, dash: LoomStrokeDash?, unit: Double) {
+        let shifted = dash.flatMap { StrokeDash($0.pattern, phase: $0.phase, scale: unit / t.magnitude) }
+        let complete = trace(c, n, stroke: trim, dash: shifted)
+        if !complete {
+            loom_path_begin()
+            trace(c, n, stroke: trim)
+        }
+        guard let dash, shifted == nil || !complete else { return }
+        for length in dash.pattern { loom_path_dash(Float(length * unit)) }
+    }
+
+    func traceStroke(_ c: VectorContent, _ n: VectorNode, _ stroke: VectorStroke?, unit: Double) {
+        if let stroke, let dash = stroke.dash { return traceStroke(c, n, trim: stroke.trim, dash: dash, unit: unit) }
+        trace(c, n, stroke: stroke?.trim)
+        for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(Float(Double(c.dashes[i]) * t.magnitude)) }
     }
 
     func vector(_ v: LoomVector, _ rect: CGRect, current: Ink, tint: Ink?, stroke: VectorStroke? = nil, clipToFrame: Bool = false) {
@@ -149,10 +176,7 @@ extension Canvas {
         }
         if n.isStroked {
             loom_path_begin()
-            trace(c, n, stroke: stroke?.trim)
-            if n.dashCount > 0 {
-                for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(Float(Double(c.dashes[i]) * t.magnitude)) }
-            }
+            traceStroke(c, n, stroke, unit: stroke?.unit ?? 1)
             if let paint = paint(n.stroke, n.strokeOpacity) {
                 loom_path_stroke(paint.ink.packed, Float(Double(n.strokeWidth) * t.magnitude), stroke?.cap(n) ?? UInt32(n.cap), stroke?.join(n) ?? UInt32(n.join))
             }

@@ -38,6 +38,10 @@ extension Radii: Blended {
     }
 }
 
+extension StrokeTrim: Blended {
+    func blended(_ to: StrokeTrim, _ t: Double) -> StrokeTrim { StrokeTrim(start: start.blended(to.start, t), end: end.blended(to.end, t)) }
+}
+
 extension LoomRotation3D: Blended {
     func blended(_ to: LoomRotation3D, _ t: Double) -> LoomRotation3D {
         var out = to
@@ -420,7 +424,7 @@ private struct DesktopKeyframes {
             look.dashPhase = sample("lineDashPhase")
             let start = sample("strokeStart"), end = sample("strokeEnd")
             if start != nil || end != nil {
-                let trim = StrokeTrim(e.style.stroke)
+                let trim = look.pathStroke ?? StrokeTrim(e.style.stroke)
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
@@ -475,7 +479,7 @@ final class Animations {
         var lent = false
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
-        var path: MorphingPath
+        var path: MorphingPath, stroke: Track<StrokeTrim>
 
         init(_ e: Element, _ look: Shown) {
             element = e
@@ -492,12 +496,13 @@ final class Animations {
             edge = Track(look.edge)
             blur = Track(Look.blur(e))
             path = MorphingPath(e.style.pathData)
+            stroke = Track(StrokeTrim(e.style.stroke))
         }
 
         var origin: CGPoint { CGPoint(x: center.target.x - size.target.width / 2, y: center.target.y - size.target.height / 2) }
 
         var running: Bool {
-            center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running
+            center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running
         }
     }
 
@@ -748,6 +753,10 @@ final class Animations {
         let blur = motion.blur.aim(Look.blur(e), dress, at: time, keeps: keeps)
         if motion.blur.running { out.blur = max(0, blur) }
         out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps)
+        if e.kind == .svg || !s.pathData.isEmpty {
+            let trim = motion.stroke.aim(StrokeTrim(s.stroke), dress, at: time, keeps: keeps)
+            if motion.stroke.running { out.pathStroke = trim }
+        }
         return present(motion, out)
     }
 }
