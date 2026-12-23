@@ -123,10 +123,6 @@ public struct Ascii3DConfig: Equatable {
     }
 }
 
-extension Float {
-    func clamped(_ r: ClosedRange<Float>) -> Float { Swift.min(Swift.max(self, r.lowerBound), r.upperBound) }
-}
-
 public enum AsciiNodeStyle: UInt8, CaseIterable {
     case standard = 0, water = 1, grass = 2, glow = 3, plain = 4, hero = 5, heroDetail = 6, standardDetail = 7
 

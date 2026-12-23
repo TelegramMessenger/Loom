@@ -34,14 +34,7 @@ struct GlyphMaterial3D: Hashable {
 
     static let maxVariants = 32
 
-    static func materialKey(_ name: String) -> String {
-        var key = name.lowercased().trimmingCharacters(in: .whitespaces)
-        if let dot = key.lastIndex(of: "."), key.index(after: dot) < key.endIndex,
-           key[key.index(after: dot)...].allSatisfy({ $0.isASCII && $0.isNumber }) {
-            key = String(key[..<dot])
-        }
-        return key
-    }
+    static func materialKey(_ name: String) -> String { ModelMaterial3D.key(name) }
 
     static let weights = ["regular": 0, "bold": 1, "heavy": 2]
 
