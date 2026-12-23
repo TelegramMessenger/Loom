@@ -1677,8 +1677,11 @@ public enum VM {
         var c = base
         var rest = args.dropFirst()
         if let second = rest.first, case .string = second {
-            guard let dark = ColorRef.operand(second) else { return .null }
-            c = .themed(base, dark)
+            guard var dark = ColorRef.operand(second) else { return .null }
+            var light = base
+            if case let .themed(side, _) = light { light = side }
+            if case let .themed(_, side) = dark { dark = side }
+            c = .themed(light, dark)
             rest = rest.dropFirst()
         }
         if case let .list(fixed)? = rest.first {
