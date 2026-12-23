@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCoreAnimation
 
 public enum LoomFrameRateMode: Equatable {

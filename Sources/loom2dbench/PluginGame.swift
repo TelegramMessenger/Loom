@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 @_spi(Benchmark) import Loom2D
 import LoomCompiler
 import LoomCore
