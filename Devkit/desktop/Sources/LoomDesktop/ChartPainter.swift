@@ -291,17 +291,24 @@ extension Painter {
     }
 
     func chartLegend(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let state = ChartState.of(e), glass = state.options.style.isGlass
-        for (i, (series, chip)) in zip(state.data.series, type.chips(state.data.series.map(\.name), width: bounds.width).frames).enumerated() {
-            let on = state.mask[i], ink = ink(series, i), radius = glass ? Double(chip.height / 2) : 6
-            let edge = !glass ? ink : on ? Ink(1, 1, 1, palette.isDark ? 0.22 : 0.38) : ink.faded(0.55)
-            c.fill(chip, Radii(radius), on ? ink : nil, border: glass || !on ? 1 : 0, borderInk: edge)
-            if glass, on {
-                let sheen = Gradient(stops: [(0, Ink(1, 1, 1, 0.24)), (0.6, Ink(1, 1, 1, 0)), (1, Ink(1, 1, 1, 0))], angle: 180)
-                c.fill(chip.insetBy(dx: 1, dy: 1), Radii(radius - 1), nil, gradient: sheen)
+        let state = ChartState.of(e), series = state.data.series
+        let chips = ChartLegendChip.all(for: series, visible: state.mask, width: bounds.width, glass: state.options.style.isGlass, dark: palette.isDark) {
+            type.line($0, Typesetter.chip, Ink(0, 0, 0)).size.width
+        }
+        for (i, chip) in chips.enumerated() {
+            let ink = ink(series[i], i)
+            func shade(_ role: ChartLegendChip.Ink) -> Ink {
+                switch role {
+                case let .white(alpha): return Ink(1, 1, 1, alpha)
+                case let .series(alpha): return ink.faded(alpha)
+                }
             }
-            let name = ChartLegendLayout.fittedTitle(series.name, width: bounds.width) { type.line($0, Typesetter.chip, Ink(0, 0, 0)).size.width }
-            put(type.line(on ? "✓ " + name : name, Typesetter.chip, on ? Ink(1, 1, 1) : ink), c, centered: chip)
+            c.fill(chip.frame, Radii(Double(chip.cornerRadius)), chip.isFilled ? ink : nil, border: Double(chip.borderWidth), borderInk: shade(chip.border))
+            if let sheen = chip.sheen {
+                let gradient = Gradient(stops: [(0, Ink(1, 1, 1, 0.24)), (0.6, Ink(1, 1, 1, 0)), (1, Ink(1, 1, 1, 0))], angle: 180)
+                c.fill(sheen.frame.offsetBy(dx: chip.frame.minX, dy: chip.frame.minY), Radii(Double(sheen.cornerRadius)), nil, gradient: gradient)
+            }
+            put(type.line(chip.title, Typesetter.chip, shade(chip.text)), c, centered: chip.frame)
         }
     }
 }
