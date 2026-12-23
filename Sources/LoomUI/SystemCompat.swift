@@ -68,6 +68,30 @@ public extension NSColor {
     }
 }
 
+extension NSColor {
+    public var loomSRGBHex: String {
+        loomSRGBHex(uppercase: true)
+    }
+
+    public func loomHex(in colorSpace: NSColorSpace, uppercase: Bool = true) -> String? {
+        guard colorSpace.colorSpaceModel == .rgb, let converted = usingColorSpace(colorSpace) else { return nil }
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        converted.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return loomFormatRGBAHex(red: red, green: green, blue: blue, alpha: alpha, uppercase: uppercase)
+    }
+
+    public func loomSRGBHex(uppercase: Bool = true, fallback: String = "#00000000") -> String {
+        loomHex(in: .sRGB, uppercase: uppercase) ?? fallback
+    }
+
+    public func loomDeviceRGBHex(uppercase: Bool = true, fallback: String = "#00000000") -> String {
+        loomHex(in: .deviceRGB, uppercase: uppercase) ?? fallback
+    }
+}
+
 public extension MTLDevice {
     var loomUnifiedMemory: Bool {
         if #available(macOS 10.15, *) { return hasUnifiedMemory }
