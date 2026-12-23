@@ -1,6 +1,6 @@
 import AVFoundation
+import LoomCore
 import LoomUI
-import QuartzCore
 import LoomSIMD
 
 struct LoomAudioInputs {
@@ -128,7 +128,7 @@ public final class LoomAudioEngine {
     }
 
     public var now: Double {
-        offline ? Double(renderedFrames) / Self.sampleRate : CACurrentMediaTime()
+        offline ? Double(renderedFrames) / Self.sampleRate : LoomTraceClock.uptime()
     }
 
     public var isRunning: Bool { engine.isRunning }
@@ -163,7 +163,7 @@ public final class LoomAudioEngine {
             player.play()
             return
         }
-        pendingStarts.append(PendingStart(player: player, persists: persists, began: CACurrentMediaTime(), wanted: wanted))
+        pendingStarts.append(PendingStart(player: player, persists: persists, began: LoomTraceClock.uptime(), wanted: wanted))
         pollStarts(slowly: false)
     }
 
@@ -186,7 +186,7 @@ public final class LoomAudioEngine {
             pendingStarts.removeAll()
             for start in ready where start.wanted() { start.player.play() }
         }
-        let now = CACurrentMediaTime(), stopped = !engine.isRunning
+        let now = LoomTraceClock.uptime(), stopped = !engine.isRunning
         let waiting = pendingStarts.count
         pendingStarts.removeAll { !$0.persists && (stopped || now - $0.began > Self.startWaitSeconds) }
         droppedStarts += waiting - pendingStarts.count
@@ -761,7 +761,7 @@ public final class LoomAudioSession {
     }
 
     public func update() {
-        let start = CACurrentMediaTime()
+        let start = LoomTraceClock.uptime()
         let now = engine.now
         if !paused {
             for v in voices where v.active {
@@ -783,7 +783,7 @@ public final class LoomAudioSession {
             }
             stepMusic(now)
         }
-        let us = (CACurrentMediaTime() - start) * 1e6
+        let us = (LoomTraceClock.uptime() - start) * 1e6
         stats.updates += 1
         stats.lastUpdateMicros = us
         stats.maxUpdateMicros = max(stats.maxUpdateMicros, us)

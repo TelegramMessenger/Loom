@@ -2,7 +2,7 @@ import AppKit
 import CoreText
 import LoomCore
 import Metal
-import simd
+import LoomSIMD
 
 public struct Ascii3DConfig: Equatable {
     public static let defaultRamp = " .:-=+*#%@"

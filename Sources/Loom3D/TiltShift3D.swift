@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 import Metal
-import simd
+import LoomSIMD
 
 struct TiltShift3D: Equatable {
     var focus: Float

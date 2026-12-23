@@ -2,7 +2,7 @@ import AppKit
 import CoreText
 import LoomCore
 import Metal
-import simd
+import LoomSIMD
 
 struct GlyphGPU {
     var cellFillGrain = F4.zero

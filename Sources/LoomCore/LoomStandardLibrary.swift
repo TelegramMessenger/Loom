@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(QuartzCore)
-import QuartzCore
-#endif
 #if canImport(AppKit)
 import AppKit
 #endif
@@ -748,11 +745,7 @@ public enum LoomStandardLibrary {
             }
         }
         l.implementAction("time.cancelAwaits") { _, call in call.cancelPendingAwaits() }
-        #if canImport(QuartzCore)
-        l.implement("time.media") { _ in .double(CACurrentMediaTime()) }
-        #else
-        l.implement("time.media") { _ in .double(Double(LoomTraceClock.uptimeNanoseconds()) / 1_000_000_000) }
-        #endif
+        l.implement("time.media") { _ in .double(LoomTraceClock.uptime()) }
         l.implement("time.tzOffset") { args in
             let at = date(args) ?? Date()
             return .int(TimeZone.current.secondsFromGMT(for: at))

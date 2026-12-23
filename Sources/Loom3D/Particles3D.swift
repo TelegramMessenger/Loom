@@ -1,6 +1,6 @@
 import LoomCore
 import Metal
-import simd
+import LoomSIMD
 
 struct ParticlesSpec3D: Equatable {
     var count = 0
