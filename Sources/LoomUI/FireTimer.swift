@@ -246,7 +246,7 @@ final class FireTimerLayer: LoomLayer {
         }
         painter.attach(stroke: stroke, arc: arc, disc: k.disc > 0 ? discLayer : nil, emitter: emitter?.isHidden == false ? emitter : nil, clock: self)
         let schedule = FireTimerPaintSchedule(geometry: g, lineWidth: k.lineWidth, scale: k.scale, remaining: left,
-            timeout: k.timeout, wall: now, colorCount: k.colors.count, perSecondStep: palette.mix.perSecondStep)
+            timeout: k.timeout, wall: now, colorCount: k.colors.count, perSecondStep: palette.mix.redrawStep)
         painter.run(FireTimerPainter.Plan(schedule: schedule, space: rasterSpace, begin: begin, key: k, palette: palette), running: playback.running, live: visible)
         arm()
     }
