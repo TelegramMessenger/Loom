@@ -1118,7 +1118,8 @@ public enum VM {
             case .reduce: stack.set(x - 1, r)
             case .groupBy:
                 steps += cost(item)
-                guard steps <= stepLimit, !r.isCollection, !r.isNull else { return nil }
+                guard steps <= stepLimit else { return nil }
+                guard !r.isCollection, !r.isNull else { return .null }
                 grouped[r.text, default: []].append(item)
             }
         }

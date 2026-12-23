@@ -386,6 +386,23 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "rejected"), .null)
     }
 
+    func testGroupByFailureStaysAValueForFallbacks() throws {
+        let document = try compile("""
+        state rows = [["section": "a"], ["title": "y"]]
+        state groups = nil
+        state text = ""
+        on run {
+            groups = groupBy(rows, r => r.section) ?? ["other": rows]
+            text = "Sections: " + count(groupBy(rows, r => r.section))
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        _ = runtime.handle("run")
+        XCTAssertEqual(VM.field(runtime.value(of: "groups") ?? .null, "other"), .list(runtime.value(of: "rows")?.asList ?? []))
+        XCTAssertEqual(runtime.value(of: "text"), .string("Sections: 0"))
+    }
+
     func testRecordLambdasKeepKeyOrderAndEntryValues() throws {
         let document = try compile("""
         state firstMatch = nil
