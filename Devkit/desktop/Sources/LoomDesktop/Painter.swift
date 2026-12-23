@@ -403,7 +403,7 @@ final class Painter {
     private func lift(_ reorder: Reorder, _ canvas: Canvas) {
         let slot = reorder.slot, at = reorder.position(at: time)
         var canvas = canvas
-        canvas.clip = nil
+        canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
         func body(_ canvas: Canvas) {
             if reorder.hasPlate { canvas.fill(slot, palette.ink(Self.background(of: reorder.container)?.color ?? .token("background"), "background")) }

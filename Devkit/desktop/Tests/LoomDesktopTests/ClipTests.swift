@@ -34,6 +34,8 @@ final class ClipTests: XCTestCase {
                 for y in [0, 8, 17, 20.5, 25.3, 28, 32] {
                     let rows = "VStack(spacing: 0) { for i in range(5) { Rect().fill(\"#cc222280\").frame(height: 33) } }.offset(y: \(-y))"
                     XCTAssertEqual(try shot(rows, at: place, scale: scale), whole, "\(y) in a list at \(place), scale \(scale)")
+                    let card = "ZStack { Rect().fill(\"#cc222280\").fillWidth().frame(height: 220) }.cornerRadius(8).clip().offset(y: \(-y - 40))"
+                    XCTAssertEqual(try shot(card, at: place, scale: scale), whole, "card at \(y) in a list at \(place), scale \(scale)")
                 }
             }
         }

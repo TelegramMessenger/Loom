@@ -72,7 +72,7 @@ struct Canvas {
     var alpha = 1.0
     var pressFactor = 1.0
     var scale = 1.0
-    var clip: RoundedClip?
+    var clips: [RoundedClip] = []
     var blend: Blend?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
@@ -84,8 +84,11 @@ struct Canvas {
 
     func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
         let area = t.area(rect), radii = radii.isZero ? radii : radii.map { $0 * t.magnitude }
-        guard let clip else { return (area, radii) }
-        let whole = pixels(area), shape = clip.quad(whole, radii.map { $0 * scale })
+        guard !clips.isEmpty else { return (area, radii) }
+        let whole = pixels(area), shape = clips.reduce((rect: whole, radii: radii.map { $0 * scale })) { shape, clip in
+            let cut = clip.quad(shape.rect, shape.radii)
+            return (cut.rect, cut.radii)
+        }
         return (shape.rect == whole ? area : points(shape.rect), shape.radii.map { $0 / scale })
     }
 
@@ -204,9 +207,9 @@ struct Canvas {
         }
         let area = t.area(rect), radii = radii.isZero ? radii : radii.map { $0 * t.magnitude }
         guard area.width > 0, area.height > 0 else { return }
-        guard let clip else { return quad(area, radii, ink, g, border * t.magnitude, borderInk.faded(alpha)) }
+        guard !clips.isEmpty else { return quad(area, radii, ink, g, border * t.magnitude, borderInk.faded(alpha)) }
         let whole = pixels(area), line = border > 0 ? max(1, (border * t.magnitude * scale - 0.5).rounded(.up)) : 0
-        cut(whole, radii.map { $0 * scale }.clamped(whole.size), ink, g, line, borderInk.faded(alpha), by: clip)
+        cut(whole, radii.map { $0 * scale }.clamped(whole.size), ink, g, line, borderInk.faded(alpha), by: clips[...])
     }
 
     private func quad(_ r: Area, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {
@@ -227,24 +230,25 @@ struct Canvas {
         loom_clip_pop()
     }
 
-    private func cut(_ view: CGRect, _ radii: Radii, _ ink: Ink, _ g: Gradient?, _ border: Double, _ borderInk: Ink, by clip: RoundedClip) {
-        let shape = clip.quad(view, radii)
+    private func cut(_ view: CGRect, _ radii: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear, by clips: ArraySlice<RoundedClip>) {
+        guard let clip = clips.last else { return quad(view, radii, ink, g, border, borderInk) }
+        let shape = clip.quad(view, radii), rest = clips.dropLast()
         guard shape.rect.width > 0, shape.rect.height > 0 else { return }
         if shape.isExact, border == 0 || shape.rect == view {
-            return quad(shape.rect, shape.radii, ink, g?.moved(from: view, to: shape.rect), border, borderInk)
+            return cut(shape.rect, shape.radii, ink, g?.moved(from: view, to: shape.rect), border, borderInk, by: rest)
         }
         let pieces = clip.pieces(view, radii)
-        guard pieces.contains(where: { !$0.isOwn }) else { return quad(view, radii, ink, g, border, borderInk) }
+        guard pieces.contains(where: { !$0.isOwn }) else { return cut(view, radii, ink, g, border, borderInk, by: rest) }
         let line = CGFloat(border), inner = view.insetBy(dx: line, dy: line)
         let edges = border == 0 ? [] : [CGRect(x: view.minX, y: view.minY, width: view.width, height: line), CGRect(x: view.minX, y: inner.maxY, width: view.width, height: line),
                                         CGRect(x: view.minX, y: inner.minY, width: line, height: inner.height), CGRect(x: inner.maxX, y: inner.minY, width: line, height: inner.height)]
         for (area, isOwn) in pieces {
             guard !isOwn else {
-                masked(area) { quad(view, radii, ink, g, border, borderInk) }
+                masked(area) { cut(view, radii, ink, g, border, borderInk, by: rest) }
                 continue
             }
-            masked(area) { quad(clip.rect, clip.radii, ink, g?.moved(from: view, to: clip.rect)) }
-            for edge in edges { masked(edge.intersection(area)) { quad(clip.rect, clip.radii, borderInk) } }
+            masked(area) { cut(clip.rect, clip.radii, ink, g?.moved(from: view, to: clip.rect), by: rest) }
+            for edge in edges { masked(edge.intersection(area)) { cut(clip.rect, clip.radii, borderInk, by: rest) } }
         }
     }
 
@@ -459,7 +463,7 @@ struct Canvas {
         if !radii.isZero {
             let round = pixels(area)
             var inner = self
-            inner.clip = RoundedClip(rect: round, radii: radii.map { $0 * t.magnitude * scale }.clamped(round.size))
+            inner.clips = clips.filter { $0.reaches(round) } + [RoundedClip(rect: round, radii: radii.map { $0 * t.magnitude * scale }.clamped(round.size))]
             return masked(round) { body(inner) }
         }
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
