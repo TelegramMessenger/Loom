@@ -54,7 +54,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var scrubbed: (element: Element, action: Int32)?
     private var scrubHover: (element: Element, value: Double)?
     private var gesture: DragGesture?
-    private var pressing: Element?
+    private var pressing: HeldView?
     private var passed = false
     private var selecting = false
     private var pressedWord: Range<Int>?
@@ -291,7 +291,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
-        session.keptElements = keptElements
+        keepElements()
         let backend = GlassSetting.active
         if backend != laidOutGlass {
             if laidOutGlass != nil { runtime.invalidateAllLayout() }
@@ -404,8 +404,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
 
+    private func keepElements() {
+        gesture?.follow(in: runtime)
+        pressing?.follow(in: runtime)
+        session.keptElements = keptElements
+    }
+
     private var keptElements: [Element] {
-        [painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, painter.stepChoice?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements + scrollActions.keptTargets
+        [painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, painter.stepChoice?.element, pinched, painter.pressed, pressing?.element, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements + scrollActions.keptTargets
     }
 
     func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
@@ -870,11 +876,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func grab(at p: CGPoint) {
         guard let (e, local) = hit(p, Self.draggable), !yields(e, at: p) else { return }
-        gesture = DragGesture(e, at: p, grab: local, time: clock.now)
+        gesture = DragGesture(HeldView(e, in: runtime), at: p, grab: local, time: clock.now)
     }
 
     private func pull(to p: CGPoint, modifiers: UInt32) {
-        guard var g = gesture, let e = g.element, let action = e.style.onDrag else { return }
+        guard var g = gesture, let e = g.follow(in: runtime), let action = e.style.onDrag else { return }
         g.sample(p, at: clock.now)
         g.active = g.active || g.moved(to: p, by: e.style.dragThreshold ?? LoomPressTravel.dragThreshold)
         let values = g.active ? g.arguments(e, to: p, ended: false, time: clock.now, modifiers: Self.modifiers(modifiers)) : nil
@@ -895,7 +901,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func drop(at p: CGPoint, modifiers: UInt32) -> Bool {
         let held = gesture
         gesture = nil
-        guard var g = held, let e = g.element, let action = e.style.onDrag, g.active || (e.style.dragThreshold == 0 && g.moved(to: p, by: 0)) else { return false }
+        guard var g = held, let e = g.follow(in: runtime), let action = e.style.onDrag, g.active || (e.style.dragThreshold == 0 && g.moved(to: p, by: 0)) else { return false }
         if g.last != p { g.sample(p, at: clock.now) }
         painter.followsPointer = false
         runtime.perform(action: action, on: e, arguments: g.arguments(e, to: p, ended: true, time: clock.now, modifiers: Self.modifiers(modifiers)))
@@ -1308,14 +1314,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func press(at p: CGPoint) {
         guard let e = hit(p, { $0.style.onPress != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return }
-        pressing = e
+        pressing = HeldView(e, in: runtime)
         press(e, true, at: p)
     }
 
     private func release(at p: CGPoint) {
-        guard let e = pressing else { return }
+        guard var held = pressing else { return }
         pressing = nil
-        press(e, false, at: p)
+        if let e = held.follow(in: runtime) { press(e, false, at: p) }
     }
 
     private func press(_ e: Element, _ pressed: Bool, at p: CGPoint) {
@@ -1887,8 +1893,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private var pointerMagnifier: Element? {
         if let pressedChild { return pressedChild.pointerMagnifier }
-        for case let e? in [gesture?.element, pressing] where !e.style.disabled && !isBusy(e) && e.style.onMagnify != nil {
-            return e
+        for var held in [gesture?.view, pressing].compactMap({ $0 }) {
+            if let e = held.follow(in: runtime), !e.style.disabled, !isBusy(e), e.style.onMagnify != nil { return e }
         }
         return nil
     }
@@ -1987,7 +1993,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func settleEntry(_ e: Element) -> Bool {
         if runtime.hasPendingChanges {
-            session.keptElements = keptElements
+            keepElements()
             _ = session.layout(in: size)
         }
         return fieldIsVisible(e)
@@ -2605,7 +2611,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func settleField() -> Bool {
         let changed = runtime.hasPendingChanges
         if changed {
-            session.keptElements = keptElements
+            keepElements()
             _ = session.layout(in: size)
         }
         guard let field = painter.field, field.element.map(Field.opens) == true, fieldIsVisible(field.element) else { return false }
