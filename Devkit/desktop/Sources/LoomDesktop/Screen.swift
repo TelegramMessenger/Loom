@@ -36,9 +36,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let hoverHandler = LoomHoverHandler(keepsElement: true)
     private weak var pressedSpoiler: Element?
     private var pressedLink: (Element, String)?
-    var files: [String] = []
-    private var drops = LoomDropTargets()
+    private let drops = LoomDropSession(LoomDropContents(kinds: DropKinds.files))
     private var dropTargets: [Element] { drops.elements }
+    var files: [String] {
+        get { drops.contents.files }
+        set { drops.contents = LoomDropContents(kinds: DropKinds.files, files: newValue) }
+    }
     private var pressStart = CGPoint.zero
     private(set) var travel: LoomPressTravel?
     private var buttonPressCancelled = false
@@ -1461,23 +1464,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         loom_host_redraw()
     }
 
-    private static func takesFiles(_ e: Element) -> Bool { LoomDropTargets.accepts(e, kinds: DropKinds.files) }
-
     func dragFiles(to p: CGPoint?) {
-        let under = p.flatMap { point in child(point) { Self.interactive($0) || Self.takesFiles($0) } }
+        let under = p.flatMap { point in child(point) { Self.interactive($0) || drops.accepts($0) } }
         if draggedChild !== under { draggedChild?.dragFiles(to: nil) }
         draggedChild = under
         if let under, let p {
             under.files = files
             under.dragFiles(to: under.local(p))
         }
-        let (left, entered) = drops.move(to: LoomDropTargets.chain(from: p.flatMap { hit($0, Self.takesFiles)?.element }, kinds: DropKinds.files))
-        let content = LoomDropContents(kinds: DropKinds.files, files: files).hoverArguments(revealed: true)
-        func report(_ e: Element, _ inside: Bool) {
-            if let action = e.style.onDropHover { runtime.perform(action: action, on: e, arguments: [.bool(inside)] + content) }
-        }
-        for e in left { report(e, false) }
-        for e in entered { report(e, true) }
+        drops.move(over: p.flatMap { hit($0, drops.accepts)?.element }, in: runtime)
         if p == nil { files = [] }
         loom_host_redraw()
     }
@@ -1486,10 +1481,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func dropFiles(at p: CGPoint) -> Bool {
         dragFiles(to: p)
         var dropped = draggedChild.map { $0.dropFiles(at: $0.local(p)) } ?? false
-        if !dropped, let e = hit(p, { Self.takesFiles($0) && $0.style.onDrop != nil })?.element, let action = e.style.onDrop {
-            runtime.perform(action: action, on: e, arguments: LoomDropContents(kinds: DropKinds.files, files: files).dropArguments)
-            dropped = true
-        }
+        if !dropped { dropped = drops.drop(on: hit(p, drops.lands)?.element, in: runtime) }
         dragFiles(to: nil)
         return dropped
     }

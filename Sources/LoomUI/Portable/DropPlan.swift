@@ -23,14 +23,24 @@ enum LoomDropPlan {
     static func acceptsKind(_ kinds: UInt8, _ flag: UInt8) -> Bool {
         kinds & flag != 0
     }
+}
 
-    static func clampedShieldArea(union: CGRect, bounds: CGRect) -> CGRect? {
-        let area = union.intersection(bounds)
-        guard !area.isNull, !area.isEmpty else { return nil }
-        return area
+struct LoomDropShieldPlan {
+    private(set) var kinds: UInt8 = 0
+    private var union = CGRect.null
+
+    static func covers(_ element: Element) -> Bool {
+        let style = element.style
+        return element.rendered && (style.onDrop != nil || style.onDropHover != nil) && !style.disabled && !style.hidden
     }
 
-    static func shouldShowCopyOperation(hasTargets: Bool) -> Bool {
-        hasTargets
+    mutating func cover(_ frame: CGRect, kinds: UInt8) {
+        union = union.union(frame)
+        self.kinds |= kinds
+    }
+
+    func area(in bounds: CGRect) -> CGRect? {
+        let area = union.intersection(bounds)
+        return area.isNull || area.isEmpty ? nil : area
     }
 }

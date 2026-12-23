@@ -51,3 +51,52 @@ public struct LoomDropTargets {
                 chain.filter { element in !old.contains { $0 === element } })
     }
 }
+
+public final class LoomDropSession {
+    public var contents: LoomDropContents
+    private var targets = LoomDropTargets()
+
+    public init(_ contents: LoomDropContents) {
+        self.contents = contents
+    }
+
+    public var isTaken: Bool { !targets.isEmpty }
+    public var elements: [Element] { targets.elements }
+
+    public func accepts(_ element: Element) -> Bool {
+        LoomDropTargets.accepts(element, kinds: contents.kinds)
+    }
+
+    public func lands(on element: Element) -> Bool {
+        element.style.onDrop != nil && accepts(element)
+    }
+
+    @discardableResult
+    public func move(over element: Element?, in runtime: LoomRuntime) -> Bool {
+        let (left, entered) = targets.move(to: LoomDropTargets.chain(from: element, kinds: contents.kinds))
+        guard !left.isEmpty || !entered.isEmpty else { return false }
+        let content = contents.hoverArguments(revealed: runtime.trust >= .app)
+        func report(_ element: Element, _ hovering: Bool) {
+            guard let action = element.style.onDropHover else { return }
+            runtime.perform(action: action, on: element, arguments: [.bool(hovering)] + content)
+        }
+        for element in left { report(element, false) }
+        for element in entered { report(element, true) }
+        return true
+    }
+
+    public func hover(in runtime: @autoclosure () -> LoomRuntime, over element: () -> Element?, relayout: () -> Void) -> Bool {
+        guard contents.kinds != 0 else { return false }
+        if move(over: element(), in: runtime()) {
+            relayout()
+            if move(over: element(), in: runtime()) { relayout() }
+        }
+        return isTaken
+    }
+
+    public func drop(on element: Element?, in runtime: LoomRuntime) -> Bool {
+        guard let element, lands(on: element), let action = element.style.onDrop else { return false }
+        runtime.perform(action: action, on: element, arguments: contents.dropArguments)
+        return true
+    }
+}
