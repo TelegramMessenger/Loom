@@ -118,3 +118,14 @@ fn every_uncompressed_caf_and_aiff_plays() {
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+#[test]
+fn an_aac_file_without_a_container_decodes_to_the_same_tone() {
+    let samples = decode_sound(&fs::read("fixtures/tone.aac").unwrap()).unwrap();
+    assert!((0.19..0.3).contains(&(samples.len() as f64 / 2. / f64::from(SOUND_RATE))));
+    let start = SOUND_RATE as usize / 10;
+    let middle = &samples[start..start * 2];
+    assert!((48..=52).contains(&crossings(middle)), "{}", crossings(middle));
+    let peak = middle.iter().fold(0f32, |peak, sample| peak.max(sample.abs()));
+    assert!((0.45..0.6).contains(&peak), "{peak}");
+}

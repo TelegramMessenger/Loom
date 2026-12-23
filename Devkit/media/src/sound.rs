@@ -69,6 +69,7 @@ fn format(data: &[u8]) -> Option<(&'static str, &'static str)> {
         _ if data.starts_with(b"caff") => ("caf", "pcm_s8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_alaw,pcm_mulaw,adpcm_ima_qt,aac,alac,opus"),
         _ if data.starts_with(b"FORM") && matches!(data.get(8..12), Some(b"AIFF" | b"AIFC")) => ("aiff", "pcm_s8,pcm_u8,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s32be,pcm_f32be,pcm_f64be,pcm_alaw,pcm_mulaw,adpcm_ima_qt"),
         _ if data.get(4..8) == Some(b"ftyp") => ("mov", "aac,alac,mp3float"),
+        [0xff, second, ..] if second & 0xf6 == 0xf0 => ("aac", "aac"),
         _ if mp3 => ("mp3", "mp3float"),
         _ => return None,
     })
