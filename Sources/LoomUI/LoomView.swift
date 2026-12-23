@@ -197,7 +197,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         set { super.nextResponder = newValue }
     }
     private var hitTestDepthContainerID: String?
-    private var hitDepthOrder: (depths: [Double], indices: [Int])?
+    private var hitDepthOrder = LoomHitDepthOrder()
     private var textInteractionOccluderID: String?
     public var aboveNativesInScrolls = false {
         didSet {
@@ -1316,7 +1316,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: LoomAccessibilityDisplay.seeded(state, for: document ?? retired.document), lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements, profiler: context.profiler ?? retired.profiler, imageSizes: { [weak textSystem] name in textSystem?.naturalImageSize(name) })
         (runtime.environment as? ContextEnvironment)?.textSystem = textSystem
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
-        hitDepthOrder = nil
+        hitDepthOrder = LoomHitDepthOrder()
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         layoutEngine.fractionalFrames = runtime.document.meta["pixelSnap"] != nil
         renderer.fractionalFrames = layoutEngine.fractionalFrames
@@ -3530,22 +3530,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] {
-        if let order = hitDepthOrder, order.depths.count == children.count,
-           zip(children, order.depths).allSatisfy({ $0.style.zIndex == $1 }) {
-            return order.indices.map { children[$0] }
-        }
-        guard !zip(children, children.dropFirst()).allSatisfy({ $0.style.zIndex <= $1.style.zIndex }) else {
-            hitDepthOrder = nil
-            return children
-        }
-        let depths = children.map { $0.style.zIndex }
-        let indices = depths.indices.sorted { lhs, rhs in
-            let left = depths[lhs]
-            let right = depths[rhs]
-            return left == right ? lhs < rhs : left < right
-        }
-        hitDepthOrder = (depths, indices)
-        return indices.map { children[$0] }
+        hitDepthOrder.sorted(children)
     }
 
     private func walkHit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
@@ -3655,25 +3640,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     var pointerCensus: PointerCensus { runtime.pointerCensus }
-
-    static func lazyHitWindow(_ e: Element, _ p: CGPoint) -> Range<Int>? {
-        let offsets = e.rowOffsets
-        guard e.children.count > 8, offsets.count == e.rowCount, !offsets.isEmpty else { return nil }
-        let horizontal = e.layoutParentKind == .hlist
-        let pad = (horizontal ? e.layoutParent?.style.logicalPadding.leading : e.layoutParent?.style.padding.top) ?? 0
-        let x = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width - p.x : nil } ?? p.x
-        let y = (horizontal ? x : p.y) - pad
-        var a = 0, b = offsets.count
-        while a < b {
-            let m = (a + b) / 2
-            if offsets[m] <= y { a = m + 1 } else { b = m }
-        }
-        if e.isLazyGrid {
-            let row = e.gridRowStart(max(0, a - 1))
-            return (row > 0 ? e.gridRowStart(row - 1) : 0)..<min(offsets.count, a + 1)
-        }
-        return max(0, a - 2)..<min(offsets.count, a + 1)
-    }
 
     private func pressTarget(_ e: Element) -> (CALayer, Float)? {
         if let l = e.renderObject as? CALayer { return (l, Float(e.style.opacity)) }
