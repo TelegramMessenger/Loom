@@ -18,31 +18,23 @@ final class ChartLayer: LoomLayer {
 
     private let dataCache = ChartDataCache()
     weak var chartRenderer: Renderer?
-    private(set) var data: ChartData = .empty
-    private(set) var chartType: ChartType = .line
-    private(set) var options = ChartOptions()
+    private var state = ChartInteractionState()
+    var data: ChartData { state.data }
+    var options: ChartOptions { state.options }
     private(set) var palette = ChartPalette(theme: .light)
     private var theme: LoomTheme = .light
     weak var frameDriver: LoomFrameDriver?
-    private var selection = ChartRangeSelection()
-    private var configuredRange: Value = .null
-    private var visibleMask: [Bool] = []
-    private var interactiveVisibleOverride: [String]?
-
-    private var pieZoom: ChartPieZoom?
-
-    private var pointer = ChartPointerState()
-    var hoveredIndex: Int? { pointer.index }
-    var hoveredPieSlice: Int? { pointer.pieSlice }
-    private var cachedPieSlices: [ChartPieSlice] = []
+    private var visibleMask: [Bool] { state.visibleMask }
+    private var pieZoom: ChartPieZoom? { state.pieZoom }
+    var hoveredIndex: Int? { state.pointer.index }
+    var hoveredPieSlice: Int? { state.pointer.pieSlice }
+    private var cachedPieSlices: [ChartPieSlice] { state.pieSlices }
     private var zoomOutButtonFrame: CGRect = .zero
 
-    private var motion = ChartMotion()
-    private var scales: ChartScales?
-    private var axisScaleHeight: CGFloat = 0
-    private var leftTicks: [ChartYTick] = []
-    private var rightTicks: [ChartYTick] = []
-    private var hasRenderedOnce = false
+    private var motion: ChartMotion {
+        get { state.motion }
+        _modify { yield &state.motion }
+    }
     private let clock = ChartMotionClock()
 
     private let headerLayer = HeaderLayer()
@@ -74,9 +66,7 @@ final class ChartLayer: LoomLayer {
     }
     private var seriesColors: [CGColor] = []
 
-    private var viewport: ChartPlotViewport {
-        ChartPlotViewport(range: effectiveRange, left: motion.left, right: motion.right, leftTicks: leftTicks, rightTicks: rightTicks)
-    }
+    private var viewport: ChartPlotViewport { state.viewport }
     private var lastTooltipKey: TooltipKey?
     private(set) var plotRedraws = 0
     var axesRedraws: Int { axes.redraws }
@@ -96,40 +86,23 @@ final class ChartLayer: LoomLayer {
 
     var isAnimating: Bool { clock.isRunning }
 
-    var isEffectivelyZoomed: Bool { LoomChartLayerPlan.isEffectivelyZoomed(optionsZoomed: options.zoomed, hasPieZoom: pieZoom != nil) }
+    var isEffectivelyZoomed: Bool { state.isZoomed }
 
-    var effectiveType: ChartType {
-        LoomChartLayerPlan.effectiveType(hasPieZoom: pieZoom != nil, isGlassFill: options.style == .glassFill, chartType: chartType)
-    }
+    var effectiveType: ChartType { state.type }
 
-    var effectiveRange: ClosedRange<Double> {
-        motion.range ?? targetRange
-    }
+    var effectiveRange: ClosedRange<Double> { state.range }
 
-    private var targetRange: ClosedRange<Double> { pieZoom?.range ?? selection.range }
-    private var pieHover: ChartMotion.PieHover? {
-        effectiveType == .pie ? ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: hoveredPieSlice) : nil
-    }
+    private var targetRange: ClosedRange<Double> { state.targetRange }
+    private var pieHover: ChartMotion.PieHover? { state.pieHover }
     private var leadingInterval: Double { LoomChartLayerPlan.leadingInterval(usesTrailingBuckets: effectiveType.usesTrailingBuckets, stepInterval: data.stepInterval) }
     private var plotXMin: Double { data.xMin - leadingInterval }
 
     func reset() {
         stopTicking()
         dataCache.clear()
-        data = .empty
-        chartType = .line
-        options = ChartOptions()
-        selection = ChartRangeSelection()
-        configuredRange = .null
-        motion = ChartMotion()
+        state = ChartInteractionState()
         frameDriver = nil
         removeAnimation(forKey: "chartTransition")
-        visibleMask = []
-        interactiveVisibleOverride = nil
-        pieZoom = nil
-        pointer.clear()
-        cachedPieSlices = []
-        hasRenderedOnce = false
         plot.reset()
         axes = ChartAxesState()
         lastTooltipKey = nil
@@ -181,48 +154,28 @@ final class ChartLayer: LoomLayer {
             ?? dataCache.resolve(x: s.axisX, series: s.series)
         let nextType = ChartType.parse(s.chartType)
         let nextOpts = ChartOptions.parse(s.chartOptions)
-        configuredRange = s.chartRange
-        let nextRange = ChartRange.parse(configuredRange, minRange: nextOpts.minRange)
-
-        let previousRange = effectiveRange
-        let change = ChartInteractiveModel(data: data, type: chartType, options: options, nextData: nextData, nextType: nextType,
-                                           nextOptions: nextOpts, rendered: hasRenderedOnce, reduceMotion: ChartLayer.reduceMotion(),
-                                           overrideIDs: &interactiveVisibleOverride)
+        let change = state.prepare(data: nextData, type: nextType, options: nextOpts, reduceMotion: ChartLayer.reduceMotion())
         if change.changedData {
-            pieZoom = nil
             clearHover()
             lastTooltipKey = nil
             axes.invalidate()
             plot.reset()
         }
-        selection.configure(nextRange, zoomed: nextOpts.zoomed, changedData: change.changedData)
-        self.data = nextData
-        self.chartType = nextType
-        self.options = nextOpts
+        state.configure(change, data: nextData, type: nextType, options: nextOpts, range: s.chartRange, visible: s.chartVisible)
         seriesColors = nextData.series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
-
-        visibleMask = ChartInteractiveModel.visibility(s.chartVisible, overrideIDs: interactiveVisibleOverride, series: nextData.series)
         if change.reveal { animateTransition() }
-        change.configureMotion(&motion, previous: previousRange, target: targetRange, pie: pieZoom != nil)
         syncTargets(animate: change.animate)
         autoreleasepool { renderNow() }
     }
 
     func updateRange(_ value: Value) {
-        let previous = effectiveRange
-        guard ChartInteractiveModel.updateRange(value, configured: &configuredRange, previous: previous, selection: &selection,
-                                                options: options, pie: pieZoom != nil) else { return }
-        let animate = ChartInteractiveModel.animates(options, rendered: hasRenderedOnce, reduceMotion: ChartLayer.reduceMotion())
-        if animate { motion.startRange(from: previous) }
+        guard let animate = state.updateRange(value, reduceMotion: ChartLayer.reduceMotion()) else { return }
         syncTargets(animate: animate)
         renderNow()
     }
 
     func applyInteractiveRange(_ newRange: ClosedRange<Double>, dragging: Bool = false) {
-        guard let change = ChartInteractiveModel.applyInteractiveRange(
-            newRange, target: targetRange, motion: &motion, pieZoom: &pieZoom, selection: &selection, dragging: dragging,
-            type: effectiveType, rendered: hasRenderedOnce, options: options, reduceMotion: ChartLayer.reduceMotion()
-        ) else { return }
+        guard let change = state.select(newRange, dragging: dragging, reduceMotion: ChartLayer.reduceMotion()) else { return }
         if change.clearHover { clearHover() }
         syncTargets(animate: change.animate, syncWeights: false)
         if change.dragPlot {
@@ -233,8 +186,8 @@ final class ChartLayer: LoomLayer {
     }
 
     func applyInteractiveVisible(_ ids: [String]) {
-        visibleMask = ChartInteractiveModel.applyInteractiveVisible(ids, overrideIDs: &interactiveVisibleOverride, series: data.series)
-        syncTargets(animate: ChartInteractiveModel.animates(options, rendered: hasRenderedOnce, reduceMotion: ChartLayer.reduceMotion()))
+        state.pick(ids)
+        syncTargets(animate: state.animates(reduceMotion: ChartLayer.reduceMotion()))
         renderNow()
     }
 
@@ -247,9 +200,7 @@ final class ChartLayer: LoomLayer {
 
     func hover(at point: CGPoint?) {
         let pr = plotRect()
-        switch pointer.move(at: point, plotRect: pr, type: effectiveType, data: data, options: options,
-                            pieSlices: cachedPieSlices, presentedRange: plot.presentedViewport?.range,
-                            effectiveRange: effectiveRange) {
+        switch state.hover(at: point, plotRect: pr, presentedRange: plot.presentedViewport?.range) {
         case .unchanged:
             break
         case .cleared:
@@ -266,15 +217,11 @@ final class ChartLayer: LoomLayer {
     }
 
     private func updatePieMotion(_ hover: ChartMotion.PieHover) {
-        if ChartPieHoverPolicy.shouldTick(animated: options.animated, reduceMotion: ChartLayer.reduceMotion()) {
-            startTicking()
-        } else {
-            motion.snapPie(to: hover)
-        }
+        if state.popSlice(hover, reduceMotion: ChartLayer.reduceMotion()) { startTicking() }
     }
 
     private func clearHover() {
-        if pointer.clear() { hideHover(plotRect: plotRect()) }
+        if state.clearHover() { hideHover(plotRect: plotRect()) }
     }
 
     private func hideHover(plotRect pr: CGRect) {
@@ -311,7 +258,7 @@ final class ChartLayer: LoomLayer {
         case .closePie:
             animateTransition()
             clearHover()
-            pieZoom = nil
+            state.closePie()
             if let e = owner {
                 ChartSiblings.find(from: e).preview?.endPieZoom()
             }
@@ -322,9 +269,7 @@ final class ChartLayer: LoomLayer {
             return .zoomOut
         case let .openPie(zoom):
             animateTransition()
-            motion.clearRange()
-            pieZoom = zoom
-            pointer.clear()
+            state.openPie(zoom)
             if let e = owner {
                 ChartSiblings.find(from: e).preview?.beginPieZoom(data: zoom.data, range: zoom.range)
             }
@@ -352,30 +297,10 @@ final class ChartLayer: LoomLayer {
     }
 
     private func syncTargets(animate: Bool, syncWeights: Bool = true) {
-        if syncWeights {
-            motion.aimWeights(visible: visibleMask)
-        }
-
-        let height = plotRect().height
-        axisScaleHeight = height
-        let scales = ChartScales(data: data, type: effectiveType, options: options, visible: visibleMask,
-                                 weights: motion.targetWeights, range: targetRange, plotHeight: height)
-        if scales != self.scales {
-            self.scales = scales
-            leftTicks = scales.leftTicks
-            rightTicks = scales.rightTicks
-        }
-        motion.aimScales(left: scales.left.range, right: scales.right?.range)
-
-        switch ChartMotionTickPolicy.sync(animate: animate, hasRenderedOnce: hasRenderedOnce,
-                                          isMoving: motion.isMoving(toward: targetRange, pie: pieHover)) {
-        case .settle:
-            motion.settle()
-            stopTicking()
-        case .startTicking:
+        if state.aim(plotHeight: plotRect().height, animate: animate, syncWeights: syncWeights) {
             startTicking()
-        case .snap:
-            snapAnimations()
+        } else {
+            stopTicking()
         }
     }
 
@@ -413,7 +338,7 @@ final class ChartLayer: LoomLayer {
         }
 
         let pr = plotRect()
-        if ChartPresentationLayout.needsAxisResync(axisScaleHeight: axisScaleHeight, plotHeight: pr.height) { syncTargets(animate: false) }
+        if ChartPresentationLayout.needsAxisResync(axisScaleHeight: state.scaleHeight, plotHeight: pr.height) { syncTargets(animate: false) }
         headerLayer.frame = ChartPresentationLayout.headerFrame(bounds: bounds, headerHeight: ChartHeaderLayout.height)
         axesLayer.frame = bounds
         let plotClip = ChartPresentationLayout.plotClip(plotRect: pr, sideInset: ChartHoverState.sideInset)
@@ -425,7 +350,7 @@ final class ChartLayer: LoomLayer {
         if ChartPresentationLayout.shouldRenderChrome(isRenderingCurrentEpoch: plot.isRenderingCurrentEpoch) {
             renderChrome(plotRect: pr, viewport: viewport)
         }
-        hasRenderedOnce = true
+        state.markRendered()
     }
 
     private func show(_ stage: ChartStage) {
@@ -709,15 +634,13 @@ final class ChartLayer: LoomLayer {
             plotRedraws += 1
         case let .series(request):
             for label in pieLabelLayers { label.isHidden = true }
-            cachedPieSlices = []
+            state.dropPie()
             if let paths = plot.draw(request, offMain: offMain) { presentPlot(paths, request: request) }
         }
     }
 
     private func renderPiePlot(plotRect pr: CGRect, scale: CGFloat) {
-        let slices = ChartPiePlot.slices(data: data, zoom: pieZoom, visible: visibleMask, weights: motion.weights, range: effectiveRange)
-        cachedPieSlices = slices
-        motion.fitPie(to: ChartMotion.PieHover(sliceCount: slices.count, slice: hoveredPieSlice))
+        let slices = state.cutPie()
         ensureShapePool(&seriesShapes, count: slices.count, parent: plotLayer)
         ensurePool(&pieLabelLayers, count: slices.count, parent: plotLayer)
 
