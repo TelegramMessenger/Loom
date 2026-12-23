@@ -1855,10 +1855,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let slot = e.style.binding { runtime.set(slot: Int(slot), .string(text)) }
         if let action = e.style.onChange {
             runtime.perform(action: action, on: e, arguments: [.string(text)], directInput: true)
-            if let slot = e.style.binding, field.edit.marked == nil, field.editor.batchDepth == 0 {
-                _ = field.sync(text: runtime.slots[Int(slot)].text)
-            }
+            takeBoundText(field)
         }
+    }
+
+    private func takeBoundText(_ field: Field) {
+        guard let e = field.element, FieldTexts.key(e) == nil, let slot = e.style.binding, field.edit.marked == nil, field.editor.batchDepth == 0 else { return }
+        _ = field.sync(text: runtime.slots[Int(slot)].text)
     }
 
     private func keep(_ e: Element, _ text: String, kind: String) {
@@ -2003,6 +2006,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if field.editor.finishComposingText(session: session).committed { save(field) }
             if let tap = e.style.onTap {
                 if !isBusy(e) { runtime.perform(action: tap, on: e, arguments: [.string(field.edit.text)], directInput: true) }
+                takeBoundText(field)
             } else if action == 100, Field.multiline(e) {
                 return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
             }
@@ -2069,6 +2073,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if kind == 4, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
+        takeBoundText(field)
         edited(field) { edit in
             switch kind {
             case 0, 4:
@@ -2101,7 +2106,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func type(_ text: String) {
         hideTooltips()
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.type(text) }
-        guard let field = painter.field, !refuses(text, in: field) else { return }
+        guard let field = painter.field else { return }
+        takeBoundText(field)
+        guard !refuses(text, in: field) else { return }
         if let e = field.element, KeyEntry.holds(e) { return enter(e, KeyEntry.text("paste", text)) }
         if let e = field.element, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
         edited(field) { $0.replace(with: text) }
@@ -2196,6 +2203,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if name == "tab" { return tab(back: extending) }
         guard let field = painter.field, let e = field.element else { return page(name) }
         if KeyEntry.holds(e) { return entryKey(name, e, modifiers: modifiers) }
+        takeBoundText(field)
         let far = command && modifiers & 8 != 0
         if field.edit.marked != nil, name != "z" {
             edited(field) { if ["backspace", "escape"].contains(name) { $0.cancel() } else { $0.unmark() } }

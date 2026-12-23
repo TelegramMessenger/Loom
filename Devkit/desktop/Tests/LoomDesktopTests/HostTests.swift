@@ -406,6 +406,26 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, ["a", "a", "a"])
     }
 
+    func testTheNextKeyStartsFromTheTextThatReturnAndBackspaceLeave() throws {
+        let screen = try open("""
+        state draft = ""
+        TextField("Message", text: $draft).id("input").onTap { emit("send", draft); draft = "" }.onRemove { draft = "bob" }
+        """)
+        var sent: [String] = []
+        screen.emitted = { _, args in sent.append(args.first?.text ?? ""); return true }
+        let session = try focus(screen)
+        screen.type("hi")
+        screen.key("enter", modifiers: 0)
+        screen.type("a")
+        screen.key("enter", modifiers: 0)
+        screen.key("backspace", modifiers: 0)
+        screen.edit(0, session: UInt32(session), range: nil, text: "!", selected: nil)
+        XCTAssertTrue(screen.imePerformAction(4, session: session))
+        XCTAssertTrue(screen.imeCommitText("b", cursor: 1, session: session))
+        screen.key("enter", modifiers: 0)
+        XCTAssertEqual(sent, ["hi", "a", "bob!", "b"])
+    }
+
     func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
         let screen = try open("""
         state name = ""
