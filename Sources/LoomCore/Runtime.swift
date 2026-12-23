@@ -1906,6 +1906,7 @@ public final class LoomRuntime {
         remove(row)
         dropGeometryTargets(in: row)
         guard !document.hasAppearanceHandlers || !handlesAppearance(row) else { return }
+        guard !runsExclusiveAction(row) else { return }
         let id = ObjectIdentifier(list)
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(row)
@@ -1921,6 +1922,15 @@ public final class LoomRuntime {
 
     private func handlesAppearance(_ e: Element) -> Bool {
         e.style.onAppear != nil || e.style.onDisappear != nil || e.children.contains(where: handlesAppearance)
+    }
+
+    private func runsExclusiveAction(_ row: Element) -> Bool {
+        guard let running = asyncState?.activeExclusive, !running.isEmpty else { return false }
+        return running.contains { key in
+            var element = key.element?.element
+            while let current = element, current !== row { element = current.parent }
+            return element != nil
+        }
     }
 
     private func noteLazyRowWindow(_ list: Element) {
@@ -4093,7 +4103,7 @@ public final class LoomRuntime {
         let act = document.actions[Int(action)]
         let key: LoomExclusiveKey?
         if act.exclusive {
-            let k = LoomExclusiveKey(action: action, element: element.map(ObjectIdentifier.init))
+            let k = LoomExclusiveKey(action: action, element: element?.link)
             let state = ensureAsyncState()
             if state.activeExclusive.contains(k) { return }
             state.activeExclusive.insert(k)

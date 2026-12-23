@@ -2,7 +2,16 @@ import Foundation
 
 struct LoomExclusiveKey: Hashable {
     let action: Int32
-    let element: ObjectIdentifier?
+    let element: ElementLink?
+
+    static func == (a: LoomExclusiveKey, b: LoomExclusiveKey) -> Bool {
+        a.action == b.action && a.element === b.element
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(action)
+        hasher.combine(element.map(ObjectIdentifier.init))
+    }
 }
 
 final class LoomPendingAwait {
