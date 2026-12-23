@@ -5,6 +5,17 @@ public struct LoomTextEdit: Equatable, Sendable {
         let caret: Int
     }
 
+    public enum EditKind: Sendable { case typing, deleting, other }
+
+    private struct Run: Equatable {
+        let kind: EditKind
+        let end: Int
+
+        func continues(_ kind: EditKind, _ range: Range<Int>) -> Bool {
+            self.kind == kind && (kind == .typing ? range == end..<end : range.lowerBound == end || range.upperBound == end)
+        }
+    }
+
     public static let undoLimit = 200
 
     public private(set) var text: String
@@ -17,6 +28,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     private var origin: Snapshot?
     private var compositionSource: Range<Int>?
     private var groupStart: Snapshot?
+    private var run: Run?
     private var undo: [Snapshot] = []
     private var future: [Snapshot] = []
 
@@ -124,11 +136,13 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     public mutating func place(_ offset: Int, extending: Bool = false) {
+        run = nil
         caret = snapped(offset)
         if !extending { anchor = caret }
     }
 
     public mutating func select(_ range: Range<Int>, reversed: Bool = false) {
+        run = nil
         let range = snapped(range)
         anchor = reversed ? range.upperBound : range.lowerBound
         caret = reversed ? range.lowerBound : range.upperBound
@@ -140,6 +154,7 @@ public struct LoomTextEdit: Equatable, Sendable {
         marked = nil
         origin = nil
         compositionSource = nil
+        run = nil
         undo = []
         future = []
         caret = snapped(caret)
@@ -201,12 +216,14 @@ public struct LoomTextEdit: Equatable, Sendable {
         groupStart = nil
     }
 
-    private mutating func record(_ old: Snapshot) {
+    private mutating func record(_ old: Snapshot, as kind: EditKind = .other, over range: Range<Int> = 0..<0) {
         guard groupStart == nil, !old.text.utf16.elementsEqual(text.utf16) else { return }
-        recordCommit(old)
+        if run?.continues(kind, range) != true { recordCommit(old) }
+        run = kind == .other ? nil : Run(kind: kind, end: caret)
     }
 
     private mutating func recordCommit(_ old: Snapshot) {
+        run = nil
         future.removeAll(keepingCapacity: true)
         appendUndo(old)
     }
@@ -224,7 +241,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func replace(_ range: Range<Int>? = nil, with raw: String) -> Bool {
+    public mutating func replace(_ range: Range<Int>? = nil, with raw: String, as kind: EditKind = .other) -> Bool {
         guard let insert = normalizedInput(raw) else { return false }
         var target = range.map(snapped) ?? marked ?? selection
         var old = snapshot
@@ -254,7 +271,7 @@ public struct LoomTextEdit: Equatable, Sendable {
         splice(target, made)
         caret = snapped(far ? caret - shift : target.lowerBound + made.utf16.count)
         anchor = caret
-        if marked != nil { finish() } else { record(old) }
+        if marked != nil { finish() } else { record(old, as: kind, over: target) }
         return true
     }
 
@@ -421,6 +438,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private mutating func restore(_ old: Snapshot) {
+        run = nil
         text = old.text
         anchor = old.anchor
         caret = old.caret

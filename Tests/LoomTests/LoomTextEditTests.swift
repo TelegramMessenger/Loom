@@ -393,4 +393,44 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(LoomTextEdit("'quoted'").word(at: 3), 1..<7)
         XCTAssertEqual(LoomTextEdit("x..y").word(at: 0), 0..<1)
     }
+
+    func testARunOfTypingOrDeletingIsOneUndoStep() {
+        func steps(_ change: (inout LoomTextEdit) -> Void) -> [String] {
+            var edit = LoomTextEdit("one two"), texts: [String] = []
+            change(&edit)
+            while edit.revertible {
+                edit.revert()
+                texts.append(edit.text)
+            }
+            return texts
+        }
+        func type(_ text: String, _ edit: inout LoomTextEdit) { for letter in text { edit.replace(with: String(letter), as: .typing) } }
+        func erase(_ count: Int, _ edit: inout LoomTextEdit) { for _ in 0..<count { edit.replace(edit.before(edit.caret)..<edit.caret, with: "", as: .deleting) } }
+        XCTAssertEqual(steps { type(" three", &$0) }, ["one two"])
+        XCTAssertEqual(steps { $0.replace(with: "a"); $0.replace(with: "b") }, ["one twoa", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.place($0.caret); type("c", &$0) }, ["one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.select($0.caret..<$0.caret); type("c", &$0) }, ["one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.replace(0..<0, with: "c", as: .typing) }, ["one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.replace($0.caret - 1..<$0.caret, with: "c", as: .typing); type("d", &$0) }, ["one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.replace(with: "c"); type("d", &$0) }, ["one twoabc", "one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); erase(3, &$0); type("c", &$0) }, ["one tw", "one twoab", "one two"])
+        XCTAssertEqual(steps { $0.place(3); erase(2, &$0); $0.replace(1..<3, with: "", as: .deleting) }, ["one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.mark(with: "c"); $0.replace(with: "d"); type("e", &$0) }, ["one twoabd", "one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.revert(); $0.redo(); type("c", &$0) }, ["one twoab", "one two"])
+        XCTAssertEqual(steps { type("ab", &$0); $0.reset("one twoab!"); $0.replace(9..<9, with: "c", as: .typing) }, ["one twoab!"])
+        var editor = LoomFieldEditor(text: "one")
+        type("a", &editor.edit)
+        editor.beginBatchEdit()
+        type("b", &editor.edit)
+        editor.endBatchEdit()
+        type("c", &editor.edit)
+        XCTAssertEqual(steps { $0 = editor.edit }, ["oneab", "onea", "one"])
+        editor = LoomFieldEditor(text: "one")
+        type("a", &editor.edit)
+        editor.beginBatchEdit()
+        editor.edit.replace(3..<4, with: "b")
+        editor.endBatchEdit()
+        type("c", &editor.edit)
+        XCTAssertEqual(steps { $0 = editor.edit }, ["oneb", "onea", "one"])
+    }
 }
