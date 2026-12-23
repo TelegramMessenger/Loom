@@ -128,10 +128,12 @@ struct Prelude {
 
 final class Environment: LoomEnvironment {
     var strings: [String: String] = [:]
+    weak var type: Typesetter?
     var sizes: (String) -> CGSize? = { _ in nil }
     var symbols: (String) -> Bool = { _ in false }
 
     init(_ file: URL?) throws {
+        _ = TextQueries.install
         guard let file else { return }
         strings = try Self.parse(String(contentsOf: file, encoding: .utf8))
     }
