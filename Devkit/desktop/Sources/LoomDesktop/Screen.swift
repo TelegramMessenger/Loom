@@ -1549,15 +1549,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endGlide()
         if painter.menu != nil { return true }
         if painter.swipes.tracks, swipe(p, dx: dx, dy: dy, precise: precise) { return true }
-        let under = child(p)
-        let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
-        if let child = under {
-            enterChild(child, at: p)
-            if child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) {
-                glideOwner = GlideOwner(screen: child)
-                return true
-            }
-        }
         var topHit: (element: Element, local: CGPoint)?
         var actionHit: (element: Element, local: CGPoint)?
         var containerHit: (element: Element, local: CGPoint)?
@@ -1570,11 +1561,22 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if fieldHit == nil, Field.takes(e) { fieldHit = (e, local) }
             return (!needsTop || topHit != nil) && actionHit != nil && containerHit != nil && fieldHit != nil
         }
-        if let top = topHit?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) {
+        let handler = actionHit.flatMap { isBusy($0.element) ? nil : $0 }
+        let top = topHit.flatMap { isBusy($0.element) ? nil : $0.element }
+        let swallower = top.flatMap { Self.chain($0).contains { $0.style.swallowsScroll } ? $0 : nil }
+        let under = child(p)
+        let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
+        if let child = under { enterChild(child, at: p) }
+        if let child = child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || $0 === handler?.element || $0 === swallower }),
+           child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) {
+            glideOwner = GlideOwner(screen: child)
+            return true
+        }
+        if swallower != nil {
             if pointerChanged { hoverAfterScroll(p) }
             return true
         }
-        if let (e, local) = actionHit, let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
+        if let (e, local) = handler, let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
             let wheelLineHeight = 40.0
             performScroll(action, on: e, at: local, dx: precise ? dx : dx / wheelLineHeight, dy: precise ? dy : dy / wheelLineHeight, precise: precise)
             glideOwner = GlideOwner(e, .action)
@@ -1735,7 +1737,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private static func chain(_ e: Element) -> UnfoldFirstSequence<Element> { sequence(first: e) { $0.parent } }
 
     private func yieldsToScroll(_ e: Element, at p: CGPoint) -> Bool {
-        guard e.style.yieldsToControls, let top = hit(runtime.root, p, { x, _ in x === e || x.kind.isScroll })?.element else { return false }
+        guard e.style.yieldsToControls, let top = hit(p, { $0 === e || $0.kind.isScroll || $0.kind == .list || $0.kind == .hlist })?.element else { return false }
         return !Self.chain(top).contains { $0 === e }
     }
 

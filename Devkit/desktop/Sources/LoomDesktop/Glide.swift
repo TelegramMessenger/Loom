@@ -83,7 +83,7 @@ extension Screen {
 
     func performScroll(_ action: Int32, on e: Element, at local: CGPoint, dx: Double, dy: Double, precise: Bool, momentum: String = "") {
         runtime.perform(action: action, on: e, arguments: [
-            .double(e.rightToLeft ? -dx : dx), .double(dy), .string(momentum.isEmpty ? "changed" : ""), .bool(!momentum.isEmpty), .double(logicalX(local.x, in: e)), .double(Double(local.y)),
+            .double(e.rightToLeft ? -dx : dx), .double(dy), .string(momentum.isEmpty && precise ? "changed" : ""), .bool(!momentum.isEmpty), .double(logicalX(local.x, in: e)), .double(Double(local.y)),
             .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string(momentum),
         ])
     }
