@@ -527,17 +527,21 @@ final class ChartLayer: LoomLayer {
     }
 
     private func renderHeader(range: ClosedRange<Double>) {
-        headerLayer.isHidden = !options.header
-        guard options.header else {
+        let header = ChartHeaderLayout(options: options)
+        let action = ChartHeaderZoomPolicy.headerRenderAction(header: options.header, titleLaidOut: titleLaidOut)
+        let scale = max(1, contentsScale)
+        switch action {
+        case .hideAndClearDeferred:
+            headerLayer.isHidden = true
             headerLayer.layoutTitle = nil
             return
-        }
-        let scale = max(1, contentsScale)
-        if titleLaidOut {
+        case .renderImmediate:
+            headerLayer.isHidden = false
             renderHeaderTitle(range: range, scale: scale)
-        } else {
+        case .scheduleDeferred:
+            headerLayer.isHidden = false
             headerLayer.layoutTitle = { [weak self] in
-                guard let self, self.options.error.isEmpty, !self.options.loading else { return }
+                guard let self, ChartHeaderZoomPolicy.canRunDeferredTitle(error: self.options.error, loading: self.options.loading) else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 self.renderHeaderTitle(range: range, scale: scale)
@@ -545,24 +549,24 @@ final class ChartLayer: LoomLayer {
             }
             headerLayer.setNeedsLayout()
         }
-        if isEffectivelyZoomed {
-            let header = ChartHeaderLayout(options: options)
+        let zoom = ChartHeaderZoomPolicy.zoomOut(isEffectivelyZoomed: isEffectivelyZoomed, glass: header.glass, buttonHeight: ChartHeaderLayout.buttonHeight)
+        if zoom.visible {
             let label = header.zoomLabel
-            let textColor = header.glass ? palette.text : palette.accent
+            let textColor = zoom.textRole == .text ? palette.text : palette.accent
             if let rendered = ChartTextCache.label(label, size: 12, weight: .semibold, color: textColor, scale: scale, space: rasterSpace) {
                 let (zoomOutLayer, zoomOutTextLayer) = zoomOutLayers ?? makeZoomOutLayers()
                 zoomOutLayer.isHidden = false
                 let frames = ChartHeaderLayout.zoomFrames(size: rendered.size)
                 zoomOutButtonFrame = frames.button
                 zoomOutLayer.frame = frames.button
-                zoomOutLayer.backgroundColor = header.glass ? palette.zoomOutBackground : nil
-                zoomOutLayer.borderColor = header.glass ? palette.zoomOutBorder : nil
+                zoomOutLayer.backgroundColor = zoom.glass ? palette.zoomOutBackground : nil
+                zoomOutLayer.borderColor = zoom.glass ? palette.zoomOutBorder : nil
                 zoomOutLayer.borderWidth = header.borderWidth
                 zoomOutTextLayer.contents = rendered.image
                 zoomOutTextLayer.contentsScale = scale
                 zoomOutTextLayer.frame = frames.label
             }
-        } else {
+        } else if zoom.resetFrame {
             zoomOutLayers?.button.isHidden = true
             zoomOutButtonFrame = .zero
         }
@@ -571,7 +575,7 @@ final class ChartLayer: LoomLayer {
     private func makeZoomOutLayers() -> (button: CALayer, label: CALayer) {
         let button = CALayer()
         button.delegate = LoomActionlessDelegate.shared
-        button.cornerRadius = ChartHeaderLayout.buttonHeight / 2
+        button.cornerRadius = ChartHeaderZoomPolicy.zoomOutCornerRadius(buttonHeight: ChartHeaderLayout.buttonHeight)
         let label = CALayer()
         label.delegate = LoomActionlessDelegate.shared
         button.addSublayer(label)

@@ -100,13 +100,13 @@ extension LoomView {
         runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
         guard let l = found?.renderObject as? SegmentsLayer, let native = l.native else { return nil }
         let cs = native.layout.controlSize
-        let p = CGPoint(x: x + ((l.bounds.width - cs.width) / 2).rounded(), y: y + ((l.bounds.height - cs.height) / 2).rounded())
-        switch phase {
-        case 0: l.press(at: p)
-        case 1: l.drag(to: p)
-        case 3: l.hover(at: p)
-        case 4: l.hover(at: nil)
-        default: return l.release(at: p)?.index
+        let p = AutomationActionPolicy.pointerPoint(x: x, y: y, bounds: l.bounds.size, control: cs)
+        switch AutomationActionPolicy.pointerPhase(phase) {
+        case .press: l.press(at: p)
+        case .drag: l.drag(to: p)
+        case .hover: l.hover(at: p)
+        case .endHover: l.hover(at: nil)
+        case .release: return l.release(at: p)?.index
         }
         return nil
     }
@@ -131,15 +131,13 @@ extension LoomView {
 
     @_spi(LoomTools) public var metalGlassStats: [String: Double] {
         let b = renderer.metalGlass
-        var capture = 0.0, gpu = 0.0, copied = 0.0
-        for g in b.groups.values {
-            capture += g.lastCaptureSeconds
-            gpu += g.lastGPUSeconds
-            copied += Double(g.lastCopiedLayers)
-        }
-        for c in b.controls.values { gpu += c.lastGPUSeconds }
-        return ["groups": Double(b.groups.count), "shared": Double(b.groups.values.filter { $0.contentKey != nil }.count), "controls": Double(b.controls.count), "captureSeconds": capture, "gpuSeconds": gpu,
-                "copiedLayers": copied, "passes": Double(b.passes), "watching": b.stopFrames == nil ? 0 : 1, "busy": b.busy ? 1 : 0, "idleFrames": Double(b.idleFrames)]
+        let capture = b.groups.values.map(\.lastCaptureSeconds)
+        let gpu = b.groups.values.map(\.lastGPUSeconds) + b.controls.values.map(\.lastGPUSeconds)
+        let copied = b.groups.values.map(\.lastCopiedLayers)
+        return AutomationActionPolicy.metalGlassStats(groupCount: b.groups.count, sharedCount: b.groups.values.filter { $0.contentKey != nil }.count,
+                                                      controlCount: b.controls.count, captureSeconds: capture, gpuSeconds: gpu,
+                                                      copiedLayers: copied, passes: b.passes, watching: b.stopFrames != nil,
+                                                      busy: b.busy, idleFrames: b.idleFrames)
     }
 
     @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false, space: CGColorSpace = LoomRasterSpace.sRGB) -> CGImage? {
@@ -307,19 +305,22 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationSelect(_ element: Element, index: Int) -> Bool {
-        guard element.kind == .segments, !element.style.disabled, !isBusy(element) else { return false }
+        guard AutomationActionPolicy.canSelect(isSegments: element.kind == .segments, disabled: element.style.disabled, busy: isBusy(element)) else { return false }
         pickSegment(element, index, changed: Double(index) != element.style.value.rounded(.towardZero))
         return true
     }
 
     @_spi(LoomTools) public func automationMove(_ element: Element, to index: Int) -> String? {
-        guard reorder == nil else { return "a drag is in progress" }
-        guard !isBusy(element) else { return "it is busy" }
-        guard let (forEach, row) = reorderItem(containing: element) else { return "neither it nor a row around it is in a loop with .onMove { … }" }
-        guard let from = reorderIndex(forEach, row) else { return "its row is not realised; scroll(…) to it first" }
-        guard let range = moveRange(forEach, around: from) else { return "its row cannot move (.moveDisabled)" }
-        guard range.contains(index) else { return "index \(index) is outside \(range.lowerBound)…\(range.upperBound), where its row can move" }
-        guard index != from else { return nil }
+        let row = reorderItem(containing: element)
+        let from = row.flatMap { reorderIndex($0.forEach, $0.group) }
+        let range: ClosedRange<Int>? = if let row, let from { moveRange(row.forEach, around: from) } else { nil }
+        switch AutomationActionPolicy.moveDecision(reordering: reorder != nil, busy: isBusy(element), hasRow: row != nil, from: from, range: range, index: index) {
+        case let .failure(message): return message
+        case .noChange: return nil
+        case .proceed: break
+        }
+        guard let row, let from else { return nil }
+        let forEach = row.forEach
         guard runtime.moveRow(forEach, from: from, to: index) else { return "the loop refused the move" }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(forEach, from: from, to: index)
@@ -327,15 +328,15 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationPinShift(_ element: Element) -> CGFloat {
-        var shift: CGFloat = 0
+        var shifts: [CGFloat] = []
         var child = element
         var parent = element.parent
         while let x = parent {
-            if let pin = x.pinnedRow, pin.row === child { shift += pin.dy }
+            if let pin = x.pinnedRow, pin.row === child { shifts.append(pin.dy) }
             child = x
             parent = x.parent
         }
-        return shift
+        return AutomationActionPolicy.pinShift(shifts)
     }
 
     @_spi(LoomTools) public func automationTapProblem(_ element: Element) -> String? {
@@ -361,9 +362,9 @@ extension LoomView {
 
     @_spi(LoomTools) public func automationType(_ input: String, into element: Element) -> Bool {
         if !element.style.secretField.isEmpty { return automationTypeSecret(input, into: element) }
-        guard automationVisible(element), !element.style.disabled,
-              element.kind == .textField || element.kind == .searchField,
-              element.style.binding != nil || element.style.onChange != nil else { return false }
+        guard AutomationActionPolicy.canType(visible: automationVisible(element), disabled: element.style.disabled,
+                                             isTextField: element.kind == .textField || element.kind == .searchField,
+                                             hasBindingOrChange: element.style.binding != nil || element.style.onChange != nil) else { return false }
         let value = Value.string(element.style.text + input)
         if element.style.binding != nil {
             runtime.writeBinding(element, value)
