@@ -1828,17 +1828,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func setSecretText(_ text: String?, for name: String) {
-        guard !name.isEmpty, textSystem.setSecretText(text, for: name) else { return }
-        var found = false
-        func mark(_ e: Element) {
-            guard e.kind == .text, e.style.secretText == name else { return }
-            e.textStamp = .max
-            pendingHostTextLayout[ObjectIdentifier(e)] = e
-            found = true
+        let isShown = LoomSecretText.change(name, in: runtime.root, stored: textSystem.setSecretText(text, for: name)) {
+            pendingHostTextLayout[ObjectIdentifier($0)] = $0
         }
-        mark(runtime.root)
-        runtime.root.forEachDescendant(mark)
-        if found { loomRuntimeNeedsFlush(runtime) }
+        if isShown { loomRuntimeNeedsFlush(runtime) }
     }
 
     public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
@@ -3334,16 +3327,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func enforceLimit(_ e: Element, _ field: NSTextField) -> Bool {
-        let limit = e.style.limit, text = field.stringValue
-        guard limit > 0, text.count > limit, let editor = field.currentEditor() as? NSTextView else { return true }
-        guard !editor.hasMarkedText() else { return false }
-        let excess = text.count - max(limit, e.style.secretField.isEmpty ? e.style.text.count : 0)
-        guard excess > 0 else { return true }
-        let caret = editor.selectedRange().location
-        let head = String((text as NSString).substring(to: caret).dropLast(excess))
-        field.stringValue = head + (text as NSString).substring(from: caret)
-        editor.setSelectedRange(NSRange(location: head.utf16.count, length: 0))
-        return true
+        let text = field.stringValue
+        guard LoomFieldLimit.isExceeded(by: text, in: e), let editor = field.currentEditor() as? NSTextView else { return true }
+        switch LoomFieldLimit(text, in: e, composing: editor.hasMarkedText(), caret: editor.selectedRange().location) {
+        case .keep: return true
+        case .wait: return false
+        case let .cut(text, caret):
+            field.stringValue = text
+            editor.setSelectedRange(NSRange(location: caret, length: 0))
+            return true
+        }
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
