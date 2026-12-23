@@ -81,6 +81,11 @@ final class Images {
         return made
     }
 
+    func holds(_ name: String) -> Bool {
+        if let known = arts[name] { return known != nil }
+        return lookup(name) != nil || packed(name) != nil || icon(name) != nil
+    }
+
     private func packed(_ name: String) -> LoomVector? {
         lookup(name) == nil ? iconSet?.vector(named: name) : nil
     }

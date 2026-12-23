@@ -8063,6 +8063,7 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
     var imageSizes: ((String) -> CGSize?)?
 
     func imageSize(_ name: String) -> CGSize? { imageSizes?(name) ?? inner?.imageSize(name) }
+    func drawsSymbol(_ name: String) -> Bool? { inner?.drawsSymbol(name) }
 
     func host(_ index: Int32, _ args: [Value]) -> Value {
         guard index >= 0, Int(index) < pure.count, let body = pure[Int(index)] else { return .null }
