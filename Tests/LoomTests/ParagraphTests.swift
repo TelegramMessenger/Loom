@@ -131,6 +131,17 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(order("ab, 12."), Array(0..<7))
     }
 
+    func testRightToLeftLinesHangTheirTrailingSpaceOnTheLeft() {
+        let breaker = content("שלו אב").breaker()
+        let line = breaker.line(at: 0, count: 4)
+        XCTAssertEqual(line.metrics.width, 40)
+        XCTAssertEqual(line.metrics.inkWidth, 30)
+        XCTAssertEqual(line.glyphs.map(\.x), [-10, 0, 10, 20])
+        let pen = line.pen(flush: 1, width: 30)
+        XCTAssertEqual(pen + line.caret(at: 0).primary, 30)
+        XCTAssertEqual(line.glyphExtent(of: NSRange(location: 0, length: 3)), LoomLineExtent(minX: 0, maxX: 30))
+    }
+
     func testTruncationKeepsTheAskedEnd() {
         let content = content("abcdefgh")
         let line = content.breaker().rest(at: 0)

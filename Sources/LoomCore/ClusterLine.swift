@@ -76,7 +76,9 @@ public final class LoomClusterLine: LoomLineGeometry {
         self.clusters = clusters
         characterRange = range
         let levels = Self.levels(clusters, isRightToLeft: isRightToLeft)
-        var x: CGFloat = 0
+        let trailing = clusters.reversed().prefix { $0.isWhitespace }.reduce(0) { $0 + $1.advance }
+        let start = isRightToLeft ? -trailing : 0
+        var x = start
         var placed: [Glyphs] = []
         var order: [Int] = []
         placed.reserveCapacity(clusters.count)
@@ -89,9 +91,8 @@ public final class LoomClusterLine: LoomLineGeometry {
         }
         glyphs = placed
         logical = placed.indices.filter { !placed[$0].isToken }.sorted { order[$0] < order[$1] }
-        let trailing = clusters.reversed().prefix { $0.isWhitespace }.reduce(0) { $0 + $1.advance }
         let fonts = clusters.map(\.style.font)
-        metrics = LoomLineMetrics(width: x, trailingWhitespace: trailing, ascent: fonts.map(\.ascender).max() ?? 0,
+        metrics = LoomLineMetrics(width: x - start, trailingWhitespace: trailing, ascent: fonts.map(\.ascender).max() ?? 0,
                                   descent: fonts.map { -$0.descender }.max() ?? 0, leading: fonts.map(\.leading).max() ?? 0)
     }
 
