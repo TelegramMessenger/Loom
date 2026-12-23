@@ -3054,7 +3054,7 @@ public final class LoomRuntime {
 
     private func keyExtractor(for target: ListTarget) -> ListKeyExtractor {
         if let ex = listKeyExtractors[target] { return ex }
-        if let fe = boundLists[target]?.values.first {
+        if let fe = boundLists[target]?.values.min(by: { $0.node < $1.node }) {
             let result = ListKeyExtractor.from(node: nodes[Int(fe.node)], exprs: exprs)
             listKeyExtractors[target] = result
             return result
