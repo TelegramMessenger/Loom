@@ -2,20 +2,9 @@ import AppKit
 import LoomCore
 import LoomLayoutPlans
 
-public enum LoomSplitState: Int {
-    case none = -1
-    case single = 0
-    case dual = 1
-    case triple = 2
-    case minimisize = 3
-}
-
-public enum LoomSplitSidebarSide: String {
-    case leading
-    case trailing
-
-    public func isRight(in direction: NSUserInterfaceLayoutDirection) -> Bool {
-        (self == .trailing) != (direction == .rightToLeft)
+public extension LoomSplitSidebarSide {
+    func isRight(in direction: NSUserInterfaceLayoutDirection) -> Bool {
+        isRight(rightToLeft: direction == .rightToLeft)
     }
 }
 
@@ -313,10 +302,7 @@ public final class LoomSplit {
     private(set) var handleFrame: NSRect = .zero
     private var documentHandle: NSRect = .zero
     var isHandleActive: Bool { handleActive }
-    private var handleDown = false
-    private var dragOrigin: NSPoint = .zero
-    private var dragStart: NSPoint = .zero
-    private var acceptAllDrags = false
+    private var handleDrag = LoomSplitHandleDrag()
     private var handleLiveResize: [WeakLiveResizeView]?
 
     private var trailingPane: LoomSplitPane?
@@ -447,7 +433,7 @@ public final class LoomSplit {
 
     private func render() {
         guard !rendersDeferred else { return }
-        if !handleDown { documentHandle = handleFrame }
+        if !handleDrag.isDown { documentHandle = handleFrame }
         let next = DocumentState(
             slots: mounted.compactMap { $0.pane == nil ? nil : $0.slot },
             handle: handleActive && documentHandle.width > 0 && documentHandle.height > 0 ? documentHandle : nil,
@@ -826,10 +812,9 @@ public final class LoomSplit {
             let grab = NSPoint(x: arguments[2].asFiniteDouble ?? 0, y: arguments[3].asFiniteDouble ?? 0)
             if arguments[1].isTruthy {
                 endHandleLiveResize()
-                handleDown = true
-                dragOrigin = NSPoint(x: handleFrame.minX + grab.x, y: handleFrame.minY + grab.y)
+                handleDrag.begin(at: NSPoint(x: handleFrame.minX + grab.x, y: handleFrame.minY + grab.y))
             }
-            handleDragged(to: NSPoint(x: dragOrigin.x + (arguments[4].asFiniteDouble ?? 0), y: dragOrigin.y + (arguments[5].asFiniteDouble ?? 0)))
+            handleDragged(to: handleDrag.point(movedBy: NSPoint(x: arguments[4].asFiniteDouble ?? 0, y: arguments[5].asFiniteDouble ?? 0)))
         default:
             break
         }
@@ -856,36 +841,24 @@ public final class LoomSplit {
     }
 
     private func handleDragged(to current: NSPoint) {
-        guard handleDown, delegate?.splitViewIsCanMinimisize() == true else { return }
+        guard handleDrag.isDown, delegate?.splitViewIsCanMinimisize() == true else { return }
         resizeCursor.set()
-        if dragStart == .zero {
-            dragStart = current
-            acceptAllDrags = false
-        }
-        let threshold = handleFrame.width / 2
-        guard acceptAllDrags || abs(dragStart.x - current.x) > threshold || abs(dragStart.y - current.y) > threshold else { return }
-        acceptAllDrags = true
+        guard handleDrag.accepts(current, threshold: handleFrame.width / 2) else { return }
         beginHandleLiveResize()
         let point = sidebarResizePoint(current)
         delegate?.splitViewShouldResize(at: point)
-        let expandedAccessoryWidth = accessoryWidth(collapsed: false)
-        let collapsedAccessoryWidth = accessoryWidth(collapsed: true)
-        let usesReleaseThreshold = sidebarSide == .leading && userInterfaceLayoutDirection == .leftToRight
-            && (sidebarAccessory == nil || (sidebarAccessory?.side == .leading && expandedAccessoryWidth == collapsedAccessoryWidth))
-        let transitionX = usesReleaseThreshold ? point.x : point.x - Swift.max(expandedAccessoryWidth, collapsedAccessoryWidth)
-        let collapse = metrics.dimension("threshold")
-        if transitionX <= collapse, state != .minimisize {
-            needMinimisize()
-        } else if state == .minimisize, transitionX > collapse || (usesReleaseThreshold && transitionX == collapse) {
-            needFullsize()
+        let collapse = LoomSplitCollapse(threshold: metrics.dimension("threshold"), side: sidebarSide, rightToLeft: userInterfaceLayoutDirection == .rightToLeft,
+                                         accessorySide: sidebarAccessory?.side, expandedAccessoryWidth: accessoryWidth(collapsed: false),
+                                         collapsedAccessoryWidth: accessoryWidth(collapsed: true))
+        switch collapse.change(at: point.x, state: state) {
+        case .minimize: needMinimisize()
+        case .restore: needFullsize()
+        case nil: break
         }
     }
 
     private func handleUp() {
-        guard handleDown else { return }
-        handleDown = false
-        dragStart = .zero
-        acceptAllDrags = false
+        guard handleDrag.end() else { return }
         delegate?.splitViewDidEndResize()
         endHandleLiveResize()
         render()
