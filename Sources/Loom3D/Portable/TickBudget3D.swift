@@ -21,7 +21,7 @@ public struct LoomTickBudget {
     static func threadMilliseconds() -> Double? {
         #if os(Windows)
         var created = FILETIME(), exited = FILETIME(), kernel = FILETIME(), user = FILETIME()
-        guard GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user) != 0 else { return nil }
+        guard GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user) else { return nil }
         func ticks(_ t: FILETIME) -> UInt64 { UInt64(t.dwHighDateTime) << 32 | UInt64(t.dwLowDateTime) }
         return Double(ticks(kernel) + ticks(user)) / 10_000
         #else
