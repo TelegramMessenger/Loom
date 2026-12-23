@@ -93,6 +93,8 @@ final class Transitions {
         return Pose(opacity: max(0, min(1, motion.opacity.value(at: time))), scale: max(0, motion.scale.value(at: time)))
     }
 
+    func changes(_ e: Element) -> Bool { !isEmpty && (pose(e) != nil || leaving.contains { $0.host === e }) }
+
     func leaving(before e: Element) -> [Element] { before.isEmpty ? [] : before[ObjectIdentifier(e)] ?? [] }
 
     func leaving(lastIn host: Element) -> [Element] { last.isEmpty ? [] : last[ObjectIdentifier(host)] ?? [] }

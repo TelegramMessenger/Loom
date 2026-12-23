@@ -101,4 +101,118 @@ final class RowReplayTests: XCTestCase {
             }
         }
     }
+
+    private let list = """
+    state rows = []
+    state open = -1
+    state marked = -1
+    state gone = -1
+    ScrollView {
+        VStack(spacing: 4) {
+            for row in rows key row {
+                if row != gone {
+                    HStack(spacing: 6) {
+                        Rect().fill("accent").frame(width: open == row ? 90 : 20, height: 20).opacity(open == row ? 0.4 : 1)
+                        if row == 3 { Circle().fill("red").frame(width: 8, height: 8).keyframes(opacity: [0.2, 1], duration: 0.05) }
+                        Text("Row \\(row)").font(size: 13)
+                        if marked == row { HStack { Rect().fill(open == row ? "accent" : "red").frame(width: 16, height: 16) }.transition("fade/0.2/linear|fade/0.2/linear") }
+                    }
+                    .padding(4).fillWidth().background(open == row ? "highlight" : "surface").transition("fade/0.2/linear|fade/0.2/linear")
+                }
+            }
+        }
+    }
+    .fillWidth().fillHeight()
+    """
+
+    private func play(of source: String? = nil, _ steps: Int, scale: Float = 2, reuses: Bool, _ act: @escaping (Int, Screen) -> Void) throws -> (picture: Data, replays: [Int]) {
+        let size = CGSize(width: 260, height: 300)
+        let screen = try Screen(document: LoomCompiler.compile(source ?? list), title: "", size: size, state: ["rows": numbers(0..<40)])
+        var time = 0.0, counts: [Int] = []
+        screen.painter.reusesRows = reuses
+        screen.clock.uptime = { time }
+        let picture = try picture(Film(size: size, scale: scale, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+            counts.append(screen.painter.replayed)
+            guard step < steps else { return false }
+            time = Double(step + 1) / 60
+            act(step, screen)
+            return true
+        }))
+        return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
+    }
+
+    private func numbers(_ values: some Sequence<Int>) -> Value { .list(values.map(Value.int)) }
+
+    private func compare(of source: String? = nil, _ steps: some Sequence<Int>, scale: Float = 2, _ act: @escaping (Int, Screen) -> Void) throws {
+        for count in steps {
+            let painted = try play(of: source, count, scale: scale, reuses: false, act), replayed = try play(of: source, count, scale: scale, reuses: true, act)
+            XCTAssertEqual(replayed.picture, painted.picture, "step \(count) at \(scale)x")
+        }
+    }
+
+    func testRowsReplayWhileAnotherRowMoves() throws {
+        func act(_ step: Int, _ screen: Screen) {
+            if step == 3 { screen.change(0.3) { $0.set("open", .int(3)) } }
+            if step == 10 { screen.change(0.3) { $0.set("open", .int(5)) } }
+        }
+        try compare([4, 5, 8, 11, 12, 17, 21, 22, 23, 28, 29, 30, 34], act)
+        let replays = try play(40, reuses: true, act).replays
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(replays[6..<30].min()), 6)
+        XCTAssertGreaterThan(try XCTUnwrap(replays.last), try XCTUnwrap(replays[6..<30].max()))
+    }
+
+    func testRowsThatLeaveTheWindowDuringAnAnimatedChange() throws {
+        try compare([4, 5, 7, 9, 10, 12, 15, 16, 19, 24, 27, 33, 36]) { step, screen in
+            if step == 3 { screen.change(0.3) { $0.set("rows", self.numbers(Array(1..<40) + [0])) } }
+            if step == 8 { screen.change(0.3) { $0.set("rows", self.numbers([1, 2, 100, 3] + Array(5..<40) + [0])) } }
+            if step == 14 { screen.change(0.3) { $0.set("rows", self.numbers([35, 1, 2, 100, 3] + Array(5..<35) + Array(36..<40) + [0])) } }
+        }
+    }
+
+    func testRowsReplayWhileAnotherFades() throws {
+        func act(_ step: Int, _ screen: Screen) {
+            switch step {
+            case 3: screen.change(0) { $0.set("marked", .int(2)) }
+            case 8: screen.change(0) { $0.set("marked", .int(4)) }
+            case 9: screen.change(0.3) { $0.set("open", .int(4)) }
+            case 14: screen.change(0) { $0.set("gone", .int(1)) }
+            case 22: screen.change(0) { $0.set("gone", .int(5)) }
+            default: break
+            }
+        }
+        try compare([4, 5, 9, 10, 12, 15, 16, 20, 23, 25, 27, 30, 36], act)
+        let replays = try play(40, reuses: true, act).replays
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(replays[5..<14].min()), 5)
+    }
+
+    func testRowsThatEnterWithKeyframesKeepTheirClock() throws {
+        let source = """
+        state rows = []
+        state open = false
+        VStack(spacing: 2) {
+            for row in rows key row {
+                if open { ZStack { Rect().fill("red").frame(width: 12, height: 12) }.keyframes(opacity: [1, 0.2, 1], duration: 0.3, repeat: true).transition("grow/0.2/linear|") }
+            }
+        }
+        """
+        try compare(of: source, [3, 4, 5, 6, 9, 14, 20]) { step, screen in if step == 2 { screen.change(0) { $0.set("open", .bool(true)) } } }
+    }
+
+    func testRowsThatMoveToAnEdgeBetweenPixels() throws {
+        let source = """
+        state rows = []
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(spacing: 3) {
+                    for row in rows key row { ZStack(alignment: .topLeading) { Rect().fill("red").frame(width: 60, height: 12).offset(y: 1) }.frame(width: 80, height: 16) }
+                }
+            }.fillWidth().frame(height: 110)
+        }.padding(0.13).fillWidth().fillHeight()
+        """
+        func act(_ step: Int, _ screen: Screen) {
+            if step == 3 || step == 8 { screen.scroll(CGPoint(x: 100, y: 60), dx: 0, dy: step == 3 ? -24 : 19, precise: true) }
+        }
+        try compare(of: source, [4, 7, 9, 10, 12], scale: 1, act)
+        try compare(of: source, [4, 7, 9, 10, 12], act)
+    }
 }
