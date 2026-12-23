@@ -410,6 +410,30 @@ final class GLTFImportTests: XCTestCase {
         try assertCardOffsetsSurviveScale(1e-16)
     }
 
+    func testMeshesOfNodesWithZeroBindScaleFollowTheirJoint() throws {
+        for (scale, grown) in [([0.0, 0.0, 0.0], SIMD3<Float>(2, 2, 2)), ([1.0, 0.0, 1.0], SIMD3<Float>(1, 0, 1))] {
+            var w = triangleWriter()
+            let normal = w.floats([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], type: "VEC3")
+            w.meshes = [["primitives": [["attributes": ["POSITION": 0, "NORMAL": normal]]]]]
+            w.nodes = [
+                ["children": [1], "translation": [1, 2, 0], "scale": scale],
+                ["mesh": 0, "translation": [3, 0, 0]],
+            ]
+            let input = w.floats([0, 1], type: "SCALAR")
+            let output = w.floats([Float(scale[0]), Float(scale[1]), Float(scale[2]), grown.x, grown.y, grown.z], type: "VEC3")
+            w.animations = [["samplers": [["input": input, "output": output]], "channels": [["sampler": 0, "target": ["node": 0, "path": "scale"]]]]]
+            let payload = try GLTFImporter.payload(from: w.glb())
+            let mesh = payload.meshes[0]
+            let joint = try XCTUnwrap(payload.skeleton?.joints[Int(mesh.jointIndices[4])])
+            let local = joint.inverseBindMatrix * SIMD4(mesh.positions[3], mesh.positions[4], mesh.positions[5], 1)
+            XCTAssertEqual(mesh.positions[1], 2, "\(scale)")
+            let world = GLTFMath.tqs(joint.bindTranslation, joint.bindRotation, grown) * local
+            XCTAssertEqual(world.x, 1 + 4 * grown.x, accuracy: 1e-5, "\(scale)")
+            XCTAssertEqual(world.y, 2, accuracy: 1e-5, "\(scale)")
+            XCTAssertEqual(Array(mesh.normals[0 ..< 3]), [0, 0, 1], "\(scale)")
+        }
+    }
+
     func testMatrixNodesDecompose() throws {
         var w = triangleWriter()
         let q = simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1))
