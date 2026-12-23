@@ -72,6 +72,12 @@ final class RowMotionPlanTests: XCTestCase {
         XCTAssertNil(start(.fades))
     }
 
+    func testCurveNamesOfDocumentsAreNamesCoreAnimationKnows() throws {
+        let names = ["linear", "easeIn", "easeOut", "easeInOut", "easeInEaseOut", "default", "bouncy"]
+        let known = ["linear", "easeIn", "easeOut", "easeInEaseOut", "easeInEaseOut", "default", "default"]
+        XCTAssertEqual(try names.map { try policy("meta curve = \"\($0)\"").curveName }, known)
+    }
+
     func testTheKeepMarginIsRaisedOnceAndRestoredByTheLastMotion() throws {
         var margin = LoomRowKeepMargin()
         XCTAssertNil(margin.raise(200, to: 200))

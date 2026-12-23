@@ -51,12 +51,20 @@ public struct LoomRowMotionPolicy {
 
     public init(document: Document?) {
         duration = document?.meta["duration"]?.asDouble ?? 0.2
-        curveName = document?.meta["curve"]?.asString ?? "easeOut"
+        curveName = Self.curveName(document?.meta["curve"]?.asString ?? "easeOut")
         resizeTolerance = CGFloat(document?.meta["resizeTolerance"]?.asDouble ?? 0.5)
         let entry = document?.state.first { $0.name == "entryDirectives" }?.initial.asList?.compactMap(\.asInt) ?? []
         entryDirectives = entry.count == 128 ? entry : [Int](repeating: 0, count: 128)
         let clipping = document?.state.first { $0.name == "clippingDirectives" }?.initial.asList?.map(\.isTruthy) ?? []
         clippingDirectives = clipping.count == 32 ? clipping : [Bool](repeating: false, count: 32)
+    }
+
+    private static func curveName(_ name: String) -> String {
+        switch name {
+        case "linear", "easeIn", "easeOut", "easeInEaseOut": return name
+        case "easeInOut": return "easeInEaseOut"
+        default: return "default"
+        }
     }
 
     func entry(of id: AnyHashable, in plan: LoomRowMotionPlan, captured: Bool, hosted: Bool) -> LoomRowEntry {
