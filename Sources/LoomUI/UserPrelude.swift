@@ -336,6 +336,7 @@ public final class LoomUserPrelude {
     public var stashedCount = 3
     private var ineligible: Set<String> = []
     private var rewarming: Set<String> = []
+    private var unreadable: Set<String> = []
     private var retries = 0
     private var compileCount = 0
     private var sourceRequestCount = 0
@@ -534,6 +535,7 @@ public final class LoomUserPrelude {
         }
         if case .served = entry.compiled { return nil }
         guard let memo = retained(id: id, entry: entry, host: host) else {
+            locked { _ = unreadable.insert(id) }
             rewarm(id)
             return (bundled, .userPreludeFallback(url, Self.missingReason))
         }
@@ -1122,19 +1124,21 @@ public final class LoomUserPrelude {
             preparation.record(screen.id, entry)
             return
         }
-        let changed: Bool = locked {
-            guard self.generation == generation, components != nil else { return false }
+        let (changed, repaired): (Bool, Bool) = locked {
+            guard self.generation == generation, components != nil else { return (false, false) }
             rewarming.remove(screen.id)
             ineligible.remove(screen.id)
-            guard rebuilt || entries[screen.id] != entry else { return false }
+            let repaired = unreadable.remove(screen.id) != nil
+            guard rebuilt || entries[screen.id] != entry else { return (false, repaired) }
             entries[screen.id] = entry
             prewarmEpoch &+= 1
             if rebuilt || resolved[screen.id]?.key != key { dropRetained(screen.id) }
-            return true
+            return (true, repaired)
         }
-        guard changed else { return }
+        guard changed || repaired else { return }
         if let host, compiled == .file || compiled.isMemory {
-            _ = retained(id: screen.id, entry: entry, host: host, use: .prewarm(evicting: true))
+            let readable = retained(id: screen.id, entry: entry, host: host, use: .prewarm(evicting: true)) != nil
+            guard changed || readable else { return }
         }
         deliver?([screen.id])
     }
