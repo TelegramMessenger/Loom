@@ -87,7 +87,7 @@ void loom_gradient(float angle);
 void loom_gradient_stop(float at, uint32_t color);
 #ifndef __ANDROID__
 typedef struct {
-    float cx, cy;
+    float cx, cy, rx, ry;
     float a, b, c, d, tx, ty;
     float width, height;
     float tl, tr, br, bl;

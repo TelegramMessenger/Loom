@@ -190,21 +190,16 @@ struct Canvas {
         }
         #if !os(Android)
         if let g, let center = g.conic {
-            guard let inverse = t.inverse else { return }
-            let (area, corners) = shaped(rect, t.isStraight ? radii : Radii())
-            guard area.width > 0, area.height > 0 else { return }
-            let r = t.isStraight ? Radii() : radii
-            let w = Double(rect.width), h = Double(rect.height)
-            let local = Affine.scale(area.width, area.height).then(.translation(area.left, area.top)).then(inverse)
-                .then(.translation(-Double(rect.minX), -Double(rect.minY))).then(.scale(1 / w, 1 / h))
-            let shape = LoomConic(cx: Float(center.x), cy: Float(center.y),
-                                  a: Float(local.a), b: Float(local.b), c: Float(local.c), d: Float(local.d), tx: Float(local.tx), ty: Float(local.ty),
-                                  width: Float(w), height: Float(h), tl: Float(r.tl), tr: Float(r.tr), br: Float(r.br), bl: Float(r.bl),
-                                  clip_tl: Float(corners.tl), clip_tr: Float(corners.tr), clip_br: Float(corners.br), clip_bl: Float(corners.bl),
-                                  transformed: !t.isStraight)
-            gradient(g)
-            let drawn = loom_conic(Float(area.left), Float(area.top), Float(area.width), Float(area.height), shape)
+            guard let drawn = picture(rect, radii, g, center: center, radius: .zero) else { return }
             if !drawn || border > 0 { fill(rect, radii, drawn ? nil : g.stops.last?.ink, border: border, borderInk: borderInk, dash: dash) }
+            return
+        }
+        if let g, let radial = g.radial, radial.radius.width > 0, radial.radius.height > 0, Self.leaves(rect, radii, radial, turned: !t.isStraight) {
+            let w = rect.width, h = rect.height
+            let center = CGPoint(x: (radial.center.x - rect.minX) / w, y: (radial.center.y - rect.minY) / h)
+            guard let drawn = picture(rect, radii, g, center: center, radius: CGSize(width: radial.radius.width / w, height: radial.radius.height / h)) else { return }
+            if !drawn { rings(rect, radii, g, radial) }
+            if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
             return
         }
         #endif
@@ -233,6 +228,44 @@ struct Canvas {
         guard !clips.isEmpty else { return quad(area, radii, ink, g, border * t.magnitude, borderInk.faded(alpha)) }
         let whole = pixels(area), line = border > 0 ? max(1, (border * t.magnitude * scale - 0.5).rounded(.up)) : 0
         cut(whole, radii.map { $0 * scale }.clamped(whole.size), ink, g, line, borderInk.faded(alpha), by: clips[...])
+    }
+
+    #if !os(Android)
+    private func picture(_ rect: CGRect, _ radii: Radii, _ g: Gradient, center: CGPoint, radius: CGSize) -> Bool? {
+        guard let inverse = t.inverse else { return nil }
+        let (area, corners) = shaped(rect, t.isStraight ? radii : Radii())
+        guard area.width > 0, area.height > 0 else { return nil }
+        let r = t.isStraight ? Radii() : radii
+        let w = Double(rect.width), h = Double(rect.height)
+        let local = Affine.scale(area.width, area.height).then(.translation(area.left, area.top)).then(inverse)
+            .then(.translation(-Double(rect.minX), -Double(rect.minY))).then(.scale(1 / w, 1 / h))
+        let shape = LoomConic(cx: Float(center.x), cy: Float(center.y), rx: Float(radius.width), ry: Float(radius.height),
+                              a: Float(local.a), b: Float(local.b), c: Float(local.c), d: Float(local.d), tx: Float(local.tx), ty: Float(local.ty),
+                              width: Float(w), height: Float(h), tl: Float(r.tl), tr: Float(r.tr), br: Float(r.br), bl: Float(r.bl),
+                              clip_tl: Float(corners.tl), clip_tr: Float(corners.tr), clip_br: Float(corners.br), clip_bl: Float(corners.bl),
+                              transformed: !t.isStraight)
+        gradient(g)
+        return loom_conic(Float(area.left), Float(area.top), Float(area.width), Float(area.height), shape)
+    }
+    #endif
+
+    static func leaves(_ rect: CGRect, _ radii: Radii, _ radial: (center: CGPoint, radius: CGSize), turned: Bool) -> Bool {
+        let reach = CGRect(x: radial.center.x - radial.radius.width, y: radial.center.y - radial.radius.height, width: radial.radius.width * 2, height: radial.radius.height * 2)
+        if turned, !rect.insetBy(dx: -0.01, dy: -0.01).contains(reach) { return true }
+        let r = radii.clamped(rect.size)
+        let corners = [(r.tl, rect.minX, rect.minY, 1.0, 1.0), (r.tr, rect.maxX, rect.minY, -1.0, 1.0),
+                       (r.br, rect.maxX, rect.maxY, -1.0, -1.0), (r.bl, rect.minX, rect.maxY, 1.0, -1.0)]
+        return corners.contains { radius, x, y, dx, dy in
+            guard radius > 0 else { return false }
+            let cx = (Double(radial.center.x) - Double(x)) * dx, cy = (Double(radial.center.y) - Double(y)) * dy
+            let w = Double(radial.radius.width), h = Double(radial.radius.height)
+            func covers(_ x: Double, _ y: Double) -> Bool { hypot((x - cx) / w, (y - cy) / h) < 0.999 }
+            if cx < radius, cy < radius, cx > 0, cy > 0, hypot(radius - cx, radius - cy) > radius { return true }
+            return covers(0, 0) || (0...8).contains { step in
+                let angle = Double(step) * .pi / 16
+                return covers(radius * (1 - cos(angle)), radius * (1 - sin(angle)))
+            }
+        }
     }
 
     private func quad(_ r: Area, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {
