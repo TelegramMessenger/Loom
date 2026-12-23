@@ -965,8 +965,7 @@ public final class LayoutEngine {
         case .spacer, .svg:
             return .zero
         case .divider:
-            let horizontal = e.layoutParent?.kind != .hstack
-            return horizontal ? CGSize(width: inner.width.isFinite ? inner.width : 0, height: 1) : CGSize(width: 1, height: inner.height.isFinite ? inner.height : 16)
+            return e.isInRow ? CGSize(width: 1, height: inner.height.isFinite ? inner.height : 16) : CGSize(width: inner.width.isFinite ? inner.width : 0, height: 1)
         case .toggle:
             return CGSize(width: 44, height: 24)
         case .spinner:

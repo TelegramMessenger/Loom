@@ -291,7 +291,7 @@ enum Flattener {
             if let c = theme.colorOrNil(s.background ?? s.foreground) { out.append(.fill(r, color(c), s.cornerRadius, ellipse: false)) }
         case .divider:
             let slot = r.inset(by: s.padding)
-            let ink = grid.divider(slot, slot: slot.size, vertical: e.layoutParentKind == .hstack)
+            let ink = grid.divider(slot, slot: slot.size, vertical: e.isInRow)
             out.append(.fill(ink, color(theme.color(s.foreground ?? s.background, default: "separator")), 0, ellipse: false))
         default:
             if let c = theme.colorOrNil(s.background) {
