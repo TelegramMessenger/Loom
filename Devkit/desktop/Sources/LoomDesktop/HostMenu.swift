@@ -41,7 +41,7 @@ final class HostMenu {
         }
 
         static func formatTenths(_ v: Double, suffix: String) -> String {
-            let tenths = Int((v * 10).rounded()), sign = tenths < 0 ? "-" : "", mag = abs(tenths)
+            let tenths = Int(Swift.max(-1e9, Swift.min(1e9, v * 10)).rounded()), sign = tenths < 0 ? "-" : "", mag = abs(tenths)
             return "\(sign)\(mag / 10).\(mag % 10)\(suffix)"
         }
     }

@@ -59,6 +59,25 @@ final class HostMenuRowsTests: HostMenuTestCase {
         XCTAssertEqual(delivered().last, "close")
     }
 
+    func testExtremeSpeedSliderAndFollowAfterDrag() throws {
+        let screen = try open("Rect().fillWidth().fillHeight()")
+        let speed: Value = .record(["icon": .string("menu_speed"), "min": .int(0), "max": .double(1e300), "value": .double(1e300)])
+        screen.showMenu([.record(["slider": speed]), .record(["title": .string("Speed"), "follow": .string("x")])]) { _ in }
+        let menu = try XCTUnwrap(screen.hostMenu)
+        let level = try XCTUnwrap(menu.levels.first)
+        let slider = try XCTUnwrap(level.rows.first?.item.slider)
+        XCTAssertEqual(slider.value, 1e300)
+        screen.frame(size, scale: 1, time: 0.1)
+
+        let track = level.sliderTrack(of: 0, slider: slider, rightToLeft: false)
+        let middle = CGPoint(x: track.midX, y: track.midY)
+        screen.down(CGPoint(x: track.minX, y: track.midY), button: 0, clicks: 1, modifiers: 0)
+        screen.move(middle, held: true)
+        screen.up(middle, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(menu.latestSlide, 5e299)
+        screen.frame(size, scale: 1, time: 0.2)
+    }
+
     func testSliderOnChangeHandlerRunsWithoutOptionsSlideAndInAsyncMenu() throws {
         let screen = try open("""
         on rateChanged(v, final) { emit("rate", round(v * 100), final) }
