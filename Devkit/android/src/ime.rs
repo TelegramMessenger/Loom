@@ -1201,6 +1201,18 @@ mod tests {
     }
 
     #[test]
+    fn surrounding_deletion_keeps_the_composition() {
+        for code_points in [false, true] {
+            let mut shared = field("hello !", 6, 0);
+            replace_range_shadow(&mut shared, 6, 6, "wor", 1, true);
+            apply_shadow_delete(&mut shared, 1, 1, code_points);
+            assert_eq!(snapshot(&shared), ("hellowor", (8, 8), Some((5, 8))));
+            perform_action_shadow(&mut shared, 101);
+            assert_eq!(snapshot(&shared), ("hellowo", (7, 7), Some((5, 7))));
+        }
+    }
+
+    #[test]
     fn return_ends_the_composition_and_adds_a_line() {
         let mut shared = field("ab", 2, 4);
         shared.flags = 1;
