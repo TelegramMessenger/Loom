@@ -300,7 +300,9 @@ extension Renderer {
             endShape(l, fill)
             l.setMaskedCorners(LoomCornerRadii.all)
             l.setCornerCurve(continuous: false)
-            if let border {
+            if e.kind == .circle, s.hasBoxShape, s.borderSides == .null {
+                applyBoxBorder(l, s, border, width: s.borderWidth, radii: nil, needsPath: false)
+            } else if let border {
                 l.removeAnimation(forKey: "borderWidth")
                 border.removeFromSuperlayer()
             }
