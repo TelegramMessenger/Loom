@@ -27,13 +27,22 @@ public final class SceneDriver3D {
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
-    public init(trust: LoomTrust, tick: ((Double) -> Void)? = nil, picture: @escaping (String) -> ScenePicture3D? = { _ in nil },
-                model: ((String) -> Model3DAsset?)? = nil) {
+    public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], tick: ((Double) -> Void)? = nil,
+                picture: @escaping (String) -> ScenePicture3D? = { _ in nil }, model: ((String) -> Model3DAsset?)? = nil) {
         (self.tick, self.picture) = (tick, picture)
         scene.trust = trust
+        scene.portableMaterials = materials
         scene.limits = SceneLimits.forTrust(trust)
         scene.allowsPhysics = false
         scene.modelResolver = model.map { find in { name, _ in find(name) } }
+    }
+
+    public static func materials(in document: Document) -> [String: LoomShaderProgram] {
+        var out: [String: LoomShaderProgram] = [:]
+        for info in LoomShaderCode.shaders(in: document.meta) {
+            if let program = LoomShaderCode.program(info), program.kind == .material { out[info.name] = program }
+        }
+        return out
     }
 
     public static func applies(to document: Document) -> Bool {

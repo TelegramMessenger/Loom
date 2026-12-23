@@ -221,6 +221,28 @@ final class LinearRaster3DTests: XCTestCase {
         XCTAssertEqual(moving.driver.pixels, first)
     }
 
+    func testTheBackOfADoubleSidedModelIsLitFromItsOwnSide() throws {
+        func shown(_ isDoubleSided: Bool, _ turn: Int) throws -> [Int] {
+            let mesh = ModelPreviewPayload.Mesh(positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], texcoords: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 1, 2, 0, 2, 3], material: 0)
+            let material = ModelPreviewPayload.Material(color: SIMD4(1, 1, 1, 1), metalness: 0, roughness: 1, texture: -1, lighting: .physicallyBased, isDoubleSided: isDoubleSided)
+            let card = try Model3DAsset(id: "card", payload: ModelPreviewPayload(meshes: [mesh], materials: [material], textures: []))
+            return try shot("Light(.directional, intensity: 0.5, direction: [0, 0, -1]) Model(\"card\").rotation([0, \(turn), 0])", model: card).centre
+        }
+        let front = try shown(true, 0)
+        XCTAssertGreaterThan(front[0], 150)
+        assertNear(try shown(true, 180), front)
+        XCTAssertEqual(try shown(false, 180), [0, 0, 0, 0])
+    }
+
+    func testOnlyFourPointLightsCount() throws {
+        func level(_ count: Int) throws -> Int {
+            let lamps = (0..<count).map { _ in "Light(.point, intensity: 0.5, range: 9).position([0, 0, 2])" }.joined(separator: "\n")
+            return try shot("\(lamps)\nMesh(.plane)\(facing).material(.gloss(\"#808080\", roughness: 1))").centre[0]
+        }
+        XCTAssertGreaterThan(try level(4), try level(3))
+        XCTAssertEqual(try level(5), try level(4))
+    }
+
     func testAPictureWrapsAndIsFilteredAsItsRecordSays() throws {
         let picture = try Self.picture(2) { x, _ in x == 0 ? SIMD4(255, 0, 0, 255) : SIMD4(0, 255, 0, 255) }
         func sample(_ u: Float, wrap: String, filter: String = "linear") throws -> F4 {
