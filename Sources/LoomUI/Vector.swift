@@ -340,39 +340,11 @@ enum LoomVectorRender {
                 }
                 return
             }
-            let area = ctx.boundingBoxOfClipPath
-            let corners = [CGPoint(x: area.minX, y: area.minY), CGPoint(x: area.maxX, y: area.minY), CGPoint(x: area.minX, y: area.maxY), CGPoint(x: area.maxX, y: area.maxY)]
-            var t0: CGFloat, t1: CGFloat
+            guard let spread = VectorGradientSpread(g, covering: ctx.boundingBoxOfClipPath), let repeated = LoomVectorRender.gradient(spread.offsets, spread.colors) else { return }
             if g.radial {
-                guard k[2] > 0 else { return }
-                t0 = 0
-                t1 = corners.map { hypot($0.x - k[0], $0.y - k[1]) / k[2] }.max() ?? 1
+                ctx.drawRadialGradient(repeated, startCenter: spread.start, startRadius: 0, endCenter: spread.end, endRadius: spread.radius, options: extend)
             } else {
-                let dx = k[2] - k[0], dy = k[3] - k[1], len2 = dx * dx + dy * dy
-                guard len2 > 0 else { return }
-                let ts = corners.map { (($0.x - k[0]) * dx + ($0.y - k[1]) * dy) / len2 }
-                t0 = ts.min() ?? 0
-                t1 = ts.max() ?? 1
-            }
-            let k0 = Int(floor(max(-256, t0))), k1 = max(k0 + 1, Int(ceil(min(256, t1))))
-            var stops = Array(zip(g.offsets, g.colors))
-            if let first = stops.first, first.0 > 0 { stops.insert((0, first.1), at: 0) }
-            if let last = stops.last, last.0 < 1 { stops.append((1, last.1)) }
-            var offsets: [Float] = [], colors: [UInt32] = []
-            for period in k0..<k1 {
-                let reflected = g.spread == 1 && period & 1 != 0
-                for stop in reflected ? stops.reversed() : stops {
-                    let o = reflected ? 1 - stop.0 : stop.0
-                    offsets.append(Float(CGFloat(period - k0) + CGFloat(o)) / Float(k1 - k0))
-                    colors.append(stop.1)
-                }
-            }
-            guard let repeated = LoomVectorRender.gradient(offsets, colors) else { return }
-            if g.radial {
-                ctx.drawRadialGradient(repeated, startCenter: CGPoint(x: k[0], y: k[1]), startRadius: 0, endCenter: CGPoint(x: k[0], y: k[1]), endRadius: k[2] * CGFloat(k1), options: extend)
-            } else {
-                let dx = k[2] - k[0], dy = k[3] - k[1]
-                ctx.drawLinearGradient(repeated, start: CGPoint(x: k[0] + dx * CGFloat(k0), y: k[1] + dy * CGFloat(k0)), end: CGPoint(x: k[0] + dx * CGFloat(k1), y: k[1] + dy * CGFloat(k1)), options: extend)
+                ctx.drawLinearGradient(repeated, start: spread.start, end: spread.end, options: extend)
             }
         }
     }
