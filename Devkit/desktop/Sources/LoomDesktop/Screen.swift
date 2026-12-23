@@ -23,7 +23,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var laidOutGlass: GlassBackend?
     var pressingGlass: Element?
     var segmenting: Element?
-    var toggling: Element?
     var stepping: Element?
     weak var hoveredSegments: Element?
     private var theme: Palette
@@ -1073,8 +1072,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #else
         painter.pressed = selectingText && painter.selection?.element !== e ? nil : e
         #endif
-        liftToggle(e, p)
-        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
+        let lifted = liftToggle(e, p)
+        if lifted, e.kind != .toggle {
+            painter.reorder?.cancelHold?()
+            painter.reorder = nil
+        }
+        if lifted || Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         clearing = clears(e, at: local)
         if clearing { return }
         if KeyEntry.holds(e) {
@@ -1191,7 +1194,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         cancelLongPress()
         if button == 0 { release(at: p) }
-        if button == 0, releaseGlass(p) { return loom_host_redraw() }
+        if button == 0, releaseGlass(p, modifiers: modifiers) { return loom_host_redraw() }
         guard button == 0 else { return loom_host_redraw() }
         if let e = drag, e.kind == .colorPicker {
             drag = nil
@@ -1327,7 +1330,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
     }
 
-    func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
+    func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32, turning side: Bool? = nil) {
         menuPoint = p
         let s = e.style
         if e.kind == .segments {
@@ -1343,7 +1346,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let id = PieChart.of(e).click(at: local), let action = s.onChange { runtime.perform(action: action, on: e, arguments: [.string(id)], directInput: true) }
             return loom_host_redraw()
         }
-        if e.kind == .toggle, !s.disabled, !setToggle(e, currentValue(s) == 0) { return }
+        if e.kind == .toggle, !s.disabled, !setToggle(e, side ?? (currentValue(s) == 0)) { return }
         guard let action = s.onTap else { return }
         let arguments: [Value] = s.tapPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), Self.modifiers(modifiers)] : []
         runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
@@ -2639,7 +2642,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             key(name, modifiers: modifiers)
             return true
         }
-        if name == "escape", cancelReorder() { return true }
+        if name == "escape", cancelReorder() || cancelToggle() { return true }
         if name == "escape", painter.menu == nil, closeSwipes() { return true }
         if painter.menu != nil {
             key(name, modifiers: modifiers)
@@ -2660,7 +2663,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             menu.press(Self.documented[name])
             return loom_host_redraw()
         }
-        if name == "escape", cancelReorder() { return }
+        if name == "escape", cancelReorder() || cancelToggle() { return }
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
         if let action = painter.menu?.press(Self.documented[name]) {

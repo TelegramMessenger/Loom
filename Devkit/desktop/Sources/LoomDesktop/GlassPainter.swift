@@ -205,7 +205,7 @@ extension Painter {
     func liveLens(_ e: Element) -> LensGlass? {
         let id = ObjectIdentifier(e)
         guard glass.enabled, let lens = lenses[id], lens.element === e else { return nil }
-        if lens.resting(at: GlassClock.now()) && !lens.dragged {
+        if lens.resting(at: GlassClock.now()) {
             lenses[id] = nil
             return nil
         }

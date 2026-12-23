@@ -3500,17 +3500,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     struct ToggleDrag {
         weak var element: Element?
-        let start: CGPoint
-        let initial: Bool
-        let asked: Bool?
-        var dragged = false
+        var motion: LoomToggleDrag
     }
 
     private func liftToggle(at p: CGPoint) {
         guard let (t, _) = hit(runtime.root, p, { $0.kind == .toggle && !$0.style.disabled }), let l = t.renderObject as? ToggleLayer else { return }
         l.setLifted(true)
         liftedToggle = l
-        toggleDrag = ToggleDrag(element: t, start: p, initial: l.isOn, asked: l.isOn == (t.style.value != 0) ? nil : l.isOn)
+        toggleDrag = ToggleDrag(element: t, motion: LoomToggleDrag(at: p, shown: l.isOn, value: t.style.value != 0))
         installToggleEscape()
     }
 
@@ -3524,17 +3521,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func dragToggle(to p: CGPoint) -> Bool {
         guard var d = toggleDrag, let l = liftedToggle else { return false }
-        let dx = (p.x - d.start.x) * (d.element?.style.flipsForRightToLeft == true ? -1 : 1)
-        d.dragged = d.dragged || hypot(dx, p.y - d.start.y) >= 3
+        let dragged = d.motion.move(to: p, unit: l.unit, mirrored: d.element?.style.flipsForRightToLeft == true)
         toggleDrag = d
-        guard d.dragged else { return true }
-        let travel = max(l.travel, 0.001)
-        let position = (d.initial ? 1 : 0) + dx / travel
-        let snapped = position == 0.5 ? d.initial : position > 0.5
-        let displacement = (position - (snapped ? 1 : 0)) * travel
-        let limit = 3 * l.unit
-        l.setDragOffset(limit > 0 ? displacement / (abs(displacement) + limit) * limit : 0)
-        if snapped != l.isOn { l.move(to: snapped, animated: true) }
+        guard dragged else { return true }
+        l.setDragOffset(d.motion.offset)
+        if d.motion.side != l.isOn { l.move(to: d.motion.side, animated: true) }
         return true
     }
 
@@ -4328,8 +4319,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         dragging = nil
         sliderTrack = nil
-        let toggleDragged = toggleDrag?.dragged == true ? liftedToggle : nil
-        let askedSide = toggleDrag?.asked
+        let toggleMotion = toggleDrag?.motion
+        let toggleDragged = toggleMotion?.isDragged == true ? liftedToggle : nil
         let draggedToggle = toggleDragged == nil ? nil : toggleDrag?.element
         let clickedToggle = toggleDragged == nil ? toggleDrag?.element : nil
         dropToggle()
@@ -4388,8 +4379,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         firedOnPress = false
         guard activatesOnRelease else { return }
         let disabledButton = e.kind == .button && e.style.disabled
-        if let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if !disabledButton, l.isOn != askedSide ?? (t.style.value != 0) {
+        if let toggleMotion, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
+            if !disabledButton, toggleMotion.turns(to: l.isOn, from: t.style.value != 0) {
                 activate(e, directInput: true, turning: l.isOn)
                 updateNow()
             }

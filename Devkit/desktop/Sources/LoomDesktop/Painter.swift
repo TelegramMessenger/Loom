@@ -36,6 +36,7 @@ final class Painter {
     private var hidesDividers = false
     var timeEntry: TimeEntry?
     var stepChoice: StepChoice?
+    var toggleDrag: ToggleDrag?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -1103,13 +1104,14 @@ final class Painter {
     }
 
     private func toggle(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let on = e.style.value != 0
+        let drag = toggleDrag.flatMap { $0.element === e && $0.motion.isDragged ? $0.motion : nil }
+        let on = drag?.side ?? (e.style.value != 0)
         let k = max(0, min(bounds.width / 44, bounds.height / 24))
         let disabled = e.style.disabled
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)
         let ink = disabled ? palette.ink(e.style.disabledTint, "disabledTrack") : on ? palette.ink(e.style.tint, "accent") : palette.ink(e.style.offTint, "toggleOff")
         c.fill(track, Radii(Double(track.height) / 2), ink)
-        var knob = CGRect(x: track.minX + (on ? 16 : 2) * k, y: track.minY + 2 * k, width: 26 * k, height: 16 * k)
+        var knob = CGRect(x: track.minX + (on ? 16 : 2) * k + (drag?.offset ?? 0), y: track.minY + 2 * k, width: 26 * k, height: 16 * k)
         if let lens = liveLens(e) {
             lens.select(on)
             let shift = lens.slid(at: GlassClock.now()) * Double(14 * k) + lens.offset
