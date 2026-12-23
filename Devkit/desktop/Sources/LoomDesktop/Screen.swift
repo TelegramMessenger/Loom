@@ -2460,7 +2460,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let e = node.element, s = e.style
         guard LoomFocusTraversal.isVisible(e, in: runtime, forTab: false), !isBusy(e) else { return }
         loom_host_redraw()
-        if action == .reveal { return reveal(e) }
+        if action == .reveal {
+            let links = node.role == .link && node.part > 0 ? type.links(e).map(\.frame) : [], index = Int(node.part) - 1
+            return reveal(e, links.indices.contains(index) ? links[index] : nil)
+        }
         if let link = node.link, action == .press {
             guard node.enabled, !s.disabled else { return }
             return open(e, link)
@@ -2552,17 +2555,19 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if index != old { change(e, .int(index)) }
     }
 
-    private func reveal(_ e: Element, pages: Bool = true) {
+    private func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
-            guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
-            let frame = window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), port = window(scroll).bounds(CGRect(origin: .zero, size: scroll.frame.size))
+            guard scroll.kind.isScroll, pages || !scroll.isPager, let back = window(scroll).inverse else { continue }
+            let frame = window(e).then(back).bounds(part ?? CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
+            let top = max(0, scroll.contentInsetTop), bottom = size.height - max(0, scroll.contentInsetBottom)
+            let room = top < bottom ? (top: top, bottom: bottom) : (top: 0, bottom: size.height)
             func step(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat { low < from ? low - from : high > to ? min(high - to, low - from) : 0 }
             if scroll.kind == .hscroll {
-                scroll.scrollOffset.x = max(0, min(scroll.contentSize.width - scroll.frame.width, scroll.scrollOffset.x + step(frame.minX, frame.maxX, port.minX, port.maxX)))
+                scroll.scrollOffset.x = max(0, min(scroll.contentSize.width - size.width, scroll.scrollOffset.x + step(frame.minX, frame.maxX, 0, size.width)))
             } else {
-                scroll.scrollOffset.y = max(0, min(scroll.maxScrollOffset, scroll.scrollOffset.y + step(frame.minY, frame.maxY, port.minY, port.maxY)))
+                scroll.scrollOffset.y = max(0, min(scroll.maxScrollOffset, scroll.scrollOffset.y + step(frame.minY, frame.maxY, room.top, room.bottom)))
                 scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
             }
         }
