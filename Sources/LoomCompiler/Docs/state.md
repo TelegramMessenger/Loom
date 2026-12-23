@@ -224,6 +224,6 @@ If a host suspends sources during a start or cancel callback, that ends the curr
 
     import time
     state now = 0 from time.now(1000)
-    Text(formatDate(now / 1000, "time"))
+    Text(formatDate(now, "time"))
 
 A source keeps a slot in sync with live data while the screen is open. When an argument's value changes, the source restarts with the new value. Values and queued events from a stopped subscription are discarded. `motion.reduced()`, `time.now(ms)`, `time.tick(…)` and `time.frame()` are engine sources; `loomc docs libraries` lists them all.

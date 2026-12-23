@@ -136,23 +136,45 @@ public struct LoomMarkdown {
         plain(start..<bytes.count)
     }
 
-    static func links<Unit: BinaryInteger>(in units: [Unit]) -> [(open: Int, close: Int, end: Int)] {
+    static func codeInteriors<Unit: BinaryInteger>(in units: [Unit]) -> [Bool] {
+        let tick = UInt8(ascii: "`")
+        var interior = [Bool](repeating: false, count: units.count)
+        let ticks = units.indices.filter { units[$0] == tick }
+        let following = Dictionary(uniqueKeysWithValues: zip(ticks, ticks.dropFirst()))
+        var i = 0
+        while i < units.count {
+            if units[i] == tick, let close = following[i], close > i + 1 {
+                for position in (i + 1)..<close { interior[position] = true }
+                i = close + 1
+            } else {
+                i += 1
+            }
+        }
+        return interior
+    }
+
+    static func links<Unit: BinaryInteger>(in units: [Unit], ignoringCode: Bool = false) -> [(open: Int, close: Int, end: Int)] {
         func isEscaped(_ i: Int) -> Bool {
             escapedTerminator(in: units, at: i)
+        }
+        let code = ignoringCode ? codeInteriors(in: units) : [Bool]()
+        func usable(_ i: Int) -> Bool {
+            !ignoringCode || !code[i]
         }
         var links: [(open: Int, close: Int, end: Int)] = []
         var start = 0
         var opens: [Int] = []
         var targets = LinkTargets()
         for i in units.indices where i >= start {
+            guard usable(i) else { continue }
             if units[i] == 91, !isEscaped(i) {
                 opens.append(i)
                 continue
             }
             guard units[i] == 93, !isEscaped(i), let open = opens.popLast() else { continue }
             guard i + 1 < units.count, units[i + 1] == 40 else { continue }
-            guard let first = (i + 2..<units.count).first(where: { units[$0] == 41 && !isEscaped($0) }) else { break }
-            let end = targets.end(in: units, open: i + 1, firstClose: first)
+            guard let first = (i + 2..<units.count).first(where: { usable($0) && units[$0] == 41 && !isEscaped($0) }) else { break }
+            let end = targets.end(in: units, open: i + 1, firstClose: first, usable: usable)
             links.append((open, i, end))
             opens.removeAll(keepingCapacity: true)
             start = end + 1
@@ -215,16 +237,17 @@ private func escapedTerminator<Unit: BinaryInteger>(in units: [Unit], at index: 
 struct LinkTargets {
     private var pairs: [Int: Int]?
 
-    mutating func end<Unit: BinaryInteger>(in units: [Unit], open: Int, firstClose: Int) -> Int {
+    mutating func end<Unit: BinaryInteger>(in units: [Unit], open: Int, firstClose: Int, usable: (Int) -> Bool) -> Int {
         guard units[(open + 1)..<firstClose].contains(40) else { return firstClose }
-        if pairs == nil { pairs = Self.pairs(in: units) }
+        if pairs == nil { pairs = Self.pairs(in: units, usable: usable) }
         return pairs?[open] ?? firstClose
     }
 
-    private static func pairs<Unit: BinaryInteger>(in units: [Unit]) -> [Int: Int] {
+    private static func pairs<Unit: BinaryInteger>(in units: [Unit], usable: (Int) -> Bool) -> [Int: Int] {
         var pairs: [Int: Int] = [:]
         var opens: [Int] = []
         for i in units.indices {
+            guard usable(i) else { continue }
             switch units[i] {
             case 9, 10, 13, 32: opens.removeAll(keepingCapacity: true)
             case 40 where !escapedTerminator(in: units, at: i): opens.append(i)

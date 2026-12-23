@@ -1267,7 +1267,7 @@ final class Kernel {
             let r = KArr.operand(i.a, s, v)
             let best = v[d]
             let isMin = i.c != 0
-            if best == .null || (VM.compare(r, best).map { isMin ? $0 < 0 : $0 > 0 } ?? false) {
+            if r != .null, best == .null || (VM.compare(r, best).map { isMin ? $0 < 0 : $0 > 0 } ?? false) {
                 v[d] = r
                 v[Int(i.b)] = KArr.operand(i.e, s, v)
             }

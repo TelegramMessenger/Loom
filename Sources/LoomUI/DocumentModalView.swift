@@ -34,8 +34,7 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
     public var onParentResize: ((NSSize) -> Void)?
     public var footerView: NSView?
     private let imageStore = LoomDocumentModalImageStore<CGImage>()
-    private var presented = false
-    private weak var presentedElement: Element?
+    private var containerBinding = ModalContainerBinding()
     private var context: LoomUIContext
 
     public var images: [String: CGImage] {
@@ -78,8 +77,8 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
         }
         view.addSubview(loomView)
         LoomDocumentModalView.joinRunLoopCommit()
-        presentContainer()
-        if !presented || loomView.hasPendingUpdate { loomView.updateNow() }
+        syncContainer()
+        if !containerBinding.isPresented || loomView.hasPendingUpdate { loomView.updateNow() }
         containerHost.frame = containerFrame
     }
 
@@ -115,36 +114,23 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
                                         container: containerFrame, missing: containerHost.bounds)
     }
 
-    @discardableResult
-    private func presentContainer() -> Element? {
-        guard let element = containerElement else {
-            if presented {
-                presented = false
-                presentedElement = nil
-                loomView.setPresentationHosts([])
-                containerHost.removeFromSuperview()
-            }
-            return nil
+    private func syncContainer() {
+        switch containerBinding.update(containerElement, isMorphing: isMorphing) {
+        case .unchanged:
+            break
+        case let .attach(element):
+            if containerHost.superview == nil { loomView.addSubview(containerHost) }
+            loomView.setPresentationHosts([(element, containerHost)])
+        case .detach:
+            loomView.setPresentationHosts([])
+            containerHost.removeFromSuperview()
         }
-        if presentedElement === element { return element }
-        if containerHost.superview == nil {
-            loomView.addSubview(containerHost)
-        }
-        presented = true
-        presentedElement = element
-        loomView.setPresentationHosts([(element, containerHost)])
-        return element
     }
 
     func reattachContainer(_ view: NSView) {
         guard view === containerHost else { return }
         loomView.addSubview(containerHost)
         containerHost.frame = containerFrame
-    }
-
-    private func syncContainer() {
-        guard !isMorphing else { return }
-        presentContainer()
     }
 
     public func set(_ values: [String: Value], animation: (duration: Double, curve: LoomCurve?)? = nil) {
