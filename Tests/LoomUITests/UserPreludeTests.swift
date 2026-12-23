@@ -374,6 +374,37 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(third.resolve(id: "settings.rows", bundled: rows).1, .userPreludeFallback(components, LoomUserPrelude.sourcesUnavailableReason))
     }
 
+    func testACompilerRestartIsRetriedAfterEarlierRetriesRanOut() throws {
+        try writeComponents("let pageInset = 40")
+        sources = ["settings.main": "state on = false\nText(pageInset)"]
+        let installed = LoomCompilation.compile
+        let lock = NSLock()
+        var failures = 4
+        LoomCompilation.compile = { source, prelude, libraries, trust in
+            lock.lock()
+            let down = failures > 0
+            failures -= 1
+            lock.unlock()
+            if down { throw LoomCompilation.Failure(message: "the Loom compiler service is restarting", transient: true) }
+            return try installed(source, prelude, libraries, trust)
+        }
+        let store = LoomUserPrelude()
+        store.retryDelay = 0.01
+        _ = install(store)
+        XCTAssertEqual(store.status(id: "settings.main"), .waiting(LoomUserPrelude.waitingReason))
+        store.refresh()
+        XCTAssertTrue(store.waitUntilIdle())
+        XCTAssertEqual(store.status(id: "settings.main"), .applied)
+        served["settings.main"] = "update-1"
+        sources["settings.main"] = "state on = false\nText(pageInset * 2)"
+        lock.lock()
+        failures = 1
+        lock.unlock()
+        store.refresh()
+        XCTAssertTrue(store.waitUntilIdle())
+        XCTAssertEqual(store.status(id: "settings.main"), .applied)
+    }
+
     func testABrokenContractIsCaughtWhenTheScreenIsShown() throws {
         sources["settings.rows"] = "Inset { Text(rowInset) }"
         try writeComponents("let pageInset = 40")
