@@ -91,6 +91,28 @@ final class TextBaselineTests: XCTestCase {
         }
     }
 
+    func testNativeBaselineStillMatchesCoreTextFormula() {
+        for size: CGFloat in [10, 13, 17, 24] {
+            let reference = NSFont.systemFont(ofSize: size)
+            let referenceHeight = floor(CTFontGetAscent(reference) + CTFontGetDescent(reference))
+            for name in ["AvenirNext-Regular", "Verdana", "Georgia", "Menlo-Regular", reference.fontName] {
+                guard let font = NSFont(name: name, size: size) else { continue }
+                let height = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+                let cap = CTFontGetCapHeight(font)
+                XCTAssertEqual(LoomTextBaseline.lineHeight(font), height)
+                XCTAssertEqual(LoomTextBaseline.capHeight(font), cap)
+                let keep = font.fontName.hasPrefix(".") || CTFontGetSymbolicTraits(font).contains(.traitMonoSpace) || cap <= 0
+                for spacing in [floor(height * 0.12), 3, 5] {
+                    let referenceSpacing = spacing == floor(height * 0.12) ? floor(referenceHeight * 0.12) : spacing
+                    let referenceCentre = referenceHeight - 2 * referenceSpacing - CTFontGetCapHeight(reference) / 2 - (referenceHeight + referenceSpacing) / 2
+                    let baseline = ((height + spacing) / 2 + referenceCentre + cap / 2).rounded()
+                    let expected = keep ? 0 : baseline - (height - 2 * spacing)
+                    XCTAssertEqual(LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing), expected, name)
+                }
+            }
+        }
+    }
+
     func testLiftMovesEveryLineOfAParagraphTogether() throws {
         let family = try XCTUnwrap(family("AvenirNext-Regular", "AvenirNext-Bold"))
         var theme = LoomTheme.light
