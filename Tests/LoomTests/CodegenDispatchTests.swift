@@ -191,6 +191,26 @@ final class CodegenDispatchTests: XCTestCase {
         XCTAssertEqual(compileErrorMessage("Rect().stroke(start: { })"), "stroke takes values, not actions")
     }
 
+    func testBoldFollowsItsCondition() throws {
+        let document = try LoomCompiler.compile("""
+        state tab = 0
+        VStack {
+            Text("Media").bold(tab == 0)
+            Text { Span("Files").bold(tab == 1) }
+            Text("Links").bold(false)
+            Text("Total").bold()
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        let texts = runtime.root.children
+        XCTAssertEqual(texts.map(\.style.font.weight), ["bold", nil, nil, "bold"])
+        XCTAssertNil(LoomSpans.parse(texts[1].style.spans).runs.first?.weight)
+        runtime.set("tab", .int(1))
+        _ = runtime.flush()
+        XCTAssertEqual(texts.map(\.style.font.weight), [nil, nil, nil, "bold"])
+        XCTAssertEqual(LoomSpans.parse(texts[1].style.spans).runs.first?.weight, "bold")
+    }
+
     func testThreeDViewsInsideAndOutsideScene3D() throws {
         let standaloneSources = [
             "Mesh(.box)",

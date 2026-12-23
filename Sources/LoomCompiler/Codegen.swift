@@ -1318,7 +1318,7 @@ struct Codegen {
                 }
                 let value = values.first?.1
                 switch m.name {
-                case "bold": fields.append(("weight", .literal(.string("bold"))))
+                case "bold": fields.append(("weight", Codegen.boldWeight(value)))
                 case "italic": fields.append(("italic", value ?? .literal(.bool(true))))
                 case "monospaced", "mono": fields.append(("mono", value ?? .literal(.bool(true))))
                 case "rounded": fields.append(("rounded", value ?? .literal(.bool(true))))
@@ -1379,6 +1379,11 @@ struct Codegen {
         }
         guard items.count <= LoomSpans.maxSpans else { throw error("a Text with more than \(LoomSpans.maxSpans) spans", nil) }
         return .list(items)
+    }
+
+    static func boldWeight(_ condition: ExprAST?) -> ExprAST {
+        let bold = ExprAST.literal(.string("bold"))
+        return condition.map { .ternary($0, bold, .literal(.null)) } ?? bold
     }
 
     static func dedupe(_ props: [Prop]) -> [Prop] {
@@ -2003,7 +2008,8 @@ struct Codegen {
         case "game":
             throw error("unknown modifier .game; use Tilemap(\"name\") or Sprite(\"sheet\")", m.loc)
         case "bold":
-            props.append(Prop(.fontWeight, .constant("bold")))
+            guard case let .expr(condition)? = m.args.first?.value else { return props.append(Prop(.fontWeight, .constant("bold"))) }
+            props.append(Prop(.fontWeight, try propValue(Codegen.boldWeight(condition), scope)))
         case "italic":
             return
         case "onSwipeDrag":
