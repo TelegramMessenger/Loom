@@ -48,10 +48,7 @@ public final class LoomShape {
         }
 
         func hash(into h: inout Hasher) {
-            for key in keys {
-                h.combine(key.utf8.count)
-                for byte in key.utf8 { h.combine(byte) }
-            }
+            h.combine(keys)
         }
     }
 

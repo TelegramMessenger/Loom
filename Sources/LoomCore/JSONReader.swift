@@ -3,11 +3,26 @@ import Foundation
 struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
     private enum Failure: Error { case invalid }
 
+    private struct Layout {
+        let shape: LoomShape
+        let order: [Int]
+    }
+
+    private struct Key {
+        let name: String
+        let spelling: Range<Bytes.Index>
+        let previous: Int
+        let sibling: Int
+        var next = 0
+        var layout: Layout?
+    }
+
     private let bytes: Bytes
     private var cursor: Bytes.Index
     private var nodes: Int
     private let uniqueKeys: Bool
     private let strict: Bool
+    private var keys: [Key] = []
 
     init(_ bytes: Bytes, nodes: Int, uniqueKeys: Bool = false, strict: Bool = false) {
         self.bytes = bytes
@@ -43,7 +58,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         while let byte, byte == 32 || byte == 10 || byte == 13 || byte == 9 { next() }
     }
 
-    private mutating func value(depth: Int, preceding: [Value] = []) throws -> Value {
+    private mutating func value(depth: Int) throws -> Value {
         guard nodes > 0 else { throw Failure.invalid }
         nodes -= 1
         skipWhitespace()
@@ -52,7 +67,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         case 34: return .string(try string())
         case 45, 48...57: return try number()
         case 91: return .list(try array(depth: depth))
-        case 123: return .record(try record(depth: depth, shape: Self.repeatedShape(in: preceding)))
+        case 123: return .record(try record(depth: depth))
         case 110: try literal("null"); return .null
         case 116: try literal("true"); return .bool(true)
         case 102: try literal("false"); return .bool(false)
@@ -82,84 +97,74 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         try beginContainer(depth)
         if take(93) { return [] }
         var values: [Value] = []
-        repeat {
-            let element = try value(depth: depth - 1, preceding: values)
-            values.append(element)
-        } while try !ended(93)
+        repeat { values.append(try value(depth: depth - 1)) } while try !ended(93)
         return values
     }
 
-    private static func repeatedShape(in values: [Value]) -> LoomShape? {
-        guard values.count >= 2,
-              case let .record(last) = values[values.count - 1],
-              case let .record(previous) = values[values.count - 2],
-              last.shape === previous.shape, last.shape.count <= UInt64.bitWidth else { return nil }
-        return last.shape
-    }
-
-    private mutating func record(depth: Int, shape: LoomShape?) throws -> LoomRecord {
+    private mutating func record(depth: Int) throws -> LoomRecord {
         try beginContainer(depth)
         if take(125) { return LoomRecord() }
-        var fields: [String: Value] = [:]
-        var ordered: [Value] = []
-        var seen: UInt64 = 0
-        func copyFields(from shape: LoomShape) {
-            fields.reserveCapacity(seen.nonzeroBitCount)
-            for i in shape.keys.indices where seen & (UInt64(1) << i) != 0 {
-                fields[shape.keys[i]] = ordered[i]
-            }
+        if keys.isEmpty {
+            keys.reserveCapacity(8)
+            keys.append(Key(name: "", spelling: cursor..<cursor, previous: 0, sibling: 0))
         }
+        var last = 0
+        var values: [Value] = []
+        values.reserveCapacity(8)
         repeat {
-            let key = try string()
+            last = try key(after: last)
             skipWhitespace()
             try expect(58)
-            let value = try value(depth: depth - 1)
-            if fields.isEmpty, let shape, let index = shape.index(of: key),
-               shape.keys[index].utf8.elementsEqual(key.utf8) {
-                let bit = UInt64(1) << index
-                if seen & bit == 0 {
-                    if ordered.isEmpty { ordered = Array(repeating: .null, count: shape.count) }
-                    ordered[index] = value
-                    seen |= bit
-                } else if uniqueKeys {
-                    throw Failure.invalid
-                }
-            } else {
-                if fields.isEmpty, let shape, seen != 0 { copyFields(from: shape) }
-                if fields[key] == nil { fields[key] = value } else if uniqueKeys { throw Failure.invalid }
-            }
+            values.append(try value(depth: depth - 1))
         } while try !ended(125)
-        if fields.isEmpty, let shape, seen != 0 {
-            if seen.nonzeroBitCount == shape.count {
-                return LoomRecord(shape: LoomShape.of(sorted: shape.keys), values: ordered)
+        let layout = keys[last].layout ?? arrange(last, count: values.count)
+        guard !uniqueKeys || layout.order.count == values.count else { throw Failure.invalid }
+        return LoomRecord(shape: layout.shape, values: layout.order.map { values[$0] })
+    }
+
+    private mutating func key(after previous: Int) throws -> Int {
+        let start = cursor
+        var known = keys[previous].next
+        for _ in 0..<32 where known > 0 {
+            let spelling = bytes[keys[known].spelling]
+            if bytes[start...].starts(with: spelling) {
+                cursor = bytes.index(start, offsetBy: spelling.count)
+                return known
             }
-            copyFields(from: shape)
+            known = keys[known].sibling
         }
-        return LoomRecord(fields)
+        let name = try string()
+        keys.append(Key(name: name, spelling: start..<cursor, previous: previous, sibling: keys[previous].next))
+        keys[previous].next = keys.count - 1
+        return keys.count - 1
+    }
+
+    private mutating func arrange(_ last: Int, count: Int) -> Layout {
+        var names = [String](repeating: "", count: count)
+        var places = [String: Int](minimumCapacity: count)
+        var index = last
+        for place in names.indices.reversed() {
+            names[place] = keys[index].name
+            places[names[place]] = place
+            index = keys[index].previous
+        }
+        let order = places.values.sorted { names[$0] < names[$1] }
+        let layout = Layout(shape: .of(sorted: order.map { names[$0] }), order: order)
+        keys[last].layout = layout
+        return layout
     }
 
     private mutating func string() throws -> String {
         try expect(34)
-        var start = cursor
-        var output: String?
-        while let byte {
-            switch byte {
-            case 34:
-                let fragment = String(decoding: bytes[start..<cursor], as: UTF8.self)
-                next()
-                return output.map { $0 + fragment } ?? fragment
-            case 92:
-                if output == nil { output = "" }
-                output?.append(String(decoding: bytes[start..<cursor], as: UTF8.self))
-                next()
-                let scalar = try escape()
-                output?.unicodeScalars.append(scalar)
-                start = cursor
-            case 0..<32:
-                throw Failure.invalid
-            default:
-                next()
-            }
+        var decoded: [UInt8] = []
+        while let end = bytes[cursor...].firstIndex(where: { $0 == 34 || $0 == 92 || $0 < 32 }) {
+            let fragment = bytes[cursor..<end]
+            cursor = bytes.index(after: end)
+            if bytes[end] == 34, decoded.isEmpty { return String(decoding: fragment, as: UTF8.self) }
+            decoded += fragment
+            if bytes[end] == 34 { return String(decoding: decoded, as: UTF8.self) }
+            guard bytes[end] == 92 else { throw Failure.invalid }
+            UTF8.encode(try escape()) { decoded.append($0) }
         }
         throw Failure.invalid
     }
