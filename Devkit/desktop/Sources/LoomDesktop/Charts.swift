@@ -294,6 +294,17 @@ final class ChartState {
     }
 }
 
+struct ChartLegendTarget: ChartLegendPressTarget {
+    let legend: ChartLegend
+    let frames: [CGRect]
+
+    var series: [ChartSeries] { legend.state.series }
+
+    func hitChip(at point: CGPoint) -> Int? { ChartLegendLayout.hit(at: point, frames: frames) }
+    func toggle(index: Int) -> [String]? { legend.state.change(index, solo: false, display: legend) }
+    func solo(index: Int) -> [String]? { legend.state.change(index, solo: true, display: legend) }
+}
+
 final class ChartLegend: ChartLegendDisplaying {
     let state = ChartLegendState()
     private var given: (series: Value, visible: Value, options: Value)?

@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-@testable import LoomUI
 import XCTest
 
 final class ChartLegendPressTests: XCTestCase {
@@ -24,11 +23,19 @@ final class ChartLegendPressTests: XCTestCase {
         }
     }
 
+    private final class Wait {
+        let delay: Double
+        let work: () -> Void
+        var isCancelled = false
+
+        init(_ delay: Double, _ work: @escaping () -> Void) { (self.delay, self.work) = (delay, work) }
+    }
+
     private let legend = Legend()
     private var isShown = true
     private var origin = CGPoint(x: 0, y: 500)
     private var chosen: [[String]] = []
-    private var waits: [(delay: Double, work: DispatchWorkItem)] = []
+    private var waits: [Wait] = []
 
     private static func series(_ ids: [String]) -> [ChartSeries] {
         ids.map { ChartSeries(id: $0, name: $0, color: nil, darkColor: nil, values: []) }
@@ -40,11 +47,17 @@ final class ChartLegendPressTests: XCTestCase {
         let point = CGPoint(x: x, y: y)
         let press = ChartLegendPress(on: legend, at: local(point), windowPoint: point,
                                      find: { [unowned self] in isShown ? (legend, local($0)) : nil }, choose: { [unowned self] in chosen.append($0) })
-        press?.waitForSolo { [unowned self] in waits.append(($0, $1)) }
+        press?.waitForSolo { [unowned self] in
+            let wait = Wait($0, $1)
+            waits.append(wait)
+            return { wait.isCancelled = true }
+        }
         return press
     }
 
-    private func passTheWait() { waits.last?.work.perform() }
+    private func passTheWait() {
+        if let wait = waits.last, !wait.isCancelled { wait.work() }
+    }
 
     func testAClickTogglesTheSeries() throws {
         let press = try XCTUnwrap(press(at: 150))
@@ -52,7 +65,7 @@ final class ChartLegendPressTests: XCTestCase {
         press.release(at: CGPoint(x: 199, y: 529))
         XCTAssertEqual(legend.changes, ["toggle 1"])
         XCTAssertEqual(chosen, [["toggle", "left"]])
-        XCTAssertTrue(try XCTUnwrap(waits.last).work.isCancelled)
+        XCTAssertTrue(try XCTUnwrap(waits.last).isCancelled)
         passTheWait()
         XCTAssertEqual(legend.changes, ["toggle 1"])
     }
@@ -71,7 +84,7 @@ final class ChartLegendPressTests: XCTestCase {
     func testMovingOnTheChipKeepsTheWait() throws {
         let press = try XCTUnwrap(press(at: 100))
         press.move(to: CGPoint(x: 199, y: 500))
-        XCTAssertFalse(try XCTUnwrap(waits.last).work.isCancelled)
+        XCTAssertFalse(try XCTUnwrap(waits.last).isCancelled)
         passTheWait()
         XCTAssertEqual(chosen, [["solo", "left"]])
         _ = press
@@ -81,7 +94,7 @@ final class ChartLegendPressTests: XCTestCase {
         let press = try XCTUnwrap(press(at: 150))
         press.move(to: CGPoint(x: 200, y: 510))
         press.move(to: CGPoint(x: 150, y: 510))
-        XCTAssertTrue(try XCTUnwrap(waits.last).work.isCancelled)
+        XCTAssertTrue(try XCTUnwrap(waits.last).isCancelled)
         passTheWait()
         XCTAssertEqual(chosen, [])
         press.release(at: CGPoint(x: 150, y: 510))
@@ -140,7 +153,7 @@ final class ChartLegendPressTests: XCTestCase {
         let press = try XCTUnwrap(press(at: 150))
         isShown = false
         press.move(to: CGPoint(x: 150, y: 510))
-        XCTAssertTrue(try XCTUnwrap(waits.last).work.isCancelled)
+        XCTAssertTrue(try XCTUnwrap(waits.last).isCancelled)
         press.release(at: CGPoint(x: 150, y: 510))
         XCTAssertEqual(legend.changes, [])
     }

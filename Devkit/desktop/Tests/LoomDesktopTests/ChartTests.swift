@@ -167,6 +167,23 @@ final class ChartTests: XCTestCase {
         }
     }
 
+    func testMovingOnALegendChipKeepsTheHoldAndLeavingItEndsIt() throws {
+        let screen = try open(), point = try chip(1), beside = CGPoint(x: point.x + 6, y: point.y + 4)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.move(beside, held: true)
+        screen.frame(size, scale: 1, time: 0.5)
+        XCTAssertEqual(visible, ["y1"])
+        screen.up(beside, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events.count, 1)
+        screen.frame(size, scale: 1, time: 1)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: point.x, y: point.y - 60), held: true)
+        screen.frame(size, scale: 1, time: 2)
+        screen.up(CGPoint(x: point.x, y: point.y - 60), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(visible, ["y1"])
+        XCTAssertEqual(events.count, 1)
+    }
+
     func testClickingAZoomableChartFiresOnZoomWithXAndIndex() throws {
         let screen = try open(chart: ["zoomable: true"])
         tap(screen, CGPoint(x: 200, y: 100))

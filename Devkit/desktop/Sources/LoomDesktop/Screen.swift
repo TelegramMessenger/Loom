@@ -65,6 +65,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var selectingText = false
     private var selectionGrew = false
     private var clearing = false
+    private var legendPress: ChartLegendPress?
     private var traced = ""
     private var longPress: (() -> Void)?
     let tooltips: Tooltips
@@ -727,13 +728,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if held { pressedPoint = p }
+        if held { legendPress?.move(to: p) }
         if !held { cancelGlass() }
         if held, dragGlass(p) { return loom_host_redraw() }
         if held, let e = painter.pressed, e.kind == .segments, let local = window(e).inverse?.apply(p) { painter.dragTitles(e, to: local) }
         if held, let e = drag {
             if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
         }
-        if held, let e = painter.pressed, e.kind == .chartLegend, pressedChip(e, at: p) == nil { cancelLongPress() }
         if held, selecting, let field = painter.field, let e = field.element {
             if KeyEntry.holds(e) {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
@@ -1050,6 +1051,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         buttonPressCancelled = false
         selectingText = false
         (painter.pressed, painter.leftPress) = (nil, nil)
+        legendPress = nil
         painter.presses.end(at: clock.now)
         release(at: pressedPoint)
         pressedPoint = p
@@ -1169,13 +1171,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         travel = LoomPressTravel(from: p)
-        if e.kind == .chartLegend, let i = chip(e, local) {
-            longPress = clock.schedule(0.4) { [weak self, weak e] in
-                guard let self, let e, self.painter.pressed === e, self.pressedChip(e, at: self.pressedPoint) == i else { return }
-                self.painter.pressed = nil
-                self.toggleSeries(e, i, alone: true)
-            }
-            return
+        if e.kind == .chartLegend, let press = pressLegend(e, local, at: p) {
+            legendPress = press
+            return press.waitForSolo { clock.schedule($0, $1) }
         }
         if e.kind == .segments, !e.style.disabled { painter.holdTitles(e, at: local) }
         if !selectingText, pressedLink == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
@@ -1243,6 +1241,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pressedSpoiler = nil
             if spoiler(at: p) === e { uncover(e) }
             return
+        }
+        if let press = legendPress {
+            legendPress = nil
+            if buttonPressCancelled { press.cancel() } else { press.release(at: p) }
+            painter.pressed = nil
         }
         let pressed = painter.pressed
         painter.pressed = nil
@@ -1375,7 +1378,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if e.kind == .chartLegend, !s.disabled {
-            if let i = pressedChip(e, at: p) { toggleSeries(e, i, alone: false) }
+            if let ids = legendTarget(e).hitChip(at: local).flatMap(legendTarget(e).toggle) { showSeries(ids, in: e) }
             return
         }
         if e.kind == .chart, !s.disabled, zoomChart(e, local) { return }
@@ -1401,18 +1404,21 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    private func chip(_ e: Element, _ p: CGPoint) -> Int? {
-        ChartLegendLayout.hit(at: p, frames: ChartLegend.of(e).frames(type, width: e.frame.width))
-    }
-
-    private func pressedChip(_ e: Element, at p: CGPoint) -> Int? {
-        guard let back = window(e).inverse, let i = chip(e, back.apply(p)), chip(e, back.apply(pressStart)) == i else { return nil }
-        return i
-    }
-
-    private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {
+    private func legendTarget(_ e: Element) -> ChartLegendTarget {
         let legend = ChartLegend.of(e)
-        guard let ids = legend.state.change(index, solo: alone, display: legend) else { return }
+        return ChartLegendTarget(legend: legend, frames: legend.frames(type, width: e.frame.width))
+    }
+
+    private func pressLegend(_ e: Element, _ local: CGPoint, at p: CGPoint) -> ChartLegendPress? {
+        ChartLegendPress(on: legendTarget(e), at: local, windowPoint: p, find: { [weak self, weak e] p in
+            guard let self, let e, painter.pressed === e, fieldIsVisible(e), !e.style.disabled, !isBusy(e), let local = window(e).inverse?.apply(p) else { return nil }
+            return (legendTarget(e), local)
+        }, choose: { [weak self, weak e] ids in
+            if let self, let e { showSeries(ids, in: e) }
+        })
+    }
+
+    private func showSeries(_ ids: [String], in e: Element) {
         let choice = ChartChoice.series(in: e)
         if choice.movesSiblings {
             let near = ChartState.neighbours(e)
@@ -2976,7 +2982,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 runtime.perform(action: action, on: e, arguments: [.string(swipes[index - names.count].id)], directInput: true)
             } else {
                 let step = charts[index - names.count - swipes.count].step
-                if case let .series(series) = step { return toggleSeries(e, series, alone: false) }
+                if case let .series(series) = step { return legendTarget(e).toggle(index: series).map { showSeries($0, in: e) } ?? () }
                 if let range = ChartState.of(e).range(after: step) { choose(range, in: e) }
             }
         case .reveal: break
