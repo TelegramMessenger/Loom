@@ -295,6 +295,14 @@ struct NumberScanner {
         return v
     }
 
+    mutating func unit(in units: [(String, Double)]) -> Double {
+        for (name, scale) in units where b[i...].starts(with: name.utf8) {
+            i += name.utf8.count
+            return scale
+        }
+        return 1
+    }
+
     mutating func flag() -> Bool? {
         skipSeparators()
         guard i < b.count, b[i] == UInt8(ascii: "0") || b[i] == UInt8(ascii: "1") else { return nil }
@@ -818,6 +826,8 @@ struct SVGBuilder {
         return out
     }()
 
+    private static let transformUnits: [(String, Double)] = lengthUnits + [("deg", 1), ("grad", 0.9), ("rad", 180 / .pi), ("turn", 360)]
+
     static func transform(_ raw: String?) -> CGAffineTransform {
         guard let raw = raw, !raw.isEmpty else { return .identity }
         var scanner = NumberScanner(raw)
@@ -852,7 +862,7 @@ struct SVGBuilder {
             if consume(UInt8(ascii: ")")) { return values }
             while true {
                 guard let value = scanner.numberHere() else { return nil }
-                values.append(CGFloat(value))
+                values.append(CGFloat(value * scanner.unit(in: transformUnits)))
                 let whitespace = spaces()
                 if consume(UInt8(ascii: ")")) { return values }
                 var separated = whitespace > 0

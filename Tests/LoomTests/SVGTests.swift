@@ -605,6 +605,26 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
     }
 
+    func testStyleTransformsReadUnits() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 90 90">
+          <rect width="9" height="9" style="transform: translate(10px, 20px)"/>
+          <rect width="9" height="9" style="transform: translate(1em,-2px) scale(2)"/>
+          <rect width="9" height="9" transform="translate(10 20)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map { c.transform($0.transform) }, [
+            CGAffineTransform(translationX: 10, y: 20),
+            CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 16, ty: -2),
+            CGAffineTransform(translationX: 10, y: 20),
+        ])
+        let quarter = SVGBuilder.transform("rotate(90)")
+        for angle in ["90deg", "100grad", "0.25turn"] {
+            XCTAssertEqual(SVGBuilder.transform("rotate(\(angle))"), quarter, angle)
+        }
+        XCTAssertEqual(SVGBuilder.transform("rotate(1.5707963267948966rad)").b, 1, accuracy: 0.0001)
+    }
+
     func testPreserveAspectRatioAcceptsXMLWhitespace() throws {
         for separator in [" ", "\t", "\n", "\r", "\r\n", "&#x9;", "&#xA;", "&#xD;", "&#xD;&#xA;"] {
             let (content, _) = try vector("<svg preserveAspectRatio='xMinYMax\(separator)slice'><rect width='1' height='1'/></svg>")
