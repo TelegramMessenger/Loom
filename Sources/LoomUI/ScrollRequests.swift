@@ -37,9 +37,11 @@ extension LoomView {
 
     private func performScroll(_ request: LoomScrollRequest) {
         var found = element(id: request.id)
-        if found == nil, runtime.realizeRow(withId: request.id) != nil {
+        var row: Element?
+        while found == nil, let created = runtime.realizeRow(withId: request.id, in: row) {
             updateNow()
             found = element(id: request.id)
+            row = created
         }
         guard let target = found, !target.style.hidden else { return }
         if runtime.hasPagers, let page = target.hiddenPage, page.awaitsLayout || layoutEngine.holdsLayout(in: page) {

@@ -7199,6 +7199,7 @@ public final class LoomRuntime {
         case view(PropValue?, [RevealPlan])
         case conditional(PropValue?, [RevealPlan])
         case bind(Int32, [Int], [RevealPlan])
+        case loop(Int32, PropValue?, [RevealPlan])
         case none
     }
 
@@ -7210,7 +7211,6 @@ public final class LoomRuntime {
         func plan(_ i: Int32, depth: Int) -> RevealPlan {
             guard depth < 32 else { return .none }
             let node = nodes[Int(i)]
-            guard node.kind != .forEach else { return .none }
             let first = expressions.count
             let children = node.children.map { plan($0, depth: depth + 1) }
             let hasIDs = children.contains {
@@ -7223,6 +7223,11 @@ public final class LoomRuntime {
                 let condition = node.prop(.condition)
                 note(condition)
                 return .conditional(condition, children)
+            case .forEach:
+                guard hasIDs else { return .none }
+                let items = node.prop(.items)
+                note(items)
+                return .loop(i, items, children)
             case .bind:
                 guard hasIDs else { return .none }
                 guard resolveBindings else { return .view(nil, children) }
@@ -7267,6 +7272,21 @@ public final class LoomRuntime {
                 let found = children.contains { carries($0, &locals) }
                 locals.removeLast(locals.count - saved)
                 return found
+            case let .loop(i, items, children):
+                let base = Int(nodes[Int(i)].locals)
+                var row = Array(locals.prefix(base))
+                while row.count < base + 2 { row.append(.null) }
+                let list: Value
+                switch items {
+                case let .constant(v)?: list = v
+                case let .expr(x)?: list = eval(x, row)
+                default: return false
+                }
+                return (0..<itemCount(of: list)).contains { index in
+                    row[base] = item(of: list, at: index) ?? .null
+                    row[base + 1] = .int(index)
+                    return children.contains { carries($0, &row) }
+                }
             case let .view(prop, children):
                 switch prop {
                 case let .constant(v)?: if v.text == id { return true }
@@ -7278,7 +7298,10 @@ public final class LoomRuntime {
                 return false
             }
         }
-        for fe in only.map({ [$0] }) ?? lazyForEaches {
+        let lists = only.map { scope in
+            scope.isLazy ? [scope] : lazyForEaches.filter { sequence(first: $0, next: { $0.parent }).contains { $0 === scope } }
+        }
+        for fe in lists ?? lazyForEaches {
             guard let rows = fe.lazyRows else { continue }
             let node = nodes[Int(fe.node)]
             let items = forEachItems(fe, node: node)
