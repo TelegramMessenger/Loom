@@ -18,7 +18,7 @@ fn spread(plane: &[u8], columns: usize, reach: usize) -> Vec<u8> {
     for (padded, row) in levels[0].chunks_exact_mut(width).zip(plane.chunks_exact(columns)) {
         padded[reach..reach + columns].copy_from_slice(row);
     }
-    let half = |down: usize| (reach * (reach + 1) - down * down).isqrt();
+    let half_lut: Vec<usize> = (0..=reach).map(|down| (reach * (reach + 1) - down * down).isqrt()).collect();
     while 2 << (levels.len() - 1) <= 2 * reach + 1 {
         let (known, step) = (&levels[levels.len() - 1], 1 << (levels.len() - 1));
         let mut next = known.clone();
@@ -32,7 +32,7 @@ fn spread(plane: &[u8], columns: usize, reach: usize) -> Vec<u8> {
     let mut out = vec![0; plane.len()];
     for (y, out) in out.chunks_exact_mut(columns).enumerate() {
         for from in y.saturating_sub(reach)..(y + reach + 1).min(rows) {
-            let half = half(from.abs_diff(y));
+            let half = half_lut[from.abs_diff(y)];
             let level = (2 * half + 1).ilog2() as usize;
             let row = &levels[level][from * width..][..width];
             let (left, right) = (&row[reach - half..], &row[reach + half + 1 - (1 << level)..]);
@@ -46,6 +46,9 @@ fn spread(plane: &[u8], columns: usize, reach: usize) -> Vec<u8> {
 
 fn grown(plane: &[u8], columns: usize, radius: f32) -> Vec<f32> {
     let part = radius.fract();
+    if part == 0. {
+        return spread(plane, columns, radius as usize).into_iter().map(f32::from).collect();
+    }
     let [near, far] = [radius.floor(), radius.ceil()].map(|reach| spread(plane, columns, reach as usize));
     near.iter().zip(&far).map(|(near, far)| f32::from(*near) * (1. - part) + f32::from(*far) * part).collect()
 }
@@ -71,12 +74,14 @@ fn add(sums: &mut [f32], row: &[f32], share: f32) {
 
 fn soften(plane: &[f32], columns: usize, sigma: f32) -> Vec<f32> {
     let reach = (TAILS * sigma).ceil() as usize;
-    let weights: Vec<_> = (0..=2 * reach).map(|i| (-0.5 * ((i as f32 - reach as f32) / sigma).powi(2)).exp()).collect();
-    let total: f32 = weights.iter().sum();
-    let shares = || weights.iter().map(|weight| weight / total).enumerate();
+    let mut weights: Vec<_> = (0..=2 * reach).map(|i| (-0.5 * ((i as f32 - reach as f32) / sigma).powi(2)).exp()).collect();
+    let inv_total = 1. / weights.iter().sum::<f32>();
+    for weight in &mut weights {
+        *weight *= inv_total;
+    }
     let mut across = vec![0.; plane.len()];
     for (sums, row) in across.chunks_exact_mut(columns).zip(plane.chunks_exact(columns)) {
-        for (i, share) in shares() {
+        for (i, &share) in weights.iter().enumerate() {
             let (skip, start) = (reach.saturating_sub(i), i.saturating_sub(reach));
             if let (Some(sums), Some(row)) = (sums.get_mut(skip..), row.get(start..)) {
                 add(sums, row, share);
@@ -85,7 +90,7 @@ fn soften(plane: &[f32], columns: usize, sigma: f32) -> Vec<f32> {
     }
     let mut out = vec![0.; plane.len()];
     for (y, sums) in out.chunks_exact_mut(columns).enumerate() {
-        for (i, share) in shares() {
+        for (i, &share) in weights.iter().enumerate() {
             if let Some(row) = (y + i).checked_sub(reach).and_then(|from| across.get(from * columns..)?.get(..columns)) {
                 add(sums, row, share);
             }

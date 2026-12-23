@@ -171,25 +171,44 @@ pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Sh
     let lit = across.first().map_or(0, |first| first.0)..across.last().map_or(0, |last| last.0 + 1);
     let mut cells = vec![[0.; 4]; width * height];
     let mut lines = 0..0;
+    let mut row_weights = Vec::new();
+    const INV_255: f32 = 1. / 255.;
     for y in 0..height {
         let Some((top, bottom, part_y)) = span(y, step_y, h, py, ph, scale_y, rows) else { continue };
         lines = if lines.is_empty() { y } else { lines.start }..y + 1;
-        for (x, first, part, part_x) in &across {
+        row_weights.clear();
+        let sy_end = (bottom.ceil() as usize).min(rows);
+        row_weights.extend((top as usize..sy_end).map(|sy| (sy, overlap(top, bottom, sy))));
+        for &(x, first, ref part, part_x) in &across {
             let (mut sum, mut total) = ([0.; 4], 0.);
-            for sy in top as usize..(bottom.ceil() as usize).min(rows) {
-                let row = overlap(top, bottom, sy);
-                for (pixel, column) in source[sy * columns + first..].iter().zip(&weights[part.clone()]) {
-                    let weight = row * column;
-                    let pixel = pixel.map(f32::from);
-                    let alpha = if premultiplied { 1. } else { pixel[3] / 255. };
-                    for (i, part) in [alpha, alpha, alpha, 1.].into_iter().enumerate() {
-                        sum[i] += pixel[i] * part * weight;
+            let col_weights = &weights[part.clone()];
+            for &(sy, row) in &row_weights {
+                let row_pixels = &source[sy * columns + first..];
+                if premultiplied {
+                    for (pixel, &column) in row_pixels.iter().zip(col_weights) {
+                        let weight = row * column;
+                        sum[0] += f32::from(pixel[0]) * weight;
+                        sum[1] += f32::from(pixel[1]) * weight;
+                        sum[2] += f32::from(pixel[2]) * weight;
+                        sum[3] += f32::from(pixel[3]) * weight;
+                        total += weight;
                     }
-                    total += weight;
+                } else {
+                    for (pixel, &column) in row_pixels.iter().zip(col_weights) {
+                        let weight = row * column;
+                        let a = f32::from(pixel[3]);
+                        let scale = a * INV_255 * weight;
+                        sum[0] += f32::from(pixel[0]) * scale;
+                        sum[1] += f32::from(pixel[1]) * scale;
+                        sum[2] += f32::from(pixel[2]) * scale;
+                        sum[3] += a * weight;
+                        total += weight;
+                    }
                 }
             }
             if total > 0. {
-                cells[y * width + x] = sum.map(|v| v / total * part_x * part_y);
+                let factor = part_x * part_y / total;
+                cells[y * width + x] = [sum[0] * factor, sum[1] * factor, sum[2] * factor, sum[3] * factor];
             }
         }
     }
