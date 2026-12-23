@@ -197,10 +197,10 @@ struct Lexer {
         var j = from
         while j < chars.count {
             switch chars[j] {
-            case " ", "\t":
-                j += 1
             case ")", ",", "]", "}", ":", ";", "\n", "\r\n":
                 return true
+            case let c where c.isWhitespace:
+                j += 1
             case "/" where j + 1 < chars.count:
                 if chars[j + 1] == "/" { return true }
                 guard chars[j + 1] == "*" else { return false }

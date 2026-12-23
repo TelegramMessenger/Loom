@@ -95,6 +95,12 @@ final class ModifierLayoutEditTests: XCTestCase {
                        "Text(\"a\").font(.title) // big\n    .id(\"t\")\n    .padding(4)")
     }
 
+    func testLineCommentEndingInBlockTerminatorKeepsClosingBrace() throws {
+        let source = "VStack { Text(\"a\").id(\"t\") // was /* bold */\n    .padding(4) }"
+        XCTAssertEqual(try edit(source, "removeModifier", "padding"),
+                       "VStack { Text(\"a\").id(\"t\") // was /* bold */\n }")
+    }
+
     func testCommentAfterTheLastModifier() throws {
         XCTAssertEqual(try edit("Text(\"a\").id(\"t\")\n    .font(.title)\n    .padding(4) // inset\n", "removeModifier", "padding"),
                        "Text(\"a\").id(\"t\")\n    .font(.title)\n")

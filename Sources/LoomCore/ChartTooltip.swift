@@ -52,8 +52,11 @@ public struct ChartTooltip: Equatable {
 
     private static func rows(data: ChartData, type: ChartType, options: ChartOptions, visible: [Bool], index: Int) -> [Row] {
         let strings = options.strings
+        func sample(_ series: ChartSeries) -> Double {
+            index < series.values.count ? series.values[index] : 0
+        }
         if !options.currency.isEmpty, let first = data.series.first {
-            let amount = first.values[index]
+            let amount = sample(first)
             var rows = [Row(label: options.currency == "TON" ? strings.revenueTon : strings.revenueXtr,
                             value: ChartMath.formatCurrencyDetail(amount, currency: options.currency),
                             tone: .series(0), currency: options.currency)]
@@ -63,10 +66,22 @@ public struct ChartTooltip: Equatable {
             return rows
         }
         let shown = data.series.indices.filter { $0 < visible.count && visible[$0] }
-        let sum = shown.reduce(0.0) { $0 + max(0, data.series[$1].values[index]) }
-        var rows = shown.map { series in
-            let value = data.series[series].values[index]
-            let share = type == .percent && sum > 0 ? "\(Int((max(0, value) / sum * 100).rounded()))%" : ""
+        let samples = shown.map { series in
+            let value = sample(data.series[series])
+            return (series: series, value: value, positive: value.isFinite && value > 0 ? value : 0)
+        }
+        let sum = samples.reduce(0.0) { $0 + $1.positive }
+        let peak: Double
+        let percentTotal: Double
+        if type == .percent && !sum.isFinite {
+            peak = samples.reduce(0.0) { max($0, $1.positive) }
+            percentTotal = samples.reduce(0.0) { $0 + $1.positive / peak }
+        } else {
+            peak = 1
+            percentTotal = sum
+        }
+        var rows = samples.map { series, value, positive in
+            let share = type == .percent && percentTotal > 0 ? "\(Int((positive / peak / percentTotal * 100).rounded()))%" : ""
             return Row(share: share, label: data.series[series].name, value: ChartMath.formatDetailNumber(value), tone: .series(series))
         }
         if type == .stackedBars && shown.count > 1 {

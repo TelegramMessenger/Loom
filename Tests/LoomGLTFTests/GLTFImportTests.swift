@@ -354,6 +354,35 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(GLTFMath.safeInverse(flat), matrix_identity_float4x4)
     }
 
+    private func assertCardOffsetsSurviveScale(_ scale: Float) throws {
+        let inv = 1 / scale
+        var w = GLTFWriter()
+        let pos = w.floats([0, 0, 0, inv, 0, 0, 0, inv, 0], type: "VEC3")
+        let card = w.floats([0, 0, inv, 0, 0, inv], type: "VEC2")
+        let idx = w.uint16([0, 1, 2], type: "SCALAR")
+        w.meshes = [["primitives": [["attributes": ["POSITION": pos, "_CARD": card], "indices": idx]]]]
+        w.nodes = [["mesh": 0, "scale": [scale, scale, scale]]]
+        w.sceneNodes = [0]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        let cards = try XCTUnwrap(payload.meshes.first?.cards)
+        XCTAssertEqual(cards.count, 6)
+        XCTAssertTrue(cards.allSatisfy(\.isFinite))
+        XCTAssertEqual(cards[0], 0, accuracy: 1e-4)
+        XCTAssertEqual(cards[1], 0, accuracy: 1e-4)
+        XCTAssertEqual(cards[2], 1, accuracy: 1e-4)
+        XCTAssertEqual(cards[3], 0, accuracy: 1e-4)
+        XCTAssertEqual(cards[4], 0, accuracy: 1e-4)
+        XCTAssertEqual(cards[5], 1, accuracy: 1e-4)
+    }
+
+    func testCardOffsetsSurviveLargeNodeScaleOverflow() throws {
+        try assertCardOffsetsSurviveScale(1e14)
+    }
+
+    func testCardOffsetsSurviveTinyNodeScaleUnderflow() throws {
+        try assertCardOffsetsSurviveScale(1e-16)
+    }
+
     func testMatrixNodesDecompose() throws {
         var w = triangleWriter()
         let q = simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1))
@@ -505,6 +534,29 @@ final class GLTFImportTests: XCTestCase {
         w.bin.append(contentsOf: [1, 2, 3])
         doc = w.document(bufferURI: "data:application/octet-stream,abc")
         expectError(json(doc), isUnsupported)
+    }
+
+    func testExternalResourcesRejectPercentEncodedTraversalSchemesAndMalformedEscapes() {
+        let w = triangleWriter()
+        let bin = w.bin
+        var resolved = 0
+        var opts = GLTFImportOptions.standard
+        opts.resolveURI = { _ in
+            resolved += 1
+            return bin
+        }
+        for bad in [
+            "%2e%2e%5csecret.bin",
+            "%5c%5chost%5cshare",
+            "C%3a/Windows/win.ini",
+            "file%3a/etc/passwd",
+            "mesh%00.bin",
+            "a/%2e%2e/%ZZ",
+        ] {
+            let doc = w.document(bufferURI: bad)
+            expectError(json(doc), options: opts, isMalformed)
+        }
+        XCTAssertEqual(resolved, 0)
     }
 
     func testTrustLimitsApply() throws {

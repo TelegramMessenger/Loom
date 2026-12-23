@@ -658,11 +658,12 @@ public enum LoomStandardLibrary {
             let resume = resumes(args, call, restartIndex: 2)
             var count = resume ? max(0, call.current.asInt ?? 0) : 0
             if !resume { emit(.int(0)) }
-            guard running, limit == 0 || count < limit else { return {} }
+            let cap = limit > 0 ? limit : Int.max
+            guard running, count < cap else { return {} }
             return clock(intervalMs: args.first?.asDouble ?? 1000, aligned: false) {
                 count += 1
                 emit(.int(count))
-                return limit == 0 || count < limit
+                return count < cap
             }
         }
         l.implement("motion.springRemaining") { args in
@@ -773,14 +774,15 @@ public enum LoomStandardLibrary {
         l.implementSource("time.frame") { args, call, emit in
             let running = args.count > 2 ? args[2].isTruthy : true
             let resume = resumes(args, call, restartIndex: 1)
-            var elapsed = resume ? max(0, call.current.asDouble ?? 0) : 0
+            var elapsed = resume ? max(0, call.current.asFiniteDouble ?? 0) : 0
             if !resume { emit(.int(0)) }
             let exact = args.count > 3 ? args[3].isTruthy : false
             guard running, let driver = call.origin as? LoomFrameDriver else { return {} }
             return driver.loomFrames(maxFps: args.first?.asDouble ?? 0) { dt in
                 guard dt > 0 else { return }
                 elapsed += min(dt, 0.25) * 1000
-                emit(exact ? .double(elapsed) : .int(Int(elapsed.rounded())))
+                let rounded = elapsed.rounded()
+                emit(exact ? .double(elapsed) : .int(rounded < Double(Int.max) ? Int(rounded) : Int.max))
             }
         }
         l.implement("format.dateTime") { args in

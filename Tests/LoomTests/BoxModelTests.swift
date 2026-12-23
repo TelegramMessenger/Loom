@@ -187,6 +187,12 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "a").frame.width, 80)
     }
 
+    func testPercentBeforeNonBreakingSpace() throws {
+        let doc = try LoomCompiler.compile("state width = 50%\u{a0}\nText(str(17%\u{a0}5))")
+        XCTAssertEqual(doc.state[0].initial, .string("50%"))
+        XCTAssertEqual(LoomRuntime(document: doc).root.style.text, "2")
+    }
+
     func testPercentIsNotModulo() throws {
         let doc = try LoomCompiler.compile("state a = 7\nstate b = 50%\nText(\"\\(a % 4) \\(a %4)\").frame(width: 10%)")
         XCTAssertEqual(doc.state[1].initial, .string("50%"))

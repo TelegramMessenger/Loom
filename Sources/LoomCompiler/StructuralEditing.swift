@@ -50,7 +50,8 @@ extension LoomElementSource {
     }
 
     private func separating(_ code: String, from next: String, indent: String) -> String {
-        guard let comment = LoomSyntax.lexed(code).comments.last, comment.1 == code.utf16.count, !code.hasSuffix("*/"),
+        guard let comment = LoomSyntax.lexed(code).comments.last, comment.1 == code.utf16.count,
+              (code as NSString).substring(with: NSRange(location: comment.0, length: 2)) == "//",
               !next.prefix(while: { !$0.isNewline }).allSatisfy(\.isWhitespace) else { return code }
         return code + lineEnding + indent
     }

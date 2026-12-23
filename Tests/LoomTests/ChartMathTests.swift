@@ -105,6 +105,65 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.pieSlices(data: chart, visible: [true, true], range: 0...1, selectedIndex: 1).map(\.sum), [2, 20])
     }
 
+    func testPieSlicesHandleOverflowingSumsNonFiniteValuesAndShortSeries() {
+        let pair = ChartData(x: [0], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [1e308]),
+            ChartSeries(id: "b", name: "B", color: nil, darkColor: nil, values: [1e308]),
+        ])
+        let pairSlices = ChartMath.pieSlices(data: pair, visible: [true, true], range: 0...1)
+        XCTAssertEqual(pairSlices.count, 2)
+        XCTAssertEqual(pairSlices.map(\.percentText), ["50%", "50%"])
+        XCTAssertEqual(pairSlices[0].fraction, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(pairSlices[1].fraction, 0.5, accuracy: 1e-9)
+
+        let overflowingSingle = ChartData(x: [0, 1], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [1e308, 1e308]),
+        ])
+        let singleSlices = ChartMath.pieSlices(data: overflowingSingle, visible: [true], range: 0...1)
+        XCTAssertEqual(singleSlices.count, 1)
+        XCTAssertEqual(singleSlices[0].percentText, "100%")
+        XCTAssertEqual(singleSlices[0].fraction, 1.0, accuracy: 1e-9)
+
+        let weighted = ChartData(x: [0], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [1e100]),
+            ChartSeries(id: "b", name: "B", color: nil, darkColor: nil, values: [3e100]),
+        ])
+        let weightedSlices = ChartMath.pieSlices(data: weighted, visible: [true, true], weights: [1e308, 1e308], range: 0...1)
+        XCTAssertEqual(weightedSlices.map(\.percentText), ["25%", "75%"])
+
+        let nonFinite = ChartData(x: [0, 1], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [.infinity, 10]),
+        ])
+        let nonFiniteSlices = ChartMath.pieSlices(data: nonFinite, visible: [true], range: 0...1)
+        XCTAssertEqual(nonFiniteSlices.count, 1)
+        XCTAssertEqual(nonFiniteSlices[0].sum, 10)
+        XCTAssertEqual(nonFiniteSlices[0].percentText, "100%")
+
+        let short = ChartData(x: [0, 1, 2], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [10]),
+        ])
+        let shortSlices = ChartMath.pieSlices(data: short, visible: [true], range: 0...1)
+        XCTAssertEqual(shortSlices.count, 1)
+        XCTAssertEqual(shortSlices[0].sum, 10)
+        XCTAssertEqual(shortSlices[0].percentText, "100%")
+    }
+
+    func testPieSlicesPreserveFiniteWeightedSumWhenWeightReducesOverflow() {
+        let data = ChartData(x: [0, 1], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [1e308, 1e308]),
+            ChartSeries(id: "b", name: "B", color: nil, darkColor: nil, values: [1e308, 1e308]),
+        ])
+        let slices = ChartMath.pieSlices(data: data, visible: [true, true], weights: [0.5, 0.5], range: 0...1)
+        XCTAssertEqual(slices.count, 2)
+        XCTAssertTrue(slices[0].sum.isFinite)
+        XCTAssertTrue(slices[1].sum.isFinite)
+        XCTAssertEqual(slices[0].sum, 1e308, accuracy: 1e299)
+        XCTAssertEqual(slices[1].sum, 1e308, accuracy: 1e299)
+        XCTAssertEqual(slices.map(\.percentText), ["50%", "50%"])
+        XCTAssertEqual(slices[0].fraction, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(slices[1].fraction, 0.5, accuracy: 1e-9)
+    }
+
     func testBlockMinMaxMatchesBruteForceOnTenThousandPoints() {
         let count = 10_000
         var values: [Double] = []
@@ -138,6 +197,22 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(samples, [0, 2, 3, 5, 6, 8, 9])
         ChartMath.pixelColumnSamples(x: x, y: y, window: 2..<5, lowerX: 0, upperX: 2, columns: 8, into: &samples)
         XCTAssertEqual(samples, [2, 3, 4])
+    }
+
+    func testPixelColumnSamplersHandleNaNXWithoutTrapping() {
+        let x = [0.0, 0.5, .nan, 1.5, 2.0]
+        let y = [1.0, 2.0, 3.0, 4.0, 5.0]
+        var samples: [Int] = []
+        ChartMath.pixelColumnSamples(x: x, y: y, window: x.indices, lowerX: 0, upperX: 2, columns: 2, into: &samples)
+        XCTAssertEqual(samples.first, 0)
+        XCTAssertEqual(samples.last, 4)
+        XCTAssertTrue(zip(samples, samples.dropFirst()).allSatisfy(<))
+
+        var runs: [Range<Int>] = []
+        ChartMath.pixelColumnRuns(x: x, window: x.indices, lowerX: 0, upperX: 2, columns: 2, into: &runs)
+        XCTAssertEqual(runs.first?.lowerBound, 0)
+        XCTAssertEqual(runs.last?.upperBound, 5)
+        XCTAssertTrue(zip(runs, runs.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
     }
 
     func testLineDecimationClipsUnequalArraysWithExtremeBucketCounts() {
