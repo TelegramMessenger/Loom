@@ -1317,7 +1317,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let field = painter.field else { return }
         settle(field)
         let at = spot(e, field, p)
-        if !field.edit.selection.contains(at.offset) { field.place(at) }
+        let local = window(e).inverse?.apply(p) ?? .zero
+        let onSelection = FieldLayout(e, type, field: field, texts: painter.texts).rects(field.edit.selection).contains { $0.contains(local) }
+        if !onSelection, !field.edit.selection.contains(at.offset) { field.place(at) }
         onFieldSync?(field, true)
         let edit = field.edit
         var enabled: Set<EditMenu.Command> = [.paste]
