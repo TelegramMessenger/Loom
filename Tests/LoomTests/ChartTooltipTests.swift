@@ -57,6 +57,21 @@ final class ChartTooltipTests: XCTestCase {
         XCTAssertEqual(tooltip(.step, ["dualAxis": .bool(true)])?.title, ChartMath.formatDetailDate(1))
     }
 
+    func testTitleFollowsTheHorizontalFormat() {
+        let days = ChartData(x: [1_704_067_200, 1_704_153_600], series: [
+            ChartSeries(id: "a", name: "Views", color: nil, darkColor: nil, values: [30, 10])
+        ])
+        let date = ChartMath.formatDetailDate(1_704_153_600)
+        for format in ["auto", "day"] {
+            let step = ChartTooltip(data: days, type: .step, options: options(["xFormat": .string(format)]), visible: [true], zoomed: false, index: 1)
+            XCTAssertEqual(step?.title, date, format)
+        }
+        let hours: [String: Value] = ["xFormat": "timeOfDay"]
+        XCTAssertEqual(tooltip(.line, hours, index: 1)?.title, "2:00")
+        XCTAssertEqual(tooltip(.bars, hours, zoomed: true)?.title, "1:00")
+        XCTAssertEqual(tooltip(.step, ["xFormat": "timeOfDay", "dualAxis": true], zoomed: true, index: 1)?.title, "2:00")
+    }
+
     func testArrowMarksChartsThatOpenOnClick() {
         XCTAssertEqual(tooltip(.line)?.showsArrow, false)
         XCTAssertEqual(tooltip(.line, ["zoomable": .bool(true)])?.showsArrow, true)

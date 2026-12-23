@@ -31,11 +31,12 @@ public struct ChartTooltip: Equatable {
         guard data.x.indices.contains(index) else { return nil }
         let rows = Self.rows(data: data, type: type, options: options, visible: visible, index: index)
         guard !rows.isEmpty else { return nil }
-        if type == .step && !options.dualAxis, let hour = Int(exactly: data.x[index].rounded(.towardZero)) {
-            title = "\(hour):00"
-        } else {
-            title = ChartMath.formatDetailDate(data.x[index], zoomed: zoomed)
-        }
+        let format = type == .step && !options.dualAxis
+            ? ChartMath.resolvedXFormat(options.xFormat, x: data.x, stepInterval: data.stepInterval)
+            : options.xFormat
+        title = format == .timeOfDay
+            ? ChartMath.formatXLabel(data.x[index], format: format)
+            : ChartMath.formatDetailDate(data.x[index], zoomed: zoomed)
         self.rows = rows
         showsArrow = !zoomed && (options.zoomable || (type == .percent && options.zoomToPie))
         showsShares = type == .percent
