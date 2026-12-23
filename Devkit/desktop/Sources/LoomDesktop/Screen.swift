@@ -454,7 +454,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if spoiler(at: p) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, name.isEmpty, e.style.selectable, type.placed(e).covers(local) { return loom_cursor(2) }
-        let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
+        let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "openHand": 1, "closedHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
         loom_cursor(kinds[name] ?? 0)
     }
 
@@ -650,6 +650,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let e = painter.presses.target {
             if held { painter.presses.track(inside: hit(p, { $0 === e }) != nil, at: clock.now) } else { painter.presses.end(at: clock.now) }
         }
+        if !held {
+            painter.pressed = nil
+        } else if let e = painter.pressed {
+            painter.leftPress = hit(p) { $0 === e } == nil ? e : nil
+        }
         hover(p)
     }
 
@@ -826,6 +831,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         exitChild(at: point)
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
+        painter.leftPress = painter.pressed
         painter.swipes.lift(cancelled: true)
         hover(nil, leavingAt: point)
     }
@@ -879,6 +885,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         cancelLongPress()
         buttonPressCancelled = false
+        (painter.pressed, painter.leftPress) = (nil, nil)
         painter.presses.end(at: clock.now)
         release(at: pressedPoint)
         pressedPoint = p
