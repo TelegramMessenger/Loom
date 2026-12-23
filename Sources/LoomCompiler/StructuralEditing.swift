@@ -21,14 +21,17 @@ extension LoomElementSource {
         return String(text(start..<position).prefix { $0 == " " || $0 == "\t" })
     }
 
-    private func reindent(_ node: Node, to prefix: String) -> String {
-        let original = indent(node.range.lowerBound)
+    func indent(_ node: Node) -> String { indent(node.range.lowerBound) }
+
+    func reindent(_ node: Node, range: Range<Int>? = nil, to prefix: String) -> String {
+        let original = indent(node), range = range ?? node.range
+        guard prefix != original else { return text(range) }
         let strings = tokens.filter {
             guard case .string = $0.kind else { return false }
-            return node.range.contains($0.loc.offset)
+            return range.contains($0.loc.offset)
         }
-        var offset = node.range.lowerBound
-        return text(node.range).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).enumerated().map { i, line in
+        var offset = range.lowerBound
+        return text(range).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).enumerated().map { i, line in
             let start = offset
             offset += line.utf16.count + 1
             if i == 0 || line.isEmpty || line == "\r" || strings.contains(where: { $0.loc.offset < start && start < $0.end }) { return line }
@@ -49,13 +52,13 @@ extension LoomElementSource {
         return bounds + [isOnItsOwnLine ? lineEnd(node.range.upperBound) : node.range.upperBound]
     }
 
-    func modifierTexts(_ node: Node) throws -> [String] {
+    func modifierTexts(_ node: Node, indentedBy prefix: String) throws -> [String] {
         let bounds = try modifierBounds(node)
-        return zip(bounds, bounds.dropFirst()).map { text($0..<$1) }
+        return zip(bounds, bounds.dropFirst()).map { reindent(node, range: $0..<$1, to: prefix) }
     }
 
     func replacingModifier(at index: Int, of target: Node, with item: String) throws -> String {
-        var modifiers = try modifierTexts(target)
+        var modifiers = try modifierTexts(target, indentedBy: indent(target))
         modifiers[index] = item
         return try joining(modifiers, of: target, bounds: modifierBounds(target))
     }
@@ -81,8 +84,7 @@ extension LoomElementSource {
             following[name] = count - 1
             position = i
         }
-        let previous = try old.modifierBounds(prior)
-        let item = old.text(previous[index]..<previous[index + 1])
+        let item = try old.modifierTexts(prior, indentedBy: indent(target))[index]
         let point = try modifierBounds(target)[position]
         let prefix = target.range.lowerBound..<point
         let line = source.lineRange(for: NSRange(location: point, length: 0))

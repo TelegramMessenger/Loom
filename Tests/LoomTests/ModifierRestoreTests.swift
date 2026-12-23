@@ -71,6 +71,29 @@ final class ModifierRestoreTests: XCTestCase {
         """)
     }
 
+    func testRestoredLinesFollowTheViewToItsNewDepth() throws {
+        let prior = """
+        VStack {
+            HStack {
+                Text(\"\"\"
+          raw
+        \"\"\")
+            }
+            .id("t")
+            .onTap {
+                emit("tap")
+            }
+        }
+        """
+        let deeper = try LoomElementSource.edit(prior, ["op": "wrap", "element": "t", "container": "ZStack"])
+        let changed = deeper.replacingOccurrences(of: "raw", with: "new").replacingOccurrences(of: "tap", with: "press")
+        let untapped = try LoomElementSource.edit(deeper, ["op": "removeModifier", "element": "t", "modifier": "onTap"])
+        XCTAssertEqual(try LoomElementSource.edit(changed, ["op": "restore", "element": "t", "prior": prior]), deeper)
+        XCTAssertEqual(try restore("onTap", in: changed, from: prior), deeper.replacingOccurrences(of: "raw", with: "new"))
+        XCTAssertEqual(try restore("content", in: changed, from: prior), deeper.replacingOccurrences(of: "tap", with: "press"))
+        XCTAssertEqual(try restore("onTap", in: untapped, from: prior), deeper)
+    }
+
     func testRestoreKeepsAmbiguousPropertiesAnError() {
         let once = #"Rect().id("t").padding(4)"#
         let twice = once + ".padding(6)"
