@@ -35,6 +35,8 @@ mod media;
 mod monitors;
 #[cfg(target_os = "windows")]
 mod network;
+#[cfg(target_os = "linux")]
+mod parent;
 mod pinch;
 mod pointer;
 #[cfg(target_os = "linux")]
