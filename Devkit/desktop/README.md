@@ -163,7 +163,7 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 `.transition(...)` plays `fade`, `grow` and `shrink` with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place until its exit ends, without taking input or space in the layout.
 
-Not played: the spring, bounce, soft, pop and slide kinds, the `spring` curve, offsets, `blur`, `below`, views with `matchedGeometry` and views in lazy lists. They appear and go at once. An animated update doesn't fade views without a transition.
+Not played: the spring, bounce, soft, pop and slide kinds, the `spring` curve, offsets, `blur`, `below`, and views in lazy lists. They appear and go at once. An animated update doesn't fade views without a transition.
 
 ## Telegram screens
 
@@ -227,6 +227,10 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 - A view in the air keeps its own `transform(matrix:)` and those of the views and documents around it, so it looks the same when it lands. In LoomUI it keeps only its own while it flies.
 - Each window has its own flights. A view never flies into another window, and a window that closes ends its flights.
 - A flight ends with a frame. In a window that draws none, such as a minimized one, it stays until the next frame. There is no notification that a flight has changed.
+
+## Shared elements
+
+A view with `.matchedGeometry("id")` moves out of the view with the same id that the update removed: its place, size and corners start from what was on the screen and follow the view's `.animation(...)`, or the curve of the update. A move that is interrupted goes on from where it is. A view that moves this way plays no enter transition, and the old one no exit. Clicks and screen readers use the new place at once, and Reduce Motion shows it there. For a view that goes to another document, see [flights](#flights-between-documents).
 
 ## Blending
 
