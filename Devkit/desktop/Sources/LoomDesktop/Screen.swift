@@ -1093,7 +1093,7 @@ final class Screen: LoomRuntimeDelegate {
         if painter.menu != nil { return nil }
         if let child = child(p) { return child.holdDelay(child.local(p)) }
         if !onLink(p), let e = hit(p, Self.interactive)?.element, e.style.onLongPress != nil { return e.style.longPressDelay ?? 0.35 }
-        return hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled })?.element.style.onMenu == nil ? nil : 0.5
+        return hit(p, { $0.style.onMenu != nil || Field.takes($0) && !KeyEntry.holds($0) && !$0.style.disabled })?.element.style.onMenu == nil ? nil : 0.5
     }
 
     func hold(_ p: CGPoint) {

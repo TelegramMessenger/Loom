@@ -175,7 +175,7 @@ final class Painter {
         if let swipe { paint(swipe, under: e, on: beside, at: c.t) }
         defer { if let swipe { paint(swipe, beside) } }
         if let press = presses.current(e, at: time) {
-            let x = Double(frame.width) / 2, y = Double(frame.height) / 2
+            let anchor = e.style.transformAnchor, x = Double(frame.width * anchor.x), y = Double(frame.height * anchor.y)
             c.t = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(c.t)
             if press.isMoving { again(1.0 / 60) }
         }

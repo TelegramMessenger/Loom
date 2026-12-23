@@ -74,6 +74,13 @@ final class PressScaleTests: XCTestCase {
         XCTAssertEqual(drawn["face"], rest)
     }
 
+    func testAPressScalesAroundTheAnchor() throws {
+        let screen = try open(button(".anchor(.topLeading).onTap { }"))
+        down(screen)
+        XCTAssertEqual(try scale(screen, 1), 0.5)
+        XCTAssertEqual(drawn["face"], CGRect(x: 60, y: 30, width: 50, height: 20))
+    }
+
     func testAClickShorterThanAFrameStillShowsTheReturn() throws {
         let screen = try open(button(".onTap { }"))
         down(screen)
