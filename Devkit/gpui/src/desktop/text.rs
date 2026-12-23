@@ -18,6 +18,7 @@ use unicode_bidi::{BidiInfo, Level, ParagraphBidiInfo, ParagraphInfo};
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
 const RASTER_STEPS: f32 = 8.;
+const EMOJI_STEPS: f32 = 2.;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -1304,7 +1305,7 @@ impl Block {
                         let style = s.style(glyph.index);
                         let gx = s.x + f32::from(glyph.position.x);
                         let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
-                        let side = raster_size(style.size * scale, zooms, device);
+                        let side = raster_size(style.size * scale, zooms, if glyph.is_emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
                         let color = ink.unwrap_or(style.color).opacity(opacity);
                         let result = if !glyph.is_emoji {
                             window.paint_glyph(spot(origin, side, device), run.font_id, glyph.id, side, color)
@@ -1323,8 +1324,8 @@ impl Block {
     }
 }
 
-fn raster_size(size: f32, zooms: bool, device: f32) -> Pixels {
-    let steps = device * RASTER_STEPS;
+fn raster_size(size: f32, zooms: bool, steps: f32, device: f32) -> Pixels {
+    let steps = device * steps;
     px(if zooms { (size * steps).round().max(1.) / steps } else { size })
 }
 
@@ -1882,15 +1883,15 @@ mod tests {
             let mut sizes = vec![];
             for step in 0..=300 {
                 let exact = 14. * (1. - step as f32 / 10_000.);
-                assert_eq!(raster_size(exact, false, device), px(exact));
-                let size = raster_size(exact, true, device);
+                assert_eq!(raster_size(exact, false, RASTER_STEPS, device), px(exact));
+                let size = raster_size(exact, true, RASTER_STEPS, device);
                 assert!((f32::from(size) - exact).abs() * device < 0.0626, "{size} instead of {exact} at {device}");
                 sizes.push(size);
             }
             sizes.dedup();
             assert!(sizes.len() < 10, "{} sizes at {device}", sizes.len());
         }
-        assert!(raster_size(0.001, true, 1.) > px(0.));
+        assert!(raster_size(0.001, true, RASTER_STEPS, 1.) > px(0.));
     }
 
     #[test]
@@ -2753,11 +2754,12 @@ mod painted_emoji_tests {
         text: &'static CStr,
         color: u32,
         opacity: f32,
+        zoom: Option<f32>,
     }
 
     impl Render for Label {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let Label { text, color, opacity } = *self;
+            let Label { text, color, opacity, zoom } = *self;
             let paint = move |_, _, window: &mut Window, _: &mut gpui::App| {
                 install(window.text_system().clone());
                 loom_text_begin();
@@ -2765,7 +2767,7 @@ mod painted_emoji_tests {
                 loom_text_line(0, u32::MAX, false, 0, 0);
                 let id = loom_text_end();
                 if let Some(block) = block(id) {
-                    block.paint(0, 4., 28., 1., false, opacity, None, window);
+                    block.paint(0, 4., 28., zoom.unwrap_or(1.), zoom.is_some(), opacity, None, window);
                 }
                 loom_text_free(id);
             };
@@ -2774,12 +2776,15 @@ mod painted_emoji_tests {
     }
 
     fn pixels(text: &'static CStr, color: u32, opacity: f32) -> Vec<u8> {
+        shot(Label { text, color, opacity, zoom: None })
+    }
+
+    fn shot(label: Label) -> Vec<u8> {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
             Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
-        let label = Label { text, color, opacity };
         let window = cx.open_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
@@ -2791,6 +2796,14 @@ mod painted_emoji_tests {
         assert_ne!(pixels(c"👋", 0xff, 1.), blank);
         let hidden = [pixels(c"👋", 0, 1.), pixels(c"👋", 0xff, 0.)];
         assert_eq!(hidden.map(|shown| shown != blank), [false, false]);
+    }
+
+    #[test]
+    fn the_emoji_of_a_zooming_text_change_every_half_pixel() {
+        let zoomed = |scale| shot(Label { text: c"👋", color: 0xff, opacity: 1., zoom: Some(scale) });
+        let picture = zoomed(1.);
+        assert!(zoomed(1.005) == picture);
+        assert!(zoomed(1.03) != picture);
     }
 
     #[test]
