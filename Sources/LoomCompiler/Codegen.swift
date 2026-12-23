@@ -197,7 +197,13 @@ public enum LoomCompiler {
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
-        var document = try gen.run(sourceIsModule: sourceIsModule)
+        var document: Document
+        do {
+            document = try gen.run(sourceIsModule: sourceIsModule)
+        } catch let error as CompileError where error.isViewlessModule {
+            if let warnings { (lexer.warnings + parser.warnings).forEach(warnings) }
+            throw error
+        }
         gen.recorder.symbols.documentFunctions = gen.documentFunctionTable()
         document.symbols = gen.recorder.symbols
         if trust < .app {
