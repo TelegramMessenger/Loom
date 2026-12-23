@@ -1672,11 +1672,11 @@ public enum VM {
     }
 
     static func colorValue(_ args: ValueBuffer) -> Value {
-        guard let first = args.first, let base = ColorRef(first) else { return .null }
+        guard let first = args.first, let base = ColorRef.operand(first) else { return .null }
         var c = base
         var rest = args.dropFirst()
         if let second = rest.first, case .string = second {
-            guard let dark = ColorRef(second) else { return .null }
+            guard let dark = ColorRef.operand(second) else { return .null }
             c = .themed(base, dark)
             rest = rest.dropFirst()
         }

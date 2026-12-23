@@ -50,6 +50,14 @@ final class StandardLibraryTests: XCTestCase {
         }
     }
 
+    func testClearIsAColorInPairsAndBlends() throws {
+        XCTAssertEqual(ColorRef(try eval("color(light: .white, dark: .clear)")), .themed(.token("white"), .rgba(0)))
+        XCTAssertEqual(ColorRef(try eval("color(light: .clear, dark: .white, opacity: 0.5)")), .themed(.rgba(0), .alpha(.token("white"), 0.5)))
+        XCTAssertEqual(ColorRef(try eval("color(.clear, opacity: 0.5)")), .rgba(0))
+        XCTAssertEqual(ColorRef(try eval("mixColors(.clear, .accent, 0.25)")), .mixColors(.rgba(0), .token("accent"), 0.25))
+        XCTAssertEqual(ColorRef(try eval("mixColors(.accent, .clear, 0.25, \"hsb\")")), .mixHSB(.token("accent"), .rgba(0), 0.25))
+    }
+
     func testCallLabelsPreserveOrdinaryArgumentsAndOrderColorChannels() throws {
         XCTAssertEqual(try eval(#"substring("abcd", from: 1, to: 3,)"#), .string("bc"))
         for name in ["color", "colour"] {

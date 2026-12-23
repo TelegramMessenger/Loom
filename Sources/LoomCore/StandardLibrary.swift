@@ -314,7 +314,7 @@ extension VM {
             guard let name = first.asString, !name.isEmpty else { return .null }
             return imageSizeValue(env?.imageSize(name))
         case .mixColors:
-            guard args.count == 3 || args.count == 4, let from = ColorRef(first), let to = ColorRef(second), let fraction = args[2].asDouble, fraction.isFinite else { return .null }
+            guard args.count == 3 || args.count == 4, let from = ColorRef.operand(first), let to = ColorRef.operand(second), let fraction = args[2].asDouble, fraction.isFinite else { return .null }
             let hsb = args.count == 4 && args[3] == .string("hsb")
             let text = ColorRef.mixedGenericRGB(from, to, fraction, hsb: hsb).string
             return text.utf8.count <= ColorRef.maxMixedLength ? .string(text) : .null
