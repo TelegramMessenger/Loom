@@ -420,7 +420,7 @@ final class Renderer {
 
     func adopt(_ w: GlassWaveLayer) {
         glassWaves.add(w)
-        w.frameDriver = hostView as? LoomFrameDriver
+        w.state.frameDriver = hostView as? LoomFrameDriver
         w.visible = fireTimersVisible
     }
 
