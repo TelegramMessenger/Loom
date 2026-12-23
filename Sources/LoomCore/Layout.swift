@@ -885,6 +885,11 @@ public final class LayoutEngine {
         return mainAvail
     }
 
+    private static func takesShare(_ c: Element, vertical: Bool) -> Bool {
+        guard let box = c.storedStyle.layoutBox, let share = vertical ? box.height : box.width else { return false }
+        return share < 1
+    }
+
     private func arrange(_ e: Element, _ inner: CGSize, place: Bool, fixed: Bool = false, range: inout MeasureWidthRange, previousWidth: CGFloat = 0, previousHeight: CGFloat = 0) -> CGSize {
         let padding = e.storedStyle.padding
         let origin = CGPoint(x: padding.leading, y: padding.top)
@@ -1139,6 +1144,8 @@ public final class LayoutEngine {
             sizes[i] = cs
             size.width = max(size.width, cs.width)
             size.height = max(size.height, cs.height)
+            if inner.width.isFinite, LayoutEngine.takesShare(c, vertical: false) { size.width = max(size.width, inner.width) }
+            if inner.height.isFinite, LayoutEngine.takesShare(c, vertical: true) { size.height = max(size.height, inner.height) }
         }
         if !place, size.width < inner.width, inner.width.isFinite, LayoutEngine.canNarrowBox(e, children, inner.width) {
             range = .narrower
@@ -1445,6 +1452,7 @@ public final class LayoutEngine {
             let answer = size(child, inner)
             width = max(width, answer.width)
             height += answer.height
+            if inner.width.isFinite, LayoutEngine.takesShare(child, vertical: false) { width = max(width, inner.width) }
         }
         if width < inner.width, inner.width.isFinite, LayoutEngine.canNarrowBox(e, children, inner.width) {
             range = .narrower
@@ -1747,6 +1755,7 @@ public final class LayoutEngine {
         while j < count {
             sum += main(sizes[j])
             cross = max(cross, vertical ? sizes[j].width : sizes[j].height)
+            if crossAvail.isFinite, LayoutEngine.takesShare(children[j], vertical: !vertical) { cross = max(cross, crossAvail) }
             j += 1
         }
         if mainAvail.isFinite { used = totalSpacing + sum }
@@ -2329,6 +2338,7 @@ public final class LayoutEngine {
             x += s.width + spacing
             lineH = max(lineH, s.height)
             maxW = max(maxW, x - spacing)
+            if inner.width.isFinite, LayoutEngine.takesShare(c, vertical: false) { maxW = max(maxW, inner.width) }
         }
         return CGSize(width: maxW, height: y + lineH)
     }

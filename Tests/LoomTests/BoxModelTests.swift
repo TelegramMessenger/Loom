@@ -282,6 +282,29 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "b").frame.width, 75)
     }
 
+    func testPercentInNestedContainersIsTakenOnce() throws {
+        let root = try layout("""
+        VStack(spacing: 0, alignment: .leading) {
+            VStack(spacing: 0, alignment: .leading) {
+                VStack(spacing: 0, alignment: .leading) { Rect().frame(width: "50%", height: 10).id("column") }
+            }
+            ZStack(alignment: .topLeading) { Rect().frame(width: "25%", height: 10).id("layer") }
+            Wrap(spacing: 10) {
+                Rect().frame(width: "40%", height: 10).id("first")
+                Rect().frame(width: "40%", height: 10).id("second")
+            }
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0, alignment: .top) { Rect().frame(width: 10, height: "50%").id("row") }
+            }.frame(height: 80)
+        }
+        """, CGSize(width: 400, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "column").frame.width, 200)
+        XCTAssertEqual(find(root, "layer").frame.width, 100)
+        XCTAssertEqual(find(root, "first").frame.width, 160)
+        XCTAssertEqual(find(root, "second").frame.origin, CGPoint(x: 170, y: 0))
+        XCTAssertEqual(find(root, "row").frame.height, 40)
+    }
+
     func testPercentFromAnExpression() throws {
         let root = try layout("""
         state p = 40
