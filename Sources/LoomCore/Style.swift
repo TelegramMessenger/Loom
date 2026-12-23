@@ -2927,7 +2927,7 @@ public struct Style: Hashable {
                 font.monospaced = false
                 font.digits = true
             } else {
-                font.monospaced = v.isTruthy
+                font.monospaced = v == .null ? nil : v.isTruthy
                 font.digits = nil
             }
         }
