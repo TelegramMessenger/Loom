@@ -226,3 +226,20 @@ pub extern "C" fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) 
         s.raster(color, FillRule::Winding, Some(style));
     });
 }
+
+#[cfg(test)]
+mod dash_tests {
+    use super::*;
+
+    #[test]
+    fn a_dashed_stroke_leaves_its_gaps_empty() {
+        stage(|s| s.begin([100, 40], 1.));
+        loom_path_begin();
+        loom_path_move(0., 10.);
+        loom_path_line(40., 10.);
+        loom_path_dash(10.);
+        loom_path_stroke(0xff, 4., 0, 0);
+        let row = stage(|s| [5, 15, 25].map(|x| s.atlas[SIDE + x]));
+        assert_eq!(row, [255, 0, 255]);
+    }
+}
