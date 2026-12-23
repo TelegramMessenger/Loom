@@ -25,4 +25,27 @@ extension Screen {
         let shown = reach.visibleFrame
         return CGPoint(x: shown.midX, y: shown.midY)
     }
+
+    func fill(_ id: String, _ text: String) -> Bool {
+        var found: Element?
+        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
+        guard let found, Field.takes(found), !found.style.disabled else { return false }
+        let value = Value.string(found.style.text + text)
+        if found.style.binding != nil {
+            runtime.writeBinding(found, value)
+        } else if let action = found.style.onChange {
+            runtime.perform(action: action, on: found, arguments: [value])
+        } else {
+            return false
+        }
+        return true
+    }
+
+    func scrollFirst(by distance: Double) {
+        var found: Element?
+        runtime.root.forEachDescendant { if found == nil, $0.kind.isScroll { found = $0 } }
+        guard let found, found.kind == .scroll else { return }
+        found.scrollOffset.y = min(found.maxScrollOffset, max(0, found.scrollOffset.y + CGFloat(distance)))
+        found.invalidateLayout()
+    }
 }

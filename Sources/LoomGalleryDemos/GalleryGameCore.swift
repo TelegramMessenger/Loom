@@ -141,6 +141,7 @@ import g3d
 state smooth = 0.15
 state dead = true
 state look = true
+state kicks = 0
 
 VStack(spacing: 12, alignment: .leading) {
     Text("Game camera").font(.title)
@@ -165,7 +166,7 @@ VStack(spacing: 12, alignment: .leading) {
         }
         Mesh(.sphere).size(0.8).position([0, 1, 0]).color("#ffcc66").body3d(.dynamic, velocity: [4, 0, 2.5], restitution: 0.4).id("ball")
     }.frame(height: 220).cornerRadius(12)
-    Button("Kick the ball") { g3d.push("ball", 6 - random() * 12, 2, 6 - random() * 12) }.id("camera.kick")
+    Button("Kick the ball") { kicks += 1; g3d.push("ball", 6 - random(kicks * 2) * 12, 2, 6 - random(kicks * 2 + 1) * 12) }.id("camera.kick")
 }.padding(16)
 """#)
 

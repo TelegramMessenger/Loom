@@ -40,6 +40,24 @@ final class GlyphGroupsTests: XCTestCase {
                        [NSRange(location: 0, length: 1), NSRange(location: 1, length: 3), NSRange(location: 4, length: 1), NSRange(location: 5, length: 1)])
     }
 
+    func testRepeatedAndReorderedGroupsUseTheNextDistinctTextOffset() {
+        let text = "office" as NSString
+        let groups = Array(LoomGlyphGroups([4, 1, 0, 1, 5], in: text))
+        XCTAssertEqual(LoomGlyphGroup.ranges(of: groups, runEnd: 6, in: text), [
+            NSRange(location: 4, length: 1), NSRange(location: 1, length: 3),
+            NSRange(location: 0, length: 1), NSRange(location: 1, length: 3),
+            NSRange(location: 5, length: 1)
+        ])
+    }
+
+    func testLongReorderedRunPreservesGlyphOrderAndLigatureLengths() {
+        let text = String(repeating: "fi", count: 100) as NSString
+        let offsets = (0..<100).map { (($0 * 37) % 100) * 2 } + [0]
+        let groups = Array(LoomGlyphGroups(offsets, in: text))
+        XCTAssertEqual(LoomGlyphGroup.ranges(of: groups, runEnd: text.length, in: text),
+                       offsets.map { NSRange(location: $0, length: 2) })
+    }
+
     func testLastLigatureEndsWithItsRunInBothDirections() {
         let text = "xffi yy" as NSString
         XCTAssertEqual(LoomGlyphGroup.ranges(of: [LoomGlyphGroup(location: 0, glyphs: 0 ..< 1), LoomGlyphGroup(location: 1, glyphs: 1 ..< 2)], runEnd: 4, in: text),

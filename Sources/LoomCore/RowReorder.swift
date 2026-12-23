@@ -28,9 +28,16 @@ public extension Element {
     func movableRange(around index: Int) -> ClosedRange<Int>? {
         if let rows = lazyRows {
             guard index >= 0, index < rowCount, let row = rows[index], row.isMovableRow else { return nil }
-            let (start, header) = gridSectionStart(index)
-            guard !header else { return nil }
-            let end = sectionRows?.first { $0 > index }.map { $0 - 1 } ?? rowCount - 1
+            var start = 0, end = rowCount - 1
+            if let headers = sectionRows, !headers.isEmpty {
+                let next = headers.upperBound(of: index)
+                if next > 0 {
+                    let header = headers[next - 1]
+                    guard header != index else { return nil }
+                    start = header + 1
+                }
+                if next < headers.count { end = headers[next] - 1 }
+            }
             var low = index, high = index
             while low > start, let row = rows[low - 1], row.isMovableRow { low -= 1 }
             while high < end, let row = rows[high + 1], row.isMovableRow { high += 1 }

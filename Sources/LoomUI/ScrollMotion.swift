@@ -71,6 +71,7 @@ extension LoomView {
         let remaining = LoomScrollNavigationPlan.remainingDuration(deadline: deadline, now: now, fallbackDuration: duration)
         guard LoomScrollMotionPlan.shouldInstallFlight(displacement: displacement, remaining: remaining) else { return }
         layer.installFlight(from: displacement, at: now, duration: remaining, timing: timing, screenRate: LoomScrollMotionPlan.resolvedScreenRate(screenRate), bottom: bottom, target: target)
+        if !rowPinFollowers.isEmpty { notePinnedRowsGlide() }
     }
 
     public func scrollFlight(of e: Element) -> (from: CGFloat, remaining: Double)? {

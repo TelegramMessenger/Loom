@@ -185,7 +185,7 @@ final class TextBlock {
         guard quotes.isEmpty else { return start + shift(width: width, align: align) }
         if rightToLeft.indices.contains(line), rightToLeft[line] { return max(start, Double(size.width) - widths[line]) }
         switch align {
-        case .center: return start + max(0, ((width - start - widths[line]) / 2).rounded())
+        case .center: return start + max(0, ((width - Double(size.width)) / 2).rounded()) + max(0, (Double(size.width) - start - widths[line]) / 2)
         case .end: return max(start, width - widths[line])
         default: return start
         }

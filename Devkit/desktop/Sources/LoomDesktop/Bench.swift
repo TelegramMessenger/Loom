@@ -3,7 +3,9 @@ import CLoomHost
 import Foundation
 import LoomBenchScenes
 import LoomCore
-#if os(Windows)
+#if os(macOS)
+import LoomBenchSupport
+#elseif os(Windows)
 import WinSDK
 #endif
 
@@ -16,6 +18,7 @@ final class Bench: SceneStage {
         let wallMs: Double
         let processMs: Double
         let megaCycles: Double?
+        let megaInstructions: Double?
         let peakMegabytes: Double
         var settled: SettledMemory?
     }
@@ -27,6 +30,7 @@ final class Bench: SceneStage {
     private let scenario: LoomBenchScenes.Scenario
     private let frames: Int
     private let output: URL
+    private let pictures: BenchPictures
     private var size: CGSize
     private var index = -Bench.warmUp
     private var spent: [Double] = []
@@ -44,12 +48,15 @@ final class Bench: SceneStage {
         self.output = output
         screen = try Screen(document: try scenario.document(), title: name, size: scenario.size, state: scenario.state(&data))
         screen.clock.uptime = { 0 }
+        pictures = BenchPictures()
+        screen.images.host = pictures.picture
     }
 
     func frame(_ scale: Double) {
         if index == 0 { (usage, began) = (Usage(), .now) }
         let start = ContinuousClock.now
         if (0..<frames).contains(index) { scenario.step(self, index) }
+        pictures.show(frame: (index + Self.warmUp) / 2, scale: scale)
         screen.frame(size, scale: scale, time: Double(index + Self.warmUp) / 120)
         if (0..<frames).contains(index) { spent.append((.now - start) / .milliseconds(1)) }
         index += 1
@@ -64,7 +71,7 @@ final class Bench: SceneStage {
     private func measured() -> Report {
         let now = Usage(), system = ProcessInfo.processInfo.operatingSystemVersionString
         return Report(scenario: scenario.name, system: system, frames: frames, frameMs: spent, wallMs: (.now - began) / .milliseconds(1),
-                      processMs: (now.seconds - usage.seconds) * 1000, megaCycles: now.cycles > 0 ? Double(now.cycles - usage.cycles) / 1e6 : nil, peakMegabytes: now.peakMegabytes)
+                      processMs: (now.seconds - usage.seconds) * 1000, megaCycles: now.cycles > 0 ? Double(now.cycles - usage.cycles) / 1e6 : nil, megaInstructions: now.instructions > 0 ? Double(now.instructions - usage.instructions) / 1e6 : nil, peakMegabytes: now.peakMegabytes)
     }
 
     private func finish(_ measured: Report) {
@@ -94,6 +101,7 @@ final class Bench: SceneStage {
 struct Usage {
     var seconds = 0.0
     var cycles: UInt64 = 0
+    var instructions: UInt64 = 0
     var peakMegabytes = 0.0
 
     init() {
@@ -107,7 +115,11 @@ struct Usage {
         var time = timespec()
         if clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) == 0 { seconds = Double(time.tv_sec) + Double(time.tv_nsec) / 1e9 }
         #endif
+        #if os(macOS)
+        if let counters = LoomBenchCounters.process() { (instructions, cycles, peakMegabytes) = (counters.instructions, counters.cycles, Double(counters.peakFootprint) / 1_048_576) }
+        #else
         peakMegabytes = ProcessMemory.peakMegabytes
+        #endif
     }
 }
 #endif

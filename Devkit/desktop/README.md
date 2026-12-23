@@ -83,7 +83,7 @@ This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude
 
 ## Blending
 
-`.blend(...)` mixes the fill of a view, a color or a linear gradient with up to 16 stops, with what is drawn below it. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Children, text, images, and radial and conic gradients of the view are drawn as usual. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut` and `sourceOut` cut a hole in LoomUI. Here the view is not drawn.
+`.blend(...)` mixes the fill of a view, a color or a linear gradient with up to 16 stops, with what is drawn below it. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Children, text, images, and radial and conic gradients of the view are drawn as usual. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
 
 ## Build
 
@@ -143,6 +143,14 @@ swift test --filter LoomDesktopTests
 ```
 
 `swift test` needs `libloom_gpui` on the library search path, built with the capture feature.
+
+`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when their screens or the command line tool change. `--glass metal` compares the glass that GPUI draws with LoomUI's Metal glass, and `--sheets` saves both pictures with their difference:
+
+```sh
+python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --desktop dist/LoomDesktop --work out/parity --glass metal --sheets
+```
+
+`--fixture` draws a mock the way `loom shot` does: at the state the mock leaves, with animations at rest and the same stand-ins for missing pictures.
 
 ## Input methods
 

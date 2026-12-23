@@ -234,6 +234,7 @@ public enum PropKey: UInt16, CaseIterable {
     case hoverPoint
     case rowHeight
     case contentType
+    case rowPin
 
     static let byName: [String: PropKey] = {
         var r: [String: PropKey] = [:]
@@ -296,7 +297,7 @@ public enum PropKey: UInt16, CaseIterable {
             return false
         case .onAppear, .onDisappear:
             return false
-        case .flightSource, .flightTarget, .onFlight:
+        case .flightSource, .flightTarget, .onFlight, .rowPin:
             return false
         case .symbol:
             return false
@@ -621,6 +622,16 @@ final class LoomDocumentFacts {
     }
 
     private var targets: Bool?
+    private var pins: Bool?
+
+    func rowPins(_ find: () -> Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if let pins { return pins }
+        let found = find()
+        pins = found
+        return found
+    }
 
     func flightTargets(_ find: () -> Bool) -> Bool {
         lock.lock()
@@ -725,6 +736,10 @@ public struct Document: Hashable {
     }
 
     package var appearanceHandlerScans: Int { facts.facts.appearanceScans }
+
+    package var hasRowPins: Bool {
+        facts.facts.rowPins { nodes.contains { node in node.props.contains { $0.key == .rowPin } } }
+    }
 
     package var hasFlightTargets: Bool {
         facts.facts.flightTargets { nodes.contains { node in node.props.contains { $0.key == .flightTarget } } }

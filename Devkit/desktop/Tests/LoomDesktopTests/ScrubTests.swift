@@ -31,27 +31,29 @@ final class ScrubTests: XCTestCase {
 
     private func at(_ x: Double, _ y: Double = 20) -> CGPoint { CGPoint(x: 8 + x, y: y) }
 
+    private func bar(_ percent: Double, _ y: Double = 20) -> CGPoint { CGPoint(x: size.width * percent / 100, y: y) }
+
     private func take() -> [String] {
         defer { events = [] }
         return events
     }
 
     func testABarThatIsNotLiveChangesTheValueOnRelease() throws {
-        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": false]).padding(h: 8)")
-        screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
+        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": false])")
+        screen.down(bar(25), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(take(), ["hover 25", "start null", "move null"])
-        screen.move(at(100), held: true)
-        screen.move(at(150, 300), held: true)
+        screen.move(bar(50), held: true)
+        screen.move(bar(75, 300), held: true)
         XCTAssertEqual(take(), ["hover 50", "move 50", "hover 75", "move 75"])
-        screen.up(at(150, 300), button: 0, clicks: 1, modifiers: 0)
+        screen.up(bar(75, 300), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(take(), ["end null", "change 75", "move null"])
     }
 
     func testALiveBarChangesTheValueWhileItIsDragged() throws {
-        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([:]).padding(h: 8)")
-        screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
-        screen.move(at(100), held: true)
-        screen.up(at(100), button: 0, clicks: 1, modifiers: 0)
+        let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([:])")
+        screen.down(bar(25), button: 0, clicks: 1, modifiers: 0)
+        screen.move(bar(50), held: true)
+        screen.up(bar(50), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(take(), ["hover 25", "start null", "hover 50", "change 50", "end null", "change 50", "move null"])
     }
 
@@ -91,8 +93,8 @@ final class ScrubTests: XCTestCase {
 
     func testATrackSliderWithoutLinearOptionsEndsBeforeItsLastChange() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)")
-        screen.down(at(46), button: 0, clicks: 1, modifiers: 0)
-        screen.up(at(46), button: 0, clicks: 1, modifiers: 0)
+        screen.down(bar(25), button: 0, clicks: 1, modifiers: 0)
+        screen.up(bar(25), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(take(), ["hover 25", "start null", "end null", "change 25"])
     }
 
@@ -106,13 +108,13 @@ final class ScrubTests: XCTestCase {
 
     func testHoverFollowsThePointerAndLeavesOnce() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)", below: "Rect().frame(width: 216, height: 20)")
-        screen.move(at(46), held: false)
-        screen.move(at(46, 30), held: false)
-        screen.move(at(100), held: false)
+        screen.move(bar(25), held: false)
+        screen.move(CGPoint(x: bar(25).x, y: 30), held: false)
+        screen.move(bar(50), held: false)
         screen.move(at(100, 50), held: false)
         screen.move(at(90, 50), held: false)
         XCTAssertEqual(take(), ["hover 25", "hover 50", "hover null"])
-        screen.move(at(46), held: false)
+        screen.move(bar(25), held: false)
         screen.exit()
         XCTAssertEqual(take(), ["hover 25", "hover null"])
     }

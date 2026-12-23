@@ -308,9 +308,9 @@ public struct TransformImageArguments: Hashable {
 public final class ImageDataTransformation {
     public let data: ImageRenderData
     public let prepare: ((TransformImageArguments, ImageRenderData, @escaping () -> Void) -> Void)?
-    public let execute: (TransformImageArguments, ImageRenderData) -> CGContext?
+    public let execute: (TransformImageArguments, ImageRenderData) -> LoomPicture?
 
-    public init(data: ImageRenderData = ImageRenderData(nil, nil, false), prepare: ((TransformImageArguments, ImageRenderData, @escaping () -> Void) -> Void)? = nil, execute: @escaping (TransformImageArguments, ImageRenderData) -> CGContext? = { _, _ in nil }) {
+    public init(data: ImageRenderData = ImageRenderData(nil, nil, false), prepare: ((TransformImageArguments, ImageRenderData, @escaping () -> Void) -> Void)? = nil, execute: @escaping (TransformImageArguments, ImageRenderData) -> LoomPicture? = { _, _ in nil }) {
         self.data = data
         self.prepare = prepare
         self.execute = execute
@@ -358,10 +358,10 @@ public extension ImageDataTransformation {
                 guard !stopped else { return }
                 var result: TransformImageResult?
                 LoomImagePipeline.redrawScope {
-                    guard let context = self.execute(arguments, self.data) else { return }
+                    guard let picture = self.execute(arguments, self.data) else { return }
                     lock.lock(); let stopped = cancelled; lock.unlock()
                     guard !stopped else { return }
-                    result = TransformImageResult(context.displayImage(content: true), context.isHighQuality)
+                    result = TransformImageResult(picture.displayImage(content: true), picture.isHighQuality)
                 }
                 completion(result)
             }

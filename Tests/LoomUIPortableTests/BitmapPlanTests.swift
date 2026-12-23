@@ -109,6 +109,11 @@ final class BitmapPlanTests: XCTestCase {
         XCTAssertNil(offset(0, 5))
         XCTAssertNil(offset(-1, 0))
         XCTAssertNil(offset(0, -1))
+        XCTAssertNil(offset(-0.25, 0))
+        XCTAssertNil(offset(0, -0.25))
+        XCTAssertNil(offset(.nan, 0))
+        XCTAssertNil(offset(0, .infinity))
+        XCTAssertNil(offset(.greatestFiniteMagnitude, 0))
     }
 
     func testASurfaceComesBackOnlyAfterItWasReturned() {

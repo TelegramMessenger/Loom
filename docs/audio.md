@@ -14,6 +14,7 @@ import audio
 state level = 1
 state paused = false
 state speed = 0
+state jumps = 0
 
 Physics {
     Circle().frame(width: 24, height: 24).body(.dynamic).id("hero")
@@ -23,7 +24,7 @@ Physics {
 .audio(music: level == 1 ? "builtin:music1" : "builtin:music2", crossfade: 2, paused: paused, listener: "hero")
 
 on collide(a, b, speed) { audio.playOn(a, "builtin:hit", min(1, speed / 400)) }
-on key(code, down) { if code == "space" && down { audio.play("builtin:jump", 0.8, 0, 1 + random() * 0.1) } }
+on key(code, down) { if code == "space" && down { jumps += 1; audio.play("builtin:jump", 0.8, 0, 1 + random(jumps) * 0.1) } }
 ```
 
 - `.sound(name, loop:, volume:, pitch:, pan:, playing:, trigger:, spatial:, range:, voices:, fade:)` on any view or 3D node is an emitter. With `loop: true` it plays while `playing` is true and stops with a `fade` when it turns false or the view goes away; `volume` and `pitch` follow state every frame. Without `loop` it is a one-shot played when the view appears and every time `trigger` changes. `spatial: true` (the default) places it at the view or node relative to the listener; `voices` caps how many copies of this sound play at once (4 by default, the oldest is stolen).

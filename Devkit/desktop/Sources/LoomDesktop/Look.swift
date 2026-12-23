@@ -34,6 +34,7 @@ final class Look {
     let palette: Int
     let hidden: Bool
     let skipped: Bool
+    let cuts: Bool
     let groups: Bool
     let draws: Bool
     let clips: Bool
@@ -62,7 +63,8 @@ final class Look {
         hidden = s.hidden
         let blending = s.blend
         blend = blending.isEmpty ? nil : Blend(blending)
-        skipped = s.hidden || s.maskContent || Blend.cuts(blending)
+        cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
+        skipped = s.hidden || s.maskContent || cuts
         groups = s.glassGroup >= 0
         draws = Self.draws(e.kind)
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty

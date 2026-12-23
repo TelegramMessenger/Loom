@@ -83,7 +83,7 @@ pub fn loom_pattern_paint(
         if media.handle == 0 {
             return None;
         }
-        if media.wanted.is_none() && !media.failed && media.pixels.is_none() {
+        if media.pixels.is_none() && media.needs(0) {
             media.wanted = Some(0);
             submit(Job::Frame(s.generation, index, media.handle, 0, media.softens));
         }
@@ -112,7 +112,7 @@ mod tests {
     fn bytes(image: &EffectImage) -> &[u8] {
         match &image.contents {
             EffectContents::Pixels(bytes) => bytes,
-            EffectContents::Steps { .. } => unreachable!(),
+            _ => unreachable!(),
         }
     }
 

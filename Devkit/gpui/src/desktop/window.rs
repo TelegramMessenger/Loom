@@ -489,7 +489,12 @@ pub fn load_fonts(cx: &mut App) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn load_fonts(cx: &mut App) {
+    cx.set_font_smoothing(false);
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn load_fonts(_: &mut App) {}
 
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {

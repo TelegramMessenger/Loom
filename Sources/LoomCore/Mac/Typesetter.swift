@@ -138,7 +138,7 @@ extension LoomKeptFaces {
 #endif
 
 #if canImport(AppKit) && canImport(CoreText)
-public enum LoomTypesetter {
+extension LoomTypesetter {
     public struct Lines {
         public let lines: [CTLine]
         public let width: CGFloat
@@ -183,20 +183,6 @@ public enum LoomTypesetter {
     public enum TokenSite {
         case lastLine(start: Int, breaker: Breaker)
         case attributes(at: Int)
-    }
-
-    public struct Run: Equatable {
-        public var text: String
-        public var font: LoomFont?
-        public var kern: CGFloat
-        public var token: Bool
-
-        public init(_ text: String, font: LoomFont? = nil, kern: CGFloat = 0, token: Bool = false) {
-            self.text = text
-            self.font = font
-            self.kern = kern
-            self.token = token
-        }
     }
 
     public struct Text {
@@ -388,7 +374,7 @@ public enum LoomTypesetter {
                 index = length
             } else {
                 let suggested = breaker.suggestedCount(at: index, width: maxWidth)
-                let count = suggested > 0 ? suggested : string.rangeOfComposedCharacterSequence(at: index).length
+                let count = lineBreakLength(suggested, in: string, at: index)
                 if wrapsBeforeTruncating, lines.count + 1 == lineLimit, index + count < length {
                     let rest = breaker.rest(at: index)
                     guard let result = fitted(rest, token(.attributes(at: index + count - 1))) else { return nil }

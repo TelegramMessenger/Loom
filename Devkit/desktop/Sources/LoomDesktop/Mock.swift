@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import LoomCore
 
 struct Scenario {
@@ -8,6 +9,7 @@ struct Scenario {
     var strings: [String: Value] = [:]
     var theme: String?
     var rightToLeft = false
+    var actions: [Value] = []
     var width: Double?
     var height: Double?
 
@@ -16,11 +18,20 @@ struct Scenario {
             if let name { throw Failure("no mock file for scenario \(name)") }
             return
         }
+        if file.pathExtension == "loom" {
+            try read(variants: Self.blocks(String(contentsOf: file, encoding: .utf8)), file, name)
+            return
+        }
         guard var fields = LoomJSON.decodeUTF8(try Data(contentsOf: file), maxBytes: 64 << 20, maxNodes: 2_000_000, maxDepth: 48)?.fields else {
             throw Failure("\(file.path): expected a JSON object")
         }
-        var variants = fields.removeValue(forKey: "scenarios")?.fields ?? [:]
+        let variants = fields.removeValue(forKey: "scenarios")?.fields ?? [:]
         apply(fields)
+        try read(variants: variants, file, name)
+    }
+
+    private mutating func read(variants: [String: Value], _ file: URL, _ name: String?) throws {
+        var variants = variants
         if let value = variants.removeValue(forKey: "default") {
             guard let defaults = value.fields else { throw Failure("default scenario in \(file.lastPathComponent) must be an object") }
             apply(defaults)
@@ -33,6 +44,46 @@ struct Scenario {
         apply(variant)
     }
 
+    private static func blocks(_ source: String) throws -> [String: Value] {
+        var variants: [String: Value] = [:]
+        for block in try LoomFixtureBlock.parse(source, keyword: "scenario") {
+            var fields: [String: Value] = [:], libraries: [String: Value] = [:]
+            for step in block.steps {
+                let arguments = try step.arguments.map { (label: $0.label, value: try $0.expression.constant()) }
+                guard let first = arguments.first else { throw Failure("line \(step.line): \(step.name) needs an argument") }
+                switch step.name {
+                case "library":
+                    guard arguments.count == 2, let name = first.value.asString else { throw Failure("line \(step.line): expected a library name and response") }
+                    libraries[name] = arguments[1].value
+                case "state", "update", "strings":
+                    let named = first.label == nil ? first.value.fields ?? [:] : Dictionary(arguments.compactMap { part in part.label.map { ($0, part.value) } }) { $1 }
+                    fields[step.name] = .record((fields[step.name]?.fields ?? [:]).merging(named) { $1 })
+                default: fields[step.name] = first.value
+                }
+            }
+            if !libraries.isEmpty { fields["libraries"] = .record(libraries) }
+            variants[block.name] = .record(fields)
+        }
+        return variants
+    }
+
+    func steps() throws -> [Options.Step] {
+        try actions.map { action in
+            guard let fields = action.fields, fields.count == 1, let (name, value) = fields.first else { throw Failure("each scenario action is one command") }
+            switch name {
+            case "handle":
+                guard let handler = value.asString ?? value.fields?["name"]?.asString else { break }
+                return .handle(handler, value.fields?["args"]?.asList ?? [])
+            case "tap": if let id = value.asString { return .tap(id) }
+            case "type": if let parts = value.asList, parts.count == 2 { return .fill(parts[0].text, parts[1].text) }
+            case "advance": if let time = value.asDouble { return .wait(time / 1000) }
+            case "scroll": if let distance = value.asDouble { return .scrollFirst(distance) }
+            default: break
+            }
+            throw Failure("scenario action \(name) is not supported here")
+        }
+    }
+
     private mutating func apply(_ fields: [String: Value]) {
         func merge(_ old: Value, _ new: Value) -> Value {
             guard let a = old.fields, let b = new.fields else { return new }
@@ -42,6 +93,7 @@ struct Scenario {
         update.merge(fields["update"]?.fields ?? [:], uniquingKeysWith: merge)
         libraries.merge(fields["libraries"]?.fields ?? [:]) { $1 }
         strings.merge(fields["strings"]?.fields ?? [:]) { $1 }
+        actions = fields["actions"]?.asList ?? actions
         theme = fields["theme"]?.asString ?? theme
         if let direction = fields["direction"]?.asString { rightToLeft = direction == "rtl" }
         width = fields["width"]?.asDouble ?? width
@@ -178,7 +230,7 @@ final class Mock: ScreenLibraries {
         var publications: [[String: Value]] = []
 
         init(_ script: Value) {
-            guard let fields = script.fields, ["value", "reply", "replies", "publish", "error"].contains(where: { fields[$0] != nil }) else {
+            guard let fields = script.fields, !fields.keys.filter(["value", "reply", "replies", "publish", "error"].contains).isEmpty else {
                 value = script
                 return
             }

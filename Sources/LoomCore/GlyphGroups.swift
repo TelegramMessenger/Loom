@@ -10,11 +10,25 @@ package struct LoomGlyphGroup: Equatable {
     }
 
     package static func ranges(of groups: [LoomGlyphGroup], runEnd: Int, in text: NSString) -> [NSRange] {
-        let starts = groups.map(\.location).sorted()
-        return groups.map { group in
-            let start = group.location
+        let reversed = groups.count > 1 && groups[0].location > groups[1].location
+        let ordered = groups.indices.dropFirst().allSatisfy { i in
+            let a = groups[i - 1].location, b = groups[i].location
+            return reversed ? a > b : a < b
+        }
+        let starts = ordered ? [] : groups.map(\.location).sorted()
+        return groups.indices.map { index in
+            let start = groups[index].location
             guard start >= 0, start < text.length else { return NSRange(location: start, length: 0) }
-            let next = starts.first { $0 > start } ?? runEnd
+            let next: Int
+            if ordered {
+                let neighbor = reversed ? index - 1 : index + 1
+                next = groups.indices.contains(neighbor) ? groups[neighbor].location : runEnd
+            } else if starts.count <= 64 {
+                next = starts.first { $0 > start } ?? runEnd
+            } else {
+                let upper = starts.upperBound(of: start)
+                next = upper < starts.count ? starts[upper] : runEnd
+            }
             let end = max(NSMaxRange(text.rangeOfComposedCharacterSequence(at: start)), min(next, runEnd))
             return NSRange(location: start, length: max(0, min(end, text.length) - start))
         }

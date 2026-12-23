@@ -105,6 +105,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
     var plugins: [LoomViewPlugin] = []
+    weak var rowPinSource: LoomView?
+    var rowPinObserver: Int?
+    var rowPinFollowers: [LoomRowPinFollower] = []
     var composer: LoomTransformComposer?
     var hitTransforms = false
     weak var hoveredChart: Element?
@@ -1252,7 +1255,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             runtime.actionTimerClock = retired.actionTimerClock
             if playbackActive { runtime.activateSources() }
             syncShaderLibrary()
-            if !plugins.isEmpty || !LoomPlugins.factories.isEmpty { attachPlugins() }
+            if !plugins.isEmpty || !LoomPlugins.factories.isEmpty || runtime.document.hasRowPins { attachPlugins() }
         }
     }
 
@@ -1410,7 +1413,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let margin = document.meta["lazyMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyMargin = CGFloat(margin) }
         if let margin = document.meta["lazyGridMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyGridMargin = CGFloat(margin) }
         syncShaderLibrary()
-        if !LoomPlugins.factories.isEmpty { attachPlugins() }
+        if !LoomPlugins.factories.isEmpty || runtime.document.hasRowPins { attachPlugins() }
         if native?.usesFrameTimers == true {
             runtime.actionTimerClock = { [weak self] _, interval, fire in
                 if self?.keepsTimers == true { return nil }
@@ -2124,6 +2127,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.slideCurve = nil
         if !resumes.isEmpty { renderer.clearPinOffsets() }
         if !plugins.isEmpty { for p in plugins { p.didRender(self) } }
+        if !rowPinFollowers.isEmpty { notePinnedRowsRendered() }
         traceFrame?(self)
         if hasTooltips, !isLiveResizing { syncTooltips() }
         placeFocusRing()

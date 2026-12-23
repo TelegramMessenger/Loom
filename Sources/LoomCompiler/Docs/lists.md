@@ -222,6 +222,38 @@ ScrollView {
 
 With header records, a filter must drop the headers whose rows it removed.
 
+### rowPin
+
+`.rowPin(id: "d1", from: firstKey, to: lastKey, line: 8, edge: .top, top: 0, bottom: 0, level: 0)`
+
+Keeps a view of one document beside a run of rows in the list of another: a date over its day's messages, or a photo beside the messages of one sender. Use it when the pinned view can't be a row, because it spans several rows, sits over hosted native rows, or has its own look while it floats; otherwise use `.sticky`.
+
+- `from` and `to` are `key` values of the list's rows, first and last of the run; without `to` the run is one row. `until: nextKey` ends the run where that row begins, and `until: nil` with the list, which suits a header that lasts to the next one. `top` and `bottom` inset the run at its ends.
+- The view stays inside its run. Between the ends it holds `line` points from the viewport's top (`edge: .top`, the default) or bottom (`edge: .bottom`), and leaves with the last row.
+- Views with a higher `level` stay below the lower ones that hold at the same place, like a topic under its date. When such a view has to pass from one of them to the next, it slides there.
+- `on rowPinHeld(id, held, away)` runs when a view leaves its own row to float and when it returns or is gone, so the row can hide its copy. `away` tells that the view is at least half its height from its place; the handler also runs when that changes.
+- `on rowPinScroll(moving)` runs when the list starts to scroll and once it has stood still for 0.2 seconds, for a view that shows only then. Rows that arrive without moving the reader don't count.
+- `on rowPinRows(first, last)` runs when other rows come near the viewport, about once per screenful, with the positions of the first and last of them in the list. Build only the views whose runs touch them.
+- The host names the list with `overlay.pinRows(to: listView)`. Give the overlay the same frame as the list's view and put the pinned views in a `ZStack(alignment: .topLeading)` that fills it; a view whose rows aren't in the list stays out of sight.
+- Scrolling, flings and clicks need no code: the engine moves the view with the list, on the render server during a fling, and the list keeps its fast scrolling. Around a change that moves rows the host calls `holdRowPins()` first and `releaseRowPins(duration:timing:)` after, and the views travel with their rows, also the ones the change adds.
+
+```loom
+state days = []
+state floating = [:]
+state near = []
+
+on rowPinHeld(id, held, away) { floating[id] = held }
+on rowPinRows(first, last) { near = slice(filter(days, day => day.end >= first && day.start <= last), 0, 40) }
+
+ZStack(alignment: .topLeading) {
+    for day in slice(near, 0, 40) key day.id {
+        Text(day.title).padding(6).background(.card)
+            .rowPin(id: day.id, from: day.first, to: day.last, line: 8)
+            .opacity(floating[day.id] ? 1 : 0)
+    }
+}.fillWidth().fillHeight()
+```
+
 ### section
 
 `.section(cond)` on a row's top element in a `LazyGrid`'s `for` makes that row a full-width section header: it ends the current grid row and the cells after it start in the first column. Add `.sticky()` to pin it.

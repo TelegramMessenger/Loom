@@ -15,7 +15,7 @@ struct Blend: Equatable {
         linear = animation == nil
     }
 
-    static func cuts(_ name: String) -> Bool { name == "sourceOut" || name == "destinationOut" }
+    static func cuts(_ name: String) -> Bool { name == "sourceOut" || name == "destinationOut" || name == "copy" }
 
     func apply() { loom_blend(mode, linear) }
 }

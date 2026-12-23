@@ -32,6 +32,12 @@ let secondTestLink = hostLibrary
 let secondTestLink = hostLink
 #endif
 
+#if os(macOS)
+let measures: [Target.Dependency] = [.product(name: "LoomBenchSupport", package: "Loom")]
+#else
+let measures: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "LoomDesktop",
     platforms: [.macOS(.v14)],
@@ -45,7 +51,7 @@ let package = Package(
         .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop"], linkerSettings: secondTestLink),
         .executableTarget(
             name: "LoomDesktop",
-            dependencies: ["CLoomHost", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows]))],
+            dependencies: ["CLoomHost", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
             swiftSettings: Context.environment["LOOM_HOST_CAPTURE"] == "0" ? [] : [.define("LOOM_CAPTURE")],
             linkerSettings: hostLink
         ),
@@ -53,6 +59,11 @@ let package = Package(
 )
 
 let services = Context.environment["LOOM_PLATFORM_SERVICES"] ?? Context.packageDirectory + "/../../../PlatformServices"
+#if os(macOS)
+let findsServices = false
+#else
+let findsServices = true
+#endif
 if let rust = Context.environment["LOOM_ANDROID"] {
     package.products = [.library(name: "LoomAndroid", type: .dynamic, targets: ["LoomAndroid"])]
     package.targets = [
@@ -68,7 +79,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
             ]
         )
     ]
-} else if Context.environment["LOOM_PLATFORM_SERVICES"] != nil || FileManager.default.fileExists(atPath: services + "/Package.swift") {
+} else if Context.environment["LOOM_PLATFORM_SERVICES"] != nil || findsServices && FileManager.default.fileExists(atPath: services + "/Package.swift") {
     package.dependencies.append(.package(name: "PlatformServices", path: services))
     #if os(Windows)
     package.dependencies.append(.package(name: "PlatformIsolation", path: services + "/../PlatformIsolation"))

@@ -1448,9 +1448,20 @@ struct GPUIGlyphRun {
         attributes = CTRunGetAttributes(run) as NSDictionary
     }
 
-    static func runs(in line: CTLine) -> some Sequence<GPUIGlyphRun> {
+    struct Runs: Sequence, IteratorProtocol {
+        fileprivate var remaining: ArraySlice<CTRun>
+
+        mutating func next() -> GPUIGlyphRun? {
+            while let run = remaining.popFirst() {
+                if let glyphs = GPUIGlyphRun(run) { return glyphs }
+            }
+            return nil
+        }
+    }
+
+    static func runs(in line: CTLine) -> Runs {
         let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        return runs.lazy.compactMap { GPUIGlyphRun($0) }
+        return Runs(remaining: runs[...])
     }
 
     var hasDelegate: Bool { attributes[Self.delegateKey] != nil }

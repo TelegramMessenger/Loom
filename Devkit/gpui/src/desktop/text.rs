@@ -1,5 +1,5 @@
 use gpui::{
-    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, ShapedGlyph, ShapedRun, SharedString,
+    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun, SharedString,
     TextRun, UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -908,6 +908,7 @@ impl Block {
         {
             return;
         }
+        let device = window.scale_factor();
         window.paint_layer(|window| {
             for s in segments {
                 let Some(layout) = &s.layout else { continue };
@@ -939,9 +940,9 @@ impl Block {
                         let side = px(style.size * scale);
                         let color = ink.unwrap_or(style.color).opacity(opacity);
                         let result = if !glyph.is_emoji {
-                            window.paint_glyph(origin, run.font_id, glyph.id, side, color)
+                            window.paint_glyph(spot(origin, side, device), run.font_id, glyph.id, side, color)
                         } else if color.a > 0. {
-                            window.paint_emoji(origin, run.font_id, glyph.id, side)
+                            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(emoji_spot(origin, device), run.font_id, glyph.id, side))
                         } else {
                             Ok(())
                         };
@@ -953,6 +954,30 @@ impl Block {
             }
         });
     }
+}
+
+#[cfg(target_os = "macos")]
+fn spot(origin: Point<Pixels>, size: Pixels, device: f32) -> Point<Pixels> {
+    const BIAS: f32 = 1. / 1024.;
+    let steps = (100. / 3. / (f32::from(size) * device).max(1.)).floor().min(4.) + 1.;
+    let x = ((f32::from(origin.x) * device + BIAS) * steps).floor() / steps;
+    point(px(x / device), px((f32::from(origin.y) * device - BIAS).ceil() / device))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn spot(origin: Point<Pixels>, _: Pixels, _: f32) -> Point<Pixels> {
+    origin
+}
+
+#[cfg(target_os = "macos")]
+fn emoji_spot(origin: Point<Pixels>, device: f32) -> Point<Pixels> {
+    let whole = |v: Pixels| px((f32::from(v) * device + 0.5).floor() / device);
+    point(whole(origin.x), whole(origin.y))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn emoji_spot(origin: Point<Pixels>, _: f32) -> Point<Pixels> {
+    origin
 }
 
 #[ffi_export]
@@ -1967,9 +1992,9 @@ mod painted_emoji_tests {
                         let origin = point(px(x + gx), px(baseline + f32::from(glyph.position.y)));
                         let side = px(style.size);
                         let result = if !glyph.is_emoji {
-                            window.paint_glyph(origin, run.font_id, glyph.id, side, style.color)
+                            window.paint_glyph(spot(origin, side, window.scale_factor()), run.font_id, glyph.id, side, style.color)
                         } else if style.color.a > 0. {
-                            window.paint_emoji(origin, run.font_id, glyph.id, side)
+                            window.paint_emoji(emoji_spot(origin, window.scale_factor()), run.font_id, glyph.id, side)
                         } else {
                             Ok(())
                         };

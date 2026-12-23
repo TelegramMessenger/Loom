@@ -6,12 +6,13 @@ use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
     glass::{Glass, loom_glass_supported},
+    group::{self, Group},
     media, pointer, shader, text,
     turn::Turned,
 };
 use gpui::{
-    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, FillOptions,
-    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
+    Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
+    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Window,
     linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
 use safer_ffi::prelude::*;
@@ -62,6 +63,7 @@ enum Shape {
     Pattern(Box<Pattern>),
     Backdrop(Box<Backdrop>),
     Turned(Rc<Turned>),
+    Group(Group, Bounds<Pixels>),
 }
 
 #[derive(Clone)]
@@ -94,6 +96,7 @@ impl PartialEq for Outline {
 struct Item {
     clip: Bounds<Pixels>,
     shape: Shape,
+    curve: CornerCurve,
 }
 
 #[derive(Default)]
@@ -120,6 +123,8 @@ struct Stage {
     paths: Vec<Option<CachedPath>>,
     cursor: u32,
     blend: Option<Blend>,
+    curve: CornerCurve,
+    groups: Vec<(Bounds<Pixels>, usize)>,
 }
 
 #[derive(Clone, Default)]
@@ -192,6 +197,8 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.dash.clear();
         s.cursor = 0;
         s.blend = None;
+        s.curve = CornerCurve::Circular;
+        s.groups.clear();
     });
 }
 
@@ -241,6 +248,7 @@ pub fn end() -> Scene {
 }
 
 pub fn reset() {
+    group::reset();
     STAGE.with_borrow_mut(|s| *s = Stage::default());
 }
 
@@ -285,8 +293,9 @@ impl Stage {
     }
 
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
+        let curve = take(&mut self.curve);
         let Some(clip) = self.visible_clip(bounds) else { return };
-        self.frame.items.push(Item { clip, shape });
+        self.frame.items.push(Item { clip, shape, curve });
     }
 
     fn recycle(&mut self, mut frame: Frame) {
@@ -491,9 +500,10 @@ impl Fill {
                     }
                     return;
                 }
+                let scale = window.scale_factor();
                 each_layer(radii.map(|radii| (bounds, radii)), angle, slice, |mask, from, to, bordered| {
                     let background = two(angle, from, to);
-                    match mask {
+                    match mask.map(|mask| on_pixels(mask, scale)) {
                         Some(bounds) => window.with_content_mask(Some(ContentMask { bounds }), |window| {
                             draw(window, background, bordered);
                         }),
@@ -519,6 +529,11 @@ fn strip(bounds: Bounds<Pixels>, angle: f32, from: f32, to: f32) -> Option<Bound
     }
 }
 
+fn on_pixels(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let round = |at: Point<Pixels>| at.map(|v| px((f32::from(v) * scale).round() / scale));
+    Bounds::from_corners(round(bounds.origin), round(bounds.bottom_right()))
+}
+
 impl Item {
     fn covers(&self, background: &Item) -> bool {
         let Shape::Quad(base, _, Fill::Solid(_), _, _) = &background.shape else { return false };
@@ -537,8 +552,12 @@ impl Scene {
             items => items,
         };
         let stops = self.stops();
+        group::begin_frame();
         for item in items {
-            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(stops, window));
+            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| match item.curve {
+                CornerCurve::Circular => item.shape.paint(stops, window),
+                curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window)),
+            });
         }
     }
 }
@@ -591,6 +610,7 @@ impl Shape {
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
             Shape::Turned(turned) => turned.paint(window),
+            Shape::Group(group, bounds) => group.paint(*bounds, window),
             Shape::Blend(blend, bounds, radii, fill) => {
                 let bounds = keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
@@ -685,9 +705,53 @@ pub fn loom_blend(mode: u32, linear: bool) {
 }
 
 #[ffi_export]
+pub fn loom_smooth_corners(on: bool) {
+    stage(|s| s.curve = if on { CornerCurve::Continuous } else { CornerCurve::Circular });
+}
+
+#[ffi_export]
+pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
+    stage(|s| {
+        let bounds = rect(x, y, w, h);
+        let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| loom_glass_supported() && s.groups.len() < group::MAX_DEPTH) else { return false };
+        let bounds = bounds.intersect(&clip);
+        s.clips.push(bounds);
+        s.groups.push((bounds, 1));
+        s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears }, bounds), curve: CornerCurve::Circular });
+        true
+    })
+}
+
+#[ffi_export]
+pub fn loom_group_next() {
+    stage(|s| {
+        let Some((bounds, kept)) = s.groups.last_mut() else { return };
+        *kept += 1;
+        let bounds = *bounds;
+        s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears: true }, bounds), curve: CornerCurve::Circular });
+    });
+}
+
+#[ffi_export]
+pub fn loom_group_end(kind: u32, opacity: f32) {
+    stage(|s| {
+        let Some(group) = Group::finish(kind, finite(opacity).clamp(0., 1.)) else { return };
+        let Some((bounds, kept)) = s.groups.last_mut().filter(|(_, kept)| *kept >= group.reads()) else { return };
+        *kept -= group.reads();
+        let (bounds, is_done) = (*bounds, *kept == 0);
+        if is_done {
+            s.groups.pop();
+            s.clips.pop();
+        }
+        s.frame.items.push(Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular });
+    });
+}
+
+#[ffi_export]
 pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, color: u32, border: f32, border_color: u32) {
     stage(|s| {
         let bounds = rect(x, y, w, h);
+        let curve = take(&mut s.curve);
         let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
@@ -698,7 +762,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let radii = corners(a, b, c, d);
         let fill = match blend {
             Some(blend) => {
-                s.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill) });
+                s.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill), curve });
                 if edges == Edges::default() {
                     return;
                 }
@@ -707,7 +771,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
             None => fill,
         };
         let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
-        s.frame.items.push(Item { clip, shape });
+        s.frame.items.push(Item { clip, shape, curve });
     });
 }
 
@@ -1041,6 +1105,22 @@ mod tests {
             layers(Some((bounds, Corners::default())), -0.49, &stops[..2]),
             [(None, stops[0], stops[1])]
         );
+    }
+
+    #[test]
+    fn the_strips_of_a_gradient_meet_on_a_device_pixel() {
+        let stops = [0x3390ec00_u32, 0x3390ec80, 0x3390ec00].into_iter().zip([0., 0.5, 1.]);
+        let stops: Vec<Stop> = stops.map(|(color, at)| (at, rgba(color).into())).collect();
+        for scale in [1., 1.25, 2.] {
+            for x in [0., 0.1, 0.3, 0.7] {
+                let bounds = rect(x, 4., 33.3, 10.);
+                let strips = layers(Some((bounds, Corners::default())), 90., &stops);
+                let [left, right] = [0, 1].map(|i| on_pixels(strips[i].0.unwrap(), scale));
+                assert_eq!(left.right(), right.left());
+                let edge = f32::from(left.right()) * scale;
+                assert!((edge - edge.round()).abs() < 1e-3, "{edge}");
+            }
+        }
     }
 
     fn at(cells: &[(Bounds<Pixels>, Stop, Stop)], x: f32, y: f32) -> Vec<(f32, f32)> {

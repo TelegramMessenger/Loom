@@ -136,7 +136,7 @@ pub fn loom_image_blur(
         }
         media.softens = true;
         let tick = playback_tick(time, media.duration);
-        if media.wanted.is_none() && !media.failed && (media.pixels.is_none() || media.tick != tick) {
+        if media.needs(tick) {
             media.wanted = Some(tick);
             submit(Job::Frame(s.generation, index, media.handle, tick, true));
         }

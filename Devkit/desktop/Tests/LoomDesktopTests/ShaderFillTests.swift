@@ -119,14 +119,14 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertNil(try frame(".scale(0)"))
     }
 
-    func testAnImageMaskShowsThePlainViewInstead() throws {
+    func testAFillBehindAnImageMaskMoves() throws {
         let media = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         try "{\"star\": \"star.png\"}".write(to: media, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: media) }
         for background in ["", ".background(\"red\")"] {
             let source = "MetalView(\"blob\", \"red\", [7], animated: true).frame(width: 60, height: 60)\(background)"
             XCTAssertNotNil(try Stage(source, media: media).nextFrame(at: 0))
-            XCTAssertNil(try Stage(source + ".mask(image: \"star\")", media: media).nextFrame(at: 0))
+            XCTAssertNotNil(try Stage(source + ".mask(image: \"star\")", media: media).nextFrame(at: 0))
         }
     }
 

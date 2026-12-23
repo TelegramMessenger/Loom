@@ -4,6 +4,7 @@ import LoomCore
 
 struct Radii: Equatable {
     var tl = 0.0, tr = 0.0, br = 0.0, bl = 0.0
+    var isSmooth = false
 
     init() {}
 
@@ -21,6 +22,7 @@ struct Radii: Equatable {
             return
         }
         self.init()
+        isSmooth = s.corners.fields?["curve"]?.asString == "continuous"
         let fitted = corners.fitted(to: size)
         tl = Double(fitted.topLeading)
         tr = Double(fitted.topTrailing)
@@ -34,7 +36,7 @@ struct Radii: Equatable {
     }
 
     func map(_ f: (Double) -> Double) -> Radii {
-        var r = Radii()
+        var r = self
         r.tl = f(tl)
         r.tr = f(tr)
         r.br = f(br)
@@ -225,6 +227,7 @@ struct Canvas {
     private func quad(_ r: Area, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {
         if let g { gradient(g) }
         blend?.apply()
+        if c.isSmooth { loom_smooth_corners(true) }
         loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), borderInk.packed)
     }
 
@@ -413,6 +416,7 @@ struct Canvas {
     func shadow(_ rect: CGRect, _ radii: Radii, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
         guard ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
         let r = t.bounds(rect), k = t.magnitude, c = radii.turned(t).map { $0 * k }
+        if radii.isSmooth { loom_smooth_corners(true) }
         loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
                     Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
@@ -448,8 +452,11 @@ struct Canvas {
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
         let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
-        return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha)) || unseen
+        if c.isSmooth { loom_smooth_corners(true) }
+        let drawn = loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha))
+        if c.isSmooth { loom_smooth_corners(false) }
+        return drawn || unseen
     }
 
     func pattern(_ id: UInt32, _ blend: Blend, _ rect: CGRect, tile: CGRect, columns: Int, _ radii: Radii, opacity: Double) {

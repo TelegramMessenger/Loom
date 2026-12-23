@@ -165,8 +165,8 @@ struct Palette {
     #endif
 
     #if os(macOS)
-    static let monospaced = "Menlo"
-    static let serif = "Times New Roman"
+    static let monospaced = ".AppleSystemUIFontMonospaced"
+    static let serif = ".AppleSystemUIFontSerif"
     static let rounded = ".AppleSystemUIFontRounded"
     #elseif os(Windows)
     static let monospaced = "Consolas"

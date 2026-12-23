@@ -1,0 +1,378 @@
+import AppKit
+import XCTest
+@testable import LoomCompiler
+@testable import LoomCore
+import LoomCoreAnimation
+import LoomCoreAnimationCA
+@testable import LoomUI
+
+final class RowPinsTests: XCTestCase {
+    private var windows: [NSWindow] = []
+
+    override func tearDown() {
+        windows.forEach { $0.close() }
+        windows = []
+        super.tearDown()
+    }
+
+    private func pair(_ pins: String, rows: Int = 40) throws -> (list: LoomView, pins: LoomView, scroll: Element) {
+        let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
+        let list = LoomView(document: try LoomCompiler.compile("""
+        state rows = range(\(rows))
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50)
+            }
+        }.fillWidth().fillHeight()
+        """), frame: frame, trust: .app)
+        let overlay = LoomView(document: try LoomCompiler.compile(pins), frame: frame, trust: .app)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSView(frame: frame)
+        host.addSubview(list)
+        host.addSubview(overlay)
+        window.contentView = host
+        windows.append(window)
+        list.updateNow()
+        overlay.updateNow()
+        overlay.pinRows(to: list)
+        return (list, overlay, try XCTUnwrap(list.firstScroll()))
+    }
+
+    private func y(_ id: String, in view: LoomView) throws -> CGFloat {
+        let element = try XCTUnwrap(view.element(withId: id))
+        let layer = try XCTUnwrap(element.renderObject as? CALayer)
+        return element.frame.minY + layer.transform.m42
+    }
+
+    private func scroll(_ view: LoomView, _ scroll: Element, to offset: CGFloat) {
+        view.scroll(scroll, by: offset - scroll.scrollOffset.y)
+    }
+
+    private func event(_ dy: CGFloat, phase: Int64, at time: Double) throws -> NSEvent {
+        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        cg.timestamp = CGEventTimestamp(time * 1e9)
+        return try XCTUnwrap(NSEvent(cgEvent: cg))
+    }
+
+    private func fling(_ view: LoomView, step: CGFloat) throws {
+        let frame = 1.0 / 120
+        var clock = CACurrentMediaTime()
+        view.layerScrollMotion.glide.now = { clock }
+        func send(_ dy: CGFloat, _ phase: Int64) throws {
+            view.scrollWheel(with: try event(dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
+            view.layerScrollMotion.tick(frame)
+            clock += frame
+        }
+        try send(0, 128)
+        try send(step, 1)
+        for _ in 0 ..< 9 { try send(step, 2) }
+        try send(0, 4)
+        for _ in 0 ..< 3 {
+            clock += frame
+            view.layerScrollMotion.tick(frame)
+        }
+    }
+
+    private let headers = """
+    state held = []
+    on rowPinHeld(id, value) { held = value ? held + [id] : filter(held, other => other != id) }
+    ZStack(alignment: .topLeading) {
+        for day in range(4) key day {
+            Rect().frame(height: 20).fillWidth().onTap { emit("day", day) }.rowPin(id: "d\\(day)", from: day * 10, to: day * 10 + 9, line: 8).id("d\\(day)")
+        }
+    }.fillWidth().fillHeight()
+    """
+
+    func testAHeaderWaitsAtItsRowHoldsAtTheLineAndLeavesWithItsRows() throws {
+        let (list, pins, scroll) = try pair(headers)
+        self.scroll(list, scroll, to: 0)
+        XCTAssertEqual(try y("d0", in: pins), 8)
+        XCTAssertEqual(try y("d1", in: pins), 500)
+        self.scroll(list, scroll, to: 200)
+        XCTAssertEqual(try y("d0", in: pins), 8)
+        XCTAssertEqual(try y("d1", in: pins), 300)
+        self.scroll(list, scroll, to: 490)
+        XCTAssertEqual(try y("d0", in: pins), -10)
+        XCTAssertEqual(try y("d1", in: pins), 10)
+        self.scroll(list, scroll, to: 700)
+        XCTAssertEqual(try y("d1", in: pins), 8)
+        pins.updateNow()
+        XCTAssertEqual(pins.runtime.value(of: "held"), .list([.string("d1")]))
+    }
+
+    func testAPinSurvivesARenderAndTakesClicksWhereItIsDrawn() throws {
+        let (list, pins, scroll) = try pair(headers)
+        self.scroll(list, scroll, to: 700)
+        pins.runtime.set("held", .list([]))
+        pins.updateNow()
+        XCTAssertEqual(try y("d1", in: pins), 8)
+        XCTAssertEqual(pins.interactiveElement(at: CGPoint(x: 50, y: 15))?.style.id, "d1")
+        XCTAssertNil(pins.interactiveElement(at: CGPoint(x: 50, y: 60)))
+        XCTAssertNil(pins.interactiveElement(at: CGPoint(x: 50, y: 2)))
+    }
+
+    func testAPlainContainerMovesWithEverythingInIt() throws {
+        let (list, pins, scroll) = try pair("""
+        state line = 8
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 40, height: 20).offset(x: 5, y: 3).onTap { emit("open") }.id("area")
+                HStack(spacing: 0) { Rect().frame(width: 30, height: 10) }.accessibility("Open", role: "button").id("plain")
+            }.frame(width: 200, height: 30).rowPin(id: "pin", from: 2, to: 12, line: line).id("pin")
+        }.fillWidth().fillHeight()
+        """)
+        let area = try XCTUnwrap(pins.element(withId: "area")), plain = try XCTUnwrap(pins.element(withId: "plain"))
+        XCTAssertNil(plain.renderObject)
+        func check(_ top: CGFloat) throws {
+            XCTAssertEqual(try y("pin", in: pins), top)
+            XCTAssertEqual(pins.rect(of: area), CGRect(x: 5, y: top + 3, width: 40, height: 20))
+            XCTAssertEqual(pins.rect(of: plain), CGRect(x: 0, y: top, width: 30, height: 10))
+        }
+        self.scroll(list, scroll, to: 0)
+        try check(100)
+        XCTAssertEqual(pins.interactiveElement(at: CGPoint(x: 10, y: 122))?.style.id, "area")
+        self.scroll(list, scroll, to: 300)
+        try check(8)
+        pins.runtime.set("line", .int(48))
+        pins.updateNow()
+        try check(48)
+        XCTAssertEqual(pins.interactiveElement(at: CGPoint(x: 10, y: 70))?.style.id, "area")
+        XCTAssertNil(pins.interactiveElement(at: CGPoint(x: 10, y: 10)))
+        self.scroll(list, scroll, to: 630)
+        try check(-10)
+    }
+
+    func testPinsStayInPlaceWithoutAListToFollow() throws {
+        let (list, pins, scroll) = try pair(headers)
+        self.scroll(list, scroll, to: 700)
+        XCTAssertEqual(try y("d1", in: pins), 8)
+        XCTAssertEqual(pins.interactiveElement(at: CGPoint(x: 50, y: 15))?.style.id, "d1")
+        pins.pinRows(to: nil)
+        XCTAssertEqual(try y("d1", in: pins), 0)
+        XCTAssertEqual(pins.interactiveElement(at: CGPoint(x: 50, y: 5))?.style.id, "d3")
+        pins.pinRows(to: list)
+        XCTAssertEqual(try y("d1", in: pins), 8)
+    }
+
+    func testABottomPinAndASecondLevel() throws {
+        let (list, pins, scroll) = try pair("""
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 36, height: 36).rowPin(from: 2, to: 12, line: 10, edge: .bottom, top: 3, bottom: 7).id("photo")
+            Rect().frame(height: 30).fillWidth().rowPin(from: 0, to: 39).id("date")
+            Rect().frame(height: 24).fillWidth().rowPin(from: 1, to: 39, level: 1).id("topic")
+        }.fillWidth().fillHeight()
+        """)
+        self.scroll(list, scroll, to: 0)
+        XCTAssertEqual(try y("photo", in: pins), 254)
+        XCTAssertEqual(try y("topic", in: pins), 50)
+        self.scroll(list, scroll, to: 400)
+        XCTAssertEqual(try y("photo", in: pins), 207)
+        XCTAssertEqual(try y("date", in: pins), 0)
+        XCTAssertEqual(try y("topic", in: pins), 30)
+    }
+
+    func testPinsFollowRowsThatMoveAndAnimateFromWhereTheyWere() throws {
+        let (list, pins, scroll) = try pair(headers)
+        self.scroll(list, scroll, to: 100)
+        XCTAssertEqual(try y("d1", in: pins), 400)
+        pins.holdRowPins()
+        list.runtime.set("rows", .list((-2 ..< 40).map { .int($0) }))
+        list.updateNow()
+        let moved = 500 + 100 - scroll.scrollOffset.y
+        XCTAssertEqual(try y("d1", in: pins), 400)
+        pins.releaseRowPins(duration: 0.2)
+        XCTAssertEqual(try y("d1", in: pins), moved)
+        let layer = try XCTUnwrap(pins.element(withId: "d1")?.renderObject as? CALayer)
+        XCTAssertEqual(layer.animationKeys()?.contains { $0.hasPrefix("loom.rowPin.move") } ?? false, moved != 400)
+    }
+
+    func testAViewAddedWithAChangeTravelsWithItsRows() throws {
+        let (list, pins, scroll) = try pair("""
+        state split = false
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 30, height: 30).rowPin(from: split ? 4 : 1, to: 5, line: 10, edge: .bottom).id("whole")
+            if split { Rect().frame(width: 30, height: 30).rowPin(from: 1, to: 2, line: 10, edge: .bottom).id("part") }
+            if split { Rect().frame(width: 30, height: 30).rowPin(from: 100, line: 10, edge: .bottom).id("stranger") }
+        }.fillWidth().fillHeight()
+        """)
+        self.scroll(list, scroll, to: 0)
+        pins.holdRowPins()
+        list.runtime.set("rows", .list((0 ..< 40).filter { $0 != 3 }.map { .int($0) } + [.int(100)]))
+        pins.runtime.set("split", .bool(true))
+        list.updateNow()
+        pins.updateNow()
+        list.scroll(scroll, by: 30)
+        pins.releaseRowPins(duration: 0.2)
+        func start(_ id: String) throws -> CGFloat? {
+            let layer = try XCTUnwrap(pins.element(withId: id)?.renderObject as? CALayer)
+            let key = layer.animationKeys()?.first { $0.hasPrefix("loom.rowPin.move") }
+            return key.flatMap { ((layer.animation(forKey: $0) as? CAKeyframeAnimation)?.values?.first as? NSValue)?.pointValue.y }
+        }
+        XCTAssertEqual(try y("part", in: pins), 90)
+        XCTAssertEqual(try start("part"), 30)
+        XCTAssertNil(try start("stranger"))
+    }
+
+    func testTheDocumentBuildsOnlyThePinsNearTheViewport() throws {
+        let (list, pins, scroll) = try pair("""
+        state near = [0, -1]
+        on rowPinRows(first, last) { near = [first, last] }
+        ZStack(alignment: .topLeading) {
+            for run in filter(range(100), run => run * 4 + 3 >= near[0] && run * 4 <= near[1]) key run {
+                Rect().frame(width: 30, height: 30).rowPin(from: run * 4, to: run * 4 + 3, edge: .bottom).id("p\\(run)")
+            }
+        }.fillWidth().fillHeight()
+        """, rows: 400)
+        self.scroll(list, scroll, to: 10_000)
+        XCTAssertNil(pins.element(withId: "p0"))
+        XCTAssertNil(pins.element(withId: "p99"))
+        XCTAssertEqual(try y("p51", in: pins), 270)
+        XCTAssertEqual(try y("p50", in: pins), 170)
+        var built = 0
+        pins.runtime.root.forEachDescendant { if $0.style.rowPin != .null { built += 1 } }
+        XCTAssertLessThanOrEqual(built, 7)
+    }
+
+    func testPinsKeepTheListOnItsFastScrollPath() throws {
+        let (list, pins, scroll) = try pair(headers)
+        list.coalescesListScrollUpdates = true
+        for step in 0 ..< 6 { self.scroll(list, scroll, to: 200 + CGFloat(step)) }
+        XCTAssertTrue(list.scrollAppliedWithinListWindow)
+        XCTAssertEqual(try y("d0", in: pins), 8)
+        XCTAssertEqual(try y("d1", in: pins), 295)
+    }
+
+    func testDuringAFlingTheRenderServerKeepsEveryPinWhereTheRulePutsIt() throws {
+        let ignored = LoomView.framesIgnoreOcclusion
+        LoomView.framesIgnoreOcclusion = true
+        defer { LoomView.framesIgnoreOcclusion = ignored }
+        for (start, step) in [(CGFloat(60), CGFloat(-24)), (1400, 24)] {
+            let (list, pins, scroll) = try pair(headers)
+            self.scroll(list, scroll, to: start)
+            try fling(list, step: step)
+            let glide = try XCTUnwrap(list.glidePath(of: scroll))
+            let travel = (try XCTUnwrap(glide.offsets.last)) - (try XCTUnwrap(glide.offsets.first))
+            XCTAssertGreaterThan(abs(travel), 200)
+            var moving = 0
+            for day in 0 ..< 4 {
+                let layer = try XCTUnwrap(pins.element(withId: "d\(day)")?.renderObject as? CALayer)
+                let model = try y("d\(day)", in: pins)
+                let pin = LoomSpanPin(start: CGFloat(day) * 500, end: CGFloat(day) * 500 + 500, height: 20, line: 8)
+                let track = layer.animation(forKey: "loom.rowPin.glide") as? CAKeyframeAnimation
+                let shift = (layer.animation(forKey: "loom.rowPin.glide.shift") as? CABasicAnimation)?.fromValue as? NSValue
+                if track != nil { moving += 1 }
+                for (time, offset) in zip(glide.times, glide.offsets) {
+                    let at = scroll.scrollOffset.y + offset
+                    let shown = model + (track.map { value(of: $0, at: time) } ?? 0) + (shift?.pointValue.y ?? 0)
+                    XCTAssertEqual(shown, pin.top(at: at) - at, accuracy: 0.51, "day \(day) at \(at)")
+                }
+            }
+            XCTAssertGreaterThan(moving, 0)
+        }
+    }
+
+    func testDuringAnAnimatedJumpEveryPinFollowsTheRowsAndStopsWhenTheJumpIsCaught() throws {
+        for timing in [LoomTiming.named("easeOut"), nil] {
+            let (list, pins, scroll) = try pair(headers)
+            self.scroll(list, scroll, to: 1200)
+            list.scroll(scroll, toOffset: 300, animated: true, duration: 0.4, timing: timing)
+            let content = try XCTUnwrap(scroll.renderObject as? ScrollLayer).content
+            let flight = try XCTUnwrap(content.animationKeys()?.compactMap { content.animation(forKey: $0) as? CABasicAnimation }.first)
+            let from = try XCTUnwrap((flight.fromValue as? NSValue)?.pointValue.y)
+            let layer = try XCTUnwrap(pins.element(withId: "d1")?.renderObject as? CALayer)
+            let track = try XCTUnwrap(layer.animation(forKey: "loom.rowPin.glide") as? CAKeyframeAnimation)
+            let model = try y("d1", in: pins)
+            let pin = LoomSpanPin(start: 500, end: 1000, height: 20, line: 8)
+            for step in 0 ... 20 {
+                let elapsed = flight.duration * Double(step) / 20
+                let at = 300 - from * CGFloat(1 - LoomResidualCurve.progress(flight, elapsed: elapsed))
+                XCTAssertEqual(model + value(of: track, at: flight.beginTime + elapsed), pin.top(at: at) - at, accuracy: 4, "\(elapsed)")
+            }
+            pins.runtime.set("held", .list([]))
+            pins.updateNow()
+            XCTAssertEqual((layer.animation(forKey: "loom.rowPin.glide") as? CAKeyframeAnimation)?.beginTime, track.beginTime)
+            XCTAssertNil(layer.animation(forKey: "loom.rowPin.glide.shift"))
+            list.scrollByUser(scroll, by: 0)
+            XCTAssertNil(layer.animation(forKey: "loom.rowPin.glide"))
+            XCTAssertEqual(try y("d1", in: pins), pin.top(at: scroll.scrollOffset.y) - scroll.scrollOffset.y, accuracy: 0.51)
+        }
+    }
+
+    private func value(of track: CAKeyframeAnimation, at time: TimeInterval) -> CGFloat {
+        let values = (track.values as? [NSValue])?.map(\.pointValue.y) ?? []
+        let times = track.keyTimes?.map(\.doubleValue) ?? []
+        guard values.count == times.count, let first = values.first, let last = values.last else { return .nan }
+        let progress = track.duration > 0 ? (time - track.beginTime) / track.duration : 1
+        guard progress > 0 else { return first }
+        guard let next = times.firstIndex(where: { $0 >= progress }), next > 0 else { return last }
+        let part = (progress - times[next - 1]) / max(times[next] - times[next - 1], 1e-12)
+        return values[next - 1] + (values[next] - values[next - 1]) * CGFloat(part)
+    }
+
+    func testTheDocumentHearsWhichViewsFloatHowFarAndWhenOneIsGone() throws {
+        let (list, pins, scroll) = try pair("""
+        state log = []
+        state days = [0, 1]
+        on rowPinHeld(id, held, away) { log = log + ["\\(id) \\(held) \\(away)"] }
+        ZStack(alignment: .topLeading) {
+            for day in days key day { Rect().frame(height: 20).fillWidth().rowPin(id: "d\\(day)", from: day * 10, to: day * 10 + 9, line: 0).id("d\\(day)") }
+        }.fillWidth().fillHeight()
+        """)
+        func log() throws -> [String] {
+            defer { pins.runtime.set("log", .list([])) }
+            return try XCTUnwrap(pins.runtime.value(of: "log")?.asList).compactMap(\.asString)
+        }
+        self.scroll(list, scroll, to: 6)
+        XCTAssertEqual(try log(), ["d0 true false"])
+        self.scroll(list, scroll, to: 14)
+        XCTAssertEqual(try log(), ["d0 true true"])
+        self.scroll(list, scroll, to: 505)
+        XCTAssertEqual(try log(), ["d0 false false", "d1 true false"])
+        pins.runtime.set("days", .list([.int(0)]))
+        pins.updateNow()
+        XCTAssertEqual(try log(), ["d1 false false"])
+    }
+
+    func testAViewSlidesWhenItPassesFromOneLeaderToTheNext() throws {
+        let (list, pins, scroll) = try pair("""
+        ZStack(alignment: .topLeading) {
+            for day in range(4) key day { Rect().frame(height: 20).fillWidth().rowPin(id: "d\\(day)", from: day * 10, to: day * 10 + 9, line: 8) }
+            Rect().frame(height: 20).fillWidth().rowPin(id: "topic", from: 2, until: nil, line: 8, level: 1).id("topic")
+        }.fillWidth().fillHeight()
+        """)
+        self.scroll(list, scroll, to: 440)
+        XCTAssertEqual(try y("topic", in: pins), 28)
+        let layer = try XCTUnwrap(pins.element(withId: "topic")?.renderObject as? CALayer)
+        XCTAssertNil(layer.animationKeys())
+        self.scroll(list, scroll, to: 460)
+        XCTAssertEqual(try y("topic", in: pins), 60)
+        let slide = try XCTUnwrap(layer.animationKeys()?.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }.first)
+        XCTAssertEqual((slide.fromValue as? NSValue)?.pointValue.y, 28 - 60)
+        XCTAssertEqual(slide.duration, 0.35)
+    }
+
+    func testTheDocumentHearsWhenTheListScrollsAndRests() throws {
+        let (list, pins, scroll) = try pair("""
+        state log = []
+        on rowPinScroll(moving) { log = log + [moving] }
+        ZStack(alignment: .topLeading) { Rect().frame(height: 20).fillWidth().rowPin(from: 0, until: nil) }.fillWidth().fillHeight()
+        """)
+        for step in 1 ... 5 { self.scroll(list, scroll, to: CGFloat(step * 10)) }
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
+        let rested = expectation(description: "rest")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
+        wait(for: [rested], timeout: 2)
+        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
+    }
+
+    func testAPinWithoutItsRowsStaysOutOfSightAndTheModifierNeedsAFirstRow() throws {
+        let (_, pins, _) = try pair("ZStack { Rect().frame(height: 20).fillWidth().rowPin(from: 999).id(\"lost\") }.fillWidth().fillHeight()")
+        XCTAssertLessThan(try y("lost", in: pins), -1000)
+        XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(to: 3)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 1, to: 3, until: 4)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 3, edge: .leading)"))
+    }
+}

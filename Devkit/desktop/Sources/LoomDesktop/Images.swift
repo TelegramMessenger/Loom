@@ -3,6 +3,11 @@ import Foundation
 import LoomCompiler
 import LoomCore
 
+struct HostPicture {
+    let id: UInt32
+    var next: Double?
+}
+
 final class Images {
     enum Art {
         case vector(LoomVector, Icon)
@@ -137,6 +142,8 @@ final class Images {
         let file = media[name] ?? media.filter { $0.key.hasSuffix("*") && name.hasPrefix($0.key.dropLast()) }.max { $0.key.count < $1.key.count }?.value
         return file.map { mediaFolder.appendingPathComponent($0) }
     }
+
+    var host: ((String, CGSize) -> HostPicture?)?
 
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
 

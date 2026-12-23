@@ -50,7 +50,8 @@ struct ListProjection {
     }
 
     func items(in source: [Value]) -> [Value] {
-        positions.map { source[Int($0)] }
+        if operation == .filter && positions.count == sourceCount && source.count == sourceCount { return source }
+        return positions.map { source[Int($0)] }
     }
 
     private mutating func accepts(_ key: Value) -> Bool {
@@ -78,6 +79,18 @@ struct ListProjection {
         return low
     }
 
+    private func nearbyDestination(of position: Int, at index: Int) -> Int? {
+        if index > 0 && Self.precedes(position, Int(positions[index - 1]), keys: sortKeys) {
+            if index > 1 && Self.precedes(position, Int(positions[index - 2]), keys: sortKeys) { return nil }
+            return index - 1
+        }
+        if index + 1 < positions.count && Self.precedes(Int(positions[index + 1]), position, keys: sortKeys) {
+            if index + 2 < positions.count && Self.precedes(Int(positions[index + 2]), position, keys: sortKeys) { return nil }
+            return index + 1
+        }
+        return index
+    }
+
     private mutating func take(_ position: Int, from items: inout [Value]) -> Value? {
         let index = insertionIndex(position)
         guard positions.indices.contains(index), positions[index] == UInt32(position) else { return nil }
@@ -93,7 +106,18 @@ struct ListProjection {
         return index
     }
 
+    private mutating func shiftFiltered(from index: Int, by delta: Int) {
+        let offset = UInt32(truncatingIfNeeded: delta)
+        for i in index..<positions.count {
+            positions[i] &+= offset
+        }
+    }
+
     private mutating func shift(at position: Int, by delta: Int) {
+        if operation == .filter {
+            shiftFiltered(from: insertionIndex(position), by: delta)
+            return
+        }
         let threshold = UInt32(position)
         for index in positions.indices where positions[index] >= threshold {
             positions[index] = UInt32(Int(positions[index]) + delta)
@@ -164,7 +188,7 @@ struct ListProjection {
                 addedItems.reverse()
             }
             let index = insertionIndex(start)
-            if start < sourceCount { shift(at: start, by: ops.count) }
+            shiftFiltered(from: index, by: ops.count)
             costs.insert(contentsOf: addedCosts, at: start)
             positions.insert(contentsOf: addedPositions, at: index)
             items.insert(contentsOf: addedItems, at: index)
@@ -175,13 +199,20 @@ struct ListProjection {
             costs.removeSubrange(range)
             positions.removeSubrange(visible)
             items.removeSubrange(visible)
-            if range.upperBound < sourceCount { shift(at: range.upperBound, by: -range.count) }
+            shiftFiltered(from: visible.lowerBound, by: -range.count)
             sourceCount -= range.count
         }
         return totalCost <= VM.stepLimit
     }
 
     private mutating func mergeSorted(_ added: [UInt32]) {
+        if added.count >= 16, let first = added.first, let last = added.last {
+            let slot = insertionIndex(Int(last))
+            if slot == 0 || Self.precedes(Int(positions[slot - 1]), Int(first), keys: sortKeys) {
+                positions.insert(contentsOf: added, at: slot)
+                return
+            }
+        }
         var end = positions.count
         positions.append(contentsOf: added)
         for i in added.indices.reversed() {
@@ -228,7 +259,8 @@ struct ListProjection {
 
     mutating func apply(_ batch: PendingListOpBatch, to previous: [Value], source: [Value], evaluate: (Value) -> (Value, Int)?) -> [Value]? {
         guard batch.oldCount == sourceCount, previous.count == positions.count else { return nil }
-        var items = previous
+        var usingSource = operation == .filter && !batch.structural && positions.count == sourceCount && source.count == sourceCount
+        var items = usingSource ? source : previous
         if operation == .filter || batch.ops.count >= 16, let page = Page(batch.ops) {
             if operation == .sortBy {
                 guard applySortedPage(page, ops: batch.ops, evaluate: evaluate), source.count == sourceCount else { return nil }
@@ -269,6 +301,10 @@ struct ListProjection {
                 guard let (key, cost) = evaluate(item), let storedCost = UInt8(exactly: cost) else { return nil }
                 totalCost += cost - Int(costs[position])
                 costs[position] = storedCost
+                if usingSource {
+                    if key.isTruthy { continue }
+                    usingSource = false
+                }
                 if operation == .sortBy {
                     guard accepts(key) else { return nil }
                     if shiftedRows >= shiftLimit {
@@ -288,9 +324,17 @@ struct ListProjection {
                         items[index] = item
                         continue
                     }
+                    sortKeys[position] = key
+                    if let destination = nearbyDestination(of: position, at: index) {
+                        items[index] = item
+                        if index != destination {
+                            positions.swapAt(index, destination)
+                            items.swapAt(index, destination)
+                        }
+                        continue
+                    }
                     positions.remove(at: index)
                     items.remove(at: index)
-                    sortKeys[position] = key
                     let destination = insert(position, item: item, into: &items)
                     shiftedRows += (positions.count - 1 - index) + (positions.count - 1 - destination)
                 } else if key.isTruthy && visible {

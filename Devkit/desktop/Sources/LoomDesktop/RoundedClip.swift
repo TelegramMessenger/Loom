@@ -30,6 +30,7 @@ struct RoundedClip {
             return max(ends ? own : 0, rounds ? outer : 0)
         }
         var out = Radii()
+        out.isSmooth = own.isSmooth || radii.isSmooth
         out.tl = radius(false, false, own.tl, radii.tl)
         out.tr = radius(true, false, own.tr, radii.tr)
         out.br = radius(true, true, own.br, radii.br)

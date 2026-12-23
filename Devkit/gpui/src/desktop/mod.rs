@@ -22,6 +22,7 @@ mod field;
 mod files;
 mod glass;
 mod glide;
+mod group;
 mod idle;
 #[cfg(target_os = "linux")]
 mod launcher;

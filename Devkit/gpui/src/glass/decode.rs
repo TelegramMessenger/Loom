@@ -194,7 +194,7 @@ fn step(
         _ => return None,
     };
     let written = match target {
-        EffectTarget::Frame => None,
+        EffectTarget::Frame | EffectTarget::Kept => None,
         EffectTarget::Texture { index, .. } => Some(scope.textures[index].format),
         EffectTarget::Image => scope.image,
     };

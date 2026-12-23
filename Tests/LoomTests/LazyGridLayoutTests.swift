@@ -733,6 +733,11 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertTrue(fe.gridSectionStart(8).header)
         XCTAssertEqual(fe.gridSectionStart(9).start, 9)
         XCTAssertFalse(fe.gridSectionStart(9).header)
+        XCTAssertEqual(fe.movableRange(around: 0), 0...1)
+        XCTAssertNil(fe.movableRange(around: 2))
+        XCTAssertEqual(fe.movableRange(around: 5), 3...7)
+        XCTAssertNil(fe.movableRange(around: 8))
+        XCTAssertEqual(fe.movableRange(around: 9), 9...9)
 
         XCTAssertEqual(fe.lazyIndex(atMain: -10), 0)
         XCTAssertEqual(fe.lazyIndex(atMain: 0), 1)

@@ -561,7 +561,7 @@ final class FieldTests: XCTestCase {
 
     func testARightToLeftFieldStartsAtTheRight() throws {
         try startTextSystem()
-        for (options, start) in [("", 8.0), (".lineLimit(3)", 8), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 8)] {
+        for (options, start) in [("", 10.0), (".lineLimit(3)", 10), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 10)] {
             let document = try LoomCompiler.compile("state note = \"one\"\nVStack { TextField(\"Note\", text: $note)\(options).background(.surface).id(\"note\").frame(width: 160) }")
             let size = CGSize(width: 200, height: 40)
             let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: true)

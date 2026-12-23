@@ -85,8 +85,9 @@ extension LoomView {
             renderer.composer = nil
             hitTransforms = false
         }
-        guard !LoomPlugins.factories.isEmpty else { return }
         let document = runtime.document
+        guard !LoomPlugins.factories.isEmpty || document.hasRowPins else { return }
+        if document.hasRowPins { plugins.append(LoomRowPins(view: self)) }
         for f in LoomPlugins.factories {
             if let p = f(self, document) { plugins.append(p) }
         }
@@ -163,6 +164,10 @@ extension LoomView: LoomTransformHost {
 extension LoomView: LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D? {
         Renderer.localTransform(e, e.style, pose: true).map(LoomTransform3D.init)
+    }
+
+    func pluginPose(_ e: Element) -> LoomTransform3D? {
+        hitTransforms ? composer?.hitTransform(e) : nil
     }
 }
 

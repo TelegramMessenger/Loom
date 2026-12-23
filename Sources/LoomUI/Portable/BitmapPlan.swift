@@ -34,9 +34,9 @@ struct LoomBitmapPlan {
     }
 
     static func offset(of point: CGPoint, scale: CGFloat, width: Int, height: Int, bytesPerRow: Int) -> Int? {
-        let x = Int(point.x * scale), y = Int(point.y * scale)
-        guard x >= 0, x < width, y >= 0, y < height else { return nil }
-        return y * bytesPerRow + x * 4
+        let x = point.x * scale, y = point.y * scale
+        guard x >= 0, x < CGFloat(width), y >= 0, y < CGFloat(height) else { return nil }
+        return Int(y) * bytesPerRow + Int(x) * 4
     }
 }
 

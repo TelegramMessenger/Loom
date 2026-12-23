@@ -9,16 +9,16 @@ protocol ModalDismissing: ModalStackMember {
 }
 
 extension ModalStack where Modal: ModalDismissing {
-    func replaced(by key: String?, in window: Modal.Window?, overlay: Modal.Overlay?) -> some Sequence<Modal> {
+    func replaced(by key: String?, in window: Modal.Window?, overlay: Modal.Overlay?) -> LazyFilterSequence<[Modal]> {
         let candidates = overlay == nil && key != nil ? presented : []
         return candidates.lazy.filter { $0.key == key && $0.window === window && $0.overlayPresentation == nil }
     }
 
-    func closable(in window: Modal.Window?) -> some Sequence<Modal> {
+    func closable(in window: Modal.Window?) -> LazyFilterSequence<[Modal]> {
         presented.lazy.filter { modal in modal.isClosable && (window.map(modal.isPresented) ?? true) }
     }
 
-    func presented(over overlay: Modal.Overlay) -> some Sequence<Modal> {
+    func presented(over overlay: Modal.Overlay) -> LazyFilterSequence<[Modal]> {
         presented.lazy.filter { $0.overlayPresentation === overlay }
     }
 

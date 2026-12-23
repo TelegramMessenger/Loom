@@ -20,6 +20,7 @@ extension Element {
 
 protocol LoomHitPoseHost: AnyObject {
     static func localPose(_ e: Element) -> LoomTransform3D?
+    func pluginPose(_ e: Element) -> LoomTransform3D?
 }
 
 extension LoomHitPoseHost {
@@ -37,6 +38,13 @@ extension LoomHitPoseHost {
         let box = e.insetsLayer && !e.style.flipsForRightToLeft ? e.frame.inset(by: e.style.padding) : e.frame
         let anchor = e.style.transformAnchor
         return CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
+    }
+
+    func pluginPose(_ e: Element) -> LoomTransform3D? { nil }
+
+    func drawnPose(_ e: Element) -> CGAffineTransform? {
+        guard let t = pluginPose(e), t.m14 == 0, t.m24 == 0, t.m44 == 1 else { return Self.pose(e) }
+        return Self.affine(t, about: CGPoint(x: e.frame.midX, y: e.frame.midY))
     }
 
     @inline(__always) static func isTranslation(_ t: LoomTransform3D) -> Bool {
@@ -83,8 +91,11 @@ extension LoomHitPoseHost {
 
     static func pose(_ e: Element) -> CGAffineTransform? {
         guard e.hitFlags & hitPosed != 0, let t = localPose(e) else { return nil }
+        return affine(t, about: poseCenter(e))
+    }
+
+    static func affine(_ t: LoomTransform3D, about c: CGPoint) -> CGAffineTransform {
         if isTranslation(t) { return CGAffineTransform(translationX: t.m41, y: t.m42) }
-        let c = poseCenter(e)
         let m = CGAffineTransform(a: t.m11, b: t.m12, c: t.m21, d: t.m22, tx: t.m41, ty: t.m42)
         return CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(m).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
     }
@@ -141,7 +152,7 @@ extension LoomHitPoseHost {
 
     func drawnFrameInRoot(_ e: Element) -> CGRect {
         var r = e.frame
-        if let t = Self.pose(e) { r = r.applying(t) }
+        if let t = drawnPose(e) { r = r.applying(t) }
         var child = e
         var p = e.parent
         while let x = p {
@@ -150,7 +161,7 @@ extension LoomHitPoseHost {
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
                 r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
-                if let t = Self.pose(x) { r = r.applying(t) }
+                if let t = drawnPose(x) { r = r.applying(t) }
             }
             p = x.parent
         }

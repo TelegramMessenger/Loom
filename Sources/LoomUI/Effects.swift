@@ -117,6 +117,19 @@ public enum LoomEffects {
 
     public static func vectorPath(_ data: StaticString) -> CGPath? { LoomPathData.path(data.description) }
 
+    public static func polygonPath(_ points: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        path.closeSubpath()
+        return path
+    }
+
+    public static func ellipsesPath(_ rects: [CGRect]) -> CGPath {
+        let path = CGMutablePath()
+        for rect in rects { path.addEllipse(in: rect) }
+        return path
+    }
+
     static func number(_ v: Value?) -> CGFloat? { LoomGradientPlan.number(v) }
 
     static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }

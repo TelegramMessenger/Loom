@@ -32,10 +32,10 @@ struct Shimmer {
         return sweep.frame.offsetBy(dx: sweep.vertical ? 0 : way, dy: sweep.vertical ? way : 0)
     }
 
-    func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, at time: Double) {
+    func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, at time: Double?) {
         let shape = cutout ? Radii() : radii
         c.fill(bounds, shape, base)
-        if let band = band(at: time), band.maxX > bounds.minX, band.minX < bounds.maxX, band.maxY > bounds.minY, band.minY < bounds.maxY {
+        if let band = time.flatMap(band), band.maxX > bounds.minX, band.minX < bounds.maxX, band.maxY > bounds.minY, band.minY < bounds.maxY {
             let lit = sweep.vertical ? CGRect(x: band.minX, y: bounds.minY, width: band.width, height: bounds.height)
                 : CGRect(x: bounds.minX, y: band.minY, width: bounds.width, height: band.height)
             if lit.contains(bounds) {

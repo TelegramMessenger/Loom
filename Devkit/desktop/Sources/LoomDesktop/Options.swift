@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -10,12 +11,12 @@ struct Options {
     struct HelpRequested: Error {}
 
     enum Step {
-        case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double)
+        case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double), handle(String, [Value]), fill(String, String), scrollFirst(Double)
     }
 
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
-                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
+                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose] [--fixture]
                        [--shot out.png] [--element id] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
@@ -39,6 +40,7 @@ struct Options {
     var element: String?
     var steps: [Step] = []
     var verbose = false
+    var isFixture = false
     var bench: String?
     var glass: GlassBackend?
     var report: URL?
@@ -99,6 +101,10 @@ struct Options {
             if argument == "--help" { throw HelpRequested() }
             if argument == "--verbose" {
                 verbose = true
+                continue
+            }
+            if argument == "--fixture" {
+                isFixture = true
                 continue
             }
             guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
@@ -191,7 +197,7 @@ struct Options {
             if theme == nil, explicitThemeName == nil, let name = own.theme { screenThemeName = name }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }
         }
-        if mock == nil, FileManager.default.fileExists(atPath: beside.path) { mock = beside }
+        for file in [beside, file.deletingPathExtension().appendingPathExtension("mock.loom")] where mock == nil && FileManager.default.fileExists(atPath: file.path) { mock = file }
         prelude = prelude ?? find("prelude/prelude.loom") ?? find("prelude.loom")
         theme = theme ?? find("theme/themes.json")
         icons = icons ?? find("icons") ?? find("icons.lvt")

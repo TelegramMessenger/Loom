@@ -122,6 +122,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var resized: ((CGSize) -> Void)?
     let title: String
     let initialSize: CGSize
+    private(set) var fixtureSteps: [Options.Step] = []
 
     var runtime: LoomRuntime { session.runtime }
 
@@ -154,12 +155,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         state = scenario.state.merging(extra) { $1 }
         libraries = (host ?? mock).libraries(prelude.libraries, for: document)
         rightToLeft = scenario.rightToLeft
-        updates = scenario.update
+        updates = options.isFixture ? [:] : scenario.update
         shade = options.background ?? document.meta["background"]?.asString
         title = options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title)
-        initialSize = options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700)
+        initialSize = options.size ?? Self.size(scenario, document, isFixture: options.isFixture)
         size = initialSize
         painter.nativeControls = prelude.nativeControls
+        painter.isFixture = options.isFixture
+        fixtureSteps = options.isFixture ? try scenario.steps() : []
         painter.changingNodes = document.contentTransitionNodes
         dress(nil)
     }
@@ -178,6 +181,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (self.size, initialSize) = (size, size)
         painter.changingNodes = document.contentTransitionNodes
         dress(nil)
+    }
+
+    private static func size(_ scenario: Scenario, _ document: Document, isFixture: Bool) -> CGSize {
+        func side(_ name: String, _ chosen: Double?, _ usual: Double) -> Double {
+            chosen ?? (isFixture ? document.meta[name]?.asDouble.flatMap { (1...2048).contains($0) ? $0 : nil } : nil) ?? usual
+        }
+        return CGSize(width: side("width", scenario.width, isFixture ? 400 : 420), height: side("height", scenario.height, 700))
     }
 
     func change(_ animation: Double, _ body: (LoomRuntime) -> Void) {
@@ -1541,11 +1551,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func fraction(_ e: Element, at local: CGPoint) -> Double {
         let s = e.style, fraction: CGFloat
-        if s.vertical {
-            let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
-            fraction = travel > 0 ? (e.frame.height - s.padding.bottom - 8 - local.y) / travel : 1 - local.y / max(1, e.frame.height)
-        } else if SeekBar.isLinear(e) {
+        if SeekBar.isLinear(e) {
             fraction = SeekBar.geometry(e).fraction(atX: local.x, bounds: CGRect(origin: .zero, size: e.frame.size), scale: 1)
+        } else if e.kind == .slider, s.vertical {
+            fraction = SliderBar.fraction(e, atY: local.y, scale: max(1, painter.scale))
         } else {
             fraction = LoomSliderLayout.fraction(atX: local.x - s.padding.leading, width: e.frame.width - s.padding.horizontal, knob: s.lineWidth == nil ? s.knob : nil)
         }

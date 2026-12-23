@@ -5036,6 +5036,14 @@ public final class LoomRuntime {
         return (slots, rows)
     }
 
+    public func rowKeys(_ fe: Element) -> [Value] {
+        guard fe.isLazy else { return [] }
+        let node = nodes[Int(fe.node)]
+        return forEachItems(fe, node: node).enumerated().map { index, item in
+            rowKey(node, locals: rowLocals(fe, node: node, item: item, index: index), item: item)
+        }
+    }
+
     public func rowKey(of row: Element) -> Value? {
         guard let fe = row.parent, fe.isLazy, row.scope.count >= 2 else { return nil }
         return rowKey(nodes[Int(fe.node)], scope: row.scope, item: row.scope[row.scope.count - 2])

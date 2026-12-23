@@ -14,6 +14,7 @@ extension LoomLayerScrollMotion {
         layer.glideChanged = { [weak view = view, weak e] in
             guard let view, let e else { return }
             view.onGlidePath?(e)
+            if !view.rowPinFollowers.isEmpty { view.notePinnedRowsGlide() }
         }
     }
 

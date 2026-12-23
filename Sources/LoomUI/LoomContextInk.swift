@@ -476,6 +476,15 @@ public final class LoomContextInk {
         displayList.image(in: CGRect(origin: .zero, size: size), scale: scale, space: colorSpace, over: previous)
     }
 
+    public func renderedImage(pixelWidth: Int, pixelHeight: Int, space: LoomColorSpace, quality: LoomPictureDrawing.Quality = .automatic, isOpaque: Bool = false) -> LoomPixelImage? {
+        guard size.width > 0, size.height > 0, pixelWidth > 0, pixelHeight > 0,
+              let picture = LoomPictureDrawing(size: CGSize(width: pixelWidth, height: pixelHeight), space: space, isOpaque: isOpaque).render() else { return nil }
+        picture.context.translateBy(x: 0, y: CGFloat(pixelHeight))
+        picture.context.scaleBy(x: CGFloat(pixelWidth) / size.width, y: -CGFloat(pixelHeight) / size.height)
+        picture.context.interpolationQuality = quality.native
+        return displayList.draw(in: picture.context, dirtyRect: CGRect(origin: .zero, size: size), flipped: true) ? picture.makeImage() : nil
+    }
+
     @discardableResult
     public func draw(in context: CGContext, dirtyRect: CGRect) -> Bool {
         displayList.draw(in: context, dirtyRect: dirtyRect)
