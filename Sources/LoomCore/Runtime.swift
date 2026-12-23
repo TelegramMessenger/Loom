@@ -3303,54 +3303,43 @@ public final class LoomRuntime {
                 if !needsFullReconcile { resolved.append(.insert(at: idx, item: record)) }
                 structural = true
                 keyIndex?.insert(itemKey(record, idx), at: idx)
-                let nextInsert: Int? = if nextOp < ops.count, case let .insert(at, _) = ops[nextOp] {
-                    Swift.max(0, Swift.min(list.count + 1, at))
-                } else {
-                    nil
-                }
-                if let nextInsert, nextInsert == idx || nextInsert == idx + 1,
-                   list.count + 1 < VM.collectionLimit {
-                    let advances = nextInsert == idx + 1
-                    var records = [record]
-                    while nextOp < ops.count, list.count + records.count < VM.collectionLimit,
-                          case let .insert(at, item) = ops[nextOp] {
-                        let next = Swift.max(0, Swift.min(list.count + records.count, at))
-                        guard next == (advances ? idx + records.count : idx) else { break }
-                        records.append(item)
-                        if !needsFullReconcile { resolved.append(.insert(at: next, item: item)) }
-                        keyIndex?.insert(itemKey(item, next), at: next)
-                        nextOp += 1
-                    }
-                    if advances {
-                        list.insert(contentsOf: records, at: idx)
-                    } else {
-                        list.insert(contentsOf: records.reversed(), at: idx)
-                    }
-                } else {
+                guard nextOp < ops.count, case let .insert(next, _) = ops[nextOp], list.count + 1 < VM.collectionLimit,
+                      ListGap.isWorthMoving(from: idx + 1, to: Swift.max(0, Swift.min(list.count + 1, next)), count: list.count + 1) else {
                     list.insert(record, at: idx)
+                    continue
                 }
+                var records = [record], indices = [idx], gapStart = idx + 1
+                while nextOp < ops.count, list.count + records.count < VM.collectionLimit,
+                      case let .insert(at, item) = ops[nextOp] {
+                    let next = Swift.max(0, Swift.min(list.count + records.count, at))
+                    guard ListGap.isWorthMoving(from: gapStart, to: next, count: list.count + records.count) else { break }
+                    records.append(item)
+                    indices.append(next)
+                    gapStart = next + 1
+                    if !needsFullReconcile { resolved.append(.insert(at: next, item: item)) }
+                    keyIndex?.insert(itemKey(item, next), at: next)
+                    nextOp += 1
+                }
+                list.insert(records, atEach: indices, placeholder: .null)
             case let .remove(key, at):
                 guard let idx = findIndex(key: key, hint: at) else { continue }
                 if !needsFullReconcile { resolved.append(.remove(at: idx)) }
                 structural = true
                 keyIndex?.remove(at: idx)
-                var lower = idx, upper = idx + 1
-                var descends = false
-                while nextOp < ops.count, case let .remove(key, hint?) = ops[nextOp] {
-                    if upper - lower == 1 { descends = hint == idx - 1 }
-                    guard hint == (descends ? lower - 1 : idx) else { break }
-                    let original = descends ? lower - 1 : upper
-                    guard list.indices.contains(original), itemKey(list[original], hint) == key else { break }
-                    if descends { lower -= 1 } else { upper += 1 }
-                    if !needsFullReconcile { resolved.append(.remove(at: hint)) }
-                    keyIndex?.remove(at: hint)
+                var gap = idx..<(idx + 1)
+                while nextOp < ops.count, case let .remove(key, at) = ops[nextOp] {
+                    let remaining = list.count - gap.count
+                    guard let next = at ?? keyIndex?.index(of: key), next >= 0, next < remaining,
+                          ListGap.isWorthMoving(from: gap.lowerBound, to: next, count: remaining) else { break }
+                    let position = next < gap.lowerBound ? next : next + gap.count
+                    guard itemKey(list[position], next) == key else { break }
+                    list.growGap(gap, over: next, placeholder: .null)
+                    gap = next..<(next + gap.count + 1)
+                    if !needsFullReconcile { resolved.append(.remove(at: next)) }
+                    keyIndex?.remove(at: next)
                     nextOp += 1
                 }
-                if upper - lower == 1 {
-                    list.remove(at: idx)
-                } else {
-                    list.removeSubrange(lower..<upper)
-                }
+                list.removeSubrange(gap)
             case let .move(key, to, from):
                 guard let src = findIndex(key: key, hint: from), list.count > 1 else { continue }
                 let dst = Swift.max(0, Swift.min(list.count - 1, to))
@@ -6571,44 +6560,42 @@ public final class LoomRuntime {
             switch op {
             case let .remove(idx):
                 recordRemoval(at: idx, row: rows[idx], height: heights[idx])
-                var lower = idx, upper = idx + 1
-                var descends = false
-                while nextOp < batch.ops.count, case let .remove(next) = batch.ops[nextOp] {
-                    if upper - lower == 1 { descends = next == idx - 1 }
-                    guard next == (descends ? lower - 1 : idx) else { break }
-                    let original = descends ? lower - 1 : upper
-                    recordRemoval(at: next, row: rows[original], height: heights[original])
-                    if descends { lower -= 1 } else { upper += 1 }
+                var gap = idx..<(idx + 1)
+                while nextOp < batch.ops.count, case let .remove(next) = batch.ops[nextOp],
+                      ListGap.isWorthMoving(from: gap.lowerBound, to: next, count: rows.count - gap.count) {
+                    let position = next < gap.lowerBound ? next : next + gap.count
+                    recordRemoval(at: next, row: rows[position], height: heights[position])
+                    rows.growGap(gap, over: next, placeholder: nil)
+                    heights.growGap(gap, over: next, placeholder: 0)
+                    offsets.growGap(gap, over: next, placeholder: 0)
+                    gap = next..<(next + gap.count + 1)
                     nextOp += 1
                 }
-                rows.removeSubrange(lower..<upper)
-                heights.removeSubrange(lower..<upper)
-                offsets.removeSubrange(lower..<upper)
+                rows.removeSubrange(gap)
+                heights.removeSubrange(gap)
+                offsets.removeSubrange(gap)
             case let .insert(idx, item):
                 let first = recordInsertion(at: idx, item: item)
-                if nextOp < batch.ops.count, case let .insert(next, _) = batch.ops[nextOp], next == idx || next == idx + 1 {
-                    let advances = next == idx + 1
-                    var addedRows = [first.0]
-                    var addedHeights = [first.1]
-                    while nextOp < batch.ops.count, case let .insert(next, item) = batch.ops[nextOp],
-                          next == (advances ? idx + addedRows.count : idx) {
-                        let (row, height) = recordInsertion(at: next, item: item)
-                        addedRows.append(row)
-                        addedHeights.append(height)
-                        nextOp += 1
-                    }
-                    if !advances {
-                        addedRows.reverse()
-                        addedHeights.reverse()
-                    }
-                    rows.insert(contentsOf: addedRows, at: idx)
-                    heights.insert(contentsOf: addedHeights, at: idx)
-                    offsets.insert(contentsOf: repeatElement(CGFloat(0), count: addedRows.count), at: idx)
-                } else {
+                guard nextOp < batch.ops.count, case let .insert(next, _) = batch.ops[nextOp],
+                      ListGap.isWorthMoving(from: idx + 1, to: next, count: rows.count + 1) else {
                     rows.insert(first.0, at: idx)
                     heights.insert(first.1, at: idx)
                     offsets.insert(0, at: idx)
+                    continue
                 }
+                var addedRows = [first.0], addedHeights = [first.1], indices = [idx], gapStart = idx + 1
+                while nextOp < batch.ops.count, case let .insert(next, item) = batch.ops[nextOp],
+                      ListGap.isWorthMoving(from: gapStart, to: next, count: rows.count + indices.count) {
+                    let (row, height) = recordInsertion(at: next, item: item)
+                    addedRows.append(row)
+                    addedHeights.append(height)
+                    indices.append(next)
+                    gapStart = next + 1
+                    nextOp += 1
+                }
+                rows.insert(addedRows, atEach: indices, placeholder: nil)
+                heights.insert(addedHeights, atEach: indices, placeholder: 0)
+                offsets.insert([CGFloat](repeating: 0, count: indices.count), atEach: indices, placeholder: 0)
             case let .move(from, to, key):
                 let r = rows.remove(at: from)
                 rows.insert(r, at: to)
