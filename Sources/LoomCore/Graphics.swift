@@ -64,6 +64,10 @@ public extension LoomPixelImage {
     }
 }
 
+package extension LoomPixelImage {
+    var rasterByteCount: Int { bytesPerRow * height }
+}
+
 extension LoomColor {
     #if canImport(AppKit) || !canImport(CoreGraphics)
     static var fallbackInk: LoomColor { .black }

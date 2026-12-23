@@ -223,7 +223,7 @@ final class GPUIGlyphFace {
 
 protocol GPUIDrawing: AnyObject {
     var picture: CGImage? { get }
-    func natural(_ shown: CALayer) -> CGSize
+    func natural(contentsScale: CGFloat) -> CGSize
 }
 
 struct GPUITextNote {
@@ -290,8 +290,8 @@ final class GPUIText: GPUIDrawing {
         self.draw = draw
     }
 
-    func natural(_ shown: CALayer) -> CGSize {
-        let density = max(0.01, shown.contentsScale)
+    func natural(contentsScale: CGFloat) -> CGSize {
+        let density = max(0.01, contentsScale)
         return CGSize(width: CGFloat(width) / density, height: CGFloat(height) / density)
     }
 

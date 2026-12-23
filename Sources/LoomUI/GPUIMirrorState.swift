@@ -89,7 +89,7 @@ struct GPUILayerDrawing {
         let kind = type(of: layer)
         guard kind == TextLayer.self || kind == FlatLayer.self, let value = (layer as? LoomLayer)?.gpuiDrawing else { return nil }
         self.value = value
-        size = value.natural(shown)
+        size = value.natural(contentsScale: shown.contentsScale)
         gravity = LoomGravity(shown.contentsGravity)
     }
 }
