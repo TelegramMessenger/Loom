@@ -8,6 +8,7 @@ final class Painter {
     let images: Images
     let animations: Animations
     let tilts: PointerTilts
+    let cubes: Cubes
     var palette: Palette { type.palette }
     var scale: CGFloat = 1
     var time = 0.0 {
@@ -79,6 +80,7 @@ final class Painter {
         self.images = images
         animations = Animations(document)
         tilts = PointerTilts(document)
+        cubes = Cubes(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -92,6 +94,7 @@ final class Painter {
         animations.begin(at: time, size: size, tracking: followsPointer)
         followsPointer = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
+        cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
@@ -145,7 +148,7 @@ final class Painter {
         }
     }
 
-    static func pose(_ e: Element) -> Affine { Turn(e).pose(e.frame) }
+    static func pose(_ e: Element) -> Affine { Cubes.Face(e)?.pose(e.frame) ?? Turn(e).pose(e.frame) }
 
     static func window(_ e: Element) -> Affine {
         var pose = pose(e), parent = e.parent
@@ -228,7 +231,12 @@ final class Painter {
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
-        c.alpha *= shown?.opacity ?? look.opacity
+        let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
+        if let side, let turned {
+            if side.moving { again(1.0 / 60) }
+            guard side.face.shows(turned) else { return }
+        }
+        c.alpha *= side?.face.opacity ?? shown?.opacity ?? look.opacity
         let tilt = tilts.tilt(e, palette, type.generation)
         if let tilt {
             if tilt.moving { again(1.0 / 60) }
@@ -237,9 +245,8 @@ final class Painter {
         var beside = c
         dim(e, &c)
         guard c.alpha > 0.001 else { return }
-        let frame = shown?.frame ?? e.frame
-        if shown != nil || swipe != nil || look.moves(e) {
-            beside.t = (shown?.turn.pose(frame) ?? Self.pose(e)).then(canvas.t)
+        if turned != nil || shown != nil || swipe != nil || look.moves(e) {
+            beside.t = (turned ?? shown?.turn.pose(frame) ?? Self.pose(e)).then(canvas.t)
             c.t = swipe == nil ? beside.t : Affine.translation(Double(swipes.offset(e)), 0).then(beside.t)
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
