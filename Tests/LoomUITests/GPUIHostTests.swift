@@ -370,6 +370,36 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertEqual(Array(bytes.prefix(4)), [0, 255, 0, 255])
     }
 
+    func testReleasingAWindowMirrorCommitsTheRemovalOfItsSurfaceLayer() throws {
+        _ = NSApplication.shared
+        let before = LoomGPUIRenderer.shared
+        let renderer = RecordingRenderer()
+        LoomGPUIRenderer.shared = renderer
+        defer { LoomGPUIRenderer.shared = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let frame = CALayer()
+        let root = CALayer()
+        root.frame = CGRect(x: 0, y: 0, width: 80, height: 60)
+        frame.addSublayer(root)
+        let mirror = GPUIWindowMirror()
+        _ = mirror.present(GPUIWindowMirror.Target(window: window, root: root, frame: frame), at: 0, ticking: false, stop: {})
+        XCTAssertEqual(renderer.count("create"), 1)
+        XCTAssertEqual(frame.sublayers?.contains { $0 is LoomGPUISurfaceLayer }, true)
+        CATransaction.flush()
+        let pending = "LoomPendingTransaction"
+        CATransaction.setValue(true, forKey: pending)
+        GPUIWindowMirror().release()
+        XCTAssertNotNil(CATransaction.value(forKey: pending))
+        mirror.release()
+        XCTAssertNil(CATransaction.value(forKey: pending))
+        XCTAssertEqual(frame.sublayers?.contains { $0 is LoomGPUISurfaceLayer }, false)
+        XCTAssertEqual(renderer.count("destroy"), 1)
+        let calls = renderer.calls.count
+        mirror.release()
+        XCTAssertEqual(renderer.calls.count, calls)
+    }
+
     func testAClosedWindowReleasesItsSurfaceLayer() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
         let before = (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)

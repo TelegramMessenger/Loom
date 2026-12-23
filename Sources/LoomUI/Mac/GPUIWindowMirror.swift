@@ -88,7 +88,10 @@ final class GPUIWindowMirror: GPUIWindowBackend {
     func release() {
         clock = nil
         mask.remove()
-        surfaceLayer.removeFromSuperlayer()
+        if surfaceLayer.superlayer != nil {
+            surfaceLayer.removeFromSuperlayer()
+            CATransaction.flush()
+        }
         if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
         handle = nil
         surfaceLayer.drawableSize = CGSize(width: 1, height: 1)
