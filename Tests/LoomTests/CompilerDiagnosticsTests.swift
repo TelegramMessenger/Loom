@@ -87,6 +87,17 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "count"), .int(8))
     }
 
+    func testDuplicateCasesAndFieldsAreReportedWhereTheNameIs() {
+        let repeatedCase = compileError("enum Tab {\n    all,\n    all\n}\nText(\"\")")
+        XCTAssertEqual(repeatedCase?.message, "duplicate case all")
+        XCTAssertEqual(repeatedCase?.line, 3)
+        XCTAssertEqual(repeatedCase?.column, 5)
+        let repeatedField = compileError("type Row {\n    id: int,\n    id: int\n}\nText(\"\")")
+        XCTAssertEqual(repeatedField?.message, "duplicate field id")
+        XCTAssertEqual(repeatedField?.line, 3)
+        XCTAssertEqual(repeatedField?.column, 5)
+    }
+
     func testEventNamesAndTitlesWithInterpolationsAreErrors() throws {
         for word in ["emit", "send"] {
             let error = compileError("state id = 1\nButton(\"Open\") { \(word)(\"open-\\(id)\", id) }")
