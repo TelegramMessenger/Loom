@@ -220,8 +220,9 @@ struct Access {
             let low = e.kind == .slider ? s.minValue : 0, high = e.kind == .slider ? s.maxValue : 1
             node.range = (s.value, low, high)
         case .stepSlider:
-            let options = SegmentOption.read(s.steps).map(\.title), index = Int(s.value.rounded())
+            let options = zip(s.steps.asList ?? [], SegmentOption.read(s.steps)).map { $0.fields?["label"]?.text ?? $1.title }, index = Int(s.value.rounded())
             node.range = (s.value, 0, Double(max(0, s.stepCount - 1)))
+            if node.label.isEmpty { node.label = [options.first, options.last].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{2013} ") }
             if node.value.isEmpty, options.indices.contains(index) { node.value = options[index] }
         case .textField, .searchField, .tokenField, .codeField:
             if node.label.isEmpty { node.label = s.placeholder }
