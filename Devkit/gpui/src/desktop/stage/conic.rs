@@ -2,12 +2,19 @@ use super::{Shape, Stop, corners, keep_thin, media, rect, snapped, stage};
 use crate::gradient::{self, interpolate};
 use gpui::{ImageFrame, RenderImage, Rgba};
 use safer_ffi::prelude::*;
-use std::{collections::HashMap, f32::consts::TAU, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    hash::{Hash, Hasher},
+    sync::Arc,
+    time::Duration,
+};
 
 const MAX_SIDE: f32 = 2048.;
 const MAX_IMAGE_PIXELS: u32 = 1 << 20;
 const FRAME_PIXELS: u32 = 4 << 20;
 const FRAME_IMAGES: usize = 128;
+const INLINE_STOPS: usize = 8;
 
 #[derive_ReprC]
 #[repr(C)]
@@ -44,12 +51,69 @@ fn dimensions(w: f32, h: f32) -> Option<[u32; 2]> {
     Some([w, h].map(|side| (side * scale).floor().max(1.) as u32))
 }
 
+#[derive(Debug)]
+enum StopsKey {
+    Inline { len: u8, data: [(u32, u32); INLINE_STOPS] },
+    Heap(Vec<(u32, u32)>),
+}
+
+impl StopsKey {
+    fn from_stops(stops: &[Stop]) -> Self {
+        let mut previous = 0_f32;
+        if stops.len() <= INLINE_STOPS {
+            let mut data = [(0_u32, 0_u32); INLINE_STOPS];
+            for (slot, &(at, color)) in data.iter_mut().zip(stops) {
+                previous = at.clamp(previous, 1.);
+                *slot = (previous.to_bits(), u32::from(Rgba::from(color)));
+            }
+            Self::Inline { len: stops.len() as u8, data }
+        } else {
+            let data = stops
+                .iter()
+                .map(|&(at, color)| {
+                    previous = at.clamp(previous, 1.);
+                    (previous.to_bits(), u32::from(Rgba::from(color)))
+                })
+                .collect();
+            Self::Heap(data)
+        }
+    }
+
+    fn as_slice(&self) -> &[(u32, u32)] {
+        match self {
+            Self::Inline { len, data } => &data[..usize::from(*len)],
+            Self::Heap(data) => data.as_slice(),
+        }
+    }
+}
+
+impl PartialEq for StopsKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for StopsKey {}
+
+impl Hash for StopsKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+fn to_gradient_stop(&(at, color): &(u32, u32)) -> gradient::Stop {
+    gradient::Stop {
+        location: f32::from_bits(at),
+        color: color.to_be_bytes().map(f32::from),
+    }
+}
+
 #[derive(Eq, Hash, PartialEq)]
 struct Key {
     size: [u32; 2],
     geometry: [u32; 15],
     transformed: bool,
-    stops: Vec<(u32, u32)>,
+    stops: StopsKey,
 }
 
 impl LoomConic {
@@ -72,19 +136,11 @@ impl LoomConic {
             self.bl,
         ]
         .map(f32::to_bits);
-        let mut previous = 0_f32;
-        let stops = stops
-            .iter()
-            .map(|&(at, color)| {
-                previous = at.clamp(previous, 1.);
-                (previous.to_bits(), u32::from(Rgba::from(color)))
-            })
-            .collect();
         Key {
             size,
             geometry,
             transformed: self.transformed,
-            stops,
+            stops: StopsKey::from_stops(stops),
         }
     }
 
@@ -110,49 +166,95 @@ impl LoomConic {
 
     fn raster(self, key: &Key, angle: f32) -> Option<Arc<RenderImage>> {
         let [width, height] = key.size;
-        let stops: Vec<_> = key
-            .stops
-            .iter()
-            .map(|&(at, color)| gradient::Stop {
-                location: f32::from_bits(at),
-                color: color.to_be_bytes().map(f32::from),
-            })
-            .collect();
-        let data = match stops.as_slice() {
-            [lo, hi] if lo.location == 0. && hi.location == 1. => {
-                let lo = lo.color;
-                let delta = std::array::from_fn::<_, 4, _>(|i| hi.color[i] - lo[i]);
+        let slice = key.stops.as_slice();
+        let data = match slice {
+            &[(lo_at, lo_color), (hi_at, hi_color)]
+                if f32::from_bits(lo_at) == 0. && f32::from_bits(hi_at) == 1. =>
+            {
+                let lo = lo_color.to_be_bytes().map(f32::from);
+                let hi = hi_color.to_be_bytes().map(f32::from);
+                let delta = std::array::from_fn::<_, 4, _>(|i| hi[i] - lo[i]);
                 self.raster_pixels(key.size, angle, |t| {
-                    if t.is_nan() { lo } else { std::array::from_fn(|i| lo[i] + t * delta[i]) }
+                    if t.is_nan() {
+                        lo
+                    } else {
+                        std::array::from_fn(|i| lo[i] + t * delta[i])
+                    }
                 })
             }
-            _ => self.raster_pixels(key.size, angle, |t| interpolate(&stops, t)),
+            _ if slice.len() <= INLINE_STOPS => {
+                let stack: [gradient::Stop; INLINE_STOPS] = std::array::from_fn(|i| {
+                    slice.get(i).map_or(
+                        gradient::Stop {
+                            location: 1.,
+                            color: [0.; 4],
+                        },
+                        to_gradient_stop,
+                    )
+                });
+                let stops = &stack[..slice.len()];
+                self.raster_pixels(key.size, angle, |t| interpolate(stops, t))
+            }
+            _ => {
+                let stops: Vec<_> = slice.iter().map(to_gradient_stop).collect();
+                self.raster_pixels(key.size, angle, |t| interpolate(&stops, t))
+            }
         };
         let frame = ImageFrame::from_bgra(width, height, data, Duration::ZERO).ok()?;
         Some(Arc::new(RenderImage::from_frames([frame])))
     }
 
-    fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl Fn(f32) -> [f32; 4]) -> Vec<u8> {
+    fn raster_pixels(
+        self,
+        size: [u32; 2],
+        angle: f32,
+        colors: impl Fn(f32) -> [f32; 4],
+    ) -> Vec<u8> {
+        if self.transformed {
+            self.raster_pixels_mode::<true>(size, angle, colors)
+        } else {
+            self.raster_pixels_mode::<false>(size, angle, colors)
+        }
+    }
+
+    fn raster_pixels_mode<const TRANSFORMED: bool>(
+        self,
+        size: [u32; 2],
+        angle: f32,
+        colors: impl Fn(f32) -> [f32; 4],
+    ) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
-        let dx = (self.a / w).hypot(self.c / h) * self.width;
-        let dy = (self.b / w).hypot(self.d / h) * self.height;
-        let mut data = Vec::with_capacity((width * height * 4) as usize);
-        for y in 0..height {
-            let sy = (y as f32 + 0.5) / h;
-            for x in 0..width {
-                let sx = (x as f32 + 0.5) / w;
-                let u = self.a * sx + self.c * sy + self.tx;
-                let v = self.b * sx + self.d * sy + self.ty;
-                let direction = f64::from(v - self.cy).atan2(f64::from(u - self.cx)) as f32;
-                let t = (direction - angle).rem_euclid(TAU) / TAU;
-                let [r, g, b, a] = colors(t);
-                let cover = if self.transformed {
-                    self.coverage(u, v, dx, dy)
+        let (inv_w, inv_h, inv_tau) = (1. / w, 1. / h, 1. / TAU);
+        let dx = (self.a * inv_w).hypot(self.c * inv_h) * self.width;
+        let dy = (self.b * inv_w).hypot(self.d * inv_h) * self.height;
+        let stride = width as usize * 4;
+        let mut data = vec![0u8; stride * height as usize];
+        for (y, row) in data.chunks_exact_mut(stride).enumerate() {
+            let sy = (y as f32 + 0.5) * inv_h;
+            let u_row = self.c * sy + self.tx;
+            let v_row = self.d * sy + self.ty;
+            let du_row = u_row - self.cx;
+            let dv_row = v_row - self.cy;
+            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let sx = (x as f32 + 0.5) * inv_w;
+                let (du, dv, cover) = if TRANSFORMED {
+                    let u = self.a * sx + u_row;
+                    let v = self.b * sx + v_row;
+                    (u - self.cx, v - self.cy, self.coverage(u, v, dx, dy))
                 } else {
-                    1.
+                    (self.a * sx + du_row, self.b * sx + dv_row, 1.)
                 };
-                data.extend_from_slice(&[b, g, r, a * cover].map(|c| c.round() as u8));
+                let direction = f64::from(dv).atan2(f64::from(du)) as f32;
+                let t = (direction - angle).rem_euclid(TAU) * inv_tau;
+                let [r, g, b, a] = colors(t);
+                let alpha = if TRANSFORMED { a * cover } else { a };
+                *pixel = [
+                    b.round() as u8,
+                    g.round() as u8,
+                    r.round() as u8,
+                    alpha.round() as u8,
+                ];
             }
         }
         data
@@ -278,10 +380,7 @@ mod tests {
                 }
                 for angle in [0., FRAC_PI_2, -FRAC_PI_2, TAU, -TAU, 27., f32::NAN] {
                     let key = fill.key(size, angle, &stops);
-                    let colors: Vec<_> = key.stops.iter().map(|&(at, color)| gradient::Stop {
-                        location: f32::from_bits(at),
-                        color: color.to_be_bytes().map(f32::from),
-                    }).collect();
+                    let colors: Vec<_> = key.stops.as_slice().iter().map(to_gradient_stop).collect();
                     let expected = fill.raster_pixels(size, angle, |t| interpolate(&colors, t));
                     let image = fill.raster(&key, angle).unwrap();
                     assert_eq!(image.as_bytes(0).unwrap(), expected);
@@ -430,5 +529,110 @@ mod tests {
                 .get(centered(), [5, 3], 0., &[stops()[0]; 2])
                 .is_none()
         );
+    }
+
+    #[test]
+    fn inline_and_heap_stop_keys_match_equality_hash_and_cache_hits() {
+        use std::collections::hash_map::DefaultHasher;
+
+        let hash_of = |key: &StopsKey| {
+            let mut h = DefaultHasher::new();
+            key.hash(&mut h);
+            h.finish()
+        };
+        let make_stops = |n: usize| -> Vec<Stop> {
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / (n - 1) as f32;
+                    let c = ((i * 37) % 255) as u32;
+                    (t, rgba((c << 24) | ((255 - c) << 16) | 0x80ff).into())
+                })
+                .collect()
+        };
+
+        let inline_stops = make_stops(INLINE_STOPS);
+        let inline_key = StopsKey::from_stops(&inline_stops);
+        assert!(matches!(inline_key, StopsKey::Inline { len: 8, .. }));
+        let forced_heap = StopsKey::Heap(inline_key.as_slice().to_vec());
+        assert_eq!(inline_key, forced_heap);
+        assert_eq!(hash_of(&inline_key), hash_of(&forced_heap));
+
+        let heap_stops = make_stops(12);
+        let heap_key = StopsKey::from_stops(&heap_stops);
+        assert!(matches!(heap_key, StopsKey::Heap(_)));
+        assert_ne!(inline_key, heap_key);
+
+        let mut cache = Cache::default();
+        let a = cache.get(centered(), [24, 18], 0.25, &inline_stops).unwrap();
+        let b = cache.get(centered(), [24, 18], 0.25, &inline_stops).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        let c = cache.get(centered(), [24, 18], 0.25, &heap_stops).unwrap();
+        let d = cache.get(centered(), [24, 18], 0.25, &heap_stops).unwrap();
+        assert!(Arc::ptr_eq(&c, &d));
+        assert!(!Arc::ptr_eq(&a, &c));
+    }
+
+    #[test]
+    fn inline_and_heap_stop_rasters_match_reference_pixels() {
+        let make_stops = |n: usize| -> Vec<Stop> {
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / (n - 1) as f32;
+                    let r = ((i * 53) % 256) as u32;
+                    let g = ((i * 97) % 256) as u32;
+                    let b = ((i * 19) % 256) as u32;
+                    (t, rgba((r << 24) | (g << 16) | (b << 8) | 0xc8).into())
+                })
+                .collect()
+        };
+        let reference = |fill: LoomConic, size: [u32; 2], angle: f32, stops: &[gradient::Stop]| -> Vec<u8> {
+            let [width, height] = size;
+            let (w, h) = (width as f32, height as f32);
+            let dx = (fill.a / w).hypot(fill.c / h) * fill.width;
+            let dy = (fill.b / w).hypot(fill.d / h) * fill.height;
+            let mut out = Vec::with_capacity((width * height * 4) as usize);
+            for y in 0..height {
+                let sy = (y as f32 + 0.5) / h;
+                for x in 0..width {
+                    let sx = (x as f32 + 0.5) / w;
+                    let u = fill.a * sx + fill.c * sy + fill.tx;
+                    let v = fill.b * sx + fill.d * sy + fill.ty;
+                    let dir = f64::from(v - fill.cy).atan2(f64::from(u - fill.cx)) as f32;
+                    let t = (dir - angle).rem_euclid(TAU) / TAU;
+                    let [r, g, b, a] = interpolate(stops, t);
+                    let cover = if fill.transformed { fill.coverage(u, v, dx, dy) } else { 1. };
+                    out.extend_from_slice(&[b, g, r, a * cover].map(|c| c.round() as u8));
+                }
+            }
+            out
+        };
+
+        for count in [2, 5, 8, 10] {
+            let stops = make_stops(count);
+            for size in [[13, 11], [32, 24]] {
+                for transformed in [false, true] {
+                    let mut fill = centered();
+                    fill.width = size[0] as f32;
+                    fill.height = size[1] as f32;
+                    fill.transformed = transformed;
+                    if transformed {
+                        fill.a = 0.8;
+                        fill.b = 0.2;
+                        fill.c = -0.15;
+                        fill.d = 0.9;
+                        fill.tl = 3.;
+                    }
+                    for angle in [0., 0.63, -FRAC_PI_2] {
+                        let key = fill.key(size, angle, &stops);
+                        let grad: Vec<_> = key.stops.as_slice().iter().map(to_gradient_stop).collect();
+                        let expected = reference(fill, size, angle, &grad);
+                        let image = fill.raster(&key, angle).unwrap();
+                        let got = image.as_bytes(0).unwrap();
+                        assert_eq!(got.len(), expected.len());
+                        assert!(got.iter().zip(&expected).all(|(x, y)| x.abs_diff(*y) <= 1));
+                    }
+                }
+            }
+        }
     }
 }
