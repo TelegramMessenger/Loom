@@ -250,7 +250,7 @@ extension LoomElementSource {
     private func rename(_ old: String, _ new: String) throws -> String {
         let parameters = file.components.values.flatMap { $0.params.map { $0.0 } } + file.handlers.flatMap(\.params) + file.actionFunctions.values.flatMap(\.params)
         let isAnnotatedParameter = file.functionTypes.values.contains { $0.parameters[old] != nil }
-        guard file.state.contains(where: { $0.0 == old }), file.components[old] == nil, !isAnnotatedParameter, !parameters.contains(old), !parameters.contains(new),
+        guard let declaration = file.state.first(where: { $0.0 == old })?.2.offset, file.components[old] == nil, !isAnnotatedParameter, !parameters.contains(old), !parameters.contains(new),
               !tokens.contains(where: { $0.kind == .ident(new) }) else { throw problem("Unknown state, shadowing or name conflict") }
         let declared = declaredNameOffsets()
         var changes = [(Range<Int>, String)]()
@@ -263,7 +263,7 @@ extension LoomElementSource {
             let passed = events[events.count - 1], isValue = valueOffsets.contains(token.loc.offset)
             if isValue, passed.contains(old) { continue }
             let isRead = isValue || ["+=", "-=", "*=", "["].contains { tokens[index + 1].kind == .symbol($0) }
-            guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let"),
+            guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") || token.loc.offset == declaration,
                   !isRead || passed.isDisjoint(with: [old, new]) else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }

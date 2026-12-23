@@ -81,6 +81,12 @@ final class StateRenameTests: XCTestCase {
                        "state renamed = true\n\(shader)Rect().shader(\"wave\", animated: renamed)")
     }
 
+    func testConstantOfTheDocumentIsRenamed() throws {
+        XCTAssertEqual(try rename("inset", in: "let inset = 12\nVStack { let gap = inset / 2 Text(\"a\").padding(gap) }.padding(inset)"),
+                       "let renamed = 12\nVStack { let gap = renamed / 2 Text(\"a\").padding(gap) }.padding(renamed)")
+        XCTAssertThrowsError(try rename("inset", in: "let inset = 12\nVStack { let inset = 4 Text(\"a\").padding(inset) }"))
+    }
+
     func testEnumCasesKeepTheirName() throws {
         let source = "enum Tab { all, unread }\nstate unread = 3\nstate tab: Tab = .unread\nText(tab == Tab.unread ? str(unread) : \"\")"
         XCTAssertEqual(try rename("unread", in: source),
