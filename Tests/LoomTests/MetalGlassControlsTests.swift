@@ -87,6 +87,35 @@ final class MetalGlassControlsTests: XCTestCase {
         XCTAssertEqual(m.state(at: 3).selected, 2)
     }
 
+    func testAReleaseRightAfterADragPicksTheSegmentTheDragReached() {
+        let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: .extraLarge)
+        let x0 = Double(l.pillFrames[0].midX), x2 = Double(l.pillFrames[2].midX)
+        for (pressX, dragTime) in [(x2, 0.01), (x2, 0.1), (x0, 0.5)] {
+            for wait in [0, 0.0005, 0.05] {
+                let m = MetalGlassSegmentedLens(layout: l, selected: 0)
+                var picked: [Int] = []
+                m.onSelectionChange = { picked.append($0) }
+                m.mouseDown(x: pressX, time: 0)
+                m.mouseDragged(x: x2 + 0.5, time: dragTime)
+                m.mouseUp(x: x2 + 0.5, time: dragTime + wait)
+                let gesture = "pressed at x \(pressX), dragged after \(dragTime) s, released \(wait) s later"
+                XCTAssertEqual(m.releasedSelection, 2, gesture)
+                XCTAssertEqual(m.state(at: 3).rect, l.pillFrames[2], gesture)
+                XCTAssertEqual(picked, [2], gesture)
+            }
+        }
+    }
+
+    func testADragHeldWhileTheLensGrowsPicksTheSegmentUnderThePointer() {
+        let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: .extraLarge)
+        let m = MetalGlassSegmentedLens(layout: l, selected: 0)
+        let x = Double(l.pillFrames[1].maxX) - 7
+        m.mouseDown(x: Double(l.pillFrames[2].midX), time: 0)
+        m.mouseDragged(x: x, time: 0.05)
+        m.mouseUp(x: x, time: 0.5)
+        XCTAssertEqual(m.state(at: 3).selected, 1)
+    }
+
     func testSteppedSpringClockReadsTheMiddleOfEach300HzStep() {
         var v = MetalGlassSpringValue(0, spring: .move)
         v.retarget(10, spring: .move, at: 1, quantum: 1.0 / 300)

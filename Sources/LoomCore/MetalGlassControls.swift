@@ -993,7 +993,7 @@ public final class MetalGlassSegmentedLens {
             }
         }
         if dragging {
-            let c = x.value(at: t) + w.value(at: t) / 2
+            let c = lastDrag?.c ?? px
             newSel = morphed ? (px > layout.controlSize.width ? layout.count - 1 : 0) : layout.segment(atX: c)
             spring = .move
             frames = latency.releaseAfterDragFrames
