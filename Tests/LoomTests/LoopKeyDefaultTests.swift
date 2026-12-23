@@ -147,6 +147,24 @@ final class LoopKeyDefaultTests: XCTestCase {
         XCTAssertFalse(rt.document.exprs[Int(x)].code.contains { if case .binary(.coalesce) = $0 { return true } else if case .shortCircuit(.coalesce, _) = $0 { return true } else { return false } })
     }
 
+    func testListLiteralsOfTypedValuesUseTheIdentityOfTheirType() throws {
+        let types = """
+        type Point { x: int, y: int }
+        type Tag { id: string, title: string }
+        state start: Point = ["x": 1, "y": 2]
+        state end: Point = ["x": 3, "y": 4]
+        state draft: Tag = ["id": "a", "title": "A"]
+        state sent: Tag = ["id": "b", "title": "B"]
+
+        """
+        let points = try runtime(types + "VStack { for point in [start, end] { Text(str(point.x + point.y)) } }")
+        XCTAssertEqual(loop(points)?.children.map(\.key), [.int(0), .int(1)])
+        XCTAssertEqual(loop(points)?.children.flatMap(\.children).map(\.style.text), ["3", "7"])
+        let tags = try runtime(types + "VStack { for tag in [draft, sent] { Text(tag.title) } }")
+        XCTAssertEqual(loop(tags)?.children.map(\.key), [.string("a"), .string("b")])
+        XCTAssertEqual(loop(tags)?.children.flatMap(\.children).map(\.style.text), ["A", "B"])
+    }
+
     func testReorderableLoopsFallBackToTheValueNotThePosition() throws {
         let rt = try runtime("""
         state tabs = []

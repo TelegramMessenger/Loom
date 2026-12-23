@@ -27,7 +27,8 @@ extension Codegen {
     private func loopIdentity(_ items: ExprAST, _ scope: Scope) -> LoopIdentity {
         switch items {
         case let .list(elements) where !elements.isEmpty:
-            return literalIdentity(elements)
+            let identity = literalIdentity(elements)
+            guard identity == .dynamic else { return identity }
         case let .call(name, _, _) where name == "range":
             return .position
         default:
