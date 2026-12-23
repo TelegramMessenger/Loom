@@ -28,6 +28,11 @@ final class CounterRollTests: XCTestCase {
         XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments("COVID-19", count: "19")), 19)
     }
 
+    func testACountThatEndsInNULLeavesTheTextWhole() {
+        XCTAssertEqual(LoomCounterText.segments("5 й", count: "й\0").map(\.text), ["5 й"])
+        XCTAssertEqual(LoomCounterText.segments("5 й\0!", count: "й\0").map(\.text), ["5 ", "й", "\0", "!"])
+    }
+
     func testDirectionComparesDecimalValues() {
         for (smaller, larger) in [("9.5", "10"), ("$9.99", "$10.5"), ("1.25K", "2K"), ("0.125", "0.5"), ("9,5", "10"), ("999", "1.000"), ("999.5", "1,000")] {
             XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")

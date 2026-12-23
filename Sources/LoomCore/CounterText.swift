@@ -71,7 +71,12 @@ public enum LoomCounterText {
             }
             return out
         }
-        if !count.isEmpty, let r = text.range(of: count) {
+        #if os(Linux) || os(Windows)
+        let found = count.isEmpty ? nil : count.utf8.contains(0) ? text.firstRange(of: count) : text.range(of: count)
+        #else
+        let found = count.isEmpty ? nil : text.range(of: count)
+        #endif
+        if let r = found {
             out.append(Segment(literal: String(text[..<r.lowerBound])))
             for ch in text[r] {
                 let t = String(ch)
