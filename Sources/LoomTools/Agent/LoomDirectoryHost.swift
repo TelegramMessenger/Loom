@@ -233,21 +233,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
     }
 
     public func strings(matching query: String, limit: Int) -> [(key: String, value: String)] {
-        let compact = query.lowercased()
-        let words = compact.split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
-        guard !words.isEmpty, limit > 0 else { return [] }
-        var hits = table().compactMap { entry -> (rank: Int, length: Int, key: String, value: String)? in
-            let key = entry.key.lowercased()
-            var value: String?
-            for word in words where !key.contains(word) {
-                if value == nil { value = entry.value.lowercased() }
-                guard value?.contains(word) == true else { return nil }
-            }
-            let rank = key.hasPrefix(compact) ? 0 : (value == nil ? 1 : 2)
-            return (rank, entry.key.count, entry.key, entry.value)
-        }
-        hits.sort { ($0.rank, $0.length, $0.key) < ($1.rank, $1.length, $1.key) }
-        return hits.prefix(limit).map { ($0.key, $0.value) }
+        LoomPortableFind.matchingStrings(query, in: table(), limit: limit)
     }
 
     public func demo(source: String, title: String, id: String?) {

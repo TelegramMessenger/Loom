@@ -223,6 +223,43 @@ public enum LoomPortableCheck {
         return result
     }
 
+    public static func buildRegistry(profile: LoomHostProfile, libraries: [LoomLibrary]) -> LoomLibraries {
+        let built = profile.libraries()
+        for library in libraries where built.libraries[library.name] == nil {
+            built.declare(library)
+        }
+        return built
+    }
+
+    public static func compileScreen(
+        _ file: URL,
+        source: String? = nil,
+        prelude: LoomCompiler.PreparedPrelude,
+        registry: LoomLibraries,
+        trust: LoomTrust = .app,
+        theme: LoomThemeVocabulary? = nil,
+        localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
+        warnings: ((CompileError) -> Void)? = nil
+    ) throws -> Document {
+        let text = try source ?? String(contentsOf: file, encoding: .utf8)
+        let folder = file.deletingLastPathComponent()
+        let resolvedFolder = folder.standardizedFileURL.resolvingSymlinksInPath()
+        let document = try LoomCompiler.compile(
+            text,
+            prelude: prelude,
+            libraries: registry,
+            trust: trust,
+            resources: LoomSVG.fileResolver(base: folder),
+            modules: LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: resolvedFolder)),
+            sourceID: resolvedFolder.appendingPathComponent(file.lastPathComponent).path,
+            theme: theme,
+            warnings: warnings,
+            localizationReferences: localizationReferences
+        )
+        document.symbols?.assignRootFile(file.lastPathComponent, directories: [folder.path, resolvedFolder.path])
+        return document
+    }
+
     public static func check(
         path: URL?,
         root: URL?,
@@ -235,16 +272,7 @@ public enum LoomPortableCheck {
         theme: LoomThemeVocabulary? = nil
     ) throws -> LoomCheckReport {
         let files = try checkFiles(path, root: root, currentDirectory: currentDirectory)
-        let baseRegistry: LoomLibraries
-        if let providedRegistry {
-            baseRegistry = providedRegistry
-        } else {
-            let built = profile.libraries()
-            for library in libraries where built.libraries[library.name] == nil {
-                built.declare(library)
-            }
-            baseRegistry = built
-        }
+        let baseRegistry = providedRegistry ?? buildRegistry(profile: profile, libraries: libraries)
         let strings = providedStrings ?? (root.flatMap { root in
             profile.tooling.stringsPath.map { loadStrings(root.appendingPathComponent($0)) }
         } ?? [:])
@@ -261,20 +289,14 @@ public enum LoomPortableCheck {
             localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
             warnings: ((CompileError) -> Void)? = nil
         ) throws -> Document {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            let folder = file.deletingLastPathComponent()
-            let resolvedFolder = folder.standardizedFileURL.resolvingSymlinksInPath()
-            return try LoomCompiler.compile(
-                text,
-                prelude: prelude(),
-                libraries: registry,
+            try Self.compileScreen(
+                file,
+                prelude: try prelude(),
+                registry: registry,
                 trust: trust,
-                resources: LoomSVG.fileResolver(base: folder),
-                modules: LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: resolvedFolder)),
-                sourceID: resolvedFolder.appendingPathComponent(file.lastPathComponent).path,
                 theme: theme,
-                warnings: warnings,
-                localizationReferences: localizationReferences
+                localizationReferences: localizationReferences,
+                warnings: warnings
             )
         }
 

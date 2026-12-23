@@ -197,21 +197,11 @@ public struct LoomDeveloperCommand {
         case "ast":
             try require(2...2)
             let file = try screen(positionals[0])
-            let base = try String(contentsOf: file, encoding: .utf8)
             let edits = try JSONDecoder().decode([[String: String]].self, from: Data(positionals[1].utf8))
-            guard !edits.isEmpty, edits.allSatisfy({ $0["op"] != nil }) else { throw LoomToolError("Expected structural operations") }
-            let source = try LoomAgentTools.apply(edits, to: base)
-            _ = try tools.compile(file, source: source)
-            let diff = LoomAgentTools.shortDiff(from: base, to: source, name: file.deletingPathExtension().lastPathComponent)
-            if let value = values["--output"] {
-                let output = local(value)
-                guard output.pathExtension == "loom", !FileManager.default.fileExists(atPath: output.path) || output == file else {
-                    throw LoomToolError("Choose a new .loom file or the original screen")
-                }
-                guard try String(contentsOf: file, encoding: .utf8) == base else { throw LoomToolError("The screen changed") }
-                try source.write(to: output, atomically: true, encoding: .utf8)
+            let edited = try LoomPortableAST.edit(file: file, edits: edits, output: values["--output"].map(local)) {
+                try tools.compile($0, source: $1)
             }
-            return result(diff, ["diff": diff, "source": source])
+            return result(edited.diff, ["diff": edited.diff, "source": edited.source])
         case "record":
             try require(1...1)
             guard let anonymize = Bool(values["--anonymize"] ?? "false") else { throw LoomToolError("--anonymize takes true or false") }
@@ -254,19 +244,11 @@ public struct LoomDeveloperCommand {
             return result(String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self), payload)
         case "diff":
             try require(2...2)
-            func read(_ path: String) throws -> [[String: Any]] {
-                let data = try Data(contentsOf: local(path))
-                guard let value = LoomJSON.decodeUTF8(data, maxBytes: 4 << 20, maxNodes: 200000, maxDepth: 32)?.json,
-                      let rows = value as? [[String: Any]] ?? (value as? [String: Any])?["elements"] as? [[String: Any]] else {
-                    throw LoomToolError("Expected an element tree")
-                }
-                return rows
-            }
             guard let points = Double(values["--points"] ?? "0"), points.isFinite, points >= 0 else {
                 throw LoomToolError("--points takes a finite nonnegative number")
             }
             guard let color = Int(values["--color"] ?? "0"), color >= 0 else { throw LoomToolError("--color takes a nonnegative integer") }
-            let changes = try LoomElementDiff.compare(read(positionals[0]), read(positionals[1]), points: points, color: color)
+            let changes = try LoomPortableDiff.compare(before: local(positionals[0]), after: local(positionals[1]), points: points, color: color)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: changes, options: [.sortedKeys]), as: UTF8.self), ["changes": changes])
         case "tree":
             try require(1...1)
@@ -334,85 +316,6 @@ public struct LoomDeveloperCommand {
         LoomHostProfile.current.tooling.repositoryRoot(from: currentDirectory)
     }
 
-    private func walk(_ folder: URL, matching: (URL) -> Bool) -> [URL] {
-        LoomPortableCheck.walk(folder, matching: matching)
-    }
-
-    private struct FindReferences {
-        var ids: Set<Substring> = []
-        var modules: Set<Substring> = []
-
-        init() {}
-
-        init?<Screens: Sequence>(_ screens: Screens) where Screens.Element == FindScreenMatch {
-            for screen in screens {
-                guard LoomAgentTools.isValidScreenId(screen.id) else { return nil }
-                ids.insert(screen.id[...])
-                for name in screen.imports {
-                    guard LoomAgentTools.isValidScreenId(name), !name.contains(".") else { return nil }
-                    modules.insert(name[...])
-                }
-            }
-        }
-
-        func matches(in source: String, canImplementLibrary: Bool) -> FindReferences? {
-            let bytes = source.utf8
-            guard bytes.allSatisfy({ $0 < 128 }) else { return nil }
-            var found = FindReferences()
-            var quote = bytes.firstIndex(of: UInt8(ascii: "\""))
-            while let opening = quote {
-                let start = bytes.index(after: opening)
-                quote = bytes[start...].firstIndex(of: UInt8(ascii: "\""))
-                let end = quote ?? bytes.endIndex
-                if quote != nil, start != end, ids.contains(source[start..<end]) {
-                    found.ids.insert(source[start..<end])
-                }
-                if canImplementLibrary, let dot = bytes[start..<end].firstIndex(of: UInt8(ascii: ".")),
-                   modules.contains(source[start..<dot]) {
-                    found.modules.insert(source[start..<dot])
-                }
-            }
-            return found
-        }
-    }
-
-    private struct FindScreenMatch {
-        let id: String
-        let file: String
-        var hosts: [String] = []
-        var libraries: [String] = []
-        let imports: [String]
-
-        mutating func recordReferences(in source: String, matches: FindReferences?, canImplementLibrary: Bool, relativePath: @autoclosure () -> String) {
-            if matches?.ids.contains(id[...]) ?? source.contains("\"\(id)\"") { hosts.append(relativePath()) }
-            if canImplementLibrary, imports.contains(where: { matches?.modules.contains($0[...]) ?? source.contains("\"\($0).") }) {
-                libraries.append(relativePath())
-            }
-        }
-
-        var formattedLines: [String] {
-            ["  \(file)"] + (hosts + libraries).map { "    \($0)" }
-        }
-
-        var dictionary: [String: Any] {
-            ["id": id, "file": file, "hosts": hosts, "libraries": libraries, "imports": imports]
-        }
-    }
-
-    private struct FindMatch {
-        let key: String
-        let text: String
-        let screens: [FindScreenMatch]
-
-        var formattedText: String {
-            (["\(key) — \(text)"] + screens.flatMap(\.formattedLines)).joined(separator: "\n")
-        }
-
-        var dictionary: [String: Any] {
-            ["key": key, "text": text, "screens": screens.map(\.dictionary)]
-        }
-    }
-
     private func runCheck(_ path: URL?, root: URL?, tools: LoomDeveloperTools) throws -> Result {
         let report = try LoomPortableCheck.check(
             path: path,
@@ -460,55 +363,10 @@ public struct LoomDeveloperCommand {
     }
 
     private func runFind(_ query: String, at root: URL, tools: LoomDeveloperTools) throws -> Result {
-        let matches = try find(query, at: root, strings: tools.strings, hostSources: tools.profile.tooling.hostSourceDirectories)
+        let matches = try LoomPortableFind.find(query, at: root, strings: tools.strings, hostSources: tools.profile.tooling.hostSourceDirectories)
         let lines = matches.map(\.formattedText)
         return Result(ok: !matches.isEmpty,
                       message: lines.isEmpty ? "No localization matches" : lines.joined(separator: "\n"),
                       payload: ["matches": matches.map(\.dictionary)])
-    }
-
-    private func find(_ query: String, at root: URL, strings: [String: String], hostSources: [String]) throws -> [FindMatch] {
-        let host = LoomDirectoryHost(bundled: { [:] }, overrides: root, renderDirectory: root, prelude: nil,
-                                     context: { LoomUIContext(theme: .light, localize: { $0 }) }, strings: { strings })
-        let found = host.strings(matching: query, limit: 15)
-        if found.isEmpty { return [] }
-        let keys = Set(found.map(\.key))
-        var matchedScreens: [(keys: Set<String>, screen: FindScreenMatch)] = []
-        var screenIndicesByPackage: [URL: [Int]] = [:]
-        let screens = LoomDirectoryHost.repositoryScreens(root: root)
-        func relative(_ url: URL) -> String { url.path.replacingOccurrences(of: root.path + "/", with: "") }
-        for (id, file) in screens.sorted(by: { $0.key < $1.key }) {
-            guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let matching = keys.filter { source.contains("\"\($0)\"") }
-            if matching.isEmpty { continue }
-            let index = try LoomSourceIndex.scan(source)
-            let pkg = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            screenIndicesByPackage[pkg, default: []].append(matchedScreens.count)
-            matchedScreens.append((keys: matching, screen: FindScreenMatch(id: id, file: relative(file), imports: index.imports)))
-        }
-        func scan<Indices: Collection>(_ files: [URL], for indices: Indices) where Indices.Element == Int {
-            let hasImports = indices.contains { !matchedScreens[$0].screen.imports.isEmpty }
-            let requested = indices.count >= 4 ? FindReferences(indices.lazy.map { matchedScreens[$0].screen }) : nil
-            for file in files {
-                guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                let canImplement = hasImports && (file.lastPathComponent.hasSuffix("LoomLibrary.swift") || source.contains(".implement"))
-                let matches = requested?.matches(in: source, canImplementLibrary: canImplement)
-                for i in indices {
-                    matchedScreens[i].screen.recordReferences(in: source, matches: matches, canImplementLibrary: canImplement, relativePath: relative(file))
-                }
-            }
-        }
-        for (package, indices) in screenIndicesByPackage {
-            scan(walk(package) { $0.pathExtension == "swift" }, for: indices)
-        }
-        if !matchedScreens.isEmpty {
-            let appFiles = hostSources.flatMap { path in walk(root.appendingPathComponent(path)) { $0.pathExtension == "swift" } }
-            scan(appFiles, for: matchedScreens.indices)
-        }
-        var matches: [String: [FindScreenMatch]] = [:]
-        for (keys, screen) in matchedScreens {
-            for key in keys { matches[key, default: []].append(screen) }
-        }
-        return found.map { FindMatch(key: $0.key, text: $0.value, screens: matches[$0.key] ?? []) }
     }
 }

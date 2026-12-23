@@ -517,14 +517,10 @@ public final class LoomAgentTools {
         return index + 1
     }
 
-    static let maxDiffLines = 80
+    static let maxDiffLines = LoomPortableAST.maxDiffLines
 
     static func shortDiff(from old: String, to new: String, name: String) -> String {
-        guard old != new else { return "" }
-        guard let diff = LoomTextMerge.unifiedDiff(from: old, to: new, name: name + ".loom") else { return "the change is too large to diff" }
-        let lines = diff.components(separatedBy: "\n")
-        guard lines.count > maxDiffLines else { return diff }
-        return lines.prefix(maxDiffLines).joined(separator: "\n") + "\n… \(lines.count - maxDiffLines) more diff lines"
+        LoomPortableAST.shortDiff(from: old, to: new, name: name)
     }
 
     func patched(id: String, _ value: Any?) throws -> String {
@@ -533,7 +529,7 @@ public final class LoomAgentTools {
         return try LoomAgentTools.apply(edits, to: base)
     }
 
-    static let maxEdits = 64
+    static let maxEdits = LoomPortableAST.maxEdits
 
     static func drafted(_ id: String, report: [String: Any]) -> [String: Any] {
         var out: [String: Any] = ["installed": false, "draft": true, "id": id,
@@ -545,34 +541,7 @@ public final class LoomAgentTools {
     }
 
     static func apply(_ edits: [[String: Any]], to base: String) throws -> String {
-        guard edits.count <= maxEdits else { throw LoomToolError("at most \(maxEdits) edits at a time; send the whole source with loom_write_screen instead") }
-        var text = base
-        for (index, edit) in edits.enumerated() {
-            let number = index + 1
-            if let operation = edit["op"] as? String {
-                guard operation != "restore", let fields = edit as? [String: String] else { throw LoomToolError("Invalid structural edit") }
-                text = try (LoomCompilation.editSource ?? LoomElementSource.edit)(text, fields)
-                continue
-            }
-            guard let old = edit["old"] as? String, !old.isEmpty else { throw LoomToolError("edit \(number) has no old text") }
-            let new = (edit["new"] as? String) ?? ""
-            guard let first = text.range(of: old) else {
-                throw LoomToolError("edit \(number): old text is not in the screen; copy it exactly from loom_read_screen, including spaces")
-            }
-            if text.range(of: old, range: text.index(after: first.lowerBound)..<text.endIndex) != nil {
-                throw LoomToolError("edit \(number): old text occurs more than once; include more of the surrounding lines")
-            }
-            if old.first?.isUppercase == true, new.first?.isUppercase == true {
-                let edit = ["op": "replace", "offset": String(first.lowerBound.utf16Offset(in: text)), "old": String(text[first]), "value": new]
-                if let replacement = try? (LoomCompilation.editSource ?? LoomElementSource.edit)(text, edit) {
-                    text = replacement
-                    continue
-                }
-            }
-            text.replaceSubrange(first, with: new)
-        }
-        guard text != base else { throw LoomToolError("the edits change nothing") }
-        return text
+        try LoomPortableAST.apply(edits, to: base)
     }
 
     private func render(_ args: [String: Any], inspect: Bool = false) throws -> [String: Any] {
@@ -665,19 +634,6 @@ extension Value {
         case let a as [Any]: self = .list(a.map { Value(json: $0) })
         case let d as [String: Any]: self = .record(d.mapValues { Value(json: $0) })
         default: self = .null
-        }
-    }
-
-    public var json: Any {
-        switch self {
-        case .null: return NSNull()
-        case let .bool(b): return b
-        case let .int(i): return i
-        case let .double(d): return d.isFinite ? d : (d.isNaN ? "nan" : (d > 0 ? "infinity" : "-infinity"))
-        case let .string(s): return s
-        case let .list(l): return l.map { $0.json }
-        case let .record(r): return r.dictionary.mapValues { $0.json }
-        case let .spans(s): return s.asValueList().json
         }
     }
 }
