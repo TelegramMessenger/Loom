@@ -108,8 +108,9 @@ extension Parser {
         var ordered: [String] = []
         var payloads: [String: LoomType] = [:]
         while !isSymbol("}") {
+            let nameLocation = self.loc
             let name = try ident()
-            guard cases.insert(name).inserted else { throw error("duplicate \(isEnum ? "case" : "field") \(name)") }
+            guard cases.insert(name).inserted else { throw CompileError(message: "duplicate \(isEnum ? "case" : "field") \(name)", line: nameLocation.line, column: nameLocation.column) }
             ordered.append(name)
             if !isEnum {
                 try expect(":")
