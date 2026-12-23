@@ -109,6 +109,87 @@ final class FieldEditModelTests: XCTestCase {
         XCTAssertEqual(editor.commitCount, 2)
     }
 
+    func testEmptyComposingRegionCommitsDraftOnce() {
+        var editor = LoomFieldEditor(sessionID: 1)
+        XCTAssertFalse(editor.setComposingText("に", newCursorPosition: 1, session: 1).committed)
+        XCTAssertTrue(editor.setComposingRegion(utf16Start: 1, utf16End: 1, session: 2).rejected)
+        XCTAssertEqual(editor.markedText, "に")
+        XCTAssertTrue(editor.setComposingRegion(utf16Start: 1, utf16End: 1, session: 1).committed)
+        XCTAssertEqual(editor.text, "に")
+        XCTAssertNil(editor.marked)
+        XCTAssertFalse(editor.finishComposingText(session: 1).committed)
+        XCTAssertFalse(editor.endSession().committed)
+        XCTAssertEqual(editor.commitCount, 1)
+    }
+
+    func testEmptyComposingTextCommitsDeletionOfSelectedOrMarkedText() {
+        for composing in [false, true] {
+            var editor = LoomFieldEditor(text: "a😀b", sessionID: 1)
+            editor.setSelection(utf16Start: 1, utf16End: 3, session: 1)
+            if composing { editor.setComposingText("に", newCursorPosition: 1, session: 1) }
+            XCTAssertTrue(editor.setComposingText("", newCursorPosition: 1, session: 1).committed)
+            XCTAssertEqual(editor.text, "ab")
+            XCTAssertNil(editor.marked)
+            XCTAssertFalse(editor.finishComposingText(session: 1).committed)
+            XCTAssertEqual(editor.commitCount, 1)
+            editor.revert()
+            XCTAssertEqual(editor.text, "a😀b")
+        }
+    }
+
+    func testEmptyComposingRegionDefersCommitUntilBatchEnds() {
+        var editor = LoomFieldEditor(text: "a", limit: 2)
+        editor.beginBatchEdit()
+        editor.setComposingText("ni", newCursorPosition: 1)
+        XCTAssertFalse(editor.setComposingRegion(utf16Start: 3, utf16End: 3).committed)
+        XCTAssertEqual(editor.text, "an")
+        XCTAssertFalse(editor.finishComposingText().committed)
+        XCTAssertTrue(editor.endBatchEdit().committed)
+        XCTAssertEqual(editor.commitCount, 1)
+    }
+
+    func testBatchDoesNotPublishTheNextDraft() {
+        var editor = LoomFieldEditor(limit: 1)
+        editor.beginBatchEdit()
+        editor.beginBatchEdit()
+        editor.setComposingText("a", newCursorPosition: 1)
+        XCTAssertFalse(editor.setComposingRegion(utf16Start: 1, utf16End: 1).committed)
+        editor.setComposingText("bad", newCursorPosition: 1)
+        XCTAssertFalse(editor.endBatchEdit().committed)
+        XCTAssertFalse(editor.endBatchEdit().committed)
+        XCTAssertEqual(editor.markedText, "bad")
+        XCTAssertEqual(editor.commitCount, 0)
+        XCTAssertFalse(editor.reset(text: editor.text).anyChange)
+        XCTAssertTrue(editor.setComposingText("", newCursorPosition: 1).committed)
+        XCTAssertEqual(editor.text, "a")
+        XCTAssertFalse(editor.endSession().committed)
+        XCTAssertEqual(editor.commitCount, 1)
+    }
+
+    func testExternalResetDiscardsDeferredBatchCommit() {
+        var editor = LoomFieldEditor()
+        editor.beginBatchEdit()
+        editor.commitText("a", newCursorPosition: 1)
+        editor.setComposingText("draft", newCursorPosition: 1)
+        XCTAssertFalse(editor.endBatchEdit().committed)
+        XCTAssertTrue(editor.reset(text: "external").textChanged)
+        XCTAssertFalse(editor.endSession().committed)
+        XCTAssertEqual(editor.commitCount, 0)
+    }
+
+    func testMovingTheComposingRegionDoesNotCommitRejectedInput() {
+        for limit in [0, 1] {
+            var editor = LoomFieldEditor(limit: limit)
+            editor.edit.allow = "[0-9]"
+            editor.setComposingText("xx", newCursorPosition: 1)
+            XCTAssertFalse(editor.setComposingRegion(utf16Start: 1, utf16End: 2).committed)
+            XCTAssertFalse(editor.setComposingText("", newCursorPosition: 1).committed)
+            XCTAssertEqual(editor.text, "")
+            XCTAssertNil(editor.marked)
+            XCTAssertEqual(editor.commitCount, 0)
+        }
+    }
+
     func testEmojiDeletionPreservesValidGraphemes() {
         var editor = LoomFieldEditor(text: "Hi 👋🏽👨‍👩‍👧‍👦😀", sessionID: 3)
         XCTAssertEqual(editor.text.count, 6)

@@ -174,8 +174,10 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
 
+    var committedText: String { origin?.text ?? text }
+
     private var pendingUndo: Snapshot? {
-        guard let groupStart, !groupStart.text.utf16.elementsEqual((origin?.text ?? text).utf16) else { return nil }
+        guard let groupStart, !groupStart.text.utf16.elementsEqual(committedText.utf16) else { return nil }
         return groupStart
     }
 
@@ -261,21 +263,27 @@ public struct LoomTextEdit: Equatable, Sendable {
     public mutating func compose(_ range: Range<Int>) {
         let range = snapped(range)
         guard !range.isEmpty else { return unmark() }
-        let excess = marked?.clamped(to: range) == marked ? nil : markedExcess
+        let keepsDraft = marked?.clamped(to: range) == marked
+        if !keepsDraft, restoreRejectedDraft() { return }
+        let excess = keepsDraft ? nil : markedExcess
         if origin == nil { origin = snapshot }
         marked = range
         if let excess { erase(excess) }
         if marked?.isEmpty == true { finish() }
     }
 
+    private mutating func restoreRejectedDraft() -> Bool {
+        guard !allow.isEmpty, let draft = marked, let origin, !origin.text.utf16.elementsEqual(text.utf16),
+              !LoomTextFilter.allows(allow, self[draft]) else { return false }
+        restore(origin)
+        return true
+    }
+
     public mutating func unmark() { _ = unmark(moving: selection) }
 
     mutating func unmark(moving range: Range<Int>) -> Range<Int> {
-        guard let draft = marked else { return range }
-        if let origin, !origin.text.utf16.elementsEqual(text.utf16), !LoomTextFilter.allows(allow, self[draft]) {
-            restore(origin)
-            return selection
-        }
+        guard marked != nil else { return range }
+        if restoreRejectedDraft() { return selection }
         let excess = markedExcess
         if let excess { erase(excess) }
         finish()

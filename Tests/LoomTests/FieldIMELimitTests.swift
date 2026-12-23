@@ -97,7 +97,8 @@ final class FieldIMELimitTests: XCTestCase {
         var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
         _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
         XCTAssertEqual(field.text, "abzhong")
-        _ = field.setComposingText("", newCursorPosition: 1, session: 1)
+        XCTAssertFalse(field.setComposingText("", newCursorPosition: 1, session: 1).committed)
+        XCTAssertEqual(field.commitCount, 0)
         XCTAssertEqual(field.text, "ab")
         XCTAssertNil(field.marked)
         XCTAssertEqual(field.caret, 2)
@@ -196,9 +197,16 @@ final class FieldIMELimitTests: XCTestCase {
     func testSessionEndTrimsOverLimitPreedit() {
         var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
         _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
-        XCTAssertTrue(field.endSession().committed)
+        let ended = field.endSession()
+        XCTAssertTrue(ended.textChanged)
+        XCTAssertTrue(ended.selectionChanged)
+        XCTAssertTrue(ended.markedChanged)
+        XCTAssertTrue(ended.committed)
         XCTAssertEqual(field.text, "abz")
+        XCTAssertEqual(field.caret, 3)
         XCTAssertNil(field.marked)
+        XCTAssertFalse(field.endSession().anyChange)
+        XCTAssertEqual(field.commitCount, 1)
     }
 
     func testUndoAfterTrimmedCommitRestoresOriginal() {
