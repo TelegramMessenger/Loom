@@ -59,6 +59,22 @@ final class TimePickerTests: XCTestCase {
         draw(screen)
     }
 
+    private func shot(_ body: String) throws -> Data {
+        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.frame(width: 100, height: 40)"), title: "", size: CGSize(width: 100, height: 40), state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["time.loom", "--shot", file.path])))
+        return try Data(contentsOf: file)
+    }
+
+    func testAClippedPickerIsDrawnOnlyInItsFrame() throws {
+        let picker = "TimePicker(time: [\"hours\": 12, \"minutes\": 34]).frame(width: 30, height: 30)", cover = "Rect().background(\"red\").frame(width: 30, height: 30)"
+        let covered = try shot(cover)
+        XCTAssertNotEqual(try shot(picker + " " + cover), covered)
+        XCTAssertEqual(try shot(picker + ".clip() " + cover), covered)
+        XCTAssertNotEqual(try shot("TimePicker(time: [\"hours\": 12, \"minutes\": 34]).frame(width: 90, height: 30)"), try shot("TimePicker(time: [\"hours\": 12, \"minutes\": 35]).frame(width: 90, height: 30)"))
+    }
+
     func testFieldsAndColonsKeepTheirDistances() throws {
         let short = try layout(open("[\"hours\": 9, \"minutes\": 5]"))
         XCTAssertEqual(short.fields.count, 2)
@@ -153,6 +169,139 @@ final class TimePickerTests: XCTestCase {
         type(screen, "2")
         XCTAssertEqual(screen.text("name"), "1")
         XCTAssertEqual(reported, ["9:2"])
+    }
+
+    func testTabReachesThePicker() throws {
+        let screen = try open("[\"hours\": 9, \"minutes\": 5]")
+        click(screen, CGPoint(x: 60, y: 45))
+        screen.key("tab", modifiers: 1)
+        type(screen, "1")
+        screen.key("escape", modifiers: 0)
+        screen.key("tab", modifiers: 0)
+        type(screen, "2")
+        XCTAssertEqual(reported, ["1:5", "2:5"])
+        XCTAssertEqual(screen.text("name"), "")
+        for modifiers in [".disabled(true)", ".hidden(true)"] {
+            let screen = try open("[\"hours\": 9, \"minutes\": 5]", modifiers: modifiers)
+            click(screen, CGPoint(x: 60, y: modifiers == ".hidden(true)" ? 15 : 45))
+            screen.key("tab", modifiers: 0)
+            type(screen, "3")
+            XCTAssertEqual(screen.text("name"), "3", modifiers)
+            XCTAssertEqual(reported, [], modifiers)
+        }
+    }
+
+    func testTabScrollsThePickerIntoView() throws {
+        let screen = try Screen(document: LoomCompiler.compile("""
+        ScrollView {
+            VStack(spacing: 0, alignment: .leading) {
+                TextField("Name").frame(width: 120, height: 30)
+                Rect().frame(width: 120, height: 300)
+                TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 120, height: 30)
+            }
+        }
+        """), title: "", size: size, state: [:])
+        draw(screen)
+        click(screen, CGPoint(x: 60, y: 15))
+        screen.key("tab", modifiers: 0)
+        draw(screen)
+        XCTAssertEqual(try XCTUnwrap(nodes(screen).first).frame.maxY, 60, accuracy: 0.001)
+    }
+
+    func testAPickerThatTakesNoFocusLeavesTheKeyboardToTheOuterField() throws {
+        let size = CGSize(width: 200, height: 80)
+        for (modifier, kept) in [(".takesFocus(false)", true), ("", false)] {
+            let window = try Screen(document: LoomCompiler.compile("""
+            VStack(spacing: 0) {
+                TextField("Search").fillWidth().frame(height: 40).id("search")
+                Media("screen:child").fillWidth().frame(height: 40)\(modifier)
+            }
+            """), title: "", size: size, state: [:])
+            let child = try Screen(document: LoomCompiler.compile("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 200, height: 40)"), title: "", size: size, state: [:])
+            window.embedded = { $0 == "screen:child" ? child : nil }
+            window.frame(size, scale: 1, time: 0)
+            let hours = try layout(child).fields[0].frame
+            for point in [CGPoint(x: 100, y: 20), CGPoint(x: hours.midX, y: hours.midY + 40)] {
+                window.down(point, button: 0, clicks: 1, modifiers: 0)
+                window.up(point, button: 0, clicks: 1, modifiers: 0)
+            }
+            XCTAssertEqual(child.editing, !kept, modifier)
+            window.type("7")
+            XCTAssertEqual(window.text("search"), kept ? "7" : "", modifier)
+        }
+    }
+
+    func testFocusedFieldNamesThePicker() throws {
+        let screen = try Screen(document: LoomCompiler.compile("""
+        on check() { emit("current", focusedField) }
+        VStack(spacing: 0, alignment: .leading) {
+            VStack { TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 120, height: 30) }.id("alarm")
+            TextField("Name").frame(width: 120, height: 30).id("name")
+        }
+        """), title: "", size: size, state: [:])
+        var names: [String] = []
+        screen.emitted = { _, args in names.append(args.map(\.text).joined()); return true }
+        draw(screen)
+        try click(screen, field: 0)
+        screen.send("check")
+        click(screen, CGPoint(x: 60, y: 45))
+        screen.send("check")
+        try click(screen, field: 1)
+        screen.send("check")
+        screen.key("escape", modifiers: 0)
+        screen.send("check")
+        XCTAssertEqual(names, ["alarm", "name", "alarm", ""])
+    }
+
+    func testADisabledPickerKeepsItsClicks() throws {
+        for (disabled, x, expected) in [(true, 80, 0), (true, 150, 1), (false, 80, 0)] as [(Bool, CGFloat, Int)] {
+            let screen = try Screen(document: LoomCompiler.compile("""
+            HStack(spacing: 0) {
+                TimePicker(time: ["hours": 9, "minutes": 5]).disabled(\(disabled)).frame(width: 120, height: 30)
+                Rect().frame(width: 60, height: 30)
+            }.onTap { emit("row") }
+            """), title: "", size: CGSize(width: 180, height: 30), state: [:])
+            var taps = 0
+            screen.emitted = { _, _ in taps += 1; return true }
+            screen.frame(CGSize(width: 180, height: 30), scale: 1, time: 0)
+            screen.down(CGPoint(x: x, y: 15), button: 0, clicks: 1, modifiers: 0)
+            screen.up(CGPoint(x: x, y: 15), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(taps, expected, "\(disabled) \(x)")
+            XCTAssertEqual(screen.editing, !disabled, "\(disabled) \(x)")
+        }
+    }
+
+    func testABusyPickerOnlyMovesWithTab() throws {
+        let screen = try open("[\"hours\": 9, \"minutes\": 5]", modifiers: ".busy(on)")
+        func typed(after key: String) -> String? {
+            screen.show(["on": .bool(true)])
+            draw(screen)
+            screen.key(key, modifiers: 0)
+            screen.show(["on": .bool(false)])
+            draw(screen)
+            type(screen, "0")
+            return reported.last
+        }
+        try click(screen, field: 0)
+        XCTAssertEqual(typed(after: "right"), "0:5")
+        XCTAssertEqual(typed(after: "tab"), "0:0")
+        screen.show(["on": .bool(true)])
+        draw(screen)
+        screen.key("escape", modifiers: 0)
+        XCTAssertFalse(screen.editing)
+    }
+
+    func testScreenReaderEditsBeforeAFrameAddUp() throws {
+        let screen = try open("[\"hours\": 23, \"minutes\": 0]"), fields = nodes(screen)
+        screen.perform(fields[1], .increment, value: .nan, text: "")
+        screen.perform(fields[2], .decrement, value: .nan, text: "")
+        XCTAssertEqual(reported, ["0:0", "0:59"])
+        let refused = try open("[\"hours\": 5, \"minutes\": 0]", keeps: false), node = nodes(refused)[1]
+        for _ in 0..<2 {
+            refused.perform(node, .increment, value: .nan, text: "")
+            draw(refused)
+        }
+        XCTAssertEqual(reported, ["6:0", "6:0"])
     }
 
     func testAPickerThatStopsTakingInputLosesTheKeyboard() throws {

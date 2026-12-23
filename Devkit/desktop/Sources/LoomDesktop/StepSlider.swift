@@ -20,6 +20,22 @@ struct StepOption {
     }
 }
 
+struct StepChoice {
+    static let hold = 1.0
+
+    let element: Element
+    var position: CGFloat
+    var reported: Int
+    var host: Int
+    var until: Double?
+
+    func holds(at time: Double) -> Bool {
+        let s = element.style
+        guard let until, time < until, !s.disabled, reported < s.stepCount else { return false }
+        return StepOption.index(s.value, of: s.stepCount) != reported
+    }
+}
+
 struct StepTrack {
     static let dot: CGFloat = 4
 
@@ -43,6 +59,8 @@ struct StepTrack {
 
     var marks: Range<Int> { 0..<(spacing < Self.dot ? 0 : count) }
 
+    var titleStride: Int { spacing < Self.dot ? Int(min(CGFloat(count), (Self.dot / spacing).rounded(.up))) : 1 }
+
     var pressArea: CGRect {
         guard count > 0 else { return .null }
         return CGRect(x: line.minX - 20, y: line.midY - 16, width: spacing * CGFloat(count - 1) + 40, height: 32)
@@ -50,11 +68,11 @@ struct StepTrack {
 
     func mark(_ step: Int) -> CGRect { CGRect(x: x(step) - (step > 0 ? 5 : 0), y: line.midY - 5, width: 10, height: 10) }
 
-    func knob(_ step: Int) -> CGRect { CGRect(x: x(step) - 16, y: line.midY - 10, width: Painter.stepThumb.width, height: Painter.stepThumb.height) }
+    func knob(_ position: CGFloat) -> CGRect { CGRect(x: line.minX + spacing * position - 16, y: line.midY - 10, width: Painter.stepThumb.width, height: Painter.stepThumb.height) }
 
-    func step(at x: CGFloat) -> Int {
+    func position(at x: CGFloat) -> CGFloat {
         guard spacing > 0 else { return 0 }
-        return Int(max(0, min(((x - line.minX) / spacing).rounded(), CGFloat(count - 1))))
+        return max(0, min((x - line.minX) / spacing, CGFloat(count - 1)))
     }
 
     func title(_ step: Int, _ text: CGSize) -> CGRect {
@@ -95,20 +113,26 @@ extension Painter {
             let r = place(frame)
             c.text(block, x: Double(r.minX), y: Double(r.minY), width: Double(r.width), align: .start, tint: ink)
         }
-        let selected = StepOption.index(s.value, of: s.stepCount), knob = track.knob(selected), line = track.line, marks = track.marks
+        let choice = stepChoice.flatMap { $0.element === e ? $0 : nil }
+        if let until = choice?.until { again(max(0, until - time)) }
+        let position = min(choice?.position ?? CGFloat(StepOption.index(s.value, of: s.stepCount)), CGFloat(track.count - 1))
+        let knob = track.knob(position), line = track.line, marks = track.marks
         let on = palette.ink(s.tint, "accent"), off = palette.ink(s.offTint, "secondary"), card = palette.ink(.token("card"), "card")
         c.fill(place(CGRect(x: line.minX, y: line.minY, width: knob.midX - line.minX, height: line.height)), on)
         c.fill(place(CGRect(x: knob.midX, y: line.minY, width: line.maxX - knob.midX, height: line.height)), off)
         for step in marks { c.fill(place(track.mark(step)), card) }
         for step in marks {
             let mark = track.mark(step), side = StepTrack.dot
-            c.fill(place(CGRect(x: mark.midX - side / 2, y: mark.midY - side / 2, width: side, height: side)), Radii(Double(side) / 2), step <= selected ? on : off)
+            c.fill(place(CGRect(x: mark.midX - side / 2, y: mark.midY - side / 2, width: side, height: side)), Radii(Double(side) / 2), CGFloat(step) <= position + 0.001 ? on : off)
         }
         let text = palette.ink(.token("text"), "text")
         for (block, trailing) in zip(markers, [false, true]) { write(block, track.marker(trailing: trailing, block.size), text) }
-        if s.stepsTitled, !marks.isEmpty {
+        if s.stepsTitled, track.spacing > 0 {
             let face = palette.face(FontSpec(size: 12)), secondary = palette.ink(.token("secondary"), "secondary")
-            for (step, option) in StepOption.read(s.steps).enumerated() {
+            var next = 0
+            for (step, option) in StepOption.read(s.steps).enumerated() where !option.title.isEmpty || !option.image.isEmpty {
+                guard step >= next || step == track.count - 1 else { continue }
+                next = step + track.titleStride
                 let block = type.line(option.title, face, Ink(0, 0, 0))
                 var frame = track.title(step, block.size)
                 if track.count > 1, !option.image.isEmpty {

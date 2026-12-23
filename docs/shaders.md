@@ -58,7 +58,7 @@ Call `LoomShaders.register(bundle: .module)` once before a screen uses it, then 
 
 ## LoomDesktop
 
-GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws only the built-in `blob` of `MetalView`, as a path. `clock:`, `passes:` and `animatesArgs:` are ignored, and an animated blob runs at normal speed. No other shader is drawn: the view stays plain.
+GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws only the built-in `blob` of `MetalView`, as a path. `clock:`, `passes:` and `animatesArgs:` are ignored, and an animated blob runs at normal speed, also with Reduce Motion or Low Power Mode on. With `.mask(image:)` a blob is not drawn. No other shader is drawn: the view stays plain.
 
 ## Watchdog
 

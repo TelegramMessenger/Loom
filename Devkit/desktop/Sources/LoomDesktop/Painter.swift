@@ -27,6 +27,7 @@ final class Painter {
     private var liftedCanvas: Canvas?
     private var hidesDividers = false
     var timeEntry: TimeEntry?
+    var stepChoice: StepChoice?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -199,10 +200,10 @@ final class Painter {
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         switch look.surface {
-        case _ where shown != nil: box(e, c, bounds, radii, shown, resting: resting)
+        case _ where shown != nil: box(e, c, bounds, radii, shown, resting: resting, in: visible)
         case .none: break
         case let .plain(ink, border, line): c.fill(bounds, radii, ink, border: border, borderInk: line)
-        case .custom: box(e, c, bounds, radii, resting: resting)
+        case .custom: box(e, c, bounds, radii, resting: resting, in: visible)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), radii, visible) }
         guard !leaf else { return }
@@ -305,7 +306,7 @@ final class Painter {
         }
     }
 
-    private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine) {
+    private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine, in visible: Area) {
         let s = e.style
         var radii = radii
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
@@ -324,7 +325,9 @@ final class Painter {
             if let look { glassPath(e, look, c, resting, bounds, shown) }
             return
         }
-        let gradient = Self.gradient(s.gradient, bounds, palette)
+        let stencil = s.mask.fields?["image"]?.asString.flatMap { images.picture($0) }
+        let shader = e.kind == .rect && stencil == nil ? ShaderFill(s.shader) : nil
+        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette) : nil
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
@@ -339,15 +342,15 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil && ShaderFill(s.shader) == nil ? (shown?.fill ?? fill(e)).ink : nil
+        let ink = gradient == nil && shader == nil ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = s.desktopBackdrop
         if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
-        if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
+        if let ink, let mask = s.mask.fields, let id = stencil {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return
         }
-        if e.kind == .rect, shaderFill(e, c, bounds) { again(1.0 / 60) }
+        if e.kind == .rect, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
@@ -489,7 +492,7 @@ final class Painter {
         case .chartLegend: chartLegend(e, c, bounds)
         case .particles: particles(e, c, bounds)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
-        case .timePicker: timePicker(e, c)
+        case .timePicker: if look.clips { c.clipping(bounds, Radii()) { timePicker(e, $0) } } else { timePicker(e, c) }
         case .glassWave, .scene3D:
             Log.note("no drawing for \(e.kind)")
         default: break

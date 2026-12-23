@@ -223,7 +223,7 @@ struct Access {
             let low = e.kind == .slider ? s.minValue : 0, high = e.kind == .slider ? s.maxValue : 1
             node.range = (s.value, low, high)
         case .stepSlider:
-            let options = StepOption.read(s.steps), index = StepOption.index(s.value, of: s.stepCount)
+            let options = StepOption.read(s.steps), index = screen.shownStep(e)
             node.range = (Double(index), 0, Double(max(0, s.stepCount - 1)))
             if node.label.isEmpty { node.label = [options.first, options.last].compactMap { $0?.label }.joined(separator: " \u{2013} ") }
             if node.value.isEmpty, options.indices.contains(index) { node.value = options[index].label }

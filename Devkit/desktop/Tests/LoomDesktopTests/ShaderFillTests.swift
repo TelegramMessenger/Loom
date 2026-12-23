@@ -8,8 +8,8 @@ final class ShaderFillTests: XCTestCase {
         private let session: LoomLayoutSession
         private let painter: Painter
 
-        init(_ source: String) throws {
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+        init(_ source: String, media: URL? = nil) throws {
+            let images = try Images(icons: nil, media: media), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
             session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
             painter = Painter(type: type, images: images, document: session.runtime.document)
         }
@@ -29,6 +29,16 @@ final class ShaderFillTests: XCTestCase {
             return ShaderTime.of(try XCTUnwrap(found)).seconds
         }
     }
+
+    private func shot(_ body: String) throws -> Data {
+        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 100, height: 100), state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["shader.loom", "--shot", file.path])))
+        return try Data(contentsOf: file)
+    }
+
+    private func reach(_ points: [CGPoint], _ side: Double) -> [Double] { points.map { hypot(Double($0.x) - side / 2, Double($0.y) - side / 2) } }
 
     private func blob(_ list: [Value]) throws -> ShaderBlob { ShaderBlob(ShaderArguments(list, try Palette(file: nil, name: "Day"))) }
 
@@ -75,8 +85,69 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertNil(try Stage("MetalView(\"packaged\", animated: true).frame(width: 60, height: 60)").nextFrame(at: 0))
     }
 
+    func testAFillNobodySeesAsksForNoFrames() throws {
+        func frame(_ modifiers: String) throws -> Double? {
+            try Stage("ZStack { MetalView(\"blob\", \"red\", [7], animated: true).frame(width: 60, height: 60)\(modifiers) }.frame(width: 200, height: 200)").nextFrame(at: 0)
+        }
+        XCTAssertNotNil(try frame(""))
+        XCTAssertNotNil(try frame(".offset(x: 120)"))
+        XCTAssertNil(try frame(".offset(x: 135)"))
+        XCTAssertNil(try frame(".scale(0)"))
+    }
+
+    func testAnImageMaskShowsThePlainViewInstead() throws {
+        let media = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try "{\"star\": \"star.png\"}".write(to: media, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: media) }
+        for background in ["", ".background(\"red\")"] {
+            let source = "MetalView(\"blob\", \"red\", [7], animated: true).frame(width: 60, height: 60)\(background)"
+            XCTAssertNotNil(try Stage(source, media: media).nextFrame(at: 0))
+            XCTAssertNil(try Stage(source + ".mask(image: \"star\")", media: media).nextFrame(at: 0))
+        }
+    }
+
+    func testABlobIsDrawnInPlaceOfAGradient() throws {
+        let source = "MetalView(\"blob\", \"red\", [7]).frame(width: 100, height: 100)", blob = try shot(source)
+        XCTAssertNotEqual(blob, try shot("Rect().frame(width: 100, height: 100)"))
+        XCTAssertEqual(blob, try shot(source + ".gradient(colors: [\"blue\", \"blue\"])"))
+    }
+
+    func testABlobStaysInsideRoundedCorners() throws {
+        let source = "MetalView(\"blob\", \"red\", [7, 12, 0.7, 0.05]).frame(width: 100, height: 100)"
+        XCTAssertNotEqual(try shot(source), try shot(source + ".cornerRadius(50)"))
+        let blob = try blob([.null, .list([.int(7), .int(12), .double(0.7), .double(0.05)]), .list([.int(1)])]), size = CGSize(width: 100, height: 100)
+        for length in reach(try XCTUnwrap(blob.outlines(in: size, Radii(50), at: 0).first), 100) { XCTAssertEqual(length, 50, accuracy: 1e-6) }
+        for (corner, right, down) in [(\.tl, false, false), (\.tr, true, false), (\.br, true, true), (\.bl, false, true)] as [(WritableKeyPath<Radii, Double>, Bool, Bool)] {
+            var radii = Radii()
+            radii[keyPath: corner] = 20
+            let points = try XCTUnwrap(blob.outlines(in: size, radii, at: 0).first).map { (x: right ? Double($0.x) : 100 - Double($0.x), y: down ? Double($0.y) : 100 - Double($0.y)) }
+            let cut = points.filter { $0.x > 80 && $0.y > 80 }
+            XCTAssertGreaterThan(cut.count, 8)
+            for point in cut { XCTAssertEqual(hypot(point.x - 80, point.y - 80), 20, accuracy: 1e-6) }
+            XCTAssertLessThan(try XCTUnwrap(points.filter { $0.x < 50 && $0.y < 50 }.map { $0.x + $0.y }.min()), 5)
+        }
+    }
+
+    func testAWaveOutsideTheFirstLayerIsCovered() throws {
+        let shape = Value.list([.int(0), .int(12), .double(0.25), .double(0.8)]), size = CGSize(width: 200, height: 200)
+        func outlines(_ layers: Int) throws -> [[Double]] {
+            try blob([.null, shape, .list([.int(layers), .double(0.01), .int(1)])]).outlines(in: size, at: 0.35).map { reach($0, 200) }
+        }
+        let first = try XCTUnwrap(try outlines(1).first), both = try outlines(2)
+        XCTAssertEqual(both.count, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(zip(both[0], first).map { $0 - $1 }.max()), 9)
+        XCTAssertTrue(zip(both[0], first).allSatisfy { $0 >= $1 - 1e-6 })
+        XCTAssertTrue(zip(both[0], both[1]).allSatisfy { $0 >= $1 })
+    }
+
+    func testANegativeRadiusCoversNothing() throws {
+        let blob = try blob([.null, .list([.int(0), .int(3), .double(0.01), .int(2)]), .list([.int(1)])]), size = CGSize(width: 200, height: 200)
+        XCTAssertTrue(blob.outlines(in: size, at: 0.8).isEmpty)
+        XCTAssertEqual(try XCTUnwrap(blob.outlines(in: size, at: 0.7).first).filter { $0 == CGPoint(x: 100, y: 100) }.isEmpty, false)
+    }
+
     func testABlobPassesThroughItsKnots() throws {
-        let points = try blob([.null, .list([.int(7), .int(3), .double(0.4), .double(1e-9)])]).outline(0, in: CGSize(width: 200, height: 100), at: 0)
+        let points = try blob([.null, .list([.int(7), .int(3), .double(0.4), .double(1e-9)])]).outlines(in: CGSize(width: 200, height: 100), at: 0)[0]
         XCTAssertEqual(points.count % 3, 0)
         for knot in 0..<3 {
             let point = points[points.count / 3 * knot], angle = 2 * Double.pi * Double(knot) / 3
@@ -87,11 +158,11 @@ final class ShaderFillTests: XCTestCase {
 
     func testABlobWavesWithinItsReach() throws {
         let blob = try blob([.null, .list([.int(7)])]), size = CGSize(width: 100, height: 100)
-        let radii = blob.outline(0, in: size, at: 1.3).map { hypot(Double($0.x) - 50, Double($0.y) - 50) }
+        let radii = reach(blob.outlines(in: size, at: 1.3)[0], 100)
         XCTAssertGreaterThan(try XCTUnwrap(radii.max()) - (try XCTUnwrap(radii.min())), 0.1)
         XCTAssertTrue(radii.allSatisfy { abs($0 - 45) < 1.5 })
-        XCTAssertEqual(blob.outline(0, in: size, at: 1.3), blob.outline(0, in: size, at: 1.3))
-        XCTAssertNotEqual(blob.outline(0, in: size, at: 1.3), blob.outline(0, in: size, at: 2.6))
+        XCTAssertEqual(blob.outlines(in: size, at: 1.3), blob.outlines(in: size, at: 1.3))
+        XCTAssertNotEqual(blob.outlines(in: size, at: 1.3), blob.outlines(in: size, at: 2.6))
     }
 
     func testBlobLayersAddUpToTheShadersCoverage() throws {
@@ -108,9 +179,9 @@ final class ShaderFillTests: XCTestCase {
     func testBlobLimits() throws {
         let hostile = try blob([.null, .list([.double(1e300), .double(1e9), .double(1e300), .double(1e300)]), .list([.double(1e9), .double(0.4), .double(1e9)])])
         XCTAssertEqual(hostile.layers, 4)
-        XCTAssertEqual(hostile.outline(0, in: CGSize(width: 1e9, height: 1e9), at: .infinity).count, 512)
-        XCTAssertTrue(hostile.outline(3, in: CGSize(width: 100, height: 100), at: 0).isEmpty)
+        XCTAssertEqual(hostile.outlines(in: CGSize(width: 1e9, height: 1e9), Radii(50), at: 0).map(\.count), [512, 512, 512])
+        XCTAssertTrue(hostile.outlines(in: CGSize(width: 100, height: 100), at: .infinity).isEmpty)
         XCTAssertEqual(hostile.opacity(1, 1), 0)
-        XCTAssertEqual(try blob([.null, .list([.int(0), .int(-5)])]).outline(0, in: .zero, at: 0).count, 48)
+        XCTAssertEqual(try blob([.null, .list([.int(0), .int(-5)])]).outlines(in: .zero, at: 0)[0].count, 48)
     }
 }

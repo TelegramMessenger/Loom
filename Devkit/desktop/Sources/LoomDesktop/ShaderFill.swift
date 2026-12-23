@@ -54,6 +54,21 @@ final class ShaderTime {
     }
 }
 
+private extension Radii {
+    func hold(_ p: CGPoint, in size: CGSize) -> CGPoint {
+        let w = Double(size.width) / 2, h = Double(size.height) / 2, x = Double(p.x) - w, y = Double(p.y) - h
+        let far = hypot(x, y)
+        guard far > 0 else { return p }
+        let radius = y < 0 ? (x < 0 ? tl : tr) : (x < 0 ? bl : br), dx = abs(x) / far, dy = abs(y) / far, cx = w - radius, cy = h - radius
+        var edge = min(w / dx, h / dy)
+        if edge * dx > cx, edge * dy > cy {
+            let along = dx * cx + dy * cy
+            edge = along + max(0, along * along - cx * cx - cy * cy + radius * radius).squareRoot()
+        }
+        return edge < far ? CGPoint(x: w + x / far * edge, y: h + y / far * edge) : p
+    }
+}
+
 struct ShaderBlob {
     let ink: Ink
     let layers: Int
@@ -92,54 +107,64 @@ struct ShaderBlob {
         }
     }
 
-    func outline(_ layer: Int, in size: CGSize, at time: Float) -> [CGPoint] {
-        let scale = 1 - Float(layer) * inset
-        guard scale > 0 else { return [] }
-        let reaches = reaches(layer, time)
-        let steps = max(4, Int(min(512, 7 * max(size.width, size.height).squareRoot()) / CGFloat(knots)))
+    private func lengths(_ layer: Int, _ steps: Int, _ time: Float) -> [Double] {
+        let scale = max(0, 1 - Float(layer) * inset), reaches = reaches(layer, time)
         return (0..<knots * steps).map { i in
             let knot = i / steps, t = Float(i % steps) / Float(steps)
             func reach(_ offset: Int) -> Float { reaches[(knot + offset + knots) % knots] }
             let (a, b, c, d) = (reach(-1), reach(0), reach(1), reach(2))
             let bend = 2 * a - 5 * b + 4 * c - d, twist = 3 * b - a - 3 * c + d
-            let r = b + 0.5 * t * (c - a + t * (bend + t * twist))
-            let angle = 2 * Double.pi * Double(i) / Double(knots * steps), length = Double(r * scale)
-            return CGPoint(x: size.width * CGFloat(0.5 + length * cos(angle)), y: size.height * CGFloat(0.5 - length * sin(angle)))
+            return Double(max(0, b + 0.5 * t * (c - a + t * (bend + t * twist))) * scale)
         }
     }
 
-    func opacity(_ layer: Int, _ opacity: Double) -> Double {
-        func covered(_ layers: Int) -> Double { ink.a * opacity * (1 - pow(1 - alpha, Double(layers))) }
-        let below = covered(layer)
-        return below < 1 ? (covered(layer + 1) - below) / (1 - below) : 0
+    func outlines(in size: CGSize, _ radii: Radii = Radii(), at time: Float) -> [[CGPoint]] {
+        let detail: CGFloat = radii.isZero ? 7 : 28
+        let steps = max(4, Int(min(512, detail * max(size.width, size.height).squareRoot()) / CGFloat(knots)))
+        var lengths = (0..<layers).map { self.lengths($0, steps, time) }
+        for i in 0..<knots * steps {
+            for (depth, length) in lengths.map({ $0[i] }).sorted(by: >).enumerated() { lengths[depth][i] = length }
+        }
+        return lengths.filter { $0.contains { $0 > 0 } }.map { lengths in
+            lengths.enumerated().map { i, length in
+                let angle = 2 * Double.pi * Double(i) / Double(knots * steps)
+                let point = CGPoint(x: size.width * CGFloat(0.5 + length * cos(angle)), y: size.height * CGFloat(0.5 - length * sin(angle)))
+                return radii.isZero ? point : radii.hold(point, in: size)
+            }
+        }
     }
 
-    func paint(_ c: Canvas, _ bounds: CGRect, at time: Float) {
+    func opacity(_ depth: Int, _ opacity: Double) -> Double {
+        func covered(_ layers: Int) -> Double { ink.a * opacity * (1 - pow(1 - alpha, Double(layers))) }
+        let below = covered(depth)
+        return below < 1 ? (covered(depth + 1) - below) / (1 - below) : 0
+    }
+
+    func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, at time: Float) {
         c.clipping(bounds, Radii()) { c in
-            for layer in 0..<layers {
-                let points = outline(layer, in: bounds.size, at: time)
-                guard let first = points.first else { return }
+            for (depth, points) in outlines(in: bounds.size, radii, at: time).enumerated() {
                 loom_path_begin()
-                c.move(Double(first.x), Double(first.y))
+                c.move(Double(points[0].x), Double(points[0].y))
                 for p in points.dropFirst() { c.line(Double(p.x), Double(p.y)) }
                 loom_path_close()
-                loom_path_fill(ink.opaque(opacity(layer, c.alpha)).packed, false)
+                loom_path_fill(ink.opaque(opacity(depth, c.alpha)).packed, false)
             }
         }
     }
 }
 
 extension Painter {
-    func shaderFill(_ e: Element, _ c: Canvas, _ bounds: CGRect) -> Bool {
+    func fill(_ shader: ShaderFill?, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader else { return false }
-        guard ShaderFill(e.style.shader) != nil else {
+        guard shader != nil else {
             Log.note("no drawing for shader \(fields["value"]?.text ?? "")")
             return false
         }
+        guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
         let animated = fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         if animated { time.advance(to: self.time) } else { time.pause() }
         let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette)
-        ShaderBlob(arguments).paint(c, bounds, at: Float(time.seconds.truncatingRemainder(dividingBy: 3600)))
+        ShaderBlob(arguments).paint(c, bounds, radii, at: Float(time.seconds.truncatingRemainder(dividingBy: 3600)))
         return animated
     }
 }
