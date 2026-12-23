@@ -92,28 +92,75 @@ extension VM {
         guard let resolved = LoomTextEdits(text, marks: edits) else { return .null }
         let units = resolved.units
         guard !units.isEmpty else { return .list([]) }
-        var ranges: [(start: Int, end: Int, fields: LoomRecord)] = []
+        var initial = base?.dictionary ?? [:]
+        if base != nil { for key in markRangeKeys { initial[key] = nil } }
+        struct SpanRange {
+            let order: Int
+            let start: Int
+            let end: Int
+            let fields: [(String, Value)]
+            let hasSpoiler: Bool
+        }
+        var ranges: [SpanRange] = []
+        ranges.reserveCapacity(fields.count)
         var cuts: Set<Int> = [0, units.count]
-        for (range, record) in zip(resolved.ranges, fields) {
+        for (order, (range, record)) in zip(resolved.ranges, fields).enumerated() {
             guard let range else { continue }
-            ranges.append((range.location, NSMaxRange(range), record))
-            cuts.insert(range.location)
-            cuts.insert(NSMaxRange(range))
+            let start = range.location
+            let end = NSMaxRange(range)
+            var filtered: [(String, Value)] = []
+            filtered.reserveCapacity(record.count)
+            var hasSpoiler = false
+            for (key, value) in record where !markRangeKeys.contains(key) {
+                filtered.append((key, value))
+                if key == "spoiler", value.isTruthy { hasSpoiler = true }
+            }
+            ranges.append(SpanRange(order: order, start: start, end: end, fields: filtered, hasSpoiler: hasSpoiler))
+            cuts.insert(start)
+            cuts.insert(end)
+        }
+        if ranges.isEmpty {
+            initial["text"] = .string(String(decoding: units, as: UTF16.self))
+            return .list([.record(initial)])
         }
         var points = cuts.sorted()
         let mergedTail = points.count > LoomSpans.maxSpans + 1
         if mergedTail { points.removeSubrange(LoomSpans.maxSpans..<(points.count - 1)) }
+        ranges.sort { $0.start == $1.start ? $0.order < $1.order : $0.start < $1.start }
         var spans: [Value] = []
         spans.reserveCapacity(points.count - 1)
-        var initial = base?.dictionary ?? [:]
-        if base != nil { for key in markRangeKeys { initial[key] = nil } }
+        var active: [SpanRange] = []
+        var nextIndex = 0
         for (from, to) in zip(points, points.dropFirst()) {
-            var span = initial
-            for range in ranges where range.start <= from && to <= range.end {
-                for (key, value) in range.fields where !markRangeKeys.contains(key) { span[key] = value }
+            if !active.isEmpty { active.removeAll { $0.end <= from } }
+            var inserted = false
+            while nextIndex < ranges.count, ranges[nextIndex].start <= from {
+                let candidate = ranges[nextIndex]
+                nextIndex += 1
+                if candidate.end > from {
+                    active.append(candidate)
+                    inserted = true
+                }
             }
-            if mergedTail, to == units.count, ranges.contains(where: { $0.end > from && $0.fields["spoiler"]?.isTruthy == true }) {
-                span["spoiler"] = .bool(true)
+            if inserted, active.count > 1 { active.sort { $0.order < $1.order } }
+            var span = initial
+            let isMergedTail = mergedTail && to == units.count
+            for range in active where !isMergedTail || range.end >= to {
+                for (key, value) in range.fields { span[key] = value }
+            }
+            if isMergedTail {
+                var spoiler = active.contains(where: \.hasSpoiler)
+                if !spoiler {
+                    var scan = nextIndex
+                    while scan < ranges.count {
+                        if ranges[scan].end > from, ranges[scan].hasSpoiler {
+                            spoiler = true
+                            break
+                        }
+                        scan += 1
+                    }
+                }
+                if spoiler { span["spoiler"] = .bool(true) }
             }
             span["text"] = .string(String(decoding: units[from..<to], as: UTF16.self))
             spans.append(.record(span))

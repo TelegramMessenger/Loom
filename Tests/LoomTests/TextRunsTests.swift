@@ -143,4 +143,20 @@ final class TextRunsTests: XCTestCase {
         XCTAssertEqual(rich.runs.map(\.color), [.rgba(0), .rgba(0), .token("red"), nil, nil])
         XCTAssertEqual(LoomSpans.parse(LoomParsedSpans(rich).asValueList()).runs.map(\.color), rich.runs.map(\.color))
     }
+
+    func testOverlappingMarksPreserveOrderAndNoRangeReturnsSingleSpan() throws {
+        let out = try runs("abcdef", .list([
+            mark(0, 6, ["color": .string("a"), "weight": .string("regular")]),
+            mark(2, 4, ["color": .string("b")]),
+            mark(0, 5, ["color": .string("c"), "italic": .bool(true)]),
+        ]))
+        XCTAssertEqual(out, [
+            .record(["text": .string("ab"), "color": .string("c"), "weight": .string("regular"), "italic": .bool(true)]),
+            .record(["text": .string("cde"), "color": .string("c"), "weight": .string("regular"), "italic": .bool(true)]),
+            .record(["text": .string("f"), "color": .string("b"), "weight": .string("regular")]),
+        ])
+        XCTAssertEqual(try runs("hello", .list([mark(-5, 0, ["color": .string("x")])]), base: .record(["color": .string("base"), "offset": .int(9)])), [
+            .record(["text": .string("hello"), "color": .string("base")])
+        ])
+    }
 }
