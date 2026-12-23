@@ -182,6 +182,17 @@ extension Renderer {
     static let keyframeKeySet = Set(keyframeKeys)
     static let keyframeMaskName = LoomKeyframeMaskPlan.name
 
+    static func mirrorSign(_ track: String, _ s: ElementStyle, on l: CALayer) -> Double {
+        let side: CGFloat
+        switch track {
+        case "scale", "rotation": side = 1
+        case "scaleX": side = s.scale * s.scaleX
+        case "scaleY": side = s.scale * s.scaleY
+        default: return 1
+        }
+        return (scale(of: l) < 0) == (side < 0) ? 1 : -1
+    }
+
     static func circleRadii(_ widths: [Double]?, _ heights: [Double]?, bounds: CGRect) -> [NSNumber]? {
         LoomKeyframeSamples.circleRadii(widths, heights, size: bounds.size)?.map { NSNumber(value: $0) }
     }
@@ -297,8 +308,8 @@ extension Renderer {
                 LoomBlur.animate(l, make(path, values.map { NSNumber(value: min(Double(limits.blur), max(0, $0))) }, track: track), key: LoomBlur.keyframeKey)
                 continue
             }
-            let sign: Double = track == "x" && e.mirroredInParent ? -1 : 1
-            l.add(make(path, values.map { NSNumber(value: track == "rotation" ? $0 * .pi / 180 : $0 * sign) }, track: track), forKey: "loom.kf." + track)
+            let sign = track == "x" && e.mirroredInParent ? -1 : Renderer.mirrorSign(track, e.style, on: l)
+            l.add(make(path, values.map { NSNumber(value: (track == "rotation" ? $0 * .pi / 180 : $0) * sign) }, track: track), forKey: "loom.kf." + track)
             if !anchored, track == "width" || track == "height" {
                 let horizontal = track == "width"
                 let size = horizontal ? l.bounds.width : l.bounds.height

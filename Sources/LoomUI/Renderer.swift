@@ -1143,6 +1143,8 @@ final class Renderer {
         return s
     }
 
+    static func scale(of l: CALayer) -> CGFloat { l.value(forKeyPath: "transform.scale.x") as? CGFloat ?? 1 }
+
     static func scaleAnimation(from: CGFloat, to: CGFloat, spring: Bool, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
         let a: CABasicAnimation
         if spring {
