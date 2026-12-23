@@ -1029,7 +1029,7 @@ extension Renderer {
         if applyWallpaper(l, e, s, &fx) { return }
         if applyShimmer(l, e, s, &fx) { return }
         if case let .record(g) = gradient, let name = g["space"]?.asString, !name.isEmpty {
-            applySpaceGradient(l, gradient, &fx, name: name, samples: LoomGradientSpaces.samples(g), sampleAt: LoomGradientSpaces.sampleAt(g))
+            applySpaceGradient(l, gradient, &fx, name: name, samples: LoomGradientSampling.samples(g), sampleAt: LoomGradientSampling.sampleAt(g))
             return
         }
         let existing = fx.gradient
@@ -1353,5 +1353,67 @@ extension Renderer {
         if l.filters != nil { l.filters = nil }
         l.hasFilters = false
         resetSurface(l)
+    }
+}
+
+extension LoomGradientLayer: LoomGradientSpaceLayer {
+    func gradientExtent(in root: CALayer) -> (top: CGFloat, height: CGFloat)? {
+        guard superlayer != nil else { return nil }
+        return (convert(bounds, to: root).minY, bounds.height)
+    }
+
+    func showGradientColors(_ colors: [CGColor]?) {
+        if colors != nil || self.colors != nil { self.colors = colors }
+    }
+}
+
+extension Renderer {
+    func applySpaceGradient(_ l: LoomLayer, _ gradient: Value, _ fx: inout LoomEffectSublayers, name: String, samples: Int, sampleAt: CGFloat?) {
+        let layer = fx.gradient ?? LoomGradientLayer()
+        if fx.gradient == nil {
+            l.paintHost.insertSublayer(layer, at: 0)
+            l.hasEffectSublayers = true
+            fx.gradient = layer
+            if l.paintHost === l { fx.boxGradient = layer }
+        }
+        if layer.frame != l.bounds { layer.frame = l.bounds }
+        if layer.cornerRadius != l.cornerRadius { layer.cornerRadius = l.cornerRadius }
+        if layer.masksToBounds != (l.cornerRadius > 0) { layer.masksToBounds = l.cornerRadius > 0 }
+        l.backgroundColor = nil
+        if layer.applied != gradient {
+            layer.applied = gradient
+            layer.appliedTheme = -1
+            layer.type = .axial
+            layer.locations = nil
+            layer.startPoint = CGPoint(x: 0.5, y: 0)
+            layer.endPoint = CGPoint(x: 0.5, y: 1)
+        }
+        gradientSpaces.bind(layer, space: name, samples: samples, sampleAt: sampleAt)
+        gradientSpaces.resample(layer, in: root)
+    }
+}
+
+extension LoomView {
+    public func setGradientSpace(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> CGColor) {
+        renderer.gradientSpaces.set(name, offset: offset, color: color)
+        resampleGradientSpace(name)
+    }
+
+    public func setGradientSpaceOffset(_ name: String, _ offset: CGFloat) {
+        guard renderer.gradientSpaces.move(name, offset: offset) else { return }
+        resampleGradientSpace(name)
+    }
+
+    public func removeGradientSpace(_ name: String) {
+        guard renderer.gradientSpaces.remove(name) else { return }
+        resampleGradientSpace(name)
+    }
+
+    private func resampleGradientSpace(_ name: String) {
+        guard renderer.gradientSpaces.hasBindings else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        renderer.gradientSpaces.resample(in: renderer.root, only: name)
+        CATransaction.commit()
     }
 }

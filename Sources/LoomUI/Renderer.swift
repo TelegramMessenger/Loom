@@ -136,7 +136,7 @@ final class Renderer {
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
     let revivableLayers = NSHashTable<CALayer>.weakObjects()
-    var gradientSpaces = LoomGradientSpaces()
+    let gradientSpaces = LoomGradientSpaces<LoomGradientLayer>()
 
     func reviveAnimations() {
         for layer in revivableLayers.allObjects {
