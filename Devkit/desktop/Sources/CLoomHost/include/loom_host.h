@@ -202,6 +202,7 @@ static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height,
 }
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id);
+uint64_t loom_image_session(void);
 uint32_t loom_image_state(uint32_t id);
 uint32_t loom_image_width(uint32_t id);
 uint32_t loom_image_height(uint32_t id);
