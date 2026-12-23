@@ -696,4 +696,28 @@ final class RichSpanTests: XCTestCase {
             _ = window
         }
     }
+
+    func testAnUnderlineCoversAWordThatRunsAgainstItsParagraph() throws {
+        let (view, window) = try render("""
+        VStack(alignment: .leading) {
+            Text(spans: [["text": "abc "], ["text": "שלום", "underline": true], ["text": " def"]]).font(size: 20)
+            Text(spans: [["text": "שלום "], ["text": "word", "underline": true], ["text": " עולם"]]).font(size: 20)
+        }
+        """)
+        for element in texts(view) {
+            let box = try XCTUnwrap(element.textLayout as? TextBox)
+            let word = try XCTUnwrap(box.lines[0].visualSpans(NSRange(location: box.string.length == 12 ? 4 : 5, length: 4)).first)
+            let width = Int(ceil(box.size.width)), height = Int(ceil(box.size.height))
+            let bitmap = try XCTUnwrap(LoomBitmap(width: width, height: height, space: CGColorSpaceCreateDeviceRGB()))
+            bitmap.context.translateBy(x: 0, y: CGFloat(height))
+            bitmap.context.scaleBy(x: 1, y: -1)
+            box.draw(in: bitmap.context, color: CGColor(gray: 0, alpha: 1), height: CGFloat(height))
+            let image = try XCTUnwrap(bitmap.makeImage())
+            let data = try XCTUnwrap(image.dataProvider?.data as Data?)
+            let row = Int(box.origins[0].y) + 1
+            let covered = (0..<width).filter { data[row * image.bytesPerRow + $0 * 4 + 3] > 200 }.count
+            XCTAssertEqual(CGFloat(covered), word.upperBound - word.lowerBound, accuracy: 2, box.string as String)
+        }
+        _ = window
+    }
 }
