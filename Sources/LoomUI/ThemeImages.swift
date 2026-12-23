@@ -1,24 +1,24 @@
-import Foundation
+import AppKit
 import LoomCore
 
 public final class LoomThemeImages {
     private static let queue = DispatchQueue(label: "loom.themeImages", qos: .userInitiated)
     private static let imageKeys: Set<PropKey> = [.image, .checkmark, .cancelIcon]
 
-    private let provider: (String) -> LoomPixelImage?
+    private let provider: (String) -> CGImage?
     private let providerLock = NSLock()
     private let stateLock = NSLock()
-    private var landed: [String: LoomPixelImage?] = [:]
+    private var landed: [String: CGImage?] = [:]
     private var inFlight: [String: Bool] = [:]
     private var requested: Set<String> = []
     private let visibleGate = NSCondition()
     private var visibleWaiters = 0
 
-    public init(_ provider: @escaping (String) -> LoomPixelImage?) {
+    public init(_ provider: @escaping (String) -> CGImage?) {
         self.provider = provider
     }
 
-    public func image(_ name: String) -> LoomPixelImage? {
+    public func image(_ name: String) -> CGImage? {
         stateLock.lock()
         if let hit = landed[name] {
             stateLock.unlock()
@@ -114,7 +114,7 @@ public final class LoomThemeImages {
         visibleGate.unlock()
     }
 
-    private func generateLocked(_ name: String, lands: Bool) -> LoomPixelImage? {
+    private func generateLocked(_ name: String, lands: Bool) -> CGImage? {
         let image = provider(name)
         if lands {
             stateLock.lock()
