@@ -108,6 +108,21 @@ extension LoomView: LoomGestureHost {
     }
 }
 
+extension LoomPopoverAnchor {
+    func trackExit(of modal: LoomModalView) -> NSTrackingArea {
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow], owner: modal.view, userInfo: nil)
+        modal.containerView.addTrackingArea(area)
+        return area
+    }
+
+    func resignObserver(of modal: LoomModalView) -> NSObjectProtocol? {
+        guard transient, let window = modal.window else { return nil }
+        return NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak modal] _ in
+            modal?.close(.noneDelayed(0))
+        }
+    }
+}
+
 public extension LoomView {
     func routeCapturedPointer(_ event: NSEvent) -> Bool { routeCapturedPointer(event as LoomInputEvent) }
     func capturesGesture(_ event: NSEvent) -> Bool { capturesGesture(event as LoomInputEvent) }

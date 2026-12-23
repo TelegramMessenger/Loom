@@ -689,7 +689,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         let window = self.window
         let wasDimOwner = LoomModalView.stack.dimOwner(in: window) === self
         isClosing = true
-        if let area = style.anchor?.exitArea { containerView.removeTrackingArea(area) }
+        if let area = style.anchor?.exitArea as? NSTrackingArea { containerView.removeTrackingArea(area) }
         style.anchor?.detach()
         if let source = style.anchor?.source, source.anchoredPopover === self { source.anchoredPopover = nil }
         removeEventHandlers()
