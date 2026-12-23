@@ -1198,7 +1198,7 @@ final class Painter {
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {
             let ink = glass.keyWindow() ? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
-            let rects = type.placed(e).rects(selection.range)
+            let rects = type.placed(e).selectionRects(selection.range)
             if let height = rects.map(\.height).min() {
                 c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink)
             }
