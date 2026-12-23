@@ -211,27 +211,9 @@ enum ChartTextCache {
     }
 }
 
-enum ChartSiblings {
+extension ChartSiblings {
     static func find(from element: Element) -> (chart: ChartLayer?, preview: ChartPreviewLayer?, legend: ChartLegendLayer?) {
-        var container = element.parent
-        while let p = container, p.kind.isTransparent { container = p.parent }
-        guard let parent = container else { return (nil, nil, nil) }
-        var chart: ChartLayer?
-        var preview: ChartPreviewLayer?
-        var legend: ChartLegendLayer?
-        func visit(_ node: Element) {
-            if node.kind.isTransparent {
-                for c in node.children { visit(c) }
-                return
-            }
-            switch node.kind {
-            case .chart: if chart == nil { chart = node.renderObject as? ChartLayer }
-            case .chartPreview: if preview == nil { preview = node.renderObject as? ChartPreviewLayer }
-            case .chartLegend: if legend == nil { legend = node.renderObject as? ChartLegendLayer }
-            default: break
-            }
-        }
-        for c in parent.children { visit(c) }
-        return (chart, preview, legend)
+        find(from: element, chartLayer: { $0.renderObject as? ChartLayer }, previewLayer: { $0.renderObject as? ChartPreviewLayer },
+             legendLayer: { $0.renderObject as? ChartLegendLayer })
     }
 }
