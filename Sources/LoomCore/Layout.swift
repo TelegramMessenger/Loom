@@ -396,7 +396,7 @@ public final class LayoutEngine {
         while let y = x {
             x = y.parent
             if y.kind.isTransparent { continue }
-            if y.needsLayout || y.subtreeNeedsLayout { return }
+            if y.needsLayout || y.subtreeNeedsLayout { continue }
             y.subtreeNeedsLayout = true
         }
     }
