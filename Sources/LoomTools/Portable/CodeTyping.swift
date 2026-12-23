@@ -120,6 +120,12 @@ struct CodeTyping {
         return CodeEdit(text: replaced, range: range, selection: NSRange(location: range.location, length: replaced.utf16.count))
     }
 
+    func imports(_ library: String) -> Bool {
+        source.split(whereSeparator: { $0.isNewline }).contains { line in
+            line.trimmingCharacters(in: .whitespaces) == "import \(library)"
+        }
+    }
+
     func libraryImport(_ library: String, preserving selection: NSRange) -> CodeEdit {
         var position = 0
         var insertion = 0
