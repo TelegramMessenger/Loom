@@ -52,7 +52,7 @@ final class CounterBox {
         return CounterBox(key: key, segments: segments, boxes: boxes, offsets: previous.offsets, advances: previous.advances, size: previous.size, baseline: previous.baseline, mid: previous.mid, morphHeight: previous.morphHeight)
     }
 
-    static func numericValue(_ segments: [Segment]) -> Int { LoomCounterText.numericValue(segments) }
+    static func numericValue(_ segments: [Segment]) -> Decimal { LoomCounterText.numericValue(segments) }
 
     static func match(_ old: [String], _ new: [String]) -> Match { Match(old, new) }
 }

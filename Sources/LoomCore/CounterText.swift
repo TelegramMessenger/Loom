@@ -70,14 +70,28 @@ public enum LoomCounterText {
         return out.filter { !$0.text.isEmpty }
     }
 
-    public static func numericValue(_ segments: [Segment]) -> Int {
+    public static func numericValue(_ segments: [Segment]) -> Decimal {
+        let point = decimalPoint(segments)
         var digits = ""
-        for s in segments where s.numeric { digits += s.text }
-        let value = Int(digits.prefix(18)) ?? 0
+        for (index, segment) in segments.enumerated() {
+            if segment.numeric { digits += segment.text } else if index == point { digits += "." }
+        }
+        let value = Decimal(string: String(digits.prefix(18))) ?? 0
         let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
         let prefix = segments[..<first].map(\.text).joined()
         guard let sign = prefix.last, sign == "-" || sign == "\u{2212}" else { return value }
         if let before = prefix.dropLast().last, before.isLetter || before.isNumber { return value }
         return -value
+    }
+
+    private static func decimalPoint(_ segments: [Segment]) -> Int? {
+        let separators = segments.indices.dropFirst().dropLast().filter {
+            (segments[$0].text == "." || segments[$0].text == ",") && segments[$0 - 1].numeric && segments[$0 + 1].numeric
+        }
+        guard let last = separators.last,
+              separators.filter({ segments[$0].text == segments[last].text }).count == 1 else { return nil }
+        let fractionDigits = segments[(last + 1)...].prefix(while: \.numeric).count
+        let zeroWhole = segments[last - 1].text == "0" && (last < 2 || !segments[last - 2].numeric)
+        return fractionDigits != 3 || zeroWhole ? last : nil
     }
 }
