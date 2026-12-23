@@ -34,7 +34,7 @@ public enum LoomHaptics {
 
     static func isPresented(_ view: LoomView) -> Bool {
         if let presentedOverride { return presentedOverride }
-        return LoomApplicationActivity.isActive && view.loomIsVisible
+        return LoomApplicationFocus.isActive && view.loomIsVisible
     }
 }
 
