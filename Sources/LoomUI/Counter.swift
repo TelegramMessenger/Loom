@@ -269,6 +269,7 @@ final class CounterLayer: LoomLayer {
         let previous = box
         let changed = previous.map { $0.segments != next.segments } ?? false
         let animated = changed && !recolor && previous?.key.font == next.key.font
+        let settles = !animated && (changed || recolor || previous.map { $0.key.font != next.key.font } ?? false)
         inset = nextInset
         align = nextAlign
         origin = place(next, in: inset, align: align)
@@ -284,12 +285,12 @@ final class CounterLayer: LoomLayer {
         clip.frame = CGRect(origin: origin, size: next.size)
         let now = animated ? CounterLayer.clock() : 0
         outgoing.removeAll { g in
-            guard !animated || CounterLayer.left(g, now) else { return false }
+            guard settles || animated && CounterLayer.left(g, now) else { return false }
             g.removeAllAnimations()
             g.removeFromSuperlayer()
             return true
         }
-        if !animated {
+        if settles {
             clip.removeAllAnimations()
             for g in current where !(g.animationKeys() ?? []).isEmpty {
                 g.rollEnd = 0
