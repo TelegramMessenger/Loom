@@ -398,7 +398,10 @@ extension Codegen {
                 let inner = Scope(parent: scope)
                 inner.bindLocal(name, mutable: mutable, isLet: !mutable && loc.line > 0)
                 if let declaredType { inner.localTypes[name] = declaredType }
-                else if checksTypes { inner.localTypes[name] = inferredLocalType(e, mutable: mutable, scope) }
+                else if checksTypes {
+                    let inferred = inferredLocalType(e, mutable: mutable, scope)
+                    inner.localTypes[name] = name.hasPrefix("$sc") ? inferred.unwrapped : inferred
+                }
                 scope = inner
 
             case let .timer(kind, key, delay, binding, body, loc):
