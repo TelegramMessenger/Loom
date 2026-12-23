@@ -1086,37 +1086,24 @@ final class Renderer {
     }
 
     static func containerTransition(_ e: Element) -> CATransition {
+        let swap = LoomContainerSwap(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft)
         let t = CATransition()
-        let transition = e.style.contentTransition
-        t.duration = transition == "flipOrFade" ? 0.2 : (e.style.animation > 0 ? e.style.animation : 0.18)
-        if transition != "fadeWithDefaultTiming" {
-            t.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        }
-        switch transition {
-        case "pushFromLeft":
+        t.duration = swap.duration
+        if swap.easesOut { t.timingFunction = CAMediaTimingFunction(name: .easeOut) }
+        switch swap.move {
+        case .fade:
+            t.type = .fade
+        case .pushFromLeft:
             t.type = .push
-            t.subtype = e.rightToLeft ? .fromRight : .fromLeft
-        case "pushFromRight":
+            t.subtype = .fromLeft
+        case .pushFromRight:
             t.type = .push
-            t.subtype = e.rightToLeft ? .fromLeft : .fromRight
-        case "moveInFromTop":
+            t.subtype = .fromRight
+        case .moveInFromTop:
             t.type = .moveIn
             t.subtype = .fromTop
-        default:
-            t.type = .fade
         }
         return t
-    }
-
-    static func sideTiming(_ curve: LoomTransition.Side.Curve?) -> CAMediaTimingFunction? {
-        switch curve {
-        case .linear?: return CAMediaTimingFunction(name: .linear)
-        case .easeIn?: return CAMediaTimingFunction(name: .easeIn)
-        case .easeOut?: return CAMediaTimingFunction(name: .easeOut)
-        case .easeOutCirc?: return LoomEasing.easeOutCirc
-        case .easeInOut?: return CAMediaTimingFunction(name: .easeInEaseOut)
-        case .spring?, nil: return nil
-        }
     }
 
     static func sideOpacity(from: Float?, to: Float?, curve: LoomTransition.Side.Curve?, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
@@ -1141,9 +1128,8 @@ final class Renderer {
     }
 
     static func motion(_ side: LoomTransition.Side, owner: Element) -> (duration: Double, timing: CAMediaTimingFunction) {
-        let timing = sideTiming(side.curve)
-        guard let duration = side.duration else { return (isSoft(side.name) ? 0.3 : motionDuration(owner), timing ?? motionTiming(owner)) }
-        return (duration, timing ?? CAMediaTimingFunction(name: .easeInEaseOut))
+        let motion = LoomSideMotion(side, animation: owner.style.animation, curve: owner.style.animationCurve)
+        return (motion.duration, LoomCurve.timingFunction(motion.timing))
     }
 
     static func hasExit(_ e: Element) -> Bool {
@@ -1163,19 +1149,11 @@ final class Renderer {
     }
 
     static func motionDuration(_ e: Element) -> Double {
-        e.style.animation > 0 ? e.style.animation : 0.2
+        LoomSideMotion.duration(e.style.animation)
     }
 
     static func motionTiming(_ e: Element) -> CAMediaTimingFunction {
-        switch e.style.animationCurve?.kind {
-        case let .timing(name)?: return LoomCurve.standard.timingFunction(name)
-        case let .bezier(a, b, c, d)?: return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
-        default: return CAMediaTimingFunction(name: .easeInEaseOut)
-        }
-    }
-
-    static func isSoft(_ name: Substring) -> Bool {
-        name == "softGrow" || name == "softGrowHold" || name == "softShrink" || name == "nativeSoftGrow" || name == "nativeSoftShrink"
+        LoomCurve.timingFunction(LoomSideMotion.timing(ofView: e.style.animationCurve))
     }
 
     static func softScaleAnimation(from: CGFloat, to: CGFloat, duration: Double) -> CABasicAnimation {
@@ -1260,7 +1238,7 @@ final class Renderer {
             CATransaction.commit()
             return
         }
-        let soft = Renderer.isSoft(side.name)
+        let soft = LoomSideMotion.isSoft(side.name)
         let from = l.presentation()?.opacity ?? l.opacity
         let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: duration, timing: timing)
         CATransaction.begin()
