@@ -2,7 +2,9 @@ import CLoomHost
 import Foundation
 
 enum Desktop {
-    static var screen: Screen?
+    static var screen: Screen? {
+        didSet { if oldValue !== screen { oldValue?.cancelPinch() } }
+    }
     static var steps: [Options.Step] = []
     static var element: String?
     static var ahead = 0.0
