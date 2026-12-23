@@ -812,11 +812,11 @@ final class Painter {
         dust(e, c, placed.content, block, placed.origin, placed.width)
         block.forEachImageRect(placed.content.marks, origin: { line in
             CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
-        }) { name, rect, shown in
+        }) { name, rect, shown, height in
             var c = c
             c.alpha *= shown
-            let side = min(rect.width, rect.height * 1.25)
-            image(e, face(e, name), c, CGRect(x: x + rect.minX, y: y + rect.midY - side / 2, width: rect.width, height: side), Radii())
+            let height = height ?? min(rect.width, rect.height * 1.25)
+            image(e, face(e, name), c, CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height), Radii())
         }
     }
 

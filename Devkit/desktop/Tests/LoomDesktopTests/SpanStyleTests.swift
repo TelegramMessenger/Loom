@@ -27,4 +27,22 @@ final class SpanStyleTests: XCTestCase {
         XCTAssertEqual(faces.map(\.family), [Palette.system, Palette.monospaced, Palette.system])
         XCTAssertEqual(try self.faces("Text { Span(\"a\").code(); Span(\"b\").code().fontSize(9); Span(\"c\").monospaced() }").map(\.size), [12, 9, 13])
     }
+
+    func testAPictureKeepsItsOwnSizeAndAnEmojiFillsItsPlace() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
+        try "Text { Span(\"#\").image(\"badge\"); Span(\"#\").emoji(\"smile\"); Span(\"#\").emoji(\"tall\") }.font(size: 16)".write(to: page, atomically: true, encoding: .utf8)
+        try "{\"badge\": \"badge.png\", \"smile\": \"smile.png\", \"tall\": \"tall.png\"}".write(to: media, atomically: true, encoding: .utf8)
+        let options = try Options([page.path, "--media", media.path, "--shot", folder.appendingPathComponent("shot.png").path])
+        let screen = try Screen(options)
+        for name in ["badge", "smile"] { _ = screen.images.picture(name) }
+        let tall = screen.images.picture("tall")
+        screen.images.probe = { (1, $0 == tall ? CGSize(width: 20, height: 40) : CGSize(width: 80, height: 60)) }
+        var pictures: [String: CGRect] = [:]
+        screen.draw { name, _, rect in pictures[name] = rect; return true }
+        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertEqual(pictures.mapValues(\.size), ["badge": CGSize(width: 80, height: 60), "smile": CGSize(width: 20, height: 20), "tall": CGSize(width: 20, height: 20)])
+    }
 }

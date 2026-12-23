@@ -139,10 +139,10 @@ final class TextBlock {
         }
     }
 
-    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double) -> Void) {
-        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, shown in
+    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double, Double?) -> Void) {
+        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, shown, height in
             let extent = extent(line, bytes), at = origin(line)
-            draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), shown)
+            draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), shown, height)
         }
     }
 
@@ -321,7 +321,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
-                span.attachment = run.image.flatMap { size($0, for: element) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
+                let own = run.image.flatMap { size($0, for: element) }
+                mark.height = own.map { Double($0.height) }
+                span.attachment = own.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
             }
             if run.spoiler { span.ink = span.ink.faded(mark.shown) }
             if let ink = run.background.map({ palette.ink($0, "surface") }), ink.a > 0 {
