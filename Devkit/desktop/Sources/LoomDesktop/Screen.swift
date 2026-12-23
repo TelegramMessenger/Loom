@@ -491,6 +491,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
     }
 
+    private static func flags(_ mask: UInt32) -> LoomModifierFlags {
+        var flags: LoomModifierFlags = []
+        if mask & 1 != 0 { flags.insert(.shift) }
+        if mask & 4 != 0 { flags.insert(.option) }
+        if mask & 16 != 0 { flags.insert(.command) }
+        if mask & 2 != 0, mask & 24 != 16 { flags.insert(.control) }
+        return flags
+    }
+
     private static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
@@ -2504,7 +2513,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func edit(_ kind: UInt32, session: UInt32, range: Range<Int>?, text: String, selected: Range<Int>?) {
-        if painter.hostMenu != nil, [0, 1, 4].contains(kind), (owner(session) ?? self).painter.field?.edit.marked == nil { return }
+        if painter.hostMenu != nil, [0, 1, 4].contains(kind), (owner(session) ?? self).painter.field?.edit.marked == nil {
+            if kind == 0, !text.isEmpty {
+                painter.hostMenu?.type(text)
+                loom_host_redraw()
+            }
+            return
+        }
         if let owner = owner(session), owner !== self { return owner.edit(kind, session: session, range: range, text: text, selected: selected) }
         if kind == 0, painter.timeEntry?.session == session { return type(text) }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
@@ -2707,6 +2722,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func takesShortcut(_ name: String, modifiers: UInt32) -> Bool {
+        if let menu = painter.hostMenu, name.count == 1 {
+            if modifiers & 16 != 0, modifiers & 5 == 0 { menu.press(LoomMenuKeyPress(command: name)) }
+            loom_host_redraw()
+            return true
+        }
         guard modifiers & 30 == 18, LoomKeyNames.shortcut(0, characters: name, modifiers: .control) != nil, !keepsShortcuts else { return false }
         if editing ? ["a", "c", "x", "z"].contains(name) : name == "c" && selectedText != nil { return false }
         if let child = keyboardChild, child.takesShortcut(name, modifiers: modifiers) { return true }
@@ -2790,7 +2810,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func key(_ name: String, modifiers: UInt32) {
         hideTooltips()
         if let menu = painter.hostMenu {
-            menu.press(Self.documented[name])
+            if name == "space" { menu.type(" ") } else { menu.press(LoomMenuKeyPress(key: Self.documented[name], modifiers: Self.flags(modifiers), isRepeat: modifiers & 32 != 0)) }
             return loom_host_redraw()
         }
         if name == "escape", cancelReorder() || cancelToggle() { return }

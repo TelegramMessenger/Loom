@@ -15,7 +15,7 @@ const MAX_IDLE_FIELD_TEXT: usize = 4096;
 
 #[derive_ReprC]
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct LoomHostRect {
     x: f32,
     y: f32,
@@ -170,6 +170,12 @@ pub fn track(div: Div) -> Stateful<Div> {
 
 pub fn paste(text: &str) {
     edit(4, FIELD.with_borrow(|f| f.session), None, text, None);
+}
+
+pub fn type_without_field(text: &str) {
+    if let (Some(hooks), Some(text)) = (HOOKS.get(), sanitized_c_box(text)) {
+        (hooks.edit)(0, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
+    }
 }
 
 pub fn attend(window: &mut Window, cx: &mut App) {

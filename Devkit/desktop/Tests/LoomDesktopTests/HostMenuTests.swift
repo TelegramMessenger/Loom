@@ -186,6 +186,84 @@ final class HostMenuTests: XCTestCase {
         XCTAssertEqual(delivered().suffix(2), ["open", "close"])
     }
 
+    private func type(_ screen: Screen, _ text: String, at time: Double, session: UInt32 = 0) {
+        screen.frame(size, scale: 1, time: time)
+        screen.edit(0, session: session, range: nil, text: text, selected: nil)
+    }
+
+    func testTypingTheFirstLettersSelectsARow() throws {
+        let screen = try open(page(actions))
+        func selected() -> [Int?] { screen.hostMenu?.levels.map(\.selected) ?? [] }
+        type(screen, "r", at: 0.1)
+        XCTAssertEqual(events, [])
+        click(screen, CGPoint(x: 40, y: 30), button: 1)
+        for (step, (text, row)) in [("d", 5), ("m", 4), ("p", 4), ("i", 4), ("R", 0)].enumerated() {
+            type(screen, text, at: 1 + Double(step))
+            XCTAssertEqual(selected(), [row], text)
+        }
+        type(screen, "m", at: 10)
+        XCTAssertTrue(screen.takes("right", modifiers: 0))
+        type(screen, "d", at: 11)
+        XCTAssertEqual(selected(), [4, 1])
+        XCTAssertTrue(screen.takes("enter", modifiers: 0))
+        XCTAssertEqual(delivered(), ["open", "pick 1440", "close"])
+    }
+
+    func testLettersTypedQuicklyAddUpAlsoWithSpaces() throws {
+        let screen = try open(page("[\"Copy\", \"Copy Link\", \"Clear All\"]"))
+        click(screen, CGPoint(x: 40, y: 30), button: 1)
+        for (step, text) in ["c", "o", "p", "y"].enumerated() { type(screen, text, at: 1 + Double(step) / 16) }
+        XCTAssertEqual(screen.hostMenu?.levels.first?.selected, 0)
+        XCTAssertTrue(screen.takes("space", modifiers: 0))
+        type(screen, "l", at: 1.25)
+        XCTAssertEqual(screen.hostMenu?.levels.first?.selected, 1)
+        type(screen, "cl", at: 2)
+        XCTAssertEqual(screen.hostMenu?.levels.first?.selected, 2)
+        XCTAssertEqual(events, [])
+    }
+
+    func testTypingWithAFocusedFieldGoesToTheMenu() throws {
+        let screen = try open("""
+        state text = "word"
+        on picked(id) { emit("pick", id) }
+        VStack { TextField("Name", text: $text).id("input"); Rect().fillWidth().fillHeight().onTap { ui.menu("picked", ["One", "Two"]) }.takesFocus(false) }
+        """)
+        var session: UInt32 = 0
+        screen.onFieldSync = { field, _ in session = field?.session ?? session }
+        XCTAssertTrue(screen.focus(on: "input"))
+        click(screen, CGPoint(x: 200, y: 200))
+        XCTAssertNotNil(screen.hostMenu)
+        type(screen, "t", at: 1, session: session)
+        XCTAssertEqual(screen.hostMenu?.levels.first?.selected, 1)
+        XCTAssertEqual(screen.runtime.value(of: "text"), .string("word"))
+        XCTAssertTrue(screen.editing)
+    }
+
+    func testTheShortcutOfARowPicksIt() throws {
+        let items = """
+        [["title": "Copy", "id": "copy", "key": "⌘C"], ["title": "Send", "id": "send", "key": "⌘↩"], ["title": "Reply", "id": "reply", "key": "⌘R", "enabled": false], ["title": "Zoom", "id": "zoom", "key": "⌘Z"]]
+        """
+        let screen = try open(page(items)), control: UInt32 = 18
+        func pick(_ press: () -> Void) -> [String] {
+            events = []
+            click(screen, CGPoint(x: 40, y: 30), button: 1)
+            press()
+            return delivered()
+        }
+        XCTAssertEqual(pick { XCTAssertTrue(screen.takesShortcut("c", modifiers: control)) }, ["open", "pick copy", "close"])
+        XCTAssertEqual(pick { XCTAssertTrue(screen.takes("enter", modifiers: control)) }, ["open", "pick send", "close"])
+        XCTAssertEqual(pick { XCTAssertTrue(screen.takesShortcut("r", modifiers: control)) }, ["open"])
+        XCTAssertNotNil(screen.hostMenu)
+        for (key, modifiers) in [("z", control), ("c", control | 1), ("c", control | 4), ("s", control)] {
+            XCTAssertTrue(screen.takesShortcut(key, modifiers: modifiers))
+            XCTAssertNotNil(screen.hostMenu, key)
+        }
+        XCTAssertTrue(screen.takes("enter", modifiers: 1))
+        XCTAssertNotNil(screen.hostMenu)
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+        XCTAssertFalse(screen.takesShortcut("c", modifiers: control))
+    }
+
     func testLeavingTheMenuFromAnotherRowClosesTheSubmenu() throws {
         let screen = try open(page(actions))
         click(screen, CGPoint(x: 40, y: 30), button: 1)

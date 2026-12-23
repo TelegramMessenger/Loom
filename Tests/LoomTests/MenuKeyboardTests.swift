@@ -127,4 +127,15 @@ final class MenuKeyboardTests: XCTestCase {
         XCTAssertEqual(keyboard.press(LoomMenuKeyPress(key: "escape"), entries: [paste, copy], selected: 1), .close)
         XCTAssertEqual(keyboard.press(LoomMenuKeyPress(key: nil), entries: [paste, copy], selected: 1), .pass)
     }
+
+    func testHostsWithoutNativeEventsPressShortcutsAndReturn() {
+        let entries = [LoomMenuEntry(title: "Copy", key: "⌘C"), LoomMenuEntry(title: "Send", key: "⌘↩"), LoomMenuEntry(title: "Open", key: "↩")]
+        var keyboard = LoomMenuKeyboard(submenus: true)
+        XCTAssertEqual(keyboard.press(LoomMenuKeyPress(command: "c"), entries: entries, selected: nil), .shortcut("⌘C"))
+        XCTAssertEqual(keyboard.press(LoomMenuKeyPress(command: "z"), entries: entries, selected: nil), .pass)
+        XCTAssertEqual(keyboard.press(LoomMenuKeyPress(key: "return", modifiers: .command), entries: entries, selected: 0), .activate(1))
+        XCTAssertEqual(keyboard.press(LoomMenuKeyPress(key: "return"), entries: entries, selected: 0), .activate(2))
+        XCTAssertEqual(keyboard.press(LoomMenuKeyPress(key: "return", modifiers: .shift), entries: entries, selected: 0), .consume)
+        XCTAssertEqual(keyboard.press(LoomMenuKeyPress(key: "return", isRepeat: true), entries: entries, selected: 0), .consume)
+    }
 }

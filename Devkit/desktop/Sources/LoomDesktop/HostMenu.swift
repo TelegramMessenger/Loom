@@ -227,12 +227,12 @@ final class HostMenu {
         case .pick: if item.picks { finish(item.id) }
         case let .submenu(focus):
             present(from: index, row: row)
-            if focus == .keyboard, let opened = levels.last, opened.parentRow == row, case let .select(first) = action("down", on: opened) { select(first) }
+            if focus == .keyboard, let opened = levels.last, opened.parentRow == row, case let .select(first) = action(LoomMenuKeyPress(key: "down"), on: opened) { select(first) }
         }
     }
 
-    private func action(_ key: String?, on level: Level) -> LoomMenuKeyboard.Action {
-        keyboard.press(LoomMenuKeyPress(key: key), entries: level.entries, selected: level.selected, parentRow: level.parentRow, rtl: rightToLeft)
+    private func action(_ press: LoomMenuKeyPress, on level: Level) -> LoomMenuKeyboard.Action {
+        keyboard.press(press, entries: level.entries, selected: level.selected, parentRow: level.parentRow, rtl: rightToLeft)
     }
 
     func scroll(_ p: CGPoint, dy: Double) {
@@ -247,10 +247,16 @@ final class HostMenu {
         if let row { levels[levels.count - 1].reveal(row) }
     }
 
-    func press(_ key: String?) {
+    func type(_ text: String) {
+        cancelTimers()
+        guard let level = levels.last, case let .search(row?) = keyboard.type(text, at: clock.now, entries: level.entries, selected: level.selected) else { return }
+        select(row)
+    }
+
+    func press(_ press: LoomMenuKeyPress) {
         cancelTimers()
         guard let level = levels.last else { return }
-        switch action(key, on: level) {
+        switch action(press, on: level) {
         case let .select(row): select(row)
         case let .activate(row):
             select(row)
@@ -258,6 +264,10 @@ final class HostMenu {
         case let .back(row):
             levels.removeLast()
             select(row)
+        case let .shortcut(key):
+            guard let row = LoomMenuNavigation.keyEquivalent(level.entries, key: key) else { return }
+            select(row)
+            activate(levels.count - 1, row, byPointer: false)
         case .close: finish(nil)
         default: break
         }

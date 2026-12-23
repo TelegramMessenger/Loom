@@ -94,6 +94,10 @@ public enum LoomMenuNavigation {
             self.prefix = prefix
         }
 
+        package init(_ flags: LoomModifierFlags) {
+            self.init(control: flags.contains(.control), option: flags.contains(.option), shift: flags.contains(.shift), command: flags.contains(.command))
+        }
+
         package func label(for key: String) -> String? {
             switch key {
             case "\r": return prefix + "↩"

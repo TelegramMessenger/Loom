@@ -2,11 +2,6 @@ import Foundation
 import LoomCore
 
 private extension LoomMenuNavigation.ReturnKey {
-    init(_ flags: LoomModifierFlags) {
-        self.init(control: flags.contains(.control), option: flags.contains(.option),
-                  shift: flags.contains(.shift), command: flags.contains(.command))
-    }
-
     init?(_ event: LoomInputEvent) {
         guard event.eventKind == .keyDown, event.keyCode == 36 || event.keyCode == 76 else { return nil }
         self.init(event.eventModifiers)
