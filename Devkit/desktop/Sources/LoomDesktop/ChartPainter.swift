@@ -7,8 +7,6 @@ private extension Ink {
 }
 
 extension Painter {
-    private func pick(_ light: UInt32, _ lightAlpha: Double, _ dark: UInt32, _ darkAlpha: Double) -> Ink { palette.isDark ? Ink(rgb: dark, darkAlpha) : Ink(rgb: light, lightAlpha) }
-
     private func tint(_ color: KeyPath<ChartColors, ChartTint>) -> Ink { Ink(ChartColors(dark: palette.isDark)[keyPath: color]) }
 
     private func ink(_ series: ChartSeries, _ index: Int) -> Ink {
@@ -78,6 +76,7 @@ extension Painter {
         }
         if options.loading { return skeleton(options, c, bounds) }
         state.reducesMotion = reducesMotion
+        state.scale = max(1, scale)
         let plot = state.frame(bounds.size, at: time), area = plot.area
         let target = state.hover(at: hovered === e ? chartPointer : nil, in: plot)
         if state.isMoving { again(1.0 / 60) }
@@ -241,30 +240,26 @@ extension Painter {
     }
 
     func chartPreview(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let state = ChartState.of(e), data = state.zoom?.data ?? state.data, glass = state.options.style.isGlass
-        let kind = ChartPreviewLayout.miniPlotPlan(type: state.type, isPieZoomed: state.zoom != nil, seriesCount: data.series.count, visibleMask: state.mask).type
+        let state = ChartState.of(e), glass = state.options.style.isGlass
         let area = ChartState.preview(bounds.size), radii = Radii(Double(ChartPreviewLayout.cornerRadius(style: state.options.style)))
         guard bounds.width > 1, bounds.height > 1 else { return }
+        state.scale = max(1, scale)
         let chrome = ChartPreviewLayout.selectionChrome(in: area, range: state.range, style: state.options.style)
         c.clipping(area, radii) { c in
-            if !data.isEmpty {
+            if let miniature = state.miniature(area.size) {
                 var inner = c
                 inner.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
-                let plane = state.previewPlane(data, kind, area.size)
-                for shape in plane.shapes { self.paint(shape, plane.plane, inner) }
+                for shape in miniature.shapes { self.paint(shape, miniature.plane, inner) }
             }
-            let shade = self.palette.ink(nil, "track").opaque(glass ? 0.64 : 0.4)
+            let shade = self.palette.ink(nil, "track").opaque(glass ? Double(ChartPreviewChrome.glassTintAlpha) : 0.4)
             for frame in [chrome.leftTintFrame, chrome.rightTintFrame] { c.fill(frame.offsetBy(dx: area.minX, dy: area.minY), radii, shade) }
         }
         c.fill(chrome.frameRect, radii, nil, border: 1.5, borderInk: tint(\.previewFrame))
+        let handles = ChartPreviewChrome.handleAppearance(isGlass: glass, isDark: palette.isDark), round = Double(handles.cornerRadius), rim = handles.usesLightBorder ? 1.0 : 0
         for handle in [chrome.leftHandleFrame, chrome.rightHandleFrame] {
             let rect = handle.insetBy(dx: ChartPreviewLayout.handlePadding, dy: ChartPreviewLayout.handlePadding).offsetBy(dx: chrome.frameRect.minX, dy: chrome.frameRect.minY)
-            guard glass else {
-                c.fill(rect, Radii(1), Ink(1, 1, 1))
-                continue
-            }
-            c.shadow(rect, radius: 4, dx: 0, dy: 0.5, blur: 1.5, Ink(0, 0, 0, palette.isDark ? 0.35 : 0.18))
-            c.fill(rect, Radii(4), tint(\.previewHandle), border: 0.5, borderInk: pick(0, 0.1, 0xffffff, 0.2))
+            c.shadow(rect, radius: round, dx: 0, dy: Double(-ChartPreviewChrome.shadowOffsetY), blur: Double(ChartPreviewChrome.shadowRadius), Ink(0, 0, 0, Double(handles.shadowOpacity)))
+            c.fill(rect, Radii(round), glass ? tint(\.previewHandle) : Ink(1, 1, 1), border: Double(handles.borderWidth), borderInk: Ink(rim, rim, rim, Double(handles.borderAlpha)))
         }
     }
 
