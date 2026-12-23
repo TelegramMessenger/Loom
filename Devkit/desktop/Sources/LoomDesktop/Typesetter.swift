@@ -519,13 +519,22 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
         let content = content(e)
         guard content.hasLinks else { return [] }
+        var links: [(target: String, range: Range<Int>)] = []
+        for mark in content.marks {
+            guard let target = mark.link else { continue }
+            if let last = links.last, last.range.upperBound == mark.start, last.target.utf8.elementsEqual(target.utf8) {
+                links[links.count - 1].range = last.range.lowerBound..<mark.end
+            } else {
+                links.append((target, mark.start..<mark.end))
+            }
+        }
         let layout = placed(e, content: content)
         let bytes = Array(layout.text.utf8)
-        return layout.headers + content.marks.compactMap { mark in
-            guard let target = mark.link, mark.end <= bytes.count else { return nil }
-            let frame = layout.rects(mark.start..<mark.end).reduce(CGRect.null) { $0.union($1) }
+        return layout.headers + links.compactMap { target, range in
+            guard range.upperBound <= bytes.count else { return nil }
+            let frame = layout.rects(range).reduce(CGRect.null) { $0.union($1) }
             guard !frame.isNull else { return nil }
-            return (String(decoding: bytes[mark.start..<mark.end], as: UTF8.self), target, frame)
+            return (String(decoding: bytes[range], as: UTF8.self), target, frame)
         }
     }
 

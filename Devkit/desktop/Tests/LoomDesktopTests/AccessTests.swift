@@ -546,4 +546,23 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().map(\.label), ["Code", "Phone"])
         XCTAssertEqual(screen.accessNodes().map(\.value), ["", ""])
     }
+
+    func testAPartlyStyledLinkIsOneLink() throws {
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: image) }
+        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
+                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        let screen = try open("""
+        VStack {
+            Text("[Read the **full** rules](https://example.com/rules)").markdown()
+            Text("See [the **full** rules](https://example.com/rules) or [help](https://example.com/help)").markdown()
+            Text("[One](https://example.com/one)[Two](https://example.com/two)").markdown()
+        }.onLink { emit("open", url) }
+        """)
+        let links = screen.accessNodes().filter { $0.role == .link }
+        XCTAssertEqual(links.map(\.label), ["Read the full rules", "the full rules", "help", "One", "Two"])
+        for link in links { screen.perform(link, .press, value: .nan, text: "") }
+        XCTAssertEqual(events, ["rules", "rules", "help", "one", "two"].map { "open https://example.com/" + $0 })
+    }
 }

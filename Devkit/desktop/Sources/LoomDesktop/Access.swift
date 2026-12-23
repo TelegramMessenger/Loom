@@ -295,10 +295,9 @@ extension Access: LoomAccessibilityReader {
         guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }
         if parsed.element !== e {
             let rich = e.textRuns
-            let links = rich.rich.runs.compactMap { run in run.link.map { (range: NSRange(location: run.location, length: run.length), target: $0) } }
             let headers = rich.rich.runs.filter(\.opensHeader).compactMap { run in run.quote?.link.map { (range: NSRange(location: NSNotFound, length: 0), target: $0) } }
             parsed.element = e
-            parsed.text = (rich.string as NSString, links + headers)
+            parsed.text = (rich.string as NSString, rich.rich.links + headers)
         }
         return parsed.text
     }
