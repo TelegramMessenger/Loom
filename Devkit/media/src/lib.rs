@@ -189,7 +189,7 @@ impl Media {
             if duration > MAX_DURATION {
                 return None;
             }
-            frames.push(frame.into_buffer().into_raw())?;
+            frames.push_premultiplied(frame.into_buffer().into_raw())?;
         }
         Self::animation(starts, duration, frames)
     }

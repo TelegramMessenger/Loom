@@ -347,3 +347,33 @@ fn a_video_with_wide_pixels_keeps_its_display_shape() {
         loom_media_close(id);
     }
 }
+
+#[test]
+fn gif_keeps_transparency_and_delays_when_seeking_backwards() {
+    use image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+
+    let mut data = Vec::new();
+    let red = [240, 10, 20, 255];
+    let clear = [73, 80, 255, 0];
+    {
+        let mut gif = GifEncoder::new(&mut data);
+        for (pixels, delay) in [([red, clear], 0), ([clear, red], 30), ([red, red], 20)] {
+            let image = RgbaImage::from_fn(2, 1, |x, _| image::Rgba(pixels[x as usize]));
+            gif.encode_frame(Frame::from_parts(
+                image,
+                0,
+                0,
+                Delay::from_numer_denom_ms(delay, 1),
+            ))
+            .unwrap();
+        }
+    }
+    let id = loom_media_open_bytes(data.as_slice().into());
+    assert_eq!(loom_media_frame_count(id), 3);
+    assert_eq!(loom_media_duration(id), 0.06);
+    assert_eq!(frame(id, 0.04), [red, red].concat());
+    assert_eq!(frame(id, 0.01), [[0; 4], red].concat());
+    assert_eq!(frame(id, 0.009999), [red, [0; 4]].concat());
+    assert_eq!(frame(id, 0.039999), [[0; 4], red].concat());
+    loom_media_close(id);
+}

@@ -109,11 +109,23 @@ impl Frames {
         self.len() >= MAX_FRAMES || (self.len() + 1) * self.size.bytes > MAX_OUTPUT
     }
 
-    pub(super) fn push(&mut self, mut frame: Vec<u8>) -> Option<Vec<u8>> {
+    pub(super) fn push(&mut self, frame: Vec<u8>) -> Option<Vec<u8>> {
+        self.push_frame(frame, premultiply)
+    }
+
+    pub(super) fn push_premultiplied(&mut self, frame: Vec<u8>) -> Option<Vec<u8>> {
+        self.push_frame(frame, |_| {})
+    }
+
+    fn push_frame(
+        &mut self,
+        mut frame: Vec<u8>,
+        prepare: impl FnOnce(&mut [u8]),
+    ) -> Option<Vec<u8>> {
         if self.full() || frame.len() != self.size.bytes {
             return None;
         }
-        premultiply(&mut frame);
+        prepare(&mut frame);
         let words = frame.as_chunks().0;
         let change = self.packed.last().and_then(|last| {
             let whole = last.words.len() > words.len();
