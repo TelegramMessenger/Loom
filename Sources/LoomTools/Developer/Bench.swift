@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomBenchSupport
 import LoomCompiler
 import LoomCore
@@ -101,12 +101,12 @@ extension LoomDeveloperTools {
             memory = LoomBenchCounters.footprintKB()
             blocks = stage.heapBlocks()
             start = LoomBenchCounters.process()
-            began = CACurrentMediaTime()
+            began = LoomHostClock.now
         }
-        run.openMs = (CACurrentMediaTime() - began) * 1000
+        run.openMs = (LoomHostClock.now - began) * 1000
         stage.show(session.view)
         defer { stage.clear() }
-        run.firstFrameMs = (CACurrentMediaTime() - began) * 1000
+        run.firstFrameMs = (LoomHostClock.now - began) * 1000
         run.longestFrameMs = run.firstFrameMs
         try session.playScenario()
 
@@ -146,10 +146,10 @@ extension LoomDeveloperTools {
 
 #if DEBUG || LOOM_BENCH
 private final class ScreenBenchStage {
-    private let window = NSWindow(contentRect: CGRect(x: -12000, y: -12000, width: 400, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+    private let window = LoomOffscreenWindow(size: CGSize(width: 400, height: 700))
     private let activity = LoomBenchCounters.holdFullSpeed()
     private var driver: LoomBenchDriver?
-    private var now = CACurrentMediaTime()
+    private var now = LoomHostClock.now
     private(set) var maxCommitsInFrame = 0
     var countsCommits = false {
         didSet {
@@ -160,12 +160,10 @@ private final class ScreenBenchStage {
 
     init() {
         CommitMeter.shared.install()
-        NSApplication.shared.setActivationPolicy(.accessory)
         LoomView.framesIgnoreOcclusion = true
         LoomView.frameRateMode = .native
         LoomView.benchFrameRate = 120
-        window.isReleasedWhenClosed = false
-        window.orderFrontRegardless()
+        window.show()
     }
 
     var model: String {
@@ -183,43 +181,42 @@ private final class ScreenBenchStage {
     }
 
     func show(_ view: LoomView) {
-        now = CACurrentMediaTime()
-        window.setContentSize(view.frame.size)
-        window.contentView = view
+        now = LoomHostClock.now
+        window.host(view, size: view.frame.size)
         let driver = LoomBenchDriver(view: view, framesPerSecond: 120, from: now)
         self.driver = driver
         view.updateNow()
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         _ = driver.presentMirror(at: now)
     }
 
     func frame(_ view: LoomView, _ action: () throws -> Void) rethrows -> Double {
         now += 1 / 120.0
-        let start = CACurrentMediaTime(), commits = CommitMeter.shared.commits
+        let start = LoomHostClock.now, commits = CommitMeter.shared.commits
         try autoreleasepool {
             try action()
             driver?.advance(to: now)
             view.updateNow()
             CommitMeter.shared.countImplicit()
-            CATransaction.flush()
+            LoomLayerTransaction.flush()
             _ = driver?.presentMirror(at: now)
             pump()
         }
         maxCommitsInFrame = max(maxCommitsInFrame, CommitMeter.shared.commits - commits)
-        return (CACurrentMediaTime() - start) * 1000
+        return (LoomHostClock.now - start) * 1000
     }
 
     func pump() { while CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {} }
 
     func drain(_ seconds: Double) {
-        let end = CACurrentMediaTime() + seconds
-        autoreleasepool { while CACurrentMediaTime() < end { pump() } }
+        let end = LoomHostClock.now + seconds
+        autoreleasepool { while LoomHostClock.now < end { pump() } }
     }
 
     func clear() {
         driver = nil
-        window.contentView = nil
-        CATransaction.flush()
+        window.host(nil)
+        LoomLayerTransaction.flush()
     }
 }
 #endif
@@ -241,21 +238,21 @@ extension LoomDeveloperTools {
         var scrolled = false
         let samples = try (0..<repetitions).map { _ in
             try autoreleasepool { () throws -> [String: Double] in
-                CATransaction.flush()
+                LoomLayerTransaction.flush()
                 let memory = LoomBenchCounters.footprintKB()
                 let cpu = clock()
-                let start = CACurrentMediaTime()
+                let start = LoomHostClock.now
                 let session = try open()
-                CATransaction.flush()
-                let first = (CACurrentMediaTime() - start) * 1000
+                LoomLayerTransaction.flush()
+                let first = (LoomHostClock.now - start) * 1000
                 var peak = LoomBenchCounters.footprintKB()
                 try session.playScenario()
                 var frames = [Double]()
                 func frame(_ action: () throws -> Void) rethrows {
-                    let begin = CACurrentMediaTime()
+                    let begin = LoomHostClock.now
                     try action()
-                    CATransaction.flush()
-                    frames.append((CACurrentMediaTime() - begin) * 1000)
+                    LoomLayerTransaction.flush()
+                    frames.append((LoomHostClock.now - begin) * 1000)
                     peak = max(peak, LoomBenchCounters.footprintKB())
                 }
                 let view = session.view
@@ -340,12 +337,12 @@ extension LoomDeveloperTools {
 
         func sample<T>(_ work: () throws -> T) rethrows -> (T, UInt64?, Double, Int) {
             let memory = LoomBenchCounters.footprintKB()
-            let start = CACurrentMediaTime()
+            let start = LoomHostClock.now
             let count = LoomBenchCounters.counters()
             let result = try autoreleasepool(invoking: work)
-            CATransaction.flush()
+            LoomLayerTransaction.flush()
             let end = LoomBenchCounters.counters()
-            let elapsed = (CACurrentMediaTime() - start) * 1000
+            let elapsed = (LoomHostClock.now - start) * 1000
             let instructions = count.flatMap { start in end.map { $0.instructions &- start.instructions } }
             return (result, instructions, elapsed, Int((LoomBenchCounters.footprintKB() - memory) * 1024))
         }
