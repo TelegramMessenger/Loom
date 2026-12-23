@@ -111,6 +111,56 @@ final class CompilerSymbolScanTests: XCTestCase {
         XCTAssertEqual(valueHover.doc.sourceLocation, .document(NSRange(location: localDeclaration, length: "Row".utf16.count)))
     }
 
+    func testHoverAfterAColonInAOneLineComponentUsesTheParameter() throws {
+        let source = """
+        enum tab { all, unread }
+        component Title(tab) { Text(tab == "all" ? "All chats" : tab) }
+        """
+        let reference = (source as NSString).range(of: "tab)", options: .backwards).location
+        let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: reference, data: LoomCompletionData()))
+        XCTAssertEqual(hover.doc.signature, "let tab")
+    }
+
+    func testOneLineDeclarationsCompleteLikeWrappedOnes() {
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        for (header, typed, expected) in [
+            ("func toggle(id) {", "selected = contains(selected, id) ? filter(selected, x => x != id) : sel", "selected"),
+            ("func money(n) {", #"return "€" + (floor(n) == n ? str(n) : fix"#, "fixed"),
+            ("func width(wide: bool) -> int =", "wide ? 1 : ma", "max"),
+            ("func size(n) =", #"["width": n, "height": ma"#, "max"),
+            ("func route(from, to) =", #"from + " -> " + st"#, "str"),
+            ("component Day(n, out) {", #"Text(out ? "" : str(n)).frame(width: ma"#, "max"),
+            ("component Chosen {", "for id, i in compact ? [] : sel", "selected"),
+            ("component Day(n) {", "let width: int = n > 9 ? 40 : ma", "max"),
+            ("component Day(n) {", "let width: in", "int"),
+            ("component Day(size: [string: int] =", #"["width": ma"#, "max"),
+            ("component Day(n, tint =", "color(.text, opacity: ma", "max"),
+        ] {
+            func labels(_ separator: String) -> [String] {
+                let source = "state selected = []\n" + header + separator + typed
+                return LoomCompletion.complete(source, cursor: source.utf16.count, data: data).items.map(\.label)
+            }
+            XCTAssertTrue(labels(" ").contains(expected), header + " " + typed)
+            XCTAssertEqual(labels(" "), labels("\n"), header + " " + typed)
+        }
+    }
+
+    func testAnnotationsInOneLineDeclarationsOfferTypes() {
+        let data = LoomCompletionData()
+        for annotation in [
+            "func f(a: ", "func f(a: int, b: [string: ", "func f<T, U>(a: T, b: ", "func f(a: int) -> [", "async func f(a) -> ",
+            "component C(a: int = max(0, 1), b: ", "component C(a = color(.text, opacity: 1), b: ", #"component C(a = ")", b: ["#,
+            "component C(a: int = 1) { let b: ", "component C { let a: int = 1; let b: [string: ", "func f(a: int) { var b: ",
+        ] {
+            for (before, after) in [("", ""), ("Text(\"Unclosed)\n", " = 1 }\nText(\"Unclosed)")] {
+                let start = before + annotation + "st"
+                let items = LoomCompletion.complete(start + after, cursor: start.utf16.count, data: data).items
+                XCTAssertEqual(items.map(\.label), ["string"], start + after)
+            }
+        }
+    }
+
     func testHoverFollowsActionVarAfterInitializer() throws {
         let source = """
         state total: int = 1

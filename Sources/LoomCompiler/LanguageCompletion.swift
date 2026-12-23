@@ -581,10 +581,9 @@ struct DocumentSymbols {
             }
         }
         if trimmed.hasPrefix("func ") || trimmed.hasPrefix("async func ") || trimmed.hasPrefix("component ") {
-            if let arrow = line.range(of: "->"), !line[arrow.upperBound...].contains("="), !line[arrow.upperBound...].contains("{") {
-                return .typeAnnotation
-            }
-            if let colon = line.lastIndex(of: ":"), !line[colon...].contains("="), !line[colon...].contains(")") {
+            let declaration = LoomSyntax.lexerPartial(line).map(\.kind)
+            let binding = declaration[Self.bindingStart(in: declaration)...]
+            if binding.contains(where: { $0 == .symbol(":") || $0 == .symbol("->") }), !binding.contains(where: { $0 == .symbol("=") || $0 == .symbol("{") }) {
                 return .typeAnnotation
             }
         }
@@ -608,6 +607,24 @@ struct DocumentSymbols {
             return deepest.scope
         }
         return .topLevel
+    }
+
+    private static func bindingStart(in declaration: [TokenKind]) -> Int {
+        if let local = declaration.lastIndex(where: { $0 == .ident("let") || $0 == .ident("var") }) { return local }
+        var parameter = 0
+        var depth = 0
+        for (index, kind) in declaration.enumerated() {
+            switch kind {
+            case .symbol("{") where depth == 0: return index
+            case .symbol("("), .symbol("["), .symbol("{"): depth += 1
+            case .symbol(")"), .symbol("]"), .symbol("}"):
+                depth -= 1
+                if depth == 0 { return index }
+            case .symbol(",") where depth == 1: parameter = index
+            default: break
+            }
+        }
+        return parameter
     }
 
     func isAfterAwait(at location: Int, dotted: Bool) -> Bool {
