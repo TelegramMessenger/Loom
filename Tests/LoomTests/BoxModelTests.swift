@@ -369,6 +369,22 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10)
     }
 
+    func testBaselineThroughNestedStacksFollowsTheFirstChildsAlignSelf() throws {
+        for container in ["HStack", "ZStack"] {
+            let root = try layout("""
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                \(container)(spacing: 0) {
+                    Text("A").font(size: 20).alignSelf(.top).id("a")
+                    Rect().frame(width: 10, height: 60)
+                }.id("inner")
+                Text("b").font(size: 10).id("b")
+            }
+            """, CGSize(width: 300, height: 100), measurer: BaselineMeasurer())
+            XCTAssertEqual(find(root, "a").frame.minY, 0, container)
+            XCTAssertEqual(find(root, "inner").frame.minY + 20, find(root, "b").frame.minY + 10, container)
+        }
+    }
+
     func testBaselineThroughAVStackFollowsItsJustification() throws {
         for justify in ["center", "end", "start"] {
             let root = try layout("""

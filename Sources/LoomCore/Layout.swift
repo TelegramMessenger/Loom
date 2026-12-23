@@ -724,7 +724,7 @@ public final class LayoutEngine {
                 }
                 return top + ascent
             }
-            let a = e.alignment(axis: 1)
+            let a = c.storedStyle.alignSelfValue.map { Align($0, axis: 1) } ?? e.alignment(axis: 1)
             return top + offset(a, inner.height - childSize.height, overflow: e.storedStyle.alignsOverflow) + b
         default:
             return nil
