@@ -445,6 +445,29 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testARightToLeftFieldStartsAtTheRight() throws {
+        try startTextSystem()
+        for (options, start) in [("", 8.0), (".lineLimit(3)", 8), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 8)] {
+            let document = try LoomCompiler.compile("state note = \"one\"\nVStack { TextField(\"Note\", text: $note)\(options).background(.surface).id(\"note\").frame(width: 160) }")
+            let size = CGSize(width: 200, height: 40)
+            let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: true)
+            var focused: Field?
+            screen.onFieldSync = { field, _ in focused = field }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "note"))
+            let field = try XCTUnwrap(focused), element = try XCTUnwrap(field.element)
+            func caret() -> CGRect { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret) }
+            XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
+            screen.key("home", modifiers: 0)
+            XCTAssertGreaterThan(caret().minX, 80, options)
+            screen.down(CGPoint(x: 20 + caret().minX, y: 20), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(field.edit.caret, 0, options)
+            field.edit.select(0..<3)
+            screen.key("backspace", modifiers: 0)
+            XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
+        }
+    }
+
     func testDraggingAfterADoubleClickSelectsWholeWords() throws {
         let (screen, field) = try noteScreen("one two three four")
         let start = try point(screen, field, on: 5)
