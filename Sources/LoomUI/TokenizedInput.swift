@@ -212,11 +212,13 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     private var inputFrame = NSRect.zero
+    private var selectsForward = false
 
     private func placeInput() {
         let local = inputFrame.offsetBy(dx: 0, dy: -scrollY)
         let target = local.offsetBy(dx: frame.minX, dy: frame.minY)
         if input.frame != target { input.frame = target }
+        revealCaret()
         guard let visible = LoomTokenFlow.clip(of: local, in: size) else {
             if inputClip != nil {
                 input.layer?.mask = nil
@@ -235,12 +237,27 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         }
     }
 
+    private func revealCaret() {
+        guard let manager = input.layoutManager, let container = input.textContainer, let text = input.textStorage else { return }
+        let width = input.frame.width, padding = container.lineFragmentPadding
+        let length = max(width, ceil(text.size().width) + 2 * padding)
+        if container.size.width != length { container.size.width = length }
+        let selection = input.selectedRange()
+        let caret = input.window?.firstResponder !== input ? 0 : selectsForward ? NSMaxRange(selection) : selection.location
+        let character = manager.glyphRange(forCharacterRange: NSRange(location: max(0, caret - 1), length: min(1, text.length)), actualCharacterRange: nil)
+        let edge = manager.boundingRect(forGlyphRange: character, in: container).insetBy(dx: -padding, dy: 0)
+        let offset = min(max(0, min(edge.minX, max(-input.textContainerInset.width, edge.maxX - width))), length - width)
+        if input.textContainerInset.width != -offset { input.textContainerInset.width = -offset }
+    }
+
     public func localPoint(_ point: NSPoint) -> NSPoint {
         NSPoint(x: point.x - frame.minX, y: point.y - frame.minY + scrollY)
     }
 
     private func configureInput() {
         input.delegate = self
+        input.textContainer?.widthTracksTextView = false
+        input.clipsToBounds = true
         editor.onResign = { [weak self] in self?.setFocused(false) }
         editor.onBackingChange = { [weak self] in self?.backingPropertiesChanged() }
         editor.bind(input)
@@ -739,6 +756,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
 
     private func textChanged() {
         showPlaceholder()
+        revealCaret()
         if input.window?.firstResponder === input { setFocused(true) }
         onText?(input.string)
         selectedIndex = nil
@@ -758,10 +776,14 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public func textDidChange(_ notification: Notification) {
         LoomSingleLineEditor.normalize(input)
         textChanged()
+        scroll(to: contentHeight)
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         if input.hasMarkedText() { showPlaceholder() }
+        let previous = notification.userInfo?["NSOldSelectedCharacterRange"] as? NSRange
+        selectsForward = previous?.location == input.selectedRange().location
+        revealCaret()
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
