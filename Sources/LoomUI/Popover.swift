@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-import LoomCoreAnimationCA
 import LoomLayoutPlans
 
 extension LoomView {
@@ -34,7 +33,7 @@ final class LoomPopoverAnchor {
     let arrow: Bool
     let transient: Bool
     private var scroll: Int?
-    private var resign: NSObjectProtocol?
+    private var resign: LoomEventMonitor?
     private(set) var pointer: LoomLayerHost?
 
     init(source: LoomView, id: String, edge: LoomPopoverEdge, arrow: Bool, transient: Bool) {
@@ -45,17 +44,20 @@ final class LoomPopoverAnchor {
         self.transient = transient
     }
 
-    private(set) var exitArea: AnyObject?
+    private(set) var exitArea: LoomEventMonitor?
 
     func observe(_ modal: LoomModalView, closeOnMouseExit: Bool) {
-        if closeOnMouseExit { exitArea = trackExit(of: modal) }
+        if closeOnMouseExit { exitArea = modal.trackExit(of: modal.containerView) }
         scroll = source?.addScrollObserver(strips: true) { [weak modal] _ in modal?.refreshAnchor() }
-        resign = resignObserver(of: modal)
+        if transient, let window = modal.window {
+            resign = LoomView.input.onKeyLoss(of: window) { [weak modal] in modal?.close(.noneDelayed(0)) }
+        }
     }
 
     func detach() {
         if let scroll { source?.removeScrollObserver(scroll) }
-        if let resign { NotificationCenter.default.removeObserver(resign) }
+        resign?.cancel()
+        exitArea?.cancel()
         exitArea = nil
         scroll = nil
         resign = nil
@@ -77,12 +79,12 @@ final class LoomPopoverAnchor {
                 pointer = host
             }
             if let pointer {
-                LoomLayerTransaction.begin(animated: false)
-                pointer.layer.position = placement.arrowOrigin
-                pointer.size = placement.arrow.size
-                pointer.set("edge", .string(placement.side))
-                pointer.updateNow()
-                LoomLayerTransaction.commit()
+                LoomLayerTransaction.still {
+                    pointer.layer.position = placement.arrowOrigin
+                    pointer.size = placement.arrow.size
+                    pointer.set("edge", .string(placement.side))
+                    pointer.updateNow()
+                }
             }
         }
         return placement.body

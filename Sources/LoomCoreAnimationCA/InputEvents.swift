@@ -103,6 +103,7 @@ public struct LoomAppKitInput: LoomInputHost {
     }
 
     public var isActive: Bool { NSApp?.isActive == true }
+    public var eventTime: TimeInterval { NSApp?.currentEvent?.timestamp ?? LoomHostClock.now }
 
     public func hasModal(over window: LoomHostWindow) -> Bool {
         (window as? NSWindow)?.attachedSheet != nil || NSApp?.modalWindow != nil
@@ -124,6 +125,12 @@ public struct LoomAppKitInput: LoomInputHost {
     public func onDeactivation(_ action: @escaping () -> Void) -> LoomEventMonitor {
         let monitor = NotificationMonitor()
         monitor.observe([NSApplication.didResignActiveNotification]) { _ in action() }
+        return monitor
+    }
+
+    public func onKeyLoss(of window: LoomHostWindow, _ action: @escaping () -> Void) -> LoomEventMonitor {
+        let monitor = NotificationMonitor()
+        monitor.observe([NSWindow.didResignKeyNotification], of: window, on: .main) { _ in action() }
         return monitor
     }
 
