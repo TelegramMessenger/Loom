@@ -71,9 +71,11 @@ public final class LoomClusterLine: LoomLineGeometry {
     public let glyphs: [Glyphs]
     let clusters: [Cluster]
     private let logical: [Int]
+    private let isRightToLeft: Bool
 
     init(_ clusters: [Cluster], range: NSRange, isRightToLeft: Bool) {
         self.clusters = clusters
+        self.isRightToLeft = isRightToLeft
         characterRange = range
         let levels = Self.levels(clusters, isRightToLeft: isRightToLeft)
         let trailing = clusters.reversed().prefix { $0.isWhitespace }.reduce(0) { $0 + $1.advance }
@@ -174,7 +176,7 @@ public final class LoomClusterLine: LoomLineGeometry {
         let used = clusters.prefix(head).reduce(0) { $0 + $1.advance }
         let tail = truncation == .end ? 0 : min(clusters.count - head, Self.count(clusters.reversed(), fitting: room - used))
         let kept = Array(clusters.prefix(head)) + mark + Array(clusters.suffix(tail))
-        return (LoomClusterLine(kept, range: characterRange, isRightToLeft: Self.isRightToLeft(clusters)), true)
+        return (LoomClusterLine(kept, range: characterRange, isRightToLeft: isRightToLeft), true)
     }
 
     static func isRightToLeft(_ clusters: [Cluster]) -> Bool {

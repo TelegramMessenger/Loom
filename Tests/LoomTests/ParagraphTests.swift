@@ -167,6 +167,14 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(cut.caret(at: 8).primary, 0)
     }
 
+    func testTruncatedLinesKeepTheParagraphDirection() {
+        let text = content("שלו ab גדה")
+        let line = text.breaker().rest(at: 4)
+        XCTAssertEqual(line.glyphs.map(\.range.location), [9, 8, 7, 6, 4, 5])
+        let cut = line.truncated(maxWidth: 50, reserve: 0, truncation: .end) { content("…").breaker().rest(at: 0) }.line
+        XCTAssertEqual(cut.glyphs.map { $0.isToken ? -1 : $0.range.location }, [-1, 7, 6, 4, 5])
+    }
+
     func testKerningAndStylesReachTheClusters() {
         XCTAssertEqual(content("ab", kern: 2).breaker().rest(at: 0).metrics.width, 24)
         var struck = LoomClusterStyle(font: font)
