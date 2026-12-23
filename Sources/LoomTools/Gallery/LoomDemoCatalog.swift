@@ -1,8 +1,8 @@
-import CryptoKit
 import Foundation
 import ImageIO
 import LoomAssetClient
 import LoomAssetWire
+import LoomCore
 
 public final class LoomDemoCatalog {
     public struct Snapshot {
@@ -151,7 +151,7 @@ public final class LoomDemoCatalog {
         var inventory = Data(revision?.utf8 ?? "".utf8)
         let complete = transferFiles(progress: report, fetch: { fetch($0, from: source, limit: $1) }) { path, data in
             if #available(macOS 10.15, *), revision != nil {
-                inventory.append(contentsOf: SHA256.hash(data: data))
+                inventory.append(contentsOf: LoomSHA256.digest(Array(data)))
             }
             return store(data, at: path, in: staging)
         }
@@ -172,13 +172,13 @@ public final class LoomDemoCatalog {
 
     private func canReuse(_ target: URL, revision: String) -> Bool {
         guard #available(macOS 10.15, *) else { return false }
-        let digestLength = SHA256.Digest.byteCount
+        let digestLength = LoomSHA256.digestLength
         let limit = Self.revisionLength + (Self.manifests.count + Self.maximumFiles) * digestLength
         guard let inventory = Self.bytes(target, Self.revisionFile, limit: limit),
               inventory.starts(with: revision.utf8) else { return false }
         var digests = inventory.dropFirst(Self.revisionLength)
         let matches = transferFiles(fetch: { Self.bytes(target, $0, limit: $1) }) { _, data in
-            guard SHA256.hash(data: data).elementsEqual(digests.prefix(digestLength)) else { return false }
+            guard LoomSHA256.digest(Array(data)).elementsEqual(digests.prefix(digestLength)) else { return false }
             digests = digests.dropFirst(digestLength)
             return true
         }

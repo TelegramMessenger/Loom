@@ -1,8 +1,5 @@
-import LoomWireBytes
-#if canImport(CommonCrypto)
-import CommonCrypto
-#endif
 import Foundation
+import LoomWireBytes
 
 extension Builtin {
     static let standardNames = Dictionary(uniqueKeysWithValues: allCases
@@ -516,14 +513,7 @@ extension VM {
     }
 
     private static func sha256(_ text: String) -> [UInt8] {
-        #if canImport(CommonCrypto)
-        let input = Array(text.utf8)
-        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        _ = CC_SHA256(input, CC_LONG(input.count), &digest)
-        return digest
-        #else
-        return LoomSHA256.digest(Array(text.utf8))
-        #endif
+        LoomSHA256.digest(Array(text.utf8))
     }
 
     private static func hexadecimal(_ bytes: [UInt8]) -> String {

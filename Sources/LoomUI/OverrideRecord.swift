@@ -1,4 +1,3 @@
-import CommonCrypto
 import Foundation
 import LoomCore
 
@@ -123,9 +122,7 @@ public struct LoomOverrideRecord: Equatable {
     }
 
     public static func sha256(_ data: Data) -> String {
-        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        _ = CC_SHA256(Array(data), CC_LONG(data.count), &digest)
-        return digest.map { String(format: "%02x", $0) }.joined()
+        LoomSHA256.digest(Array(data)).map { String(format: "%02x", $0) }.joined()
     }
 
     public static func sha256(_ text: String) -> String {

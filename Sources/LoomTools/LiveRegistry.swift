@@ -1,5 +1,4 @@
 #if DEBUG
-import CoreGraphics
 import CoreServices
 import Foundation
 import LoomCore
@@ -299,7 +298,7 @@ public final class LoomLiveRegistry {
         lock.unlock()
         var theme = base
         if let colors = appearance.colors {
-            let overrides = colors.compactMapValues { value -> CGColor? in
+            let overrides = colors.compactMapValues { value -> LoomColor? in
                 let hex = value.dropFirst()
                 guard value.hasPrefix("#"), hex.count == 6 || hex.count == 8, let rgba = UInt32(hex, radix: 16) else { return nil }
                 return hex.count == 6 ? LoomTheme.rgb(rgba) : LoomTheme.rgb(rgba >> 8, CGFloat(rgba & 255) / 255)
