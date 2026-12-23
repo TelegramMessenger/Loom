@@ -1126,43 +1126,8 @@ final class Painter {
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
     }
 
-    struct KnobSlider {
-        let track: CGRect
-        let fill: CGRect
-        let tick: CGRect?
-        let knob: CGRect
-
-        init?(_ e: Element) {
-            let s = e.style
-            guard e.kind == .slider, !s.vertical, s.lineWidth == nil, let d = s.knob else { return nil }
-            let width = max(1, e.frame.width - d)
-            let height = e.frame.height
-            let span = s.maxValue - s.minValue
-            func position(_ value: Double) -> CGFloat {
-                let fraction = span > 0 ? max(0, min(1, (value - s.minValue) / span)) : 0
-                return d / 2 + width * CGFloat(fraction)
-            }
-            let current = position(s.value), origin = s.origin.map(position)
-            let start = origin ?? d / 2
-            let y = floor((height - 2) / 2)
-            track = CGRect(x: d / 2, y: y, width: width, height: 2)
-            fill = CGRect(x: min(start, current), y: y, width: abs(current - start), height: 2)
-            tick = origin.map { CGRect(x: $0 - 2, y: floor((height - 12) / 2), width: 4, height: 12) }
-            knob = CGRect(x: current - d / 2, y: floor((height - d) / 2), width: d, height: d)
-        }
-    }
-
     private func slider(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        if let slider = KnobSlider(e) {
-            let color = palette.ink(e.style.tint ?? e.style.foreground, "accent")
-            c.fill(slider.track, palette.ink(e.style.background, "track"))
-            c.fill(slider.fill, color)
-            if let tick = slider.tick { c.fill(tick, color) }
-            let radius = Double(slider.knob.width) / 2
-            c.shadow(slider.knob, radius: radius, dx: 0, dy: 0.5, blur: 1.5, Ink(0, 0, 0, 0.5))
-            c.fill(slider.knob, Radii(radius), Ink(1, 1, 1))
-            return
-        }
+        if !e.style.vertical, !SeekBar.isLinear(e) { return trackSlider(e, c, rect) }
         let f = scrub.flatMap { $0.element === e ? CGFloat($0.fraction) : nil } ?? Self.fraction(e)
         let tint = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
         if e.style.vertical {
@@ -1177,6 +1142,25 @@ final class Painter {
         c.fill(CGRect(x: rect.minX, y: y - 2, width: knob.midX - rect.minX, height: 4), Radii(2), tint)
         c.shadow(knob, radius: 8, dx: 0, dy: 1, blur: 2, Ink(0, 0, 0, 0.25))
         c.fill(knob, Radii(8), Ink(1, 1, 1))
+    }
+
+    private func trackSlider(_ e: Element, _ canvas: Canvas, _ rect: CGRect) {
+        let s = e.style, flat = s.lineWidth != nil, small = !flat && s.knob != nil, c = canvas.moved(Double(rect.minX), Double(rect.minY), opacity: 1)
+        func place(_ value: Double) -> CGFloat { LoomSliderLayout.fraction(of: value, from: s.minValue, to: s.maxValue) }
+        let layout = LoomSliderLayout(LoomSliderLayout.Form(s), in: rect.size, fraction: place(s.value), origin: s.origin.map(place), scale: scale)
+        let radii = small ? Radii() : Radii(Double(layout.track.height) / 2), ink = palette.ink(flat ? s.tint : s.tint ?? s.foreground, "accent")
+        c.fill(layout.track, radii, palette.ink(s.background, "track"))
+        c.fill(layout.fill, radii, ink)
+        if let tick = layout.tick { c.fill(tick, ink) }
+        guard let knob = layout.knob else { return }
+        let radius = Double(knob.width) / 2
+        if flat {
+            c.fill(knob, Radii(radius), palette.ink(s.borderColor, "separator"))
+            c.fill(knob.insetBy(dx: 1, dy: 1), Radii(radius - 1), palette.ink(s.foreground, "card"))
+        } else {
+            c.shadow(knob, radius: radius, dx: 0, dy: small ? 0.5 : 1, blur: small ? 1.5 : 2, Ink(0, 0, 0, small ? 0.5 : 0.25))
+            c.fill(knob, Radii(radius), Ink(1, 1, 1))
+        }
     }
 
     private func progress(_ e: Element, _ c: Canvas, _ rect: CGRect) {

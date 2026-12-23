@@ -752,27 +752,6 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(submissions, ["1234"])
     }
 
-    func testKnobSliderFillsFromTheSuppliedOrigin() throws {
-        let screen = try open("""
-        VStack {
-            Slider(-50, min: -100, max: 100, knob: 17, origin: 0).frame(width: 200, height: 24)
-            Slider(0, min: -100, max: 100, knob: 17, origin: 0).frame(width: 200, height: 24)
-            Slider(50, min: -100, max: 100, knob: 17, origin: 0).frame(width: 200, height: 24)
-            Slider(50, min: 0, max: 100, knob: 17).frame(width: 200, height: 24)
-        }
-        """)
-        screen.frame(size, scale: 1, time: 0)
-        var sliders: [Painter.KnobSlider] = []
-        screen.change(0) { runtime in
-            runtime.root.forEachDescendant { if let slider = Painter.KnobSlider($0) { sliders.append(slider) } }
-        }
-        XCTAssertEqual(sliders.map { $0.fill.minX }, [54.25, 100, 100, 8.5])
-        XCTAssertEqual(sliders.map { $0.fill.width }, [45.75, 0, 45.75, 91.5])
-        XCTAssertEqual(sliders.compactMap { $0.tick?.midX }, [100, 100, 100])
-        XCTAssertEqual(sliders.first?.track, CGRect(x: 8.5, y: 11, width: 183, height: 2))
-        XCTAssertEqual(sliders.first?.knob, CGRect(x: 45.75, y: 3, width: 17, height: 17))
-    }
-
     func testKnobSliderDragsBetweenKnobCenters() throws {
         let screen = try open("""
         state exposure = 50

@@ -329,7 +329,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         checkReorder()
         if let e = focused, !LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) { focused = nil }
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
-           e.kind == .colorPicker || e.kind == .stepSlider || Painter.KnobSlider(e) != nil { drag = nil }
+           e.kind == .colorPicker || e.kind == .stepSlider || SeekBar.hasKnob(e) { drag = nil }
         if let choice = painter.stepChoice, choice.element !== drag, !choice.holds(at: clock.now) { painter.stepChoice = nil }
         if let pressed = painter.pressed, pressed.kind == .button, pressed.style.disabled {
             cancelLongPress()
@@ -1123,7 +1123,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         startPress()
         if e.kind == .slider || e.kind == .stepSlider {
             if e.kind == .stepSlider, !painter.track(e).pressArea.contains(local) { return }
-            if clicks == 2, !e.style.disabled, Painter.KnobSlider(e) != nil {
+            if clicks == 2, !e.style.disabled, SeekBar.hasKnob(e) {
                 change(e, .double(e.style.origin ?? e.style.minValue))
                 return
             }
@@ -1137,7 +1137,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 }
                 return
             }
-            if Painter.KnobSlider(e) != nil { startScrub(e) }
+            if SeekBar.hasKnob(e) { startScrub(e) }
             slide(e, p)
             liftStep(e)
             return
@@ -1481,7 +1481,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.scrub = (e, f)
             scrub(e, "move", preview)
             loom_host_redraw()
-        } else if Painter.KnobSlider(e) != nil {
+        } else if SeekBar.hasKnob(e) {
             change(e, .double(value))
         } else {
             step(e, to: value)
@@ -1492,13 +1492,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func fraction(_ e: Element, at local: CGPoint) -> Double {
         let s = e.style, fraction: CGFloat
-        if let slider = Painter.KnobSlider(e) {
-            fraction = (local.x - slider.track.minX) / slider.track.width
-        } else if s.vertical {
+        if s.vertical {
             let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
             fraction = travel > 0 ? (e.frame.height - s.padding.bottom - 8 - local.y) / travel : 1 - local.y / max(1, e.frame.height)
-        } else {
+        } else if SeekBar.isLinear(e) {
             fraction = (local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16)
+        } else {
+            fraction = LoomSliderLayout.fraction(atX: local.x - s.padding.leading, width: e.frame.width - s.padding.horizontal, knob: s.lineWidth == nil ? s.knob : nil)
         }
         return max(0, min(1, Double(fraction)))
     }
@@ -1535,7 +1535,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return runtime.perform(action: action, on: e, arguments: [.string("end"), .null])
         }
         guard let e = drag, !e.style.disabled, !isBusy(e), LoomLazyAnchor.isAttached(e, in: runtime), let local = local(p, in: e) else { return }
-        if Painter.KnobSlider(e) != nil {
+        if SeekBar.hasKnob(e) {
             slide(e, p)
             scrub(e, "end", nil)
         } else if SeekBar.takes(e) {
@@ -1548,7 +1548,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func hoverScrub(_ p: CGPoint?) {
         guard runtime.scrubHandlers || scrubHover != nil else { return }
-        if let e = drag, SeekBar.takes(e) || Painter.KnobSlider(e) != nil { return }
+        if let e = drag, SeekBar.takes(e) || SeekBar.hasKnob(e) { return }
         let found = p.flatMap { hit($0) { $0.kind == .slider && $0.style.onScrub != nil && !$0.style.disabled } }
         if let old = scrubHover, old.element !== found?.element {
             scrubHover = nil
