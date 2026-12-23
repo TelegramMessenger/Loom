@@ -241,7 +241,7 @@ enum Flattener {
         if s.flipsForRightToLeft { return false }
         if e.kind == .text && (!s.secretText.isEmpty || s.selectable || TextSystem.hasSpoilers(s) || TextSystem.hasEmoji(s) || !s.counter.isEmpty || s.roll != .null || (e.textLayout as? TextBox).map({ $0.rastersOnMain || !$0.spoilers.isEmpty || !$0.emojis.isEmpty }) == true) { return false }
         if s.hasStateContent || s.crossfade > 0 || s.hardEdges || s.aboveNatives || s.belowNatives { return false }
-        if e.kind == .image && (!s.checkmark.isEmpty || LoomImageNames.isWatched(s.image)) { return false }
+        if e.kind == .image && (!s.checkmark.isEmpty || LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image)) { return false }
         if scope != .child && !hasFlatKinds(e) { return false }
         for c in e.children {
             if !c.children.isEmpty && (c.style.opacity != 1 || c.style.clip) { return false }
