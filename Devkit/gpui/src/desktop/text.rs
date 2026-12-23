@@ -1796,7 +1796,9 @@ mod tests {
 
     #[test]
     fn a_face_takes_the_features_of_its_set() {
-        install(bundled());
+        let system = bundled();
+        system.add_fonts(vec![include_bytes!("../../fonts/IBMPlexSans-Regular.ttf").as_slice().into()]).unwrap();
+        install(system);
         loom_text_features(1, c"ss01".into());
         loom_text_features(2, c"none,sups".into());
         let width = |text: &std::ffi::CStr, set: u32| -> f32 {
