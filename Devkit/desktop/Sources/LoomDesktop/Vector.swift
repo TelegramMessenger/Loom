@@ -45,9 +45,9 @@ extension VectorContent {
 }
 
 extension Canvas {
-    func trace(_ c: VectorContent, _ n: VectorNode, stroke: Value = .null) {
+    func trace(_ c: VectorContent, _ n: VectorNode, stroke: StrokeTrim? = nil, dash: StrokeDash? = nil) {
         var last = (x: 0.0, y: 0.0), start = last
-        c.steps(n, stroke: stroke) { verb, p in
+        c.steps(n, stroke: stroke, dash: dash) { verb, p in
             switch verb {
             case .move:
                 move(p[0].x, p[0].y)

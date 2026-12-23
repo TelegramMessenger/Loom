@@ -703,9 +703,13 @@ final class Painter {
         let border = shown?.border ?? Double(s.borderWidth)
         guard border > 0 else { return }
         loom_path_begin()
-        inner.trace(vector, node, stroke: s.stroke)
-        let dash = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? []
-        for length in dash.compactMap(\.asDouble) { loom_path_dash(Float(length * c.t.magnitude)) }
+        let lengths = (s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []).compactMap(\.asDouble)
+        let phase = shown?.dashPhase ?? s.dash.fields?["phase"]?.asDouble ?? 0
+        let dash = StrokeDash(lengths, phase: phase, scale: c.t.magnitude / inner.t.magnitude)
+        inner.trace(vector, node, stroke: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash)
+        if dash == nil {
+            for length in lengths { loom_path_dash(Float(length * c.t.magnitude)) }
+        }
         let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]
         loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }

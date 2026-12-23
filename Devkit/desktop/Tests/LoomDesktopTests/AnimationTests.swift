@@ -52,6 +52,16 @@ final class AnimationTests: XCTestCase {
     }
     #endif
 
+    func testPathStrokeAloneSchedulesFramesAndStops() throws {
+        let stage = try Stage(##"Path("M0 0 H100").frame(width: 100, height: 40).border("#ff0000", 2).keyframes(strokeEnd: [0, 1], lineWidth: [2, 6], duration: 1, curve: "linear").id("box")"##)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        XCTAssertEqual(try stage.paint(2.5).look.border, 4)
+        let ended = try stage.paint(3.1)
+        XCTAssertNil(ended.wake)
+        XCTAssertEqual(ended.look.border, 2)
+        XCTAssertNil(try box(".keyframes(strokeEnd: [0, 1], duration: 1)").paint(2).wake)
+    }
+
     func testSingleColorGradientFramesWakeAndReturnToModel() throws {
         let stage = try box(##".gradient(colors: ["#ffffff"]).keyframes(gradientColors: [["#ff0000"], ["#0000ff"]], duration: 1, curve: "linear")"##)
         let first = try stage.paint(2)

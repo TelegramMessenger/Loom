@@ -481,16 +481,38 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, ["日本", "x!"])
     }
 
-    private func stroke(_ path: String, _ trim: Value) throws -> [(VectorVerb, [CGPoint])] {
+    private func stroke(_ path: String, _ trim: Value, dash: StrokeDash? = nil) throws -> [(VectorVerb, [CGPoint])] {
         let c = try LoomSVG.compile("""
         <svg viewBox="0 0 100 100"><path d="\(path)"/></svg>
         """).vector.content
         let node = try XCTUnwrap(c.nodes.first { !$0.group })
         var commands: [(VectorVerb, [CGPoint])] = []
-        c.steps(node, stroke: trim) { verb, points in
+        c.steps(node, stroke: StrokeTrim(trim), dash: dash) { verb, points in
             commands.append((verb, points.map { CGPoint(x: $0.x, y: $0.y) }))
         }
         return commands
+    }
+
+    func testPathStrokePhaseRestartsAtContoursAndPreservesCorners() throws {
+        let dash = try XCTUnwrap(StrokeDash([10, 5], phase: 3, scale: 1))
+        let parts = try stroke("M0 0 H4 V16 M30 0 H50", .null, dash: dash)
+        XCTAssertEqual(parts.map { $0.0 }, [.move, .line, .line, .move, .line, .move, .line, .move, .line])
+        XCTAssertEqual(parts.compactMap { $0.1.last }, [
+            CGPoint.zero, CGPoint(x: 4, y: 0), CGPoint(x: 4, y: 3), CGPoint(x: 4, y: 8), CGPoint(x: 4, y: 16),
+            CGPoint(x: 30, y: 0), CGPoint(x: 37, y: 0), CGPoint(x: 42, y: 0), CGPoint(x: 50, y: 0)
+        ])
+    }
+
+    func testPathStrokePhaseMeasuresCurveLengthAfterTrimming() throws {
+        let dash = try XCTUnwrap(StrokeDash([10], phase: -5, scale: 1))
+        let parts = try stroke("M0 0 C0 0 0 0 100 0", .record(["start": .double(0.25), "end": .double(0.6)]), dash: dash)
+        XCTAssertEqual(parts.map { $0.0 }, [.move, .cubic, .move, .cubic])
+        for (command, x) in zip(parts, [30.0, 40, 50, 60]) {
+            XCTAssertEqual(try XCTUnwrap(command.1.last).x, CGFloat(x), accuracy: 0.001)
+        }
+        XCTAssertNil(StrokeDash([0, 0], phase: 1, scale: 1))
+        XCTAssertNil(StrokeDash([5, 5], phase: 20, scale: 1))
+        XCTAssertNil(StrokeDash([1], phase: .infinity, scale: 1))
     }
 
     func testPathStrokeMeasuresOnlyDrawnEdges() throws {

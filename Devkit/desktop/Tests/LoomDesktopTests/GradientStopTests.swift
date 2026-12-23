@@ -18,6 +18,28 @@ final class GradientStopTests: XCTestCase {
         return try Data(contentsOf: file)
     }
 
+    func testAnimatedStrokeMatchesTrimmedCurveAndRetainsUnanimatedEndpoint() throws {
+        let path = ##"Path("M0 0 Q50 80 100 0").frame(width: 80, height: 60).border("#ff0000", "##
+        func render(_ suffix: String) throws -> Data {
+            try shot(source: "ZStack { " + path + suffix + " }.fillWidth().fillHeight()", scale: 2)
+        }
+        let expected = try render("4).stroke(start: 0.25, end: 0.75)")
+        XCTAssertEqual(try render(##"2).keyframes(strokeStart: [-1, 0.5], strokeEnd: [0.5, 2], lineWidth: [-2, 8], duration: 1, curve: "linear").scrub(by: 0.5)"##), expected)
+        XCTAssertNotEqual(expected, try render("2)"))
+        XCTAssertEqual(try render(##"2).keyframes(strokeStart: [0, 0.5], strokeEnd: [0.5, 1], lineWidth: [2, 6], duration: 1, curve: "linear").scrub(by: 0.5)"##), expected)
+        XCTAssertEqual(try render(##"4).stroke(start: 0.25, end: 1).keyframes(strokeEnd: [0.5, 1], duration: 1, curve: "linear").scrub(by: 0.5)"##), expected)
+    }
+
+    func testDashPhaseMovesByPointsInFittedPath() throws {
+        let path = ##"ZStack { Path("M0 0 H160").frame(width: 80, height: 40).border("#ff0000", 4)"##
+        func render(_ suffix: String) throws -> Data {
+            try shot(source: path + suffix + " }.fillWidth().fillHeight()", scale: 2)
+        }
+        let shifted = try render(##".dash([10, 10]).keyframes(dashPhase: [0, 20], duration: 1, curve: "linear").scrub(by: 0.5)"##)
+        XCTAssertNotEqual(shifted, try render(".dash([10, 10])"))
+        XCTAssertEqual(shifted, try render(##".dash([10, 10]).keyframes(lineDashPhase: [-20, 0], duration: 1, curve: "linear").scrub(by: 0.5)"##))
+    }
+
     func testGradientKeyframesMatchStaticStopsAndColors() throws {
         let base = ##"gradient(colors: ["#ffffff", "#ffffff", "#ffffff"], angle: 90)"##
         let tracks = ##"keyframes(gradientColors: [["#ff0000", "#00ff00", "#0000ff"], ["#0000ff", "#00ff00", "#ff0000"]], gradientStops: [[0, 0, 1], [0, 0.5, 1]], duration: 1, curve: "linear")"##

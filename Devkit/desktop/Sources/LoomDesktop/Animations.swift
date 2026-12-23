@@ -134,6 +134,8 @@ struct Shown {
     var gradientColors: [Ink]?
     var gradientStops: [Double]?
     var gradientAngle: Double?
+    var pathStroke: StrokeTrim?
+    var dashPhase: Double?
 }
 
 private struct KeyframeFill {
@@ -210,6 +212,13 @@ private struct DesktopKeyframes {
                 channels[name] = LoomKeyframeTrack(values, in: k, named: name)
             }
         }
+        if !element.style.pathData.isEmpty {
+            for name in LoomKeyframes.shapeTracks {
+                guard let values = k.values[name], !values.isEmpty else { continue }
+                if name == "lineDashPhase", element.style.dash.isNull { continue }
+                channels[name] = LoomKeyframeTrack(values.map { StrokeTrim.keyframe(name, $0) }, in: k, named: name)
+            }
+        }
         tracks = channels
     }
 
@@ -232,6 +241,15 @@ private struct DesktopKeyframes {
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
+        }
+        if !e.style.pathData.isEmpty {
+            if let value = sample("lineWidth") { look.border = max(0, value) }
+            look.dashPhase = sample("lineDashPhase")
+            let start = sample("strokeStart"), end = sample("strokeEnd")
+            if start != nil || end != nil {
+                let trim = StrokeTrim(e.style.stroke)
+                look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
+            }
         }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
         if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
