@@ -240,12 +240,11 @@ enum P3Collide {
         let bv = P3Rows(scratch.verts), bp = P3Rows(scratch.planes)
         let proxy = terrain ? P3Proxy(triangle: bv[0], bv[1], bv[2]) : P3Proxy(verts: bv, count: B.vCount, radius: 0)
         let out = p3Distance(P3Proxy(segment: s0, s1, radius: 0), proxy, P3Transform())
-        var normal: V3
         var useFace = -1
         if !out.overlap && out.distance > 1e-5 {
             let sep = out.distance - rA
             guard sep <= p3SpeculativeDistance else { return m }
-            normal = out.normal
+            let normal = out.normal
             var bestDot: Float = 0.98
             for f in 0..<B.fCount {
                 let p = bp[f]
@@ -259,12 +258,11 @@ enum P3Collide {
             }
         } else {
             var bestSep = -Float.infinity
-            var bestAxis = V3(0, 1, 0)
             for f in 0..<B.fCount {
                 let p = bp[f]
                 let n = V3(p.x, p.y, p.z)
                 let s = min(dot3(n, s0), dot3(n, s1)) - p.w
-                if s > bestSep { bestSep = s; useFace = f; bestAxis = -n }
+                if s > bestSep { bestSep = s; useFace = f }
             }
             let seg = s1 - s0
             var edgeAxis = V3.zero
@@ -295,10 +293,13 @@ enum P3Collide {
                 return m
             }
             guard bestSep - rA <= p3SpeculativeDistance else { return m }
-            normal = bestAxis
         }
         guard useFace >= 0 else { return m }
-        let plane = bp[useFace]
+        return clipSegmentToFace(s0, s1, rA, B, bv, bp[useFace], useFace)
+    }
+
+    @inline(never) private static func clipSegmentToFace(_ s0: V3, _ s1: V3, _ rA: Float, _ B: P3PolyView, _ bv: P3Rows<V3>, _ plane: SIMD4<Float>, _ useFace: Int) -> P3LocalManifold {
+        var m = P3LocalManifold()
         let fn = V3(plane.x, plane.y, plane.z)
         let face = B.faces[useFace]
         var t0: Float = 0, t1: Float = 1

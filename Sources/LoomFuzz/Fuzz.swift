@@ -1,11 +1,30 @@
 import Foundation
 import LoomSIMD
+import LoomGeometry
 import LoomCore
 import LoomCompiler
 import LoomUI
 import LoomModelPayload
 import LoomAudioPayload
 import Loom3D
+
+#if LOOM_PORTABLE
+private final class FuzzTextMeasurer: TextMeasurer {
+    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+        let size = max(1, CGFloat(element.effectiveFont.size ?? 13))
+        let width = CGFloat(element.style.text.count) * size * 0.6
+        if maxWidth.isFinite, maxWidth > 0, width > maxWidth {
+            let lines = max(1, ceil(width / maxWidth))
+            return CGSize(width: maxWidth, height: lines * size * 1.25)
+        }
+        return CGSize(width: width, height: size * 1.25)
+    }
+
+    func imageSize(_ element: Element) -> CGSize {
+        CGSize(width: 20, height: 20)
+    }
+}
+#endif
 
 public struct LoomFuzzRng {
     public var state: UInt64
@@ -448,9 +467,49 @@ public enum LoomFuzz {
     }
 
     public static func exercise(_ doc: Document, _ rng: inout LoomFuzzRng, trust: LoomTrust = .untrusted) {
+        let sizes = [CGSize(width: 0, height: 0), CGSize(width: 1, height: 1), CGSize(width: 320, height: 480), CGSize(width: 2400, height: 300), CGSize(width: 37.5, height: 999.25), CGSize(width: 90, height: 4000)]
+        #if LOOM_PORTABLE
+        let session = LoomLayoutSession(document: doc, measurer: FuzzTextMeasurer(), trust: trust)
+        var viewport = CGSize(width: 320, height: 480)
+        _ = session.layout(in: viewport)
+        for _ in 0..<(4 + rng.below(12)) {
+            if session.runtime.exceeded != nil { break }
+            switch rng.below(7) {
+            case 0:
+                if !doc.state.isEmpty { session.runtime.set(doc.state[rng.below(doc.state.count)].name, randomValue(&rng, depth: 2)) }
+            case 1:
+                if !doc.actions.isEmpty { session.runtime.perform(action: Int32(rng.below(doc.actions.count)), on: nil, arguments: (0..<rng.below(3)).map { _ in randomValue(&rng, depth: 1) }) }
+            case 2:
+                if !doc.handlers.isEmpty { _ = session.runtime.handle(rng.pick(doc.handlers).name, (0..<rng.below(3)).map { _ in randomValue(&rng, depth: 1) }) }
+            case 3:
+                viewport = rng.pick(sizes)
+            case 4:
+                var tappable: [Element] = []
+                session.runtime.root.forEachDescendant { if $0.style.onTap != nil || $0.style.onChange != nil { tappable.append($0) } }
+                if !tappable.isEmpty {
+                    let e = rng.pick(tappable)
+                    if let a = e.style.onTap ?? e.style.onChange { session.runtime.perform(action: a, on: e, arguments: [randomValue(&rng, depth: 1)]) }
+                }
+            case 5:
+                var scroll: Element?
+                session.runtime.root.forEachDescendant { if scroll == nil, $0.kind.isScroll { scroll = $0 } }
+                if let scroll {
+                    scroll.scrollOffset.y = CGFloat(rng.pick([0, 40, 5000, -30, 1e6]))
+                }
+            default:
+                break
+            }
+            let started = Date()
+            _ = session.layout(in: viewport)
+            _ = session.runAppearanceHandlers()
+            if ProcessInfo.processInfo.environment["LOOM_FUZZ_VERBOSE"] != nil {
+                FileHandle.standardError.write(Data("update \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(session.runtime.liveElements) elements, frame \(viewport), exceeded \(session.runtime.exceeded ?? "-")\n".utf8))
+            }
+        }
+        _ = session.runtime.exceeded
+        #else
         let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 320, height: 480), trust: trust)
         view.updateNow()
-        let sizes = [CGSize(width: 0, height: 0), CGSize(width: 1, height: 1), CGSize(width: 320, height: 480), CGSize(width: 2400, height: 300), CGSize(width: 37.5, height: 999.25), CGSize(width: 90, height: 4000)]
         for _ in 0..<(4 + rng.below(12)) {
             if view.runtime.exceeded != nil { break }
             switch rng.below(7) {
@@ -483,5 +542,6 @@ public enum LoomFuzz {
             }
         }
         _ = view.runtime.exceeded
+        #endif
     }
 }

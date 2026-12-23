@@ -175,33 +175,24 @@ public struct LoomCommandLine {
             if !result.stdout.isEmpty { FileHandle.standardOutput.write(Data(result.stdout.utf8)) }
             exit(result.exitCode)
         case "fuzz":
-            guard let targets = option("--targets").map({ LoomFuzz.Target.list($0) }) ?? LoomFuzz.Target.allCases else {
-                FileHandle.standardError.write(Data("--targets takes a comma-separated list of \(LoomFuzz.Target.allCases.map { $0.rawValue }.joined(separator: ", "))\n".utf8))
-                exit(2)
-            }
-            let seed = option("--seed").flatMap { UInt64($0) } ?? UInt64(Date().timeIntervalSince1970)
-            let out = URL(fileURLWithPath: option("--out") ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz").path)
             let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-            let extra = repositoryRoot().map { ["--repo", $0.path] } ?? []
-            if targets.contains(.decoder), let root = repositoryRoot() {
-                LoomFuzz.extraCorpus = LoomDirectoryHost.repositoryScreens(root: root).values.sorted { $0.path < $1.path }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
-            }
-            print("fuzzing \(targets.map { $0.rawValue }.joined(separator: ", ")) with seed \(seed); failures go to \(out.path)")
-            let failures = LoomFuzzDriver.run(executable: executable, extraArguments: extra, targets: targets, seconds: option("--seconds").flatMap { Double($0) } ?? 60, seed: seed, out: out, log: { print($0); fflush(stdout) })
-            exit(failures.isEmpty ? 0 : 1)
+            let result = LoomFuzzCommand.runFuzz(
+                args: args,
+                executable: executable,
+                repositoryRoot: repositoryRoot(),
+                screens: { LoomDirectoryHost.repositoryScreens(root: $0) },
+                log: { print($0); fflush(stdout) }
+            )
+            if !result.stderr.isEmpty { FileHandle.standardError.write(Data(result.stderr.utf8)) }
+            exit(result.exitCode)
         case "fuzz-run":
-            guard args.count >= 6, let target = LoomFuzz.Target(rawValue: args[2]), let seed = UInt64(args[3]), let start = Int(args[4]), let count = Int(args[5]) else { exit(2) }
-            if target == .compiler || target == .runtime, let root = repositoryRoot(), let corpus = host.profile.tooling.fuzzCorpusDirectory {
-                let fixtures = root.appendingPathComponent(corpus)
-                LoomFuzz.regressionSources = ((try? FileManager.default.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)) ?? [])
-                    .filter { $0.pathExtension == "loom" }.sorted { $0.path < $1.path }
-                    .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
-            }
-            if target == .decoder, let root = repositoryRoot() {
-                LoomFuzz.extraCorpus = LoomDirectoryHost.repositoryScreens(root: root).values.sorted { $0.path < $1.path }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
-            }
-            LoomFuzzDriver.child(target: target, seed: seed, start: start, count: count)
-            exit(0)
+            let code = LoomFuzzCommand.runFuzzChild(
+                args: args,
+                repositoryRoot: repositoryRoot(),
+                fuzzCorpusDirectory: host.profile.tooling.fuzzCorpusDirectory,
+                screens: { LoomDirectoryHost.repositoryScreens(root: $0) }
+            )
+            exit(code)
         default:
             break
         }
