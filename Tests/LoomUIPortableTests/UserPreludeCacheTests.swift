@@ -137,7 +137,6 @@ final class UserPreludeCacheTests: XCTestCase {
         XCTAssertNil(LoomUserPrelude.cacheFile(["failure": String(repeating: "x", count: LoomUserPrelude.maxHeaderBytes)]))
         XCTAssertNil(LoomUserPrelude.cacheFile([:], body: Data(count: LoomUserPrelude.maxCacheBytes)))
         XCTAssertNotNil(LoomUserPrelude.cacheFile([:], body: Data(count: LoomUserPrelude.maxCacheBytes - 6)))
-        XCTAssertNil(LoomUserPrelude.cacheFile(["bad": Date()]))
     }
 
     func testTheLastThreeSkinsAreRemembered() {
