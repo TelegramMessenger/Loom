@@ -260,6 +260,7 @@ enum LoomLinkScanner {
         guard let scalar = UnicodeScalar(value) else { return nil }
         let width = UTF16.width(scalar)
         switch scalar.properties.generalCategory {
+        case .decimalNumber: return (nil, width)
         case .nonspacingMark, .spacingMark:
             return afterBase && !scalar.properties.isDefaultIgnorableCodePoint ? (nil, width) : nil
         default:
