@@ -31,6 +31,7 @@ struct Segment {
     width: f32,
     start: usize,
     len: usize,
+    text: SharedString,
     layout: Option<Arc<LineLayout>>,
     styles: Vec<(usize, Style)>,
 }
@@ -145,7 +146,7 @@ impl Shaper<'_> {
             let start = self.spans[i].range.start.max(range.start);
             let mut end = self.spans[i].range.end.min(range.end);
             if let Some(width) = first.attachment {
-                segments.push(Segment { x, width, start, len: end - start, layout: None, styles: vec![] });
+                segments.push(Segment { x, width, start, len: end - start, text: SharedString::default(), layout: None, styles: vec![] });
                 x += width;
                 i += 1;
                 continue;
@@ -199,7 +200,7 @@ impl Shaper<'_> {
         if styles[0].1.kern != 0. {
             layout = Arc::new(spaced(&layout, px(styles[0].1.kern)));
         }
-        Segment { x, width: layout.width.into(), start, len: text.len(), layout: Some(layout), styles }
+        Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles }
     }
 
     fn trimmed(&self, range: Range<usize>) -> Range<usize> {
@@ -371,16 +372,53 @@ impl Line {
                 let Some(layout) = &s.layout else {
                     return if local * 2. < s.width { s.start } else { s.start + s.len };
                 };
-                return s.start + layout.closest_index_for_x(px(local)).min(s.len);
+                let index = layout.index_for_x(px(local)).and_then(|glyph| s.ligature(glyph + 1)).map(|ligature| ligature.index(local));
+                return s.start + index.unwrap_or_else(|| layout.closest_index_for_x(px(local))).min(s.len);
             }
         }
         self.row.range.end
     }
 }
 
+struct Ligature {
+    letters: Vec<usize>,
+    left: f32,
+    right: f32,
+}
+
+impl Ligature {
+    fn letter(&self) -> f32 {
+        (self.right - self.left) / (self.letters.len() - 1) as f32
+    }
+
+    fn x(&self, index: usize) -> f32 {
+        self.left + self.letter() * self.letters.partition_point(|&i| i < index) as f32
+    }
+
+    fn index(&self, x: f32) -> usize {
+        let place = ((x - self.left) / self.letter()).round().max(0.) as usize;
+        self.letters[place.min(self.letters.len() - 1)]
+    }
+}
+
 impl Segment {
     fn offset(&self, index: usize) -> f32 {
-        self.layout.as_ref().map_or(0., |layout| layout.x_for_index(index).into())
+        let Some(layout) = &self.layout else { return 0. };
+        self.ligature(index).map_or_else(|| layout.x_for_index(index).into(), |ligature| ligature.x(index))
+    }
+
+    fn ligature(&self, index: usize) -> Option<Ligature> {
+        let layout = self.layout.as_ref()?;
+        let starts_glyph = |r: &ShapedRun| r.glyphs.binary_search_by_key(&index, |g| g.index).is_ok();
+        if index >= self.len || layout.runs.iter().any(starts_glyph) {
+            return None;
+        }
+        let starts = || layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.index);
+        let start = starts().filter(|&i| i < index).max()?;
+        let end = starts().filter(|&i| i > start).min().unwrap_or(self.len);
+        let letters: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(&self.text[start..end]).map(|i| start + i).collect();
+        let (left, right) = (layout.x_for_index(start).into(), layout.x_for_index(end).into());
+        (letters.len() > 2 && left < right).then_some(Ligature { letters, left, right })
     }
 
     fn style(&self, index: usize) -> &Style {
@@ -865,11 +903,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn kerning_follows_every_character() {
+    fn bundled() -> Rc<WindowTextSystem> {
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
         cx.update(super::super::window::load_fonts);
-        install(cx.add_empty_window().update(|window, _| window.text_system().clone()));
+        cx.add_empty_window().update(|window, _| window.text_system().clone())
+    }
+
+    #[test]
+    fn a_caret_stands_between_the_letters_of_a_ligature() {
+        let system = bundled();
+        for text in ["office fix", "e\u{301} fi", "👩\u{200d}👩\u{200d}👧 fi"] {
+            let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+            let line = Shaper { system: &system, text, spans: &spans }.shape(0..text.len());
+            let letters: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
+            for letter in letters.windows(2) {
+                let (left, right) = (line.x(letter[0]), line.x(letter[1]));
+                assert!(right - left > 1., "{text} {letter:?} {left} {right}");
+                assert_eq!(line.index(left + (right - left) * 0.25), letter[0], "{text}");
+                assert_eq!(line.index(left + (right - left) * 0.75), letter[1], "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn kerning_follows_every_character() {
+        install(bundled());
         let line = |text: &std::ffi::CStr, kern: f32| {
             loom_text_begin();
             loom_text_span(text.into(), c".SystemUIFont".into(), 20., 400., 0, 0xff, 0, kern);
