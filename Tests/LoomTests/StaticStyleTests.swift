@@ -261,6 +261,28 @@ final class StaticStyleTests: XCTestCase {
         }
     }
 
+    func testNullFocusAndScrollIndicatorValuesKeepTheDefaults() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state locked = false
+        VStack {
+            Rect().takesFocus(locked ? false : null)
+            ScrollView { Text("a") }.scrollIndicators(locked ? false : null)
+        }
+        """))
+        let rect = runtime.root.children[0]
+        let scroll = runtime.root.children[1]
+        XCTAssertFalse(rect.style.declinesFocus)
+        XCTAssertTrue(scroll.style.scrollIndicators)
+        runtime.set("locked", .bool(true))
+        _ = runtime.flush()
+        XCTAssertTrue(rect.style.declinesFocus)
+        XCTAssertFalse(scroll.style.scrollIndicators)
+        runtime.set("locked", .bool(false))
+        _ = runtime.flush()
+        XCTAssertFalse(rect.style.declinesFocus)
+        XCTAssertTrue(scroll.style.scrollIndicators)
+    }
+
     func testSharedAppearanceCopiesOnWrite() throws {
         let document = try Document(data: LoomCompiler.compile("""
         state rows = [1, 2, 3]
