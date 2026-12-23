@@ -119,6 +119,7 @@ final class Painter {
     private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
     let tabs: TabGroup?
+    let rowPins: RowPins?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
@@ -170,6 +171,7 @@ final class Painter {
         tilts = PointerTilts(document)
         cubes = Cubes(document)
         tabs = TabGroup(document)
+        rowPins = uses([.rowPin]) ? RowPins() : nil
         stacks = uses([.zIndex])
         usesBlend = uses([.blend])
         usesMask = uses([.mask])
@@ -208,7 +210,7 @@ final class Painter {
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
         if !transitions.isEmpty {
             isCalm = false
@@ -300,8 +302,8 @@ final class Painter {
     }
 
     func pose(_ e: Element) -> Affine {
-        let offset = swipes.offset(e)
-        return offset == 0 ? Self.pose(e, bodies) : Affine.translation(Double(offset), 0).then(Self.pose(e, bodies))
+        let offset = swipes.offset(e), own = offset == 0 ? Self.pose(e, bodies) : Affine.translation(Double(offset), 0).then(Self.pose(e, bodies))
+        return rowPins?.shift(of: e).map { own.then(.translation(0, Double($0))) } ?? own
     }
 
     private func gather(_ e: Element, into siblings: inout [Element]) {
@@ -483,8 +485,8 @@ final class Painter {
         }
         if !raised, let tabs, tabs.pickup === e { return }
         if let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
-        let shown = animated(e), swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time)
-        if tab?.moves == true { again(1.0 / 60) }
+        let shown = animated(e), swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
+        if tab?.moves == true || pin?.moves == true { again(1.0 / 60) }
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
         let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
         if let side, let turned {
@@ -503,9 +505,9 @@ final class Painter {
         let opacity = c.alpha
         dim(e, &c)
         guard c.alpha > 0.001 else { return }
-        if turned != nil || shown != nil || swipe != nil || tab != nil || look.moves(e) {
+        if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
             let own = turned ?? pose(e, shown?.turn, frame)
-            c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(canvas.t)
+            c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
@@ -1204,7 +1206,7 @@ final class Painter {
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {
             let ink = glass.keyWindow() ? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
-            let rects = type.placed(e).rects(selection.range)
+            let rects = type.placed(e).selectionRects(selection.range)
             if let height = rects.map(\.height).min() {
                 c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink)
             }
@@ -1306,11 +1308,9 @@ final class Painter {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         block.forEachImageRect(placed.content.marks, origin: { line in
             CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
-        }) { name, rect, shown, height in
-            var c = c
-            c.alpha *= shown
-            let height: Double = height ?? min(rect.width, rect.height * 1.25)
-            picture(name, c, CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
+        }) { name, rect, mark in
+            let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
+            picture(name, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
         }
     }
 
