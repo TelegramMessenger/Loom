@@ -21,6 +21,15 @@ final class MetalGlassTests: XCTestCase {
         LoomMetalGlass.workingSpace = saved.2
     }
 
+    func testShapedGlassFallbackUsesAnIndependentGaussianBlur() throws {
+        let glass = LoomGlass()
+        glass.configure(key: LoomGlassKey(dark: false, tint: [0, 0, 0, 1], shaped: true),
+                        tint: LoomTheme.rgb(0), border: LoomTheme.rgb(0))
+        let filter = try XCTUnwrap(glass.root.backgroundFilters?.first as? CIFilter)
+        XCTAssertEqual(filter.name, "CIGaussianBlur")
+        XCTAssertEqual(filter.value(forKey: kCIInputRadiusKey) as? CGFloat, 20)
+    }
+
     private func requireGPU() throws {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
         guard #available(macOS 10.14, *), LoomMetalGlassPipelines.shared != nil else { throw XCTSkip("Metal glass pipelines unavailable") }
