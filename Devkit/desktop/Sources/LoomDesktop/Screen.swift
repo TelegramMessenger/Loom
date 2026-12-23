@@ -9,6 +9,7 @@ import LoomAudio
 final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var session = open()
     private let scrollActions = ScrollActions()
+    let overlayEffects = OverlayEffects()
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     let document: Document
     private let state: [String: Value]
@@ -238,7 +239,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func open() -> LoomLayoutSession {
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
-        let installed = scrollActions.install(in: libraries, for: document)
+        let installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
         let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
@@ -389,6 +390,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.tilts.pointer = pointer
         painter.tilts.scale = scale
         painter.focusRing = focused == nil ? nil : { [weak self] in self?.focusRing }
+        overlayEffects.start(limit: OverlayEffectPlan.limit(for: runtime.trust), rightToLeft: self.rightToLeft, still: reducesMotion) { [unowned self] in elementFrame($0) }
+        painter.overlays = overlayEffects.count == 0 ? nil : { [unowned self] canvas in overlayEffects.draw(at: time) { painter.overlay($0, canvas, $1, $2) } }
         nested = [:]
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil { closeStaleMenu() }
@@ -420,6 +423,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
+        for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due, swiping || scrolling || !slides.isEmpty ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
