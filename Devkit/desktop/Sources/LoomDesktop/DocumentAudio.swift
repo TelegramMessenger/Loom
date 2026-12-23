@@ -13,9 +13,8 @@ extension Screen: LoomAudioHost {
     var audioPlugin: LoomAudioPlugin? { sound }
 
     var loomIsVisible: Bool {
-        var root = self
-        while let parent = root.parent { root = parent }
-        return Desktop.screen === root
+        guard let parent else { return Desktop.screen === self }
+        return parent.loomIsVisible && parent.nested.values.contains { $0 === self }
     }
 
     func absoluteFrame(_ element: Element) -> CGRect {

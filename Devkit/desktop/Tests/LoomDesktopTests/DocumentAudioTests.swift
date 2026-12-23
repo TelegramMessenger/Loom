@@ -171,6 +171,21 @@ final class DocumentAudioTests: XCTestCase {
         XCTAssertEqual(screen.sound?.session.position?(horn), SIMD3(Float(seen.midX), Float(seen.midY), 0))
     }
 
+    func testAnEmbeddedDocumentIsSilentWhileItIsNotShown() throws {
+        let child = try Screen(document: LoomCompiler.compile("Rect().frame(width: 50, height: 50).sound(\"builtin:hum\", loop: true)"), title: "", size: size, state: [:])
+        let screen = try show("""
+        state open = false
+        VStack { if open { Media("screen:child").frame(width: 50, height: 50) } }
+        """)
+        screen.embedded = { $0 == "screen:child" ? child : nil }
+        for (frame, open) in [true, false, true].enumerated() {
+            screen.change(0) { $0.set("open", .bool(open)) }
+            screen.frame(size, scale: 1, time: Double(frame + 1))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertEqual(child.sound?.session.paused, !open)
+        }
+    }
+
     func testASilentDocumentHasNoSession() throws {
         XCTAssertNil(try show("Text(\"Quiet\")").sound)
     }
