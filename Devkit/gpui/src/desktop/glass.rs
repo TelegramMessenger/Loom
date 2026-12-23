@@ -161,9 +161,15 @@ impl LabelScratch {
         if self.glyph_order.len() <= MAX_CACHED_GLYPHS * 4 {
             return;
         }
-        let cache = &self.glyph_cache;
+        self.glyph_order.clear();
+        self.glyph_order.extend(
+            self.glyph_cache
+                .iter()
+                .map(|(key, entry)| (entry.used, key.clone())),
+        );
         self.glyph_order
-            .retain(|(used, key)| cache.get(key).is_some_and(|entry| entry.used == *used));
+            .make_contiguous()
+            .sort_unstable_by_key(|(used, _)| *used);
     }
 
     fn shared_family(&mut self, family: &str) -> SharedString {
@@ -320,21 +326,19 @@ fn reset_mask_buffer(mask: &mut Vec<u8>, needed: usize) {
 }
 
 fn compose_into(glyphs: &[Glyph], mask: &mut Vec<u8>) -> Option<([i64; 2], [i64; 2])> {
-    let low = [0, 1].map(|axis| glyphs.iter().map(|glyph| glyph.origin[axis]).min());
-    let high = [0, 1].map(|axis| {
-        glyphs
-            .iter()
-            .map(|glyph| glyph.origin[axis] + glyph.size[axis])
-            .max()
-    });
-    let (Some(low_x), Some(low_y), Some(high_x), Some(high_y)) =
-        (low[0], low[1], high[0], high[1])
-    else {
+    let Some(first) = glyphs.first() else {
         reset_mask_buffer(mask, 0);
         return None;
     };
-    let low = [low_x, low_y];
-    let extent = [high_x - low[0], high_y - low[1]];
+    let mut low = first.origin;
+    let mut high = low;
+    for glyph in glyphs {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(glyph.origin[axis]);
+            high[axis] = high[axis].max(glyph.origin[axis] + glyph.size[axis]);
+        }
+    }
+    let extent = [high[0] - low[0], high[1] - low[1]];
     if extent.iter().any(|side| *side > MAX_MASK_SIDE) {
         reset_mask_buffer(mask, 0);
         return None;
@@ -343,15 +347,21 @@ fn compose_into(glyphs: &[Glyph], mask: &mut Vec<u8>) -> Option<([i64; 2], [i64;
     let needed = (width * height) as usize;
     reset_mask_buffer(mask, needed);
     mask.resize(needed, 0);
+    let mut right = 0;
     for glyph in glyphs {
-        for (row, source) in glyph
-            .coverage
-            .chunks_exact(glyph.size[0] as usize)
-            .enumerate()
-        {
-            let start = ((glyph.origin[1] - low[1] + row as i64) * width + glyph.origin[0] - low[0])
-                as usize;
-            for (under, &over) in mask[start..].iter_mut().zip(source) {
+        let x = (glyph.origin[0] - low[0]) as usize;
+        let y = (glyph.origin[1] - low[1]) as usize;
+        let stride = glyph.size[0] as usize;
+        let clear = x >= right;
+        right = right.max(x + stride);
+        let rows = mask[y * width as usize..].chunks_exact_mut(width as usize);
+        for (row, source) in rows.zip(glyph.coverage.chunks_exact(stride)) {
+            let dest = &mut row[x..x + stride];
+            if clear {
+                dest.copy_from_slice(source);
+                continue;
+            }
+            for (under, &over) in dest.iter_mut().zip(source) {
                 let [a, b] = [u32::from(over), u32::from(*under)];
                 *under = (a + (b * (255 - a) + 127) / 255) as u8;
             }
