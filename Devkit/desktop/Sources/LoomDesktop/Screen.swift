@@ -2855,7 +2855,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func adjust(_ e: Element, _ index: Int, _ action: Access.Action, to value: Double) {
-        guard TimeParts(e.style.markers).values.indices.contains(index) else { return }
+        guard LoomTimeValue(e.style.markers).fields.indices.contains(index) else { return }
         if action == .focus { return focus(e, field: index) }
         let entry = [painter.timeEntry, adjusted].compactMap { $0 }.first { $0.element === e } ?? TimeEntry(e, index: index, session: 0)
         adjusted = entry
