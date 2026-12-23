@@ -20,6 +20,59 @@ final class ScrollActionsTests: XCTestCase {
         return found
     }
 
+    func testHidingTargetStopsAnAnimatedScroll() throws {
+        let screen = try open("""
+        state gone = false
+        ScrollView { VStack(spacing: 0) {
+            Rect().frame(height: 300)
+            Rect().frame(height: 20).id("target").hidden(gone)
+            Rect().frame(height: 300)
+        } }.id("list")
+        on go() { scroll.to("target", "center") }
+        on hide() { gone = true }
+        """)
+        let list = try XCTUnwrap(find(screen, "list"))
+        XCTAssertTrue(screen.runtime.handle("go", []))
+        screen.frame(size, scale: 1, time: 1)
+        screen.frame(size, scale: 1, time: 1.1)
+        let offset = list.scrollOffset.y
+        XCTAssertGreaterThan(offset, 0)
+        XCTAssertTrue(screen.runtime.handle("hide", []))
+        screen.frame(size, scale: 1, time: 1.4)
+        XCTAssertEqual(list.scrollOffset.y, offset, accuracy: 1)
+    }
+
+    func testScrollIgnoresTargetInsideHiddenContainer() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) {
+            Rect().frame(height: 300)
+            VStack { Rect().frame(height: 20).id("target") }.hidden(true)
+            Rect().frame(height: 300)
+        } }.id("list")
+        on go() { scroll.to("target", "center", false) }
+        """)
+        let list = try XCTUnwrap(find(screen, "list"))
+        XCTAssertNotNil(find(screen, "target"))
+        XCTAssertTrue(screen.runtime.handle("go", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(list.scrollOffset.y, 0)
+    }
+
+    func testScrollToAnUnselectedPage() throws {
+        let screen = try open("""
+        state page = 0
+        Pager(selection: $page) {
+            Rect()
+            Rect().id("second")
+        }.id("pager")
+        on go() { scroll.to("second", "center", false) }
+        """)
+        let pager = try XCTUnwrap(find(screen, "pager"))
+        XCTAssertTrue(screen.runtime.handle("go", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(pager.scrollOffset.x, size.width, accuracy: 1)
+    }
+
     func testScrollToRealizesAndCentersALazyRow() throws {
         let screen = try open("""
         ScrollView {
