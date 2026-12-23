@@ -104,9 +104,17 @@ struct GLTFPNG {
                 guard Self.unfilter(&raw, at: start + row * stride, count: stride - 1, distance: max(1, bits / 8), hasRowAbove: row > 0) else { return nil }
             }
         }
-        return Image.render(width: width, height: height, maxDimension: maxDimension) { y, pixels, offset in
+        return Image.render(width: width, height: height, maxDimension: maxDimension) { [raw] y, pixels, offset in
             for (pass, columns, _, stride, start) in passes where y >= pass.y && (y - pass.y) % pass.stepY == 0 {
                 let row = start + (y - pass.y) / pass.stepY * stride + 1
+                if depth == 8 && pass.stepX == 1 && (kind == 6 || (kind == 2 && clear.isEmpty)) {
+                    for column in 0..<columns {
+                        let source = row + column * channels
+                        let alpha = kind == 6 ? Int(raw[source + 3]) : 255
+                        store(Int(raw[source]), Int(raw[source + 1]), Int(raw[source + 2]), alpha, &pixels, offset + column * 4)
+                    }
+                    continue
+                }
                 for column in 0..<columns {
                     write(raw, row: row, column: column, to: &pixels, at: offset + (pass.x + column * pass.stepX) * 4)
                 }
