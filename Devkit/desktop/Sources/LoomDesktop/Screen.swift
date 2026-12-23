@@ -116,6 +116,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var documentLiveScrollOffset: CGFloat = 0
     var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
+    private var initialFieldText: [String: String] = [:]
     private var shown = false
     private var drawing = false
     private weak var frameRoot: Screen?
@@ -435,6 +436,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         stepSlides(at: time)
         stepEdge()
         var root = session.layout(in: size)
+        if !initialFieldText.isEmpty {
+            for (name, text) in initialFieldText { painter.texts[textKey(name)] = text }
+            initialFieldText.removeAll()
+        }
         let scrolling = scrollActions.update(self, session: session, size: size, time: time)
         if followBar() { root = session.layout(in: size) }
         if let e = unrevealed {
@@ -487,7 +492,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if !fieldIsVisible(e) || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
         }
         if let field = painter.field {
-            if field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
+            if !field.ownsInput || field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
                 focus(nil)
             } else {
                 let changed = field.sync()
@@ -505,7 +510,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if !themeListeners.isEmpty { root = session.layout(in: size) }
         }
         #if os(Linux) || os(Windows)
-        for input in secretInputs.values { input.refresh() }
+        var count: Int
+        repeat {
+            count = secretInputs.count
+            for input in secretInputs.values { input.refresh() }
+        } while secretInputs.count != count
         #endif
         painter.tabs?.sync(self)
         let swiping = painter.swipes.update(root: root)
@@ -2601,7 +2610,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func save(_ field: Field) {
         let before = field.synced.count
-        guard let e = field.element, let text = field.unsaved() else { return }
+        guard field.ownsInput, let e = field.element, let text = field.unsaved() else { return }
         if e.kind == .codeField || !e.style.secretField.isEmpty {
             keep(e, text, kind: text.count < before ? "delete" : "type")
             if e.kind == .codeField, text.count >= before { submit(e, text) }
@@ -2609,7 +2618,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let key = FieldTexts.key(e) {
             painter.texts[key] = text
-            typed?(key, text, field.edit.caret)
+            typed?(key.name, text, field.edit.caret)
             return
         }
         if let slot = e.style.binding {
@@ -2636,7 +2645,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func submit(_ e: Element, _ text: String) {
+    func submit(_ e: Element, _ text: String) {
         guard !e.style.disabled, !isBusy(e) else { return }
         guard e.kind != .codeField || text.count >= Field.limit(e) else { return shakeEmptyCell(e) }
         if !e.style.secretField.isEmpty {
@@ -2668,17 +2677,33 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func input(_ key: String) -> Element? {
-        var found: Element?
-        forEachVisibleField { if found == nil, $0.style.id == key || $0.style.secretField == key { found = $0 } }
-        return found
+    func input(_ key: String, secretOnly: Bool = false) -> Element? {
+        var secret: Element?, ordinary: Element?
+        forEachVisibleField {
+            if secret == nil, $0.style.secretField == key { secret = $0 }
+            if ordinary == nil, $0.style.id == key { ordinary = $0 }
+        }
+        return secret ?? (secretOnly ? nil : ordinary)
     }
 
     func holds(_ key: String) -> Bool { input(key) != nil }
 
-    func text(_ key: String) -> String { painter.texts[key] }
+    private func textKey(_ name: String) -> FieldTexts.Key {
+        guard shown, let e = input(name) else { return .secret(name) }
+        return e.style.secretField == name ? .secret(name) : .id(name)
+    }
+
+    func text(_ key: String) -> String { initialFieldText[key] ?? painter.texts[textKey(key)] }
 
     func setText(_ key: String, _ text: String, caret: Int? = nil) {
+        guard shown else {
+            initialFieldText[key] = text
+            return
+        }
+        setText(textKey(key), text, caret: caret)
+    }
+
+    func setText(_ key: FieldTexts.Key, _ text: String, caret: Int? = nil) {
         painter.texts[key] = text
         loom_host_redraw()
         guard let field = painter.field, let e = field.element, FieldTexts.key(e) == key else { return }
@@ -2703,7 +2728,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         top.blur()
     }
 
-    private func focus(_ e: Element, selectAll: Bool) -> Bool {
+    func focus(_ e: Element, selectAll: Bool) -> Bool {
         if painter.field?.element !== e {
             blurAll()
             focus(e)
@@ -3287,7 +3312,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let child = keyboardChild { return child.key(name, modifiers: modifiers) }
         func addsLine(_ e: Element?) -> Bool { name == "enter" && modifiers & 5 != 0 && !command && e.map(Field.takesLines) == true }
-        if !addsLine(painter.field?.element), let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
+        if !addsLine(painter.field?.element), let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key.name, name, field.edit.selection) == true { return }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let taken = documentTakes(name, typedInto: e, modifiers: modifiers) {
             guard !taken, settleField() else { return }
         }

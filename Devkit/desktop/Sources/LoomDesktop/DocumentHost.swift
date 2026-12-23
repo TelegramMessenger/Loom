@@ -13,21 +13,36 @@ final class DesktopSecretInput: LoomSecretHolder {
         self.name = name
     }
 
-    var secretText: String { screen?.text(name) ?? "" }
-    func setSecretText(_ text: String) { screen?.setText(name, text) }
-    func submitSecretText() { screen?.submit(name) }
+    private var mounted: Element? {
+        guard let element, element.style.secretField == name, screen?.fieldIsVisible(element) == true else { return nil }
+        return element
+    }
+
+    var secretText: String { screen?.painter.texts[.secret(name)] ?? "" }
+
+    func setSecretText(_ text: String) {
+        guard let e = mounted else { return }
+        let value = e.kind == .codeField ? LoomCodeEntry.digits(in: text).prefix(Field.limit(e)).map(String.init).joined() : text
+        screen?.setText(.secret(name), value)
+    }
+
+    func submitSecretText() {
+        if let e = mounted { screen?.submit(e, secretText) }
+    }
 
     func refresh() {
-        guard let screen else { return }
-        if let element, element.style.secretField == name, screen.fieldIsVisible(element) { return }
+        guard let screen, mounted == nil else { return }
         if field.isAttached {
-            field.clear()
+            screen.setText(.secret(name), "")
             field.detach(self)
             element = nil
         }
-        guard let current = screen.input(name), current.style.secretField == name else { return }
+        guard let current = screen.input(name, secretOnly: true) else { return }
         element = current
-        field.attach(self) { [weak screen, name] in screen?.focus(on: name) == true }
+        field.attach(self) { [weak self] in
+            guard let e = self?.mounted, !e.style.disabled else { return false }
+            return self?.screen?.focus(e, selectAll: false) == true
+        }
     }
 }
 #endif

@@ -141,5 +141,137 @@ final class DocumentHostTests: XCTestCase {
         XCTAssertFalse(released.focus())
         XCTAssertEqual(released.text, "")
     }
+
+    func testSecretAndOrdinaryFieldsWithTheSameNameStaySeparateInEitherOrder() throws {
+        let secret = #"TextField("Password").secure(true).secretField("password").id("entry")"#
+        let ordinary = #"TextField("Nonsecret").id("password")"#
+        for fields in [[secret, ordinary], [ordinary, secret]] {
+            let document = try LoomCompiler.compile("VStack {\n" + fields.joined(separator: "\n") + "\n}")
+            let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+            let host: any LoomSecretFieldHost = screen
+            let field = host.secretField("password")
+            var submissions: [String] = []
+            field.onSubmit = { submissions.append($0) }
+            screen.frame(screen.initialSize, scale: 1, time: 0)
+            XCTAssertTrue(field.focus())
+            field.set("Synthetic-1a2b")
+            field.submit()
+            screen.frame(screen.initialSize, scale: 1, time: 1)
+            XCTAssertEqual(submissions, ["Synthetic-1a2b"])
+            XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Password")
+            XCTAssertEqual(screen.accessNodes().map(\.value), ["", ""])
+            screen.setText("password", "Legacy")
+            screen.submit("password")
+            screen.frame(screen.initialSize, scale: 1, time: 2)
+            XCTAssertEqual(submissions, ["Synthetic-1a2b", "Legacy"])
+            XCTAssertEqual(screen.accessNodes().map(\.value), ["", ""])
+        }
+    }
+
+    func testHostCodeInputNormalizesDigitsAndSubmitsOnlyACompleteCode() throws {
+        let document = try LoomCompiler.compile(#"VStack { CodeField(count: 4).secretField("code") }"#)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let field = screen.secretField("code")
+        var submissions: [String] = []
+        field.onSubmit = { submissions.append($0) }
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        field.set("1a2b")
+        field.submit()
+        XCTAssertEqual(field.text, "12")
+        XCTAssertTrue(submissions.isEmpty)
+        field.set("١٢3456789")
+        XCTAssertEqual(field.text, "1234")
+        field.submit()
+        XCTAssertEqual(submissions, ["1234"])
+    }
+
+    func testChangingAFieldsRoleDoesNotExposeThePreviousValue() throws {
+        let document = try LoomCompiler.compile("""
+        state hidden = true
+        VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let field = screen.secretField("key")
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertTrue(field.focus())
+        field.set("Synthetic")
+        screen.runtime.set("hidden", .bool(false))
+        screen.frame(screen.initialSize, scale: 1, time: 1)
+        XCTAssertFalse(field.isAttached)
+        XCTAssertEqual(screen.accessNodes().first?.value, "")
+        XCTAssertTrue(screen.focus(on: "key"))
+        screen.type("Public")
+        screen.runtime.set("hidden", .bool(true))
+        screen.frame(screen.initialSize, scale: 1, time: 2)
+        XCTAssertTrue(field.isAttached)
+        XCTAssertEqual(field.text, "")
+        field.set("Second")
+        screen.runtime.set("hidden", .bool(false))
+        screen.frame(screen.initialSize, scale: 1, time: 3)
+        XCTAssertEqual(screen.accessNodes().first?.value, "Public")
+    }
+
+    func testAFieldRequestedDuringAttachmentIsReadyInTheSameFrame() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            TextField("First").secretField("a")
+            TextField("Second").secretField("b")
+        }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let first = screen.secretField("a")
+        var second: LoomSecretField?
+        var calls = 0
+        first.onAttach = { [weak screen] in
+            calls += 1
+            second = screen?.secretField("b")
+            second?.onAttach = { [weak screen] in
+                calls += 1
+                XCTAssertTrue(screen?.secretField("a").isAttached == true)
+            }
+        }
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertTrue(try XCTUnwrap(second).isAttached)
+        XCTAssertTrue(screen.secretField("b") === second)
+        screen.frame(screen.initialSize, scale: 1, time: 1)
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testValuesSetBeforeLayoutReachTheRightKindOfField() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            TextField("Name").id("name")
+            TextField("Password").secretField("proxy.password")
+        }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        screen.setText("name", "Public")
+        screen.setText("proxy.password", "Synthetic")
+        XCTAssertEqual(screen.text("name"), "Public")
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertEqual(screen.accessNodes().map(\.value), ["Public", ""])
+        XCTAssertEqual(screen.secretField("proxy.password").text, "Synthetic")
+    }
+
+    func testAReusedEditorCannotCarryASecretIntoAnOnChangeField() throws {
+        let document = try LoomCompiler.compile("""
+        state hidden = true
+        state events = []
+        VStack {
+            TextField("Input").secretField(hidden ? "key" : "")
+                .onChange { events = events + [newValue] }
+        }
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let field = screen.secretField("key")
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        XCTAssertTrue(field.focus())
+        field.set("Synthetic")
+        screen.runtime.set("hidden", .bool(false))
+        screen.frame(screen.initialSize, scale: 1, time: 1)
+        XCTAssertFalse(field.isAttached)
+        XCTAssertEqual(screen.accessNodes().first?.value, "")
+        XCTAssertEqual(screen.runtime.value(of: "events"), .list([]))
+    }
 }
 #endif

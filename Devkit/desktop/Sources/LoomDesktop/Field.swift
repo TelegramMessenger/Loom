@@ -2,15 +2,26 @@ import Foundation
 import LoomCore
 
 final class FieldTexts {
-    private var kept: [String: String] = [:]
+    enum Key: Hashable {
+        case id(String)
+        case secret(String)
 
-    static func key(_ e: Element) -> String? {
-        let s = e.style
-        if !s.secretField.isEmpty { return s.secretField }
-        return s.binding == nil && s.onChange == nil && !s.id.isEmpty ? s.id : nil
+        var name: String {
+            switch self {
+            case let .id(name), let .secret(name): return name
+            }
+        }
     }
 
-    subscript(key: String) -> String {
+    private var kept: [Key: String] = [:]
+
+    static func key(_ e: Element) -> Key? {
+        let s = e.style
+        if !s.secretField.isEmpty { return .secret(s.secretField) }
+        return s.binding == nil && s.onChange == nil && !s.id.isEmpty ? .id(s.id) : nil
+    }
+
+    subscript(key: Key) -> String {
         get { kept[key] ?? "" }
         set { kept[key] = newValue }
     }
@@ -21,6 +32,8 @@ final class FieldTexts {
 final class Field {
     weak var element: Element?
     private let texts: FieldTexts
+    private let secretName: String
+    var ownsInput: Bool { element?.style.secretField == secretName }
     var editor: LoomFieldEditor {
         didSet {
             let old = oldValue.edit, new = editor.edit
@@ -37,6 +50,7 @@ final class Field {
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element
+        secretName = element.style.secretField
         self.texts = texts
         self.since = since
         synced = KeyEntry.holds(element) ? "" : texts.text(element)
