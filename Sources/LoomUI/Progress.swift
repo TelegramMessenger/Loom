@@ -683,8 +683,8 @@ final class InfiniteProgressLayer: LoomLayer {
     }
 
     private func updateProgress() {
-        let now = convertTime(CACurrentMediaTime(), from: nil), current = currentStrokeEnd(now)
-        if let sweep = motion.sweep(from: current, at: now) {
+        let now = convertTime(CACurrentMediaTime(), from: nil)
+        if let sweep = motion.sweep(at: now, moving: shape.animation(forKey: "progressDeterminate") != nil) {
             shape.removeAnimation(forKey: "progressIndefinite")
             shape.strokeStart = 0
             shape.strokeEnd = sweep.to
@@ -719,11 +719,6 @@ final class InfiniteProgressLayer: LoomLayer {
             group.beginTime = now
             shape.add(group, forKey: "progressIndefinite")
         }
-    }
-
-    private func currentStrokeEnd(_ now: CFTimeInterval) -> CGFloat {
-        guard let sweep = motion.sweep, shape.animation(forKey: "progressDeterminate") != nil else { return shape.strokeEnd }
-        return sweep.value(at: now)
     }
 }
 

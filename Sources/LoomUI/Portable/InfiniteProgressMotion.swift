@@ -62,8 +62,9 @@ struct InfiniteProgressMotion {
         return isStarted ? .updated : .started
     }
 
-    mutating func sweep(from current: CGFloat, at time: Double) -> Sweep? {
-        sweep = style.progress.map { Sweep(from: current, to: $0, begin: time) }
+    mutating func sweep(at time: Double, moving: Bool) -> Sweep? {
+        let shown = sweep.map { moving ? $0.value(at: time) : $0.to } ?? 0
+        sweep = style.progress.map { Sweep(from: shown, to: $0, begin: time) }
         return sweep
     }
 }

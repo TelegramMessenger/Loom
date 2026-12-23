@@ -265,6 +265,21 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(l.shape.strokeEnd, 0.5)
     }
 
+    func testAReusedInfiniteProgressFillsFromEmpty() throws {
+        let v = try view("""
+        state p = 0.9
+        ZStack { InfiniteProgress(p, lineWidth: 2).frame(width: 30, height: 30).id("i") }
+        """)
+        let l = try XCTUnwrap(v.element(id: "i")?.renderObject as? InfiniteProgressLayer)
+        XCTAssertEqual(l.shape.strokeEnd, 0.9)
+        l.reset()
+        v.runtime.set("p", .double(0.2))
+        v.updateNow()
+        let a = try XCTUnwrap(l.shape.animation(forKey: "progressDeterminate") as? CABasicAnimation)
+        XCTAssertEqual(a.fromValue as? Double, 0)
+        XCTAssertEqual(a.toValue as? Double, 0.2)
+    }
+
     func testLinearPlaybackResumesWhenTheViewReturnsToAWindow() throws {
         let v = try view("""
         ZStack { Slider(0.1, min: 0, max: 1, lineWidth: 4).linear(["round": true]).playback(["duration": 1000, "offset": 100]).frame(width: 200, height: 20).id("s") }
