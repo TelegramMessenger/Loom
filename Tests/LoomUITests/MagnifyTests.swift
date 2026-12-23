@@ -2,6 +2,24 @@ import AppKit
 import XCTest
 @testable import LoomUI
 
+private final class PinchEvent: NSEvent {
+    private let pinchStep: CGFloat
+    private let pinchPhase: NSEvent.Phase
+    private let pinchPoint: NSPoint
+
+    init(_ step: CGFloat, _ phase: NSEvent.Phase, at point: NSPoint) {
+        (pinchStep, pinchPhase, pinchPoint) = (step, phase, point)
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var type: NSEvent.EventType { .magnify }
+    override var magnification: CGFloat { pinchStep }
+    override var phase: NSEvent.Phase { pinchPhase }
+    override var locationInWindow: NSPoint { pinchPoint }
+}
+
 final class MagnifyTests: XCTestCase {
     private func make() -> (LoomMagnifyView, NSView, NSWindow) {
         let content = NSView(frame: .zero)
@@ -179,6 +197,22 @@ final class MagnifyTests: XCTestCase {
         XCTAssertEqual(sizes, [])
         view.smartMagnify(with: try mouse(.leftMouseDown, view, NSPoint(x: 120, y: 80)))
         wait(0.4)
+        XCTAssertEqual(sizes, [NSSize(width: 320, height: 200)])
+    }
+
+    func testACancelledPinchReportsTheZoomItLeft() {
+        let (view, content, window) = make()
+        defer { window.close() }
+        var zooms: [CGFloat] = [], sizes: [NSSize] = []
+        view.onMagnify = { zooms.append($0) }
+        view.onSmartSize = { sizes.append($0) }
+        let point = view.convert(NSPoint(x: 120, y: 80), to: nil)
+        view.magnify(with: PinchEvent(0, .began, at: point))
+        view.magnify(with: PinchEvent(1, .changed, at: point))
+        view.magnify(with: PinchEvent(0, .cancelled, at: point))
+        wait(0.5)
+        XCTAssertEqual(content.frame.size, NSSize(width: 320, height: 200))
+        XCTAssertEqual(zooms, [2])
         XCTAssertEqual(sizes, [NSSize(width: 320, height: 200)])
     }
 }

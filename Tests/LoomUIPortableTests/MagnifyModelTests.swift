@@ -150,6 +150,7 @@ final class MagnifyModelTests: XCTestCase {
     func testAPinchReportsAtItsEndAndDropsTheLastSizeAtItsStart() {
         XCTAssertEqual(LoomMagnifyModel.pinchReport(.began), .cancelSize)
         XCTAssertEqual(LoomMagnifyModel.pinchReport(.ended), .schedule)
+        XCTAssertEqual(LoomMagnifyModel.pinchReport(.cancelled), .schedule)
         XCTAssertEqual(LoomMagnifyModel.pinchReport(.changed), .none)
         XCTAssertEqual(LoomMagnifyModel.pinchReport([]), .none)
     }

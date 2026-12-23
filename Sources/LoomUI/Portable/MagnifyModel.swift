@@ -113,7 +113,7 @@ struct LoomMagnifyModel {
 
     static func pinchReport(_ phase: LoomEventPhase) -> PinchReport {
         switch phase {
-        case .ended: return .schedule
+        case .ended, .cancelled: return .schedule
         case .began: return .cancelSize
         default: return .none
         }
