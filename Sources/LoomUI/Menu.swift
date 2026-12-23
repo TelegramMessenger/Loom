@@ -1625,3 +1625,56 @@ open class ContextMenuItem: NSObject {
         if let contextObject { Self.disposeContextObject?(contextObject) }
     }
 }
+
+public struct LoomTextMenu {
+    public let event: NSEvent
+    public let text: String
+    public let link: String?
+    public let attributedText: NSAttributedString?
+    public let linkValue: Any?
+    public let linkText: String?
+    public let selectionRange: NSRange?
+    public let selectionOnly: Bool
+    public let spans: LoomRichText?
+
+    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
+        self.event = event
+        self.text = text
+        self.link = link
+        self.attributedText = attributedText
+        self.linkValue = linkValue ?? link
+        self.linkText = linkText ?? link
+        self.selectionRange = selectionRange
+        self.selectionOnly = selectionOnly
+        self.spans = spans
+    }
+}
+
+extension LoomView {
+    @discardableResult
+    func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
+        if let hit = textActionHit(at: p) {
+            if let element = hit.element, hasTextSelection(in: element), let box = textBox(element),
+               box.selectionRects(textSelection.range).contains(where: { $0.standardized.contains(textPoint(element, box, root: p)) }),
+               openTextMenu(element, event: event, at: p) { return true }
+            menuEvent = event
+            defer { menuEvent = nil }
+            return performTextAction("menu", hit)
+        }
+        guard let e = contextMenuElement(at: p) else { return false }
+        if opensMenu(e) { return openMenu(e, event: event) }
+        if openTextMenu(e, event: event, at: p) { return true }
+        guard let target = menuTarget(e) else { return false }
+        return openMenu(target, event: event)
+    }
+
+    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
+        guard let present = textMenu, let content = textMenuContent(e, at: p) else { return false }
+        let selection = content.selection
+        menuEvent = event
+        defer { menuEvent = nil }
+        present(self, LoomTextMenu(event: event, text: selection.text, link: content.link, attributedText: content.attributed, linkValue: content.linkValue, linkText: selection.linkText,
+                                   selectionRange: selection.range, selectionOnly: content.selectionOnly, spans: content.spans))
+        return true
+    }
+}
