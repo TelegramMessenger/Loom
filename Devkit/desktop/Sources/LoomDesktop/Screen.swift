@@ -1121,6 +1121,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let reorder = painter.reorder, gesture?.active != true else { return }
         if !reorder.drag.isActive { guard reorder.startsLift(at: p), liftRow(reorder) else { return } }
         guard reorder.drag.phase == .dragging else { return }
+        guard reorder.reconcile(in: self) else {
+            painter.reorder = nil
+            loom_host_redraw()
+            return
+        }
         autoscroll(reorder, p)
         reorder.follow(p, at: clock.now)
         reorder.moveHole(under: p, in: self, at: clock.now)
@@ -1155,7 +1160,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func landRow() {
         guard let reorder = painter.reorder else { return }
         painter.reorder = nil
-        if reorder.drag.hasMoved { runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole) }
+        if reorder.drag.hasMoved, reorder.reconcile(in: self) {
+            runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole)
+        }
         loom_host_redraw()
     }
 
