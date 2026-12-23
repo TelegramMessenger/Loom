@@ -414,9 +414,9 @@ final class Painter {
         if case let .record(r) = s.shadowStyle {
             let radius = r["radius"]?.asDouble ?? 6
             let ink = palette.ink(r["color"].flatMap { ColorRef($0) }, "black").faded(r["opacity"]?.asDouble ?? 0.18)
-            c.shadow(bounds, radius: radii.tl, dx: r["x"]?.asDouble ?? 0, dy: r["y"]?.asDouble ?? radius / 3, blur: radius, ink)
+            c.shadow(bounds, radii, dx: r["x"]?.asDouble ?? 0, dy: r["y"]?.asDouble ?? radius / 3, blur: radius, ink)
         } else if s.shadow > 0 {
-            c.shadow(bounds, radius: radii.tl, dx: 0, dy: Double(s.shadow) / 3, blur: Double(s.shadow), Ink(0, 0, 0, 0.18))
+            c.shadow(bounds, radii, dx: 0, dy: Double(s.shadow) / 3, blur: Double(s.shadow), Ink(0, 0, 0, 0.18))
         }
         let look = glass.enabled && glassSegments(e) == nil ? glassLook(e) : nil
         if !s.pathData.isEmpty {
@@ -490,7 +490,7 @@ final class Painter {
             return
         }
         let coat = panel(fields)
-        if fields["shadow"]?.isTruthy ?? true { c.shadow(bounds, radius: radii.tl, dx: 0, dy: 1, blur: 6, Ink(0, 0, 0, 0.12)) }
+        if fields["shadow"]?.isTruthy ?? true { c.shadow(bounds, radii, dx: 0, dy: 1, blur: 6, Ink(0, 0, 0, 0.12)) }
         c.fill(bounds, radii, coat.fill, border: coat.line == nil ? 0 : 0.5, borderInk: coat.line ?? Ink.clear)
     }
 

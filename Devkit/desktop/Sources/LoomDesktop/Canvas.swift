@@ -40,6 +40,13 @@ struct Radii: Equatable {
         return r
     }
 
+    func turned(_ t: Affine) -> Radii {
+        var r = self
+        if t.a < 0 { (r.tl, r.tr, r.br, r.bl) = (r.tr, r.tl, r.bl, r.br) }
+        if t.d < 0 { (r.tl, r.tr, r.br, r.bl) = (r.bl, r.br, r.tr, r.tl) }
+        return r
+    }
+
     var isZero: Bool { tl == 0 && tr == 0 && br == 0 && bl == 0 }
 }
 
@@ -279,9 +286,14 @@ struct Canvas {
     }
 
     func shadow(_ rect: CGRect, radius: Double, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
+        shadow(rect, Radii(radius), dx: dx, dy: dy, blur: blur, ink)
+    }
+
+    func shadow(_ rect: CGRect, _ radii: Radii, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
         guard ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
-        let r = t.bounds(rect), k = t.magnitude
-        loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(radius * k), Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
+        let r = t.bounds(rect), k = t.magnitude, c = radii.turned(t).map { $0 * k }
+        loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
+                    Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
