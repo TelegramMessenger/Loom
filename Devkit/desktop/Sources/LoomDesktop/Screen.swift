@@ -193,11 +193,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let source = try text ?? String(contentsOf: url, encoding: .utf8)
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         let folder = file.deletingLastPathComponent()
+        let libraries = registry ?? prelude.libraries
         let svg = LoomSVG.fileResolver(base: folder)
         let files = LoomScreenBuild.moduleFiles(root: LoomScreenBuild.moduleRoot(from: folder))
         if let hit = cache?.last, hit.path.utf8.elementsEqual(file.path.utf8),
            hit.source.utf8.elementsEqual(source.utf8), hit.prelude.utf8.elementsEqual(prelude.text.utf8),
-           hit.libraries === prelude.libraries, hit.host.utf8.elementsEqual(LoomHostModules.source.utf8),
+           hit.libraries === libraries, hit.host.utf8.elementsEqual(LoomHostModules.source.utf8),
            hit.modules.allSatisfy({ path, importer, old in
                guard let now = try? files(path, importer) else { return false }
                return old.id.utf8.elementsEqual(now.id.utf8) && old.text.utf8.elementsEqual(now.text.utf8)
@@ -210,7 +211,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         var modules: [(String, String?, LoomModuleSource)] = []
         var resources: [(String, String?)] = []
-        let document = try LoomCompiler.compile(source, prelude: prelude.text.isEmpty ? nil : prelude.text, libraries: registry ?? prelude.libraries,
+        let document = try LoomCompiler.compile(source, prelude: prelude.text.isEmpty ? nil : prelude.text, libraries: libraries,
                                                  resources: { name in
             let value = svg(name)
             resources.append((name, value))
@@ -221,7 +222,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return value
         }, sourceID: file.path)
         cache?.last = Compiled(path: file.path, source: source, prelude: prelude.text, host: LoomHostModules.source,
-                               libraries: prelude.libraries, modules: modules, resources: resources,
+                               libraries: libraries, modules: modules, resources: resources,
                                document: document)
         return document
     }
