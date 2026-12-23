@@ -6721,14 +6721,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         } else if missingScrolls.contains(id) {
             return nil
         }
+        var followsLayout = false
         func visit(_ element: Element) -> Element? {
             if element.kind == .scroll, element.style.id == id { return element }
+            if element.kind == .fits { followsLayout = true }
             for child in element.children where element.hostsChosenAlternative(child) {
                 if let scroll = visit(child) { return scroll }
             }
             return nil
         }
         let scroll = visit(runtime.root)
+        if followsLayout { return scroll }
         if let scroll {
             scrollsByID[id] = CachedScroll(element: scroll)
         } else if committed {
@@ -6746,16 +6749,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func firstScroll() -> Element? {
         if firstScrollGeneration == runtime.scrollTargetGeneration { return cachedFirstScroll }
+        var followsLayout = false
         func visit(_ element: Element) -> Element? {
             if element.kind == .scroll { return element }
-            for child in element.children {
+            if element.kind == .fits { followsLayout = true }
+            for child in element.children where element.hostsChosenAlternative(child) {
                 if let scroll = visit(child) { return scroll }
             }
             return nil
         }
         let scroll = visit(runtime.root)
         cachedFirstScroll = scroll
-        firstScrollGeneration = runtime.scrollTargetGeneration
+        firstScrollGeneration = followsLayout ? -1 : runtime.scrollTargetGeneration
         return scroll
     }
 
