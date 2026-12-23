@@ -54,9 +54,13 @@ extension NSView: LoomFrameHost {
     public var frameWindow: LoomHostWindow? { window }
     public var frameScreenRate: Int? { window?.screen?.frameRate }
 
-    public func showsFrames(ignoringOcclusion: Bool) -> Bool {
+    package func frameWindowShowsFrames(ignoringOcclusion: Bool = false) -> Bool {
         guard let window else { return false }
-        return (ignoringOcclusion || window.occlusionState.contains(.visible)) && !window.isMiniaturized && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
+        return (ignoringOcclusion || window.occlusionState.contains(.visible)) && !window.isMiniaturized
+    }
+
+    public func showsFrames(ignoringOcclusion: Bool) -> Bool {
+        frameWindowShowsFrames(ignoringOcclusion: ignoringOcclusion) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
     }
 
     public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? {
