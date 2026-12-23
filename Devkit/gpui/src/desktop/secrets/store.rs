@@ -1,0 +1,225 @@
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+use zbus::{
+    blocking::{Connection, MessageIterator, connection::Builder, fdo::DBusProxy},
+    message::{Message, Type},
+    names::BusName,
+    zvariant::{DynamicType, ObjectPath, OwnedObjectPath, OwnedValue, Value},
+};
+
+const BUS: &str = "org.freedesktop.DBus";
+const SERVICE: &str = "org.freedesktop.secrets";
+const ROOT: &str = "/org/freedesktop/secrets";
+const MANAGER: &str = "org.freedesktop.Secret.Service";
+const COLLECTION: &str = "org.freedesktop.Secret.Collection";
+const ITEM: &str = "org.freedesktop.Secret.Item";
+const PROMPT: &str = "org.freedesktop.Secret.Prompt";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const BODY_LIMIT: usize = 4 << 20;
+const TIMEOUT: Duration = Duration::from_secs(25);
+
+type Values = Vec<Vec<u8>>;
+type Secret<'a> = (ObjectPath<'a>, Vec<u8>, Vec<u8>, String);
+
+static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
+
+fn connection() -> zbus::Result<Connection> {
+    let mut connection = CONNECTION.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(connection) = connection.as_ref() {
+        return Ok(connection.clone());
+    }
+    let opened = Builder::session()?.method_timeout(TIMEOUT).build()?;
+    *connection = Some(opened.clone());
+    Ok(opened)
+}
+
+fn is_lost(error: &zbus::Error) -> bool {
+    matches!(error, zbus::Error::InputOutput(_))
+}
+
+fn forget_connection() {
+    CONNECTION.lock().unwrap_or_else(PoisonError::into_inner).take();
+}
+
+fn send<B: serde::Serialize + DynamicType>(connection: &Connection, path: &str, interface: &str, member: &str, body: &B) -> zbus::Result<Message> {
+    let reply = connection.call_method(Some(SERVICE), path, Some(interface), member, body)?;
+    if reply.body().data().len() > BODY_LIMIT { Err(zbus::Error::ExcessData) } else { Ok(reply) }
+}
+
+fn property(connection: &Connection, path: &str, interface: &str, name: &str) -> zbus::Result<OwnedValue> {
+    Ok(send(connection, path, PROPERTIES, "Get", &(interface, name))?.body().deserialize()?)
+}
+
+fn text(bytes: Vec<u8>) -> zbus::Result<String> {
+    String::from_utf8(bytes).map_err(|error| zbus::Error::Failure(error.to_string()))
+}
+
+fn texts(values: impl IntoIterator<Item = Vec<u8>>) -> zbus::Result<Vec<String>> {
+    values.into_iter().map(text).collect()
+}
+
+fn pairs(texts: &[String]) -> HashMap<&str, &str> {
+    texts.chunks_exact(2).map(|pair| (pair[0].as_str(), pair[1].as_str())).collect()
+}
+
+fn flag(on: bool) -> Vec<u8> {
+    vec![on.into()]
+}
+
+fn path(value: &str) -> zbus::Result<ObjectPath<'_>> {
+    Ok(ObjectPath::try_from(value)?)
+}
+
+fn step(done: &str, prompt: &OwnedObjectPath) -> Values {
+    let waits = prompt.as_str() != "/";
+    vec![flag(waits), if waits { prompt.as_str() } else { done }.into()]
+}
+
+fn is_available(connection: &Connection) -> zbus::Result<bool> {
+    let bus = DBusProxy::new(connection)?;
+    Ok(bus.name_has_owner(BusName::try_from(SERVICE)?)? || bus.list_activatable_names()?.iter().any(|name| name.as_str() == SERVICE))
+}
+
+fn completion(message: &Message, prompt: &str, owner: &str) -> Option<Option<bool>> {
+    if message.message_type() != Type::Signal {
+        return None;
+    }
+    let header = message.header();
+    let sender = header.sender().map(|name| name.as_str());
+    match header.member().map(|name| name.as_str()) {
+        Some("Completed") if sender == Some(owner) && header.path().is_some_and(|path| path.as_str() == prompt) => {
+            Some(message.body().deserialize::<(bool, Value)>().ok().map(|(dismissed, _)| !dismissed))
+        }
+        Some("NameOwnerChanged") if sender == Some(BUS) => {
+            message.body().deserialize::<(String, String, String)>().ok().filter(|(name, old, _)| name == SERVICE && old == owner).map(|_| None)
+        }
+        _ => None,
+    }
+}
+
+fn complete(connection: &Connection, prompt: &str) -> zbus::Result<bool> {
+    let messages = MessageIterator::from(connection);
+    let bus = DBusProxy::new(connection)?;
+    let owner = bus.get_name_owner(BusName::try_from(SERVICE)?)?;
+    let rules = [
+        format!("type='signal',sender='{SERVICE}',path='{}',interface='{PROMPT}',member='Completed'", path(prompt)?),
+        format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
+    ];
+    for rule in &rules {
+        bus.add_match_rule(rule.as_str().try_into()?)?;
+    }
+    let shown = send(connection, prompt, PROMPT, "Prompt", &"");
+    let answer = shown.and_then(|_| {
+        for message in messages {
+            if let Some(answer) = completion(&message?, prompt, owner.as_str()) {
+                return answer.ok_or_else(|| zbus::Error::Failure("The prompt has no answer".into()));
+            }
+        }
+        Err(zbus::Error::Failure("The bus is gone".into()))
+    });
+    for rule in &rules {
+        let _ = bus.remove_match_rule(rule.as_str().try_into()?);
+    }
+    answer
+}
+
+fn perform(connection: &Connection, operation: u32, mut arguments: Values) -> zbus::Result<Values> {
+    let secret = if matches!(operation, 7 | 8) && !arguments.is_empty() { arguments.remove(0) } else { Vec::new() };
+    let texts = texts(arguments)?;
+    let words: Vec<&str> = texts.iter().map(String::as_str).collect();
+    match (operation, words.as_slice()) {
+        (0, []) => if is_available(connection)? { Ok(Vec::new()) } else { Err(zbus::Error::Unsupported) },
+        (1, []) => {
+            let reply = send(connection, ROOT, MANAGER, "OpenSession", &("plain", Value::from("")))?;
+            let (_, session): (OwnedValue, OwnedObjectPath) = reply.body().deserialize()?;
+            Ok(vec![session.as_str().into()])
+        }
+        (2, []) => {
+            let collection: OwnedObjectPath = send(connection, ROOT, MANAGER, "ReadAlias", &"default")?.body().deserialize()?;
+            Ok(if collection.as_str() == "/" { Vec::new() } else { vec![collection.as_str().into()] })
+        }
+        (3, [collection]) => Ok(vec![flag(property(connection, collection, COLLECTION, "Locked")?.try_into()?)]),
+        (4, _) => {
+            let (open, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = send(connection, ROOT, MANAGER, "SearchItems", &pairs(&texts))?.body().deserialize()?;
+            let found = open.iter().map(|item| (false, item)).chain(locked.iter().map(|item| (true, item)));
+            Ok(found.flat_map(|(is_locked, item)| [flag(is_locked), item.as_str().into()]).collect())
+        }
+        (5, [item]) => {
+            let attributes: HashMap<String, String> = property(connection, item, ITEM, "Attributes")?.try_into()?;
+            Ok(attributes.into_iter().flat_map(|(name, value)| [name.into_bytes(), value.into_bytes()]).collect())
+        }
+        (6, [item, session]) => {
+            let reply = send(connection, item, ITEM, "GetSecret", &path(session)?)?;
+            let body = reply.body();
+            let ((_, _, value, _),): (Secret,) = body.deserialize()?;
+            Ok(vec![value])
+        }
+        (7, [item, session]) => {
+            let secret: Secret = (path(session)?, Vec::new(), secret, "application/octet-stream".into());
+            send(connection, item, ITEM, "SetSecret", &(secret,))?;
+            Ok(Vec::new())
+        }
+        (8, [collection, session, label, ..]) => {
+            let properties = HashMap::from([
+                ("org.freedesktop.Secret.Item.Label", Value::from(*label)),
+                ("org.freedesktop.Secret.Item.Attributes", Value::from(pairs(&texts[3..]))),
+            ]);
+            let secret: Secret = (path(session)?, Vec::new(), secret, "application/octet-stream".into());
+            let (item, prompt): (OwnedObjectPath, OwnedObjectPath) = send(connection, collection, COLLECTION, "CreateItem", &(properties, secret, false))?.body().deserialize()?;
+            Ok(step(item.as_str(), &prompt))
+        }
+        (9, objects) => {
+            let objects = objects.iter().map(|object| path(object)).collect::<zbus::Result<Vec<_>>>()?;
+            let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = send(connection, ROOT, MANAGER, "Unlock", &objects)?.body().deserialize()?;
+            Ok(step("/", &prompt))
+        }
+        (10, [item]) => Ok(step("/", &send(connection, item, ITEM, "Delete", &())?.body().deserialize()?)),
+        (11, [prompt]) => Ok(vec![flag(complete(connection, prompt)?)]),
+        _ => Err(zbus::Error::Unsupported),
+    }
+}
+
+pub fn call(operation: u32, arguments: Values) -> Option<Values> {
+    let result = connection().and_then(|connection| perform(&connection, operation, arguments));
+    if result.as_ref().err().is_some_and(is_lost) {
+        forget_connection();
+    }
+    result.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signal(path: &str, member: &str, sender: &str, dismissed: bool) -> Message {
+        Message::signal(path, PROMPT, member).unwrap().sender(sender).unwrap().build(&(dismissed, Value::from(""))).unwrap()
+    }
+
+    #[test]
+    fn only_the_answer_to_our_prompt_from_the_service_counts() {
+        assert_eq!(completion(&signal("/prompt/1", "Completed", ":1.5", false), "/prompt/1", ":1.5"), Some(Some(true)));
+        assert_eq!(completion(&signal("/prompt/1", "Completed", ":1.5", true), "/prompt/1", ":1.5"), Some(Some(false)));
+        assert_eq!(completion(&signal("/prompt/2", "Completed", ":1.5", false), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&signal("/prompt/1", "Completed", ":1.6", false), "/prompt/1", ":1.5"), None);
+    }
+
+    #[test]
+    fn a_service_that_leaves_ends_the_wait() {
+        let left = |sender: &str, name: &str| {
+            Message::signal("/org/freedesktop/DBus", BUS, "NameOwnerChanged").unwrap().sender(sender).unwrap().build(&(name, ":1.5", "")).unwrap()
+        };
+        assert_eq!(completion(&left(BUS, SERVICE), "/prompt/1", ":1.5"), Some(None));
+        assert_eq!(completion(&left(BUS, "org.example"), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&left(":1.9", SERVICE), "/prompt/1", ":1.5"), None);
+    }
+
+    #[test]
+    fn a_step_waits_only_for_a_real_prompt() {
+        let prompt = |path: &str| OwnedObjectPath::try_from(path).unwrap();
+        assert_eq!(step("/item", &prompt("/")), [vec![0], b"/item".to_vec()]);
+        assert_eq!(step("/item", &prompt("/prompt/1")), [vec![1], b"/prompt/1".to_vec()]);
+    }
+}

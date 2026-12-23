@@ -47,6 +47,8 @@ mod processes;
 #[cfg(target_os = "windows")]
 mod protection;
 mod scroll;
+#[cfg(target_os = "linux")]
+mod secrets;
 mod shader;
 mod shield;
 #[cfg(target_os = "linux")]
