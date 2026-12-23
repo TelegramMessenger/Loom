@@ -1007,7 +1007,8 @@ extension Renderer {
         let b = CGRect(origin: .zero, size: bounds.size)
         let r = shape == "circle" ? b.insetBy(dx: max(0, (b.width - b.height) / 2), dy: max(0, (b.height - b.width) / 2)) : b
         let radius = min(r.width, r.height) / 2
-        m.path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if l is LoomCaptureMask { m.path = path } else { setPath(m, path) }
         m.fillColor = LoomTheme.rgb(0)
         l.mask = m
     }

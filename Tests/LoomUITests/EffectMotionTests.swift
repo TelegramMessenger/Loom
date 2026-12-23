@@ -212,4 +212,15 @@ final class EffectMotionTests: XCTestCase {
         }
         XCTAssertEqual(((fill.animation(forKey: "fillColor") as? CABasicAnimation)?.fromValue as! CGColor?)?.components, [0, 0, 1, 1])
     }
+
+    func testAShapeMaskGrowsTogetherWithItsView() throws {
+        for mask in ["capsule", "circle"] {
+            let view = try render("Rect().fill(\"red\").mask(\"\(mask)\").frame(width: on ? 60 : 30, height: on ? 60 : 30)")
+            let shape = try XCTUnwrap(try layer(view).mask as? LoomPathLayer, mask)
+            turn(view)
+            let growth = try XCTUnwrap(shape.animation(forKey: "path") as? CABasicAnimation, mask)
+            XCTAssertEqual(try width(growth.fromValue), 30, mask)
+            XCTAssertEqual(try width(shape.path), 60, mask)
+        }
+    }
 }
