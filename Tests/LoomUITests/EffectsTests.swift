@@ -245,4 +245,40 @@ final class EffectsTests: XCTestCase {
         }
         _ = window
     }
+
+    func testAProtectedViewKeepsItsCaptureMaskWhenItIsAlsoClippedOrMasked() throws {
+        for (shape, inner) in [("cornerRadius(topLeading: 16, topTrailing: 4).clip()", "corners"), ("mask { Circle().fill(\"red\") }", "views")] {
+            let view = LoomView(document: try LoomCompiler.compile("""
+            state wide = false
+            ZStack { ZStack { Rect().fill("red").frame(width: 80, height: 60) }.\(shape).preventsCapture().frame(width: wide ? 60 : 40, height: 40).id("photo") }
+            """), frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, rendersInitially: false)
+            let capture = LoomCaptureMask()
+            view.renderer.captureMasks.append(capture)
+            view.updateNow()
+            for width in [40, 60] as [CGFloat] {
+                let photo = try layer(view, id: "photo")
+                XCTAssertTrue(photo.mask === capture, "\(inner) at \(width): the photo stays hidden from screenshots")
+                XCTAssertEqual(capture.mask?.frame, CGRect(x: 0, y: 0, width: width, height: 40), "\(inner) at \(width): the photo keeps its shape")
+                view.runtime.set("wide", .bool(true))
+                view.updateNow()
+            }
+        }
+    }
+
+    func testAProtectedViewIsHiddenUntilItsCaptureMaskArrivesAndKeepsItsShape() throws {
+        guard LoomCaptureMask.isAvailable else { throw XCTSkip("capture masks need macOS 10.15") }
+        for shape in ["cornerRadius(topLeading: 16, topTrailing: 4).clip()", "mask { Circle().fill(\"red\") }"] {
+            let view = LoomView(document: try LoomCompiler.compile("""
+            ZStack { ZStack { Rect().fill("red").frame(width: 80, height: 60) }.\(shape).preventsCapture().frame(width: 40, height: 40).id("photo") }
+            """), frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, rendersInitially: false)
+            view.updateNow()
+            let photo = try layer(view, id: "photo")
+            XCTAssertTrue(photo.mask is LoomCaptureMask.Placeholder, shape)
+            LoomCaptureMask.drainForTesting()
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while !(photo.mask is LoomCaptureMask), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            let capture = try XCTUnwrap(photo.mask as? LoomCaptureMask, shape)
+            XCTAssertEqual(capture.mask?.frame, CGRect(x: 0, y: 0, width: 40, height: 40), shape)
+        }
+    }
 }

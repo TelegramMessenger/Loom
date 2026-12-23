@@ -390,12 +390,11 @@ extension Renderer {
             }
         }
         if s.clip, let r = shape {
-            let m = (l.mask as? LoomPathLayer) ?? LoomPathLayer()
+            let m = (LoomCaptureMask.host(of: l).mask as? LoomPathLayer) ?? LoomPathLayer()
             if m.path == nil, shapeCurve != nil { m.path = outline(r, shownBy: l) }
-            m.frame = l.bounds
             setPath(m, r.path(l.bounds))
             m.fillColor = LoomTheme.rgb(0)
-            l.mask = m
+            LoomCaptureMask.install(m, on: l)
             l.masksToBounds = false
         }
         applyBoxBorder(l, s, border, width: s.borderWidth, radii: radii, needsPath: shape != nil)
@@ -914,6 +913,8 @@ extension Renderer {
                     LoomCaptureMask.setRequest(nil, on: l)
                     l.mask = mask
                     self.applyMask(l, e.style)
+                    self.applyBox(l, e, LoomEffectSublayers(l), e.style)
+                    if let host = l.surface?.maskHost { LoomCaptureMask.install(host, on: l) }
                 }
                 return
             }
