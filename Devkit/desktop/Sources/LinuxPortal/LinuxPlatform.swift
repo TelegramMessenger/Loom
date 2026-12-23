@@ -17,7 +17,9 @@ public final class LinuxPlatform: PlatformServicing {
     public let input: PlatformInput
     public let mediaControls: PlatformMediaControls
     private let fallbackSearchIndex: PlatformSearchIndex
-    public let searchIndex: PlatformSearchIndex
+    private let searchLock = NSLock()
+    private var search: GnomeSearchProvider?
+    public var searchIndex: PlatformSearchIndex { searchLock.withLock { search ?? fallbackSearchIndex } }
     public let location: PlatformLocation
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
@@ -40,7 +42,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, control: HostWindowControl = HostWindowControl(), searchIndex: PlatformSearchIndex? = nil) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, control: HostWindowControl = HostWindowControl()) {
         base = Platform.current
         cursor = HostCursor(over: base.cursor)
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace, processShell: HostPrograms(), deliver: HostMainQueue.async) } ?? base.workspace
@@ -53,7 +55,6 @@ public final class LinuxPlatform: PlatformServicing {
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil })
         mediaControls = media?.makeControls() ?? base.mediaControls
         fallbackSearchIndex = (base as? LinuxPlatform)?.fallbackSearchIndex ?? base.searchIndex
-        self.searchIndex = searchIndex ?? fallbackSearchIndex
         memoryPressure = HostMemoryPressure(LinuxMemoryPressure(bus: portal))
         let appearance = portal.map { PortalAppearance(bus: $0) }
         accessibility = appearance.map { LinuxAccessibility(source: PortalAccessibilitySource(appearance: $0), deliver: { $0() }) } ?? base.accessibility
@@ -80,7 +81,16 @@ public final class LinuxPlatform: PlatformServicing {
         LinuxIdleTime(isWaylandSession: isWaylandSession(environment), mutter: { UInt64(exactly: loom_idle_mutter()) }, screenSaver: { UInt32(exactly: loom_idle_screen_saver()) })
     }
 
+    private func reconfigureSearch(_ endpoint: (busName: String, objectPath: String)?) -> Bool {
+        searchLock.withLock {
+            guard endpoint != nil || search != nil else { return false }
+            search = HostSearchBus.install(endpoint)
+            return true
+        }
+    }
+
     @discardableResult public static func install(searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {
+        if let platform = Platform.current as? LinuxPlatform, platform.reconfigureSearch(searchProvider) { return true }
         let portal = HostPortalBus.connect()
         let notifications = HostNotificationBus.connect()
         let monitors = HostMonitors.connect()
@@ -93,8 +103,9 @@ public final class LinuxPlatform: PlatformServicing {
         let idle = systemIdleTime()
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        let search = HostSearchBus.install(searchProvider)
-        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, searchIndex: search))
+        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer)
+        platform.search = HostSearchBus.install(searchProvider)
+        Platform.install(platform)
         return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil
     }
 }

@@ -10,10 +10,30 @@ final class SearchTests: XCTestCase {
         let base = Platform.current
         defer { Platform.install(base) }
         LinuxPlatform.install()
-        XCTAssertFalse(Platform.current.searchIndex is GnomeSearchProvider)
+        let application = Platform.current.application, media = Platform.current.mediaControls
+        let fallback = Platform.current.searchIndex
+        XCTAssertFalse(fallback is GnomeSearchProvider)
         LinuxPlatform.install(searchProvider: (busName: "org.example.Occupied", objectPath: "/org/example/Search"))
-        LinuxPlatform.install(searchProvider: (busName: "org.example.Search", objectPath: "/org/example/Search"))
-        let index = Platform.current.searchIndex
+        weak var replaced = Platform.current.searchIndex
+        let endpoint = (busName: "org.example.Search", objectPath: "/org/example/Search")
+        LinuxPlatform.install(searchProvider: endpoint)
+        XCTAssertNil(replaced)
+        weak var published = Platform.current.searchIndex
+        try exercise(driver, index: Platform.current.searchIndex)
+        LinuxPlatform.install()
+        XCTAssertNil(published)
+        XCTAssertTrue(Platform.current.searchIndex === fallback)
+        try drive(driver, "disabled")
+
+        LinuxPlatform.install(searchProvider: endpoint)
+        try drive(driver, "empty")
+        LinuxPlatform.install()
+        try drive(driver, "disabled")
+        XCTAssertTrue(Platform.current.application === application)
+        XCTAssertTrue(Platform.current.mediaControls === media)
+    }
+
+    private func exercise(_ driver: String, index: PlatformSearchIndex) throws {
         let image = try XCTUnwrap(PlatformImage(width: 1, height: 1, pixels: PlatformPixels(premultipliedRGBA: Data([1, 2, 3, 255]))))
         let publisher = PlatformSearchPublisher(index: index)
         publisher.hide([])
@@ -33,9 +53,6 @@ final class SearchTests: XCTestCase {
 
         try drive(driver, "search")
         XCTAssertEqual(requests, [.open(id: "1", terms: ["ali", "fr"]), .search(terms: ["alice"]), .search(terms: ["work", "group"])])
-        LinuxPlatform.install()
-        XCTAssertFalse(Platform.current.searchIndex is GnomeSearchProvider)
-        try drive(driver, "disabled")
     }
 
     private func drive(_ driver: String, _ step: String) throws {
