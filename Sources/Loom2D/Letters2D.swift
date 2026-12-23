@@ -3,11 +3,6 @@ import LoomCore
 import LoomUI
 
 extension LoomPhysicsPlugin {
-    static func isLetters(_ body: Value) -> Bool {
-        guard case let .record(r) = body else { return false }
-        return r["letters"]?.isTruthy == true
-    }
-
     public var activeLetterSets: Int { letterSets.count }
 
     public var letterBodies: Int { letterSets.reduce(0) { $0 + $1.ids.count } }

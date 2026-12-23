@@ -4,7 +4,7 @@ import LoomGame
 import LoomUI
 import LoomSIMD
 
-final class LoomGame2D {
+final class LoomGame2D: LoomGameRules2D {
     struct Sprite {
         unowned let element: Element
         var spec: Value
@@ -59,19 +59,11 @@ final class LoomGame2D {
     static let maxChunkImages: [LoomTrust: Int] = [.untrusted: 48, .user: 160, .app: 512]
     static let chunkDrawsPerFrame = 6
 
-    var clock = LoomFixedClock(hz: 120)
-    var tickEvery = Int.max
-    var fixedTicking = false
-    var declaredLayers: [String] = []
-    var layerNames: [String] = []
-    var worldSize: CGSize?
     var camera: P2Camera?
     var rig = LoomCameraRig()
     var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
     var cameraZoomShown: CGFloat = 1
     var cameraSizeShown = CGSize.zero
-    var controllers: [P2Controller] = []
-    private var controllerIndices: [Int32: Int] = [:]
     var sprites: [Sprite] = []
     var spriteIndex: [ObjectIdentifier: Int] = [:]
     var tilemaps: [Tilemap] = []
@@ -84,63 +76,16 @@ final class LoomGame2D {
     }
     var crops: [String: TileCrops] = [:]
     var loading: [String: LoomImageRequest] = [:]
-    var heldKeys: Set<String> = []
-    var notes: [(String, [Value])] = []
     var frame = 0
     let pathfinder = LoomGridPathfinder()
     var pathScratch: [SIMD2<Int32>] = []
 
-    var wantsClock: Bool {
-        !controllers.isEmpty || fixedTicking || sprites.contains { $0.playing && $0.animator.speed > 0 && !$0.animator.finished && $0.sheet.clips.indices.contains($0.animator.clip) && $0.sheet.clips[$0.animator.clip].fps > 0 } || (camera != nil && !rig.settled)
-    }
-
-    func bits(_ v: Value?) -> UInt32? {
-        LoomGameValues.layerBits(v, names: &layerNames, limit: 29)
-    }
-
-    func controllerIndex(_ body: Int32) -> Int? {
-        controllerIndices[body]
-    }
-
-    func setController(_ controller: P2Controller) {
-        if let index = controllerIndices[controller.body] {
-            controllers[index] = controller
-        } else {
-            controllerIndices[controller.body] = controllers.count
-            controllers.append(controller)
-        }
-    }
-
-    func removeController(_ body: Int32) {
-        guard let index = controllerIndices.removeValue(forKey: body) else { return }
-        controllers.remove(at: index)
-        for shifted in index..<controllers.count {
-            controllerIndices[controllers[shifted].body] = shifted
-        }
+    override var wantsClock: Bool {
+        super.wantsClock || sprites.contains { $0.playing && $0.animator.speed > 0 && !$0.animator.finished && $0.sheet.clips.indices.contains($0.animator.clip) && $0.sheet.clips[$0.animator.clip].fps > 0 } || (camera != nil && !rig.settled)
     }
 }
 
 extension LoomPhysicsPlugin {
-    func applyGameConfig(_ r: LoomRecord?) {
-        let g = game
-        let declared = (r?["layers"]?.asList ?? []).prefix(29).compactMap { $0.asString }
-        if declared != g.declaredLayers {
-            g.declaredLayers = declared
-            g.layerNames = declared
-        }
-        g.clock.setHz(Int(config.hz.rounded()))
-        let timeScale = r?["timeScale"]?.asDouble ?? 1
-        let bounded = view?.trust == .untrusted || view?.effectBudget != nil
-        g.clock.setTimeScale(bounded ? min(1, timeScale) : timeScale)
-        g.clock.maxSteps = min(view?.effectBudget?.stepsPerFrame ?? 16, LoomPhysicsPlugin.maxStepsPerFrame * max(1, Int(g.clock.timeScale.rounded(.up))))
-        let cap = Loom2D.maxTicksPerSecond[view?.trust ?? .untrusted] ?? 15
-        let wanted = min(r?["tickHz"]?.asDouble ?? 60, cap)
-        g.tickEvery = LoomFixedClock.ticksEvery(hz: g.clock.hz, tickHz: wanted)
-        g.fixedTicking = handlers.contains("fixedTick")
-        g.worldSize = P2Spec.worldSize(r?["world"])
-        applyCameraConfig(r?["camera"])
-    }
-
     func applyCameraConfig(_ v: Value?) {
         let g = game
         guard let v, v != .null else {
@@ -181,8 +126,6 @@ extension LoomPhysicsPlugin {
         guard let cam = game.camera, !game.cameraShown.x.isNaN else { return nil }
         return P2CameraView(center: game.cameraShown, size: containerSize, zoom: cam.zoom)
     }
-
-    var boundsSize: CGSize { game.worldSize ?? containerSize }
 
     func cameraTargetPoint() -> CGPoint? {
         guard let cam = game.camera else { return nil }
@@ -240,8 +183,6 @@ extension LoomPhysicsPlugin {
         LoomLayerTransaction.actionsDisabled = wasDisabled
     }
 
-    func contentPoint(_ q: CGPoint) -> CGPoint { cameraView?.content(q) ?? q }
-
     func shownPoint(_ p: V2) -> V2 { cameraView?.shown(p) ?? p }
 
     func contentTransformHere(for element: Element) -> CGAffineTransform? {
@@ -251,26 +192,6 @@ extension LoomPhysicsPlugin {
     }
 
     func visibleRect() -> CGRect { cameraView?.visible ?? CGRect(origin: .zero, size: containerSize) }
-
-    func addController(body: Int32, element e: Element, spec r: LoomRecord, size: CGSize) {
-        game.setController(P2Controller(body: body, id: e.style.id, spec: r, size: size, scale: config.scale, position: world.position(body),
-                                        category: game.bits(r["layer"]) ?? LoomPhysicsMaterial.bits(r["category"], default: 1),
-                                        mask: game.bits(r["collidesWith"]) ?? LoomPhysicsMaterial.bits(r["mask"], default: .max)))
-    }
-
-    func stepControllers(_ h: Float) {
-        let held = P2Controller.input(held: game.heldKeys)
-        for i in game.controllers.indices where world.isValid(game.controllers[i].body) {
-            game.controllers[i].step(h, held: held, in: world)
-            let c = game.controllers[i]
-            if c.state.landed, handlers.contains("land"), game.notes.count < LoomPhysicsPlugin.maxEventsPerFrame {
-                game.notes.append(("land", [.string(c.id), .double(Double((c.state.landingSpeed * config.scale).rounded()))]))
-            }
-            if c.state.jumped, handlers.contains("jump"), game.notes.count < LoomPhysicsPlugin.maxEventsPerFrame {
-                game.notes.append(("jump", [.string(c.id)]))
-            }
-        }
-    }
 
     func syncSprite(_ e: Element) -> Bool {
         let key = ObjectIdentifier(e)
@@ -298,7 +219,7 @@ extension LoomPhysicsPlugin {
 
     func admitsSprite(_ sheet: LoomSpriteSheet, _ art: LoomPixelArt?) -> Bool {
         let caps = view?.effectBudget?.continuous ?? LoomContinuousBudget.plugin
-        let all = worlds
+        let all = peers
         let shown = all.reduce(0) { $0 + $1.game.sprites.count }
         let frames = sheet.clips.reduce(0) { $0 + $1.frames.count }
         guard let art, art.width * art.height <= caps.spritePixels, frames <= caps.spriteFrames, shown < caps.sprites else {
@@ -642,13 +563,6 @@ extension LoomPhysicsPlugin {
         for b in bodies where b.dynamic { world.wake(b.id) }
     }
 
-    func tileSensorID(_ shape: Int32, _ body: Int32) -> String? {
-        guard let i = game.tileBodies[body], i < game.tilemaps.count else { return nil }
-        let u = Int(world.shapeUserData(shape))
-        if u > 0, u <= game.tilemaps[i].triggers.count { return game.tilemaps[i].triggers[u - 1] }
-        return game.tilemaps[i].element?.style.id
-    }
-
     func cullTilemaps() {
         for i in game.tilemaps.indices { cullTilemap(i) }
     }
@@ -835,18 +749,7 @@ extension LoomPhysicsPlugin {
 
 
     func performGame(_ name: String, _ args: [Value]) -> Bool {
-        let s = config.scale
-        func controller() -> Int? { args.first?.asString.flatMap { body(named: $0) }.flatMap { game.controllerIndex(bodies[$0].id) } }
         switch name {
-        case "p2d.input":
-            guard let i = controller() else { return true }
-            game.controllers[i].input = LoomPlatformerInput(move: max(-1, min(1, args.finiteFloat(at: 1) ?? 0)), jump: args.count > 2 && args[2].isTruthy, down: args.count > 3 && args[3].isTruthy)
-            world.wake(game.controllers[i].body)
-        case "p2d.velocity", "p2d.push":
-            guard let i = controller(), let x = args.finiteFloat(at: 1), let y = args.finiteFloat(at: 2) else { return false }
-            let v = V2(max(-20_000, min(20_000, x)), max(-20_000, min(20_000, y))) / s
-            game.controllers[i].state.velocity = name == "p2d.push" ? game.controllers[i].state.velocity + v : v
-            if game.controllers[i].state.velocity.y < 0 { game.controllers[i].state.grounded = false }
         case "p2d.play":
             guard let id = args.first?.asString, let clip = args.count > 1 ? args[1].asString : nil else { return true }
             for i in game.sprites.indices where game.sprites[i].element.style.id == id {
@@ -870,15 +773,10 @@ extension LoomPhysicsPlugin {
 
     func queryGame(_ name: String, _ args: [Value]) -> Value? {
         switch name {
-        case "p2d.controller":
-            guard let id = args.first?.asString, let b = body(named: id), let i = game.controllerIndex(bodies[b].id) else { return .null }
-            return game.controllers[i].record(in: world, scale: config.scale)
         case "p2d.camera":
             guard game.camera != nil else { return .null }
             let r = visibleRect()
             return .record(LoomRecord(pairs: [("x", .double(Double(r.minX))), ("y", .double(Double(r.minY))), ("w", .double(Double(r.width))), ("h", .double(Double(r.height)))]))
-        case "p2d.time":
-            return .double((game.clock.time * 10_000).rounded() / 10_000)
         case "p2d.path":
             guard let x1 = args.finiteDouble(at: 0), let y1 = args.finiteDouble(at: 1), let x2 = args.finiteDouble(at: 2), let y2 = args.finiteDouble(at: 3) else { return .null }
             return path(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), diagonal: args.count > 4 ? args[4].isTruthy : true)
@@ -892,11 +790,6 @@ extension LoomPhysicsPlugin {
         }
     }
 
-    func layerMask(_ args: [Value], _ i: Int) -> UInt32 {
-        guard i < args.count, args[i] != .null else { return ~UInt32(0x4000_0000) }
-        return (game.bits(args[i]) ?? .max) & ~UInt32(0x4000_0000)
-    }
-
 
     func renderGame(_ alpha: Float) {
         applyCamera(alpha)
@@ -904,14 +797,4 @@ extension LoomPhysicsPlugin {
         if !game.tilemaps.isEmpty { cullTilemaps() }
     }
 
-    func dispatchGameNotes(_ view: LoomView) {
-        guard !game.notes.isEmpty else { return }
-        let notes = game.notes
-        game.notes.removeAll(keepingCapacity: true)
-        for (name, args) in notes { _ = view.handle(name, args) }
-    }
-
-    func runFixedTick(_ view: LoomView) {
-        _ = view.handle("fixedTick", [.double(Double(game.tickEvery) / Double(game.clock.hz))])
-    }
 }

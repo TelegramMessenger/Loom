@@ -35,6 +35,7 @@ public final class LayoutEngine {
     private var storedPlaceCount = 0
     private var storedArrangeCount = 0
     public var placeCount: Int { storedPlaceCount }
+    public private(set) var moveCount = 0
     public var arrangeCount: Int { storedArrangeCount }
     public var scale: CGFloat = 2
     public var interfaceScale: CGFloat = 1
@@ -582,6 +583,7 @@ public final class LayoutEngine {
 
     @inline(__always)
     private func markMoved(_ e: Element, to origin: CGPoint) {
+        moveCount &+= 1
         noteMove(e, to: origin)
         e.dirty.insert(.moved)
         touch(e)

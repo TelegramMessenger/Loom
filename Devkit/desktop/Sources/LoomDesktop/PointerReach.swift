@@ -32,13 +32,13 @@ extension Painter {
         if look.skipped { return .nowhere }
         let inner = !child.hasChildren || look.bounded ? Area.nowhere : reach(of: child, look)
         if child.kind.isTransparent { return inner }
-        if cubes.rest(child) != nil { return .everywhere }
+        if look.holdsBody || cubes.rest(child) != nil { return .everywhere }
         let frame = child.frame, own = Area(CGRect(origin: .zero, size: frame.size)).joined(inner)
         guard look.moves(child) else {
             let x = frame.origin.x.native, y = frame.origin.y.native
             return Area(left: own.left + x, top: own.top + y, right: own.right + x, bottom: own.bottom + y)
         }
-        let outer = Self.pose(child).area(own.rect)
+        let outer = Self.pose(child, nil).area(own.rect)
         return outer.width.isFinite && outer.height.isFinite ? outer : .everywhere
     }
 }
