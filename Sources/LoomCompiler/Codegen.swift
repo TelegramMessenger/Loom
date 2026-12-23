@@ -2397,7 +2397,7 @@ struct Codegen {
                 props.append(Prop(k, value))
             }
         }
-        if m.args.isEmpty {
+        if m.args.isEmpty || m.name == "fillWidth" || m.name == "fillHeight" {
             switch m.name {
             case "border": props.append(Prop(.borderWidth, .constant(1))); props.append(Prop(.borderColor, .constant("separator")))
             case "grow", "fill", "flexible":
