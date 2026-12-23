@@ -1946,7 +1946,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let moved = result.steps.last?.targetID ?? scrollRouter.ownerID
         glideOwner = GlideOwner(of: moved, in: elements, field: editor?.id == moved ? editor?.field : nil)
-        if precise, parent == nil, result.lockedAxis == .vertical, abs(result.unconsumed) > 1e-6 { stretchEdge(p, by: -result.unconsumed) }
+        if precise, parent == nil, result.lockedAxis == .vertical, abs(result.unconsumed) > ElasticEdge.smallestPull { stretchEdge(p, by: -result.unconsumed) }
         if !result.steps.isEmpty || (parent == nil && pointerChanged) { hoverAfterScroll(p) }
         return turnsTitles || !result.steps.isEmpty
     }

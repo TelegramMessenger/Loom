@@ -4,6 +4,7 @@ import LoomCore
 
 struct ElasticEdge {
     static let longestHold = 2.0
+    static let smallestPull = 0.01
     private static let give = 0.55
     private static let pace = 12.5
 

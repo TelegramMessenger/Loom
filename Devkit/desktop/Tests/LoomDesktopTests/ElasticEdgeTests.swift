@@ -7,6 +7,14 @@ final class ElasticEdgeTests: XCTestCase {
     private let size = CGSize(width: 200, height: 200)
     private let point = CGPoint(x: 100, y: 50)
     private var now = 0.0
+    private var usual = false
+
+    override func setUp() {
+        usual = Screen.endsScrollAtRest
+        Screen.endsScrollAtRest = false
+    }
+
+    override func tearDown() { Screen.endsScrollAtRest = usual }
 
     private func open(_ source: String) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
@@ -154,12 +162,23 @@ final class ElasticEdgeTests: XCTestCase {
     }
 
     func testAnEdgeLetsGoAtRestWhereNoLiftArrives() throws {
-        let usual = Screen.endsScrollAtRest
-        defer { Screen.endsScrollAtRest = usual }
         Screen.endsScrollAtRest = true
         let screen = try open(page(1000))
         pull(screen, 100)
         for _ in 0..<15 { frame(screen, after: 0.1) }
         XCTAssertEqual(try offset(screen), 0)
+    }
+
+    func testARestTooSmallToSeeLeavesTheOtherEdgeAlone() throws {
+        Screen.endsScrollAtRest = true
+        let screen = try open(page(500))
+        pull(screen, -400)
+        XCTAssertEqual(try offset(screen), 300 + stretch(100), accuracy: 0.01)
+        frame(screen, after: 1)
+        now += 0.0005
+        screen.scroll(point, dx: 0, dy: 400, precise: true)
+        XCTAssertEqual(try offset(screen), 0)
+        pull(screen, 0.5)
+        XCTAssertEqual(try offset(screen), -stretch(0.5), accuracy: 0.001)
     }
 }
