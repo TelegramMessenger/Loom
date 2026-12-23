@@ -29,6 +29,8 @@ extension LoomFont {
     package func draw(_ glyph: CGGlyph, at point: CGPoint, in context: CGContext) {
         CTFontDrawGlyphs(self, [glyph], [point], 1, context)
     }
+
+    package func outline(of glyph: CGGlyph) -> CGPath? { CTFontCreatePathForGlyph(self, glyph, nil) }
 }
 
 extension CTLine: LoomLineGeometry, LoomFlowLine {
@@ -76,7 +78,6 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
 
     package var directionRuns: [LoomLineRun] {
         runs.map { run in
-            let range = CTRunGetStringRange(run)
             var extent: LoomLineExtent?
             if CTRunGetGlyphCount(run) > 0 {
                 var origin = CGPoint.zero
@@ -84,7 +85,7 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
                 let width = CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
                 extent = LoomLineExtent(minX: origin.x, maxX: origin.x + width)
             }
-            return LoomLineRun(range: NSRange(location: range.location, length: range.length), extent: extent,
+            return LoomLineRun(range: run.characterRange, extent: extent,
                                isRightToLeft: CTRunGetStatus(run).contains(.rightToLeft),
                                isToken: (CTRunGetAttributes(run) as NSDictionary)[Self.tokenKey.rawValue as NSString] != nil)
         }
@@ -273,10 +274,20 @@ extension CTFont {
     }
 }
 
-extension CTRun: LoomGlyphRun {
+extension CTRun: LoomGlyphRun, LoomClusteredRun {
     package var characterRange: NSRange {
         let range = CTRunGetStringRange(self)
         return NSRange(location: range.location, length: range.length)
+    }
+
+    package var stringIndices: [Int] {
+        var indices = [CFIndex](repeating: 0, count: glyphCount)
+        CTRunGetStringIndices(self, CFRange(location: 0, length: 0), &indices)
+        return indices
+    }
+
+    package func imageBounds(of glyphs: Range<Int>, in context: CGContext) -> CGRect {
+        CTRunGetImageBounds(self, context, CFRange(location: glyphs.lowerBound, length: glyphs.count))
     }
 
     package var glyphCount: Int { CTRunGetGlyphCount(self) }
