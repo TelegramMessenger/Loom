@@ -104,6 +104,26 @@ final class HostedArtworkTests: XCTestCase {
         host.wantsLayer = true
         ghost.attach(to: host)
         XCTAssertTrue(ghost.layer.superlayer === host.layer)
+        XCTAssertFalse(ghost.motion("rise", in: host).flippedParent)
+        XCTAssertTrue(ghost.motion("rise", in: NSTextView()).flippedParent)
+        ghost.pose(y: 3, scale: 0.5)
+        XCTAssertTrue(CATransform3DEqualToTransform(ghost.layer.transform, CATransform3DScale(CATransform3DMakeTranslation(0, 3, 0), 0.5, 0.5, 1)))
+    }
+
+    func testTextGhostPicturesDrawWithTheirOwnContext() throws {
+        for flipped in [true, false] {
+            var seen: Bool?
+            let image = try XCTUnwrap(LoomRaster.text(size: CGSize(width: 4, height: 4), scale: 1, flipped: flipped) {
+                seen = NSGraphicsContext.current?.isFlipped
+                NSColor.red.setFill()
+                CGRect(x: 0, y: 0, width: 4, height: 2).fill()
+            })
+            XCTAssertEqual(seen, flipped)
+            let pixels = NSBitmapImageRep(cgImage: image)
+            XCTAssertEqual(pixels.colorAt(x: 1, y: 0)?.alphaComponent, flipped ? 1 : 0)
+            XCTAssertEqual(pixels.colorAt(x: 1, y: 3)?.alphaComponent, flipped ? 0 : 1)
+        }
+        XCTAssertNil(NSGraphicsContext.current)
     }
 
     func testModalSourceKeepsTheCurrentOneForAForeignHost() {

@@ -1,4 +1,6 @@
-import AppKit
+import Foundation
+import LoomCore
+import LoomCoreAnimationCA
 
 public final class LoomTextGhost {
     let layer = SimpleLayer()
@@ -7,7 +9,7 @@ public final class LoomTextGhost {
     public private(set) var image: CGImage?
 
     public init(_ image: CGImage? = nil, frame: CGRect = .zero, scale: CGFloat = 0, tint: CGColor? = nil, blurs: Bool = false, name: String? = nil) {
-        let place: (CALayer, CGRect) -> Void = {
+        let place: (SimpleLayer, CGRect) -> Void = {
             $0.frame = $1
             if scale > 0 { $0.contentsScale = scale }
         }
@@ -46,13 +48,13 @@ public final class LoomTextGhost {
         didSet { if blur != nil { layer.setValue(blurRadius, forKeyPath: "filters.gaussianBlur.inputRadius") } }
     }
 
-    public func attach(to host: NSView, below other: LoomTextGhost? = nil) {
-        guard let parent = host.layer else { return }
+    public func attach(to host: LoomHost, below other: LoomTextGhost? = nil) {
+        guard let parent = host.appKitView?.layer else { return }
         if let other, other.layer.superlayer === parent { parent.insertSublayer(layer, below: other.layer) } else { parent.addSublayer(layer) }
     }
 
     public func pose(y: Double, scale: Double) {
-        layer.transform = CATransform3DScale(CATransform3DMakeTranslation(0, CGFloat(y), 0), CGFloat(scale), CGFloat(scale), 1)
+        layer.setAffineTransform(CGAffineTransform(a: CGFloat(scale), b: 0, c: 0, d: CGFloat(scale), tx: 0, ty: CGFloat(y)))
     }
 
     public func mark(_ image: CGImage) {
@@ -66,18 +68,15 @@ public final class LoomTextGhost {
         layer.frame = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
     }
 
-    public func motion(_ carrier: String, in host: NSView) -> LoomKeyframePlayer.Target {
-        .play(carrier, on: layer, flippedParent: host.isFlipped)
+    public func motion(_ carrier: String, in host: LoomHost) -> LoomKeyframePlayer.Target {
+        .play(carrier, on: layer, flippedParent: host.appKitView?.isFlipped ?? false)
     }
 }
 
 public extension LoomRaster {
     static func text(size: CGSize, scale: CGFloat, space: CGColorSpace? = nil, flipped: Bool = true, draw: () -> Void) -> CGImage? {
         image(in: CGRect(origin: .zero, size: size), scale: scale, flipped: flipped, space: space ?? CGColorSpaceCreateDeviceRGB()) { context in
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: flipped)
-            draw()
-            NSGraphicsContext.restoreGraphicsState()
+            _ = LoomContextInk.drawing(in: context, flipped: flipped, draw)
         }
     }
 }
