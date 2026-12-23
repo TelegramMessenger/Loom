@@ -467,7 +467,7 @@ struct LoomTiledParser {
                 guard let property = entry as? Object, let name = try string(property, "name") else { throw LoomTilemapError("property must have a name") }
                 if let value = property["value"] {
                     if let text = value as? String, text.utf8.count > LoomTiled.maxString { throw LoomTilemapError("property \(name) is longer than \(LoomTiled.maxString) bytes") }
-                    result[name] = value
+                    result[name] = property["type"] as? String == "color" ? color(value) : value
                 }
             }
         } else if let dictionary = raw as? Object {
@@ -481,6 +481,12 @@ struct LoomTiledParser {
             throw LoomTilemapError("properties must be an array")
         }
         return result
+    }
+
+    static func color(_ value: Any) -> Any {
+        guard let text = value as? String, text.utf8.count == 9, text.hasPrefix("#") else { return value }
+        let digits = text.dropFirst()
+        return "#\(digits.dropFirst(2))\(digits.prefix(2))"
     }
 
     static func lastPathComponent(_ path: String) -> String {
