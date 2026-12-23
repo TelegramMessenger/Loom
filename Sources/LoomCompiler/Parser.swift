@@ -37,6 +37,7 @@ struct Parser {
     let recordsViewSpans: Bool
     var spans: [Int: Int] = [:]
     var nameOffsets: [Int] = []
+    var valueOffsets: [Int] = []
     var imports: Set<String> = []
     var moduleAliases: Set<String> = []
     var enumNames: Set<String> = []
@@ -1118,6 +1119,7 @@ struct Parser {
     }
 
     private mutating func identifierExpression(_ name: String, _ l: Location) throws -> ExprAST {
+        if recordsViewSpans { valueOffsets.append(l.offset) }
         nextName()
         switch name {
         case "true": return .literal(.bool(true))

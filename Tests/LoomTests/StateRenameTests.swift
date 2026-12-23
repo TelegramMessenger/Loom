@@ -49,6 +49,28 @@ final class StateRenameTests: XCTestCase {
         }
     }
 
+    func testEventValuesKeepTheirName() throws {
+        let documents = [
+            ("hovering", ".onHover { hovering = hovering }", ".onHover { renamed = hovering }"),
+            ("focused", ".onFocus { if focused { focused = false } else { emit(\"left\", focused) } }", ".onFocus { if focused { renamed = false } else { emit(\"left\", focused) } }"),
+            ("phase", ".onSwipeDrag { phase = phase }", ".onSwipeDrag { renamed = phase }"),
+            ("oldValue", ".onChange { oldValue = newValue }", ".onChange { renamed = newValue }"),
+            ("oldValue", ".onChange(of: oldValue) { emit(\"was\", oldValue) }", ".onChange(of: renamed) { emit(\"was\", oldValue) }"),
+            ("dx", ".onDrag { dx = max(dx, 4) }.offset(x: dx)", ".onDrag { renamed = max(dx, 4) }.offset(x: renamed)"),
+        ]
+        for (name, modifiers, expected) in documents {
+            XCTAssertEqual(try rename(name, in: "state \(name) = 0\nText(\"a\")\(modifiers)"), "state renamed = 0\nText(\"a\")\(expected)")
+        }
+        let loop = "state from = 0\nVStack { for item in [1, 2] key item { Text(str(item)) }.onMove { from = from } }"
+        XCTAssertEqual(try rename("from", in: loop), "state renamed = 0\nVStack { for item in [1, 2] key item { Text(str(item)) }.onMove { renamed = from } }")
+    }
+
+    func testStateMixedWithAnEventValueRefusesTheRename() {
+        XCTAssertThrowsError(try rename("x", in: "state x = 0\nText(\"a\").onDrag { x += dx }"))
+        XCTAssertThrowsError(try LoomElementSource.edit("state last = 0\nText(\"a\").onDrag { emit(\"moved\", last, dx) }", ["op": "rename", "from": "last", "toName": "x"]))
+        XCTAssertNoThrow(try LoomElementSource.edit("state last = 0\nText(\"a\").onDrag { last = dx }", ["op": "rename", "from": "last", "toName": "x"]))
+    }
+
     func testEnumCasesKeepTheirName() throws {
         let source = "enum Tab { all, unread }\nstate unread = 3\nstate tab: Tab = .unread\nText(tab == Tab.unread ? str(unread) : \"\")"
         XCTAssertEqual(try rename("unread", in: source),

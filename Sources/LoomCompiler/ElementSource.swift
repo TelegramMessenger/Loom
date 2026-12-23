@@ -8,6 +8,7 @@ public struct LoomElementSource {
     let file: FileAST
     let spans: [Int: Int]
     let nameOffsets: Set<Int>
+    let valueOffsets: Set<Int>
 
     public init(_ source: String) throws {
         self.source = source as NSString
@@ -18,6 +19,7 @@ public struct LoomElementSource {
         file = try parser.file()
         spans = parser.spans
         nameOffsets = Set(parser.nameOffsets)
+        valueOffsets = Set(parser.valueOffsets)
     }
 
     struct Node {

@@ -254,13 +254,32 @@ extension LoomElementSource {
               !tokens.contains(where: { $0.kind == .ident(new) }) else { throw problem("Unknown state, shadowing or name conflict") }
         let declared = declaredNameOffsets()
         var changes = [(Range<Int>, String)]()
+        var events = [Set<String>()]
         for (index, token) in tokens.enumerated() {
+            if token.kind == .symbol("{") { events.append(events[events.count - 1].union(eventValues(at: index))) }
+            if token.kind == .symbol("}") { events.removeLast() }
             if try interpolation(token, refersTo: old) { throw problem("Rename would leave an interpolation unresolved") }
             guard index > 0, index + 1 < tokens.count, nameOffsets.contains(token.loc.offset), !declared.contains(token.loc.offset), refers(to: old, tokens, at: index) else { continue }
-            guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") else { throw problem("Shadowed binding") }
+            let passed = events[events.count - 1], isValue = valueOffsets.contains(token.loc.offset)
+            if isValue, passed.contains(old) { continue }
+            let isRead = isValue || ["+=", "-=", "*=", "["].contains { tokens[index + 1].kind == .symbol($0) }
+            guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let"),
+                  !isRead || passed.isDisjoint(with: [old, new]) else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }
         return try replace(changes)
+    }
+
+    private func eventValues(at brace: Int) -> Set<String> {
+        var head = brace - 1, depth = 0
+        while head > 0, depth > 0 || tokens[head].kind == .symbol(")") || tokens[head].kind == .symbol("(") {
+            if tokens[head].kind == .symbol(")") { depth += 1 } else if tokens[head].kind == .symbol("("), depth > 0 { depth -= 1 }
+            head -= 1
+        }
+        guard head > 0, tokens[head - 1].kind == .symbol("."), case let .ident(event) = tokens[head].kind else { return [] }
+        let watchesValue = event == "onChange" && head + 1 < brace && tokens[head + 2].kind == .ident("of")
+        let scope = Codegen(file: file, includesSourceMap: false).actionScope(watchesValue ? .onChangeOf : Codegen.actionKey(event), Scope(parent: nil))
+        return Set(scope.locals.keys).union(event == "onSwipeDrag" ? Codegen.swipeDragFields : [])
     }
 
     private func declaredNameOffsets() -> Set<Int> {
