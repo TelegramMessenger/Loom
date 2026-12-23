@@ -149,6 +149,7 @@ final class PaintOnlyTextTests: XCTestCase {
             Text("שלום עולם").strikethrough().strikeStyle("legacy").id("all")
             Text("שלום abc").strikethrough().strikeStyle("legacy").id("mixed")
             Text { Span("שלום "); Span("עולם").strikethrough() }.strikeStyle("legacy").id("last")
+            Text { Span("a "); Span("b").strikethrough().color(.accent) }.strikeStyle("legacy").id("coloured")
         }
         """)
         for id in ["all", "mixed"] {
@@ -156,6 +157,8 @@ final class PaintOnlyTextTests: XCTestCase {
             let width = LoomTypesetter.lineWidth(try XCTUnwrap(whole.lines.first))
             XCTAssertGreaterThan(CGFloat(try legacyStrikeColumns(whole).count), width - 2, id)
         }
+
+        XCTAssertEqual(try box(view, "coloured").legacyStrikes.map(\.color), [view.theme.colors["accent"]])
 
         let last = try box(view, "last")
         let line = try XCTUnwrap(last.lines.first)

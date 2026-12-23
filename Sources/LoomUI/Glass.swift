@@ -444,7 +444,7 @@ extension Renderer {
         }
         let material = LoomLegacyGlassMaterial(v, cornerRadius: e.style.cornerRadius, themeIsDark: theme.isDark)
         var tint = material.tint.map { Renderer.glassTint($0, theme: theme) } ?? theme.color(ColorRef(.string("card")), default: "card")
-        if let alpha = material.tintAlpha { tint = tint.copy(alpha: alpha) ?? tint }
+        if let alpha = material.tintAlpha { tint = LoomTheme.faded(tint, to: alpha) }
         let srgb = tint.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil) ?? tint
         let border = LoomTheme.rgb(material.border.rgb, material.border.alpha)
         let key = material.key(tintComponents: srgb.components ?? [], shaped: !e.style.pathData.isEmpty)
