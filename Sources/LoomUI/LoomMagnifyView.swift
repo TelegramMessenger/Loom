@@ -63,6 +63,7 @@ public final class LoomMagnifyView: NSView {
     }
 
     public func resetMagnify() {
+        cancelSmart()
         model.reset()
         contentView.frame = model.centered(in: canvas)
     }

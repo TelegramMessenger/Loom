@@ -161,4 +161,24 @@ final class MagnifyTests: XCTestCase {
         view.mouseUp(with: try mouse(.leftMouseUp, view, NSPoint(x: 100, y: 25)))
         XCTAssertEqual(content.frame.origin, NSPoint(x: -90, y: -45))
     }
+
+    private func wait(_ seconds: Double) {
+        let settled = expectation(description: "reports settled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { settled.fulfill() }
+        wait(for: [settled], timeout: seconds + 2)
+    }
+
+    func testAResetDropsTheSizeOfTheContentBeforeIt() throws {
+        let (view, _, window) = make()
+        defer { window.close() }
+        var sizes: [NSSize] = []
+        view.onSmartSize = { sizes.append($0) }
+        view.smartMagnify(with: try mouse(.leftMouseDown, view, NSPoint(x: 120, y: 80)))
+        view.swapView(NSView(frame: .zero))
+        wait(0.4)
+        XCTAssertEqual(sizes, [])
+        view.smartMagnify(with: try mouse(.leftMouseDown, view, NSPoint(x: 120, y: 80)))
+        wait(0.4)
+        XCTAssertEqual(sizes, [NSSize(width: 320, height: 200)])
+    }
 }
