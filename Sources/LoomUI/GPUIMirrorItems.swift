@@ -25,11 +25,6 @@ struct GPUIQuad: Equatable {
     var shadow = GPUIShadow()
 }
 
-struct GPUIStop: Equatable {
-    var location: Float
-    var color: UInt32
-}
-
 struct GPUIGradient: Equatable {
     enum Kind: Equatable { case linear, radial, sweep }
     var kind = Kind.linear
