@@ -554,6 +554,30 @@ final class BoxModelTests: XCTestCase {
         }
     }
 
+    func testAspectOfAShapeDoesNotDependOnTheOfferedHeight() throws {
+        let root = try layout("""
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                Rect().fillWidth().aspect(2).id("cover")
+                Rect().aspect(4).id("banner")
+            }.frame(height: 300)
+            HStack(spacing: 0) {
+                Rect().grow().aspect(2).id("preview")
+                Rect().frame(height: 150).grow()
+            }
+            VStack(spacing: 0) { Rect().grow().aspect(2).id("rest") }.frame(height: 40)
+            ZStack { Rect().fillWidth().fillHeight().aspect(2).id("filled") }.frame(height: 30)
+            LazyGrid(columns: 4, spacing: 0, cellHeight: 50) { Rect().aspect(1).id("cell") }
+        }
+        """, CGSize(width: 400, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "cover").frame, CGRect(x: 0, y: 0, width: 400, height: 200))
+        XCTAssertEqual(find(root, "banner").frame, CGRect(x: 0, y: 0, width: 400, height: 100))
+        XCTAssertEqual(find(root, "preview").frame, CGRect(x: 0, y: 25, width: 200, height: 100))
+        XCTAssertEqual(find(root, "rest").frame.size, CGSize(width: 400, height: 40))
+        XCTAssertEqual(find(root, "filled").frame.size, CGSize(width: 400, height: 30))
+        XCTAssertEqual(find(root, "cell").frame.size, CGSize(width: 100, height: 50))
+    }
+
     func testBoxPropertiesCompile() throws {
         let doc = try LoomCompiler.compile("""
         VStack {

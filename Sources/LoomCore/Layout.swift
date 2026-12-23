@@ -445,7 +445,7 @@ public final class LayoutEngine {
         if let fw = width { w = fw.isFinite ? fw : (p.width.isFinite ? p.width : w) } else if maxWidth == .infinity, p.width.isFinite { w = max(w, p.width) }
         if let fh = height { h = fh.isFinite ? fh : (p.height.isFinite ? p.height : h) } else if maxHeight == .infinity, p.height.isFinite { h = max(h, p.height) }
         if let a = e.storedStyle.aspect, a > 0 {
-            if height == nil, width != nil || content.height == 0 {
+            if height == nil, width != nil || content.height == 0 || takesOnlyOfferedHeight(e) {
                 h = min(max(w, e.storedStyle.minWidth ?? 0), maxWidth ?? .infinity) / a
             } else if width == nil, height != nil {
                 if let m = e.storedStyle.minHeight { h = max(h, m) }
@@ -469,6 +469,15 @@ public final class LayoutEngine {
         case .hstack?, .button?, .zstack?, .scroll?, .wrap?: return true
         case .vstack?: return (e.storedStyle.alignSelfValue.map { Align($0, axis: 0) } ?? e.layoutParent?.alignment(axis: 0)) != .stretch
         default: return false
+        }
+    }
+
+    private func takesOnlyOfferedHeight(_ e: Element) -> Bool {
+        guard e.kind == .rect || e.kind == .particles, e.storedStyle.maxHeight != .infinity else { return false }
+        switch e.layoutParentKind {
+        case .vstack: return e.storedStyle.grow <= 0
+        case .list: return false
+        default: return true
         }
     }
 
