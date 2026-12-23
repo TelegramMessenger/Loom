@@ -545,20 +545,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var baseLiveTheme: LoomTheme?
     #endif
 
-    private struct PresentationUpdate {
-        var theme: LoomTheme?
-        var rebuilds = false
-        var renders = false
-        var force = false
-    }
-
-    private var presentationUpdate: PresentationUpdate?
+    private var presentationUpdate: LoomPresentationUpdate<LoomTheme>?
     private var scrollOffsetsToPreserve: Set<ObjectIdentifier> = []
 
     public var preservesTextSelectionOnThemeChange = false
 
     public var theme: LoomTheme {
-        get { presentationUpdate?.theme ?? pendingTheme ?? tokenBase ?? appliedTheme }
+        get { presentationUpdate?.request?.theme ?? themeSchedule.waiting?.theme ?? tokenBase ?? appliedTheme }
         set { setTheme(newValue) }
     }
 
@@ -567,23 +560,22 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             changes()
             return
         }
-        presentationUpdate = PresentationUpdate()
+        presentationUpdate = LoomPresentationUpdate()
         changes()
         guard let pending = presentationUpdate else { return }
         presentationUpdate = nil
         let fullRenders = themeStats.full
-        if let theme = pending.theme {
-            setTheme(theme, force: true, rebuilds: pending.rebuilds, defersHidden: true)
+        if let request = pending.request {
+            setTheme(request.theme, force: request.force, rebuilds: request.rebuilds, defersHidden: true)
         }
-        if pending.renders, !pendingThemeForced, themeStats.full == fullRenders {
+        if pending.needsRender(waiting: themeSchedule.waiting, themeRendered: themeStats.full != fullRenders) {
             update(force: pending.force)
         }
     }
 
     private func setTheme(_ requested: LoomTheme, force: Bool = false, rebuilds: Bool = false, defersHidden: Bool = false) {
         if presentationUpdate != nil {
-            presentationUpdate?.theme = requested
-            if rebuilds { presentationUpdate?.rebuilds = true }
+            presentationUpdate?.add(requested, rebuilds: rebuilds)
             return
         }
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
@@ -599,18 +591,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let next = requested
         #endif
         themeStats.switches += 1
-        if !force, Self.isReplacingAppearance {
-            if pendingTheme == nil || themeUpdateScheduled { Self.afterAppearanceChange { [weak self] in self?.applyPendingTheme() } }
-            pendingTheme = next
-        } else if !force || defersHidden, (joinedWindow && window == nil) || isHiddenOrHasHiddenAncestor {
-            deferTheme(next, force: force, rebuilds: rebuilds)
-        } else {
-            let forced = force || pendingThemeForced
-            let rebuilt = rebuilds || pendingThemeRebuilds
-            pendingTheme = nil
-            pendingThemeForced = false
-            pendingThemeRebuilds = false
-            applyTheme(next, force: forced, rebuilds: rebuilt)
+        let moment = LoomThemeMoment(force: force, defersHidden: defersHidden, replacingAppearance: Self.isReplacingAppearance,
+                                     offScreen: (joinedWindow && window == nil) || isHiddenOrHasHiddenAncestor)
+        switch themeSchedule.add(LoomThemeRequest(next, force: force, rebuilds: rebuilds), at: moment) {
+        case .none:
+            break
+        case let .apply(request):
+            applyTheme(request)
+        case .waitForAppearance:
+            Self.afterAppearanceChange { [weak self] in self?.applyPendingTheme() }
+        case .waitForTurn:
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.themeSchedule.beginTurn()
+                self.applyPendingTheme()
+            }
         }
     }
 
@@ -675,13 +670,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     private var appliedTheme: LoomTheme
     let themeListeners = LoomThemeListeners()
-    private var pendingTheme: LoomTheme?
+    private var themeSchedule = LoomThemeSchedule<LoomTheme>()
     private var tokenBase: LoomTheme?
     private var tokens: LoomDocumentTokenState
     private var caretObserver: NSObjectProtocol?
-    private var pendingThemeForced = false
-    private var pendingThemeRebuilds = false
-    private var themeUpdateScheduled = false
     private(set) var joinedWindow = false
 
     public func replaceTheme(_ next: LoomTheme) {
@@ -693,30 +685,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         theme = context.theme
     }
 
-    private func deferTheme(_ next: LoomTheme, force: Bool, rebuilds: Bool) {
-        pendingTheme = next
-        if force { pendingThemeForced = true }
-        if rebuilds { pendingThemeRebuilds = true }
-        guard !themeUpdateScheduled else { return }
-        themeUpdateScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.themeUpdateScheduled = false
-            self.applyPendingTheme()
-        }
-    }
-
     private func applyPendingTheme() {
-        guard let next = pendingTheme else { return }
-        let force = pendingThemeForced, rebuilds = pendingThemeRebuilds
-        pendingTheme = nil
-        pendingThemeForced = false
-        pendingThemeRebuilds = false
-        applyTheme(next, force: force, rebuilds: rebuilds)
+        if let request = themeSchedule.take() { applyTheme(request) }
     }
 
     private func refreshAfterReveal(_ refresh: () -> Void) {
-        guard pendingTheme != nil, !isHiddenOrHasHiddenAncestor else {
+        guard themeSchedule.waiting != nil, !isHiddenOrHasHiddenAncestor else {
             refresh()
             return
         }
@@ -728,10 +702,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         CATransaction.commit()
     }
 
-    private func applyTheme(_ requested: LoomTheme, force: Bool = false, rebuilds: Bool = false) {
+    private func applyTheme(_ request: LoomThemeRequest<LoomTheme>) {
         tokens.read(from: runtime)
-        let next = requested.applyingDocumentTokens(runtime.document.meta, state: tokens.value)
-        tokenBase = LoomTheme.usesDocumentTokens(runtime.document.meta) ? requested : nil
+        let next = request.theme.applyingDocumentTokens(runtime.document.meta, state: tokens.value)
+        tokenBase = LoomTheme.usesDocumentTokens(runtime.document.meta) ? request.theme : nil
         let old = appliedTheme
         if let environment = runtime.environment as? ContextEnvironment {
             environment.theme = next
@@ -746,12 +720,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let resizedImages = textSystem.themedImagesResized(under: next)
         let readsImageSizes = runtime.readsImageSizes
-        if !force, resizedImages.isEmpty, !readsImageSizes {
-            let sameWallpaper = next.wallpaper == old.wallpaper && next.wallpaperPhase == old.wallpaperPhase && (!renderer.readsThemeWallpaper || (next.wallpaperProvider == nil && old.wallpaperProvider == nil))
-            if next.samePalette(old), next.hostTextContentFilter?.id == old.hostTextContentFilter?.id, sameWallpaper, renderer.screenWallpapers.count == 0 {
-                themeStats.skipped += 1
-                return
-            }
+        if LoomThemeChange.skips(force: request.force, resizesImages: !resizedImages.isEmpty || readsImageSizes,
+                                 sameWallpaper: next.wallpaper == old.wallpaper && next.wallpaperPhase == old.wallpaperPhase,
+                                 readsThemeWallpaper: renderer.readsThemeWallpaper, providesWallpaper: next.wallpaperProvider != nil || old.wallpaperProvider != nil,
+                                 sameLook: next.samePalette(old) && next.hostTextContentFilter?.id == old.hostTextContentFilter?.id,
+                                 hasScreenWallpaper: renderer.screenWallpapers.count > 0) {
+            themeStats.skipped += 1
+            return
         }
         appliedTheme = next
         defer {
@@ -760,7 +735,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         for element in resizedImages { element.invalidateLayout() }
         let change = LoomThemeChange(from: old, to: next)
-        switch change.step(sameIdentity: next.identity == old.identity, force: force, rebuilds: rebuilds) {
+        switch change.step(sameIdentity: next.identity == old.identity, force: request.force, rebuilds: request.rebuilds) {
         case .recolor:
             themeStats.recolored += 1
             if recolor() || !resizedImages.isEmpty { update(force: true) }
@@ -784,10 +759,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         themeStats.switches += 1
         let next = theme
-        pendingTheme = nil
-        pendingThemeForced = false
-        pendingThemeRebuilds = false
-        applyTheme(next, force: true, rebuilds: true)
+        _ = themeSchedule.take()
+        applyTheme(LoomThemeRequest(next, force: true, rebuilds: true))
     }
 
     private func recolor() -> Bool {
@@ -1958,8 +1931,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let force = requestedForce || frameSizeUpdateRequiresForce || renderer.rescaling
         frameSizeUpdateRequiresForce = false
         if presentationUpdate != nil {
-            presentationUpdate?.renders = true
-            if force { presentationUpdate?.force = true }
+            presentationUpdate?.render(force: force)
             return
         }
         listScrollWindow = nil
@@ -1970,7 +1942,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if !updating, tokens.isStale(in: runtime) {
-            applyTheme(tokenBase ?? appliedTheme)
+            applyTheme(LoomThemeRequest(tokenBase ?? appliedTheme))
         }
         let first = !committed
         let wasUpdating = updating
