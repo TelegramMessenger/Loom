@@ -239,6 +239,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         type.spoilers.time = time
         type.sweep()
         session.engine.scale = CGFloat(scale)
+        painter.dustLimit = runtime.trust == .untrusted ? 300 : nil
         painter.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]

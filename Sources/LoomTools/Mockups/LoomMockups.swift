@@ -1,6 +1,5 @@
 #if DEBUG
 import Foundation
-import ImageIO
 import LoomCore
 import LoomUI
 
@@ -229,7 +228,7 @@ public final class LoomMockupImages: LoomImageSource {
             }
             images.removeObject(forKey: key)
         }
-        let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        let image = (try? Data(contentsOf: url)).flatMap(LoomImageFile.decode)
         if let image, let stamp {
             let bytes = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
             if !bytes.overflow, bytes.partialValue <= images.totalCostLimit {

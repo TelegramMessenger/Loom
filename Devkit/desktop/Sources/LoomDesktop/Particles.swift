@@ -75,14 +75,18 @@ final class Particles {
 
     private static func number(_ v: Value, _ name: String) -> Double? { field(v, name)?.asFiniteDouble }
 
+    private static func image(_ e: Element) -> String {
+        e.kind == .particles ? e.style.image : ""
+    }
+
     private static func native(_ e: Element) -> Bool {
-        e.style.image.hasSuffix(".sks") || field(e.style.particles, "engine")?.text == "spritekit"
+        image(e).hasSuffix(".sks") || field(e.style.particles, "engine")?.text == "spritekit"
     }
 
     private static func shape(_ e: Element) -> Value {
-        guard case var .record(r) = e.style.particles else { return .list([e.style.particles, .string(e.style.image)]) }
+        guard case var .record(r) = e.style.particles else { return .list([e.style.particles, .string(image(e))]) }
         for key in ["playing", "x", "y", "width", "height"] { r[key] = nil }
-        return .list([.record(r), .string(e.style.image)])
+        return .list([.record(r), .string(image(e))])
     }
 
     private static func keys(_ v: Value, _ palette: Palette) -> [(at: Double, ink: Ink)] {
@@ -143,7 +147,7 @@ final class Particles {
                 cell.colorRange = n("colorRange", 0)
             }
             cell.keys = keys
-            names.append((Self.field(spec, "image") ?? Self.field(v, "image"))?.text ?? e.style.image)
+            names.append((Self.field(spec, "image") ?? Self.field(v, "image"))?.text ?? Self.image(e))
             sides.append(n("size", 8))
             return cell
         }
@@ -256,4 +260,13 @@ final class Particles {
         let emitting = playing && cells.contains { $0.rate > 0 } && runs.last.map { time < $0.from + $0.length } == true
         return emitting || alive
     }
+}
+
+final class ParticleOverlay {
+    weak var owner: Element?
+    var turn = 0
+    var dust: MediaDust?
+    var particles: Particles?
+
+    init(_ owner: Element) { self.owner = owner }
 }
