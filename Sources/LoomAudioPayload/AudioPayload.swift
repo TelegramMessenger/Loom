@@ -175,12 +175,7 @@ public struct LoomAudioPayload: Equatable {
 
     private static func validateSamples(_ data: Data, _ range: Range<Int>) throws {
         if #available(macOS 10.14.4, *) {
-            let bytes = data.span.extracting(headerSize..<data.count)
-            for offset in stride(from: 0, to: bytes.count, by: 4) {
-                guard validSample(Float(bitPattern: LoomWireBytes.u32(bytes, at: offset))) else {
-                    throw LoomAudioPayloadError.badSamples
-                }
-            }
+            guard validSamples(data, count: range.count / 4) else { throw LoomAudioPayloadError.badSamples }
         } else {
             for offset in stride(from: range.lowerBound, to: range.upperBound, by: 4) {
                 guard validSample(Float(bitPattern: LoomWireBytes.word(data, at: offset, as: UInt32.self))) else {
@@ -188,6 +183,16 @@ public struct LoomAudioPayload: Equatable {
                 }
             }
         }
+    }
+
+    @available(macOS 10.14.4, *)
+    private static func validSamples(_ data: Data, count: Int) -> Bool {
+        let bytes = data.span.extracting(headerSize..<(headerSize + count * 4))
+        var valid = true
+        for index in 0..<count {
+            valid = validSample(Float(bitPattern: LoomWireBytes.u32(bytes, at: index &* 4))) && valid
+        }
+        return valid
     }
 
     private static func readHeader(_ data: Data, limits: LoomAudioLimits) throws -> (rate: Int, channels: Int, frames: Int, samples: Range<Int>) {
@@ -248,9 +253,10 @@ public struct LoomAudioPCM {
         let first = sampleStart + (channel * frames + frame) * 4
         guard first >= 0, first + count * 4 <= data.count else { return }
         if #available(macOS 10.14.4, *) {
-            let bytes = data.span
+            let bytes = data.span.extracting(first..<(first + count * 4))
+            var samples = output.mutableSpan
             for index in 0..<count {
-                output[offset + index] = Self.clamped(LoomWireBytes.u32(bytes, at: first + index * 4))
+                samples[offset &+ index] = Self.clamped(LoomWireBytes.u32(bytes, at: index &* 4))
             }
             return
         }
