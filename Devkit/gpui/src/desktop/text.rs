@@ -19,6 +19,7 @@ const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
 const RASTER_STEPS: f32 = 8.;
 const EMOJI_STEPS: f32 = 2.;
+const SHORT_LINE: usize = 6;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -1303,6 +1304,21 @@ impl Block {
             });
         }
         let device = window.scale_factor();
+        let count: usize = segments.iter().filter_map(|s| s.layout.as_ref()).flat_map(|layout| part.runs(layout)).map(|run| part.glyphs(run).len()).sum();
+        if count == 0 {
+            return;
+        }
+        if count < SHORT_LINE {
+            return window.paint_layer(|window| {
+                for s in segments {
+                    for run in s.layout.iter().flat_map(|layout| part.runs(layout)) {
+                        for glyph in part.glyphs(run) {
+                            s.paint_glyph(run.font_id, glyph, x, baseline, scale, zooms, opacity, ink, window);
+                        }
+                    }
+                }
+            });
+        }
         let mut letters = Letters::default();
         for s in segments {
             let Some(layout) = &s.layout else { continue };
@@ -1316,11 +1332,9 @@ impl Block {
                         letters.line.font_size = side;
                     }
                     let placed = glyphs.iter().map(|glyph| {
-                        let gx = s.x + f32::from(glyph.position.x);
-                        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
                         ShapedGlyph {
                             id: glyph.id,
-                            position: if glyph.is_emoji { emoji_spot(origin, device) } else { spot(origin, side, device) },
+                            position: s.glyph_spot(glyph, x, baseline, scale, side, device),
                             index: letters.color(ink.unwrap_or_else(|| s.style(glyph.index).color).opacity(opacity)),
                             is_emoji: glyph.is_emoji,
                         }
@@ -1361,6 +1375,31 @@ impl Letters {
 }
 
 impl Segment {
+    fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
+        let gx = self.x + f32::from(glyph.position.x);
+        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+        if glyph.is_emoji { emoji_spot(origin, device) } else { spot(origin, side, device) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_glyph(&self, font: FontId, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+        let device = window.scale_factor();
+        let style = self.style(glyph.index);
+        let side = raster_size(style.size * scale, zooms, if glyph.is_emoji { EMOJI_STEPS } else { RASTER_STEPS }, device);
+        let at = self.glyph_spot(glyph, x, baseline, scale, side, device);
+        let color = ink.unwrap_or(style.color).opacity(opacity);
+        let result = if !glyph.is_emoji {
+            window.paint_glyph(at, font, glyph.id, side, color)
+        } else if color.a > 0. {
+            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(at, font, glyph.id, side))
+        } else {
+            Ok(())
+        };
+        if let Err(e) = result {
+            eprintln!("Loom text: {e}");
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn paint_bars(&self, styles: &[(usize, Style)], x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         let mut from = 0;
@@ -3155,18 +3194,20 @@ mod painted_emoji_tests {
     fn a_line_painted_in_runs_looks_like_its_letters() {
         struct Lines {
             in_runs: bool,
+            zoom: Option<f32>,
         }
 
         impl Render for Lines {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let in_runs = self.in_runs;
+                let Lines { in_runs, zoom } = *self;
+                let (scale, zooms) = (zoom.unwrap_or(1.), zoom.is_some());
                 let paint = move |_, _, window: &mut Window, cx: &mut App| {
                     install(window.text_system().clone());
                     let rows: [&[(&CStr, f32, u32, u32, f32)]; 4] = [
                         &[(c"Plain letters", 400., 0, 0x112233ff, 0.)],
                         &[(c"Red ", 400., 2, 0xff0000ff, 0.), (c"bold ", 700., 0, 0x00aa0080, 0.), (c"blue \u{1f44b} end", 400., 4, 0x0000ffff, 0.)],
                         &[(c"\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}", 400., 0, 0x331144ff, 0.)],
-                        &[(c"Spaced ", 400., 0, 0x224466ff, 1.3), (c"\u{1f44b}\u{1f600}", 400., 0, 0x22446640, 1.3)],
+                        &[(c"Spaced ", 400., 0, 0x224466ff, 1.3), (c"\u{1f44b}\u{1f600}", 400., 0, 0x22446640, 1.3), (c"\u{1f600}", 400., 0, 0x22446600, 1.3)],
                     ];
                     for (row, spans) in rows.into_iter().enumerate() {
                         loom_text_begin();
@@ -3179,21 +3220,15 @@ mod painted_emoji_tests {
                         for (column, (opacity, ink)) in [(1., None), (0.6, None), (0.8, Some(Hsla::from(rgba(0xcc6600c0))))].into_iter().enumerate() {
                             let (x, baseline) = (3.3 + column as f32 * 150., 20.4 + row as f32 * 26.7);
                             if in_runs {
-                                block.paint(0, x, baseline, 1., false, opacity, ink, window, cx);
+                                block.paint(0, x, baseline, scale, zooms, opacity, ink, window, cx);
                                 continue;
                             }
                             window.paint_layer(|window| {
                                 for s in &block.lines[0].segments {
-                                    s.paint_bars(&s.styles, x, baseline, 1., opacity, ink, window);
+                                    s.paint_bars(&s.styles, x, baseline, scale, opacity, ink, window);
                                     for run in &s.layout.as_ref().unwrap().runs {
-                                        for glyph in &run.glyphs {
-                                            let at = point(px(x + (s.x + f32::from(glyph.position.x))), px(baseline + f32::from(glyph.position.y)));
-                                            let color = ink.unwrap_or(s.style(glyph.index).color).opacity(opacity);
-                                            if glyph.is_emoji {
-                                                window.with_element_opacity(Some(color.a), |window| window.paint_emoji(at, run.font_id, glyph.id, px(17.))).unwrap();
-                                            } else {
-                                                window.paint_glyph(at, run.font_id, glyph.id, px(17.), color).unwrap();
-                                            }
+                                        for glyph in run.glyphs.iter() {
+                                            s.paint_glyph(run.font_id, glyph, x, baseline, scale, zooms, opacity, ink, window);
                                         }
                                     }
                                 }
@@ -3206,15 +3241,17 @@ mod painted_emoji_tests {
             }
         }
 
-        let shot = |in_runs| {
+        let shot = |in_runs, zoom| {
             let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
-            let window = cx.open_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs })).unwrap();
+            let window = cx.open_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };
-        let runs = shot(true);
-        assert!(runs.chunks(4).any(|pixel| pixel != &runs[..4]));
-        assert_eq!(runs, shot(false));
+        for zoom in [None, Some(1.03)] {
+            let runs = shot(true, zoom);
+            assert!(runs.chunks(4).any(|pixel| pixel != &runs[..4]));
+            assert_eq!(runs, shot(false, zoom));
+        }
     }
 
     #[test]
