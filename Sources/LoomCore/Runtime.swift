@@ -888,8 +888,8 @@ public final class Element {
     }
 
     private func appendLayoutChildren(into r: inout [Element]) {
-        for c in children {
-            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else if !c.storedStyle.hidden { r.append(c) }
+        for c in children where !c.storedStyle.hidden {
+            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else { r.append(c) }
         }
     }
 

@@ -226,6 +226,27 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 
+    func testHiddenGroupsAndConditionsLeaveNoGap() throws {
+        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        state open = false
+        component Label(open) { if open { Text("Open") } else { Text("Closed") } }
+        component Rows() { for row in [1, 2] key row { Text("Row") } }
+        VStack(spacing: 4) {
+            Group { Text("One"); Text("Two") }.hidden(!open)
+            Label(open: open).hidden(!open)
+            Rows().hidden(!open)
+            Text("Last").id("last")
+        }
+        """))
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        for open in [false, true, false] {
+            rt.set("open", .bool(open))
+            _ = rt.flush()
+            engine.layout(rt.root, in: CGSize(width: 200, height: CGFloat.infinity))
+            XCTAssertEqual(find(rt.root, "last").frame.minY, open ? 100 : 0)
+        }
+    }
+
     func testPercentSizes() throws {
         let root = try layout("""
         VStack(spacing: 0, alignment: .leading) {
