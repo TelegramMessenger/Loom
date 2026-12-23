@@ -6,6 +6,7 @@ mod dialogs;
 #[cfg(target_os = "windows")]
 mod displays;
 mod drops;
+mod blur;
 mod field;
 mod glass;
 mod glide;
