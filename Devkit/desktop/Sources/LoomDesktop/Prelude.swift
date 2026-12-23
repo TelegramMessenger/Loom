@@ -111,6 +111,7 @@ struct Prelude {
         if registry.function("ui.pass", kind: .action) != nil {
             registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
         }
+        Screen.implementMenu(in: registry)
         return registry
     }
 }
