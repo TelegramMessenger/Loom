@@ -4,29 +4,22 @@ import LoomCoreAnimation
 
 public final class LoomNavigationController<Screen: AnyObject> {
     public let stage: LoomNavigationStage
-    private var stack: ScreenStack<Screen>
-    public var screens: [Screen] { stack.screens }
-    public private(set) var displayed: Screen
-    public var previous: Screen? { screens.dropLast().last }
-    public var locked = false
-    private var generation = 0
+    private var state: ScreenNavigation<Screen>
+    public var screens: [Screen] { state.stack.screens }
+    public var displayed: Screen { state.displayed }
+    public var previous: Screen? { state.previous }
+    public var locked: Bool {
+        get { state.isLocked }
+        set { state.isLocked = newValue }
+    }
     private let swipe = LoomSwipeBack()
     private var interaction: (active: LoomPage, previous: LoomPage)?
     public var onDisplay: ((Screen) -> Void)?
 
-    private final class Focus {
-        weak var view: NSView?
-
-        init(_ view: NSView) {
-            self.view = view
-        }
-    }
-
-    private var focus: [ObjectIdentifier: Focus] = [:]
+    private var focus = ScreenFocus<NSView>()
 
     public init(root: Screen) {
-        stack = ScreenStack(root: root)
-        displayed = root
+        state = ScreenNavigation(root: root)
         stage = LoomNavigationStage(frame: .zero)
     }
 
@@ -36,19 +29,19 @@ public final class LoomNavigationController<Screen: AnyObject> {
     }
 
     public func insert(_ screen: Screen, at index: Int) {
-        stack.insert(screen, at: index)
+        state.stack.insert(screen, at: index)
     }
 
     @discardableResult
     public func remove(_ screen: Screen) -> Bool {
-        guard stack.remove(screen) else { return false }
+        guard state.stack.remove(screen) else { return false }
         forgetFocus(for: screen)
         return true
     }
 
     @discardableResult
     public func truncate(to count: Int) -> [Screen] {
-        let removed = stack.truncate(to: count)
+        let removed = state.stack.truncate(to: count)
         for screen in removed { forgetFocus(for: screen) }
         return removed
     }
@@ -59,14 +52,14 @@ public final class LoomNavigationController<Screen: AnyObject> {
 
     @discardableResult
     public func pop() -> Screen? {
-        guard let screen = stack.pop() else { return nil }
+        guard let screen = state.stack.pop() else { return nil }
         forgetFocus(for: screen)
         return screen
     }
 
     @discardableResult
     public func replace(with screen: Screen, above root: Screen) -> [Screen] {
-        let removed = stack.replace(with: screen, above: root)
+        let removed = state.stack.replace(with: screen, above: root)
         for screen in removed { forgetFocus(for: screen) }
         return removed
     }
@@ -103,19 +96,16 @@ public final class LoomNavigationController<Screen: AnyObject> {
                         geometry: LoomStageGeometry, duration: CFTimeInterval, interactiveX: CGFloat?,
                         updateHeaders: () -> Void, departed: @escaping () -> Void, arrived: @escaping () -> Void,
                         cleanup: @escaping () -> Void) {
-        generation &+= 1
-        let ticket = generation
-        let previous = displayed
-        locked = true
+        let turn = state.begin(screen)
         let commit = {
-            self.displayed = screen
+            self.state.show(turn)
             self.onDisplay?(screen)
         }
         let finish = { [weak self] in
             defer { cleanup() }
-            guard let self, self.generation == ticket, self.displayed === screen else { return }
+            guard let self, self.state.isCurrent(turn) else { return }
             arrived()
-            if self.generation == ticket { self.locked = false }
+            self.state.unlock(after: turn)
         }
         defer {
             if interaction != nil {
@@ -136,29 +126,25 @@ public final class LoomNavigationController<Screen: AnyObject> {
         stage.transition(isPush: push, incoming: page, outgoing: outgoing, plan: plan, motion: geometry.motion(base: duration),
                          interactive: interactiveX != nil, commit: commit, updateHeaders: updateHeaders,
                          outgoingFinished: { [weak self] _ in
-                             guard let self, self.displayed !== previous else { return }
+                             guard let self, self.state.hasLeft(turn) else { return }
                              departed()
                          }, incomingFinished: { _ in finish() })
     }
 
     public func rememberFocus(for screen: Screen, in page: NSView, window: NSWindow) {
-        var view = window.firstResponder as? NSView
-        if let editor = view as? NSTextView, editor.isFieldEditor {
-            view = editor.delegate as? NSView
-        }
-        guard let view, view.isDescendant(of: page), view !== page else { return }
-        focus[ObjectIdentifier(screen)] = Focus(view)
+        let responder = window.firstResponder as? NSView
+        let editor = (responder as? NSTextView).flatMap { $0.isFieldEditor ? $0 : nil }
+        focus.remember(editor == nil ? responder : editor?.delegate as? NSView, for: screen, page: page) { $0.isDescendant(of: page) }
     }
 
     public func forgetFocus(for screen: Screen) {
-        focus.removeValue(forKey: ObjectIdentifier(screen))
+        focus.forget(screen)
     }
 
     @discardableResult
     public func restoreFocus(for screen: Screen, in page: NSView, window: NSWindow) -> Bool {
-        guard let view = focus.removeValue(forKey: ObjectIdentifier(screen))?.view,
-              view.window === window, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: page) else { return false }
-        return window.makeFirstResponder(view)
+        let view = focus.take(for: screen) { $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.isDescendant(of: page) }
+        return view.map(window.makeFirstResponder) ?? false
     }
 }
 
