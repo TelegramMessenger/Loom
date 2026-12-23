@@ -1,5 +1,3 @@
-import QuartzCore
-
 public enum LoomLayerTransaction {
     public static func begin(animated: Bool = true) {
         CATransaction.begin()
