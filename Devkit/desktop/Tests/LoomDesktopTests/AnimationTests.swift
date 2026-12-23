@@ -165,6 +165,22 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try still.paint(3, ["on": .bool(true)]).wake)
     }
 
+    func testBorderSidesGrowWhileTheSameSidesAreShown() throws {
+        func sides(_ border: String) throws -> [Insets] {
+            let stage = try box(border + #".animation(duration: 1, curve: "linear")"#)
+            _ = try stage.paint(2)
+            _ = try stage.paint(3, ["on": .bool(true)])
+            let middle = try stage.paint(3.5), end = try stage.paint(4.1)
+            XCTAssertEqual(middle.wake != nil, middle.look.sides != end.look.sides)
+            XCTAssertNil(end.wake)
+            return [middle.look.sides, end.look.sides]
+        }
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 60 : 4, leading: 2)"##),
+                       [Insets(top: 32, leading: 2, bottom: 0, trailing: 0), Insets(top: 60, leading: 2, bottom: 0, trailing: 0)])
+        let switched = Insets(top: 0, leading: 0, bottom: 8, trailing: 0)
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, bottom: on ? 8 : 0)"##), [switched, switched])
+    }
+
     func testPathGeometryUpdatesGlassWithoutRefitting() throws {
         let a = try XCTUnwrap(PathFrame("M0 0 H80 V40 Z"))
         let b = try XCTUnwrap(PathFrame("M0 0 H40 V40 Z"))
@@ -1287,7 +1303,8 @@ final class AnimationTests: XCTestCase {
             ##"Path(on ? "M0 0 H100 V90 H0 Z" : "M0 0 H100 V10 H0 Z").contentMode("original").fill("#ff0000")"##,
             ##"Path("M0 50 H100").contentMode("original").border("#ff0000", 8).stroke(end: on ? 1 : 0)"##,
             ##"Svg("""<svg viewBox="0 0 100 100"><g opacity="0.5"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/><path d="M50 0 V100" stroke="#ff0000" stroke-width="8"/></g></svg>""").stroke(end: on ? 1 : 0)"##,
-            ##"Svg("""<svg viewBox="0 0 100 100"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/></svg>""").stroke(end: on ? 1 : 0)"##
+            ##"Svg("""<svg viewBox="0 0 100 100"><path d="M0 50 H100" stroke="#ff0000" stroke-width="8"/></svg>""").stroke(end: on ? 1 : 0)"##,
+            ##"Rect().fill("#0000ff").border("#ff0000", top: on ? 80 : 10)"##
         ] {
             let still = view + ".frame(width: 100, height: 100)", moving = still + ".animation(duration: 10, curve: \"linear\")"
             let old = try picture(moving, []), middle = try picture(moving, click + ["--wait", "5"]), new = try picture(moving, click + ["--wait", "11"])

@@ -745,7 +745,7 @@ final class Painter {
     private func model(_ e: Element) -> Shown {
         let s = e.style
         return Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil))
+                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil), sides: Self.sides(s))
     }
 
     func follow(_ session: LoomLayoutSession) {
@@ -870,7 +870,7 @@ final class Painter {
             return nil
         }
         if e.kind == .rect, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
-        let sides = s.borderSides.fields
+        let sides = s.borderSides.fields == nil ? nil : shown?.sides ?? Self.sides(s)
         let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
         if let look {
@@ -890,13 +890,8 @@ final class Painter {
             return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
         }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        func side(_ name: String, within space: CGFloat) -> CGFloat {
-            min(space, max(0, CGFloat(sides[name]?.asDouble ?? 0)))
-        }
-        let top = side("top", within: bounds.height)
-        let bottom = side("bottom", within: bounds.height - top)
-        let leading = side("leading", within: bounds.width)
-        let trailing = side("trailing", within: bounds.width - leading)
+        let top = min(bounds.height, sides.top), bottom = min(bounds.height - top, sides.bottom)
+        let leading = min(bounds.width, sides.leading), trailing = min(bounds.width - leading, sides.trailing)
         let middle = bounds.height - top - bottom
         let paintSides: (Canvas) -> Void = { canvas in
             if top > 0 { canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: top), line) }
@@ -912,6 +907,12 @@ final class Painter {
                 paintSides(c)
             }
         }
+    }
+
+    static func sides(_ s: ElementStyle) -> Insets {
+        guard let sides = s.borderSides.fields else { return Insets() }
+        func side(_ name: String) -> CGFloat { max(0, sides[name]?.asCoordinate ?? 0) }
+        return Insets(top: side("top"), leading: side("leading"), bottom: side("bottom"), trailing: side("trailing"))
     }
 
     static func borderIntervals(_ pattern: [Double]) -> [Double]? {
