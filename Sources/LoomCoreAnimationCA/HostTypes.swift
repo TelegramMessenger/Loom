@@ -33,6 +33,8 @@ package extension LoomHostWindow {
     func focus(_ host: LoomFocusHost) -> Bool { (self as? NSWindow)?.makeFirstResponder(host.appKitView) ?? false }
 }
 extension CALayer: LoomHostLayer {}
+extension CATransaction: LoomTransactionHost {}
+public typealias LoomLayerTransaction = LoomLayerTransactions<CATransaction>
 
 package protocol LoomSlotField: AnyObject {
     var onScroll: ((NSEvent) -> Void)? { get }
