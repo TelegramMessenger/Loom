@@ -255,6 +255,8 @@ final class Screen: LoomRuntimeDelegate {
         }
         painter.time = time
         painter.reducesMotion = reducesMotion
+        painter.tilts.pointer = pointer
+        painter.tilts.scale = scale
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
         if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
