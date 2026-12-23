@@ -372,6 +372,7 @@ struct Codegen {
     var pendingCPSActions: [CPSWorkItem] = []
     var generatedActionCount = 0
     var asyncTempCounter = 0
+    var loweredExpressions: [String: ExprAST] = [:]
     var foldable: [Int32: Bool] = [:]
     private var jsonSchemas: [String: Value] = [:]
     var resources: ((String) -> String?)?
