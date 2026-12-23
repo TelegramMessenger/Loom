@@ -3,6 +3,8 @@ mod access;
 mod activation;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod audio;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod camera;
 #[cfg(target_os = "windows")]
 mod appearance;
 #[cfg(target_os = "windows")]
@@ -34,6 +36,7 @@ mod launcher;
 mod layouts;
 #[cfg(feature = "capture")]
 mod lifecycle;
+mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
 mod monitors;

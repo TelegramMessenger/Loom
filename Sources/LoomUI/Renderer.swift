@@ -113,6 +113,7 @@ final class Renderer {
     var effectBudget: LoomEffectBudget?
     var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?
+    var portableShaders: Set<String> = []
     var sprites: [ObjectIdentifier: Element] = [:]
     var hostedLayers: LoomHostedLayerFactory?
     var hostedLayerFilter: LoomHostedLayerFilter?
