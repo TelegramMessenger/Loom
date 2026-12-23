@@ -207,7 +207,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         let keys = found.map(ObjectIdentifier.init)
         let ids = found.map(\.style.id)
         let st = state()
-        let selectedChanged = st.selected != selectedIndex
+        let wantedSelection = max(0, min(found.count - 1, st.selected))
+        let selectedChanged = wantedSelection != selectedIndex
         let groupFrame = view.absoluteFrame(group)
         let sizeChanged = groupFrame.size != size
         let membershipChanged = Set(keys) != Set(itemKeys)
@@ -229,7 +230,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         }
         attachHost(view, container: container)
         updateTheme(view)
-        selectedIndex = max(0, min(items.count - 1, st.selected))
+        selectedIndex = wantedSelection
         if st.hidden { return }
         if updateLensMode() || membershipChanged || sizeChanged {
             updateItemFrames(transition: .immediate)

@@ -50,6 +50,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         state group = ["selected": \(selected), "reorder": \(reorder), "hidden": false]
         state tabs = range(\(count))
         state width = \(width)
+        state badge = 0
         state log = ""
         on tabPreview(index, animated) { log = log + "p" + str(index) + ";" }
         on tabSelect(index, dragged) {
@@ -70,6 +71,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
                 }.id("tabs.items").frame(width: width, height: 48).background(.surface)
             }.id("tabs").frame(width: width, height: 48).background(.surface)
                 .margin(leading: 20, top: 100).accessibility("Tabs", role: "tabGroup")
+            Rect().frame(width: 1 + badge, height: 1).margin(top: 190)
         }.frame(width: 560, height: 200)
         """).encoded())
     }
@@ -186,6 +188,21 @@ final class TabGroupElasticSelectionTests: XCTestCase {
                 XCTAssertEqual(view.runtime.value(of: "log")?.text, log)
             }
         }
+    }
+
+    func testAnOutOfRangeStoredSelectionDoesNotCancelAPress() throws {
+        let view = try makeView(count: 4, selected: 9)
+        let plugin = try plugin(view)
+        XCTAssertEqual(plugin.selectedIndex, 3)
+        let target = try center(plugin, 1)
+        plugin.beginSelection(at: target, timestamp: 1)
+        XCTAssertNotNil(plugin.gesture)
+        view.runtime.set("badge", .int(1))
+        view.updateNow()
+        XCTAssertNotNil(plugin.gesture)
+        plugin.endSelection(at: target)
+        try assertResting(plugin, selected: 1, animated: true)
+        XCTAssertTrue(view.runtime.value(of: "log")?.text.contains("s1d;") ?? false)
     }
 
     func testSubthresholdAndClampedMovementUpdateTheForegroundOnBothAxes() throws {
