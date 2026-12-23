@@ -75,8 +75,9 @@ static float3 loom_encode(float3 c) {
 "#;
 
 const MSL_LAYER_VS: &str = r#"
-vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *v [[buffer(5)]]) {
-    constant float *p = v + id * 6;
+vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *u [[buffer(4)]]) {
+    const uint corners[6] = {0, 1, 3, 1, 2, 3};
+    constant float *p = u + 14 + corners[id] * 6;
     LoomOut o;
     o.position = float4(p[0], p[1], 0., 1.);
     o.uv = float2(p[2], p[3]);
@@ -207,9 +208,9 @@ fragment float4 loom_blend_fragment(LoomOut in [[stage_in]], constant float *u [
 const MSL_SHADOW_FS: &str = r#"
 fragment float4 loom_shadow_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         texture2d<float> a [[texture(0)]], sampler s [[sampler(0)]]) {
-    float2 uv = in.uv - clamp(in.uv - float2(u[17], u[18]), 0., float2(u[19], u[20]));
-    float alpha = a.sample(s, uv).a * u[0] * u[16];
-    return float4(float3(u[13], u[14], u[15]) * alpha, alpha);
+    float2 uv = in.uv - clamp(in.uv - float2(u[5], u[6]), 0., float2(u[7], u[8]));
+    float alpha = a.sample(s, uv).a * u[0] * u[4];
+    return float4(float3(u[1], u[2], u[3]) * alpha, alpha);
 }
 "#;
 
@@ -295,15 +296,14 @@ pub(super) fn layer(
     state: State,
     layer: Layer,
 ) -> Result<()> {
-    let mut vertices = [0f32; 36];
+    let mut uniforms = [0f32; 38];
     let [u0, v0, u1, v1] = layer.uv;
     let uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-    for (n, corner) in [0, 1, 3, 1, 2, 3].into_iter().enumerate() {
-        let [x, y] = layer.corners[corner];
+    let vertices = uniforms[14..].as_chunks_mut::<6>().0;
+    for (([x, y], [u, v]), vertex) in layer.corners.into_iter().zip(uv).zip(vertices) {
         let [nx, ny] = ndc(layer.bounds, x, y);
-        vertices[n * 6..n * 6 + 6].copy_from_slice(&[nx, ny, uv[corner][0], uv[corner][1], x, y]);
+        *vertex = [nx, ny, u, v, x, y];
     }
-    let mut uniforms = [0f32; 21];
     uniforms[11..13].copy_from_slice(&layer.mask_offset);
     uniforms[0] = layer.opacity;
     uniforms[1] = layer.mask.is_some() as u32 as f32;
@@ -332,8 +332,8 @@ pub(super) fn layer(
             (*BLEND_SHADER, "loom_blend_fragment")
         }
         Style::Shadow(color, repeated) => {
-            uniforms[13..17].copy_from_slice(&components(color));
-            uniforms[17..21].copy_from_slice(&repeated);
+            uniforms[1..5].copy_from_slice(&components(color));
+            uniforms[5..9].copy_from_slice(&repeated);
             (*SHADOW_SHADER, "loom_shadow_fragment")
         }
     };
@@ -344,7 +344,7 @@ pub(super) fn layer(
         vertex: "loom_layer_vertex",
         fragment,
         uniforms: &uniforms,
-        vertices: &vertices,
+        vertices: &[],
         vertex_count: 6,
     };
     if let Style::Blend(_) = layer.style {
