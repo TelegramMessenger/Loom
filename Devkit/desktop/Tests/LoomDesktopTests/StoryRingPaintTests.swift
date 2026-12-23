@@ -79,8 +79,17 @@ final class StoryRingPaintTests: XCTestCase {
         session.runtime.set("fraction", .double(1))
         XCTAssertEqual(try paint(6.15), 0.5, accuracy: 0.001)
         XCTAssertEqual(try paint(6.30), 0.75, accuracy: 0.001)
+        session.runtime.set("fraction", .null)
+        _ = try paint(6.31)
+        session.runtime.set("fraction", .double(0.125))
+        XCTAssertEqual(try paint(6.41), 0.125)
+        session.runtime.set("fraction", .null)
+        _ = try paint(7)
+        session.runtime.set("fraction", .double(0.625))
+        XCTAssertEqual(try paint(9), 0.625)
         painter.reducesMotion = true
-        XCTAssertEqual(try paint(6.31), 1)
+        session.runtime.set("fraction", .double(1))
+        XCTAssertEqual(try paint(9.01), 1)
         XCTAssertNil(painter.wake)
     }
 }

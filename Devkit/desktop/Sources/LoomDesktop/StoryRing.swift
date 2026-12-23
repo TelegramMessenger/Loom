@@ -27,6 +27,7 @@ final class StoryRingState {
     }
 
     func draw(_ e: Element, _ look: Look, _ c: Canvas, in bounds: CGRect, palette: Palette, at time: Double, reducesMotion: Bool) -> Bool {
+        let wasShowing = paint.model.showsProgress
         if self.look !== look {
             self.look = look
             paint = StoryRingPaint(e.style.storyRing, palette: palette)
@@ -38,7 +39,7 @@ final class StoryRingState {
         if shows {
             let loading = paint.model.upload == nil
             let end = Double(paint.model.progressValue ?? 0)
-            if overlay == nil || loading != (overlay?.model.upload == nil) || reducesMotion {
+            if !wasShowing || overlay == nil || loading != (overlay?.model.upload == nil) || reducesMotion {
                 started = time
                 upload = Track(end)
             }
