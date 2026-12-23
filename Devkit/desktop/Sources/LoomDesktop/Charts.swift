@@ -72,7 +72,7 @@ struct ChartPlane {
 
     private func bars(_ shown: [Int], _ window: Range<Int>, _ columns: Int) -> [ChartShape] {
         var shapes = shown.map { ChartShape(series: $0) }
-        let stacked = type == .stackedBars || isPreview
+        let stacked = type == .stackedBars
         for bucket in ChartMath.decimateBars(x: data.x, series: data.series, weights: weights, window: window, maxBuckets: columns, stepInterval: data.stepInterval) {
             let start = x(bucket.x - bucket.width), width = max(1, x(bucket.x) - start)
             let gap: CGFloat = width > 4 ? 1 : 0

@@ -228,6 +228,31 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(visible, ["y1"])
     }
 
+    private func previewShot(_ type: String, visible: [String]) throws -> Data {
+        let document = try LoomCompiler.compile("""
+        state days = [1704067200.0, 1704153600.0, 1704240000.0]
+        state series = [
+            ["id": "y0", "name": "Joined", "color": "#34C759", "values": [10.0, 50.0, 20.0]],
+            ["id": "y1", "name": "Left", "color": "#FF3B30", "values": [20.0, 40.0, 10.0]],
+            ["id": "y2", "name": "Banned", "color": "#2481CC", "values": [30.0, 25.0, 30.0]]
+        ]
+        state visible = []
+        ChartPreview(type: .\(type), series: series, x: days, visible: $visible).fillWidth()
+        """)
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 48), state: ["visible": .list(visible.map { .string($0) })])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["preview.loom", "--shot", file.path])))
+        return try Data(contentsOf: file)
+    }
+
+    func testGroupedBarPreviewFitsTheVisibleStack() throws {
+        let all = try previewShot("bars", visible: ["y0", "y1", "y2"]), filtered = try previewShot("bars", visible: ["y0", "y2"])
+        XCTAssertEqual(all, try previewShot("stackedBars", visible: ["y0", "y1", "y2"]))
+        XCTAssertEqual(filtered, try previewShot("stackedBars", visible: ["y0", "y2"]))
+        XCTAssertNotEqual(filtered, all)
+    }
+
     func testBarsOfGroupedAndStackedChartsFitThePlot() {
         let days = (0..<7).map { 1_704_067_200 + Double($0) * 86_400 }
         let data = ChartData(x: days, series: [
