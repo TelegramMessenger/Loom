@@ -4731,7 +4731,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let old = scrubHover, old !== target?.0 {
             scrubHover = nil
             scrubHoverValue = nil
-            scrub(old, "hover", nil)
+            if let action = old.style.onScrub { runtime.perform(action: action, on: old, arguments: [.string("hover"), .null]) }
         }
         guard let (e, local) = target else { return }
         let v = scrubValue(e, local)
