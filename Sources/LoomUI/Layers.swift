@@ -201,6 +201,7 @@ class LoomLayer: LoomMotionLayer {
     var playingHostIndex: Int?
     static var geometryGeneration = 0
     var hasEffectSublayers = false
+    var hasRipples = false
     var mayMove = false
     var hasFilters = false
     var pressTransform: CATransform3D?

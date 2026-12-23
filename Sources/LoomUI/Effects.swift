@@ -1064,6 +1064,10 @@ extension Renderer {
                 layer.removeFromSuperlayer()
             }
         }
+        if l.hasRipples {
+            l.hasRipples = false
+            for layer in l.sublayers ?? [] where layer is LoomRippleLayer { layer.removeFromSuperlayer() }
+        }
         l.shapedCorners = false
         l.setMaskedCorners(LoomCornerRadii.all)
         l.setCornerCurve(continuous: false)

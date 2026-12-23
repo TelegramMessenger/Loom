@@ -382,6 +382,7 @@ final class LoomRippleLayer: CALayer {
         CATransaction.setDisableActions(true)
         ripple.frame = bounds
         ripple.cornerRadius = host.cornerRadius
+        ripple.loomCopyCornerCurve(from: host)
         ripple.maskedCorners = host.maskedCorners
         ripple.masksToBounds = true
         ripple.wave.frame = CGRect(x: waveRect.origin.x, y: waveRect.origin.y, width: waveRect.size.width, height: waveRect.size.height)
@@ -391,6 +392,7 @@ final class LoomRippleLayer: CALayer {
         let layers = host.sublayers ?? []
         let index = layers.firstIndex { !Renderer.isUnderlay($0) } ?? layers.count
         host.insertSublayer(ripple, at: UInt32(index))
+        (host as? LoomLayer)?.hasRipples = true
         let grow = CABasicAnimation(keyPath: "transform.scale")
         grow.fromValue = 0.0
         grow.toValue = 1.0
