@@ -396,7 +396,7 @@ private struct DesktopKeyframes {
     let gradientStops: GradientTrack<Double>?
     let gradientAngle: LoomKeyframeTrack?
 
-    init(_ k: LoomKeyframes, for element: Element, at now: Double, on clock: (Double) -> Double) {
+    init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
@@ -408,7 +408,7 @@ private struct DesktopKeyframes {
         }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
-        var start = clock(k.since ?? now) + k.delay
+        var start = clock(k.since.map { $0 - mediaOffset } ?? now) + k.delay
         if k.globalPhase && k.since == nil {
             let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1), begin = now + k.delay
             start = clock(begin) - begin.truncatingRemainder(dividingBy: period)
@@ -640,6 +640,7 @@ final class Animations {
     private var carriers: Set<ObjectIdentifier> = []
     var scrolled = Scrolled()
     private(set) var lag = 0.0
+    private var mediaOffset = 0.0
     private var tail = 0.0
     weak var reordered: Element?
 
@@ -713,7 +714,8 @@ final class Animations {
         shifts[ObjectIdentifier(e)] = (e, carried + (known?.carried ?? .zero), slid + (known?.slid ?? .zero))
     }
 
-    func begin(at time: Double, size: CGSize, tracking: Bool) {
+    func begin(at time: Double, mediaOffset: Double, size: CGSize, tracking: Bool) {
+        self.mediaOffset = mediaOffset
         if !slides.isEmpty { slides = slides.filter { $0.value.element != nil } }
         if painted < motions.count { motions = motions.filter { $0.value.paint == paint } }
         if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
@@ -837,7 +839,7 @@ final class Animations {
                     output = model
                     _ = motion.settling?.apply(to: &output, at: time)
                 }
-                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now) { local(e, $0) } }
+                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now, mediaOffset: mediaOffset) { local(e, $0) } }
             }
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
             return (output, playing || motion.settling != nil || motion.running)

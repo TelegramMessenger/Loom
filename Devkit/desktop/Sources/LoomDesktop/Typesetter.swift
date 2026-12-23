@@ -513,7 +513,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func piece(_ letter: LoomTextMorph.Letter, of block: TextBlock) -> LoomTextPiece {
-        piece(of: block, from: letter.units.lowerBound, to: letter.units.upperBound, token: false) { UInt32(letter.bytes.lowerBound)..<UInt32(letter.bytes.upperBound) }
+        piece(letter.bytes, units: letter.units, of: block)
+    }
+
+    func piece(_ bytes: Range<Int>, units: Range<Int>, of block: TextBlock) -> LoomTextPiece {
+        piece(of: block, from: units.lowerBound, to: units.upperBound, token: false) { UInt32(bytes.lowerBound)..<UInt32(bytes.upperBound) }
     }
 
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {

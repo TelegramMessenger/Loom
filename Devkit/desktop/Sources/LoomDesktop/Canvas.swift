@@ -91,6 +91,13 @@ struct Canvas {
         return canvas
     }
 
+    func posed(_ pose: LoomContentPose, around center: CGPoint) -> Canvas {
+        var canvas = moved(0, pose.offset, opacity: pose.opacity)
+        let x = Double(center.x), y = Double(center.y)
+        canvas.t = Affine.translation(-x, -y).then(.scale(pose.scale, pose.scale)).then(.translation(x, y)).then(canvas.t)
+        return canvas
+    }
+
     func opaque(_ opacity: Double) -> Canvas {
         var canvas = self
         canvas.alpha = opacity

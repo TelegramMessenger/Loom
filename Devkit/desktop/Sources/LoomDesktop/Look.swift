@@ -68,6 +68,7 @@ final class Look {
     var changes: ShownContent?
     var children: SwappedChildren?
     var digits: CodeDigits?
+    var roll: TextRoll?
     let hasParticleOverlay: Bool
     let effect: ShaderEffect?
     let isShaded: Bool

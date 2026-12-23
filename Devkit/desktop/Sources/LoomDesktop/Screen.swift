@@ -254,7 +254,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment.symbols = { images.drawsSymbol($0) }
         images.prepare(document.constantImageNames)
         state = scenario.state.merging(extra) { $1 }
-        libraries = fixture?.registry ?? (host ?? mock).libraries(prelude.libraries, for: document)
+        let registry = clock.install(in: fixture?.registry ?? prelude.libraries, for: document)
+        libraries = fixture == nil ? (host ?? mock).libraries(registry, for: document) : registry
         rightToLeft = scenario.rightToLeft
         updates = options.isFixture ? [:] : scenario.update
         shade = options.background ?? document.meta["background"]?.asString
@@ -281,7 +282,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter = Painter(type: type, images: images, clock: clock, document: document)
         environment.type = type
         shade = document.meta["background"]?.asString
-        (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
+        (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, clock.install(in: .standard, for: document), rightToLeft, [:])
         (self.size, initialSize) = (size, size)
         painter.changingNodes = document.contentTransitionNodes
         painter.swappingNodes = document.containerTransitionNodes
@@ -458,7 +459,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             return true
         } }
-        clock.advance(to: time, resumingFrames: resumingFrames)
+        clock.advance(to: time, resumingFrames: resumingFrames, with: rootScreen.clock)
         type.spoilers.time = time
         type.sweep()
         session.engine.scale = CGFloat(scale)
@@ -559,7 +560,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             GlassClock.frame(time)
         }
         painter.time = time
-        painter.media = clock.media
+        painter.mediaOffset = clock.mediaOffset
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer
         painter.tilts.scale = scale
