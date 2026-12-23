@@ -1246,6 +1246,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard scroll !== first, !scroll.style.id.isEmpty, scroll.scrollOffset != .zero else { return nil }
             return (scroll.style.id, scroll.scrollOffset)
         }
+        var strips: [(String, CGFloat)] = []
+        runtime.root.forEachDescendant { strip in
+            guard strip.kind == .hscroll, !strip.isPager, !strip.style.id.isEmpty, !strip.isInactiveAlternative else { return }
+            let offset = strip.leadingScrollOffset(strip.scrollOffset.x)
+            if offset != 0 { strips.append((strip.style.id, offset)) }
+        }
         if let position { setScrollPosition(position, updateImmediately: false) }
         update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         updateNow()
@@ -1259,6 +1265,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let scroll = scrollElement(id: id) else { continue }
             self.scroll(scroll, byX: offset.x - scroll.scrollOffset.x)
             self.scroll(scroll, by: offset.y - scroll.scrollOffset.y)
+        }
+        for (id, offset) in strips {
+            guard let strip = element(id: id), strip.kind == .hscroll else { continue }
+            self.scroll(strip, byX: strip.leadingScrollOffset(offset) - strip.scrollOffset.x)
         }
         if let field, focusField(id: field), let selection, let editor = window?.firstResponder as? NSText,
            NSMaxRange(selection) <= editor.string.utf16.count { editor.selectedRange = selection }
