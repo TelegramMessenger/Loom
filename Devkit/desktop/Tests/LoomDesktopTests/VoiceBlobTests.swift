@@ -63,4 +63,12 @@ final class VoiceBlobTests: XCTestCase {
         XCTAssertNotEqual(red, empty)
         XCTAssertNotEqual(red, try shot(blob("level: 1, animated: true") + ".color(\"#0000ff\")"))
     }
+
+    func testSilentWavesAndFixedCirclesDoNotScheduleFrames() throws {
+        let silent = blob("level: 0, animated: true, blobs: [[0, 0], [0, 1], [0, 1]]")
+        let fixed = blob("level: 1, animated: true, blobs: [[0.5, 0.5], [0, 0], [0, 0]]")
+        XCTAssertEqual(try wakes(silent, at: [0, 1, 60]), [nil, nil, nil])
+        XCTAssertEqual(try wakes(fixed, at: [0, 0.5, 3]), [nil, nil, nil])
+        XCTAssertEqual(try wakes(blob("level: 0, animated: true"), at: [0, 1]), [VoiceBlob.frame, VoiceBlob.frame])
+    }
 }

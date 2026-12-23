@@ -230,7 +230,6 @@ public struct LoomVoiceBlobModel {
     private var size: CGSize = .zero
     private var active = false
     private var still = false
-    private var heard: Double = .nan
     private var audioLevel: CGFloat = 0
     private var level = LoomVoiceBlobLevel()
     private var spring: (curve: LoomVoiceBlobSpring, begin: Double)?
@@ -247,9 +246,9 @@ public struct LoomVoiceBlobModel {
         let resized = size != self.size
         self.size = size
         for i in blobs.indices { blobs[i].size = size }
-        if raw != heard {
-            heard = raw
-            audioLevel = LoomVoiceBlobLevel.normalized(raw, max: limit)
+        let normalized = LoomVoiceBlobLevel.normalized(raw, max: limit)
+        if normalized != audioLevel {
+            audioLevel = normalized
             for i in blobs.indices { blobs[i].hear(audioLevel) }
             if active { level = LoomVoiceBlobLevel(level.current(at: now), to: audioLevel, since: now) }
         }
@@ -269,6 +268,11 @@ public struct LoomVoiceBlobModel {
         }
     }
 
+    private func isSettling(at now: Double) -> Bool {
+        guard active, let duration = level.settling else { return false }
+        return now < level.since + duration
+    }
+
     public func shapes(at now: Double) -> [Shape] {
         let loudness = still ? 0 : level.current(at: now)
         let spread = spring.map { $0.curve.scale(at: now - $0.begin) } ?? 1
@@ -276,17 +280,21 @@ public struct LoomVoiceBlobModel {
             guard blob.config.isVisible else { return nil }
             let scale = blob.config.scale(loudness)
             if blob.config.isCircle { return Shape(outline: nil, scale: scale, opacity: blob.config.opacity) }
-            guard let points = blob.points(at: now) else { return nil }
+            guard scale > 0, still || blob.config.scale(level.target) > 0 || isSettling(at: now),
+                  let points = blob.points(at: now) else { return nil }
             return Shape(outline: LoomVoiceBlobGeometry.outline(points), scale: scale * spread, opacity: blob.config.opacity)
         }
     }
 
     public func isMoving(at now: Double) -> Bool {
         guard !still else { return false }
-        if blobs.contains(where: { $0.cycle != nil }) { return true }
-        if let spring, now < spring.begin + LoomVoiceBlobSpring.playback, blobs.contains(where: { $0.from != nil }) { return true }
-        guard active, let settling = level.settling, blobs.contains(where: \.config.isVisible) else { return false }
-        return now < level.since + settling
+        let bouncing = spring.map { now < $0.begin + LoomVoiceBlobSpring.playback } ?? false
+        for blob in blobs {
+            let config = blob.config
+            if (blob.cycle != nil || (bouncing && blob.from != nil)) && config.scale(level.target) > 0 { return true }
+            if config.minScale != config.maxScale, config.isVisible, isSettling(at: now) { return true }
+        }
+        return false
     }
 
     private mutating func startMorphs(_ now: Double) {

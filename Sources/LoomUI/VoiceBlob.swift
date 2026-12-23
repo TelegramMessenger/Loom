@@ -146,7 +146,6 @@ final class VoiceBlobLayer: LoomLayer {
     var active = false
     var audioLevel: CGFloat = 0
     var level = LoomVoiceBlobLevel()
-    var lastLevel: Double = .nan
     var springCenter: CGPoint = .zero
     let waves = CALayer()
     var pending = false
@@ -171,7 +170,6 @@ final class VoiceBlobLayer: LoomLayer {
         pending = false
         audioLevel = 0
         level = LoomVoiceBlobLevel()
-        lastLevel = .nan
     }
 
     func presentationLevel(_ now: CFTimeInterval) -> CGFloat {
@@ -195,10 +193,9 @@ final class VoiceBlobLayer: LoomLayer {
             if b.shape.fillColor != fill { b.shape.fillColor = fill }
         }
         let now = SnapshotReplay.time ?? CACurrentMediaTime()
-        let raw = s.value
-        if raw != lastLevel {
-            lastLevel = raw
-            audioLevel = LoomVoiceBlobLevel.normalized(raw, max: s.maxValue)
+        let normalized = LoomVoiceBlobLevel.normalized(s.value, max: s.maxValue)
+        if normalized != audioLevel {
+            audioLevel = normalized
             for b in blobs { b.morph.hear(audioLevel) }
             if active && !pending { retarget(now) }
         }

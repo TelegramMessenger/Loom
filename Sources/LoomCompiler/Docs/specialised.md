@@ -35,7 +35,7 @@ Also written `ArcProgress`.
 Speaking rings around an avatar: three shapes (`blobs:` lists the small, medium and big scale range; `[0, 0]` hides one) filled with `.color` at alphas 1, 0.3 and 0.15. A range whose first value is not 0 is a circle (the small blob), the others are random 8-point blobs that morph on Core Animation (one keyframe animation per cycle, ease-out, cycle length from the level).
 `level` (0…`max`) scales the blobs, smoothed by `0.9` per 60 Hz frame and played as one keyframe animation with fitted timing; `animated: true` starts the morph and springs the rings from 0.1 (mass 5, stiffness 900, damping 88), `false` freezes the shapes and springs them back to 0.1 (mass 3, stiffness 1000, damping 500, 0.5 s).
 Nothing runs on the main thread between cycles or at rest. 40x40 unless `.frame` sets the size.
-LoomDesktop draws the same shapes and asks for frames only while they move on screen. With reduced motion it shows still rings.
+Changing `max` rescales the current reading even if `level` stays the same. In LoomDesktop, waves with a minimum scale of zero stop requesting frames once they shrink to zero. Waves with a positive minimum can still move in silence. A fixed-size center circle needs no animation frames. With reduced motion LoomDesktop shows still rings.
 
 ### GlassWave
 

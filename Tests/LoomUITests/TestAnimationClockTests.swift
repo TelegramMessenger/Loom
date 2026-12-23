@@ -5,6 +5,21 @@ import XCTest
 @testable import LoomUI
 
 final class TestAnimationClockTests: XCTestCase {
+    @MainActor func testChangingOnlyTheMaximumRetargetsTheVoiceBlobLayer() throws {
+        let doc = try LoomCompiler.compile("""
+        state limit = 1.0
+        VoiceBlob(level: 1, max: limit, animated: true, blobs: [[0.5, 1], [0, 0], [0, 0]]).id("speaker")
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), rendersInitially: false)
+        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let layer = try XCTUnwrap(view.element(id: "speaker")?.renderObject as? VoiceBlobLayer)
+        XCTAssertEqual(layer.audioLevel, 1)
+        view.runtime.set("limit", .double(2))
+        clock.advance()
+        XCTAssertTrue(view.element(id: "speaker")?.renderObject === layer)
+        XCTAssertEqual(layer.audioLevel, 0.5)
+    }
+
     @MainActor func testSubscribersUseExactFrameIntervalsAndStayLocalToTheView() throws {
         let document = try LoomCompiler.compile("Rect().frame(width: 40, height: 40)")
         let a = LoomView(document: document, trust: .app, rendersInitially: false)

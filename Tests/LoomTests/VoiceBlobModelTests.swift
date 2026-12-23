@@ -149,4 +149,30 @@ final class VoiceBlobModelTests: XCTestCase {
         let start = try XCTUnwrap(outlines(blob, 1)[0]).start
         XCTAssertLessThanOrEqual(hypot(start.x, start.y), 25.001)
     }
+
+    func testChangingOnlyTheMaximumRetargetsFromTheCurrentScale() {
+        var blob = model()
+        update(&blob, 0, level: 1, max: 1, blobs: circle)
+        update(&blob, 2, level: 1, max: 2, blobs: circle)
+        XCTAssertEqual(blob.shapes(at: 2)[0].scale, 1, accuracy: 0.001)
+        XCTAssertTrue(blob.isMoving(at: 2))
+        XCTAssertEqual(blob.shapes(at: 4)[0].scale, 0.75, accuracy: 0.001)
+        XCTAssertFalse(blob.isMoving(at: 4))
+    }
+
+    func testWavesThatShrinkToZeroSleepAndWakeOnTheNextReading() {
+        var blob = model()
+        let waves = Value.list([.list([.int(0), .int(0)]), .list([.int(0), .int(1)]), .list([.int(0), .int(1)])])
+        update(&blob, 0, blobs: waves)
+        XCTAssertFalse(blob.isMoving(at: 0))
+        update(&blob, 1, level: 1, blobs: waves)
+        XCTAssertTrue(blob.isMoving(at: 1))
+        XCTAssertEqual(blob.shapes(at: 1.5).filter { $0.scale > 0 }.count, 2)
+        update(&blob, 2, blobs: waves)
+        XCTAssertTrue(blob.isMoving(at: 2))
+        XCTAssertFalse(blob.isMoving(at: 4))
+        XCTAssertTrue(blob.shapes(at: 4).isEmpty)
+        update(&blob, 5, level: 1, blobs: waves)
+        XCTAssertTrue(blob.isMoving(at: 5))
+    }
 }

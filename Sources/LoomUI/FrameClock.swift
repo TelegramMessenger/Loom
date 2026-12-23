@@ -47,6 +47,25 @@ final class LoomFrameClock: NSObject {
         syncBatching()
     }
 
+    @MainActor func flushManualFrame(in view: LoomView) {
+        view.updateNow()
+        CATransaction.flush()
+    }
+
+    @MainActor func presentManualFrame(in view: LoomView, at timestamp: TimeInterval? = nil) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let timestamp {
+            view.layer?.timeOffset = timestamp
+            advanceManual(to: timestamp)
+        } else {
+            view.layer?.speed = 0
+            view.layer?.timeOffset = frameTarget
+        }
+        CATransaction.commit()
+        flushManualFrame(in: view)
+    }
+
     func advanceManual(to timestamp: TimeInterval) {
         deliver(timestamp)
         manualShaders?.all.forEach { if $0.animated { $0.tick() } }
