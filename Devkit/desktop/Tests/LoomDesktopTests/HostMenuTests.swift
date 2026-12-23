@@ -112,6 +112,23 @@ final class HostMenuTests: HostMenuTestCase {
         XCTAssertEqual(delivered(), ["open", "close", "open", "close", "open"])
     }
 
+    func testTheWindowHearsOnlyTheClicksThatPassTheMenu() throws {
+        let screen = try open("on windowInput(kind) { emit(\"input\", kind) }\n" + page(actions)), point = CGPoint(x: 40, y: 30)
+        func inputs() -> [String] { delivered().filter { $0.hasPrefix("input") } }
+        click(screen, point, button: 1)
+        XCTAssertNotNil(screen.hostMenu)
+        click(screen, try middle(screen, 0, 3))
+        screen.scroll(try middle(screen, 0, 3), dx: 0, dy: -40, precise: false)
+        XCTAssertNotNil(screen.hostMenu)
+        click(screen, CGPoint(x: 380, y: 20))
+        XCTAssertNil(screen.hostMenu)
+        XCTAssertEqual(inputs(), ["input menu"])
+        click(screen, point, button: 1)
+        click(screen, CGPoint(x: 220, y: 40), button: 1)
+        XCTAssertNotNil(screen.hostMenu)
+        XCTAssertEqual(inputs(), ["input menu", "input menu", "input menu"])
+    }
+
     func testAClickThatClosesTheMenuOpensNoLink() throws {
         prepareDesktopText()
         let screen = try open("""

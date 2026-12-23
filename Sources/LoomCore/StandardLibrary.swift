@@ -653,7 +653,7 @@ enum LoomFormatters {
     }
 
     struct FixedDate: Hashable {
-        let pattern: String?
+        var pattern: String?
         let style: DateStyle
         let gregorian: Bool
 
@@ -800,6 +800,8 @@ enum LoomFormatters {
     }
 
     static func formatDate(_ date: Date, locale: Locale, timeZone: TimeZone, fixed: FixedDate) -> String {
+        var fixed = fixed
+        if let pattern = fixed.pattern { fixed.pattern = LoomLocaleFormatters.zonePattern(pattern, in: timeZone, at: date, locale: locale) }
         let timeZone = LoomLocaleFormatters.formatterZone(timeZone, at: date)
         let key = FixedDateKey(locale: locale, timeZone: timeZone, format: fixed)
         lock.lock()

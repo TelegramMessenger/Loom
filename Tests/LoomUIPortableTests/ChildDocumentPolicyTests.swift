@@ -20,6 +20,9 @@ final class ChildDocumentPolicyTests: XCTestCase {
         XCTAssertEqual(writes, ["changed": .int(4), "new": .null])
         XCTAssertFalse(LoomChildDocumentPolicy.writeChanges(from: next, to: .null) { _, _ in XCTFail() })
         XCTAssertFalse(LoomChildDocumentPolicy.writeChanges(from: old, to: .record(["same": .int(2)])) { _, _ in XCTFail() })
+        let missing = Value.record(["ratio": .double(.nan), "point": .list([.double(.nan)])])
+        XCTAssertFalse(LoomChildDocumentPolicy.writeChanges(from: missing, to: .record(["ratio": .double(.nan), "point": .list([.double(.nan)])])) { _, _ in XCTFail() })
+        XCTAssertTrue(LoomChildDocumentPolicy.writeChanges(from: missing, to: .record(["ratio": .double(1)])) { XCTAssertEqual($0, "ratio"); XCTAssertEqual($1, .double(1)) })
     }
 
     func testThemeRegistrationAndMeasurement() {

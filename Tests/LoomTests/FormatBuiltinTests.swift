@@ -50,6 +50,59 @@ final class FormatBuiltinTests: XCTestCase {
         }
     }
 
+    func testDatesNameTheirZoneInEverySeason() throws {
+        for zone in ["America/New_York", "America/Detroit"] {
+            for (seconds, clock, short, long) in [(1_704_067_200, "19:00", "EST", "Eastern Standard Time"), (1_719_792_000, "20:00", "EDT", "Eastern Daylight Time")] {
+                XCTAssertEqual(try eval("formatDatePattern(\(seconds), \"HH:mm z\", \"en_US\", \"\(zone)\")"), .string("\(clock) \(short)"), zone)
+                XCTAssertEqual(try eval("formatDatePattern(\(seconds), \"zzzz '('VV')'\")", zone: zone), .string("\(long) (\(zone))"), zone)
+                XCTAssertEqual(try eval("formatDate(\(seconds), [\"pattern\": \"HH:mm z\"], \"en_US\", \"\(zone)\")"), .string("\(clock) \(short)"), zone)
+                XCTAssertEqual(try eval("formatDate(\(seconds), \"Hmmz\", \"en_US\", \"\(zone)\")"), .string("\(clock) \(short)"), zone)
+            }
+        }
+        XCTAssertEqual(try eval("formatDatePattern(1704067200, \"z, zzzz\", \"en_US\", \"US/Eastern\")"), .string("EST, Eastern Standard Time"))
+        XCTAssertEqual(try eval("formatDatePattern(1704067200, \"v\", \"en_US\", \"America/New_York\")"), .string("ET"))
+        XCTAssertEqual(try eval("formatDatePattern(1704067200, \"zzzz\", \"en_US\", \"America/Bogota\")"), .string("Colombia Standard Time"))
+        XCTAssertEqual(try eval("formatDatePattern(1704067200, \"zzzz\", \"de\", \"Europe/Kyiv\")"), .string("Osteuropäische Normalzeit"))
+        let system = DateFormatter()
+        system.locale = Locale(identifier: "en_US")
+        system.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        system.dateFormat = "O"
+        for (pattern, expected) in [("z", "GMT"), ("O", system.string(from: Date(timeIntervalSince1970: 1_704_067_200))), ("xxx", "+00:00")] {
+            XCTAssertEqual(try eval("formatDatePattern(1704067200, \"\(pattern)\", \"en_US\", \"UTC\")"), .string(expected), pattern)
+        }
+    }
+
+    func testPatternsWithZoneNamesReadLikeTheFormatterOfTheSystem() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let fields = ["z", "zz", "zzz", "zzzz", "v", "vvvv", "V", "VV", "VVV", "VVVV"]
+        let patterns = fields + ["zzzzz", "vv", "''yy z", "HH''mm z", "z HH''", "''yy 'v.'", "'''' HH z''''", "'o''clock' zzzz", "'at'z'o'",
+                                 "HH:mm z\u{301}", "HH\u{301}:mm z", "'\u{301}' HH:mm '\u{301}' z", "''\u{301} HH z", "HH:mm z 'open", "HH:mm z '", "zZOx"]
+        for locale in ["en_US", "de"].map(Locale.init(identifier:)) {
+            for date in [1_704_067_200, 1_719_792_000].map(Date.init(timeIntervalSince1970:)) {
+                for pattern in patterns {
+                    let system = DateFormatter()
+                    system.locale = locale
+                    system.timeZone = zone
+                    system.dateFormat = pattern
+                    let expected = system.string(from: date)
+                    XCTAssertEqual(LoomLocaleFormatters.formatPattern(date, pattern: pattern, locale: locale, timeZone: zone, currentCalendar: false), expected, "\(locale.identifier) \(pattern)")
+                    #if !canImport(Darwin)
+                    if fields.contains(pattern) { XCTAssertEqual(LoomLocaleFormatters.zoneName(pattern, of: zone, at: date, locale: locale), expected, pattern) }
+                    #endif
+                }
+            }
+        }
+    }
+
+    func testReplacingFieldsKeepsQuotedTextAndOtherFields() {
+        for (pattern, expected) in [("HH:mm z", "HH':'mm' <z>'"), ("z", "'<z>'"), ("'z' z", "'z <z>'"), ("'at'z'o'", "'at<z>o'"), ("z''z", "'<z>''<z>'"),
+                                    ("'o''clock' zzzz", "'o''clock <zzzz>'"), ("vv O", "vv' 'O"), ("d MMM", "d' 'MMM"), ("z 'open", "'<z> open'"),
+                                    ("''yy z", "''yy' <z>'"), ("HH''mm", "HH''mm"), ("HH''''", "HH''''"), ("z\u{301}h", "'<z>\u{301}'h"), ("'\u{301}'h", "'\u{301}'h")] {
+            XCTAssertEqual(LoomLocaleFormatters.replacingFields(in: pattern) { $0.count < 5 && $0.hasPrefix("z") ? "<\($0)>" : nil }, expected, pattern)
+        }
+        XCTAssertEqual(LoomLocaleFormatters.replacingFields(in: "h z") { $0 == "z" ? "o'clock" : nil }, "h' o''clock'")
+    }
+
     func testEveryKnownZoneFormatsItsOwnClock() throws {
         let midnight = Date(timeIntervalSince1970: 1_704_067_200)
         for name in TimeZone.knownTimeZoneIdentifiers {

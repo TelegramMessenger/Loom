@@ -258,6 +258,45 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(screen.text("draft"), "\n\n")
     }
 
+    func testEnterWithCommandNeverAddsALine() throws {
+        for (action, expected) in [(".onTap { emit(\"send\") }", ["send"]), ("", [])] {
+            let screen = try open("""
+            VStack { TextField("Draft").id("draft").lineLimit(4)\(action) }
+            """)
+            XCTAssertTrue(screen.focus(on: "draft"))
+            for modifiers in [17, 19, 22, 25] as [UInt32] {
+                XCTAssertEqual(try press("enter", modifiers: modifiers), expected, "\(modifiers)")
+                XCTAssertEqual(screen.text("draft"), "", "\(modifiers)")
+            }
+        }
+    }
+
+    func testTheDocumentIsToldThatEnterWithCommandSends() throws {
+        let screen = try openWithPass("""
+        on fieldKey(name, id, send) { emit("field", send); ui.pass() }
+        VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("sent") } }
+        """)
+        XCTAssertTrue(screen.focus(on: "draft"))
+        for modifiers in [17, 19, 22, 25] as [UInt32] {
+            XCTAssertEqual(try press("enter", modifiers: modifiers), ["field true", "sent"], "\(modifiers)")
+        }
+        XCTAssertEqual(try press("enter", modifiers: 4), ["field false"])
+    }
+
+    func testEnterNeverAddsALineToAPassword() throws {
+        let screen = try open("""
+        state password = ""
+        VStack { TextField("Password", text: $password).id("password").secure(true).lineLimit(4).onChange { emit("changed", password) } }
+        """)
+        XCTAssertTrue(screen.focus(on: "password"))
+        for modifiers in [0, 1, 4, 19] as [UInt32] {
+            XCTAssertEqual(try press("enter", modifiers: modifiers), [], "\(modifiers)")
+        }
+        screen.type("a\nb")
+        XCTAssertEqual(events, ["changed a b"])
+        XCTAssertEqual(try press("enter"), [])
+    }
+
     func testShiftEnterAddsALineToASecretFieldUnlessItIsAPassword() throws {
         for (secure, text) in [(false, "\n"), (true, "")] {
             let screen = try open("""

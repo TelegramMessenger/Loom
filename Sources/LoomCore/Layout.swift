@@ -6,6 +6,7 @@ public protocol TextMeasurer: AnyObject {
     func imageSize(_ element: Element) -> CGSize
     func imagePlaced(_ element: Element)
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
+    func mediaSize(_ element: Element, offered: CGSize) -> CGSize?
     func firstBaseline(_ element: Element) -> CGFloat?
     func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat?
 }
@@ -14,6 +15,7 @@ public extension TextMeasurer {
     func textBrokeLines(_ element: Element) -> Bool? { nil }
     func imagePlaced(_ element: Element) {}
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { nil }
+    func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureControl(element, maxWidth: offered.width) }
     func firstBaseline(_ element: Element) -> CGFloat? { nil }
     func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? { nil }
 }
@@ -224,6 +226,11 @@ public final class LayoutEngine {
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
         if !resizeAnchors.isEmpty { restoreResizeAnchors() }
+    }
+
+    func rootSize(_ root: Element, in proposal: CGSize) -> CGSize {
+        if root.boundaryCount > 0 { relayoutBoundaries(root) }
+        return size(root, proposal)
     }
 
     public static let panel3DWidth: CGFloat = 320
@@ -1050,7 +1057,7 @@ public final class LayoutEngine {
             measurer.imagePlaced(e)
             return inner
         case .media:
-            if e.storedStyle.height == nil, let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
+            if e.storedStyle.height == nil, let m = measurer.mediaSize(e, offered: inner) { return m }
             return .zero
         case .spacer, .svg:
             return .zero

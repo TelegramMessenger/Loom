@@ -164,6 +164,10 @@ struct Palette {
     func ink(_ ref: ColorRef?, _ fallback: String) -> Ink { ref.flatMap(resolve) ?? colors[fallback] ?? Ink(0, 0, 0) }
     func ink(_ ref: ColorRef?) -> Ink? { ref.flatMap(resolve) }
 
+    func hasFonts(of other: Palette) -> Bool {
+        fonts.count == other.fonts.count && fonts.allSatisfy { name, font in other.fonts[name].map { $0 == font } ?? false }
+    }
+
     var identity: Int {
         var hasher = Hasher()
         hasher.combine(isDark)

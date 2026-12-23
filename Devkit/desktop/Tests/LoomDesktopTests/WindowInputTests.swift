@@ -40,7 +40,7 @@ final class WindowInputTests: XCTestCase {
         screen.scroll(CGPoint(x: 50, y: 50), dx: 0, dy: -20, precise: true)
         screen.scroll(CGPoint(x: 50, y: 50), dx: 0, dy: -40, precise: false)
         XCTAssertTrue(screen.glide(CGPoint(x: 50, y: 50), dx: 0, dy: -10))
-        XCTAssertEqual(events, ["scroll 0 -20 changed true true false", "scroll 0 -40  false true false", "scroll 0 -10  true true true"])
+        XCTAssertEqual(events, ["scroll 0 -20 began true true false", "scroll 0 -1  false true false", "scroll 0 -10  true true true"])
         XCTAssertEqual(screen.hit(CGPoint(x: 50, y: 50)) { $0.kind == .scroll }?.element.scrollOffset.y, 70)
     }
 

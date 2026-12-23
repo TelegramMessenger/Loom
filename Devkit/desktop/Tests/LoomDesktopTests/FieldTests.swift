@@ -193,6 +193,26 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testADraftOverTheLimitReachesTheBindingOnlyWhenItIsFinished() throws {
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: LoomCompiler.compile("""
+        state code = "12"
+        VStack { TextField("Code", text: $code).id("code").limit(3).onChange { emit("changed", code) } }
+        """), title: "", size: size, state: [:])
+        var session: UInt64?, changes: [String] = []
+        screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
+        screen.emitted = { _, args in changes.append(args.map(\.text).joined()); return true }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "code"))
+        let id = UInt32(try XCTUnwrap(session))
+        for (draft, expected) in [("a", ["12a"]), ("abc", ["12a"]), ("b", ["12a", "12b"]), ("cde", ["12a", "12b"])] {
+            screen.edit(1, session: id, range: nil, text: draft, selected: nil)
+            XCTAssertEqual(changes, expected, draft)
+        }
+        screen.edit(2, session: id, range: nil, text: "", selected: nil)
+        XCTAssertEqual(changes, ["12a", "12b", "12c"])
+    }
+
     func testBoundFieldShowsAValueRestoredByItsAction() throws {
         let (session, field) = try open("""
         state code = ""

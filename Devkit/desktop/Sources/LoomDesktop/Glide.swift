@@ -48,6 +48,7 @@ extension Screen {
         scrollRouter.reset()
         titleWheel = TitleWheel()
         endGlide()
+        endLiveScroll()
         painter.swipes.lift(cancelled: true)
         for id in Array(pageSwipes.keys) { settlePage(id, cancelled: true) }
         for child in nested.values { child.cancelScroll() }
@@ -107,7 +108,7 @@ extension Screen {
             scrollPoint = p
             cancelScrollEnd()
             if Self.endsScrollAtRest {
-                cancelScrollEnd = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endScrollGesture(.ended) }
+                cancelScrollEnd = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endOwnScrollRoute(.ended) }
             }
         }
         let unit = precise ? 1 : Self.wheelLineHeight
@@ -115,7 +116,16 @@ extension Screen {
     }
 
     func endScrollGesture(_ phase: LoomEventPhase) {
-        for child in nested.values { child.endScrollGesture(phase) }
+        endWindowScroll(phase == .cancelled ? .cancelled : .ended)
+        endScrollRoute(phase)
+    }
+
+    func endScrollRoute(_ phase: LoomEventPhase) {
+        for child in nested.values { child.endScrollRoute(phase) }
+        endOwnScrollRoute(phase)
+    }
+
+    private func endOwnScrollRoute(_ phase: LoomEventPhase) {
         guard scrollRoute.isResolved else { return }
         cancelScrollEnd()
         _ = deliverScroll(phase, to: nil, at: scrollPoint, dx: 0, dy: 0, precise: true)

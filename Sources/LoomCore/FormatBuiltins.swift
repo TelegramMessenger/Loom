@@ -147,6 +147,65 @@ public enum LoomLocaleFormatters {
         return calendar
     }
 
+    static func namesZone(_ pattern: String) -> Bool { pattern.utf8.contains { "zvV".utf8.contains($0) } }
+
+    static func zonePattern(_ pattern: String, in zone: TimeZone, at date: Date, locale: Locale) -> String {
+        #if canImport(Darwin)
+        return pattern
+        #else
+        guard namesZone(pattern), formatterZone(zone, at: date) != zone else { return pattern }
+        return replacingFields(in: pattern) { zoneName($0, of: zone, at: date, locale: locale) }
+        #endif
+    }
+
+    #if !canImport(Darwin)
+    static func zoneName(_ field: String, of zone: TimeZone, at date: Date, locale: Locale) -> String? {
+        let format: Date.FormatString
+        switch field {
+        case "z", "zz", "zzz": format = "\(timeZone: .specificName(.short))"
+        case "v": format = "\(timeZone: .genericName(.short))"
+        case "vvvv": format = "\(timeZone: .genericName(.long))"
+        case "V": format = "\(timeZone: .identifier(.short))"
+        case "VV": format = "\(timeZone: .identifier(.long))"
+        case "VVV": format = "\(timeZone: .exemplarLocation)"
+        case "VVVV": format = "\(timeZone: .genericLocation)"
+        default:
+            guard field.hasPrefix("z") else { return nil }
+            format = "\(timeZone: .specificName(.long))"
+        }
+        return Date.VerbatimFormatStyle(format: format, locale: locale, timeZone: zone, calendar: Calendar(identifier: .gregorian)).format(date)
+    }
+    #endif
+
+    static func replacingFields(in pattern: String, with value: (String) -> String?) -> String {
+        var made = "", text = "", quoted = false, rest = pattern.unicodeScalars[...]
+        func add(_ scalar: Unicode.Scalar) {
+            text.unicodeScalars.append(scalar)
+            if scalar == "'" { text.unicodeScalars.append(scalar) }
+        }
+        func endText() {
+            made += text.unicodeScalars.allSatisfy { $0 == "'" } ? text : "'" + text + "'"
+            text = ""
+        }
+        while let scalar = rest.first {
+            if scalar == "'" {
+                rest.removeFirst()
+                if rest.first == "'" { add(rest.removeFirst()) } else { quoted.toggle() }
+            } else if quoted || !("a"..."z" ~= scalar || "A"..."Z" ~= scalar) {
+                add(rest.removeFirst())
+            } else {
+                let field = String(rest.prefix { $0 == scalar })
+                rest = rest.dropFirst(field.unicodeScalars.count)
+                if let shown = value(field) { shown.unicodeScalars.forEach(add) } else {
+                    endText()
+                    made += field
+                }
+            }
+        }
+        endText()
+        return made
+    }
+
     private static let templateLetters = Set("GyYuUQqMLwWdDFgEecabBhHKkjJmsSAzZOvVXx ',-./:".utf8)
 
     static func isTemplate(_ text: String) -> Bool {
@@ -168,6 +227,9 @@ public enum LoomLocaleFormatters {
     }
 
     static func formatTemplate(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {
+        if namesZone(template) {
+            return formatPattern(date, pattern: templatePattern(template, locale: locale), locale: locale, timeZone: timeZone, currentCalendar: false)
+        }
         let timeZone = formatterZone(timeZone, at: date)
         lock.lock()
         defer { lock.unlock() }
@@ -183,6 +245,7 @@ public enum LoomLocaleFormatters {
     }
 
     static func formatPattern(_ date: Date, pattern: String, locale: Locale, timeZone: TimeZone, currentCalendar: Bool) -> String {
+        let pattern = zonePattern(pattern, in: timeZone, at: date, locale: locale)
         let timeZone = formatterZone(timeZone, at: date)
         lock.lock()
         defer { lock.unlock() }

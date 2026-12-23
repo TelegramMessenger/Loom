@@ -31,11 +31,31 @@ public final class LoomLayoutSession {
         appearances?.update(runtime, engine: engine) ?? false
     }
 
-    public func layout(in viewport: CGSize) -> Element {
+    public func size(maxWidth: CGFloat) -> CGSize {
+        prepareLayout()
+        _ = update()
+        while visibleRowsOnly, realizeFirstRows() { _ = update() }
+        return engine.rootSize(runtime.root, in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
+    }
+
+    private func realizeFirstRows() -> Bool {
+        var changed = false
+        for rows in runtime.lazyForEaches where rows.rowCount > 0 && rows.estimatedRowHeight == 0 && rows.realizedSpan == nil && !rows.isConcealed {
+            if engine.holdsHiddenPages, rows.hiddenPage != nil { continue }
+            if runtime.realize(rows, row: 0) != nil { changed = true }
+        }
+        return changed
+    }
+
+    private func prepareLayout() {
         if let layoutScale, layoutScale != engine.scale {
             runtime.root.invalidateSubtreeLayout()
         }
         layoutScale = engine.scale
+    }
+
+    public func layout(in viewport: CGSize) -> Element {
+        prepareLayout()
         asked = nil
         let result = update()
         let visible = visibleRowsByScroll()

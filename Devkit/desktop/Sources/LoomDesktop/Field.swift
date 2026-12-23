@@ -40,7 +40,7 @@ final class Field {
         self.texts = texts
         self.since = since
         synced = KeyEntry.holds(element) ? "" : texts.text(element)
-        editor = LoomFieldEditor(text: synced, multiline: Self.multiline(element), limit: Self.limit(element), sessionID: UInt64(session))
+        editor = LoomFieldEditor(text: synced, multiline: Self.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
         editor.edit.allow = element.style.allow
     }
 
@@ -52,6 +52,7 @@ final class Field {
     static func multiline(_ e: Element) -> Bool { e.kind == .textField && e.style.lineLimit > 1 }
     static func wraps(_ e: Element, empty: Bool) -> Bool { multiline(e) || empty && wrapsPlaceholder(e) }
     static func wrapsPlaceholder(_ e: Element) -> Bool { e.kind == .textField && e.style.placeholderLines != 1 && !e.style.placeholder.isEmpty }
+    static func takesLines(_ e: Element) -> Bool { multiline(e) && !e.style.secure }
     static let margin = 5.0
     static func bare(_ e: Element) -> Bool { e.kind == .textField && [nil, .token("clear"), .rgba(0)].contains(e.style.background) }
     static func edge(_ e: Element) -> CGFloat { 10 }
@@ -101,7 +102,7 @@ final class Field {
     func sync() -> Bool {
         guard let element, !KeyEntry.holds(element) else { return false }
         edit.limit = Self.limit(element)
-        edit.multiline = Self.multiline(element)
+        edit.multiline = Self.takesLines(element)
         edit.allow = element.style.allow
         guard FieldTexts.key(element) != nil || element.style.binding != nil && edit.marked == nil else { return false }
         return sync(text: texts.text(element))
@@ -124,7 +125,7 @@ final class Field {
     }
 
     func unsaved() -> String? {
-        guard edit.marked == nil || edit.allow.isEmpty else { return nil }
+        guard edit.marked == nil || edit.allow.isEmpty && (edit.limit <= 0 || edit.text.count <= edit.limit) else { return nil }
         let text = element?.kind == .searchField ? LoomSearchFieldText.query(edit.text) : edit.text
         guard !matchesSyncedText(text) else { return nil }
         synced = text

@@ -384,6 +384,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let images: Images
     let shaper = HostTextShaper()
     let spoilers = Spoilers()
+    var measureChild: ((Element, CGSize) -> CGSize?)?
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     var edges: (TextBlock, [Int]) -> [Double]? = { block, bytes in
         guard block.lines == 1, !block.truncated, !block.runsRightToLeft else { return nil }
@@ -749,6 +750,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(element.effectiveFont)
         return options.map { line($0.title, face, Ink(0, 0, 0)).size.width + $0.iconsWidth + 32 }
     }
+
+    func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
         let s = element.style
