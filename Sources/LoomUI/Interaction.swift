@@ -39,7 +39,7 @@ public final class LoomInteractionView: NSView {
     fileprivate private(set) var isHeld = false
 
     private func syncHold() {
-        let hold = isHidden || (layer?.opacity ?? 1) == 0
+        let hold = LoomInteractionRules.isHeld(isHidden: isHidden, opacity: layer?.opacity)
         guard hold != isHeld, let host else { return }
         isHeld = hold
         host.setInteractionHeld(hold, id: elementId)
@@ -85,7 +85,7 @@ public extension LoomView {
             return nil
         }
         let frame = rect(of: e)
-        guard frame.width > 0, frame.height > 0, frame.intersects(bounds) else {
+        guard LoomInteractionRules.hasProxy(frame, in: bounds) else {
             dropInteractionProxy(id: id)
             return nil
         }
@@ -106,20 +106,11 @@ public extension LoomView {
     }
 
     internal static func interactionCornerRadius(_ e: Element, frame: CGRect) -> CGFloat {
-        let layerRadius = (e.renderObject as? CALayer)?.cornerRadius ?? 0
-        let declared = e.style.morphRadius
-        guard declared != .null else { return layerRadius }
-        if case let .double(fixed) = declared { return max(0, min(CGFloat(fixed), min(frame.width, frame.height) / 2)) }
-        var radius = layerRadius
-        if radius <= 0 { radius = e.style.cornerRadius }
-        if radius <= 0, LoomSurfaceValues.field(e.style.backdrop, "material")?.text == "glass" {
-            radius = LoomSurfaceValues.number(e.style.backdrop, "radius", "cornerRadius", default: 16)
-        }
-        return max(0, min(radius, min(frame.width, frame.height) / 2))
+        LoomInteractionRules.cornerRadius(e.style, layer: (e.renderObject as? CALayer)?.cornerRadius ?? 0, size: frame.size)
     }
 
     internal func dropInteractionProxy(id: String) {
-        guard let proxy = interactionProxies[id], !proxy.isHeld, !interactionHidden.contains(id) else { return }
+        guard let proxy = interactionProxies[id], LoomInteractionRules.canDrop(isHeld: proxy.isHeld, isHidden: interactionHidden.contains(id)) else { return }
         proxy.host = nil
         proxy.removeFromSuperview()
         interactionProxies[id] = nil
@@ -127,45 +118,37 @@ public extension LoomView {
 
     internal func pruneDetachedInteractionProxies() {
         guard !interactionProxies.isEmpty else { return }
-        var live: Set<String> = []
-        func visit(_ e: Element) {
-            let id = e.style.id
-            if !id.isEmpty, interactionProxies[id] != nil { live.insert(id) }
-            for c in e.children where e.hostsChosenAlternative(c) { visit(c) }
-        }
-        visit(runtime.root)
+        let live = LoomInteractionRules.liveIDs(under: runtime.root, among: Set(interactionProxies.keys))
         for id in Array(interactionProxies.keys) where !live.contains(id) { dropInteractionProxy(id: id) }
     }
 
     func setInteractionHidden(_ hidden: Bool, id: String) {
         invalidateRenderedText()
-        var ids: Set<String> = []
-        swap(&ids, &interactionHidden)
-        if hidden { ids.insert(id) } else { ids.remove(id) }
-        swap(&ids, &interactionHidden)
+        concealInteraction(hidden, id: id)
         if !hidden, let proxy = interactionProxies[id] {
             proxy.host = nil
             proxy.removeFromSuperview()
             interactionProxies[id] = nil
         }
-        guard let layer = element(id: id)?.renderObject as? CALayer, layer.isHidden != hidden else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.isHidden = hidden
-        CATransaction.commit()
+        concealInteractionLayer(hidden, id: id)
     }
 
     internal func setInteractionHeld(_ held: Bool, id: String) {
         invalidateRenderedText()
+        concealInteraction(held, id: id)
+        concealInteractionLayer(held, id: id)
+    }
+
+    private func concealInteraction(_ hidden: Bool, id: String) {
         var ids: Set<String> = []
         swap(&ids, &interactionHidden)
-        if held { ids.insert(id) } else { ids.remove(id) }
+        LoomInteractionRules.conceal(id, hidden, in: &ids)
         swap(&ids, &interactionHidden)
-        guard let layer = element(id: id)?.renderObject as? CALayer, layer.isHidden != held else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.isHidden = held
-        CATransaction.commit()
+    }
+
+    private func concealInteractionLayer(_ hidden: Bool, id: String) {
+        guard let layer = element(id: id)?.renderObject as? CALayer, layer.isHidden != hidden else { return }
+        LoomLayerTransaction.still { layer.isHidden = hidden }
     }
 
     func snapshot(id: String) -> CGImage? {
@@ -177,9 +160,8 @@ public extension LoomView {
             return (contents as! CGImage)
         }
         let frame = rect(of: e)
-        guard frame.width > 0, frame.height > 0, let root = layer else { return nil }
         let scale = window?.loomRasterScale ?? 2
-        let width = Int((frame.width * scale).rounded(.up)), height = Int((frame.height * scale).rounded(.up))
+        guard let (width, height) = LoomInteractionRules.pixels(frame.size, scale: scale), let root = layer else { return nil }
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: 0, y: frame.height)
