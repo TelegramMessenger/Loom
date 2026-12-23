@@ -135,16 +135,6 @@ final class AsyncCompilerTests: XCTestCase {
         """, containing: "expected int, got string")
     }
 
-    func testCoalescedAwaitHasTheUnwrappedType() throws {
-        _ = try compile("""
-        import time
-        state cached: bool? = nil
-        state seen: bool = false
-        func show(on: bool) { seen = on }
-        Button("Go") { show(cached ?? await time.sleep(1)) }
-        """)
-    }
-
     func testAwaitedMutationKeepsRecordContext() throws {
         _ = try compile("""
         type Item { count: int }
@@ -160,6 +150,43 @@ final class AsyncCompilerTests: XCTestCase {
         async func fresh() { return 1 }
         Button("Go") { n = (item ?? make(await fresh())).missing }
         """, containing: "unknown field missing on Item")
+    }
+
+    func testAnAwaitedRightOperandKeepsTheTypeOfTheWholeExpression() throws {
+        func document(_ statement: String) throws -> Document {
+            try compile("""
+            type Item { name: string }
+            type Folder { label: string }
+            state cached: Item? = nil
+            state folder: Folder? = nil
+            state nick: string? = nil
+            state retries: int = 0
+            state ready: bool = true
+            state title: string = ""
+            func caption(text: string) -> string = "[" + text + "]"
+            func make(name: string) -> Item = ["name": name]
+            func show(item: Item) { title = item.name }
+            async func load(value) { return value }
+            on go() { \(statement) }
+            Text(title)
+            """)
+        }
+        for (statement, expected) in [
+            ("show(cached ?? await load([\"name\": \"Loaded\"]))", "Loaded"),
+            ("show(cached ?? make(await load(\"Loaded\")))", "Loaded"),
+            ("title = caption(nick ?? await load(nil) ?? await load(\"Loaded\"))", "[Loaded]"),
+            ("title = caption(retries || await load(\"Loaded\"))", "[Loaded]"),
+            ("title = caption(ready && await load(\"Loaded\"))", "[Loaded]"),
+            ("title = (folder ?? await load(make(\"Loaded\"))).name", "Loaded"),
+        ] {
+            let runtime = LoomRuntime(document: try document(statement))
+            XCTAssertTrue(runtime.handle("go"), statement)
+            _ = runtime.flush()
+            XCTAssertEqual(runtime.root.style.text, expected, statement)
+        }
+        XCTAssertThrowsError(try document("title = caption(cached ?? make(await load(\"Loaded\")))")) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "expected string, got Item")
+        }
     }
 
     func testAwaitedMutationUsesBoundStateType() throws {

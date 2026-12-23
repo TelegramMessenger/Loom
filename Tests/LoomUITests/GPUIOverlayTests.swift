@@ -111,5 +111,45 @@ final class GPUIOverlayTests: XCTestCase {
         XCTAssertEqual(drawn.first?.width, source.width / 2)
         XCTAssertEqual(drawn.first?.arcs, source.arcs)
     }
+
+    func testALoadingRingStaysVisibleInAWindowWithoutASurface() throws {
+        try checkFallback { view in LoomGPUIHost.returnToPictures(view) }
+    }
+
+    func testALoadingRingStaysVisibleWithoutARenderer() throws {
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled)
+        LoomGPUIRenderer.shared = nil
+        LoomGPUIHost.enabled = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 60, height: 60), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        try checkFallback { view in
+            window.contentView = view
+            LoomGPUIHost.attach(window)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    private func checkFallback(_ fallBack: (LoomView) -> Void) throws {
+        let before = (LoomGPUIOverlay.enabled, GPUIText.enabled, GPUIFlatScene.enabled)
+        LoomGPUIOverlay.enabled = true
+        defer { (LoomGPUIOverlay.enabled, GPUIText.enabled, GPUIFlatScene.enabled) = before }
+        let view = LoomView(document: try LoomCompiler.compile("StoryRing(loading: true).frame(width: 60, height: 60)"), frame: CGRect(x: 0, y: 0, width: 60, height: 60), trust: .app)
+        view.updateNow()
+        func ring(_ layer: CALayer?) -> StoryRingLayer? { layer as? StoryRingLayer ?? layer?.sublayers?.lazy.compactMap(ring).first }
+        let layer = try XCTUnwrap(ring(view.layer))
+        XCTAssertTrue(layer.sublayers?.last is LoomGPUIOverlay)
+        fallBack(view)
+        view.updateNow()
+        XCTAssertEqual(layer.sublayers?.count, 2)
+        let shown = try XCTUnwrap(layer.sublayers?.last as? CAGradientLayer)
+        XCTAssertEqual(shown.opacity, 1)
+        XCTAssertEqual(shown.frame, layer.bounds)
+        XCTAssertTrue(shown.mask is CAShapeLayer || shown.mask is CAReplicatorLayer)
+        let image = try XCTUnwrap(LoomRaster.image(in: layer.bounds, scale: 1, space: LoomRasterSpace.sRGB) { shown.render(in: $0) })
+        let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
+        XCTAssertGreaterThan(stride(from: 3, to: pixels.count, by: 4).filter { pixels[$0] > 127 }.count, 50)
+    }
 }
 #endif

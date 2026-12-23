@@ -318,10 +318,13 @@ public final class LayoutEngine {
 
     public func size(_ e: Element, _ p: CGSize) -> CGSize {
         if rightToLeft || e.storedDirection != 0 { resolveDirection(e) }
-        if e.bit(Element.measuredBit), !LoomRuntime.baselineReachable(e) {
+        if e.bit(Element.measuredBit) {
             let m = e.storedProposal
-            if m == p || LayoutEngine.answers(e, m, e.measured, e.widthRange, p) { return e.measured }
-            if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p) { return e.measured }
+            if m == p, e.measureMemo?.recalled != true { return e.measured }
+            if !LoomRuntime.baselineReachable(e) {
+                if m == p || LayoutEngine.answers(e, m, e.measured, e.widthRange, p) { return e.measured }
+                if let memo = e.measureMemo, memo.count > 0, memo.recall(e, p) { return e.measured }
+            }
         }
         return measure(e, p)
     }
@@ -1589,9 +1592,9 @@ public final class LayoutEngine {
                             let mid = (lo + hi) / 2
                             if priorities[mid] < priority { lo = mid + 1 } else { hi = mid }
                         }
-                        lowerRest = lo
+                        lowerRest = min(lo, count - 1)
                     }
-                    let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count)).rounded(.down)
+                    let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count - lowerRest)).rounded(.down)
                     sizes[i] = size(children[i], proposal(main: min(sizes[i].width, share)))
                     remaining -= sizes[i].width
                     used += sizes[i].width
@@ -2276,6 +2279,7 @@ extension Align {
 
 final class MeasureMemo {
     private(set) var count: UInt8 = 0
+    private(set) var recalled = false
     fileprivate var range1 = MeasureWidthRange.exact
     fileprivate var range2 = MeasureWidthRange.exact
     fileprivate var textFloor = Float.nan
@@ -2284,7 +2288,10 @@ final class MeasureMemo {
     fileprivate var proposal2 = CGSize.zero
     fileprivate var answer2 = CGSize.zero
 
-    func reset() { count = 0 }
+    func reset() {
+        count = 0
+        recalled = false
+    }
 
     static let overflowed: UInt8 = 3
 
@@ -2298,6 +2305,7 @@ final class MeasureMemo {
         range1 = range
         proposal1 = p
         answer1 = a
+        recalled = false
         count = count < 2 ? count + 1 : MeasureMemo.overflowed
     }
 
@@ -2306,6 +2314,7 @@ final class MeasureMemo {
         if proposal1 == p || LayoutEngine.answers(e, proposal1, answer1, range1, p) {
             let oldRange = e.widthRange
             e.setMeasurement(proposal1, answer1, range1)
+            recalled = true
             range1 = oldRange
             proposal1 = p0
             answer1 = a0
@@ -2314,6 +2323,7 @@ final class MeasureMemo {
         guard count > 1, proposal2 == p || LayoutEngine.answers(e, proposal2, answer2, range2, p) else { return false }
         let oldRange = e.widthRange
         e.setMeasurement(proposal2, answer2, range2)
+        recalled = true
         range2 = range1
         range1 = oldRange
         proposal2 = proposal1

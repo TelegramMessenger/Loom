@@ -508,6 +508,35 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(row.layoutChildren.map(\.frame.width), [15, 35])
     }
 
+    func testEqualPrioritiesFillTheirIdealWidthsBeforeALowerOne() throws {
+        let doc = try LoomCompiler.compile("""
+        state names = 0
+        state detail = 0
+        VStack {
+            HStack(spacing: 0) {
+                Text("twenty letters first").priority(names)
+                Text("twenty letters other").priority(names)
+                Text("twenty letters below").priority(detail)
+            }
+        }
+        """)
+        let runtime = LoomRuntime(document: doc)
+        let engine = LayoutEngine(measurer: M())
+        engine.layout(runtime.root, in: CGSize(width: 330, height: 100))
+        let row = try XCTUnwrap(runtime.root.layoutChildren.first)
+        XCTAssertEqual(row.layoutChildren.map(\.frame.width), [110, 110, 110])
+        let cases: [(CGFloat, [CGFloat])] = [(420, [140, 140, 140]), (330, [140, 140, 50]), (200, [100, 100, 0])]
+        for (names, detail) in [(0, -1), (1, 0)] {
+            runtime.set("names", .int(names))
+            runtime.set("detail", .int(detail))
+            XCTAssertTrue(runtime.flush().needsLayout)
+            for (width, expected) in cases {
+                engine.layout(runtime.root, in: CGSize(width: width, height: 100))
+                XCTAssertEqual(row.layoutChildren.map(\.frame.width), expected, "\(names) over \(detail) in \(width)")
+            }
+        }
+    }
+
     func testBoundariesLayOutLikeAFreshRuntime() throws {
         let doc = try LoomCompiler.compile(LayoutBoundaryTests.source)
         let rt = LoomRuntime(document: doc)

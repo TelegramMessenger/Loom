@@ -178,7 +178,7 @@ struct DocumentSymbols {
                 case .ident:
                     endOff = tokens[idx].end
                     idx += 1
-                    while idx + 1 < tokens.count, tokens[idx].kind == .symbol("."), case .ident = tokens[idx + 1].kind {
+                    if idx + 1 < tokens.count, tokens[idx].kind == .symbol("."), case .ident = tokens[idx + 1].kind {
                         endOff = tokens[idx + 1].end
                         idx += 2
                     }
@@ -196,11 +196,11 @@ struct DocumentSymbols {
             return (LoomTokenScan.trimmedSlice(in: ns, start: startOff, end: endOff) ?? "", idx)
         }
 
-        var asyncFunctionBodies = Set<Int>()
+        var functionBodies = Set<Int>()
 
         func classifyBrace(at braceIndex: Int) -> (CursorScope, [(String, String?, NSRange)]) {
             let parentScope = openFrames.last?.scope ?? .topLevel
-            if parentScope == .action || asyncFunctionBodies.contains(braceIndex) { return (.action, []) }
+            if parentScope == .action || functionBodies.contains(braceIndex) { return (.action, []) }
             var j = braceIndex - 1
             var pendingParams: [(String, String?, NSRange)] = []
             if j >= 0 && tokens[j].kind == .symbol(")") {
@@ -253,6 +253,26 @@ struct DocumentSymbols {
                             k += 1
                         }
                         return (.view, pendingParams)
+                    }
+                    if j > 0 && tokens[j - 1].kind == .ident("func") {
+                        var k = openIdx + 1
+                        while k < closeIdx {
+                            if case let .ident(p) = tokens[k].kind {
+                                let pRange = tokenRange(tokens[k])
+                                var pType: String?
+                                if k + 1 < closeIdx && tokens[k + 1].kind == .symbol(":") {
+                                    let (t, nextK) = readTypeString(from: k + 2)
+                                    if !t.isEmpty { pType = t }
+                                    k = nextK
+                                } else {
+                                    k += 1
+                                }
+                                pendingParams.append((p, pType, pRange))
+                                while k < closeIdx && tokens[k].kind != .symbol(",") { k += 1 }
+                            }
+                            k += 1
+                        }
+                        return (.action, pendingParams)
                     }
                 }
                 return (.view, [])
@@ -431,7 +451,7 @@ struct DocumentSymbols {
                 }
                 functions.append(FunctionInfo(name: name, params: params, returnType: retType, isAsync: isAsync, range: nameRange))
                 if j < tokens.count, tokens[j].kind == .symbol("{") {
-                    if isAsync { asyncFunctionBodies.insert(j) }
+                    functionBodies.insert(j)
                     let bodyStart = tokens[j].loc.offset
                     for (name, type, range) in parameterLocals {
                         locals.append(LocalInfo(name: name, typeName: type, range: range, scopeStart: bodyStart, scopeEnd: ns.length))
@@ -568,10 +588,9 @@ struct DocumentSymbols {
             }
         }
         if trimmed.hasPrefix("func ") || trimmed.hasPrefix("async func ") || trimmed.hasPrefix("component ") {
-            if let arrow = line.range(of: "->"), !line[arrow.upperBound...].contains("="), !line[arrow.upperBound...].contains("{") {
-                return .typeAnnotation
-            }
-            if let colon = line.lastIndex(of: ":"), !line[colon...].contains("="), !line[colon...].contains(")") {
+            let declaration = LoomSyntax.lexerPartial(line).map(\.kind)
+            let binding = declaration[Self.bindingStart(in: declaration)...]
+            if binding.contains(where: { $0 == .symbol(":") || $0 == .symbol("->") }), !binding.contains(where: { $0 == .symbol("=") || $0 == .symbol("{") }) {
                 return .typeAnnotation
             }
         }
@@ -595,6 +614,24 @@ struct DocumentSymbols {
             return deepest.scope
         }
         return .topLevel
+    }
+
+    private static func bindingStart(in declaration: [TokenKind]) -> Int {
+        if let local = declaration.lastIndex(where: { $0 == .ident("let") || $0 == .ident("var") }) { return local }
+        var parameter = 0
+        var depth = 0
+        for (index, kind) in declaration.enumerated() {
+            switch kind {
+            case .symbol("{") where depth == 0: return index
+            case .symbol("("), .symbol("["), .symbol("{"): depth += 1
+            case .symbol(")"), .symbol("]"), .symbol("}"):
+                depth -= 1
+                if depth == 0 { return index }
+            case .symbol(",") where depth == 1: parameter = index
+            default: break
+            }
+        }
+        return parameter
     }
 
     func isAfterAwait(at location: Int, dotted: Bool) -> Bool {

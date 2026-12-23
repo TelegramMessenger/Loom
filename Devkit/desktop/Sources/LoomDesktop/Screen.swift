@@ -278,7 +278,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private var keptElements: [Element] {
-        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget].compactMap { $0 } + dropTargets + painter.swipes.elements
+        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget].compactMap { $0 } + dropTargets + painter.swipes.elements
     }
 
     private func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
@@ -774,6 +774,10 @@ final class Screen: LoomRuntimeDelegate {
         if swipePress { return }
         let keep = keepingFocus ?? preparePress(at: p, button: button)
         func resign() { if !keep { focus(nil) } }
+        func startPress() {
+            resign()
+            press(at: p)
+        }
         if button == 0 { _ = closeSwipes(except: pressedChild) }
         for other in nested.values where other !== pressedChild { other.blur(keepingFocus: keep) }
         if let pressedChild {
@@ -798,16 +802,16 @@ final class Screen: LoomRuntimeDelegate {
         pressedSpoiler = spoiler(at: p)
         if pressedSpoiler != nil {
             painter.selection = nil
-            return resign()
+            return startPress()
         }
         pressedLink = link(at: p)
-        if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return resign() }
+        if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return startPress() }
         if !selectingText, link(at: p) == nil {
             grab(at: p)
             pressRow(at: p)
         }
         guard let (e, local) = hit(p, Self.interactive) else {
-            resign()
+            startPress()
             return
         }
         if e.kind == .colorPicker {
@@ -858,7 +862,7 @@ final class Screen: LoomRuntimeDelegate {
             }
             return
         }
-        resign()
+        startPress()
         if e.kind == .slider || e.kind == .stepSlider {
             if clicks == 2, !e.style.disabled, Painter.KnobSlider(e) != nil {
                 change(e, .double(e.style.origin ?? e.style.minValue))
@@ -883,10 +887,6 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         if !selectingText, pressedLink == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
-        if e.style.onPress != nil {
-            pressing = e
-            press(e, true, at: p)
-        }
         if let action = e.style.onLongPress, pressedLink == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
@@ -927,6 +927,7 @@ final class Screen: LoomRuntimeDelegate {
             return child.up(child.local(p), button: button, clicks: clicks, modifiers: modifiers)
         }
         cancelLongPress()
+        if button == 0 { release(at: p) }
         if button == 0, releaseGlass(p) { return loom_host_redraw() }
         if let e = drag, e.kind == .colorPicker {
             drag = nil
@@ -945,7 +946,6 @@ final class Screen: LoomRuntimeDelegate {
         }
         let pressed = painter.pressed
         painter.pressed = nil
-        release(at: p)
         if dropRow() { return }
         if drop(at: p, modifiers: modifiers) || buttonPressCancelled { return }
         if clearing {
@@ -991,6 +991,12 @@ final class Screen: LoomRuntimeDelegate {
     var selectedText: String? {
         if let selection = painter.selection, !selection.range.isEmpty { return selection.selected }
         return nested.values.lazy.compactMap(\.selectedText).first
+    }
+
+    private func press(at p: CGPoint) {
+        guard let e = hit(p, { $0.style.onPress != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return }
+        pressing = e
+        press(e, true, at: p)
     }
 
     private func release(at p: CGPoint) {
@@ -2093,7 +2099,7 @@ final class Screen: LoomRuntimeDelegate {
         case .increment, .decrement:
             let up = action == .increment
             if let adjust = s.onAccessibilityAdjust { return runtime.perform(action: adjust, on: e, arguments: [.bool(up)], directInput: true) }
-            step(e, to: currentValue(s) + (up ? 1 : -1) * (e.kind == .stepSlider ? 1 : s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 10))
+            step(e, to: currentValue(s) + (up ? 1 : -1) * (e.kind == .stepSlider ? 1 : s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 20))
         case .focus:
             if Field.takes(e) { focus(e) }
         case .edit:

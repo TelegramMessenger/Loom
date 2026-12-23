@@ -239,6 +239,74 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertGreaterThan(contacts, 100)
     }
 
+    func testCrateBalancesOnTheRidgeUnderAnyOfItsEdges() {
+        let half = V3(0.5, 0.4, 0.3)
+        let crate = P3HullBuilder.box(half)
+        let mesh = P3Geometry.mesh(vertices: [V3(0, 0, -3), V3(0, 0, 3), V3(-3, -3, 0), V3(3, -3, 0)], indices: [0, 1, 2, 0, 3, 1])
+        let heightfield = P3Geometry.heightfield(heights: [-3, 0, -3, -3, 0, -3], rows: 2, columns: 3, cellSize: V3(3, 1, 6))
+        for (name, ridge, origin) in [("mesh", mesh, V3.zero), ("heightfield", heightfield, V3(-3, 0, -3))] {
+            for shape in [P3Geometry.box(halfExtents: half), .hull(points: crate.verts)] {
+                for (i, edge) in crate.edges.enumerated() {
+                    let label = "\(name), edge \(i)"
+                    let a = crate.verts[Int(edge.v1)], b = crate.verts[Int(edge.v2)]
+                    let along = norm3(b - a), up = -norm3(a + b)
+                    let w = world()
+                    w.addShape(w.createBody(.init(type: .static, position: origin)), ridge)
+                    let body = w.createBody(.init(position: V3(0, 0.01 + len3(a + b) / 2, 0), rotation: Quat(M3(rows: [along, up, cross3(along, up)]))))
+                    w.addShape(body, shape, P3ShapeDef(enableEvents: true))
+                    run(w, 1)
+                    XCTAssertFalse(w.beginContactEvents.isEmpty, label)
+                    for event in w.beginContactEvents { XCTAssertLessThan(len3(event.point), 0.01, label) }
+                    run(w, 30)
+                    XCTAssertGreaterThan(w.touchingContactCount, 0, label)
+                    w.visitTouching(body) { _, _, point, _ in XCTAssertLessThan(len3(point), 0.01, label) }
+                    XCTAssertLessThan(len3(w.angularVelocity(body)), 0.01, label)
+                }
+            }
+        }
+    }
+
+    func testTipThatMeetsAnEdgeIsTheContactPoint() throws {
+        let fin = P3Geometry.mesh(vertices: [.zero, V3(0, -1, 1), V3(0, -1, 3)], indices: [0, 1, 2])
+        let ridge = P3Geometry.mesh(vertices: [V3(0, 0, -3), V3(0, 0, 3), V3(3, -3, 0)], indices: [0, 1, 2])
+        let crate = P3Geometry.box(halfExtents: V3(repeating: 0.5))
+        let spike = P3Geometry.hull(points: [.zero, V3(0.5, 1, -1), V3(1, 1, -1), V3(0.5, 1, 1), V3(1, 1, 1)])
+        let onItsEdge = P3BodyDef(position: V3(0, 0.01 + Float(0.5).squareRoot(), 0), rotation: Quat(angle: .pi / 4, axis: V3(1, 0, 0)))
+        let onItsTip = P3BodyDef(position: V3(0, 0.01, 0))
+        for (ground, shape, body) in [(fin, crate, onItsEdge), (ridge, spike, onItsTip)] {
+            let w = world()
+            w.addShape(w.createBody(.init(type: .static)), ground)
+            w.addShape(w.createBody(body), shape, P3ShapeDef(enableEvents: true))
+            run(w, 1)
+            let event = try XCTUnwrap(w.beginContactEvents.first)
+            XCTAssertEqual(abs(event.normal.y), 1, accuracy: 1e-4)
+            XCTAssertLessThan(len3(event.point), 0.01)
+        }
+    }
+
+    func testContactFollowsACrateThatTiltsOnALedge() throws {
+        let slope = Quat(angle: 0.007, axis: V3(1, 0, 0))
+        for reach: Float in [0.2, 2] {
+            let w = world()
+            w.def.gravity = .zero
+            let ledge = [rotate(slope, V3(0, 0, -reach)), rotate(slope, V3(0, 0, reach)), V3(0, -1, 0)]
+            w.addShape(w.createBody(.init(type: .static)), .mesh(vertices: ledge, indices: [0, 1, 2]))
+            let crate = w.createBody(.init())
+            w.addShape(crate, .box(halfExtents: V3(repeating: 0.5)))
+            for (angle, touching) in [(Float(0), Float(0)), (0.009, min(reach, 1))] {
+                let tilt = Quat(angle: angle, axis: V3(1, 0, 0))
+                w.setTransform(crate, position: rotate(tilt, V3(0, 0.5, 0.5)), rotation: tilt)
+                run(w, 1)
+                let label = "reach \(reach), tilt \(angle)"
+                guard w.touchingContactCount == 1 else { return XCTFail(label) }
+                let manifold = w.contacts[0].manifold
+                let deepest = try XCTUnwrap((0..<Int(manifold.count)).map(manifold.point).min { $0.separation < $1.separation })
+                XCTAssertEqual(deepest.anchorB.z, touching, accuracy: 0.01, label)
+                XCTAssertEqual(deepest.anchorB.y, 0, accuracy: 0.01, label)
+            }
+        }
+    }
+
     func testRefittingHeightfieldPreservesNeighboursAndShapeIdentity() throws {
         let world = world()
         let body = world.createBody(P3BodyDef(type: .static))
@@ -779,6 +847,39 @@ final class Loom3DPhysicsTests: XCTestCase {
             XCTAssertEqual(w.rayCastClosest(from: V3(-1, 0, 0), to: .zero)?.fraction, 0)
             XCTAssertEqual(w.rayCastClosest(from: V3(-2, 0, 1), to: V3(2, 0, 1))?.fraction, 0.5)
         }
+    }
+
+    func testBoxAndHullRaysKeepStartAndEndConventions() {
+        let wedge = [V3(-1, -1, -1), V3(-1, 1, -1), V3(-1, 0, 1), V3(1, -1, -1), V3(1, 1, -1), V3(1, 0, 1)]
+        for shape: P3Geometry in [.box(halfExtents: V3(1, 1, 1)), .hull(points: wedge)] {
+            let w = world()
+            w.addShape(w.createBody(.init(type: .static)), shape)
+            XCTAssertNil(w.rayCastClosest(from: .zero, to: V3(2, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-2, 0, 0), to: V3(-1, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-1, 0, 0), to: V3(-2, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-1, 0, 0), to: V3(-1, 0.25, 0)))
+            let hit = w.rayCastClosest(from: V3(-1, 0, 0), to: V3(2, 0, 0))
+            XCTAssertEqual(hit?.fraction, 0)
+            XCTAssertEqual(hit?.point, V3(-1, 0, 0))
+            XCTAssertEqual(hit?.normal, V3(-1, 0, 0))
+        }
+    }
+
+    func testRayFromTheTopOfATiledFloorStopsAtTheFloor() {
+        let w = world()
+        for x: Float in [-1, 1] {
+            let tile = w.createBody(P3BodyDef(type: .static, position: V3(x, -0.5, 0)))
+            w.addShape(tile, .box(halfExtents: V3(1, 0.5, 1)))
+        }
+        let buried = w.createBody(P3BodyDef(type: .static, position: V3(0, -4, 0)))
+        w.addShape(buried, .sphere(radius: 2))
+        for x: Float in [-1, 0, 1] {
+            let down = w.rayCastClosest(from: V3(x, 0, 0), to: V3(x, -5, 0))
+            XCTAssertEqual(down?.fraction, 0)
+            XCTAssertEqual(down?.normal, V3(0, 1, 0))
+            XCTAssertNil(w.rayCastClosest(from: V3(x, 0, 0), to: V3(x, 5, 0)))
+        }
+        XCTAssertNil(w.rayCastClosest(from: V3(-2, 0, 0), to: V3(0, 2, 0)))
     }
 
     func testRayCastHitsClosest() {
