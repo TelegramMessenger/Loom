@@ -45,6 +45,13 @@ final class CounterRollTests: XCTestCase {
         XCTAssertEqual(LoomCounterText.Match(["1", "2", "3"], ["1", "3"]).kept, [0: 0, 1: 2])
     }
 
+    func testAMinusBeforeACurrencySymbolMakesTheCountNegative() {
+        let value = { LoomCounterText.numericValue(LoomCounterText.segments($0, count: $0)) }
+        XCTAssertLessThan(value("-$6"), value("-$5"))
+        XCTAssertLessThan(value("\u{2212}€12"), value("\u{2212}€11"))
+        XCTAssertLessThan(value("Balance -$7"), value("Balance $1"))
+    }
+
     func testOnlyDifferentDigitsMoveInTheDirectionOfTheChange() throws {
         for (from, to, reversed, direction) in [("1,234", "1,235", false, 1.0), ("1,235", "1,234", false, -1), ("0:09", "0:08", true, 1), ("-5", "-4", false, 1)] {
             let roll = try roll(from, to, reversed: reversed)
