@@ -252,6 +252,24 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         }
     }
 
+    func testShaderMaterialChecksArgumentCountAndTypes() {
+        let block = """
+        shader gem \"\"\"
+        LOOM_MATERIAL(gem) { return loom_color(u.args[0]); }
+        \"\"\"
+
+        """
+        for (args, expected) in [
+            (##"["#ff0000", 1]"##, "reads 1 argument but gets 2"),
+            ("[0.5]", "is a colour"),
+        ] {
+            let source = block + "Scene3D { Mesh(.box).material(.shader(\"gem\", args: \(args))) }"
+            XCTAssertThrowsError(try LoomCompiler.compile(source), args) { error in
+                XCTAssertTrue("\(error)".contains(expected), "\(error)")
+            }
+        }
+    }
+
     func testShaderDeclarationStillRequiresItsExactMetalSpellingAfterACall() {
         let source = """
         shader \u{212A} \"\"\"
