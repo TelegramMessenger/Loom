@@ -121,6 +121,13 @@ final class AssetValueTests: XCTestCase {
         }
     }
 
+    func testFractionsKeepEveryDigit() throws {
+        let numbers = [0.1 + 0.2, 0.8414709848078965, 55.755826000000006, -122.41941550000001, 0.9999999999999999]
+        let input = try JSONEncoder().encode(numbers)
+        XCTAssertEqual(try LoomAssetJSONParser.parse(input, limits: .json, requiresRecord: false),
+                       .list(numbers.map(LoomAssetValue.double)))
+    }
+
     private func mutate(_ source: Data, seed: UInt64, mode: Int) -> Data {
         var bytes = Data([7, 8, 9]) + source
         let position = 3 + Int(seed % UInt64(source.count))
