@@ -25,8 +25,9 @@ final class Look {
         init(_ e: Element, _ type: Typesetter, width: CGFloat, ink: Ink?) {
             self.width = width
             self.ink = ink
-            content = type.content(e, drawing: true, ink: ink)
-            block = type.block(e, content: content, width: width)
+            let text = type.text(e, drawing: true, ink: ink)
+            content = text.content
+            block = type.block(e, text, width: width)
         }
     }
 
