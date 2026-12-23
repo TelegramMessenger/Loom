@@ -18,8 +18,10 @@ private final class GridPlayer: LoomHostedLayer {
 
 final class EmojiPickerScrollTests: XCTestCase {
     private var windows: [NSWindow] = []
+    private var made: [String: GridPlayer] = [:]
 
     override func tearDown() {
+        made = [:]
         windows.forEach { $0.contentView = nil; $0.close() }
         windows = []
         Renderer.skipsCoveredGridWalks = true
@@ -31,11 +33,11 @@ final class EmojiPickerScrollTests: XCTestCase {
     private func host(_ source: String, size: CGSize = CGSize(width: 360, height: 480), items: [Value], players: Bool = false) throws -> (LoomView, [String: GridPlayer]) {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: NSRect(origin: .zero, size: size), rendersInitially: false)
-        var made: [String: GridPlayer] = [:]
+        made = [:]
         if players {
-            view.hostedLayers = { element in
+            view.hostedLayers = { [weak self] element in
                 let player = GridPlayer(key: element.style.image)
-                made[element.style.image] = player
+                self?.made[element.style.image] = player
                 return player
             }
         }
@@ -153,7 +155,7 @@ final class EmojiPickerScrollTests: XCTestCase {
         let (view, players) = try host(grid, items: cells(200, animated: true), players: true)
         XCTAssertFalse(players.isEmpty)
         let scroll = try XCTUnwrap(view.firstScroll())
-        func playing(_ key: String) -> Bool { players[key]?.playable.last == true }
+        func playing(_ key: String) -> Bool { made[key]?.playable.last == true }
         let initiallyVisible = players.keys.filter { key in
             guard let element = view.element(id: "c\(key.dropFirst(6))") else { return false }
             return view.rect(of: element).intersects(view.visibleRect)
@@ -172,7 +174,7 @@ final class EmojiPickerScrollTests: XCTestCase {
                 XCTAssertFalse(playing(key), key)
             }
         }
-        let nowVisible = players.keys.filter { key in
+        let nowVisible = made.keys.filter { key in
             guard let element = view.element(id: "c\(key.dropFirst(6))") else { return false }
             return view.rect(of: element).intersects(view.visibleRect)
         }
