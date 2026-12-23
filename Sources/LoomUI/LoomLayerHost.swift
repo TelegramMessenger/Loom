@@ -29,8 +29,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     var renderer: Renderer { pipeline.renderer }
     private var appliedTheme: LoomTheme
     private var requestedTheme: LoomTheme
-    private var appliedTokenState: Value?
-    private let tokensSlot: String?
+    private var tokens: LoomDocumentTokenState
     private var cycle = LoomHostedDocumentCycle()
     private var committed: Bool { cycle.isCommitted }
 
@@ -41,11 +40,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         let root = LoomLayerHostRootLayer()
         layer = root
         requestedTheme = theme
-        let tokenSlot = document.meta["tokensState"]?.asString
-        let tokenState = tokenSlot.flatMap { slot in initialState[slot] ?? document.state.first { $0.name == slot }?.initial }
-        tokensSlot = tokenSlot
-        appliedTokenState = tokenState
-        let theme = theme.applyingDocumentTokens(document.meta, state: tokenState)
+        tokens = LoomDocumentTokenState(document: document, initialState: initialState)
+        let theme = theme.applyingDocumentTokens(document.meta, state: tokens.value)
         appliedTheme = theme
         let pipeline = LoomPipeline(document: document, theme: theme, renderer: Renderer(theme: theme, root: content), trust: trust, images: images, hostedLayers: layers,
                                     hostTextRegistry: hostTextRegistry, fractionalFrames: false, scale: scale ?? NSScreen.main?.backingScaleFactor ?? 2,
@@ -260,8 +256,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     private func applyTheme(_ requested: LoomTheme) {
         requestedTheme = requested
-        appliedTokenState = tokensSlot.flatMap { runtime.value(of: $0) }
-        let next = requested.applyingDocumentTokens(runtime.document.meta, state: appliedTokenState)
+        tokens.read(from: runtime)
+        let next = requested.applyingDocumentTokens(runtime.document.meta, state: tokens.value)
         let old = appliedTheme
         if let environment = runtime.environment as? ContextEnvironment {
             environment.theme = next
@@ -297,9 +293,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     func update(force requestedForce: Bool) {
         guard !cycle.isUpdating else { return }
-        if let slot = tokensSlot, runtime.value(of: slot) != appliedTokenState {
-            applyTheme(requestedTheme)
-        }
+        if tokens.isStale(in: runtime) { applyTheme(requestedTheme) }
         let force = cycle.begin(force: requestedForce)
         defer { cycle.end() }
         let result = runtime.flush()

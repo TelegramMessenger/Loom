@@ -54,7 +54,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         set {
             storedRuntime = newValue
             LoomAccessibilityDisplay.adopt(newValue)
-            tokensSlot = newValue.document.meta["tokensState"]?.asString
+            tokens.follow(newValue.document)
             renderer.pagers = runtime.hasPagers
             layoutEngine.holdsHiddenPages = runtime.hasPagers && !runtime.hasGeometryBindings
             firstScrollGeneration = -1
@@ -708,7 +708,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     let themeListeners = LoomThemeListeners()
     private var pendingTheme: LoomTheme?
     private var tokenBase: LoomTheme?
-    private var appliedTokenState: Value?
+    private var tokens: LoomDocumentTokenState
     private var caretObserver: NSObjectProtocol?
     private var pendingThemeForced = false
     private var pendingThemeRebuilds = false
@@ -759,11 +759,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         CATransaction.commit()
     }
 
-    private var tokensSlot: String?
-
     private func applyTheme(_ requested: LoomTheme, force: Bool = false, rebuilds: Bool = false) {
-        appliedTokenState = tokensSlot.flatMap { runtime.value(of: $0) }
-        let next = requested.applyingDocumentTokens(runtime.document.meta, state: appliedTokenState)
+        tokens.read(from: runtime)
+        let next = requested.applyingDocumentTokens(runtime.document.meta, state: tokens.value)
         tokenBase = LoomTheme.usesDocumentTokens(runtime.document.meta) ? requested : nil
         let old = appliedTheme
         if let environment = runtime.environment as? ContextEnvironment {
@@ -1391,12 +1389,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         _ = LoomView.installScrollLibrary
         _ = LoomHaptics.installed
         _ = LoomView.installEffectsLibrary
-        let tokenSlot = document.meta["tokensState"]?.asString
-        let tokenState = tokenSlot.flatMap { slot in initialState[slot] ?? document.state.first { $0.name == slot }?.initial }
-        let tokenTheme = theme.applyingDocumentTokens(document.meta, state: tokenState)
+        let tokens = LoomDocumentTokenState(document: document, initialState: initialState)
+        let tokenTheme = theme.applyingDocumentTokens(document.meta, state: tokens.value)
         self.tokenBase = LoomTheme.usesDocumentTokens(document.meta) ? theme : nil
-        self.appliedTokenState = tokenState
-        self.tokensSlot = tokenSlot
+        self.tokens = tokens
         self.appliedTheme = tokenTheme
         self.images = images
         self.models = models
@@ -2023,7 +2019,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             updateContextInk(contextInk, force: force)
             return
         }
-        if !updating, let slot = tokensSlot, runtime.value(of: slot) != appliedTokenState {
+        if !updating, tokens.isStale(in: runtime) {
             applyTheme(tokenBase ?? appliedTheme)
         }
         let first = !committed
