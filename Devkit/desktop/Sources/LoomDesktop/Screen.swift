@@ -42,6 +42,8 @@ final class Screen: LoomRuntimeDelegate {
     private(set) var pressedAt = CGPoint.zero
     private var pressedPoint = CGPoint.zero
     private var drag: Element?
+    private var scrubbed: (element: Element, action: Int32)?
+    private var scrubHover: (element: Element, value: Double)?
     private var gesture: DragGesture?
     private var pressing: Element?
     private var passed = false
@@ -283,7 +285,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private var keptElements: [Element] {
-        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget].compactMap { $0 } + dropTargets + painter.swipes.elements
+        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements
     }
 
     private func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
@@ -428,6 +430,7 @@ final class Screen: LoomRuntimeDelegate {
         pointer = point
         let p = showBar(at: point) ? nil : point
         hoverSegments(p)
+        hoverScrub(p)
         tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true && painter.reorder?.isLifted != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
         let top = p.flatMap { hit($0, { !$0.kind.isTransparent }) }
         painter.hovered = top?.element
@@ -908,6 +911,16 @@ final class Screen: LoomRuntimeDelegate {
                 return
             }
             drag = e
+            scrubbed = nil
+            if SeekBar.takes(e) {
+                startScrub(e)
+                if !SeekBar.isLive(e) {
+                    painter.scrub = (e, fraction(e, at: local))
+                    scrub(e, "move", nil)
+                }
+                return
+            }
+            if Painter.KnobSlider(e) != nil { startScrub(e) }
             slide(e, p)
             liftStep(e)
             return
@@ -976,7 +989,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         selecting = false
         selectingText = false
-        if button == 0, let e = drag, Painter.KnobSlider(e) != nil { slide(e, p) }
+        if button == 0 { finishScrub(at: p) }
         drag = nil
         loom_host_redraw()
         guard button == 0 else { return }
@@ -1198,26 +1211,85 @@ final class Screen: LoomRuntimeDelegate {
             if let color = ColorPicker.of(e).drag(to: local, in: e.frame.size) { change(e, .string(color)) }
             return
         }
-        let s = e.style
-        if let slider = Painter.KnobSlider(e) {
-            let f = max(0, min(1, Double((local.x - slider.track.minX) / slider.track.width)))
-            change(e, .double(s.minValue + f * (s.maxValue - s.minValue)))
-            return
+        let s = e.style, f = fraction(e, at: local), value = s.minValue + f * (s.maxValue - s.minValue)
+        if SeekBar.takes(e) {
+            if let hovered = scrubHover, hovered.element === e, hovered.value != value {
+                scrubHover = (e, value)
+                scrub(e, "hover", value)
+            }
+            if SeekBar.isLive(e) { return change(e, .double(value)) }
+            painter.scrub = (e, f)
+            scrub(e, "move", value)
+            loom_host_redraw()
+        } else if Painter.KnobSlider(e) != nil {
+            change(e, .double(value))
+        } else if e.kind == .stepSlider {
+            let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
+            if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
+        } else {
+            step(e, to: value)
         }
-        let fraction: CGFloat
-        if s.vertical {
+    }
+
+    private func local(_ p: CGPoint, in e: Element) -> CGPoint? { window(e).inverse?.apply(p) }
+
+    private func fraction(_ e: Element, at local: CGPoint) -> Double {
+        let s = e.style, fraction: CGFloat
+        if let slider = Painter.KnobSlider(e) {
+            fraction = (local.x - slider.track.minX) / slider.track.width
+        } else if s.vertical {
             let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
             fraction = travel > 0 ? (e.frame.height - s.padding.bottom - 8 - local.y) / travel : 1 - local.y / max(1, e.frame.height)
         } else {
             fraction = (local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16)
         }
-        let f = max(0, min(1, Double(fraction)))
-        if e.kind == .stepSlider {
-            let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
-            if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
-        } else {
-            step(e, to: s.minValue + f * (s.maxValue - s.minValue))
+        return max(0, min(1, Double(fraction)))
+    }
+
+    private func scrub(_ e: Element, _ phase: String, _ value: Double?) {
+        guard let action = e.style.onScrub, !e.style.disabled else { return }
+        runtime.perform(action: action, on: e, arguments: [.string(phase), value.map { .double($0) } ?? .null])
+    }
+
+    private func startScrub(_ e: Element) {
+        guard let action = e.style.onScrub, !e.style.disabled else { return }
+        scrubbed = (e, action)
+        scrub(e, "start", nil)
+    }
+
+    private func finishScrub(at p: CGPoint) {
+        let started = scrubbed
+        scrubbed = nil
+        painter.scrub = nil
+        if let (e, action) = started, e.style.disabled || isBusy(e) {
+            guard e.style.onScrub == action, LoomLazyAnchor.isAttached(e, in: runtime) else { return }
+            return runtime.perform(action: action, on: e, arguments: [.string("end"), .null])
         }
+        guard let e = drag, !e.style.disabled, !isBusy(e), LoomLazyAnchor.isAttached(e, in: runtime), let local = local(p, in: e) else { return }
+        if Painter.KnobSlider(e) != nil {
+            slide(e, p)
+            scrub(e, "end", nil)
+        } else if SeekBar.takes(e) {
+            let s = e.style
+            scrub(e, "end", nil)
+            change(e, .double(s.minValue + fraction(e, at: local) * (s.maxValue - s.minValue)))
+            if SeekBar.isLinear(e) { scrub(e, "move", nil) }
+        }
+    }
+
+    private func hoverScrub(_ p: CGPoint?) {
+        guard runtime.scrubHandlers || scrubHover != nil else { return }
+        if let e = drag, SeekBar.takes(e) || Painter.KnobSlider(e) != nil { return }
+        let found = p.flatMap { hit($0) { $0.kind == .slider && $0.style.onScrub != nil && !$0.style.disabled } }
+        if let old = scrubHover, old.element !== found?.element {
+            scrubHover = nil
+            scrub(old.element, "hover", nil)
+        }
+        guard let (e, local) = found else { return }
+        let value = e.style.minValue + fraction(e, at: local) * (e.style.maxValue - e.style.minValue)
+        guard scrubHover?.value != value else { return }
+        scrubHover = (e, value)
+        scrub(e, "hover", value)
     }
 
     func holdDelay(_ p: CGPoint) -> Double? {
