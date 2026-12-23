@@ -136,6 +136,7 @@ impl Texture {
         let key = AtlasKey::Image(RenderImageParams {
             image_id: ImageId(NEXT_IMAGE.replace(NEXT_IMAGE.get() + 1)),
             frame_index: 0,
+            size,
         });
         let atlas = renderer.sprite_atlas().clone();
         let tile = atlas
