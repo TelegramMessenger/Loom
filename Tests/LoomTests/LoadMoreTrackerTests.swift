@@ -3,6 +3,31 @@ import LoomCore
 import XCTest
 
 final class LoadMoreTrackerTests: XCTestCase {
+    func testViewsSharingALoadMoreIdDoNotRearmEachOther() throws {
+        let document = try LoomCompiler.compile("""
+        state rows = 10
+        ScrollView {
+            VStack { Text("First") }.loadMore(id: "feed", token: rows)
+            VStack { Text("Second") }.loadMore(id: "feed", token: 20)
+        }.frame(height: 200)
+        """)
+        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
+        let tracker = LoomLoadMoreTracker()
+        func pages() -> [String] {
+            _ = session.layout(in: CGSize(width: 240, height: 200))
+            var requested: [String] = []
+            tracker.check(session.runtime) { requested.append($0) }
+            return requested
+        }
+
+        XCTAssertEqual(pages(), ["feed"])
+        XCTAssertEqual(pages(), [])
+
+        session.runtime.set("rows", .int(20))
+        XCTAssertEqual(pages(), ["feed"])
+        XCTAssertEqual(pages(), [])
+    }
+
     func testSharedPagingFiresWhenASectionChangesToAnotherSectionsToken() throws {
         let document = try LoomCompiler.compile("""
         state thirdRows = 10
