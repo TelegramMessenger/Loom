@@ -161,8 +161,8 @@ public enum LoomEffects {
     }
 
     static func fit(_ box: CGRect, in bounds: CGRect) -> CGAffineTransform {
-        guard box.width > 0, box.height > 0, bounds.width > 0, bounds.height > 0 else { return .identity }
-        let k = min(bounds.width / box.width, bounds.height / box.height)
+        guard box.width > 0 || box.height > 0, bounds.width > 0, bounds.height > 0 else { return .identity }
+        let k = min(box.width > 0 ? bounds.width / box.width : .infinity, box.height > 0 ? bounds.height / box.height : .infinity)
         return CGAffineTransform(translationX: (bounds.width - box.width * k) / 2, y: (bounds.height - box.height * k) / 2).scaledBy(x: k, y: k).translatedBy(x: -box.minX, y: -box.minY)
     }
 

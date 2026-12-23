@@ -227,4 +227,22 @@ final class EffectsTests: XCTestCase {
         XCTAssertTrue(Flattener.isFlattenable(text!))
         XCTAssertFalse(Flattener.isFlattenable(rt.root))
     }
+
+    func testAStraightPathScalesIntoItsFrame() throws {
+        let (view, window) = try render("""
+        VStack {
+            Path("M0 0 L10 0").frame(width: 60, height: 20).border("red", 2).id("flat")
+            Path("M3 5 L3 15").frame(width: 20, height: 40).border("red", 2).id("upright")
+        }
+        """)
+        for (id, expected) in [("flat", CGRect(x: 0, y: 10, width: 60, height: 0)), ("upright", CGRect(x: 10, y: 0, width: 0, height: 40))] {
+            let shape = try XCTUnwrap(try layer(view, id: id).sublayers?.first as? LoomPathLayer)
+            let box = try XCTUnwrap(shape.path?.boundingBoxOfPath)
+            XCTAssertEqual(box.minX, expected.minX, accuracy: 0.001, id)
+            XCTAssertEqual(box.minY, expected.minY, accuracy: 0.001, id)
+            XCTAssertEqual(box.width, expected.width, accuracy: 0.001, id)
+            XCTAssertEqual(box.height, expected.height, accuracy: 0.001, id)
+        }
+        _ = window
+    }
 }
