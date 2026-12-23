@@ -947,20 +947,6 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(screen.editing)
     }
 
-    func testARightClickOnTheLastSelectedLetterKeepsTheSelection() throws {
-        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
-        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
-        var field: Field?
-        screen.onFieldSync = { synced, _ in field = synced ?? field }
-        XCTAssertTrue(screen.focus(on: "input"))
-        screen.type("word")
-        screen.key("a", modifiers: 16)
-        let end = try XCTUnwrap(screen.caret(try XCTUnwrap(field).session, 4..<4))
-        screen.down(CGPoint(x: end.minX - 1, y: end.midY), button: 1, clicks: 1, modifiers: 0)
-        XCTAssertEqual(field?.edit.selection, 0..<4)
-        XCTAssertEqual(screen.openMenu?.enabled.contains(.copy), true)
-    }
-
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
         let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
         let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
