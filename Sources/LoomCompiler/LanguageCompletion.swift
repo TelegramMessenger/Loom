@@ -178,6 +178,10 @@ struct DocumentSymbols {
                 case .ident:
                     endOff = tokens[idx].end
                     idx += 1
+                    while idx + 1 < tokens.count, tokens[idx].kind == .symbol("."), case .ident = tokens[idx + 1].kind {
+                        endOff = tokens[idx + 1].end
+                        idx += 2
+                    }
                     if bracketDepth == 0 {
                         if idx < tokens.count, tokens[idx].kind == .symbol("?") {
                             endOff = tokens[idx].end
@@ -242,26 +246,6 @@ struct DocumentSymbols {
                                 }
                                 if k < closeIdx && tokens[k].kind == .symbol("=") {
                                     k = LoomTokenScan.readDefaultValue(in: tokens, from: k + 1, source: ns).nextIndex
-                                }
-                                pendingParams.append((p, pType, pRange))
-                                while k < closeIdx && tokens[k].kind != .symbol(",") { k += 1 }
-                            }
-                            k += 1
-                        }
-                        return (.view, pendingParams)
-                    }
-                    if j > 0 && tokens[j - 1].kind == .ident("func") {
-                        var k = openIdx + 1
-                        while k < closeIdx {
-                            if case let .ident(p) = tokens[k].kind {
-                                let pRange = tokenRange(tokens[k])
-                                var pType: String?
-                                if k + 1 < closeIdx && tokens[k + 1].kind == .symbol(":") {
-                                    let (t, nextK) = readTypeString(from: k + 2)
-                                    if !t.isEmpty { pType = t }
-                                    k = nextK
-                                } else {
-                                    k += 1
                                 }
                                 pendingParams.append((p, pType, pRange))
                                 while k < closeIdx && tokens[k].kind != .symbol(",") { k += 1 }
@@ -439,8 +423,8 @@ struct DocumentSymbols {
                     j = nextJ
                 }
                 functions.append(FunctionInfo(name: name, params: params, returnType: retType, isAsync: isAsync, range: nameRange))
-                if isAsync, j < tokens.count, tokens[j].kind == .symbol("{") {
-                    asyncFunctionBodies.insert(j)
+                if j < tokens.count, tokens[j].kind == .symbol("{") {
+                    if isAsync { asyncFunctionBodies.insert(j) }
                     let bodyStart = tokens[j].loc.offset
                     for (name, type, range) in parameterLocals {
                         locals.append(LocalInfo(name: name, typeName: type, range: range, scopeStart: bodyStart, scopeEnd: ns.length))
