@@ -43,6 +43,11 @@ final class MotionParsingTests: XCTestCase {
         XCTAssertNil(LoomTiming.parse(.list([.double(0), .string("x"), .double(1), .double(1)])))
     }
 
+    func testTimingIsSendable() {
+        func requireSendable<T: Sendable>(_: T.Type) {}
+        requireSendable(LoomTiming.self)
+    }
+
     func testCurveParsePresetsRecordsAndFallbacks() {
         let (listDur, listCurve) = LoomCurve.parse(.list([.double(0.1), .double(0.2), .double(0.3), .double(0.4)]))
         XCTAssertEqual(listDur, 0.25)
