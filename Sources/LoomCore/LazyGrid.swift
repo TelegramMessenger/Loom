@@ -443,9 +443,11 @@ extension LayoutEngine {
                 let x = origin.x + (col.map { g.x(column: $0) } ?? 0)
                 let w = col == nil ? g.width : g.cellWidth
                 var y = origin.y + offsets[i]
-                for rc in row.layoutChildren {
+                let views = row.layoutChildren
+                for rc in views {
                     let sz = size(rc, col == nil ? headerProposal : cellProposal)
-                    let r = CGRect(x: x, y: y, width: rc.storedStyle.width == nil ? w : min(sz.width, w), height: sz.height)
+                    let h = col == nil || views.count > 1 ? sz.height : gridCellHeight(rc, sz.height, g)
+                    let r = CGRect(x: x, y: y, width: rc.storedStyle.width == nil ? w : min(sz.width, w), height: h)
                     if !LayoutEngine.settled(rc, r) { self.place(rc, r) }
                     y += sz.height
                 }
@@ -459,6 +461,12 @@ extension LayoutEngine {
             s.placedProposal = cellProposal
         }
         return CGSize(width: g.width, height: c.totalHeight)
+    }
+
+    private func gridCellHeight(_ c: Element, _ measured: CGFloat, _ g: GridGeometry) -> CGFloat {
+        let s = c.storedStyle
+        let own = s.height != nil || s.heightPercent != nil || s.maxHeight?.isFinite == true
+        return g.cellHeight > 0 && !own ? g.cellHeight : measured
     }
 
     func eagerGrid(_ e: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {
@@ -476,7 +484,7 @@ extension LayoutEngine {
                     let sz = size(cells[j], proposal)
                     let c = cells[j]
                     let w = c.storedStyle.width == nil ? g.cellWidth : min(sz.width, g.cellWidth)
-                    self.place(c, CGRect(x: origin.x + g.x(column: j - k), y: origin.y + y, width: w, height: sz.height))
+                    self.place(c, CGRect(x: origin.x + g.x(column: j - k), y: origin.y + y, width: w, height: gridCellHeight(c, sz.height, g)))
                 }
             }
             y += h + g.rowSpacing
