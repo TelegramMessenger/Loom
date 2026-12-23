@@ -41,6 +41,29 @@ final class ScrollActionsTests: XCTestCase {
         XCTAssertEqual(screen.window(row).bounds(CGRect(origin: .zero, size: row.frame.size)).midY, 50, accuracy: 1)
     }
 
+    func testCenterSurvivesMeasuringTallerRowsNearTheTarget() throws {
+        for animated in [true, false] {
+            let screen = try open("""
+            ScrollView {
+                List(spacing: 0) { for i in range(100) key i {
+                    Text("Row \\(i)").frame(height: i < 10 ? 24 : 70).id("row-\\(i)")
+                } }
+            }.id("list")
+            on go() { scroll.to("row-60", "center", \(animated)) }
+            """)
+            XCTAssertTrue(screen.runtime.handle("go", []))
+            screen.frame(size, scale: 1, time: 1)
+            if animated {
+                screen.frame(size, scale: 1, time: 1.15)
+                screen.frame(size, scale: 1, time: 1.4)
+            }
+            screen.frame(size, scale: 1, time: 2)
+            let row = try XCTUnwrap(find(screen, "row-60"))
+            let frame = screen.window(row).bounds(CGRect(origin: .zero, size: row.frame.size))
+            XCTAssertEqual(frame.midY, size.height / 2, accuracy: 1, "animated: \(animated)")
+        }
+    }
+
     func testOffsetsRevealAndEdges() throws {
         let screen = try open("""
         ScrollView { VStack(spacing: 0) {

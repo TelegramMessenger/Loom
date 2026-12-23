@@ -6,6 +6,8 @@ import LoomGeometry
 final class ScrollActions {
     private struct Motion {
         weak var scroll: Element?
+        weak var target: Element?
+        let request: LoomScrollRequest
         let from: CGFloat
         let to: CGFloat
         let start: Double
@@ -33,6 +35,8 @@ final class ScrollActions {
         return result
     }
 
+    var keptTargets: [Element] { motions.values.compactMap { $0.target } }
+
     func cancel(_ scroll: Element) { motions[ObjectIdentifier(scroll)] = nil }
 
     func update(_ screen: Screen, session: LoomLayoutSession, size: CGSize, time: Double) -> Bool {
@@ -48,22 +52,49 @@ final class ScrollActions {
             cancel(scroll)
             let current = position(scroll), end = clamp(scroll, offset)
             if request.animated && !screen.reducesMotion && !scroll.isPager && current != end {
-                motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, from: current, to: end, start: time)
+                motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request, from: current, to: end, start: time)
             } else {
                 move(screen, scroll, end)
-                _ = session.layout(in: size)
+                settle(request, target, scroll, screen, session, size)
             }
         }
-        let moving = !motions.isEmpty
+        var needsLayout = false
         for (id, motion) in motions {
             guard let scroll = motion.scroll, screen.fieldIsVisible(scroll) else { motions[id] = nil; continue }
             let t = screen.reducesMotion ? 1 : min(1, max(0, (time - motion.start) / 0.3))
             let remaining = CGFloat((1 - t) * (1 - t) * (1 - t))
-            move(screen, scroll, clamp(scroll, motion.to + (motion.from - motion.to) * remaining))
-            if t == 1 { motions[id] = nil }
+            guard let target = motion.target, target.style.id == motion.request.id else { motions[id] = nil; continue }
+            let end = revisedOffset(motion.request, target, scroll) ?? motion.to
+            move(screen, scroll, clamp(scroll, end + (motion.from - end) * remaining))
+            if t == 1 {
+                motions[id] = nil
+                settle(motion.request, target, scroll, screen, session, size)
+            } else {
+                needsLayout = true
+            }
         }
-        if moving { _ = session.layout(in: size) }
+        if needsLayout { _ = session.layout(in: size) }
         return !motions.isEmpty
+    }
+
+    private func revisedOffset(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element) -> CGFloat? {
+        switch request.target {
+        case .offset, .by: return nil
+        case .anchor, .reveal:
+            guard let (owner, offset) = destination(request, target), owner === scroll, offset.isFinite else { return nil }
+            return clamp(scroll, offset)
+        }
+    }
+
+    private func settle(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element,
+                        _ screen: Screen, _ session: LoomLayoutSession, _ size: CGSize) {
+        session.keptElements.append(target)
+        _ = session.layout(in: size)
+        for _ in 0..<3 {
+            guard let end = revisedOffset(request, target, scroll), abs(end - position(scroll)) > 0.5 else { break }
+            move(screen, scroll, end)
+            _ = session.layout(in: size)
+        }
     }
 
     private func find(_ id: String, _ session: LoomLayoutSession, _ size: CGSize) -> Element? {
