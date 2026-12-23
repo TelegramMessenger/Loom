@@ -1754,7 +1754,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public override func setFrameOrigin(_ newOrigin: NSPoint) {
         super.setFrameOrigin(newOrigin)
-        anchoredPopover?.refreshAnchor()
+        anchoredPopover?.refreshAnchor(settled: false)
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
@@ -2280,7 +2280,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         committed = true
         if first, scheduled { scheduleFlush() }
         guard finishLazyRowRemovals(removed) else { return }
-        anchoredPopover?.refreshAnchor()
+        anchoredPopover?.refreshAnchor(settled: !contentResized)
         onUpdate?(metrics)
         checkLoadMore()
     }
