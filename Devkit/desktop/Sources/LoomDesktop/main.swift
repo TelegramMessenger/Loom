@@ -62,6 +62,15 @@ do {
         print(report.summary)
         exit(report.failed == 0 ? 0 : 1)
     }
+    if options.inspect, let screen = options.screen {
+        let elements = try DesktopDocumentTests.inspect(screen, options: options)
+        if options.question != nil {
+            print(try DesktopDocumentTests.jsonString(elements))
+        } else {
+            print(LoomElementInspector.describeTree(elements))
+        }
+        exit(0)
+    }
     if let predicate = options.query, let screen = options.screen {
         let payload = try DesktopDocumentTests.query(screen, predicate: predicate, options: options)
         print(try DesktopDocumentTests.jsonString(payload))
@@ -77,6 +86,16 @@ do {
         let errors = journal.entries.filter { $0.kind == "error" }.map { $0.value?.asString ?? $0.name }
         print((["Recorded \(journal.entries.count) entries in \(output.path)"] + errors.prefix(8)).joined(separator: "\n"))
         exit(0)
+    }
+    if options.profile, let screen = options.screen {
+        let report = try DesktopDocumentTests.profile(screen, options: options)
+        print(report.summary(top: options.top ?? 15, unavailableReason: "hardware instruction counters are only available on macOS"))
+        exit(0)
+    }
+    if options.budget, let screen = options.screen {
+        let report = try DesktopDocumentTests.budget(screen, options: options)
+        print(try DesktopDocumentTests.jsonString(report))
+        exit(report["passed"] as? Bool == true ? 0 : 1)
     }
     #endif
     #if os(macOS)

@@ -117,7 +117,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var shown = false
     private var drawing = false
     private weak var frameRoot: Screen?
-    private var frameNumber: UInt64 = 0
+    private(set) var frameNumber: UInt64 = 0
     private(set) var scale = 1.0
     let themeListeners = LoomThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
