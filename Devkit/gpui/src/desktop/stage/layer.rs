@@ -1,9 +1,10 @@
 use super::{Fill, Group, Item, LoomSpeck, Shape, Stage, corners, group::MAX_DEPTH, loom_glass_supported, on_pixels, rect, stage, text};
 use crate::desktop::{blend::Blend, blur::REACH};
-use gpui::{Bounds, CornerCurve, Corners, Edges, Hsla, Pixels, px};
+use gpui::{Bounds, CornerCurve, Corners, Edges, Hsla, Pixels, Point, point, px, size};
 use safer_ffi::prelude::*;
 
 const MAX_COMPARED: usize = 32;
+const EDGE_PIXELS: f32 = 2.;
 
 #[derive(Default)]
 pub(super) struct Open {
@@ -80,23 +81,44 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
     whole.map(|whole| (whole, overlaps))
 }
 
-fn corner_squares(clip: &Bounds<Pixels>, radii: &Corners<Pixels>) -> impl Iterator<Item = (Bounds<Pixels>, fn(&Corners<Pixels>) -> Pixels)> {
-    let [l, t, r, b] = [clip.left(), clip.top(), clip.right(), clip.bottom()].map(f32::from);
-    let [tl, tr, br, bl] = [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left].map(f32::from);
-    let squares: [(f32, f32, f32, fn(&Corners<Pixels>) -> Pixels); 4] =
-        [(l, t, tl, |c| c.top_left), (r - tr, t, tr, |c| c.top_right), (r - br, b - br, br, |c| c.bottom_right), (l, b - bl, bl, |c| c.bottom_left)];
-    squares.into_iter().filter(|square| square.2 > 0.).map(|(x, y, side, radius)| (rect(x, y, side, side), radius))
+struct Corner {
+    square: Bounds<Pixels>,
+    center: Point<Pixels>,
+    radius: fn(&Corners<Pixels>) -> Pixels,
 }
 
-fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>) -> bool {
+impl Corner {
+    fn all(clip: &Bounds<Pixels>, radii: &Corners<Pixels>) -> impl Iterator<Item = Self> {
+        let (clip, radii) = (*clip, *radii);
+        let corners: [(bool, bool, fn(&Corners<Pixels>) -> Pixels); 4] =
+            [(false, false, |c| c.top_left), (true, false, |c| c.top_right), (true, true, |c| c.bottom_right), (false, true, |c| c.bottom_left)];
+        corners.into_iter().filter_map(move |(right, bottom, radius)| {
+            let side = radius(&radii);
+            let (x, left) = if right { (clip.right() - side, clip.right() - side) } else { (clip.left() + side, clip.left()) };
+            let (y, top) = if bottom { (clip.bottom() - side, clip.bottom() - side) } else { (clip.top() + side, clip.top()) };
+            (side > Pixels::ZERO).then(|| Self { square: Bounds::new(point(left, top), size(side, side)), center: point(x, y), radius })
+        })
+    }
+
+    fn holds(&self, ink: &Bounds<Pixels>, edge: f32) -> bool {
+        let ink = ink.intersect(&self.square);
+        let x = f32::from((self.center.x - ink.left()).max(ink.right() - self.center.x));
+        let y = f32::from((self.center.y - ink.top()).max(ink.bottom() - self.center.y));
+        x.hypot(y) <= f32::from(self.square.size.width) - edge
+    }
+}
+
+fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, edge: f32) -> bool {
     match &item.shape {
         Shape::Quad(..) | Shape::Specks(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
         Shape::Turned(turned) if !turned.clips.is_empty() => return false,
         _ => {}
     }
     let Some(Reach { ink, .. }) = reach(item) else { return false };
-    corner_squares(clip, radii).any(|(square, radius)| {
-        square.intersects(&ink) && !matches!(&item.shape, Shape::Image(draw) if radius(&draw.radii) > Pixels::ZERO)
+    Corner::all(clip, radii).any(|corner| {
+        corner.square.intersects(&ink)
+            && !(curve == CornerCurve::Circular && corner.holds(&ink, edge))
+            && !matches!(&item.shape, Shape::Image(draw) if (corner.radius)(&draw.radii) > Pixels::ZERO)
     })
 }
 
@@ -178,13 +200,14 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
     stage(|s| {
         let Some(start) = s.layering.rounds.pop() else { return };
         let (clip, radii) = (rect(x, y, w, h), corners(a, b, c, d));
-        if !loom_glass_supported() || s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii)) {
+        let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
+        let edge = EDGE_PIXELS / s.scale.max(1.);
+        if !loom_glass_supported() || s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii, curve, edge)) {
             return;
         }
         let Some(region) = s.region(clip) else { return };
         s.keep(start, false, region);
         let black = Fill::Solid(Hsla { h: 0., s: 0., l: 0., a: 1. });
-        let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
         let shape = Item { clip: region, shape: Shape::Quad(clip, radii, black, Edges::default(), Hsla::transparent_black()), curve };
         s.frame.items.extend([placed(Group::Keep { clears: true }, region), shape, placed(Group::Mask, region)]);
     });
@@ -205,13 +228,30 @@ mod tests {
     }
 
     fn block(x: f32, y: f32) {
+        block_of(x, y, 40.);
+    }
+
+    fn block_of(x: f32, y: f32, side: f32) {
         loom_path_begin();
         loom_path_move(x, y);
-        for (x, y) in [(x + 40., y), (x + 40., y + 40.), (x, y + 40.)] {
+        for (x, y) in [(x + side, y), (x + side, y + side), (x, y + side)] {
             loom_path_line(x, y);
         }
         loom_path_close();
         loom_path_fill(0x00ff00ff, false);
+    }
+
+    const PATH_MARGIN: f32 = 1.;
+
+    fn is_cut(scale: f32, radii: [f32; 4], smooth: bool, (x, y): (f32, f32), side: f32) -> bool {
+        reset();
+        begin(rect(0., 0., 400., 400.), scale);
+        loom_clip_push(100., 100., 100., 80.);
+        loom_round_begin();
+        block_of(x, y, side);
+        let [a, b, c, d] = radii;
+        loom_round_end(100., 100., 100., 80., a, b, c, d, smooth);
+        !groups().is_empty()
     }
 
     fn groups() -> Vec<(usize, Group, Bounds<Pixels>)> {
@@ -317,6 +357,49 @@ mod tests {
     }
 
     #[test]
+    fn a_part_inside_the_curve_of_a_corner_needs_no_cut() {
+        let _guard = exclusive();
+        let radii = [40., 30., 20., 10.];
+        let corners = [(100., 100., 1., 1., 40.), (200., 100., -1., 1., 30.), (200., 180., -1., -1., 20.), (100., 180., 1., -1., 10.)];
+        for scale in [1., 2.] {
+            for (x, y, right, down, radius) in corners {
+                let (mut kept, mut cut) = (0, 0);
+                for i in 0..80 {
+                    let (across, along) = ((i % 9) as f32 * radius / 8., (i / 9) as f32 * radius / 8.);
+                    let side = 3.;
+                    let place = |edge: f32, way: f32, gap: f32| if way > 0. { edge + gap } else { edge - gap - side };
+                    let at = (place(x, right, across), place(y, down, along));
+                    if is_cut(scale, radii, false, at, side) {
+                        cut += 1;
+                        assert!(across.max(along) < radius + PATH_MARGIN);
+                        continue;
+                    }
+                    kept += 1;
+                    let half = 0.5 / scale;
+                    let depth = |gap: f32| (radius - gap + half).max(0.);
+                    let inside = across >= radius || along >= radius || depth(across).hypot(depth(along)) <= radius - half;
+                    assert!(inside, "{radius} {across} {along} {scale}");
+                }
+                assert!(kept > 0 && cut > 0, "{radius} {kept} {cut}");
+            }
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_part_near_the_curve_is_cut_by_pixels_and_by_the_kind_of_curve() {
+        let _guard = exclusive();
+        let radii = [40.; 4];
+        let near = (113. + PATH_MARGIN, 113. + PATH_MARGIN);
+        assert!(is_cut(1., radii, false, near, 5.));
+        assert!(!is_cut(2., radii, false, near, 5.));
+        let deep = (120., 120.);
+        assert!(!is_cut(1., radii, false, deep, 5.));
+        assert!(is_cut(1., radii, true, deep, 5.));
+        reset();
+    }
+
+    #[test]
     fn specks_overlap_like_single_quads() {
         let _guard = exclusive();
         let row = |count: usize, step: f32| (0..count).map(|i| LoomSpeck { x: 5. + i as f32 * step, y: 7., w: 1., h: 1., color: 0xffffffff }).collect::<Vec<_>>();
@@ -354,6 +437,37 @@ mod shots {
     use super::*;
     use super::super::{loom_blend, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad};
     use crate::desktop::blend::capture::{near, quad, shot};
+
+    fn card(badge: Option<f32>) {
+        quad(0., 0., 60., 0xffffffff);
+        loom_round_begin();
+        loom_quad(10., 10., 40., 40., 16., 16., 16., 16., 0x3060c0ff, 0., 0);
+        if let Some(place) = badge {
+            loom_path_begin();
+            loom_path_move(place, place);
+            for (x, y) in [(place + 6., place), (place + 6., place + 6.), (place, place + 6.)] {
+                loom_path_line(x, y);
+            }
+            loom_path_close();
+            loom_path_fill(0xffff00ff, false);
+        }
+        loom_round_end(10., 10., 40., 40., 16., 16., 16., 16., false);
+    }
+
+    #[test]
+    fn a_badge_inside_the_curve_leaves_the_edge_of_its_card_alone() {
+        let plain = shot("card", 60., || card(None));
+        for (name, place, badged) in [("deep", 24., shot("deep", 60., || card(Some(24.)))), ("near", 18., shot("near", 60., || card(Some(18.))))] {
+            for (x, y, pixel) in badged.enumerate_pixels() {
+                let covers = |at: u32| (place * 2. ..(place + 6.) * 2.).contains(&(at as f32));
+                let expected = if covers(x) && covers(y) { [255, 255, 0, 255] } else { plain.get_pixel(x, y).0 };
+                assert_eq!(pixel.0, expected, "{name} {x} {y}");
+            }
+        }
+        let outside = shot("outside", 60., || card(Some(10.)));
+        near(&outside, 10., 10., 0xffffff, 0).unwrap();
+        near(&outside, 15.5, 15.5, 0xffff00, 0).unwrap();
+    }
 
     #[test]
     fn a_view_is_mixed_like_a_box() {
