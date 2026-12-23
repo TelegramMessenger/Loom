@@ -121,25 +121,22 @@ extension Painter {
     }
 
     private func axes(_ plot: ChartPlot, _ state: ChartState, _ c: Canvas) {
-        let area = plot.area, plane = plot.plane, dual = state.options.dualAxis, series = state.data.series
-        let paint = ChartAxisPaint(type: plane.type, dualAxis: dual, seriesCount: series.count), colors = ChartColors(dark: palette.isDark)
-        let active = ChartAxisLayout.activeGridTicks(leftTicks: plot.leftTicks, leftRange: plane.left, rightTicks: plot.rightTicks, rightRange: plane.right,
-                                                     dualAxis: dual, leftVisible: state.mask.first ?? true)
-        let grid = ChartAxisLayout.gridFrames(ticks: active.ticks, range: active.range, plotRect: area, scale: max(1, scale))
-        for line in grid.lines { c.fill(line, Ink(colors[paint.grid])) }
-        c.fill(grid.baseline, Ink(colors[paint.baseline]))
+        let area = plot.area, plane = plot.plane, options = state.options, series = state.data.series, colors = ChartColors(dark: palette.isDark)
+        let axes = ChartValueAxes(type: plane.type, dualAxis: options.dualAxis, seriesCount: series.count, leftVisible: state.mask.first ?? true,
+                                  left: plane.left, right: plane.right, leftTicks: plot.leftTicks, rightTicks: plot.rightTicks,
+                                  currency: options.currency, plotRect: area, scale: max(1, scale))
+        for line in axes.lines { c.fill(line, Ink(colors[axes.line])) }
+        c.fill(axes.baseline, Ink(colors[axes.baselineLine]))
         let gray = palette.ink(nil, "secondary")
-        func column(_ ticks: [ChartYTick], _ range: ClosedRange<Double>, _ index: Int?, currency: String, trailing: Bool) {
-            let ink = index.map { self.ink(series[$0], $0) } ?? gray
-            for tick in ticks {
-                let text = label(tick.label, 11, "regular", ink), layout = ChartAxisLabelLayout(textSize: text.size, hasIcon: !currency.isEmpty)
-                guard let frame = ChartAxisLayout.yTickLabelFrame(value: tick.value, range: range, plotRect: area, labelSize: layout.size, rightAligned: trailing) else { continue }
-                if !currency.isEmpty { coin(currency, c, x: frame.minX + layout.iconOrigin.x, y: frame.minY + layout.iconOrigin.y, ink) }
+        for column in [axes.left, axes.right] {
+            let ink = column.seriesIndex.map { self.ink(series[$0], $0) } ?? gray
+            for tick in column.ticks {
+                let text = label(tick.label, 11, "regular", ink), layout = ChartAxisLabelLayout(textSize: text.size, hasIcon: !column.currency.isEmpty)
+                guard let frame = column.labelFrame(tick, size: layout.size) else { continue }
+                if !column.currency.isEmpty { coin(column.currency, c, x: frame.minX + layout.iconOrigin.x, y: frame.minY + layout.iconOrigin.y, ink) }
                 put(text, c, x: frame.minX + layout.textX, y: frame.minY + 0.5)
             }
         }
-        column(plot.leftTicks, plane.left, paint.leftSeries, currency: state.options.currency, trailing: false)
-        column(plot.rightTicks, plane.right ?? plane.left, paint.rightSeries, currency: "", trailing: true)
         for tick in plot.xTicks {
             let text = label(tick.label, 11, "regular", gray), layout = ChartAxisLabelLayout(textSize: text.size, hasIcon: false)
             let frame = ChartAxisLayout.xTickLabelFrame(value: tick.x, plotXMin: plane.data.xMin - ChartPlane.leading(plane.data, plane.type), xMax: plane.data.xMax,

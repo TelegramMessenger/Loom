@@ -624,56 +624,35 @@ final class ChartLayer: LoomLayer {
     }
 
     private func updateYAxis(_ axis: ChartVerticalAxis<CGColorSpace>) {
-        let pr = axis.plotRect
-        let paint = ChartAxisPaint(type: axis.type, dualAxis: axis.dualAxis, seriesCount: seriesColors.count)
-        let gridColor = palette[paint.grid]
-        let active = ChartAxisLayout.activeGridTicks(
-            leftTicks: axis.leftTicks,
-            leftRange: axis.left,
-            rightTicks: axis.rightTicks,
-            rightRange: axis.right,
-            dualAxis: axis.dualAxis,
-            leftVisible: axis.leftVisible
-        )
-        let grid = ChartAxisLayout.gridFrames(ticks: active.ticks, range: active.range, plotRect: pr, scale: axis.scale)
-        while gridLayers.count < grid.lines.count {
+        let axes = axis.drawing(seriesCount: seriesColors.count)
+        while gridLayers.count < axes.lines.count {
             let layer = CALayer()
             layer.delegate = LoomActionlessDelegate.shared
             axesLayer.insertSublayer(layer, below: baselineLayer)
             gridLayers.append(layer)
         }
-        for (index, frame) in grid.lines.enumerated() {
+        for (index, frame) in axes.lines.enumerated() {
             let layer = gridLayers[index]
             layer.isHidden = false
-            layer.backgroundColor = gridColor
+            layer.backgroundColor = palette[axes.line]
             layer.frame = frame
         }
-        for i in grid.lines.count..<gridLayers.count { gridLayers[i].isHidden = true }
+        for i in axes.lines.count..<gridLayers.count { gridLayers[i].isHidden = true }
         baselineLayer.isHidden = false
-        baselineLayer.backgroundColor = palette[paint.baseline]
-        baselineLayer.frame = grid.baseline
+        baselineLayer.backgroundColor = palette[axes.baselineLine]
+        baselineLayer.frame = axes.baseline
 
-        let leftColor = paint.leftSeries.map { seriesColors[$0] } ?? palette.secondary
-        let rightColor = paint.rightSeries.map { seriesColors[$0] } ?? palette.secondary
-        updateVerticalTickLayers(&leftTickLayers, ticks: axis.leftTicks, range: axis.left, color: leftColor, currency: axis.currency, plotRect: pr, scale: axis.scale, rightAligned: false)
-        updateVerticalTickLayers(&rightTickLayers, ticks: axis.rightTicks, range: axis.right ?? axis.left, color: rightColor, currency: "", plotRect: pr, scale: axis.scale, rightAligned: true)
+        updateVerticalTickLayers(&leftTickLayers, column: axes.left, scale: axis.scale)
+        updateVerticalTickLayers(&rightTickLayers, column: axes.right, scale: axis.scale)
     }
 
-    private func updateVerticalTickLayers(
-        _ layers: inout [CALayer],
-        ticks: [ChartYTick],
-        range: ClosedRange<Double>,
-        color: CGColor,
-        currency: String,
-        plotRect: CGRect,
-        scale: CGFloat,
-        rightAligned: Bool
-    ) {
-        ensurePool(&layers, count: ticks.count, parent: axesLayer)
-        for (index, tick) in ticks.enumerated() {
+    private func updateVerticalTickLayers(_ layers: inout [CALayer], column: ChartValueAxes.Column, scale: CGFloat) {
+        let color = column.seriesIndex.map { seriesColors[$0] } ?? palette.secondary
+        ensurePool(&layers, count: column.ticks.count, parent: axesLayer)
+        for (index, tick) in column.ticks.enumerated() {
             let layer = layers[index]
-            guard let label = ChartTextCache.label(tick.label, size: 11, weight: .regular, color: color, scale: scale, space: rasterSpace, currencyIcon: currency),
-                  let frame = ChartAxisLayout.yTickLabelFrame(value: tick.value, range: range, plotRect: plotRect, labelSize: label.size, rightAligned: rightAligned) else {
+            guard let label = ChartTextCache.label(tick.label, size: 11, weight: .regular, color: color, scale: scale, space: rasterSpace, currencyIcon: column.currency),
+                  let frame = column.labelFrame(tick, size: label.size) else {
                 layer.isHidden = true
                 continue
             }
@@ -682,7 +661,7 @@ final class ChartLayer: LoomLayer {
             layer.contentsScale = scale
             layer.frame = frame
         }
-        for index in ticks.count..<layers.count { layers[index].isHidden = true }
+        for index in column.ticks.count..<layers.count { layers[index].isHidden = true }
     }
 
     private func renderPlotAndOverlay(plotRect pr: CGRect) {
