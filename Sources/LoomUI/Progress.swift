@@ -343,7 +343,6 @@ final class RadialProgressLayer: LoomLayer {
     var images: ((String) -> CGImage?)?
     var appliedRotation: RadialSpin?
     var lastKey: [AnyHashable] = []
-    var reduce = false
     var horizon: CFTimeInterval = 0
     var box = CGRect.zero
     private weak var ticker: RadialTicker?
@@ -439,7 +438,6 @@ final class RadialProgressLayer: LoomLayer {
         } else {
             model.set(state, animated: animated, at: time, reduceMotion: animated && RadialProgressLayer.reduceMotion())
         }
-        reduce = animated && RadialProgressLayer.reduceMotion()
         horizon = model.horizon
         let wraps = clockView == nil
         if wraps {
@@ -455,7 +453,7 @@ final class RadialProgressLayer: LoomLayer {
                 l.part = nil
             }
         }
-        let frames = model.frames(from: time, reduceMotion: reduce)
+        let frames = model.frames(from: time)
         if p.cutout {
             arc.contents = nil
             arc.part = nil
@@ -490,7 +488,7 @@ final class RadialProgressLayer: LoomLayer {
 
     func draw(at time: CFTimeInterval) {
         guard let p = paint else { return }
-        let f = model.frame(at: time, reduceMotion: reduce)
+        let f = model.frame(at: time)
         let resting = time >= horizon
         func show(_ layer: RadialPartLayer, _ part: RadialRaster.Part) {
             guard layer.part != part else { return }
@@ -582,7 +580,7 @@ final class RadialProgressLayer: LoomLayer {
 
     func reviveRotation() {
         guard configured, let p = paint, appliedRotation != nil else { return }
-        applyRotation(model.frames(from: now(), reduceMotion: reduce), to: p.cutout ? cut : arc)
+        applyRotation(model.frames(from: now()), to: p.cutout ? cut : arc)
     }
 
     func reattachClock() {

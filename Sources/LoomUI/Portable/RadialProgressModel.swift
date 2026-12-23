@@ -53,6 +53,7 @@ struct RadialProgressModel {
     var swapFrom: RadialGlyph?
     var swapFromMorph: CGFloat?
     var swapTrack: RadialProgressTrack?
+    var swapScales = true
     var flowValue: CGFloat = 0
     var flowTrack: RadialProgressTrack?
     var flow: RadialProgressFlowPath?
@@ -120,6 +121,7 @@ struct RadialProgressModel {
             morphTrack = nil
             morph = morphValue(new.glyph) ?? (new.glyph.isFetching ? 1 : 0)
             swapFrom = previous
+            swapScales = !reduce
             swapTrack = RadialProgressTrack(from: 0, to: 1, start: time, delay: 0, duration: RadialProgressModel.swapDuration, curve: .easeOut)
         } else if kindChanged {
             morphTrack = nil
@@ -197,18 +199,18 @@ struct RadialProgressModel {
         [ring.progressTrack?.end, ring.alphaTrack?.end, morphTrack?.end, swapTrack?.end, flowTrack.map { $0.end + 0.3 }].compactMap { $0 }.max() ?? 0
     }
 
-    func frame(at time: Double, reduceMotion: Bool) -> RadialFrame {
+    func frame(at time: Double) -> RadialFrame {
         var model = self
         model.advance(to: time)
-        return RadialFrame(model, at: time, reduceMotion: reduceMotion)
+        return RadialFrame(model, at: time)
     }
 
-    func frames(from time: Double, reduceMotion: Bool) -> [RadialFrame] {
+    func frames(from time: Double) -> [RadialFrame] {
         let ends = [flowTrack?.end, ring.progressTrack?.end, ring.alphaTrack?.end, morphTrack?.end, swapTrack?.end, horizon].compactMap { $0 }.filter { $0 > time }
         var model = self
-        return [RadialFrame(model, at: time, reduceMotion: reduceMotion)] + Set(ends).sorted().map { end in
+        return [RadialFrame(model, at: time)] + Set(ends).sorted().map { end in
             model.advance(to: end)
-            return RadialFrame(model, at: end, reduceMotion: reduceMotion)
+            return RadialFrame(model, at: end)
         }
     }
 }
@@ -265,7 +267,7 @@ struct RadialFrame {
     var rotationFrom: CGFloat
     var time: Double
 
-    init(_ m: RadialProgressModel, at time: Double, reduceMotion: Bool) {
+    init(_ m: RadialProgressModel, at time: Double) {
         self.time = time
         ringAlpha = m.ring.alpha
         progress = m.ring.displayedProgress
@@ -276,10 +278,10 @@ struct RadialFrame {
             let t = a.value(at: time)
             old = m.swapFromMorph.map { .morph($0, stem: true) } ?? .glyph(from)
             oldAlpha = 1 - t
-            oldScale = reduceMotion ? 1 : 1 - 0.4 * t
+            oldScale = m.swapScales ? 1 - 0.4 * t : 1
             content = .glyph(m.state.glyph)
             alpha = t
-            scale = reduceMotion ? 1 : 0.6 + 0.4 * t
+            scale = m.swapScales ? 0.6 + 0.4 * t : 1
         } else if m.isFlowing {
             content = .morph(m.morph, stem: false)
             flow = m.flowValue

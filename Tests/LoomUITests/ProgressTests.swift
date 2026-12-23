@@ -162,6 +162,28 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(l.model.ring.displayedProgress, 0.7, accuracy: 0.0001)
     }
 
+    func testReducedMotionKeepsAGlyphChangeStillAcrossARelayout() throws {
+        let previous = RadialProgressLayer.reduceMotion
+        RadialProgressLayer.reduceMotion = { true }
+        defer { RadialProgressLayer.reduceMotion = previous }
+        let v = try view("""
+        state s = "play"
+        state tint = "#ffffff"
+        ZStack { RadialProgress(s).frame(width: 40, height: 40).color(tint).id("r") }
+        """)
+        let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
+        v.runtime.set("s", .string("success"))
+        v.updateNow()
+        v.runtime.set("tint", .string("#ff0000"))
+        v.updateNow()
+        let swap = try XCTUnwrap(l.model.swapTrack)
+        l.draw(at: swap.start + swap.duration / 2)
+        guard case let .body(key, _, _)? = l.body.part else { return XCTFail("no body picture") }
+        XCTAssertNotNil(key.old)
+        XCTAssertEqual(key.scale, 1)
+        XCTAssertEqual(key.oldScale, 1)
+    }
+
     func testRadialProgressCanFinishRingFadeWhenProgressChanges() throws {
         let v = try view("""
         HStack {

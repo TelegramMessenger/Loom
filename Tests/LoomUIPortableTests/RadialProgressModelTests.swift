@@ -19,7 +19,7 @@ final class RadialProgressModelTests: XCTestCase {
         XCTAssertNotNil(model.morphTrack)
         XCTAssertTrue(model.isAnimating)
         model.advance(to: 1.1)
-        let frame = RadialFrame(model, at: 1.1, reduceMotion: false)
+        let frame = RadialFrame(model, at: 1.1)
         XCTAssertNotNil(frame.flow)
         model.advance(to: 3)
         XCTAssertFalse(model.isAnimating)
@@ -59,7 +59,7 @@ final class RadialProgressModelTests: XCTestCase {
     func testFramesStopAtTheEndOfEveryTrack() {
         var model = fetching()
         model.set(RadialState(glyph: .play, progress: 0, force: false), animated: true, at: 1, reduceMotion: false)
-        let frames = model.frames(from: 1.1, reduceMotion: false)
+        let frames = model.frames(from: 1.1)
         XCTAssertEqual(frames.map(\.time), frames.map(\.time).sorted())
         XCTAssertEqual(frames.first?.time, 1.1)
         XCTAssertEqual(frames.last?.time, model.horizon)
@@ -67,23 +67,23 @@ final class RadialProgressModelTests: XCTestCase {
         XCTAssertEqual(frames.last?.ring.alpha, 0)
         XCTAssertNotNil(frames.first?.old)
         XCTAssertNil(frames.last?.old)
-        XCTAssertEqual(model.frames(from: 5, reduceMotion: false).count, 1)
-        XCTAssertEqual(model.frame(at: model.horizon, reduceMotion: false).content, .glyph(.play))
+        XCTAssertEqual(model.frames(from: 5).count, 1)
+        XCTAssertEqual(model.frame(at: model.horizon).content, .glyph(.play))
         XCTAssertNotNil(model.swapTrack)
     }
 
     func testTheRingSpinsUntilTheFrameThatHidesIt() throws {
         var model = fetching()
-        let endless = try XCTUnwrap(RadialSpin(model.frames(from: 0, reduceMotion: false)))
+        let endless = try XCTUnwrap(RadialSpin(model.frames(from: 0)))
         XCTAssertEqual(endless.begin, 0)
         XCTAssertEqual(endless.duration, .infinity)
         XCTAssertEqual(RadialSpin.turn, 2)
         model.set(RadialState(glyph: .play, progress: 0, force: false), animated: true, at: 1, reduceMotion: false)
-        let last = try XCTUnwrap(RadialSpin(model.frames(from: 1, reduceMotion: false)))
+        let last = try XCTUnwrap(RadialSpin(model.frames(from: 1)))
         XCTAssertEqual(last.begin, 0)
         XCTAssertEqual(last.duration, try XCTUnwrap(model.ring.alphaTrack).end, accuracy: 1e-9)
         model.advance(to: 3)
-        XCTAssertNil(RadialSpin(model.frames(from: 3, reduceMotion: false)))
+        XCTAssertNil(RadialSpin(model.frames(from: 3)))
         XCTAssertNil(RadialSpin([]))
     }
 
@@ -91,10 +91,24 @@ final class RadialProgressModelTests: XCTestCase {
         var model = RadialProgressModel()
         model.set(RadialState(glyph: .remote, progress: 0, force: false), animated: false, at: 0, reduceMotion: false)
         model.set(RadialState(glyph: .fetching, progress: 0.4, force: false), animated: true, at: 1, reduceMotion: false)
-        let spin = try XCTUnwrap(RadialSpin(model.frames(from: 1, reduceMotion: false)))
+        let spin = try XCTUnwrap(RadialSpin(model.frames(from: 1)))
         XCTAssertEqual(spin.begin, try XCTUnwrap(model.flowTrack).end)
         XCTAssertEqual(spin.from, model.flowPath().entryAngle + .pi / 2, accuracy: 1e-9)
         XCTAssertEqual(spin.duration, .infinity)
+    }
+
+    func testReducedMotionKeepsAGlyphChangeStillUntilItEnds() {
+        for reduced in [true, false] {
+            var model = fetching()
+            model.set(RadialState(glyph: .play, progress: 0, force: false), animated: true, at: 1, reduceMotion: reduced)
+            model.set(RadialState(glyph: .play, progress: 0.5, force: false), animated: false, at: 1.05, reduceMotion: false)
+            let frame = model.frame(at: 1.1)
+            XCTAssertNotNil(frame.old)
+            XCTAssertGreaterThan(frame.alpha, 0)
+            XCTAssertLessThan(frame.alpha, 1)
+            XCTAssertEqual(frame.scale == 1, reduced)
+            XCTAssertEqual(frame.oldScale == 1, reduced)
+        }
     }
 
     func testAFadingRingKeepsItsPictureAndAMaskIsRemovedAtRest() {
