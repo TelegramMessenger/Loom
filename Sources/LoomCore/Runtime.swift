@@ -2254,7 +2254,13 @@ public final class LoomRuntime {
             return false
         }
     }
-    private var selectors: [Int: [Value: [ObjectIdentifier: Element]]] = [:]
+    private struct SelectorView {
+        let element: Element
+        let position: Int
+    }
+
+    private var selectors: [Int: [Value: [ObjectIdentifier: SelectorView]]] = [:]
+    private var selectorCount = 0
     private var selectorSeen: [Int: Value] = [:]
     private var pending = UpdateResult()
     private var pendingAnimation: Double = 0
@@ -5758,11 +5764,12 @@ public final class LoomRuntime {
         swap(&keys, &e.selectorKeys)
         keys.append((slot, key))
         swap(&keys, &e.selectorKeys)
-        selectors[slot, default: [:]][key, default: [:]][ObjectIdentifier(e)] = e
+        selectorCount += 1
+        selectors[slot, default: [:]][key, default: [:]][ObjectIdentifier(e)] = SelectorView(element: e, position: selectorCount)
         if selectorSeen[slot] == nil { selectorSeen[slot] = selectorKey(slots[slot]) }
     }
 
-    private func removeSelector(_ e: Element, from bucket: inout [ObjectIdentifier: Element]?) {
+    private func removeSelector(_ e: Element, from bucket: inout [ObjectIdentifier: SelectorView]?) {
         bucket?[ObjectIdentifier(e)] = nil
         if bucket?.isEmpty == true { bucket = nil }
     }
@@ -5808,13 +5815,15 @@ public final class LoomRuntime {
     }
 
     private func runSelectors(_ changed: SlotSet) {
-        for (slot, index) in selectors where changed.contains(slot) {
+        for slot in changed.slots {
+            guard let index = selectors[slot] else { continue }
             let old = selectorSeen[slot] ?? .null
             let new = selectorKey(slots[slot])
             selectorSeen[slot] = new
             var hit: [Element] = []
-            if let a = index[old] { hit += a.values }
-            if old != new, let b = index[new] { hit += b.values }
+            for key in old == new ? [new] : [old, new] {
+                if let bucket = index[key] { hit += bucket.values.sorted { $0.position < $1.position }.map(\.element) }
+            }
             for e in hit where e.selectorKeys.contains(where: { $0.slot == slot }) {
                 update(e, changed: SlotSet(slot), localsChanged: false, force: true)
             }

@@ -177,6 +177,27 @@ final class ValueChangeTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "log"), .list([.list([.string("user"), .int(2)])]))
     }
 
+    func testWatchersOfASelectionRunInDocumentOrder() throws {
+        let rt = try runtime("""
+        state selected = 1
+        state other = 1
+        state log = []
+        VStack {
+            for row in [1, 2] key row {
+                Text("a").onChange(of: selected == row) { log.append("a" + row) }
+                Text("b").onChange(of: selected == row) { log.append("b" + row) }
+                Text("c").onChange(of: selected == row) { log.append("c" + row) }
+                Text("d").onChange(of: other == row) { log.append("d" + row) }
+                Text("e").onChange(of: other == row) { log.append("e" + row) }
+            }
+        }
+        """)
+        rt.set("other", .int(2))
+        rt.set("selected", .int(2))
+        _ = rt.flush()
+        XCTAssertEqual(rt.value(of: "log"), .list(["a1", "b1", "c1", "a2", "b2", "c2", "d1", "e1", "d2", "e2"].map(Value.string)))
+    }
+
     func testAValueThatChangesWithTheEnvironmentAsksForAnUpdate() throws {
         final class Delegate: LoomRuntimeDelegate {
             var flushes = 0
