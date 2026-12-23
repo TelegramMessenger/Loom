@@ -559,6 +559,11 @@ final class Renderer {
         }
     }
 
+    static func prepareContentLayer(_ content: CALayer) {
+        content.anchorPoint = .zero
+        content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+    }
+
     init(theme: LoomTheme, root: CALayer) {
         self.theme = theme
         self.root = root
