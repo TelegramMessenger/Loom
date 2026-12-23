@@ -1,5 +1,5 @@
 use super::{MAX_INFO, MAX_INPUT, process, read_bounded};
-use std::io::Write;
+use std::io::{Read, Write};
 
 pub const SOUND_RATE: u32 = 48_000;
 const MAX_FRAMES: usize = SOUND_RATE as usize * 180;
@@ -25,13 +25,33 @@ pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
         .args(["-map", "0:a:0", "-map_metadata", "-1"])
         .args(["-ac", "2", "-ar", &SOUND_RATE.to_string()])
         .args(["-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
-    let (bytes, _) = process::run(
+    let (samples, _) = process::run(
         command,
-        |output| read_bounded(output, MAX_FRAMES * 8),
+        |output| read_samples(output, MAX_FRAMES),
         |info| read_bounded(info, MAX_INFO),
     )?;
-    let samples: Vec<f32> = bytes.chunks_exact(4).map(|b| finite(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))).collect();
-    (samples.len() >= 2 && samples.len().is_multiple_of(2)).then_some(samples)
+    Some(samples)
+}
+
+fn read_samples(mut output: impl Read, max_frames: usize) -> Option<Vec<f32>> {
+    let mut samples = Vec::new();
+    let mut block = Vec::new();
+    loop {
+        let remaining = (max_frames * 2 - samples.len()) * 4;
+        let mut part = output.by_ref().take((remaining + 1).min(64 << 10) as u64);
+        block.clear();
+        let bytes = part.read_to_end(&mut block).ok()?;
+        if bytes == 0 {
+            break;
+        }
+        if bytes > remaining || !bytes.is_multiple_of(8) {
+            return None;
+        }
+        let (words, _) = block.as_chunks::<4>();
+        samples.extend(words.iter().map(|&word| finite(f32::from_le_bytes(word))));
+    }
+    samples.shrink_to_fit();
+    (!samples.is_empty()).then_some(samples)
 }
 
 fn finite(sample: f32) -> f32 {
@@ -131,6 +151,32 @@ impl<'a> Wave<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_frames_survive_short_reads_and_keep_channel_order() {
+        let frame = [0.25f32, -0.5].map(f32::to_le_bytes);
+        let mut bytes = frame.as_flattened().repeat(8193);
+        bytes.extend(f32::NAN.to_le_bytes());
+        bytes.extend(f32::INFINITY.to_le_bytes());
+        let mut expected = [0.25, -0.5].repeat(8193);
+        expected.extend([0., 0.]);
+        for split in [1, 4, 7, 65535, 65537] {
+            let input = bytes[..split].chain(&bytes[split..]);
+            assert_eq!(read_samples(input, 8194).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn only_complete_stereo_frames_up_to_the_limit_are_accepted() {
+        for length in 0..=24 {
+            let bytes = &[0u8; 24][..length];
+            assert_eq!(
+                read_samples(bytes, 2).is_some(),
+                matches!(length, 8 | 16),
+                "{length}"
+            );
+        }
+    }
 
     fn wave(kind: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
         let block = channels * bits / 8;
