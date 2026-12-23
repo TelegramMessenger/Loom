@@ -81,7 +81,7 @@ public enum LoomFocusTraversal {
         return items[(index + (forward ? 1 : -1) + items.count) % items.count]
     }
 
-    package static func absoluteFrame(_ e: Element) -> CGRect {
+    public static func absoluteFrame(_ e: Element) -> CGRect {
         var r = e.frame
         var p = e.layoutParent
         while let x = p {

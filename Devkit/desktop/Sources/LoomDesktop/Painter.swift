@@ -101,6 +101,7 @@ final class Painter {
     let bar = ScrollBar()
     private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
+    let tabs: TabGroup?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     private(set) var wake: Double?
@@ -150,6 +151,7 @@ final class Painter {
         animations = Animations(document)
         tilts = PointerTilts(document)
         cubes = Cubes(document)
+        tabs = TabGroup(document)
         stacks = uses([.zIndex])
         usesBlend = uses([.blend])
         usesMask = uses([.mask])
@@ -177,7 +179,7 @@ final class Painter {
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false
         fireTimers.removeAll(keepingCapacity: true)
         mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
@@ -313,6 +315,7 @@ final class Painter {
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        if let tabs, e === tabs.group, e === tabs.container { drawMarker(tabs, canvas) }
         guard repeats, !e.kind.isTransparent, let copies = LoomReplicas(e.style.replicate, limit: replicaLimit) else {
             return drawOnce(e, canvas, visible)
         }
@@ -397,7 +400,9 @@ final class Painter {
             if (look.clips || leaf) && !c.t.area(bounds).touches(visible, within: 60) { return }
             return paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
         }
-        let shown = animated(e), swipe = swipes.swipe(e)
+        if let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
+        let shown = animated(e), swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time)
+        if tab?.moves == true { again(1.0 / 60) }
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
         let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
         if let side, let turned {
@@ -414,8 +419,9 @@ final class Painter {
         let opacity = c.alpha
         dim(e, &c)
         guard c.alpha > 0.001 else { return }
-        if turned != nil || shown != nil || swipe != nil || look.moves(e) {
-            c.t = (turned ?? shown?.turn.pose(frame) ?? Self.pose(e)).then(canvas.t)
+        if turned != nil || shown != nil || swipe != nil || tab != nil || look.moves(e) {
+            let own = turned ?? shown?.turn.pose(frame) ?? Self.pose(e)
+            c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(canvas.t)
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }

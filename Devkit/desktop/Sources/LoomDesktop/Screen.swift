@@ -487,6 +487,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             dress(tokens)
             if !themeListeners.isEmpty { root = session.layout(in: size) }
         }
+        painter.tabs?.sync(self)
         let swiping = painter.swipes.update(root: root)
         if parent == nil {
             GlassHost.size = size
