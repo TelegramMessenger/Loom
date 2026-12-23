@@ -1305,7 +1305,7 @@ final class Painter {
         } else {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
         }
-        dust(e, c, placed.content, block, placed.origin, placed.width)
+        dust(e, c, placed)
         drawAttachments(placed, on: c) { name, c, rect in
             let face = face(e, name)
             if isFixture, art == nil, images.art(face.name) == nil { return }
@@ -1333,13 +1333,11 @@ final class Painter {
         }
     }
 
-    private func dust(_ e: Element, _ c: Canvas, _ content: Typesetter.Content, _ block: TextBlock, _ origin: CGPoint, _ width: Double) {
-        let hidden = content.marks.filter { $0.spoiler && $0.shown < 1 }
+    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
+        let hidden = placed.content.marks.filter { $0.spoiler && $0.shown < 1 }
         guard let shown = hidden.first?.shown else { return }
         spoil()
-        let rects = hidden.flatMap { mark in
-            block.rects(mark.start, mark.end) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: e.style.textAlign), y: Double(origin.y)) }
-        }
+        let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
         Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustTime)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
