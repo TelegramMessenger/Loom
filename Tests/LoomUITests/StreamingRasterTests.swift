@@ -72,6 +72,28 @@ final class StreamingRasterTests: XCTestCase {
         }
     }
 
+    func testReplacedAndShortenedTailsKeepOnlyUnchangedLines() throws {
+        let system = TextSystem(theme: .light)
+        let prefix = [Span](repeating: word, count: 40)
+        let ending = String(repeating: "wide words ", count: 14)
+        let tails: [Span] = [(ending, [:]), (ending, ["italic": .bool(true)]), ("short", [:]), ("shorter", [:])]
+        let streamed = StreamedText()
+        var previous: TextBox?
+        for tail in tails {
+            let spans = prefix + [tail]
+            let next = try box(system, spans)
+            let fresh = try box(TextSystem(theme: .light), spans)
+            if let previous { XCTAssertTrue(next.continues(previous)) }
+            XCTAssertEqual(next.origins, fresh.origins)
+            XCTAssertEqual(next.size, fresh.size)
+            let drawing = plan(next)
+            let expected = try XCTUnwrap(TextRasterizer.raster(plan(fresh), box: fresh, color: color, scale: 2))
+            let actual = try XCTUnwrap(streamed.draw(next, drawing))
+            XCTAssertTrue(try pixels(actual) == pixels(expected))
+            previous = next
+        }
+    }
+
     func testHeightChangesMatchFullDrawingInBothDirections() throws {
         let system = TextSystem(theme: .light)
         let body = (0..<30).map { i -> Span in

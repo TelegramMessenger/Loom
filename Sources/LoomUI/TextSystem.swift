@@ -1472,9 +1472,12 @@ public final class TextSystem: TextMeasurer {
             && string.isSingleParagraph
         var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width)
         if reusable, let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
-            let count = previous.lines.count - 3
-            if string.matchesPrefix(of: previous.label, through: previous.lines[count + 1].characterRange.location) {
-                flow.reuse(previous.lines[..<count], next: previous.lines[count].characterRange.location)
+            for tail in [1, 2, 4, 8] where tail < previous.lines.count - 2 {
+                let count = previous.lines.count - tail - 1
+                if string.matchesPrefix(of: previous.label, through: previous.lines[count + 1].characterRange.location) {
+                    flow.reuse(previous.lines[..<count], next: previous.lines[count].characterRange.location)
+                    break
+                }
             }
         }
         let breaker = (flow.start > 0 ? string.tailBreaker(at: flow.start) : nil) ?? sharedBreaker()
