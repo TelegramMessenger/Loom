@@ -304,7 +304,7 @@ fn right_to_left(text: &str) -> bool {
     if text.is_ascii() {
         return false;
     }
-    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc))
+    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0x200f | 0xfb1d..=0xfdff | 0xfe70..=0xfefc | 0x10800..=0x10fff | 0x1e800..=0x1efff))
 }
 
 struct Shaper<'a> {
@@ -1898,6 +1898,21 @@ mod tests {
         let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
         assert!(dots.x == 0. && line.segments[0].x >= dots.width);
         assert_eq!(line.x(text.len()), 0.);
+    }
+
+    #[test]
+    fn a_point_in_every_right_to_left_script_finds_the_letter_under_it() {
+        let system = system();
+        for text in ["שלום a", "\u{1e900}\u{1e901}\u{1e902} a", "\u{10d00}\u{10d01} a", "\u{10900}\u{10901} a", "\u{200f}Hello"] {
+            let spans = sized(text, &[(text.len(), 13.)]);
+            let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+            for (index, c) in text.char_indices().filter(|(_, c)| c.is_alphabetic()) {
+                let (next, glyph) = (index + c.len_utf8(), line.glyph(index));
+                let quarter = (glyph.right - glyph.left) / 4.;
+                let (left, right) = (line.index(glyph.left + quarter), line.index(glyph.right - quarter));
+                assert_eq!((left, right), if c.is_ascii() { (index, next) } else { (next, index) }, "{text:?} {c:?}");
+            }
+        }
     }
 
     #[test]
