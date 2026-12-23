@@ -438,6 +438,7 @@ public final class LoomContextInk {
         var resolved = theme
         if !fonts.isEmpty { resolved.nativeFonts.merge(fonts) { _, override in override } }
         let refonts = !textSystem.theme.sameFonts(resolved)
+        for element in textSystem.themedImagesResized(under: resolved) { element.invalidateLayout() }
         textSystem.theme = resolved
         if refonts {
             textSystem.reset()
