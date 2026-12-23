@@ -17,6 +17,7 @@ use unicode_bidi::{BidiInfo, Level, ParagraphBidiInfo, ParagraphInfo};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
+const RASTER_STEPS: f32 = 8.;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -1236,7 +1237,7 @@ impl Block {
         Some(boxed([line.reach_left + pad, line.reach_top + pad - side, line.reach_right - pad, line.reach_bottom - pad + 0.3 * side], x, baseline, scale))
     }
 
-    pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+    pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         if !(opacity > 0.) {
             return;
         }
@@ -1273,7 +1274,7 @@ impl Block {
                         let style = s.style(glyph.index);
                         let gx = s.x + f32::from(glyph.position.x);
                         let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
-                        let side = px(style.size * scale);
+                        let side = raster_size(style.size * scale, zooms, device);
                         let color = ink.unwrap_or(style.color).opacity(opacity);
                         let result = if !glyph.is_emoji {
                             window.paint_glyph(spot(origin, side, device), run.font_id, glyph.id, side, color)
@@ -1290,6 +1291,11 @@ impl Block {
             }
         });
     }
+}
+
+fn raster_size(size: f32, zooms: bool, device: f32) -> Pixels {
+    let steps = device * RASTER_STEPS;
+    px(if zooms { (size * steps).round().max(1.) / steps } else { size })
 }
 
 #[cfg(target_os = "macos")]
@@ -1838,6 +1844,23 @@ mod tests {
             assert_eq!(line.index(line.x(i)), i);
         }
         assert_eq!(line.index(line.width + 50.), 0);
+    }
+
+    #[test]
+    fn a_zooming_text_is_rastered_in_eighths_of_a_pixel() {
+        for device in [1., 1.25, 2.] {
+            let mut sizes = vec![];
+            for step in 0..=300 {
+                let exact = 14. * (1. - step as f32 / 10_000.);
+                assert_eq!(raster_size(exact, false, device), px(exact));
+                let size = raster_size(exact, true, device);
+                assert!((f32::from(size) - exact).abs() * device < 0.0626, "{size} instead of {exact} at {device}");
+                sizes.push(size);
+            }
+            sizes.dedup();
+            assert!(sizes.len() < 10, "{} sizes at {device}", sizes.len());
+        }
+        assert!(raster_size(0.001, true, 1.) > px(0.));
     }
 
     #[test]
@@ -2705,7 +2728,7 @@ mod painted_emoji_tests {
                 loom_text_line(0, u32::MAX, false, 0, 0);
                 let id = loom_text_end();
                 if let Some(block) = block(id) {
-                    block.paint(0, 4., 28., 1., opacity, None, window);
+                    block.paint(0, 4., 28., 1., false, opacity, None, window);
                 }
                 loom_text_free(id);
             };
@@ -2830,7 +2853,7 @@ mod painted_emoji_tests {
                         match mode {
                             1 => {
                                 for (i, &baseline) in baselines.iter().enumerate() {
-                                    blk.paint(i, 12., baseline, 1., 1., None, window);
+                                    blk.paint(i, 12., baseline, 1., false, 1., None, window);
                                 }
                             }
                             2 => {
@@ -2839,11 +2862,11 @@ mod painted_emoji_tests {
                                 }
                             }
                             3 => {
-                                blk.paint(0, 12., baselines[0], 1., 1., None, window);
-                                blk.paint(4, 12., baselines[4], 1., 1., None, window);
+                                blk.paint(0, 12., baselines[0], 1., false, 1., None, window);
+                                blk.paint(4, 12., baselines[4], 1., false, 1., None, window);
                             }
                             4 => {
-                                blk.paint(0, 12., baselines[2], 1., 1., None, window);
+                                blk.paint(0, 12., baselines[2], 1., false, 1., None, window);
                             }
                             _ => {}
                         }

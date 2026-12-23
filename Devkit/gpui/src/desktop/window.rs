@@ -413,7 +413,11 @@ impl Render for Screen {
                         let scale = window.scale_factor();
                         let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
                         let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
-                        let Some(scene) = next.map(|n| n.scene).or_else(|| stage_frame(bounds, window, cx)) else {
+                        let staged = next.map(|n| n.scene).or_else(|| {
+                            stage::expect_single_frame();
+                            stage_frame(bounds, window, cx)
+                        });
+                        let Some(scene) = staged else {
                             if !window.is_visible() {
                                 return SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default();
                             }
@@ -1287,6 +1291,59 @@ mod tests {
         forget();
         surface::recycle();
         assert_eq!((TICKS.get(), counts), (7, vec![0, 0, 1, 0, 1, 0, 0]));
+    }
+
+    #[test]
+    fn a_text_is_staged_once_more_when_its_scale_stands_still() {
+        thread_local! {
+            static SCALE: Cell<f32> = const { Cell::new(1.) };
+            static STAGED: Cell<u32> = const { Cell::new(0) };
+        }
+        extern "C" fn zoom(_: f32, _: f32, _: f32, _: f64) {
+            STAGED.set(STAGED.get() + 1);
+            stage::loom_text_paint(1, 0, 10., 30., SCALE.get(), 1., false, 0);
+        }
+
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        install_hooks(zoom, mouse, scroll, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        visual.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        let staged = [1., 0.9, 0.9, 1.].map(|scale| {
+            SCALE.set(scale);
+            STAGED.set(0);
+            visual.update(|window, _| request_frame(window));
+            for _ in 0..5 {
+                visual.platform_window().simulate_frame_request(Default::default());
+                visual.run_until_parked();
+            }
+            STAGED.get()
+        });
+        assert_eq!(staged, [1, 2, 1, 1]);
+
+        SCALE.set(0.8);
+        STAGED.set(0);
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        for _ in 0..5 {
+            visual.platform_window().simulate_frame_request(Default::default());
+            visual.run_until_parked();
+        }
+        assert_eq!(STAGED.get(), 1, "a picture on its own is exact");
+
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
     }
 
     #[test]
