@@ -429,7 +429,6 @@ public final class LayoutEngine {
         if let w = width, w.isFinite { inner.width = w }
         if let w = e.storedStyle.minWidth, keepsMinimumWidth(e) { inner.width = max(inner.width, w) }
         if let w = maxWidth, w.isFinite { inner.width = min(inner.width, w) }
-        if let w = e.storedStyle.minWidth, w.isFinite { inner.width = max(inner.width, min(w, maxWidth ?? .infinity)) }
         if let h = height, h.isFinite { inner.height = h }
         if let h = maxHeight, h.isFinite { inner.height = min(inner.height, h) }
         inner.width = max(0, inner.width - padding.horizontal)
