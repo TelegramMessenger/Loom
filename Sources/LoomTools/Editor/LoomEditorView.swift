@@ -64,6 +64,76 @@ public struct LoomEditorTestResult: Equatable {
     }
 }
 
+extension EditorChromeDocuments {
+    private static var cache: [String: Document] = [:]
+
+    static func document(_ source: String) -> Document {
+        if let cached = cache[source] { return cached }
+        let doc = try! LoomCompiler.compile(source, trust: .app)
+        cache[source] = doc
+        return doc
+    }
+}
+
+final class LoomChromeHostView: NSView {
+    let loomView: LoomView
+    var onEmit: ((String, [Value]) -> Void)?
+    var dragsWindowOnEmptyClick = false
+
+    init(source: String, frame: NSRect = .zero) {
+        let doc = EditorChromeDocuments.document(source)
+        loomView = LoomView(document: doc, context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: false), localize: { $0 }), initialState: [:], frame: frame, trust: .app)
+        super.init(frame: frame)
+        loomView.autoresizingMask = [.width, .height]
+        loomView.onEmit = { [weak self] name, args in self?.onEmit?(name, args) }
+        addSubview(loomView)
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var isDark: Bool { effectiveAppearance.loomIsDark }
+
+    func updateAppearance() {
+        loomView.update(context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: isDark), localize: { $0 }))
+    }
+
+    @available(macOS 10.14, *)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if dragsWindowOnEmptyClick, let window {
+            let local = loomView.convert(event.locationInWindow, from: nil)
+            let hit = loomView.deepestRenderedElement(at: local) { _ in true }
+            var interactive = false
+            var cursor = hit
+            while let el = cursor {
+                if el.kind == .button || el.kind == .textField || el.style.cursor == "pointingHand" {
+                    interactive = true
+                    break
+                }
+                cursor = el.parent
+            }
+            if !interactive {
+                window.performDrag(with: event)
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    func set(_ name: String, _ value: Value) {
+        loomView.runtime.set(name, value)
+    }
+
+    func flush() {
+        loomView.updateNow()
+    }
+}
+
 public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTabViewDelegate, NSSplitViewDelegate {
     public static var openDemo: (() -> Void)?
     public static var openAssistant: ((LoomEditorView) -> Void)?
@@ -1537,13 +1607,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         toolbarHost.set("title", .string(config.title))
         toolbarHost.set("dirty", .bool(dirty))
         toolbarHost.set("trust", .string(config.trust.name))
-        toolbarHost.set("runState", .string(state.run.rawValue))
-        toolbarHost.set("testState", .string(state.test.rawValue))
-        toolbarHost.set("testBadge", .string(state.testSummary))
-        toolbarHost.set("buildState", .string(state.build.rawValue))
-        toolbarHost.set("exportState", .string(state.export.rawValue))
-        toolbarHost.set("installState", .string(state.install.rawValue))
-        toolbarHost.set("installTitle", .string(state.installTitle))
+        state.apply(to: toolbarHost.set)
         let hasPlugin = assistantOverlay.pluginPanel != nil
         toolbarHost.set("hasPluginPanel", .bool(hasPlugin))
         toolbarHost.set("pluginPanelActive", .bool(hasPlugin && isBottomPanelVisible && selectedBottomTab == "plugin"))
