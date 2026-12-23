@@ -115,6 +115,11 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
 }
 
 extension CTLine {
+    package func draw(in context: CGContext, at origin: CGPoint) {
+        context.textPosition = origin
+        CTLineDraw(self, context)
+    }
+
     package func clusters(in text: NSString) -> [LoomLineCluster] {
         var result: [LoomLineCluster] = []
         for run in runs {

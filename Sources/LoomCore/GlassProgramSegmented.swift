@@ -26,14 +26,14 @@ public struct GlassProgramSegmented {
         return CGPoint(x: box.minX + 1, y: box.minY + 10.75)
     }
 
-    func flexed(_ p: CGPoint) -> CGPoint {
+    public func flexed(_ p: CGPoint) -> CGPoint {
         let size = layout.controlSize
         let fs = state.platter.scale
         let cc = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
         return CGPoint(x: cc.x + fs * (p.x - size.width / 2), y: cc.y + fs * (p.y - size.height / 2))
     }
 
-    func flexed(_ r: CGRect) -> CGRect {
+    public func flexed(_ r: CGRect) -> CGRect {
         let a = flexed(r.origin)
         return CGRect(x: a.x, y: a.y, width: r.width * state.platter.scale, height: r.height * state.platter.scale)
     }
