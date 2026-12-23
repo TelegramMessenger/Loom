@@ -92,6 +92,42 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(try press("left"), ["got left"])
     }
 
+    func testShiftAndAltEnterAddALineBeforeTheHostSubmits() throws {
+        let screen = try open("""
+        VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("send") } }
+        """)
+        var keys: [String] = []
+        screen.pressed = { [weak screen] id, name, _ in
+            keys.append(name)
+            screen?.submit(id)
+            return true
+        }
+        XCTAssertTrue(screen.focus(on: "draft"))
+        XCTAssertEqual(try press("enter", modifiers: 1), [])
+        XCTAssertEqual(try press("enter", modifiers: 4), [])
+        XCTAssertEqual(screen.text("draft"), "\n\n")
+        XCTAssertEqual(keys, [])
+        XCTAssertEqual(try press("enter"), ["send"])
+        XCTAssertEqual(keys, ["enter"])
+        XCTAssertEqual(screen.text("draft"), "\n\n")
+    }
+
+    func testShiftEnterAddsALineToASecretFieldUnlessItIsAPassword() throws {
+        for (secure, text) in [(false, "\n"), (true, "")] {
+            let screen = try open("""
+            VStack { TextField("Note").secretField("note").secure(\(secure)).lineLimit(4) }
+            """)
+            var submissions: [String] = []
+            screen.submitted = { _, value in submissions.append(value) }
+            XCTAssertTrue(screen.focus(on: "note"))
+            XCTAssertEqual(try press("enter", modifiers: 1), [])
+            XCTAssertEqual(screen.text("note"), text)
+            XCTAssertEqual(submissions, secure ? [""] : [])
+            XCTAssertEqual(try press("enter"), [])
+            XCTAssertEqual(submissions, secure ? ["", ""] : [text])
+        }
+    }
+
     func testAnEmbeddedScreenGetsKeysBeforeTheOneAroundIt() throws {
         let child = try openWithPass("""
         on key(name) { if name == "left" { emit("child", name) } else { ui.pass() } }

@@ -2366,7 +2366,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
-        if let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
+        let addsLine = name == "enter" && modifiers & 5 != 0 && painter.field?.element.map { Field.multiline($0) && !$0.style.secure } == true
+        if !addsLine, let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
         if name == "tab" { return tab(back: extending) }
         guard let field = painter.field, let e = field.element else { return page(name) }
         if KeyEntry.holds(e) { return entryKey(name, e, modifiers: modifiers) }
@@ -2392,9 +2393,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let steps = selection.isEmpty || extending || word || far
         switch name {
+        case "enter" where addsLine: edited(field) { $0.replace(with: "\n") }
         case "enter":
             if e.kind == .codeField || !e.style.secretField.isEmpty { return submit(e, edit.text) }
-            if let action = e.style.onTap, modifiers & 5 == 0 || !Field.multiline(e) {
+            if let action = e.style.onTap {
                 if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
                 return
             }
