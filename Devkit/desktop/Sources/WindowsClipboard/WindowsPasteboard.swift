@@ -8,7 +8,10 @@ final class WindowsPasteboard: PlatformPasteboard {
     private let lock = NSLock()
     private var declared: [Kind] = []
     private var revision: Int?
-    private static let supported: [Kind] = [.fileURL, .fileNames, .png, .url, .string]
+    private var requiresConcealment = false
+    private static let telegramText = Kind("TelegramTextPboardType")
+    private static let concealmentMarker: [UInt8] = [0]
+    private static let supported: [Kind] = [.fileURL, .fileNames, .png, telegramText, .url, .string, .concealed]
 
     init(_ board: Clipboard) { self.board = board }
 
@@ -26,6 +29,8 @@ final class WindowsPasteboard: PlatformPasteboard {
                 offer.link = load(.url).flatMap(WindowsFormat.string).flatMap(WindowsFormat.url)
             }
             if kinds.contains(.png) { offer.hasPNG = load(.png) != nil }
+            if kinds.contains(Self.telegramText) { offer.hasTelegramText = load(.telegramText) != nil }
+            if kinds.contains(.concealed) { offer.isConcealed = load(.concealed) != nil }
             return body(offer)
         }
     }
@@ -35,6 +40,8 @@ final class WindowsPasteboard: PlatformPasteboard {
         var link: String?
         var paths: [String]?
         var hasPNG = false
+        var hasTelegramText = false
+        var isConcealed = false
 
         var url: String? { link ?? text.flatMap(WindowsFormat.inferredURL) }
 
@@ -44,6 +51,8 @@ final class WindowsPasteboard: PlatformPasteboard {
             case .string: return text != nil || link != nil
             case .url: return url != nil
             case .png: return hasPNG
+            case WindowsPasteboard.telegramText: return hasTelegramText
+            case .concealed: return isConcealed
             default: return false
             }
         }
@@ -83,6 +92,7 @@ final class WindowsPasteboard: PlatformPasteboard {
 
     func data(forType type: Kind) -> Data? {
         if type == .png { return board.png }
+        if type == Self.telegramText { return board.read(.telegramText).map { Data($0) } }
         if type == .fileNames, let filePaths {
             return try? PropertyListSerialization.data(fromPropertyList: filePaths, format: .binary, options: 0)
         }
@@ -93,9 +103,16 @@ final class WindowsPasteboard: PlatformPasteboard {
 
     func declareTypes(_ types: [Kind]) -> Int {
         lock.withLock {
-            if let next = board.publish([:]) {
+            let conceals = types.contains(.concealed)
+            let offers: [Format: [UInt8]] = conceals ? [.concealed: Self.concealmentMarker] : [:]
+            if let next = board.publish(offers) {
                 revision = next
+                requiresConcealment = conceals
                 declared = types.filter(Self.supported.contains)
+            } else if conceals {
+                revision = nil
+                requiresConcealment = true
+                declared = []
             }
             return changeCount
         }
@@ -103,7 +120,13 @@ final class WindowsPasteboard: PlatformPasteboard {
 
     func addTypes(_ types: [Kind]) -> Int {
         lock.withLock {
+            let addsConcealment = types.contains(.concealed) && !requiresConcealment
+            if addsConcealment { requiresConcealment = true }
             guard revision == changeCount else { return changeCount }
+            if addsConcealment {
+                revision = board.update(.concealed, bytes: Self.concealmentMarker, revision: revision)
+                guard revision != nil else { return changeCount }
+            }
             for kind in types where Self.supported.contains(kind) && !declared.contains(kind) { declared.append(kind) }
             return changeCount
         }
@@ -111,7 +134,15 @@ final class WindowsPasteboard: PlatformPasteboard {
 
     private func set(_ kind: Format, _ bytes: [UInt8]?) -> Bool {
         lock.withLock {
-            guard let next = board.update(kind, bytes: bytes, revision: revision) else { return false }
+            if kind == .concealed {
+                requiresConcealment = true
+            } else if requiresConcealment, revision == nil {
+                return false
+            }
+            guard let next = board.update(kind, bytes: bytes, revision: revision) else {
+                if kind == .concealed { revision = nil }
+                return false
+            }
             revision = next
             return true
         }
@@ -128,15 +159,19 @@ final class WindowsPasteboard: PlatformPasteboard {
         case .fileURL:
             guard let url = URL(string: string), let path = WindowsFormat.path(url), let bytes = WindowsFormat.drop([path]) else { return false }
             return set(.files, bytes)
+        case .concealed:
+            return set(.concealed, Self.concealmentMarker)
         default: return false
         }
     }
 
     func setData(_ data: Data?, forType type: Kind) -> Bool {
-        if type == .png {
-            guard let data else { return set(.png, nil) }
-            guard !data.isEmpty, data.count <= Format.png.limit else { return false }
-            return set(.png, Array(data))
+        if type == .concealed { return set(.concealed, Self.concealmentMarker) }
+        if type == .png || type == Self.telegramText {
+            let kind: Format = type == .png ? .png : .telegramText
+            guard let data else { return set(kind, nil) }
+            guard !data.isEmpty, data.count <= kind.limit else { return false }
+            return set(kind, Array(data))
         }
         guard let data, data.count <= Format.text.limit * 2, let value = String(data: data, encoding: .utf8) else { return false }
         return setString(value, forType: type)
@@ -159,6 +194,7 @@ final class WindowsPasteboard: PlatformPasteboard {
             guard let next = board.publish([kind: bytes]) else { return false }
             revision = next
             declared = []
+            requiresConcealment = false
             return true
         }
     }

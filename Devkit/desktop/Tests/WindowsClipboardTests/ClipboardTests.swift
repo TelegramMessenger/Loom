@@ -128,6 +128,11 @@ final class ClipboardTests: XCTestCase {
         XCTAssertNotNil(board.update(.files, bytes: WindowsFormat.drop(paths), revision: next))
         XCTAssertEqual(board.paths, paths)
         XCTAssertEqual(board.text, "label")
+        let payload: [UInt8] = [0, 0xff, 0, 1]
+        XCTAssertTrue(board.replace([.concealed: [0], .telegramText: payload, .text: try XCTUnwrap(WindowsFormat.text("label"))]))
+        XCTAssertNotNil(board.read(.concealed))
+        XCTAssertEqual(board.read(.telegramText), payload)
+        XCTAssertEqual(board.text, "label")
         XCTAssertTrue(board.replace([:]))
         XCTAssertNil(board.text)
     }
