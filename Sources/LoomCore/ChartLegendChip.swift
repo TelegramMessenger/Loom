@@ -39,11 +39,9 @@ public struct ChartLegendChip: Equatable {
 
     public static func all(for series: [ChartSeries], visible: [Bool], width: CGFloat, glass: Bool, dark: Bool,
                            measureTextWidth: (String) -> CGFloat) -> [ChartLegendChip] {
-        guard series.count > 1, width > 1 else { return [] }
-        let frames = ChartLegendLayout.frames(width: width, titles: series.map(\.name), measureTextWidth: measureTextWidth).frames
-        return series.indices.map { index in
-            ChartLegendChip(title: ChartLegendLayout.fittedTitle(series[index].name, width: width, measureTextWidth: measureTextWidth),
-                            frame: frames[index], isOn: index < visible.count ? visible[index] : true, glass: glass, dark: dark)
-        }
+        guard width > 1 else { return [] }
+        return ChartLegendLayout.arrange(series, width: width, title: \.name, measureTextWidth: measureTextWidth) { index, frame, title in
+            ChartLegendChip(title: title, frame: frame, isOn: index < visible.count ? visible[index] : true, glass: glass, dark: dark)
+        }.items
     }
 }

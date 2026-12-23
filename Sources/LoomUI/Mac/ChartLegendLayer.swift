@@ -103,8 +103,9 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
                 chip.sheen.frame = sheen.frame
                 chip.sheen.cornerRadius = sheen.cornerRadius
             }
-            if let img = ChartTextCache.label(look.title, size: ChartLegendChipLayout.fontSize, weight: .medium, color: shade(look.text) ?? color, scale: scale, space: rasterSpace) {
-                chip.label.contents = img.image
+            let img = ChartTextCache.label(look.title, size: ChartLegendChipLayout.fontSize, weight: .medium, color: shade(look.text) ?? color, scale: scale, space: rasterSpace)
+            chip.label.contents = img?.image
+            if let img {
                 chip.label.contentsScale = scale
                 let labelRect = ChartLegendChipLayout.labelFrame(chipWidth: look.frame.width, chipHeight: look.frame.height, labelWidth: img.size.width, labelHeight: img.size.height)
                 chip.label.frame = CGRect(x: labelRect.origin.x, y: labelRect.origin.y, width: labelRect.width, height: labelRect.height)
