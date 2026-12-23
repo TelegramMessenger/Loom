@@ -2753,55 +2753,43 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func clipToAncestors(_ control: LoomNativeControl, _ e: Element, _ frame: CGRect, in content: CALayer?, followsScroll: Bool, unposed: Bool) {
         let view = control.view
-        let overflows = control.drawsOutsideFrame
-        let viewportClip = control.clipsToScrollViewport
+        var plan = HostedClipPlan(frame: frame, flipsY: view.isFlipped != isFlipped, overflows: control.drawsOutsideFrame)
+        let viewports = control.clipsToScrollViewport
         var paths: [CGPath] = []
         var owners: [ObjectIdentifier] = []
-        var roundedBounds: (rect: CGRect, radius: CGFloat)?
-        var continuousBounds: (rect: CGRect, radius: CGFloat)?
         var ancestor = e.parent
-        let flipsY = view.isFlipped != isFlipped
         while let candidate = ancestor {
             if followsScroll, candidate.kind == .scroll { break }
             ancestor = candidate.parent
-            let viewport = viewportClip && candidate.kind == .hscroll && !candidate.style.pager
-            guard candidate.style.clip || viewport else { continue }
-            var corners = viewport ? nil : LoomCornerRadii(candidate.style.corners, fallback: candidate.style.cornerRadius)
-            let maximum = viewport ? 0 : corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) } ?? candidate.style.cornerRadius
+            guard let clip = HostedClipPlan.clip(of: candidate, viewports: viewports) else { continue }
+            var corners = clip == .viewport ? nil : LoomCornerRadii(candidate.style.corners, fallback: candidate.style.cornerRadius)
+            let maximum = clip == .viewport ? 0 : corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) } ?? candidate.style.cornerRadius
             guard let rect = unposed ? unposedFrameInRoot(candidate) : content.flatMap({ renderer.layerFrame(candidate, in: $0) }) ?? renderer.layerFrameInRoot(candidate) else { continue }
-            let radius = corners?.masked == true ? maximum : min(maximum, min(rect.width, rect.height) / 2)
             if case let .record(spec) = candidate.style.mask, spec["path"]?.asString != nil,
                let mask = (candidate.renderObject as? CALayer)?.mask as? LoomPathMask, mask.lineWidth == 0, let path = mask.path {
-                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: flipsY ? -1 : 1, tx: rect.minX - frame.minX, ty: flipsY ? frame.maxY - rect.minY : rect.minY - frame.minY)
+                let place = plan.place(rect)
+                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: place.scaleY, tx: place.origin.x, ty: place.origin.y)
                 if let localPath = path.copy(using: &transform) {
+                    plan.addPath()
                     paths.append(localPath)
                     owners.append(ObjectIdentifier(candidate))
                 }
             }
-            guard overflows || (!rect.insetBy(dx: radius, dy: 0).contains(frame) && !rect.insetBy(dx: 0, dy: radius).contains(frame)) else { continue }
-
-            var local = rect.offsetBy(dx: -frame.minX, dy: -frame.minY)
-            if flipsY {
-                local.origin.y = frame.height - local.maxY
-                if var flipped = corners {
-                    (flipped.topLeading, flipped.bottomLeading) = (flipped.bottomLeading, flipped.topLeading)
-                    (flipped.topTrailing, flipped.bottomTrailing) = (flipped.bottomTrailing, flipped.topTrailing)
-                    corners = flipped
-                }
+            let uniform = corners.map { $0.topLeading == $0.topTrailing && $0.topLeading == $0.bottomLeading && $0.topLeading == $0.bottomTrailing } ?? true
+            let radius = HostedClipPlan.radius(maximum, in: rect.size, unlimited: corners?.masked == true)
+            guard let local = plan.addBounds(rect, radius: radius, uniform: uniform, continuous: corners?.continuous ?? false) else { continue }
+            if plan.flipsY, var flipped = corners {
+                (flipped.topLeading, flipped.bottomLeading) = (flipped.bottomLeading, flipped.topLeading)
+                (flipped.topTrailing, flipped.bottomTrailing) = (flipped.bottomTrailing, flipped.topTrailing)
+                corners = flipped
             }
             paths.append(corners?.path(local) ?? CGPath(roundedRect: local, cornerWidth: radius, cornerHeight: radius, transform: nil))
             owners.append(ObjectIdentifier(candidate))
-            let uniform = corners.map { $0.topLeading == $0.topTrailing && $0.topLeading == $0.bottomLeading && $0.topLeading == $0.bottomTrailing } ?? true
-            roundedBounds = uniform ? (local, radius) : nil
-            continuousBounds = overflows && uniform && radius > 0 && (corners?.continuous ?? false) && paths.count == 1 ? (local, radius) : nil
         }
         clipOwners[ObjectIdentifier(e)] = owners.isEmpty ? nil : owners
 
         let maskName = LoomNativeFollow.clipMaskName
-        if paths.count == 1, !overflows, let rounded = roundedBounds, let layer = view.layer, layer.masksToBounds, abs(layer.cornerRadius - rounded.radius) < 0.5,
-           abs(rounded.rect.minX) < 0.5, abs(rounded.rect.minY) < 0.5, abs(rounded.rect.width - frame.width) < 0.5, abs(rounded.rect.height - frame.height) < 0.5 {
-            paths = []
-        }
+        if let layer = view.layer, layer.masksToBounds, plan.isDrawn(byCornerRadius: layer.cornerRadius) { paths = [] }
         guard !paths.isEmpty else {
             if view.layer?.mask?.name == maskName { view.layer?.mask = nil }
             return
@@ -2818,7 +2806,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 parent.mask = mask
             }
             mask.frame = CGRect(origin: .zero, size: frame.size)
-            if paths.count == 1, let continuous = continuousBounds, LoomView.shapesContinuousClip(mask, continuous.rect, radius: continuous.radius) {
+            if let continuous = plan.continuous, LoomView.shapesContinuousClip(mask, continuous.rect, radius: continuous.radius) {
                 if mask.path != nil { mask.path = nil }
             } else {
                 LoomView.shapesContinuousClip(mask, nil, radius: 0)
@@ -2945,30 +2933,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func nativePaintOrder(from root: Element? = nil) -> [ObjectIdentifier: Int] {
-        var order: [ObjectIdentifier: Int] = [:]
-        func walk(_ e: Element) {
-            if renderer.nativeKinds.contains(e.kind) { order[ObjectIdentifier(e)] = order.count }
-            let children = paintSiblings(of: e)
-            if children.contains(where: { $0.style.zIndex != 0 }) {
-                for c in children.enumerated().sorted(by: { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }) { walk(c.element) }
-            } else {
-                for c in children { walk(c) }
-            }
-        }
-        walk(root ?? runtime.root)
-        return order
-    }
-
-    private func paintSiblings(of e: Element) -> [Element] {
-        guard e.children.contains(where: { $0.kind.isTransparent && $0.renderObject == nil && !$0.children.isEmpty }) else { return e.children }
-        var flat: [Element] = []
-        func collect(_ parent: Element) {
-            for c in parent.children {
-                if c.kind.isTransparent, c.renderObject == nil, c.style.zIndex == 0 { collect(c) } else { flat.append(c) }
-            }
-        }
-        collect(e)
-        return flat
+        HostedPaintOrder(from: root ?? runtime.root, hosts: { renderer.nativeKinds.contains($0.kind) }, isDrawn: { $0.renderObject != nil }).ranks
     }
 
     private func forEachPlacedNative(_ order: [ObjectIdentifier: Int], in parent: NSView, excluding: NSView? = nil, _ visit: (Int, NSView) -> Void) {
@@ -2979,31 +2944,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func paintNeighbour(_ index: Int, order: [ObjectIdentifier: Int], excluding: NSView) -> (NSView, Bool)? {
-        var after: (index: Int, view: NSView)?
-        var before: (index: Int, view: NSView)?
-        forEachPlacedNative(order, in: self, excluding: excluding) { rank, view in
-            if rank > index {
-                if rank < (after?.index ?? Int.max) { after = (rank, view) }
-            } else if rank > (before?.index ?? -1) {
-                before = (rank, view)
-            }
-        }
-        if let after { return (after.view, false) }
-        return before.map { ($0.view, true) }
+    private func paintNeighbour(_ index: Int, order: [ObjectIdentifier: Int], excluding: NSView) -> (view: NSView, above: Bool)? {
+        var neighbour = HostedPaintOrder.Neighbour<NSView>(of: index)
+        forEachPlacedNative(order, in: self, excluding: excluding) { neighbour.add($1, rank: $0) }
+        return neighbour.place
     }
 
     private func orderNatives(_ order: [ObjectIdentifier: Int], in parent: NSView) {
-        var wanted: [(index: Int, view: NSView)] = []
-        forEachPlacedNative(order, in: parent) { wanted.append(($0, $1)) }
-        wanted.sort { $0.index < $1.index }
-        guard wanted.count > 1 else { return }
-        let current = parent.subviews
-        let members = Set(wanted.map { ObjectIdentifier($0.view) })
-        let slots = current.indices.filter { members.contains(ObjectIdentifier(current[$0])) }
-        guard zip(slots, wanted).contains(where: { current[$0.0] !== $0.1.view }) else { return }
-        var ordered = current
-        for (slot, item) in zip(slots, wanted) { ordered[slot] = item.view }
+        var hosted: [(rank: Int, view: NSView)] = []
+        forEachPlacedNative(order, in: parent) { hosted.append(($0, $1)) }
+        guard hosted.count > 1, let ordered = HostedPaintOrder.restacked(parent.subviews, hosted: hosted) else { return }
         parent.subviews = ordered
     }
 
@@ -3099,11 +3049,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func textInputElement(id: String) -> Element? {
-        guard let e = element(id: id) else { return nil }
-        if e.kind == .textField || e.kind.isFieldInput { return e }
-        var found: Element?
-        e.forEachDescendant { d in if found == nil, d.kind == .textField || d.kind == .searchField { found = d } }
-        return found
+        element(id: id).flatMap(LoomInputLookup.input)
     }
 
     @discardableResult
@@ -3182,17 +3128,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func firstTextInputResponder() -> NSResponder? {
         guard !isPassivePreview, hasTextInput else { return nil }
-        var found: NSResponder?
-        func visit(_ e: Element) {
-            if found != nil { return }
-            if !e.style.disabled, e.kind == .textField || e.kind.isFieldInput {
-                found = keyFieldResponder(e) ?? materializedInput(e)?.responder ?? textField(for: e)
-                if found != nil { return }
-            }
-            e.children.forEach(visit)
-        }
-        visit(runtime.root)
-        return found
+        return LoomInputLookup.first(in: runtime.root) { (e: Element) -> NSResponder? in keyFieldResponder(e) ?? materializedInput(e)?.responder ?? textField(for: e) }
     }
 
     static var beep: () -> Void = { NSSound.beep() }
@@ -3270,22 +3206,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func focusTextInput(near e: Element) -> Bool {
-        func find(_ x: Element, depth: Int) -> Element? {
-            if x.kind == .textField || (x.kind.isFieldInput && x.kind != .timePicker && x.kind != .codeField) { return x }
-            guard depth > 0 else { return nil }
-            for c in x.children { if let f = find(c, depth: depth - 1) { return f } }
-            return nil
-        }
-        var candidate: Element? = e
-        for _ in 0..<2 {
-            guard let x = candidate else { break }
-            if let f = find(x, depth: 2), let responder = keyFieldResponder(f) ?? materializedInput(f)?.responder {
-                if window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
-                return true
-            }
-            candidate = x.parent
-        }
-        return false
+        guard let responder = LoomInputLookup.near(e, open: { (field: Element) -> NSResponder? in keyFieldResponder(field) ?? materializedInput(field)?.responder }) else { return false }
+        if window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
+        return true
     }
 
     public static func renderLayerWithoutMask(_ layer: CALayer, in context: CGContext) {

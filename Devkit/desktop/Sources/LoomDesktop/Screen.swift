@@ -222,11 +222,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         let installed = scrollActions.install(in: libraries, for: document)
-        let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
+        let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
+        SystemDisplay.adopt(made.runtime, given: state)
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         made.runtime.activateSources()
@@ -1051,6 +1052,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pressRow(at: p)
         }
         guard let (e, local) = hit(p, Self.interactive) else {
+            if !keep, !selectingText, pressedLink == nil, let field = inputNear(p) {
+                if painter.field?.element !== field { focus(field) }
+                return press(at: p)
+            }
             startPress()
             return
         }
@@ -1300,6 +1305,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return nested.values.lazy.compactMap(\.selectedText).first
     }
 
+    private func inputNear(_ p: CGPoint) -> Element? {
+        guard let e = hit(p, { _ in true })?.element, e !== runtime.root else { return nil }
+        return LoomInputLookup.near(e) { Field.takes($0) && !$0.style.disabled && !isBusy($0) ? $0 : nil }
+    }
+
     private func press(at p: CGPoint) {
         guard let e = hit(p, { $0.style.onPress != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return }
         pressing = e
@@ -1390,13 +1400,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), options = state.options, preview = ChartState.neighbours(e).preview.map(ChartState.of)
-        guard !options.loading, options.error.isEmpty, !state.data.isEmpty else { return false }
-        var click = ChartClick.onZoomOutButton(at: p, button: state.zoomOut, options: options, showsPie: state.zoom != nil)
-        if click == .none {
-            click = ChartClick.onPlot(index: state.plot(e.frame.size).target(at: p), data: state.data, type: state.shownType, options: options)
-        }
-        switch click {
+        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartState.of)
+        switch state.click(at: p, in: e.frame.size) {
         case .none:
             return false
         case .closePie:
@@ -2382,6 +2387,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) || kind == 0 || kind == 4 else { return }
         tooltips.dismiss()
+        if kind == 0, painter.menu != nil {
+            painter.menu?.type(text, at: clock.now)
+            return loom_host_redraw()
+        }
         painter.menu = nil
         if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(), painter.field === field else { return } }
         if KeyEntry.holds(e) {

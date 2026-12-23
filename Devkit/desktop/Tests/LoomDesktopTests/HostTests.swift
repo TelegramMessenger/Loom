@@ -1013,6 +1013,43 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(screen.editing)
     }
 
+    func testTypingWithAnOpenEditMenuSelectsACommandAndLeavesTheTextAlone() throws {
+        let size = CGSize(width: 240, height: 240)
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
+        var session: UInt32 = 0
+        screen.onFieldSync = { field, _ in session = field?.session ?? session }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "input"))
+        screen.type("word")
+        func type(_ text: String, at time: Double) {
+            screen.frame(size, scale: 1, time: time)
+            screen.edit(0, session: session, range: nil, text: text, selected: nil)
+        }
+        func openMenu() {
+            let letter = CGPoint(x: screen.caret(session, 1..<1)?.minX ?? 0, y: screen.caret(session, 1..<1)?.midY ?? 0)
+            screen.down(CGPoint(x: letter.x - 2, y: letter.y), button: 1, clicks: 1, modifiers: 0)
+            screen.up(CGPoint(x: letter.x - 2, y: letter.y), button: 1, clicks: 1, modifiers: 0)
+        }
+        openMenu()
+        for (index, step) in [("p", EditMenu.Command.paste), ("c", .paste), ("se", .selectAll), ("lect a", .selectAll), (" ", .selectAll), (".", .selectAll)].enumerated() {
+            type(step.0, at: 1 + Double(index))
+            XCTAssertEqual(screen.openMenu?.selected, step.1, step.0)
+        }
+        screen.key("space", modifiers: 0)
+        XCTAssertNotNil(screen.openMenu)
+        XCTAssertEqual(screen.text("input"), "word")
+        screen.key("enter", modifiers: 0)
+        XCTAssertNil(screen.openMenu)
+        openMenu()
+        type("c", at: 10)
+        XCTAssertEqual(screen.openMenu?.selected, .cut)
+        type("o", at: 10.0625)
+        XCTAssertEqual(screen.openMenu?.selected, .copy)
+        screen.key("escape", modifiers: 0)
+        type("!", at: 11)
+        XCTAssertEqual(screen.text("input"), "!")
+    }
+
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
         let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
         let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")

@@ -1,5 +1,6 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 import LoomNavigation
 
 final class StepSliderBox {
@@ -34,7 +35,7 @@ extension TextSystem {
 }
 
 extension LoomStepSliderMotion {
-    static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: () -> Bool = { LoomMotionPreferences.reduceMotion }
 }
 
 final class StepSliderLayer: LoomLayer {
