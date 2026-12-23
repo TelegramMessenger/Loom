@@ -85,20 +85,29 @@ extension Value {
         case .null: return "nil"
         case let .bool(b): return b ? "true" : "false"
         case let .int(i): return String(i)
-        case let .double(d): return Self.positional(d)
-        case let .string(s): return "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n") + "\""
+        case let .double(d): return Value.plainDecimal(d)
+        case let .string(s): return Value.quoted(s)
         case let .list(l): return "[" + l.map { $0.literal }.joined(separator: ", ") + "]"
         case let .record(r): return r.isEmpty ? "[:]" : "[" + r.sorted(by: { $0.key < $1.key }).map { "\(Value.string($0.key).literal): \($0.value.literal)" }.joined(separator: ", ") + "]"
         case let .spans(s): return s.asValueList().literal
         }
     }
 
-    private static func positional(_ number: Double) -> String {
-        let text = String(number)
-        guard let marker = text.firstIndex(of: "e"), let exponent = Int(text[text.index(after: marker)...]) else { return text }
+    private static func plainDecimal(_ number: Double) -> String {
+        let parts = String(number).split(separator: "e")
+        guard parts.count == 2, let exponent = Int(parts[1]) else { return String(number) }
         let sign = number < 0 ? "-" : ""
-        let digits = text[..<marker].filter(\.isNumber)
-        if exponent < 0 { return sign + "0." + String(repeating: "0", count: -exponent - 1) + digits }
+        let digits = parts[0].filter(\.isNumber)
+        guard exponent > 0 else { return sign + "0." + String(repeating: "0", count: -exponent - 1) + digits }
         return sign + digits + String(repeating: "0", count: max(0, exponent + 1 - digits.count)) + ".0"
+    }
+
+    private static func quoted(_ text: String) -> String {
+        var quoted = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if scalar == "\\" || scalar == "\"" || scalar == "\n" { quoted.append("\\") }
+            quoted.append(scalar == "\n" ? "n" : scalar)
+        }
+        return "\"" + String(quoted) + "\""
     }
 }

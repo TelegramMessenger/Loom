@@ -119,7 +119,7 @@ final class LoomSampledKeyframes {
 
 extension Renderer {
     func sampleKeyframes(_ e: Element, _ l: LoomLayer, _ k: LoomKeyframes) -> LoomKeyframes? {
-        guard LoomSampledKeyframes.enabled, k.since != nil || k.delay == 0, !k.globalPhase, e.style.scrub == nil, k.settle == 0, k.lists["matrix"] == nil,
+        guard LoomSampledKeyframes.enabled, k.canBeSampled(scrubbed: e.style.scrub != nil),
               let view = hostView as? LoomView, view.trust != .untrusted else { return nil }
         var channels: [LoomSampledTrack.Channel] = []
         var rest = k
@@ -135,11 +135,7 @@ extension Renderer {
         if let texts = k.lists["text"], let text = l as? TextLayer, (text.box?.string.length ?? 0) == 0, text.glyphs == nil, text.textTrack == nil, !TextLayer.reducesMotion(),
            text.bounds.width > 0, text.bounds.height > 0, let drawn = textFrames(e, text, texts) {
             frames = drawn
-            if let times = k.times, times.count == drawn.count {
-                frameKeys = times + [1]
-            } else {
-                frameKeys = (0 ... drawn.count).map { Double($0) / Double(max(1, drawn.count)) }
-            }
+            frameKeys = k.stepKeys(drawn.count)
             rest.lists["text"] = nil
             text.beginSampledText()
         }
@@ -178,23 +174,11 @@ extension Renderer {
             }
             group = LoomSampledTrack.Group(head: head, copies: others, frames: copyFrames, offsets: offsets, fades: fades)
         }
-        var timed = k
-        timed.duration = min(k.duration, limits.duration)
-        timed.delay = min(k.delay, limits.duration)
-        timed.repeatCount = min(k.repeatCount, limits.repeats)
+        let timed = k.limited(duration: limits.duration, repeats: limits.repeats)
         let anchor = k.since.map { l.convertTime($0, from: nil) } ?? view.animationLocalTime
         let track = LoomSampledTrack(layer: l, start: anchor + timed.delay, keyframes: timed, channels: channels, frameKeys: frameKeys, frames: frames)
         track.group = group
-        if timed.repeatCount == 0, !timed.autoreverse {
-            var parent = e.parent
-            while let p = parent {
-                if p.style.keyframes?.timeline != nil {
-                    track.clock = p
-                    break
-                }
-                parent = p.parent
-            }
-        }
+        if timed.followsTimeline { track.clock = e.timelineAncestor }
         sampled.add(track, to: l)
         return rest
     }

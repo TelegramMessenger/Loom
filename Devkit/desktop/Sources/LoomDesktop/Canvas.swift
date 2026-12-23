@@ -337,8 +337,9 @@ struct Canvas {
         let whole = t.area(picture)
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
+        let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
+                                Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha)) || unseen
     }
 
     func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {
@@ -351,12 +352,19 @@ struct Canvas {
     }
 
     func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
+        if let tint, tint.packed & 0xff == 0 { return false }
         let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)
         let (seen, c) = shaped(rect.insetBy(dx: reach, dy: reach), Radii())
         guard seen.width > 0, seen.height > 0 else { return true }
         return loom_image_blur(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                Float(seen.left), Float(seen.top), Float(seen.width), Float(seen.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
                                Float(radius * t.magnitude), tint?.packed ?? 0, Float(alpha))
+    }
+
+    func clipped(to area: Area, _ body: (Canvas) -> Void) {
+        loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
+        body(self)
+        loom_clip_pop()
     }
 
     func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {

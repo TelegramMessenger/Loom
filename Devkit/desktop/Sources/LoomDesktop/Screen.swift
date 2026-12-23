@@ -424,6 +424,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
+    static func opensMenu(_ e: Element) -> Bool { e.style.onMenu != nil && !e.style.disabled }
+
     static func modifiers(_ mask: UInt32) -> Value {
         let names: [(bit: UInt32, name: String)] = [(1, "shift"), (8, "cmd"), (4, "option"), (2, "ctrl")]
         return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
@@ -837,6 +839,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         painter.pressed = nil
         painter.presses.end(at: clock.now)
+        painter.followsPointer = true
         runtime.perform(action: action, on: e, arguments: values)
     }
 
@@ -845,6 +848,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         defer { gesture = nil }
         guard var g = gesture, let e = g.element, let action = e.style.onDrag, g.active || (e.style.dragThreshold == 0 && g.moved(to: p, by: 0)) else { return false }
         if g.last != p { g.sample(p, at: clock.now) }
+        painter.followsPointer = false
         runtime.perform(action: action, on: e, arguments: g.arguments(e, to: p, ended: true, time: clock.now, modifiers: Self.modifiers(modifiers)))
         return true
     }
@@ -1443,7 +1447,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if painter.menu != nil { return nil }
         if let child = child(p) { return child.holdDelay(child.local(p)) }
         if !onLink(p), let e = hit(p, Self.interactive)?.element, e.style.onLongPress != nil, !e.style.disabled { return e.style.longPressDelay ?? 0.35 }
-        return hit(p, { $0.style.onMenu != nil || Field.takes($0) && !KeyEntry.holds($0) && !$0.style.disabled })?.element.style.onMenu == nil ? nil : 0.5
+        guard let e = hit(p, { Self.opensMenu($0) || Field.takes($0) && !KeyEntry.holds($0) && !$0.style.disabled })?.element, Self.opensMenu(e), !yields(e, at: p) else { return nil }
+        return 0.5
     }
 
     func hold(_ p: CGPoint) {
@@ -1463,12 +1468,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var covered = false
         let found = hit(p) { e in
             covered = covered || !e.style.id.isEmpty && e.style.id == occluder
-            return e.style.onMenu != nil || Field.takes(e) && !KeyEntry.holds(e) && !e.style.disabled || !covered && offersCopy(e)
+            return Self.opensMenu(e) || Field.takes(e) && !KeyEntry.holds(e) && !e.style.disabled || !covered && offersCopy(e)
         }
         guard var (e, local) = found, !yields(e, at: p) else { return }
-        if e.kind == .text, e.style.onMenu == nil {
+        if e.kind == .text, !Self.opensMenu(e) {
             if openCopyMenu(e, local, p) { return }
-            guard let owner = Self.chain(e).first(where: { $0.style.onMenu != nil }) else { return }
+            guard let owner = Self.chain(e).first(where: Self.opensMenu) else { return }
             (e, local) = (owner, window(owner).inverse?.apply(p) ?? .zero)
         }
         guard let action = e.style.onMenu else { return editMenu(e, p) }
@@ -1721,6 +1726,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         defer { if over { (pinched, pinchedChild) = (nil, nil) } }
         if let child = pinchedChild { return child.pinch(child.local(p), by: magnification, phase) }
         guard let e = pinched, let action = e.style.onMagnify, let local = window(e).inverse?.apply(p) else { return }
+        painter.followsPointer = true
         runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(over), .double(logicalX(local.x, in: e)), .double(Double(local.y)), .bool(phase == .cancelled)])
         loom_host_redraw()
     }

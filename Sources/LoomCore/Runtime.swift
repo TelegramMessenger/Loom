@@ -5462,7 +5462,7 @@ public final class LoomRuntime {
             mark(e, dirty, parentChange: parentChange, paint: paint == 0 ? Element.otherPaint : paint)
             if inherited && !e.children.isEmpty {
                 e.forEachDescendant { d in
-                    if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .svg || d.kind == .glassWave { mark(d, [.paint, .layout]) }
+                    if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .segments || d.kind == .svg || d.kind == .glassWave { mark(d, [.paint, .layout]) }
                 }
             }
         }
@@ -5672,7 +5672,7 @@ public final class LoomRuntime {
             mark(e, dirty, parentChange: parentChange)
             if inherited && !e.children.isEmpty {
                 e.forEachDescendant { d in
-                    if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .svg || d.kind == .glassWave { mark(d, [.paint, .layout]) }
+                    if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .segments || d.kind == .svg || d.kind == .glassWave { mark(d, [.paint, .layout]) }
                 }
             }
         }
