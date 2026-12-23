@@ -36,7 +36,11 @@ struct LoomParagraphShaper {
         self.font = font
         height = LoomTextBaseline.lineHeight(font)
         spacing = options.lineSpacing ?? floor(height * 0.12)
-        lift = LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing)
+        if let reference = options.baselineReferenceFont {
+            lift = LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing, matching: reference)
+        } else {
+            lift = LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing)
+        }
         matchesTextView = options.rules == .textView
         result = Shape(options: options)
         result.lineHeight = height
