@@ -77,6 +77,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
     var scrollRoute = LoomScrollRoute()
+    var titleWheel = TitleWheel()
     var scrollPoint = CGPoint.zero
     var cancelScrollEnd: () -> Void = {}
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
@@ -1743,8 +1744,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     @discardableResult
-    func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
-        announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p)
+    func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, isHeldBack: Bool = false) -> Bool {
+        if !isHeldBack { announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p) }
         tooltips.dismiss()
         endGlide()
         if let menu = painter.hostMenu {
@@ -1838,6 +1839,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let continues = elements.contains { id, e in pageSwipes[ObjectIdentifier(e)] != nil || scrollRouter.ownerID == id && scrollRouter.isLocked(at: clock.now) }
         let titles = !continues && (abs(dx) > abs(dy) || precise) ? hit(p, painter.scrollsTitles)?.element : nil
+        var (dx, dy) = (dx, dy), turnsTitles = false
+        if precise, Self.reportsLift, let titles {
+            guard let move = titleWheel.move(titles, dx: dx, dy: dy, at: p, time: clock.now, timeout: scrollRouter.gestureTimeout) else {
+                if pointerChanged { hoverAfterScroll(p) }
+                return true
+            }
+            turnsTitles = move.axis == .horizontal
+            (dx, dy) = turnsTitles ? (Double(move.distance), 0) : (0, Double(move.distance))
+        }
         if let titles {
             let id = String(describing: ObjectIdentifier(titles)), limit = Double(painter.segmentsLayout(titles).limit), offset = Double(painter.strip(titles).offset)
             targets.removeAll { $0.axis == .horizontal }
@@ -1871,7 +1881,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let moved = result.steps.last?.targetID ?? scrollRouter.ownerID
         glideOwner = GlideOwner(of: moved, in: elements, field: editor?.id == moved ? editor?.field : nil)
         if !result.steps.isEmpty || (parent == nil && pointerChanged) { hoverAfterScroll(p) }
-        return !result.steps.isEmpty
+        return turnsTitles || !result.steps.isEmpty
     }
 
     func hoverAfterScroll(_ p: CGPoint) {
