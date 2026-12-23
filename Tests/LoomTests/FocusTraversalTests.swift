@@ -79,6 +79,28 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertEqual(order(runtime).map { $0.style.id }, ["wide"])
     }
 
+    func testControlsInsideATappableRowFollowTheRow() throws {
+        let session = try session("""
+        state on = false
+        List(spacing: 0) {
+            for i in range(2) key i {
+                HStack {
+                    Button("Accept") {}.id("accept\\(i)")
+                    Text("Decline").onTap {}.id("decline\\(i)")
+                    Toggle(isOn: $on).onTap {}.id("toggle\\(i)")
+                    TextField("Name").id("field\\(i)")
+                    Button("Off") {}.disabled(true).id("off\\(i)")
+                    Button("Mouse") {}.focusable(false).id("mouse\\(i)")
+                }.onTap {}.id("row\\(i)")
+            }
+        }
+        """)
+        XCTAssertEqual(order(session.runtime).map { $0.style.id }, [
+            "row0", "accept0", "decline0", "toggle0", "field0",
+            "row1", "accept1", "decline1", "toggle1", "field1",
+        ])
+    }
+
     func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
         let session = try session("""
         ScrollView {

@@ -3493,11 +3493,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func accessNodes() -> [Access.Node] {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
-        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
+        let current = focused ?? painter.field?.element ?? painter.timeEntry?.element
+        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
-        if let focused {
-            let own = nodes.indices.filter { nodes[$0].element === focused && nodes[$0].link == nil }
-            if let index = own.first(where: { nodes[$0].on == true }) ?? own.first { nodes[index].focused = true }
+        if !nodes.contains(where: \.focused), let current {
+            for e in sequence(first: current, next: \.parent) {
+                let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil }
+                guard let index = own.first(where: { nodes[$0].on == true }) ?? own.first else { continue }
+                nodes[index].focused = true
+                break
+            }
         }
         return nodes
     }

@@ -9,7 +9,7 @@ public enum LoomFocusTraversal {
             let field = e.kind == .textField || e.kind.isFieldInput
             if e === kept || !e.style.disabled && (field || isInteractive(e)) {
                 out.append(e)
-                if !e.style.disabled, e.kind == .button || e.style.onTap != nil { return }
+                if !e.style.disabled, e.kind == .button { return }
             }
             if e.kind == .fits || e.isPager {
                 if let chosen = selectedChild(of: e) { visit(chosen) }
@@ -62,6 +62,15 @@ public enum LoomFocusTraversal {
             guard let parent = child.parent else { return false }
             if !child.kind.isTransparent, let container = child.layoutParent, !includes(child, in: container) { return false }
             child = parent
+        }
+        return false
+    }
+
+    public static func speaks(_ focused: Element?, inside row: Element, readsSensitive: @autoclosure () -> Bool) -> Bool {
+        guard let focused, focused !== row else { return false }
+        for e in sequence(first: focused, next: \.parent) {
+            if e === row { return true }
+            if e.style.hidden || e.style.accessibilityRole == "none" || e.style.accessibilityRole == "sensitive" && !readsSensitive() { return false }
         }
         return false
     }
