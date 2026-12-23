@@ -1943,18 +1943,6 @@ public final class LayoutEngine {
 
     private func fastLazy(_ c: Element, spacing: CGFloat, proposal: CGSize, width: CGFloat, place: Bool, origin: CGPoint, horizontal: Bool, band: (lo: CGFloat, hi: CGFloat)? = nil) -> Bool {
         let s = c.lazyState
-        if let parent = c.layoutParent {
-            var mixed = false
-            var siblingsNeedLayout = false
-            for sibling in parent.layoutChildren where sibling !== c && !sibling.isLazy && !sibling.storedStyle.hidden {
-                mixed = true
-                if sibling.needsLayout || sibling.subtreeNeedsLayout {
-                    siblingsNeedLayout = true
-                    break
-                }
-            }
-            if mixed && (!s.rowsPlaced || c.estimatedRowHeight == 0 || s.placedProposal != proposal || siblingsNeedLayout) { return false }
-        }
         let extent = c.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil } ?? width
         let full = c.estimatedRowHeight == 0 || !s.rowsPlaced || s.placedProposal != proposal || (place && (s.placedOrigin != origin || s.placedWidth != extent))
         let count = s.lazyRows?.count ?? 0
@@ -2028,6 +2016,7 @@ public final class LayoutEngine {
                 } else {
                     s.rowsPlaced = false
                 }
+                syncLazyTotal(c)
                 return true
             }
         }
@@ -2084,7 +2073,20 @@ public final class LayoutEngine {
             }
             finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
         }
+        syncLazyTotal(c)
         return true
+    }
+
+    private func syncLazyTotal(_ c: Element) {
+        let s = c.lazyState
+        let count = s.rowOffsets.count
+        guard count > 0, s.rowHeights.count == count else {
+            c.totalHeight = s.listBase
+            return
+        }
+        let h = s.rowHeights[count - 1]
+        let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
+        c.totalHeight = s.rowOffsets[count - 1] + (LayoutEngine.measured(h) ? h : estimate)
     }
 
     private func finishPlacement(_ s: ScrollState, _ processed: [Element], origin: CGPoint, width: CGFloat, proposal: CGSize) {
