@@ -77,8 +77,10 @@ public extension LoomFont {
     var weight: LoomFontWeight { LoomFontWeight(rawValue: (CTFontCopyTraits(self) as? [CFString: Any])?[kCTFontWeightTrait] as? CGFloat ?? 0) }
 
     func italicized() -> LoomFont {
-        let descriptor = native.fontDescriptor
-        return with(descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic)), size: pointSize)
+        LoomSlantedFaces.shared.slanted(self) {
+            let descriptor = native.fontDescriptor
+            return with(descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic)), size: pointSize)
+        }
     }
 
     func designed(_ design: String, size: CGFloat) -> LoomFont {
@@ -121,6 +123,28 @@ extension LoomSymbolAvailability {
         guard #available(macOS 11.0, *) else { return nil }
         return LoomSymbolCache { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }
     }()
+}
+
+final class LoomSlantedFaces {
+    static let shared = LoomSlantedFaces()
+    static let limit = 64
+
+    private let lock = NSLock()
+    private var faces: [ObjectIdentifier: (upright: LoomFont, slanted: LoomFont)] = [:]
+
+    func slanted(_ font: LoomFont, make: () -> LoomFont) -> LoomFont {
+        let key = ObjectIdentifier(font)
+        lock.lock()
+        let known = faces[key]?.slanted
+        lock.unlock()
+        if let known { return known }
+        let made = make()
+        lock.lock()
+        defer { lock.unlock() }
+        if faces.count >= Self.limit { faces.removeAll() }
+        faces[key] = (font, made)
+        return made
+    }
 }
 
 final class LoomKeptFaces {

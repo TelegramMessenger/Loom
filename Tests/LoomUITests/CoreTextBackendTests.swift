@@ -31,6 +31,59 @@ final class CoreTextBackendTests: XCTestCase {
         XCTAssertEqual(CTTypesetterSuggestLineBreak(CTFramesetterGetTypesetter(label.framesetter), 0, 200), 4)
     }
 
+    func testStreamedTailKeepsEveryLineOfAFreshLayout() throws {
+        func glyphs(_ box: TextBox) -> [[String]] {
+            box.lines.map { line in
+                let range = CTLineGetStringRange(line)
+                let runs = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).map { run -> String in
+                    let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: count)
+                    var ids = [CGGlyph](repeating: 0, count: count), places = [CGPoint](repeating: .zero, count: count), indices = [CFIndex](repeating: 0, count: count)
+                    CTRunGetGlyphs(run, all, &ids)
+                    CTRunGetPositions(run, all, &places)
+                    CTRunGetStringIndices(run, all, &indices)
+                    let font = (CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.font] as? NSFont
+                    return "\(font?.fontName ?? "") \(font?.pointSize ?? 0) \(ids) \(places) \(indices)"
+                }
+                return ["\(range.location) \(range.length)"] + runs
+            }
+        }
+        let words = ["AVATAR", "office", "naïve", "漢字かな交じり", "👩‍👩‍👧 family", "שלום", "مرحبا", "words", "in", "order", "well-known", "https://example.org/a/long/path"]
+        for width in [CGFloat(120), 290, 611] {
+            let streamed = TextSystem(theme: .light)
+            streamed.sharedBoxes = nil
+            var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+            var spans: [Value] = (0..<60).map { index in
+                .record(["text": .string("Part \(index) keeps every word in its place. "), "bold": .bool(index % 3 == 0), "italic": .bool(index % 4 == 0)])
+            }
+            var previous: TextBox?
+            for step in 0..<40 {
+                spans.append(.record(["text": .string(words[step % words.count] + (step % 5 == 4 ? "" : " ")), "italic": .bool(step % 4 == 1), "code": .bool(step % 7 == 3)]))
+                key.spans = .list(spans)
+                let box = try XCTUnwrap(streamed.layout(key, width: width, generation: nil))
+                let cold = TextSystem(theme: .light)
+                cold.sharedBoxes = nil
+                let fresh = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
+                if let previous { XCTAssertTrue(box.lines.first === previous.lines.first) }
+                XCTAssertEqual(glyphs(box), glyphs(fresh), "width \(width), step \(step)")
+                XCTAssertEqual(box.origins, fresh.origins)
+                XCTAssertEqual(box.size, fresh.size)
+                previous = box
+            }
+        }
+    }
+
+    func testItalicFacesAreMadeOnceAndKeepTheirSize() {
+        let font = LoomFont.systemFont(ofSize: 15), bold = LoomFont.boldSystemFont(ofSize: 15), large = LoomFont.systemFont(ofSize: 21)
+        XCTAssertTrue(font.italicized() === font.italicized())
+        for face in [font, bold, large] {
+            let descriptor = (face as NSFont).fontDescriptor
+            let expected = NSFont(descriptor: descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic)), size: face.pointSize)
+            XCTAssertEqual(face.italicized() as NSFont, expected)
+        }
+        XCTAssertEqual(large.italicized().pointSize, 21)
+        XCTAssertNotEqual(font.italicized().fontName, bold.italicized().fontName)
+    }
+
     func testLabelFontAndColorRunsListPlainRunsAndRejectOtherAttributes() throws {
         let font = NSFont.systemFont(ofSize: 13)
         let bold = NSFont.boldSystemFont(ofSize: 13)

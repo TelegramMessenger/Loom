@@ -578,6 +578,8 @@ extension LoomCoreTextBackend {
         private static let newlines = CharacterSet.newlines
         private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
 
+        private static let blankAttributes: [NSAttributedString.Key: Any] = LoomFont.named("Menlo", size: 1).map { [.font: $0] } ?? [:]
+
         var startsWithLetter: Bool {
             guard length > 0 else { return false }
             let text = CFAttributedStringGetString(storage)!
@@ -611,7 +613,10 @@ extension LoomCoreTextBackend {
                 boundary -= 1
             }
             guard boundary > 0 else { return nil }
-            let tail = NSMutableAttributedString(string: String(repeating: " ", count: boundary - 1) + "\n")
+            let blank = NSMutableString(capacity: length)
+            CFStringPad(blank, " " as CFString, boundary - 1, 0)
+            blank.append("\n")
+            let tail = NSMutableAttributedString(string: blank as String, attributes: Self.blankAttributes)
             tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
             return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }
