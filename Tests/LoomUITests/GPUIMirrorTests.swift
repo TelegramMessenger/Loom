@@ -148,6 +148,17 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.items, [])
     }
 
+    func testAChildThatLeavesAnOffscreenShadowGroupIsDrawn() {
+        let group = box(-300, 10, 40, 40)
+        group.shadowOpacity = 0.5
+        let child = box(0, 0, 20, 20, green, in: group)
+        record()
+        XCTAssertEqual(sink.items, [])
+        child.position.x += 320
+        record()
+        XCTAssertTrue(sink.quads.contains { $0.fill == green })
+    }
+
     func testContentsOverflowingAnOffscreenLayerAreDrawn() throws {
         let layer = box(-50, 0, 40, 40)
         layer.contents = try image(80, 40)
