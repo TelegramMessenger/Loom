@@ -184,6 +184,22 @@ final class StaticStyleTests: XCTestCase {
         }
     }
 
+    func testNullFontInheritsTheParentFontAgain() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state titled = false
+        VStack { Text("a").font(titled ? "title" : null) }.font(size: 30)
+        """))
+        let text = runtime.root.children[0]
+        XCTAssertNil(text.style.font.style)
+        XCTAssertEqual(text.style.font.merged(with: runtime.root.style.font).size, 30)
+        runtime.set("titled", .bool(true))
+        _ = runtime.flush()
+        XCTAssertEqual(text.style.font.style, "title")
+        runtime.set("titled", .bool(false))
+        _ = runtime.flush()
+        XCTAssertNil(text.style.font.style)
+    }
+
     func testDynamicTextSharesModifiersAndKeepsLaterValuesInOrder() throws {
         let document = try Document(data: LoomCompiler.compile("""
         state rows = ["one", "two", "three"]
