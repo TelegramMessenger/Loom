@@ -6446,18 +6446,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func updateChartHover(_ p: CGPoint?) {
-        if renderer.pieCharts.count > 0 || hoveredChart != nil {
-            let target = p.flatMap { hit(runtime.root, $0) { $0.kind == .pieChart } }
-            if let old = hoveredChart, old !== target?.0 { (old.renderObject as? PieChartLayer)?.hover(nil) }
-            hoveredChart = target?.0
-            if let (e, local) = target { (e.renderObject as? PieChartLayer)?.hover(local) }
-        }
-        if renderer.charts.count > 0 || hoveredNativeChart != nil {
-            let target = p.flatMap { hit(runtime.root, $0) { $0.kind == .chart } }
-            if let old = hoveredNativeChart, old !== target?.0 { (old.renderObject as? ChartLayer)?.hover(at: nil) }
-            hoveredNativeChart = target?.0
-            if let (e, local) = target { (e.renderObject as? ChartLayer)?.hover(at: local) }
-        }
+        hoveredChart = ChartHoverTarget.follow(p, from: hoveredChart, hasCharts: renderer.pieCharts.count > 0,
+                                               hit: { hit(runtime.root, $0) { $0.kind == .pieChart } },
+                                               hover: { ($0.renderObject as? PieChartLayer)?.hover($1) })
+        hoveredNativeChart = ChartHoverTarget.follow(p, from: hoveredNativeChart, hasCharts: renderer.charts.count > 0,
+                                                     hit: { hit(runtime.root, $0) { $0.kind == .chart } },
+                                                     hover: { ($0.renderObject as? ChartLayer)?.hover(at: $1) })
         if renderer.chartPreviews.count > 0, let p, let (e, local) = hit(runtime.root, p, { $0.kind == .chartPreview }), let l = e.renderObject as? ChartPreviewLayer, let cursor = l.cursor(at: local) {
             LoomView.cursor(named: cursor)?.set()
         }
