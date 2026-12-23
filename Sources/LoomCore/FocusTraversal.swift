@@ -98,8 +98,9 @@ public enum LoomFocusTraversal {
                     if frame.minX < viewport.minX { scroll(ancestor, frame.minX - viewport.minX - 8) }
                     else if frame.maxX > viewport.maxX { scroll(ancestor, frame.maxX - viewport.maxX + 8) }
                 } else {
-                    if frame.minY < viewport.minY { scroll(ancestor, frame.minY - viewport.minY - 8) }
-                    else if frame.maxY > viewport.maxY { scroll(ancestor, frame.maxY - viewport.maxY + 8) }
+                    let top = viewport.minY + ancestor.contentInsetTop, bottom = viewport.maxY - ancestor.contentInsetBottom
+                    if frame.minY < top { scroll(ancestor, frame.minY - top - 8) }
+                    else if frame.maxY > bottom { scroll(ancestor, frame.maxY - bottom + 8) }
                 }
             }
             parent = ancestor.layoutParent

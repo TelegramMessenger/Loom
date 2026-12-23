@@ -273,4 +273,23 @@ final class ScrollTargetsTests: XCTestCase {
         }
     }
 
+    func testAFocusedButtonIsRevealedBetweenTheContentInsets() throws {
+        let view = try makeView("""
+        ScrollView {
+            VStack(spacing: 0) { for r in range(20) key r { Button("Row \\(r)") {}.frame(height: 40).fillWidth().id("b\\(r)") } }
+        }.fillWidth().fillHeight().contentInsets(top: 60, bottom: 50).id("s")
+        """)
+        let scroll = try XCTUnwrap(view.scrollElement(id: "s"))
+        view.focus(try XCTUnwrap(view.element(id: "b5")))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "b5"))).maxY, 300 - 50 - 8)
+        view.scroll(scroll, toOffset: 300, animated: false)
+        view.focus(try XCTUnwrap(view.element(id: "b6")))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "b6"))).minY, 60 + 8)
+        view.scroll(scroll, toOffset: 0, animated: false)
+        view.reveal(try XCTUnwrap(view.element(id: "b5")))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "b5"))).maxY, 300 - 50)
+        view.scroll(scroll, toOffset: 300, animated: false)
+        view.reveal(try XCTUnwrap(view.element(id: "b6")))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "b6"))).minY, 60)
+    }
 }
