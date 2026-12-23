@@ -1634,8 +1634,8 @@ final class Screen: LoomRuntimeDelegate {
         if let key = FieldTexts.key(e) { painter.texts[key] = text }
         if let slot = e.style.binding { runtime.set(slot: Int(slot), .string(text)) }
         if let action = e.style.onChange {
-            let change: [String: Value] = e.style.secretField.isEmpty ? ["code": .string(text), "kind": .string(kind)] : ["kind": .string(kind), "length": .int(text.utf16.count)]
-            runtime.perform(action: action, on: e, arguments: [.record(LoomRecord(change))])
+            let change: Value = e.style.secretField.isEmpty ? .record(["code": .string(text), "kind": .string(kind)]) : LoomSecretEdit.report(text, kind: .string(kind))
+            runtime.perform(action: action, on: e, arguments: [change])
         }
         if e.kind == .codeField, kind != "delete", text.count >= Field.limit(e) { submit(e, text) }
     }
