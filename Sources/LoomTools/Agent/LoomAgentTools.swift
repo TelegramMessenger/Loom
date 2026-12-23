@@ -68,11 +68,6 @@ public struct LoomToolSpec {
     public let required: [String]
 }
 
-public struct LoomToolError: Error, CustomStringConvertible {
-    public let description: String
-    init(_ description: String) { self.description = description }
-}
-
 public final class LoomAgentTools {
     public let host: LoomAgentHost
 
