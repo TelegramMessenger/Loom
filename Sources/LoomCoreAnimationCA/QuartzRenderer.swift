@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 import QuartzCore
 
@@ -20,6 +21,15 @@ public final class LoomQuartzRenderer {
     private var bindingRevision = 0
 
     public init() {}
+
+    public func state(of target: LoomHostLayer) -> LoomLayerState {
+        guard let target = target.appKitLayer else { return LoomLayerState() }
+        return LoomLayerState(positionX: target.position.x, positionY: target.position.y, opacity: Double(target.opacity))
+    }
+
+    @discardableResult public func bind(_ layer: LoomAnimationLayer, to target: LoomHostLayer) -> LoomAnimationLayer? {
+        target.appKitLayer.flatMap { bind(layer, to: $0) }
+    }
 
     @discardableResult public func bind(_ layer: LoomAnimationLayer, to target: CALayer) -> LoomAnimationLayer? {
         guard layer.isAttached else { return nil }

@@ -67,7 +67,11 @@ final class LoomLayerCopy {
     }
 
     init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil) {
-        if layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer { return nil }
+        guard let classified = LoomCaptureNodePolicy.classify(
+            isSkippedLayer: layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer,
+            isShapeLayer: layer is CAShapeLayer,
+            isGradientLayer: layer is CAGradientLayer
+        ) else { return nil }
         let shown = presentation ? layer.presentation() ?? layer : layer
         let includeCornerCurve: Bool
         if #available(macOS 10.15, *) {
@@ -75,26 +79,19 @@ final class LoomLayerCopy {
         } else {
             includeCornerCurve = false
         }
-        switch layer {
-        case is CAShapeLayer:
-            kind = .shape
-        case is CAGradientLayer:
-            kind = .gradient
-        default:
-            kind = .plain
-        }
+        kind = classified
         let keys = LoomCaptureKeyPolicy.keys(for: kind, includeCornerCurve: includeCornerCurve)
         for key in keys { if let value = shown.value(forKey: key) { values.append((key, value)) } }
         if let held = shown.contents {
             let type = CFGetTypeID(held as AnyObject)
-            if type == CGImage.typeID || type == IOSurfaceGetTypeID() {
+            if LoomCaptureNodePolicy.shouldCopyRawContents(isCGImage: type == CGImage.typeID, isIOSurface: type == IOSurfaceGetTypeID()) {
                 contents = held
             } else if let image = LoomLayerCopy.drawn(layer) {
                 contents = image
             }
         }
         #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if contents == nil, let text = layer as? TextLayer { contents = text.gpuiText?.picture }
+        if contents == nil { contents = (layer as? TextLayer)?.gpuiText?.picture ?? (layer as? LoomGPUIOverlay)?.drawing?.picture }
         #endif
         filters = layer.filters.map { $0.map { ($0 as? NSObject)?.copy() ?? $0 } }
         #if (DEBUG || LOOM_BENCH) && os(macOS)

@@ -57,6 +57,10 @@ struct Face: Hashable {
     var tabular = false
 }
 
+enum SystemTheme {
+    static var isDark = false
+}
+
 struct Palette {
     private struct Entry: Decodable {
         struct Font: Decodable {
@@ -92,7 +96,7 @@ struct Palette {
     }
 
     private(set) var colors: [String: Ink]
-    private(set) var fonts: [String: (size: Double, weight: String)]
+    private(set) var fonts = LoomThemeFonts.styles
     let isDark: Bool
 
     private static let base: [String: (UInt32, UInt32)] = [
@@ -125,13 +129,11 @@ struct Palette {
         colors = Self.base.mapValues { Ink(rgb: dark ? $0.1 : $0.0) }
         colors["clear"] = .clear
         colors["overlay"] = Ink(rgb: 0, dark ? 0.6 : 0.4)
-        fonts = ["largeTitle": (26, "bold"), "title": (20, "semibold"), "title2": (17, "semibold"), "headline": (15, "semibold"), "body": (13, "regular"),
-                 "callout": (12, "regular"), "subheadline": (12, "regular"), "caption": (11, "regular"), "footnote": (10, "regular")]
         for (key, text) in entry?.colors ?? [:] {
             guard text.hasPrefix("#"), let value = UInt32(text.dropFirst(), radix: 16) else { throw Failure("bad color \(text) for \(key)") }
             colors[key] = text.count > 7 ? Ink(rgba: value) : Ink(rgb: value)
         }
-        for (key, font) in entry?.fonts ?? [:] { fonts[key] = (font.size, font.weight) }
+        for (key, font) in entry?.fonts ?? [:] { fonts[key] = (CGFloat(font.size), font.weight) }
         for (key, source) in Self.derived where colors[key] == nil { colors[key] = colors[source] }
     }
 
@@ -167,6 +169,14 @@ struct Palette {
             guard let x = resolve(a), let y = resolve(b) else { return nil }
             return x.mixedHSB(y, t)
         }
+    }
+
+    var identity: Int {
+        var hasher = Hasher()
+        hasher.combine(isDark)
+        hasher.combine(colors)
+        hasher.combine(fonts.mapValues { "\($0.0) \($0.1)" })
+        return hasher.finalize()
     }
 
     static let system = ".SystemUIFont"
@@ -206,8 +216,8 @@ struct Palette {
     }
 
     func face(_ spec: FontSpec) -> Face {
-        let base = fonts[spec.style ?? "body"] ?? fonts["body"] ?? (13, "regular")
-        var face = Face(family: Self.system, size: max(1, min(200, spec.size.map { Double($0) } ?? base.size)), weight: Self.weight(spec.weight ?? base.weight))
+        let style = LoomThemeFonts.style(for: spec, in: fonts)
+        var face = Face(family: Self.system, size: Double(style.size), weight: Self.weight(style.weight))
         face.tabular = spec.digits == true || spec.features?.contains("tnum") == true
         if spec.monospaced == true || spec.designName == "monospaced" {
             face.family = Self.monospaced

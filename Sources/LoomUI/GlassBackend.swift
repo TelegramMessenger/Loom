@@ -96,6 +96,12 @@ final class LoomGlassBackends {
     }
 }
 
+extension LoomGlassWarmUp {
+    func start(_ gpui: LoomGlassGPUI, completion: ((Bool) -> Void)? = nil) {
+        start(target: gpui.warmUpTarget, completion: completion)
+    }
+}
+
 final class LoomGlassGPUI {
     private let renderer: ValueTransformer
     private(set) var draws = 0
@@ -111,6 +117,21 @@ final class LoomGlassGPUI {
         misses += 1
         if reported.insert(reason).inserted { NSLog("Loom glass: Metal draws a frame because %@", reason) }
         return false
+    }
+
+    fileprivate func warmUpTarget() -> LoomGlassWarmUp.Target? {
+        guard #available(macOS 10.14, *), let device = MTLCreateSystemDefaultDevice() else { return nil }
+        return (device.registryID, { side in
+            let descriptor = LoomMetalGlassPipelines.surfaceDescriptor(side, side)
+            descriptor.storageMode = .private
+            guard let frame = device.makeTexture(descriptor: descriptor),
+                  let commandBuffer = device.makeCommandQueue()?.makeCommandBuffer() else { return nil }
+            return { program in
+                let encoded = self.warm(program, over: frame, commandBuffer: commandBuffer)
+                if !encoded { NSLog("Loom glass: the GPUI renderer could not be warmed up") }
+                return encoded
+            }
+        })
     }
 
     func warm(_ program: Data, over texture: MTLTexture, commandBuffer: MTLCommandBuffer) -> Bool {

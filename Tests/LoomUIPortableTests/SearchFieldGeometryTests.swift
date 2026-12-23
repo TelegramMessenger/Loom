@@ -11,14 +11,11 @@ final class SearchFieldGeometryTests: XCTestCase {
     }
 
     func testGlyphMetricsScalingAndFloor() {
-        let clear = LoomSearchFieldGeometry.glyphMetrics(clear: true, scale: 2)
-        XCTAssertEqual(clear.side, 16)
+        let clear = LoomSearchFieldGeometry.glyphMetrics(.clear, scale: 2)
         XCTAssertEqual(clear.factor, 2)
         XCTAssertEqual(clear.pixelSide, 32)
-        XCTAssertEqual(clear.lineWidth, 1.5)
 
-        let search = LoomSearchFieldGeometry.glyphMetrics(clear: false, scale: 0.5)
-        XCTAssertEqual(search.side, 20)
+        let search = LoomSearchFieldGeometry.glyphMetrics(.magnifier, scale: 0.5)
         XCTAssertEqual(search.factor, 1)
         XCTAssertEqual(search.pixelSide, 20)
     }

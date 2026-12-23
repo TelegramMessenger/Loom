@@ -7,6 +7,7 @@ final class Painter {
     let type: Typesetter
     let images: Images
     let animations: Animations
+    let tilts: PointerTilts
     var palette: Palette { type.palette }
     var scale: CGFloat = 1
     var time = 0.0 {
@@ -20,6 +21,7 @@ final class Painter {
     private var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
+    var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
@@ -35,7 +37,7 @@ final class Painter {
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     let swipes: RowSwipes
-    var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
+    var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     private(set) var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
@@ -56,6 +58,7 @@ final class Painter {
         self.type = type
         self.images = images
         animations = Animations(document)
+        tilts = PointerTilts(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -64,6 +67,7 @@ final class Painter {
         wake = nil
         presses.removeSettled(at: time)
         animations.begin(at: time, size: size)
+        tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
@@ -175,6 +179,11 @@ final class Painter {
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
+        let tilt = tilts.tilt(e, palette, type.generation)
+        if let tilt {
+            if tilt.moving { again(1.0 / 60) }
+            guard tilt.visible else { return }
+        }
         var beside = c
         if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
@@ -193,12 +202,14 @@ final class Painter {
             c.pressFactor *= press.scale
             if press.isMoving { again(1.0 / 60) }
         }
+        if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
         let resting = c.t
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
+        if let color = tilt?.color { c.fill(bounds, radii, color) }
         switch look.surface {
         case _ where shown != nil: box(e, c, bounds, radii, shown, resting: resting, in: visible)
         case .none: break
@@ -308,6 +319,7 @@ final class Painter {
 
     private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine, in visible: Area) {
         let s = e.style
+        if e.kind == .searchField, s.stripWheel { return }
         var radii = radii
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
@@ -730,7 +742,7 @@ final class Painter {
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
-        if embed?(name, c, rect, radii) == true || art?(name, c, rect) == true { return }
+        if embed?(name, e, c, rect, radii) == true || art?(name, c, rect) == true { return }
         guard let id = images.picture(name) else {
             if name.hasPrefix("chat-reaction-emoji:") {
                 let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
@@ -778,7 +790,7 @@ final class Painter {
     }
 
     static func segmentFrames(_ e: Element, _ type: Typesetter) -> [CGRect] {
-        let options = SegmentOption.read(e.style.steps)
+        let options = LoomSegmentOption.read(e.style.steps)
         guard !options.isEmpty else { return [] }
         let face = type.palette.face(e.effectiveFont)
         let widths = options.map { type.line($0.title, face, Ink(0, 0, 0)).size.width + 32 }
@@ -797,9 +809,9 @@ final class Painter {
         let face = palette.face(e.effectiveFont)
         let clear = s.background == nil && s.desktopBackdrop == .null
         c.fill(bounds, Radii(Double(bounds.height) / 2), palette.ink(s.background, clear ? "surface" : "card"))
-        let options = SegmentOption.read(s.steps)
+        let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
         for (i, frame) in Self.segmentFrames(e, type).enumerated() {
-            let selected = i == Int(s.value)
+            let selected = i == picked
             if selected {
                 c.shadow(frame, radius: Double(frame.height) / 2, dx: 0, dy: 1, blur: 3, Ink(0, 0, 0, 0.12))
                 c.fill(frame, Radii(Double(frame.height) / 2), palette.ink(.token("card"), "card"))
@@ -853,7 +865,7 @@ final class Painter {
             c.fill(slider.knob, Radii(radius), Ink(1, 1, 1))
             return
         }
-        let f = Self.fraction(e)
+        let f = scrub.flatMap { $0.element === e ? CGFloat($0.fraction) : nil } ?? Self.fraction(e)
         let tint = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
         if e.style.vertical {
             let x = rect.midX
@@ -890,10 +902,14 @@ final class Painter {
     private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
         let arc = Self.spinnerArc(e, side: Double(min(rect.width, rect.height)))
         guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
         let color = e.kind == .spinner ? e.style.tint ?? e.effectiveForeground : e.style.foreground ?? e.style.tint
-        c.arc(CGPoint(x: rect.midX, y: rect.midY), arc.radius, from, from + arc.sweep, width: arc.width, palette.ink(color, "accent"))
-        if arc.sweep < 2 * .pi { again(1.0 / 60) }
+        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(color, "accent"))
+    }
+
+    func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
+        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
+        c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
+        if sweep < 2 * .pi { again(1.0 / 60) }
     }
 
     private func ring(_ e: Element, _ c: Canvas, _ rect: CGRect) {
@@ -1005,20 +1021,16 @@ final class Painter {
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let active = field?.element === e ? field : nil
         let layout = FieldLayout(e, type, field: active, texts: texts)
-        if e.kind == .searchField {
-            let ink = palette.ink(.token("secondary"), "secondary"), x = e.rightToLeft ? Double(bounds.width) - 32 : 0
-            c.arc(CGPoint(x: x + 15, y: bounds.midY - 1), 4.5, 0, 2 * .pi, width: 1.5, ink)
-            loom_path_begin()
-            c.move(x + 18.3, Double(bounds.midY) + 2.3)
-            c.line(x + 21.3, Double(bounds.midY) + 5.3)
-            loom_path_stroke(ink.faded(c.alpha).packed, Float(1.5 * c.t.magnitude), 1, 1)
-            if let clear = layout.clear, !e.style.stripWheel { cross(c, clear, ink) }
+        var c = c
+        if let search = layout.search {
+            let shift = self.search(e, search, layout.block, c)
+            c.t = Affine.translation(shift, 0).then(c.t)
         }
         c.clipping(layout.area, Radii()) { inner in
             if let edit = active?.edit {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
-            inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align)
+            if layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             guard let active else { return }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {
@@ -1028,23 +1040,6 @@ final class Painter {
             if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }
-    }
-
-    private func cross(_ c: Canvas, _ rect: CGRect, _ ink: Ink) {
-        var c = c
-        c.t = Affine.rotation(.pi / 4).then(.translation(Double(rect.midX), Double(rect.midY))).then(c.t)
-        let radius = 7.0, k = radius * 0.5522847498, arm = 4.3, half = 0.75
-        loom_path_begin()
-        c.move(radius, 0)
-        c.cubic(radius, k, k, radius, 0, radius)
-        c.cubic(-k, radius, -radius, k, -radius, 0)
-        c.cubic(-radius, -k, -k, -radius, 0, -radius)
-        c.cubic(k, -radius, radius, -k, radius, 0)
-        loom_path_close()
-        c.move(half, half)
-        for (x, y) in [(half, arm), (-half, arm), (-half, half), (-arm, half), (-arm, -half), (-half, -half), (-half, -arm), (half, -arm), (half, -half), (arm, -half), (arm, half)] { c.line(x, y) }
-        loom_path_close()
-        loom_path_fill(ink.faded(c.alpha).packed, true)
     }
 
     private func code(_ e: Element, _ c: Canvas) {

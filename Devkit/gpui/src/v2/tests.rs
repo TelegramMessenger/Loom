@@ -1105,6 +1105,32 @@ fn warped_source_tracks_nested_opacity_and_clip() {
 
 #[cfg(has_paths)]
 #[test]
+fn a_ring_paints_its_arcs_with_a_vertical_gradient() {
+    let ring = |arcs: &[f32]| {
+        let mut p = vec![0, 0, F(32.), F(32.), F(12.), F(4.), RED, BLUE, arcs.len() as u32 / 2];
+        p.extend(arcs.iter().map(|v| F(*v)));
+        let mut list = List::new();
+        list.push(76, &p);
+        list.finish()
+    };
+    use std::f32::consts::{PI, TAU};
+    let mut s = surface(32, 32);
+    let whole = s.read(&ring(&[0., TAU])).unwrap();
+    check(&whole, 32, 16, 16, [0; 4]);
+    check(&whole, 32, 3, 16, [124, 0, 131, 255]);
+    check(&whole, 32, 28, 16, [124, 0, 131, 255]);
+    check(&whole, 32, 16, 3, [227, 0, 28, 255]);
+    let right = s.read(&ring(&[-PI / 4., PI / 2.])).unwrap();
+    check(&right, 32, 28, 16, [124, 0, 131, 255]);
+    check(&right, 32, 3, 16, [0; 4]);
+    check(&s.read(&ring(&[0., 0.])).unwrap(), 32, 28, 16, [0; 4]);
+    let mut broken = ring(&[0., TAU]);
+    broken.truncate(broken.len() - 12);
+    assert!(s.read(&broken).is_err());
+}
+
+#[cfg(has_paths)]
+#[test]
 fn cached_paths_follow_new_generations() {
     let frame = |generation: u32, right: bool| {
         let mut list = List::new();
@@ -1232,6 +1258,29 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
         assert_eq!(warm.cache.layer_count(), 0);
         assert_eq!(warm.cache.pooled_pages(256), 2);
         assert_eq!(warm.cache.target_bytes().1, 4 * 1024 * 1024);
+    }
+}
+
+#[test]
+fn narrow_group_reuses_the_previous_scratch_shelf() {
+    let mut warm = surface(2048, 630);
+    for step in 0..4 {
+        let mut list = List::new();
+        list.quad([0., 0., 2048., 630.], WHITE);
+        for (i, width) in [1200., 2000., 800.].into_iter().enumerate() {
+            let y = i as f32 * 210.;
+            list.push(9, &[F(0.5)]);
+            list.quad([0., y, width, 200.], RED);
+            list.quad([step as f32, y, 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2048, 630).read(&frame).unwrap());
+        check(&pixels, 2048, 1199, 100, [255, 128, 128, 255]);
+        check(&pixels, 2048, 799, 520, [255, 128, 128, 255]);
+        check(&pixels, 2048, 800, 520, [255, 255, 255, 255]);
+        assert_eq!(warm.cache.pooled_pages(256), 2);
     }
 }
 

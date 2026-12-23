@@ -83,7 +83,7 @@ public enum LoomAssetArchivePayload {
             guard (1...maximumNameBytes).contains(nameLength), nameLength <= payload.endIndex - cursor,
                   length <= payload.endIndex - cursor - nameLength, length <= remaining else { throw Failure.malformed }
             let nameEnd = cursor + nameLength
-            guard let name = String(data: payload[cursor..<nameEnd], encoding: .utf8), validPath(name), previous < name,
+            guard let name = LoomWireBytes.text(payload[cursor..<nameEnd]), validPath(name), previous < name,
                   names.insert(name.lowercased()).inserted, length <= byteLimit(for: name) else { throw Failure.malformed }
             previous = name
             cursor = nameEnd + length

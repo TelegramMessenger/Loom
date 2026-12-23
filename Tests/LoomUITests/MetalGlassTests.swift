@@ -218,6 +218,27 @@ final class MetalGlassCostTests: XCTestCase {
 }
 
 final class MetalLensTests: XCTestCase {
+    func testBackdropStopsBelowTheHostAndDoesNotRetainTheLens() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+        let backing = try XCTUnwrap(view.layer)
+        let root = CALayer()
+        let child = CALayer()
+        root.addSublayer(child)
+        XCTAssertTrue(LoomMetalGlassLayer.captureRoot(for: child) === root)
+        backing.addSublayer(root)
+        XCTAssertTrue(LoomMetalGlassLayer.captureRoot(for: child) === root)
+        XCTAssertTrue(LoomMetalGlassLayer.captureRoot(for: root) === root)
+        weak var observed: LoomMetalLens?
+        do {
+            let lens = LoomMetalLens(in: child)
+            observed = lens
+            XCTAssertTrue(lens.output.superlayer === child)
+            XCTAssertTrue(lens.pill.superlayer === child)
+            XCTAssertTrue(observed === lens)
+        }
+        XCTAssertNil(observed)
+    }
+
     func testSegmentsLensLiftsAMetalGlassLens() throws {
         guard LoomShaders.isAvailable, #available(macOS 10.14, *), LoomMetalGlassPipelines.shared != nil else { throw XCTSkip("Metal glass pipelines unavailable") }
         let saved = (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion)
@@ -734,7 +755,7 @@ extension MetalGlassTests {
             view.renderer.drawMetalGlass(still: true)
             let group = try self.group(view)
             XCTAssertTrue(group.usesField)
-            XCTAssertEqual(maskElements(group), LoomSurfaceValues.elementCount(LoomEffects.path(path)))
+            XCTAssertEqual(maskElements(group), LoomSurfaceValues.elementCount(LoomPathData.path(path)))
         }
     }
 

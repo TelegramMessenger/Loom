@@ -40,6 +40,31 @@ final class FieldTests: XCTestCase {
         return screen
     }
 
+    func testExternalReplacementBringsTheCaretBackIntoView() throws {
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: image) }
+        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
+                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        let document = try LoomCompiler.compile(#"""
+        state text = ""
+        VStack { TextField("Message", text: $text).id("message").frame(width: 120, height: 32) }
+        """#)
+        let size = CGSize(width: 200, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        var synced: Field?
+        screen.onFieldSync = { field, _ in synced = field }
+        XCTAssertTrue(screen.focus(on: "message"))
+        screen.type(String(repeating: "a long message ", count: 12))
+        let field = try XCTUnwrap(synced)
+        XCTAssertGreaterThan(field.shift, 0)
+        screen.change(0) { $0.set("text", .string("")) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(field.edit.text, "")
+        XCTAssertEqual(field.shift, 0)
+    }
+
     func testHostReplacementUsesTheNewUTF16Caret() throws {
         let screen = try nameScreen()
         XCTAssertTrue(screen.focus(on: "name"))
@@ -60,6 +85,28 @@ final class FieldTests: XCTestCase {
         }
         XCTAssertEqual(Array(screen.text("name").utf16), [0xe9])
         XCTAssertEqual(changes, [[0xe9]])
+    }
+
+    func testFieldEmptiedByItsDocumentShowsItsStart() throws {
+        let document = try LoomCompiler.compile("""
+        state text = ""
+        on clear() { text = "" }
+        VStack { TextField("Message", text: $text).frame(width: 120, height: 32).id("name") }
+        """)
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var focused: Field?
+        screen.onFieldSync = { field, _ in focused = field }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.type(String(repeating: "long message ", count: 12))
+        screen.frame(size, scale: 1, time: 0.1)
+        let field = try XCTUnwrap(focused)
+        XCTAssertGreaterThan(field.shift, 0)
+        XCTAssertTrue(screen.send("clear"))
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(field.edit.text, "")
+        XCTAssertEqual(field.shift, 0)
     }
 
     func testHostReplacementInvalidatesTheColumnAtTheSameOffset() throws {

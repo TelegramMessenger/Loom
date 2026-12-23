@@ -4,9 +4,8 @@ import XCTest
 final class ScrollStateTests: XCTestCase {
     private func order(_ planes: [LoomScrollPlane]) -> [LoomScrollPlane] {
         var planes = planes
-        for plane in [LoomScrollPlane.overlay, .raised] {
-            guard let move = LoomScrollPlane.move(plane, in: planes), let index = planes.firstIndex(of: plane) else { continue }
-            planes.remove(at: index)
+        for (index, move) in LoomScrollPlane.restack(planes) {
+            let plane = planes.remove(at: index)
             switch move {
             case let .below(ceiling): planes.insert(plane, at: index < ceiling ? ceiling - 1 : ceiling)
             case .top: planes.append(plane)
@@ -32,6 +31,8 @@ final class ScrollStateTests: XCTestCase {
         XCTAssertNil(LoomScrollPlane.move(.raised, in: planes))
         XCTAssertNil(LoomScrollPlane.move(.raised, in: [.media]))
         XCTAssertNil(LoomScrollPlane.move(.overlay, in: []))
+        XCTAssertTrue(LoomScrollPlane.restack(planes).isEmpty)
+        XCTAssertEqual(LoomScrollPlane.restack([.overlay, .media, .above]).map(\.move), [.below(2)])
     }
 
     func testTheRaisedLayerGoesUnderTheFirstPlaneAboveIt() {

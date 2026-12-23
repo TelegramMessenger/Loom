@@ -50,15 +50,7 @@ final class Field {
     static func multiline(_ e: Element) -> Bool { e.kind == .textField && e.style.lineLimit > 1 }
     static let margin = 5.0
     static func bare(_ e: Element) -> Bool { e.kind == .textField && [nil, .token("clear"), .rgba(0)].contains(e.style.background) }
-    static func inset(_ e: Element) -> CGFloat { e.kind == .searchField ? 30 : max(bare(e) ? 2 : 8, e.style.padding.leading) }
-    static func query(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    static func clear(_ e: Element) -> CGRect {
-        let size = e.frame.size
-        guard e.style.stripWheel else { return CGRect(x: size.width - 30, y: size.height / 2 - 12, width: 24, height: 24) }
-        let trailing = e.style.logicalPadding.trailing
-        return CGRect(x: size.width - trailing, y: 0, width: trailing, height: size.height)
-    }
+    static func inset(_ e: Element) -> CGFloat { max(bare(e) ? 2 : 8, e.style.padding.leading) }
 
     static func block(_ e: Element, _ type: Typesetter, width: CGFloat, text: String? = nil) -> TextBlock {
         let s = e.style
@@ -67,7 +59,7 @@ final class Field {
         let ink = shown.isEmpty ? type.palette.ink(s.tint, "secondary") : type.palette.ink(e.effectiveForeground, "text")
         let label = shown.isEmpty ? s.placeholder : shown
         return type.block(Typesetter.Key(spans: [Span(text: label.isEmpty ? "\u{200b}" : label, face: type.palette.face(e.effectiveFont), ink: ink)],
-                                         width: multiline(e) ? Double(max(1, width)) : .infinity, limit: !multiline(e) ? 1 : shown.isEmpty ? s.lineLimit : 0, truncation: multiline(e) ? 0 : 3))
+                                         width: multiline(e) ? Double(max(1, width)) : .infinity, limit: !multiline(e) ? 1 : shown.isEmpty ? s.lineLimit : 0, truncation: multiline(e) ? .end : .clip, editing: multiline(e) && !shown.isEmpty))
     }
 
     var edit: LoomTextEdit {
@@ -108,7 +100,7 @@ final class Field {
     }
 
     func unsaved() -> String? {
-        let text = element?.kind == .searchField ? Self.query(edit.text) : edit.text
+        let text = element?.kind == .searchField ? LoomSearchFieldText.query(edit.text) : edit.text
         guard !matchesSyncedText(text) else { return nil }
         synced = text
         return synced
@@ -128,7 +120,7 @@ struct FieldLayout {
     let top: Double
     let align: Align
     let overflow: Double
-    let clear: CGRect?
+    let search: SearchLayout?
     private let spot: FieldSpot?
     private let edit: LoomTextEdit
     private let secure: Bool
@@ -138,15 +130,13 @@ struct FieldLayout {
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
         let inset = Field.inset(e), multiline = Field.multiline(e), width = e.frame.width
-        let search = e.kind == .searchField, flips = search && e.rightToLeft
-        func placed(_ rect: CGRect) -> CGRect { flips ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect }
+        let flips = e.kind == .searchField && e.rightToLeft
         edit = field?.edit ?? LoomTextEdit(texts.text(e))
-        let button = search && (field != nil || !edit.text.isEmpty) ? Field.clear(e) : nil
-        let end = button?.minX ?? width - (Field.bare(e) ? 2 : 8)
-        clear = button.map(placed)
-        area = placed(CGRect(x: inset, y: 0, width: max(0, end - inset), height: e.frame.height))
+        let plain = CGRect(x: inset, y: 0, width: max(0, width - (Field.bare(e) ? 2 : 8) - inset), height: e.frame.height)
         mirrored = flips
-        block = Field.block(e, type, width: area.width, text: edit.text)
+        block = Field.block(e, type, width: plain.width, text: edit.text)
+        search = e.kind == .searchField ? SearchLayout(e, block: block, focused: field != nil, hasText: !edit.text.isEmpty) : nil
+        area = search?.area ?? plain
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
         top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.height - block.size.height) / 2
         spot = field?.spot

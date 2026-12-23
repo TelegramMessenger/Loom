@@ -236,7 +236,6 @@ public final class LoomOverlayWindow {
         for record in borrowed.reversed() { giveBack(record.view) }
         for mirror in view.keyframeMirrors {
             if let target = mirror.target { view.stopMirroringKeyframes(onto: target) }
-            if let layer = mirror.layer { view.stopMirroringKeyframes(onto: layer) }
         }
         window.orderOut(nil)
         window.contentView = nil
@@ -273,7 +272,7 @@ public final class LoomSnapshotImages: LoomImageSource {
         let fit = maximumPointSize.map { min(1, $0 / max(size.width, size.height)) } ?? 1
         let scale = max(1, requestedScale ?? view.window?.loomRasterScale ?? 2) * fit
         if let layer = view.layer {
-            return LoomRaster.capture(layer, size: size, scale: scale, flipped: layer.contentsAreFlipped() || view.isFlipped)
+            return LoomRaster.capture(size: size, scale: scale, flipped: layer.contentsAreFlipped() || view.isFlipped) { layer.render(in: $0) }
         }
         guard let pixels = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale),
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }

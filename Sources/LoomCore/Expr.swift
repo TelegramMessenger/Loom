@@ -1111,7 +1111,7 @@ public enum VM {
             case .find: if r.isTruthy { return item }
             case .findIndex: if r.isTruthy { return .int(i) }
             case .minBy, .maxBy:
-                if best == .null || (compare(r, best).map { op == .minBy ? $0 < 0 : $0 > 0 } ?? false) {
+                if r != .null, best == .null || (compare(r, best).map { op == .minBy ? $0 < 0 : $0 > 0 } ?? false) {
                     best = r
                     acc = item
                 }

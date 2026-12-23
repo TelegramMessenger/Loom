@@ -2,10 +2,15 @@ import AppKit
 import IOSurface
 import LoomCore
 import Metal
-import QuartzCore
 
 final class LoomMetalGlassLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
+
+    static func captureRoot(for host: CALayer) -> CALayer {
+        var root = host
+        while let up = root.superlayer, !(up.delegate is LoomHost) { root = up }
+        return root
+    }
 }
 
 struct LoomMetalGlassLook: Equatable {

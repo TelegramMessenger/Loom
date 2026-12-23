@@ -49,7 +49,7 @@ public final class LoomDocumentModal: NSObject {
         }
     }
 
-    public struct Bindings {
+    public struct Bindings: ModalInputHandlers {
         public var responder: (() -> NSResponder?)?
         public var any: (() -> KeyResult)?
         public var escape: (() -> KeyResult)?
@@ -148,13 +148,9 @@ public final class LoomDocumentModal: NSObject {
     public static var host = Host()
     public static let stackDidChange = Notification.Name("ModalStackDidChange")
 
-    private struct Weak {
-        weak var modal: LoomDocumentModal?
-    }
+    private static var stack = ModalStack<LoomDocumentModal>()
 
-    private static var registry: [Weak] = []
-
-    public static var presented: [LoomDocumentModal] { registry.compactMap(\.modal) }
+    public static var presented: [LoomDocumentModal] { stack.presented }
 
     public private(set) var content: LoomDocumentModalContent?
     public let rootView: LoomDocumentModalView
@@ -229,7 +225,7 @@ public final class LoomDocumentModal: NSObject {
             keys.responder = { [weak content] in content?.modalFirstResponder() as? NSResponder }
         }
         Self.host.bind(window, self, keys, content)
-        Self.registry.append(Weak(modal: self))
+        Self.stack.push(self)
         NotificationCenter.default.post(name: Self.stackDidChange, object: window)
     }
 
@@ -287,8 +283,7 @@ public final class LoomDocumentModal: NSObject {
         let layout = Self.evaluate("modalResize", [.double(size.width), .double(size.height), .bool(animated), .bool(morph?.isOpening == true)])
         contentSize = layout.frame("size").size
         let animate = layout["animate"] == .bool(true)
-        let values = extra.merging(["requested": Self.requested(contentSize)]) { $1 }
-        apply(values, animate: animate, resizing: true)
+        apply(Self.resizeValues(extra, size: contentSize), animate: animate, resizing: true)
         content.modalDidResize(contentSize, animated: animate)
     }
 
@@ -301,7 +296,7 @@ public final class LoomDocumentModal: NSObject {
         let before = rootView.pageFrame.size
         rootView.set(values, animation: animate ? (duration, curve) : nil)
         let page = rootView.pageFrame.size
-        if before != page || (resizing && content.view.frame.size != page) {
+        if Self.shouldRelayoutContent(before: before, page: page, contentSize: content.view.frame.size, resizing: resizing) {
             if morph?.isOpening == true { morph?.retarget(to: rootView.containerFrame, contentSize: rootView.clipFrame.size) }
             content.modalLayout(CGRect(origin: .zero, size: page), duration: animate ? duration : nil, curve: curveName)
             rootView.refreshContent()
@@ -416,7 +411,8 @@ public final class LoomDocumentModal: NSObject {
     private var morphBorder: (width: CGFloat, color: CGColor?) {
         guard let style = rootView.loomView.element(id: "modal.container")?.style, let ref = style.borderColor else { return (0, nil) }
         let color = rootView.loomView.theme.color(ref, default: "clear")
-        return color.alpha > 0 && style.borderWidth > 0 ? (style.borderWidth, color) : (0, nil)
+        guard let width = Self.morphBorder(borderWidth: style.borderWidth, alpha: color.alpha) else { return (0, nil) }
+        return (width, color)
     }
 
     private func restoreContainer(_ view: NSView) {
@@ -448,7 +444,7 @@ public final class LoomDocumentModal: NSObject {
 
     private func unregister(animated: Bool) {
         Self.syncBackdrops(in: presentingWindow, changing: self, closing: true, animated: animated)
-        Self.registry.removeAll { $0.modal == nil || $0.modal === self }
+        Self.stack.remove(self)
         NotificationCenter.default.post(name: Self.stackDidChange, object: presentingWindow)
     }
 
@@ -669,15 +665,9 @@ public final class LoomDocumentModal: NSObject {
         let key = ObjectIdentifier(owner)
         monitors[key] = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak window, weak owner] event in
             guard let window, let owner = owner as? LoomDocumentModal, event.window === window else { return event }
-            let escape = event.type == .keyDown && event.keyCode == 53
-            guard owner.isClosing || presented.last(where: { $0.presentingWindow === window && (escape || !$0.rootView.isPassivePreview) }) === owner else { return event }
-            if event.type != .keyDown {
-                bindings.closingPress?()
-                return bindings.pointer?() == .invoked ? nil : event
-            }
-            if window.isComposingText { return event }
-            let handler = escape ? bindings.escape : event.keyCode == 36 || event.keyCode == 76 ? bindings.enter : bindings.any
-            return handler?() == .invoked ? nil : event
+            let input = Input(keyCode: event.type == .keyDown ? event.keyCode : nil)
+            guard owner.isClosing || stack.last(where: { $0.presentingWindow === window && input.reaches(passivePreview: $0.rootView.isPassivePreview) }) === owner else { return event }
+            return bindings.consumes(input, composing: window.isComposingText) ? nil : event
         }
     }
 

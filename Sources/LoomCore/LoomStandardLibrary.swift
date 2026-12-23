@@ -240,16 +240,19 @@ public enum LoomStandardLibrary {
 
     public static var reduceMotionOverride: Bool?
 
-    package static var reduceMotionSource: (current: () -> Bool, observe: (@escaping () -> Void) -> () -> Void)?
+    public static var reduceMotionSource: (current: () -> Bool, observe: (@escaping () -> Void) -> () -> Void)?
 
     public static var reduceMotion: Bool { reduceMotionOverride ?? reduceMotionSource?.current() ?? false }
 
     static let minimumTickMs = 33.0
     static var clockFactory: ((Double, Bool, @escaping () -> Bool) -> () -> Void)?
 
+    static let maximumClockIntervalSeconds = 9_000_000_000.0
+
     static func clock(intervalMs: Double, aligned: Bool, fire: @escaping () -> Bool) -> () -> Void {
-        if let clockFactory { return clockFactory(intervalMs, aligned, fire) }
-        let interval = max(minimumTickMs, intervalMs.isFinite ? intervalMs : 1000) / 1000
+        let milliseconds = max(minimumTickMs, intervalMs.isFinite ? intervalMs : 1000)
+        let interval = min(milliseconds / 1000, maximumClockIntervalSeconds)
+        if let clockFactory { return clockFactory(interval * 1000, aligned, fire) }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         let leeway = DispatchTimeInterval.milliseconds(Int(min(interval * 100, 50)))
         let untilMultiple = { interval - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: interval) }
@@ -845,7 +848,7 @@ public enum LoomStandardLibrary {
             #if canImport(AppKit) && canImport(CoreText)
             return .bool(LoomTextMeasure.rightToLeft(args.first?.text ?? ""))
             #else
-            return .bool(false)
+            return .bool(LoomTextDirection.isRightToLeft(args.first?.text ?? ""))
             #endif
         }
         l.implement("text.font") { args in

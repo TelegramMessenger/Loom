@@ -77,7 +77,7 @@ public struct LoomCounterRoll {
         let dx = line.origin - next.origin
         if dx != 0, abs(dx) <= max(line.width, next.width) { slides.append(Slide(distance: dx, start: time)) }
         let match = LoomCounterText.Match(current.map(\.segment.text), next.segments.map(\.text))
-        let grows = LoomCounterText.numericValue(next.segments) >= LoomCounterText.numericValue(line.segments)
+        let grows = LoomCounterText.isNondecreasing(from: line.segments, to: next.segments)
         let direction = grows != reversed ? 1.0 : -1.0
         let old = current
         for i in match.removed { leave(old[i], direction, at: time) }

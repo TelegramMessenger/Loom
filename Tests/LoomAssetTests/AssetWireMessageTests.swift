@@ -306,6 +306,19 @@ final class AssetWireMessageTests: XCTestCase {
         }
     }
 
+    func testArchiveNamesWithAByteOrderMarkAreRejected() throws {
+        XCTAssertThrowsError(try LoomAssetArchiveParser.files(zip([WireZipEntry("\u{feff}plugin.json", manifest.body)])))
+        let name = "\u{feff}plugin.json"
+        var reply = Data()
+        LoomWireBytes.append(UInt32(0x3141_4d4c), to: &reply)
+        LoomWireBytes.append(UInt32(1), to: &reply)
+        LoomWireBytes.append(UInt16(name.utf8.count), to: &reply)
+        LoomWireBytes.append(UInt32(1), to: &reply)
+        reply.append(contentsOf: name.utf8)
+        reply.append(0)
+        XCTAssertThrowsError(try LoomAssetArchivePayload.decode(reply))
+    }
+
     func testAnInstalledClientBecomesTheSharedOne() {
         let original = LoomAssetClient.shared, client = LoomAssetClient.wire { nil }
         defer { LoomAssetClient.install(original) }

@@ -286,9 +286,10 @@ struct Access {
 
     private func segments(_ e: Element) -> [Node] {
         let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), menu: Allowed = s.onMenu == nil ? [] : .menu
-        return zip(SegmentOption.read(s.steps), frames).enumerated().map { index, item in
+        let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
+        return zip(options, frames).enumerated().map { index, item in
             Node(element: e, screen: screen, part: UInt32(index), role: .radioButton, frame: pose.bounds(item.1), label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled,
-                 on: index == Int(s.value), allowed: s.disabled ? [.reveal] : [.press, menu, .reveal])
+                 on: index == picked, allowed: s.disabled ? [.reveal] : [.press, menu, .reveal])
         }
     }
 

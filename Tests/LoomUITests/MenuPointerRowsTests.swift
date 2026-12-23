@@ -112,6 +112,26 @@ final class MenuPointerRowsTests: XCTestCase {
         try XCTUnwrap(finish)([LoomMenuEntry(title: "Archive")])
         XCTAssertTrue(level.entries[0].submenu.isEmpty)
         XCTAssertEqual(menu.levels.count, 1)
+
+        func activate(_ row: Int) {
+            menu.select(level, row)
+            menu.activate(level, row: row, byMouse: false)
+        }
+        menu.update(source: source, entries: [LoomMenuEntry(title: "Teams", loadSubmenu: { _ in }), folders])
+        activate(1)
+        let earlier = try XCTUnwrap(finish)
+        finish = nil
+        activate(0)
+        activate(1)
+        let complete = try XCTUnwrap(finish)
+        earlier([LoomMenuEntry(title: "Old")])
+        XCTAssertTrue(level.entries[1].submenu.isEmpty)
+        XCTAssertEqual(menu.levels.count, 1)
+        complete([LoomMenuEntry(title: "Work")])
+        XCTAssertNil(level.entries[1].loadSubmenu)
+        XCTAssertEqual(menu.levels.last?.parentRow, 1)
+        complete([LoomMenuEntry(title: "Archive")])
+        XCTAssertEqual(level.entries[1].submenu.first?.title, "Work")
     }
 
     func testPointerRowsKeepEntryOrderAndFirstDuplicate() throws {

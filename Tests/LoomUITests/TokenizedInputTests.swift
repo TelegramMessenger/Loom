@@ -76,9 +76,9 @@ final class TokenizedInputTests: XCTestCase {
     func testHeightIncludesTheInputAtBothWrapBoundaries() {
         let font = NSFont.systemFont(ofSize: 14)
         for title in ["A", "A sufficiently long recipient name"] {
-            let token = LoomTokenizedView.line(title, font: font, color: nil, maxWidth: 1000).width + LoomTokenizedView.tokenChrome
-            let occupied = token + 4 * LoomTokenizedView.between.x
-            let width = min(occupied * 3 / 2, occupied + LoomTokenizedView.minInputWidth)
+            let token = LoomTokenizedView.line(title, font: font, color: nil, maxWidth: 1000).width + LoomTokenFlow.tokenChrome
+            let occupied = token + 4 * LoomTokenFlow.spacing.x
+            let width = min(occupied * 3 / 2, occupied + LoomTokenFlow.minimumInputWidth)
             XCTAssertEqual(LoomTokenizedView.height(titles: [title], width: width, font: font), 30)
             XCTAssertEqual(LoomTokenizedView.height(titles: [title], width: width - 1, font: font), 56)
         }

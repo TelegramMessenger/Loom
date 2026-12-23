@@ -3,6 +3,17 @@ import AppKit
 import AVFoundation
 import LoomGeometry
 
+protocol GPUIMirrorHook: AnyObject {
+    func paint(_ node: GPUIMirrorNode, in mirror: GPUIMirror) -> GPUIMirrorPainted
+    func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)?
+    func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer?
+}
+
+extension GPUIMirrorHook {
+    func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? { nil }
+    func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer? { nil }
+}
+
 struct GPUIMirrorFrame {
     let parts: [Data]
     let natives: [CGRect]
@@ -1194,6 +1205,14 @@ final class GPUIMirror {
         let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: node.bounds))
         if let text = drawing.value as? GPUIText {
             emit(text, in: target, node.space.clip)
+        } else if let drawn = drawing.value as? GPUIRingDrawing {
+            include(target)
+            guard target.intersects(node.space.clip) else { return }
+            var ring = drawn.ring
+            ring.rect = target
+            ring.radius *= Float(node.space.scale)
+            ring.width *= Float(node.space.scale)
+            items.append(.ring(ring))
         } else if let scene = drawing.value as? GPUIFlatScene {
             let clip = node.space.clip.intersection(target)
             guard !clip.isEmpty else { return include(target) }

@@ -4,10 +4,18 @@ public enum LoomCounterText {
     public struct Segment: Equatable {
         public let text: String
         public let numeric: Bool
+        fileprivate let decimalSeparator: Bool
 
         public init(text: String, numeric: Bool) {
             self.text = text
             self.numeric = numeric
+            decimalSeparator = !numeric && text == "\u{066B}"
+        }
+
+        fileprivate init(literal: String) {
+            text = literal
+            numeric = false
+            decimalSeparator = false
         }
     }
 
@@ -47,37 +55,71 @@ public enum LoomCounterText {
         public var replaced: [Int: Int] { Dictionary(uniqueKeysWithValues: source.indices.compactMap { j in replaced(j).map { (j, $0) } }) }
     }
 
+    private static func decimal(_ ch: Character) -> Int? {
+        if let byte = ch.asciiValue { return (48...57).contains(byte) ? Int(byte) - 48 : nil }
+        guard ch.unicodeScalars.count == 1, ch.unicodeScalars.first?.properties.generalCategory == .decimalNumber else { return nil }
+        return ch.wholeNumberValue
+    }
+
     public static func segments(_ text: String, count: String) -> [Segment] {
         var out: [Segment] = []
         if !count.isEmpty, count == text {
             out.reserveCapacity(text.utf8.count)
             for ch in text {
                 let t = String(ch)
-                out.append(Segment(text: t, numeric: ch.isASCII && ch.isNumber))
+                out.append(Segment(text: t, numeric: decimal(ch) != nil))
             }
             return out
         }
         if !count.isEmpty, let r = text.range(of: count) {
-            out.append(Segment(text: String(text[..<r.lowerBound]), numeric: false))
+            out.append(Segment(literal: String(text[..<r.lowerBound])))
             for ch in text[r] {
                 let t = String(ch)
-                out.append(Segment(text: t, numeric: Int(t) != nil))
+                out.append(Segment(text: t, numeric: decimal(ch) != nil))
             }
-            out.append(Segment(text: String(text[r.upperBound...]), numeric: false))
+            out.append(Segment(literal: String(text[r.upperBound...])))
         } else {
-            out.append(Segment(text: text, numeric: false))
+            out.append(Segment(literal: text))
         }
         return out.filter { !$0.text.isEmpty }
     }
 
     public static func numericValue(_ segments: [Segment]) -> Int {
-        var digits = ""
-        for s in segments where s.numeric { digits += s.text }
-        let value = Int(digits.prefix(18)) ?? 0
+        number(segments).value
+    }
+
+    package static func isNondecreasing(from old: [Segment], to new: [Segment]) -> Bool {
+        let a = number(old), b = number(new)
+        if a.places == b.places { return b.value >= a.value }
+        func scaled(_ n: (value: Int, places: Int)) -> Decimal {
+            Decimal(sign: n.value < 0 ? .minus : .plus, exponent: -n.places, significand: Decimal(n.value.magnitude))
+        }
+        return scaled(b) >= scaled(a)
+    }
+
+    private static func number(_ segments: [Segment]) -> (value: Int, places: Int) {
+        var magnitude: Int64 = 0
+        var remaining = 18
+        var fractional = false, places = 0
+        digits: for segment in segments {
+            guard segment.numeric else {
+                if segment.decimalSeparator { fractional = true }
+                continue
+            }
+            for ch in segment.text {
+                guard let digit = decimal(ch) else { return (0, 0) }
+                magnitude = magnitude * 10 + Int64(digit)
+                if fractional { places += 1 }
+                remaining -= 1
+                if remaining == 0 { break digits }
+            }
+        }
+        guard let value = Int(exactly: magnitude) else { return (0, 0) }
         let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
-        let prefix = segments[..<first].map(\.text).joined()
-        guard let sign = prefix.last, sign == "-" || sign == "\u{2212}" else { return value }
-        if let before = prefix.dropLast().last, before.isLetter || before.isNumber { return value }
-        return -value
+        var prefix = segments[..<first].map(\.text).joined()
+        if segments[..<first].last?.decimalSeparator == true { prefix.removeLast() }
+        guard let sign = prefix.last, sign == "-" || sign == "\u{2212}" else { return (value, places) }
+        if let before = prefix.dropLast().last, before.isLetter || before.isNumber { return (value, places) }
+        return (-value, places)
     }
 }

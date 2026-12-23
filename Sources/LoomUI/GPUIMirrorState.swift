@@ -62,6 +62,17 @@ final class GPUILayerContents {
 
     var fills: Bool { gravity == .resize }
 
+    struct Surface {
+        fileprivate let value: IOSurface
+        var generation: UInt64 { UInt64(value.seed) + 1 }
+        var pixels: CGSize { CGSize(width: value.width, height: value.height) }
+    }
+
+    var surface: Surface? {
+        guard isSurface, let surface = value as? IOSurface else { return nil }
+        return Surface(value: surface)
+    }
+
     init?(_ shown: CALayer, model: CALayer) {
         guard var value = shown.contents as AnyObject? else { return nil }
         if shown !== model, CFGetTypeID(value) != CGImage.typeID, let own = model.contents as AnyObject? { value = own }
@@ -86,8 +97,11 @@ struct GPUILayerDrawing {
     let gravity: LoomGravity
 
     init?(_ layer: CALayer, shown: CALayer) {
-        let kind = type(of: layer)
-        guard kind == TextLayer.self || kind == FlatLayer.self, let value = (layer as? LoomLayer)?.gpuiDrawing else { return nil }
+        let kind = type(of: layer), drawing: GPUIDrawing?
+        if kind == TextLayer.self || kind == FlatLayer.self { drawing = (layer as? LoomLayer)?.gpuiDrawing }
+        else if kind == LoomGPUIOverlay.self { drawing = (layer as? LoomGPUIOverlay)?.drawing }
+        else { return nil }
+        guard let value = drawing else { return nil }
         self.value = value
         size = value.natural(contentsScale: shown.contentsScale)
         gravity = LoomGravity(shown.contentsGravity)

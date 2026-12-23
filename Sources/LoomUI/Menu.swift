@@ -644,7 +644,7 @@ public final class LoomMenuPresenter {
         let content: LoomView
         let parentRow: Int?
         var source: AnyObject?
-        var loading: Int?
+        var loading: LoomMenuSubtree.SubmenuLoad?
         var selected: Int?
         var hovered: Int?
         var submenuTimer: Timer?
@@ -762,9 +762,8 @@ public final class LoomMenuPresenter {
     }
 
     public static func isShown(excluding names: [String]) -> Bool {
-        shown.contains { item in
-            guard let presenter = item.presenter, !presenter.isClosed else { return false }
-            return presenter.name.map { !names.contains($0) } ?? true
+        LoomMenuVisibilityPolicy.isShown(shown, excluding: names) { item in
+            item.presenter.map { ($0.isClosed, $0.name) }
         }
     }
 
@@ -1059,7 +1058,8 @@ public final class LoomMenuPresenter {
 
     private var visibleBounds: NSRect? {
         guard let owner = parentWindow, let screen = owner.screen else { return nil }
-        return betterInside || owner.styleMask.contains(.fullScreen) ? owner.frame : screen.visibleFrame
+        return LoomMenuVisibilityPolicy.visibleBounds(betterInside: betterInside, isFullScreen: owner.styleMask.contains(.fullScreen),
+                                                      ownerFrame: owner.frame, screenVisibleFrame: screen.visibleFrame)
     }
 
     private func keepInside(_ rect: NSRect) -> NSRect {
@@ -1274,13 +1274,12 @@ public final class LoomMenuPresenter {
     func activate(_ level: Level, row: Int, byMouse: Bool) {
         guard !isClosed, row >= 0, row < level.entries.count else { return }
         let entry = level.entries[row]
-        guard entry.selectable, entry.enabled else { return }
-        if entry.hasSubmenu, !(byMouse && entry.picksWithSubmenu) {
-            presentSubmenu(from: level, row: row)
-            if !byMouse, let child = levels.last, child.parentRow == row {
-                select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: self.style.keyboardSubmenus))
-            }
+        switch LoomMenuSubtree.activation(entry, byMouse: byMouse) {
+        case .ignore: return
+        case let .submenu(focus):
+            presentSubmenu(from: level, row: row, focus: focus)
             return
+        case .pick: break
         }
         let path = self.path(level, row: row)
         if let shouldPick, !shouldPick(path, entry) { return }
@@ -1407,6 +1406,13 @@ public final class LoomMenuPresenter {
         level.content.onEmit = nil
     }
 
+    private func presentSubmenu(from level: Level, row: Int, focus: LoomMenuSubtree.SubmenuFocus) {
+        presentSubmenu(from: level, row: row)
+        if focus == .keyboard, let child = levels.last, child.parentRow == row {
+            select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: style.keyboardSubmenus))
+        }
+    }
+
     func presentSubmenu(from level: Level, row: Int) {
         guard !isClosed, let index = levels.firstIndex(where: { $0 === level }) else { return }
         if index + 1 < levels.count {
@@ -1416,21 +1422,17 @@ public final class LoomMenuPresenter {
         guard let screen = level.window.screen ?? NSScreen.main, let element = level.content.element(id: "menu.\(row)") else { return }
         let entry = level.entries[row]
         if entry.submenu.isEmpty {
-            guard let load = entry.loadSubmenu, level.loading != row else { return }
-            level.loading = row
-            let revision = keyboardRevision
-            load { [weak self, weak level, title = entry.title, weak source = entry.source] entries in
-                guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }) else { return }
-                level.loading = nil
-                guard !entries.isEmpty, row < level.entries.count, level.entries[row].opensSubmenu(titled: title, from: source) else { return }
+            guard let load = entry.loadSubmenu, level.loading?.row != row else { return }
+            let pending = LoomMenuSubtree.SubmenuLoad(row: row, entry: entry, keyboardRevision: keyboardRevision)
+            level.loading = pending
+            load { [weak self, weak level] entries in
+                guard let self, let level, !self.isClosed, self.levels.contains(where: { $0 === level }),
+                      pending.accept(entries, in: level.entries, loading: &level.loading) else { return }
                 level.entries[row].submenu = entries
                 level.entries[row].loadSubmenu = nil
-                let hovered = self.keyboardRevision == revision && self.row(in: level, at: NSEvent.mouseLocation) == row
-                guard hovered || level.selected == row else { return }
-                self.presentSubmenu(from: level, row: row)
-                if !hovered, let child = self.levels.last, child.parentRow == row {
-                    self.select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: self.style.keyboardSubmenus))
-                }
+                guard let focus = pending.focus(keyboardRevision: self.keyboardRevision,
+                                                hovered: self.row(in: level, at: NSEvent.mouseLocation), selected: level.selected) else { return }
+                self.presentSubmenu(from: level, row: row, focus: focus)
             }
             return
         }
@@ -1576,16 +1578,10 @@ open class ContextMenuItem: NSObject {
 
     open override func isEqual(_ object: Any?) -> Bool {
         guard let item = object as? ContextMenuItem else { return false }
-        return item.title == title && item.state == state
+        return LoomMenuVisibilityPolicy.equal(item.title, item.state, to: title, state)
     }
 
-    public enum KeyEquiavalent: String {
-        case none = ""
-        case cmds = "⌘S"
-        case cmdc = "⌘C"
-        case cmde = "⌘E"
-        case cmdr = "⌘R"
-    }
+    public typealias KeyEquiavalent = LoomContextMenuKeyEquivalent
 
     open var rowFields: [String: Any] { [:] }
 
@@ -1623,7 +1619,7 @@ open class ContextMenuItem: NSObject {
         self.keyEquivalentValue = keyEquivalent
         self.titleSpans = titleSpans
         self.locked = locked
-        let truncated = removeTail && title.count > 30 ? String(title.prefix(30)) + "…" : title
+        let truncated = LoomMenuVisibilityPolicy.title(title, removeTail: removeTail)
         self.entry = LoomMenuEntry(title: truncated)
         self.image = image
         self.state = state ?? .off

@@ -474,7 +474,7 @@ final class RichSpanTests: XCTestCase {
         XCTAssertLessThan(balancedSpread, plainSpread)
         let ranges = balanced.lines.map { CTLineGetStringRange($0).length }
         XCTAssertEqual(ranges.reduce(0, +), (text as NSString).length)
-        XCTAssertEqual(TextSystem.balancedWidth(LoomTypesetter.Breaker(LoomTypesetter.Text("one line", font: NSFont.systemFont(ofSize: 13)).typesetter, length: 8), width: 300), 300)
+        XCTAssertEqual(LoomTypesetter.Breaker(LoomTypesetter.Text("one line", font: NSFont.systemFont(ofSize: 13)).typesetter, length: 8).balancedWidth(300), 300)
         XCTAssertEqual((t[2].textLayout as? TextBox)?.string, "short")
         XCTAssertEqual((t[3].textLayout as? TextBox)?.lines.count, 1)
         _ = window

@@ -373,7 +373,7 @@ final class CounterLayer: LoomLayer {
             return
         }
         let m = CounterBox.match(old.map { $0.segment.text }, next.segments.map { $0.text })
-        let up = CounterBox.numericValue(next.segments) >= CounterBox.numericValue(previous.segments)
+        let up = LoomCounterText.isNondecreasing(from: previous.segments, to: next.segments)
         let direction: CGFloat = up != reversed ? 1 : -1
         let height = next.morphHeight
         for i in m.removed { leave(old[i], direction: direction, height: height, animated: animated, to: nil, now: now) }

@@ -38,6 +38,31 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(board.url, "x:/resource")
     }
 
+    func testUNCDropPreservesCombiningMarksAtComponentStarts() throws {
+        let cases = [
+            (#"\\host\share\two.txt"#, "file://host/share/two.txt"),
+            ("\\\\host\\\u{0301}share", "file://host/%CC%81share"),
+            ("\\\\host\\\u{0301}share\\\u{0308}e\u{0301}.txt", "file://host/%CC%81share/%CC%88e%CC%81.txt"),
+        ]
+        for (path, expectedURL) in cases {
+            XCTAssertEqual(WindowsFormat.fileURL(path)?.absoluteString, expectedURL)
+            let url = try XCTUnwrap(URL(string: expectedURL))
+            XCTAssertEqual(WindowsFormat.path(url).map { Array($0.utf16) }, Array(path.utf16))
+        }
+
+        let board = Clipboard(FakeOwner())
+        let paths = cases.map(\.0)
+        XCTAssertTrue(board.copyPaths(paths))
+        XCTAssertEqual(board.paths?.map { Array($0.utf16) }, paths.map { Array($0.utf16) })
+    }
+
+    func testLocalFileURLRoundTripPreservesLeadingCombiningMark() throws {
+        let path = "C:\\\u{0301}file"
+        let url = try XCTUnwrap(WindowsFormat.fileURL(path))
+        XCTAssertEqual(url.absoluteString, "file:///C:/%CC%81file")
+        XCTAssertEqual(WindowsFormat.path(url).map { Array($0.utf16) }, Array(path.utf16))
+    }
+
     func testDropOrderAndCorruptLists() throws {
         let owner = FakeOwner()
         let board = Clipboard(owner)
@@ -59,8 +84,12 @@ final class DropTests: XCTestCase {
             bad[offset] = UInt8(value)
             XCTAssertNil(WindowsFormat.paths(bad))
         }
-        for path in ["", "relative", "C:local", "C:\\x\0bad", #"\\.\pipe\name"#, #"\\host"#] {
-            XCTAssertFalse(board.copyPaths([path]))
+        let invalidPaths = [
+            "", "relative", "C:local", "C:\\x\0bad", #"\\.\pipe\name"#, #"\\host"#,
+            "\\\\?\\\u{0301}share\\file", "\\\\.\\\u{0301}pipe\\name", "\\\\host\\\\\u{0301}name",
+        ]
+        for path in invalidPaths {
+            XCTAssertFalse(board.copyPaths([path]), path)
         }
         XCTAssertFalse(board.copyPaths(Array(repeating: paths[0], count: 4097)))
         XCTAssertEqual(board.paths, paths)

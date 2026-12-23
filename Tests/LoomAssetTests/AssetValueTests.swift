@@ -110,6 +110,17 @@ final class AssetValueTests: XCTestCase {
         }
     }
 
+    func testStringsKeepALeadingByteOrderMark() throws {
+        let marked: LoomAssetValue = .record(["a": .int(1), "\u{feff}a": .string("\u{feff}hello")])
+        XCTAssertEqual(try LoomAssetValuePayload.decode(LoomAssetValuePayload.encode(marked, limits: .json), limits: .json), marked)
+        let stored = Data([5, 5, 0xef, 0xbb, 0xbf, 104, 105])
+        XCTAssertEqual(try LoomAssetLegacyStoreParser.parse(stored, blob: false, limits: .storeRegistry), .string("\u{feff}hi"))
+        for bytes: [UInt8] in [[0xff], [0xf0, 0x9f, 0x98], [0xed, 0xa0, 0x80], [0xef, 0xbb, 0xbf, 0x80]] {
+            let invalid = Data([5, UInt8(bytes.count)] + bytes)
+            XCTAssertThrowsError(try LoomAssetLegacyStoreParser.parse(invalid, blob: false, limits: .storeRegistry))
+        }
+    }
+
     private func mutate(_ source: Data, seed: UInt64, mode: Int) -> Data {
         var bytes = Data([7, 8, 9]) + source
         let position = 3 + Int(seed % UInt64(source.count))

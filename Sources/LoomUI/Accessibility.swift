@@ -444,11 +444,11 @@ extension LoomView {
         case .textField, .searchField:
             return LoomAccessibilityInfo(role: role, label: explicitLabel.isEmpty ? e.style.placeholder : explicitLabel, value: e.style.secure ? nil : e.style.text, help: explicitHelp, enabled: enabled)
         case .tokenField:
-            let titles = LoomTokenFieldControl.tokens(e.style.steps).map(\.title) + (e.style.text.isEmpty ? [] : [e.style.text])
+            let titles = LoomInputToken.list(e.style.steps).map(\.title) + (e.style.text.isEmpty ? [] : [e.style.text])
             return LoomAccessibilityInfo(role: role, label: explicitLabel.isEmpty ? e.style.placeholder : explicitLabel, value: titles.joined(separator: ", "), help: explicitHelp, enabled: enabled)
         case .segments:
             let titles = LoomSegmentOption.read(e.style.steps).map(\.title)
-            let i = Int(exactly: e.style.value.rounded(.towardZero)).flatMap { titles.indices.contains($0) ? $0 : nil }
+            let i = LoomSegmentSelection.exactIndex(of: e.style.value, count: titles.count)
             return LoomAccessibilityInfo(role: role, label: explicitLabel, value: i.map { titles[$0] }, help: explicitHelp, enabled: enabled)
         case .chart:
             let opts = ChartOptions.parse(e.style.chartOptions)
@@ -1079,5 +1079,23 @@ extension LoomView {
 
     public override func isAccessibilityElement() -> Bool {
         hostAccessibilityIsElement?() ?? (documentTextInput != nil || activeHostedAccessibilityList != nil)
+    }
+}
+
+extension LoomView {
+    func announceBusyDone() {
+        if window?.attachedSheet != nil { return }
+        if let key = NSApp.keyWindow, key !== window { return }
+        announceBusy(LoomView.busyDoneText)
+    }
+
+    func announceBusy(_ text: String) {
+        if let busyAnnouncer {
+            busyAnnouncer(text)
+            return
+        }
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 }

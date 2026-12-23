@@ -35,7 +35,7 @@ final class Particles {
         var rate = 10.0, life = 2.0, lifeRange = 0.0, velocity = 40.0, velocityRange = 0.0, direction = -Double.pi / 2, spread = 0.0
         var spin = 0.0, spinRange = 0.0, scale = 1.0, scaleRange = 0.0, scaleSpeed = 0.0, alphaSpeed = 0.0, alphaRange = 0.0
         var ax = 0.0, ay = 0.0, colorRange = 0.0
-        var ink = Ink(1, 1, 1)
+        var explicitInk: Ink?
         var keys: [(at: Double, ink: Ink)] = []
         var longest: Double { life + lifeRange }
     }
@@ -52,7 +52,10 @@ final class Particles {
     private var cells: [Cell] = []
     private var runs: [Run] = []
     private var shape = Value.null
+    private var paletteColors: [String: Ink] = [:]
     private var dark = false
+    private var foreground: ColorRef?
+    private var foregroundInk = Ink(1, 1, 1)
     private var playing = false
     private var since = 0.0
     private var seed: UInt64 = 0
@@ -132,9 +135,9 @@ final class Particles {
             cell.scaleSpeed = n("scaleSpeed", 0)
             cell.ax = n("xAcceleration", 0)
             cell.ay = n("yAcceleration", 0)
-            let color = (Self.field(spec, "color") ?? Self.field(v, "color")).flatMap { ColorRef($0) } ?? e.style.foreground
-            cell.ink = palette.ink(color, "white")
             if keys.isEmpty {
+                let color = (Self.field(spec, "color") ?? Self.field(v, "color")).flatMap { ColorRef($0) }
+                cell.explicitInk = color.map { palette.ink($0, "white") }
                 cell.alphaSpeed = n("alphaSpeed", 0)
                 cell.alphaRange = n("alphaRange", 0)
                 cell.colorRange = n("colorRange", 0)
@@ -189,9 +192,16 @@ final class Particles {
         }
         let v = e.style.particles, now = Self.shape(e)
         let restart = now != shape || time < since
-        if restart || palette.isDark != dark { build(e, palette) }
+        let rebuild = restart || palette.isDark != dark || palette.colors != paletteColors
+        if rebuild { build(e, palette) }
+        let color = e.style.foreground
+        if (rebuild || color != foreground), cells.contains(where: { $0.explicitInk == nil && $0.keys.isEmpty }) {
+            foregroundInk = palette.ink(color, "white")
+        }
         shape = now
+        paletteColors = palette.colors
         dark = palette.isDark
+        foreground = color
         if restart {
             since = time
             runs = []
@@ -211,6 +221,7 @@ final class Particles {
         let w = width * (Self.number(v, "width") ?? 1), h = height * (Self.number(v, "height") ?? 1)
         var alive = false
         for (index, cell) in cells.enumerated() {
+            let baseInk = cell.explicitInk ?? foregroundInk
             let first = sparks.count
             for run in runs where cell.rate > 0 {
                 let end = min(run.length, time - run.from), begin = max(0, time - run.from - cell.longest)
@@ -232,8 +243,8 @@ final class Particles {
                     if cell.keys.isEmpty {
                         func unit(_ d: Double) -> Double { min(max(d, 0), 1) }
                         let spread = cell.colorRange
-                        ink = Ink(unit(cell.ink.r + spread * r.signed()), unit(cell.ink.g + spread * r.signed()), unit(cell.ink.b + spread * r.signed()),
-                                  unit(cell.ink.a + cell.alphaRange * r.signed() + cell.alphaSpeed * age))
+                        ink = Ink(unit(baseInk.r + spread * r.signed()), unit(baseInk.g + spread * r.signed()), unit(baseInk.b + spread * r.signed()),
+                                  unit(baseInk.a + cell.alphaRange * r.signed() + cell.alphaSpeed * age))
                     }
                     guard scale > 0, ink.a > 0.001 else { continue }
                     sparks.append(Spark(x: cx + spot.x * w + cos(angle) * speed * age + cell.ax * age * age / 2,

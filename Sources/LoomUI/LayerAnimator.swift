@@ -1,6 +1,7 @@
-import AppKit
+import Foundation
 import LoomCoreAnimation
 import LoomCoreAnimationCA
+import LoomCore
 
 @MainActor public final class LoomLayerAnimator {
     private let frames: LoomScreenFrames
@@ -9,7 +10,7 @@ import LoomCoreAnimationCA
     private let timeline: LoomAnimationTimeline
     private var link: LoomFrameLink?
 
-    public init(frames: LoomScreenFrames = .shared, now: @escaping () -> Double = CACurrentMediaTime) {
+    public init(frames: LoomScreenFrames = .shared, now: @escaping () -> Double = { LoomHostClock.now }) {
         self.frames = frames
         self.now = now
         let renderer = LoomQuartzRenderer()
@@ -28,9 +29,8 @@ import LoomCoreAnimationCA
 
     public var isRunning: Bool { timeline.hasAnimations }
 
-    public func bind(_ target: CALayer) -> LoomAnimationLayer {
-        let state = LoomLayerState(positionX: target.position.x, positionY: target.position.y, opacity: Double(target.opacity))
-        let layer = timeline.makeLayer(state)
+    public func bind(_ target: LoomHostLayer) -> LoomAnimationLayer {
+        let layer = timeline.makeLayer(renderer.state(of: target))
         if let previous = renderer.bind(layer, to: target) {
             timeline.remove(previous)
         }
