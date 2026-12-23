@@ -159,30 +159,14 @@ struct Parser {
                 next()
                 let l = loc
                 let name = try ident()
-                try expect("(")
-                var args: [(String?, ExprAST)] = []
-                while !isSymbol(")") {
-                    var label: String? = nil
-                    if case let .ident(n) = tok.kind, isSymbol(":", at: 1) { label = n; next(); next() }
-                    args.append((label, try expr()))
-                    if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-                }
-                next()
+                let args = try argList()
                 guard !f.voxels.contains(where: { $0.name == name }) else { throw CompileError(message: "voxels \(name) is declared twice", line: l.line, column: l.column) }
                 f.voxels.append((name, args, l))
             } else if case let .ident(keyword) = tok.kind, Parser.gameAssetKeywords.contains(keyword), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("(", at: 2) {
                 next()
                 let l = loc
                 let name = try ident()
-                try expect("(")
-                var args: [(String?, ExprAST)] = []
-                while !isSymbol(")") {
-                    var label: String? = nil
-                    if case let .ident(n) = tok.kind, isSymbol(":", at: 1) { label = n; next(); next() }
-                    args.append((label, try expr()))
-                    if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-                }
-                next()
+                let args = try argList()
                 guard !f.gameAssets.contains(where: { $0.keyword == keyword && $0.name == name }) else { throw CompileError(message: "\(keyword) \(name) is declared twice", line: l.line, column: l.column) }
                 f.gameAssets.append((keyword, name, args, l))
             } else if isIdent("import") {
@@ -632,9 +616,10 @@ struct Parser {
     }
 
     private mutating func argument() throws -> Arg {
+        let l = loc
         let label = consumeArgumentLabel()
         let value: ArgValue = isSymbol("{") && !isSymbol("...", at: 1) ? .action(try actionBlock()) : .expr(try expr())
-        return Arg(label: label, value: value)
+        return Arg(label: label, value: value, loc: l)
     }
 
     mutating func actionBlock() throws -> [StmtAST] {

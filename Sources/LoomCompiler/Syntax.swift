@@ -593,6 +593,7 @@ enum ArgValue {
 struct Arg {
     var label: String?
     var value: ArgValue
+    var loc: Location? = nil
 }
 
 struct Modifier {
@@ -657,8 +658,8 @@ struct FileAST {
     var functions: [PureFunction] = []
     var actionFunctions: [String: ActionFuncAST] = [:]
     var actionReadings: [String: ActionFuncAST] = [:]
-    var voxels: [(name: String, args: [(String?, ExprAST)], loc: Location)] = []
-    var gameAssets: [(keyword: String, name: String, args: [(String?, ExprAST)], loc: Location)] = []
+    var voxels: [(name: String, args: [Arg], loc: Location)] = []
+    var gameAssets: [(keyword: String, name: String, args: [Arg], loc: Location)] = []
     var roots: [ViewAST] = []
 }
 
