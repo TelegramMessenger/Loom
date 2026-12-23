@@ -691,6 +691,9 @@ final class GPUIMirror {
             case var .text(run) where depth == 0:
                 run.rect = run.rect.offsetBy(dx: shift.x, dy: shift.y)
                 items.append(.text(run))
+            case var .ring(ring) where depth == 0:
+                ring.rect = ring.rect.offsetBy(dx: shift.x, dy: shift.y)
+                items.append(.ring(ring))
             case var .gradient(gradient) where depth == 0:
                 gradient.rect = gradient.rect.offsetBy(dx: shift.x, dy: shift.y)
                 items.append(.gradient(gradient))
