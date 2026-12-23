@@ -645,6 +645,7 @@ public final class LoomMenuPresenter {
         let parentRow: Int?
         var source: AnyObject?
         var loading: Int?
+        var loadRevision = 0
         var selected: Int?
         var hovered: Int?
         var submenuTimer: Timer?
@@ -1418,9 +1419,12 @@ public final class LoomMenuPresenter {
         if entry.submenu.isEmpty {
             guard let load = entry.loadSubmenu, level.loading != row else { return }
             level.loading = row
+            level.loadRevision &+= 1
+            let request = level.loadRevision
             let revision = keyboardRevision
             load { [weak self, weak level, title = entry.title, weak source = entry.source] entries in
-                guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }) else { return }
+                guard let self, let level, !self.isClosed, level.loadRevision == request, level.loading == row,
+                      self.levels.contains(where: { $0 === level }) else { return }
                 level.loading = nil
                 guard !entries.isEmpty, row < level.entries.count, level.entries[row].opensSubmenu(titled: title, from: source) else { return }
                 level.entries[row].submenu = entries
