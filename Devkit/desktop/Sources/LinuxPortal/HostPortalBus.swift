@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus {
     private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
 
     private static let lock = NSLock()
@@ -21,6 +21,8 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var losses: [UInt32: () -> Void] = [:]
     private var readers: [UInt32: (PortalAppearanceSnapshot?) -> Void] = [:]
     private var observers: [UInt32: (PortalAppearanceSignal) -> Void] = [:]
+    private var networkReaders: [UInt32: (PortalNetworkStatus?) -> Void] = [:]
+    private var networkObservers: [UInt32: () -> Void] = [:]
     private var bindings: Listeners<PortalShortcutResponse> = [:]
     private var signals: [UInt32: (PortalShortcutSignal) -> Void] = [:]
     private var warnings: [UInt32: (UInt8) -> Void] = [:]
@@ -147,6 +149,33 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     public func bind(session: String, shortcut: PortalShortcut, parent: String, token: String, reply: @escaping (String?) -> Void) {
         guard let id = expect(reply) else { return reply(nil) }
         loom_portal_bind_shortcut(id, session, shortcut.id, shortcut.description, shortcut.preferredTrigger ?? "", parent, token)
+    }
+
+    public func readNetworkStatus(_ reply: @escaping (PortalNetworkStatus?) -> Void) {
+        let id = lock.withLock {
+            let id = nextID()
+            networkReaders[id] = reply
+            return id
+        }
+        loom_portal_network(id) { id, known, available, metered, connectivity in
+            guard let bus = HostPortalBus.connected else { return }
+            let reply = bus.lock.withLock { bus.networkReaders.removeValue(forKey: id) }
+            reply?(known ? PortalNetworkStatus(isAvailable: available, isMetered: metered, connectivity: connectivity) : nil)
+            HostMainQueue.wake()
+        }
+    }
+
+    public func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation {
+        guard loom_portal_network_observe({
+            guard let bus = HostPortalBus.connected else { return }
+            bus.lock.withLock { Array(bus.networkObservers.values) }.forEach { $0() }
+        }) else { return PlatformBlockObservation {} }
+        let id = lock.withLock {
+            let id = nextID()
+            networkObservers[id] = handler
+            return id
+        }
+        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.networkObservers[id] = nil } }
     }
 
     public func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) {

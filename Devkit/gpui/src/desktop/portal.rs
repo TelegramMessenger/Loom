@@ -16,6 +16,7 @@ use zbus::{
 };
 
 mod location;
+mod network;
 mod settings;
 mod shortcuts;
 
@@ -69,6 +70,9 @@ struct Portal {
     connection: Connection,
     event: Event,
     owner: String,
+    owner_generation: u64,
+    network_signals: bool,
+    network_changed: Option<extern "C" fn()>,
     pending: HashMap<NonZeroU32, Reply>,
     options: HashMap<String, Value<'static>>,
     filters: Vec<Filter>,
@@ -117,6 +121,12 @@ fn list(event: Event, shortcuts: &[Shortcut]) {
         if let Some(trigger) = &shortcut.trigger {
             emit(event, 9, 0, 0, trigger);
         }
+    }
+}
+
+fn network_changed() {
+    if let Some(changed) = portal(|p| p.network_changed).flatten() {
+        changed();
     }
 }
 
@@ -183,19 +193,28 @@ fn receive(event: Event, located: Located, message: &Message) {
                     emit(event, 13, 0, level.into(), "");
                 }
             }
+            (Some(network::INTERFACE), Some("changed")) if genuine && path == PATH && message.body().is_empty() => {
+                network_changed();
+            }
             (Some(BUS), Some("NameOwnerChanged")) if sender == BUS => {
                 let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
                     return;
                 };
                 if name == SERVICE {
                     let started = !new.is_empty();
-                    portal(|p| p.owner = new);
+                    portal(|p| {
+                        if !old.is_empty() {
+                            p.owner_generation = p.owner_generation.wrapping_add(1);
+                        }
+                        p.owner = new;
+                    });
                     if !old.is_empty() {
                         emit(event, 4, 0, 0, "");
                     }
                     if started {
                         emit(event, 7, 0, 0, "");
                     }
+                    network_changed();
                 }
             }
             _ => {}
@@ -223,9 +242,14 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
+    let rule = format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{}',member='changed'", network::INTERFACE);
+    let network_signals = rule.as_str().try_into().is_ok_and(|rule| bus.add_match_rule(rule).is_ok());
     let owner = bus.get_name_owner(SERVICE.try_into()?).map(|name| name.to_string()).unwrap_or_default();
     let name = connection.unique_name().map(|name| name.to_string()).unwrap_or_default();
-    *lock() = Some(Portal { connection, event, owner, pending: HashMap::new(), options: HashMap::new(), filters: Vec::new() });
+    *lock() = Some(Portal {
+        connection, event, owner, owner_generation: 0, network_signals, network_changed: None,
+        pending: HashMap::new(), options: HashMap::new(), filters: Vec::new(),
+    });
     emit(event, 0, 0, 0, &name);
     thread::Builder::new().name("loom-portal".into()).spawn(move || {
         for message in messages {
@@ -234,7 +258,10 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
                 Err(_) => break,
             }
         }
-        lock().take();
+        let changed = lock().take().and_then(|p| p.network_changed);
+        if let Some(changed) = changed {
+            changed();
+        }
         emit(event, 4, 1, 0, "");
     })?;
     Ok(())
@@ -327,6 +354,29 @@ fn request(reply: Reply, interface: &str, member: &str, body: &(impl serde::Seri
     if let Some(Some(event)) = failed {
         reply.finish(event, None);
     }
+}
+
+#[ffi_export]
+pub fn loom_portal_network(id: u32, callback: extern "C" fn(u32, bool, bool, bool, u32)) {
+    let Some((connection, generation)) = portal(|p| (p.connection.inner().clone(), p.owner_generation)) else {
+        return callback(id, false, false, false, 0);
+    };
+    let executor = connection.executor().clone();
+    executor.spawn(async move {
+        let status = network::status(&connection, generation).await;
+        let (available, metered, connectivity) = status.unwrap_or_default();
+        callback(id, status.is_some(), available, metered, connectivity);
+    }, "loom network status").detach();
+}
+
+#[ffi_export]
+pub fn loom_portal_network_observe(changed: extern "C" fn()) -> bool {
+    portal(|p| {
+        if p.network_signals {
+            p.network_changed = Some(changed);
+        }
+        p.network_signals
+    }).unwrap_or(false)
 }
 
 #[ffi_export]
