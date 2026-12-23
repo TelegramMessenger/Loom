@@ -256,20 +256,22 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try still.paint(3, ["on": .bool(true)]).wake)
     }
 
-    func testBorderSidesGrowWhileTheSameSidesAreShown() throws {
-        func sides(_ border: String) throws -> [Insets] {
+    func testABorderGrowsAndChangesSides() throws {
+        func sides(_ border: String) throws -> [CGRect]? {
             let stage = try box(border + #".animation(duration: 1, curve: "linear")"#)
             _ = try stage.paint(2)
             _ = try stage.paint(3, ["on": .bool(true)])
             let middle = try stage.paint(3.5), end = try stage.paint(4.1)
-            XCTAssertEqual(middle.wake != nil, middle.look.sides != end.look.sides)
+            XCTAssertEqual(middle.wake != nil, middle.look.sides != nil)
             XCTAssertNil(end.wake)
-            return [middle.look.sides, end.look.sides]
+            XCTAssertNil(end.look.sides)
+            return middle.look.sides
         }
-        XCTAssertEqual(try sides(##".border("#000000", top: on ? 60 : 4, leading: 2)"##),
-                       [Insets(top: 32, leading: 2, bottom: 0, trailing: 0), Insets(top: 60, leading: 2, bottom: 0, trailing: 0)])
-        let switched = Insets(top: 0, leading: 0, bottom: 8, trailing: 0)
-        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, bottom: on ? 8 : 0)"##), [switched, switched])
+        func strip(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 20 : 4, leading: 2)"##), [strip(0, 0, 40, 12), strip(0, 12, 2, 28)])
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, bottom: on ? 8 : 0)"##), [strip(0, 16, 40, 6)])
+        XCTAssertEqual(try sides(##".border("#000000", top: on ? 0 : 4, leading: on ? 0 : 2, bottom: on ? 4 : 0, trailing: on ? 2 : 0)"##), [strip(0, 18, 40, 4), strip(19, 2, 2, 36)])
+        XCTAssertNil(try sides(##".border("#000000", top: 4, bottom: on ? 8 : 0)"##))
     }
 
     func testAShadowMovesGrowsAndFades() throws {
@@ -842,6 +844,7 @@ final class AnimationTests: XCTestCase {
             Path(on ? (more ? "M0 0 L10 20" : "M0 0 L10 10") : "M0 0 L10 5").border("#000000", 2).frame(width: 100, height: 100).id("fitted")
             Rect().fill("#ffffff").frame(width: 40, height: 40).border("#000000", top: on ? (more ? 30 : 20) : 4)
                 .shadow(color: "#000000", radius: on ? (more ? 20 : 12) : 4, x: on ? (more ? 16 : 8) : 0, y: 0, opacity: on ? (more ? 1 : 0.75) : 0.25).id("box")
+            Rect().frame(width: 40, height: 40).border("#000000", top: on ? 20 : 4, bottom: more ? 8 : 0).id("switched")
         }.fillWidth().fillHeight()
         """)
         func look(_ id: String) throws -> Shown { stage.painter.shown(try XCTUnwrap(stage.find(id))).look }
@@ -854,8 +857,10 @@ final class AnimationTests: XCTestCase {
         for (more, ends, line, fitted) in steps {
             let box = try stage.paint(1.5, ["more": .bool(more)]), shadow = try XCTUnwrap(box.look.shadow)
             XCTAssertNotNil(box.wake)
+            XCTAssertEqual(try look("switched").sides == nil, more)
             let stroke = try XCTUnwrap(look("line").pathStroke)
-            let values: [Double] = [Double(box.look.sides.top), Double(shadow.radius), Double(shadow.offset.width), Double(shadow.opacity), stroke.end]
+            let side = try XCTUnwrap(box.look.sides?.first)
+            let values: [Double] = [Double(side.height), Double(shadow.radius), Double(shadow.offset.width), Double(shadow.opacity), stroke.end]
             let starts: [Double] = [4, 4, 0, 0.25, 0.25]
             for index in starts.indices { XCTAssertEqual(values[index], part(starts[index], ends[index]), accuracy: 1e-5) }
             let outlines: [String: [Double]] = ["line": [0, 0, part(0, line), part(40, 0)], "fitted": (0..<4).map { part(fitted[$0], fitted[$0 + 4]) }]
@@ -867,7 +872,8 @@ final class AnimationTests: XCTestCase {
         }
         let last = try stage.paint(2)
         XCTAssertNil(last.wake)
-        XCTAssertEqual([last.look.sides.top, last.look.shadow?.radius], [30, 20])
+        XCTAssertNil(last.look.sides)
+        XCTAssertEqual(last.look.shadow?.radius, 20)
         XCTAssertNil(try look("line").pathFrame)
         XCTAssertNil(try look("line").pathStroke)
     }
@@ -1180,12 +1186,12 @@ final class AnimationTests: XCTestCase {
         } }.fillWidth().fillHeight()
         """)
         var from = 0.0
-        let updates: [(String, Double, Double, CGFloat, CGFloat, Float)] = [("on", 1, 20, 8, 12, 0.75), ("more", 1.5, 40, 12, 20, 1)]
-        for (name, time, to, side, radius, opacity) in updates {
+        let updates: [(String, Double, Double, CGFloat, Float)] = [("on", 1, 20, 12, 0.75), ("more", 1.5, 40, 20, 1)]
+        for (name, time, to, radius, opacity) in updates {
             XCTAssertNotNil(stage.draw(time, [name: .bool(true)]))
             let look = try stage.paint(time + 0.25).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
             XCTAssertEqual(Double(look.frame.minY), from + (to - from) * eased(0.25), accuracy: 1e-6)
-            XCTAssertEqual(look.sides.top, side)
+            XCTAssertNil(look.sides)
             XCTAssertEqual(look.shadow?.radius, radius)
             XCTAssertEqual(look.shadow?.opacity, opacity)
             XCTAssertNil(line.pathFrame)

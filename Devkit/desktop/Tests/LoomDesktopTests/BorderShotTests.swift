@@ -19,11 +19,11 @@ final class BorderShotTests: XCTestCase {
         XCTAssertEqual(fallback.topTrailing, 2)
     }
 
-    private func shot(_ source: String) throws -> Data {
+    private func shot(_ source: String, _ steps: String...) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 50), state: [:])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["border.loom", "--scale", "1", "--shot", file.path])))
+        XCTAssertTrue(try Desktop.run(screen, Options(["border.loom", "--scale", "1"] + steps + ["--shot", file.path])))
         return try Data(contentsOf: file)
     }
 
@@ -37,6 +37,8 @@ final class BorderShotTests: XCTestCase {
         let filled = try sides("top: 50")
         XCTAssertEqual(try sides("top: 34, bottom: 36, leading: 80, trailing: 80"), filled)
         XCTAssertEqual(try sides("leading: 80, trailing: 80"), filled)
+        let moving = "state on = false\n\(box).border(\"#000000\", opacity: 0.5, top: 34, bottom: 36, leading: on ? 80 : 60).animation(duration: 10).pressOpacity(1).onTap { on = true }"
+        XCTAssertEqual(try shot(moving, "--click", "60,25", "--wait", "5"), filled)
         XCTAssertNotEqual(frame, filled)
     }
 

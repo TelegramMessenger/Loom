@@ -19,6 +19,7 @@ struct BoxShadow {
 enum BoxEdge {
     case line(Double, dash: [Double], phase: Double, trim: StrokeTrim?)
     case sides(Insets, clipped: Bool)
+    case moving([CGRect], clipped: Bool)
 
     static func hasStrokeBorder(_ e: Element) -> Bool {
         let s = e.style
@@ -38,7 +39,7 @@ enum BoxEdge {
     init?(_ e: Element, _ shown: Moving? = nil) {
         let s = e.style
         if s.borderSides.fields != nil {
-            self = .sides(shown?.sides ?? Insets(borderSides: s.borderSides), clipped: s.clip)
+            self = shown?.sides.map { BoxEdge.moving($0, clipped: s.clip) } ?? .sides(Insets(borderSides: s.borderSides), clipped: s.clip)
             return
         }
         let width = shown?.border ?? Double(s.borderWidth)
@@ -51,6 +52,9 @@ enum BoxEdge {
     }
 
     func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ ink: Ink) {
+        func inside(_ clipped: Bool, _ paint: (Canvas) -> Void) {
+            if clipped, !radii.isZero { c.clipping(bounds, radii, paint) } else { paint(c) }
+        }
         switch self {
         case let .line(width, dash, phase, trim):
             if trim != nil || (phase != 0 && dash.contains { $0 > 0 }) {
@@ -61,10 +65,11 @@ enum BoxEdge {
         case let .sides(sides, clipped):
             let top = min(bounds.height, sides.top), leading = min(bounds.width, sides.leading)
             let fitted = Insets(top: top, leading: leading, bottom: min(bounds.height - top, sides.bottom), trailing: min(bounds.width - leading, sides.trailing))
-            func paint(_ canvas: Canvas) {
+            inside(clipped) { canvas in
                 for rect in fitted.borderRects(in: bounds.size) { canvas.fill(rect, ink) }
             }
-            if clipped, !radii.isZero { c.clipping(bounds, radii, paint) } else { paint(c) }
+        case let .moving(rects, clipped):
+            inside(clipped) { $0.fill(rects.map { $0.intersection(bounds) }, ink) }
         }
     }
 }
