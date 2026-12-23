@@ -35,4 +35,34 @@ final class LazyRowRecycleAppearanceTests: XCTestCase {
         XCTAssertGreaterThan(numbers("shown").count, first.count)
         XCTAssertEqual(numbers("gone"), first)
     }
+
+    func testAViewRemovedByItsConditionReportsItsOwnItemWhenItsRowIsReused() throws {
+        let source = """
+        state items = []
+        state playing = 3
+        state stopped = []
+        ScrollView {
+            List {
+                for it in items key it.id {
+                    VStack(spacing: 0) {
+                        Rect().frame(height: 40)
+                        if playing == it.id { Rect().frame(height: 4).onDisappear { stopped.append(it.id) } }
+                    }
+                }
+            }
+        }
+        """
+        let items = (0..<200).map { Value.record(["id": .int($0)]) }
+        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), state: ["items": .list(items)],
+                                        measurer: FixedMeasurer(), trust: .app, visibleRowsOnly: true)
+        let runtime = session.runtime
+        let viewport = CGSize(width: 100, height: 200)
+        let root = session.layout(in: viewport)
+        _ = session.runAppearanceHandlers()
+        root.scrollOffset.y = 4_000
+        runtime.set("playing", .null)
+        _ = session.layout(in: viewport)
+        _ = session.runAppearanceHandlers()
+        XCTAssertEqual(runtime.value(of: "stopped"), .list([.int(3)]))
+    }
 }

@@ -690,6 +690,16 @@ public final class Element {
         get { storedHitFlags & Element.heldLayoutBit != 0 }
         set { storedHitFlags = newValue ? storedHitFlags | Element.heldLayoutBit : storedHitFlags & ~Element.heldLayoutBit }
     }
+    static let keepsScopeBit: UInt8 = 0x80
+    var keepsScope: Bool { storedHitFlags & Element.keepsScopeBit != 0 }
+
+    func keepRowScopes() {
+        var next: Element? = self
+        while let e = next {
+            if e.parent?.isLazy == true { e.storedHitFlags |= Element.keepsScopeBit }
+            next = e.parent
+        }
+    }
     public var rightToLeft: Bool { storedDirection & Element.directionRTL != 0 }
     public var mirroredInParent: Bool { storedDirection & Element.directionMirrored != 0 }
     public internal(set) var styleStamp: UInt32 {
@@ -1965,7 +1975,7 @@ public final class LoomRuntime {
     private func parkLazyRow(_ row: Element, list: Element) {
         let count = removeCounting(row)
         dropGeometryTargets(in: row)
-        guard !document.hasAppearanceHandlers || !handlesAppearance(row) else { return }
+        guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
         guard !runsExclusiveAction(row) else { return }
         let id = ObjectIdentifier(list)
         let structure = rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
@@ -6033,6 +6043,7 @@ public final class LoomRuntime {
             let node = nodes[Int(e.node)]
             let cond = structuralValue(e, node, .condition).isTruthy
             if e.key != .bool(cond) {
+                if document.hasAppearanceHandlers, e.children.contains(where: handlesAppearance) { e.keepRowScopes() }
                 for c in e.children { remove(c) }
                 let savedLocal = localPatchLocal
                 localPatchLocal = -1
