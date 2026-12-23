@@ -162,6 +162,7 @@ final class LayoutBoundaryTests: XCTestCase {
         }.frame(width: 300)
         """)
         let runtime = LoomRuntime(document: document)
+        runtime.realize(try XCTUnwrap(runtime.lazyForEaches.first), row: 0)
         LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
         func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
         XCTAssertEqual(try size("button"), CGSize(width: 1, height: 30))
@@ -228,7 +229,7 @@ final class LayoutBoundaryTests: XCTestCase {
         LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 100, height: 200))
         func frame(_ id: String) throws -> CGRect { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame }
         XCTAssertEqual(try frame("note").size, CGSize(width: 200, height: 17))
-        XCTAssertEqual(try frame("after").minY, 17)
+        XCTAssertEqual(try frame("after").minY, try frame("note").maxY)
     }
 
     func testPixelSharesSplitFreeSpaceAtDevicePixels() throws {
