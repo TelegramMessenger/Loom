@@ -16,11 +16,10 @@ final class LinearRaster3DTests: XCTestCase {
 
         init(_ source: String, pictures: [String: ScenePicture3D] = [:], trust: LoomTrust = .app, model: Model3DAsset? = nil) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
-            var find: (String) -> ScenePicture3D? = { _ in nil }
-            driver = SceneDriver3D(trust: trust, picture: { find($0) })
+            driver = SceneDriver3D(trust: trust)
             if let model { driver.scene.modelResolver = { _, _ in model } }
             self.pictures = pictures
-            find = { [unowned self] name in
+            driver.picture = { [unowned self] name in
                 self.asked.append(name)
                 return self.pictures[name]
             }
