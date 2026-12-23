@@ -247,4 +247,32 @@ final class MultilineTextFieldTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "seen"), .string("Ann"))
         XCTAssertEqual(editor.string, "Ann")
     }
+
+    func testLineBreaksPastedIntoAOneLineFieldBecomeSpaces() throws {
+        let view = try make(lines: 1, source: """
+        state name = ""
+        state pin = ""
+        state note = ""
+        VStack {
+            TextField("Name", text: $name).id("name")
+            TextField("PIN", text: $pin).secure().allow("[0-9]").id("pin")
+            TextField("Note", text: $note).lineLimit(3).id("note")
+        }
+        """)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        func paste(_ text: String, into id: String) throws {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            XCTAssertTrue(view.focusField(id: id))
+            let field = try XCTUnwrap(view.textInputResponder(id: id) as? NSTextField)
+            _ = try XCTUnwrap(field.currentEditor() as? NSTextView).readSelection(from: pasteboard, type: .string)
+        }
+        try paste("Anna\r\nMaria\n", into: "name")
+        XCTAssertEqual(view.runtime.value(of: "name"), .string("Anna Maria"))
+        try paste("1234\n", into: "pin")
+        XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
+        try paste("one\ntwo", into: "note")
+        XCTAssertEqual(view.runtime.value(of: "note"), .string("one\ntwo"))
+    }
 }
