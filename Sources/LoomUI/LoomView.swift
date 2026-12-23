@@ -895,6 +895,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public let models: LoomModelAssetSource?
     public var sounds: LoomAudioAssetSource?
 
+    public var spatialAudioSources: [LoomSpatialAudioSource] {
+        plugins.compactMap { $0 as? LoomSpatialAudioSource }
+    }
+
     public var images: LoomImageSource? {
         didSet {
             guard images !== oldValue else { return }
@@ -2121,7 +2125,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         runtime.mergeLazyRowRemovals(into: &removed)
         if runtime.hasGeometryBindings {
             var passes = 0
-            while passes < 2, publishGeometry(guardsOscillation: true) {
+            while passes < 2, publishSettlingGeometry() {
                 passes += 1
                 let again = flushRuntime()
                 scheduled = runtime.hasPendingChanges
@@ -2279,6 +2283,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         metrics.measures = layoutEngine.measureCount
         anchoredPopover?.refreshAnchor()
         onUpdate?(metrics)
+    }
+
+    @discardableResult
+    func publishSettlingGeometry() -> Bool {
+        runtime.publishGeometry(feedback: .heldFor(seconds: 0.25, now: ProcessInfo.processInfo.systemUptime))
     }
 
     private func realizeRevealedRows() {
@@ -6407,7 +6416,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if e.kind.isScroll {
             checkLoadMore(scrolled: e)
         }
-        let publishedGeometry = runtime.hasGeometryBindings && publishGeometry(scrolled: e)
+        let publishedGeometry = runtime.publishGeometry(scrolled: e)
         if coalescesListScrollUpdates {
             if e.kind == .scroll, !publishedGeometry, scrollWithinListWindow(e) {
                 scrollAppliedWithinListWindow = true

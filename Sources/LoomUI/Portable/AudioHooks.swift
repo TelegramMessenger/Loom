@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-import LoomSIMD
 
 public protocol LoomAudioAssetSource: AnyObject {
     var audioAssetScope: String { get }
@@ -30,10 +29,4 @@ public protocol LoomSpatialAudioSource: AnyObject {
     func spatialContains(_ element: Element) -> Bool
     func spatialPosition(of element: Element) -> SIMD3<Float>?
     func spatialListener() -> LoomAudioListener?
-}
-
-extension LoomView {
-    public var spatialAudioSources: [LoomSpatialAudioSource] {
-        plugins.compactMap { $0 as? LoomSpatialAudioSource }
-    }
 }

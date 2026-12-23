@@ -197,7 +197,7 @@ final class Screen: LoomRuntimeDelegate {
             }
         }
         for _ in 0..<4 {
-            let appeared = session.runAppearanceHandlers(), measured = measure()
+            let appeared = session.runAppearanceHandlers(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
             guard appeared || measured else { break }
             root = session.layout(in: size)
         }
@@ -244,51 +244,6 @@ final class Screen: LoomRuntimeDelegate {
 
     private var keptElements: [Element] {
         [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, hoverTarget].compactMap { $0 } + dropTargets
-    }
-
-    private func measure() -> Bool {
-        var changed = false
-        var events: [(Element, Int32, Value)] = []
-        for target in runtime.geometryTargets {
-            guard let e = target.element, !e.style.hidden, e.parent != nil || e === runtime.root else { continue }
-            let offset = Value.double(Double(e.kind == .hscroll ? e.scrollOffset.x : e.scrollOffset.y))
-            var wrote = false
-            if let slot = e.style.scrollBinding, runtime.set(slot: Int(slot), offset) { wrote = true }
-            if let slot = e.style.geometryBinding {
-                let origin = place(e)
-                var fields: [String: Value] = ["width": number(e.frame.width), "height": number(e.frame.height), "rootX": number(origin.x), "rootY": number(origin.y)]
-                if e.kind.isScroll {
-                    fields.merge(["contentHeight": number(e.contentSize.height), "contentWidth": number(e.contentSize.width), "fromBottom": number(max(0, e.maxScrollOffset - e.scrollOffset.y)),
-                                  "fromTrailing": number(max(0, e.contentSize.width - e.frame.width - e.scrollOffset.x)), "x": number(e.scrollOffset.x), "y": number(e.scrollOffset.y)]) { $1 }
-                }
-                let value = Value.record(LoomRecord(fields))
-                if value == target.published {
-                    target.previous = .null
-                } else if value != target.previous {
-                    target.previous = target.published
-                    target.published = value
-                    wrote = runtime.set(slot: Int(slot), value) || wrote
-                }
-            }
-            guard wrote else { continue }
-            changed = true
-            if let action = e.style.onChange { events.append((e, action, e.kind.isScroll ? offset : target.published)) }
-        }
-        for (e, action, value) in events { runtime.perform(action: action, on: e, arguments: [value]) }
-        return changed
-    }
-
-    private func number(_ v: CGFloat) -> Value { v == v.rounded() && abs(v) < 1e15 ? .int(Int(v)) : .double(Double(v)) }
-
-    private func place(_ e: Element) -> CGPoint {
-        var p = e.frame.origin
-        var parent = e.layoutParent
-        while let x = parent {
-            p.x += x.frame.minX
-            p.y += x.frame.minY
-            parent = x.layoutParent
-        }
-        return p
     }
 
     private func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
