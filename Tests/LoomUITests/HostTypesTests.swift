@@ -123,6 +123,36 @@ final class HostTypesTests: XCTestCase {
         XCTAssertTrue(host.isRemoved)
     }
 
+    func testRemovingAViewWithoutALayerRemovesIt() {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 50, height: 50)), view = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        parent.addSubview(view)
+        var completed: [Bool] = []
+        performSubviewRemoval(view, animated: true) { completed.append($0) }
+        XCTAssertNil(view.layer)
+        XCTAssertNil(view.superview)
+        XCTAssertEqual(completed, [true])
+    }
+
+    func testAMoveCallsItsCompletionOnce() throws {
+        let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        effect.wantsLayer = true
+        let layer = try XCTUnwrap(effect.layer)
+        for _ in 0..<2 { layer.addSublayer(CALayer()) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(effect)
+        var moved = 0, forced = 0
+        effect._change(pos: NSPoint(x: 5, y: 0), animated: true, duration: 0.01) { _ in moved += 1 }
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(moved, 1)
+        effect._change(pos: NSPoint(x: 10, y: 0), animated: true, removeOnCompletion: false, duration: 0.01)
+        effect._change(pos: NSPoint(x: 15, y: 0), animated: false, duration: 0.01, forceAnimateIfHasAnimation: true) { _ in forced += 1 }
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(forced, 1)
+    }
+
     func testNamedTransitions() {
         XCTAssertFalse(ContainedViewLayoutTransition.named("linear", duration: nil).isAnimated)
         for (name, curve) in ["easeInOut": CAMediaTimingFunctionName.easeInEaseOut, "linear": .linear, "spring": .spring, "other": .easeOut] {

@@ -132,19 +132,20 @@ public extension LoomHost {
             completion?(true)
             return
         }
-        func animate(_ layer: CALayer) {
+        func animate(_ layer: CALayer, completion: ((Bool) -> Void)?) -> Bool {
             guard let origin = LoomViewChange.origin(frame.origin, animated: animated, keepsMoving: forceAnimateIfHasAnimation, isMoving: layer.animation(forKey: "position") != nil,
                                                      shown: { layer.presentation()?.frame.origin }) else {
                 layer.removeAnimation(forKey: "position")
-                return
+                return false
             }
             layer.animatePosition(from: origin, to: position, duration: duration, timingFunction: timingFunction, removeOnCompletion: removeOnCompletion, completion: completion)
+            return true
         }
         let layer = hostLayer
-        if drawsSystemMaterial { layer?.sublayers?.forEach(animate) }
-        if let layer { animate(layer) }
+        if drawsSystemMaterial { layer?.sublayers?.forEach { _ = animate($0, completion: nil) } }
+        let animates = layer.map { animate($0, completion: completion) } ?? false
         place(at: position)
-        if LoomViewChange.completesNow(animated: animated, hasLayer: layer != nil) { completion?(true) }
+        if !animates { completion?(true) }
     }
 
     func _change(size: CGSize, animated: Bool, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = .easeOut, completion: ((Bool) -> Void)? = nil) {
@@ -188,18 +189,21 @@ public extension LoomHost {
 }
 
 public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = .easeOut, scale: Bool = false, completed: ((Bool) -> Void)? = nil) {
-    if animated {
-        let layer = view.hostLayer
-        let from = layer?.presentation()?.opacity ?? layer?.opacity ?? 1
-        layer?.animateAlpha(from: CGFloat(from), to: 0, duration: duration, timingFunction: timingFunction, removeOnCompletion: false, completion: { [weak view] finish in
-            completed?(finish)
-            view?.removeFromSuperview()
-        })
-        if scale {
-            layer?.animateScaleCenter(from: 1, to: 0.01, duration: duration, removeOnCompletion: false, timingFunction: timingFunction)
-        }
-    } else {
+    guard animated else {
         view.removeFromSuperview()
+        return
+    }
+    guard let layer = view.hostLayer else {
+        completed?(true)
+        view.removeFromSuperview()
+        return
+    }
+    layer.animateAlpha(from: CGFloat(layer.presentation()?.opacity ?? layer.opacity), to: 0, duration: duration, timingFunction: timingFunction, removeOnCompletion: false) { [weak view] finish in
+        completed?(finish)
+        view?.removeFromSuperview()
+    }
+    if scale {
+        layer.animateScaleCenter(from: 1, to: 0.01, duration: duration, removeOnCompletion: false, timingFunction: timingFunction)
     }
 }
 
