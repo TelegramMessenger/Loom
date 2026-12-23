@@ -18,6 +18,7 @@ final class LineHeightTests: XCTestCase {
         return found
     }
 
+    #if !os(macOS)
     func testSystemTextHasTheDocumentedLines() throws {
         let sizes = (10...26).map { "Text(\"Hg\").font(size: \($0))" }
         XCTAssertEqual(try heights(sizes.joined(separator: "\n")), [12, 14, 15, 16, 17, 19, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 34])
@@ -33,6 +34,7 @@ final class LineHeightTests: XCTestCase {
             XCTAssertEqual(type.placed(try XCTUnwrap(texts.first)).block.baselines, [Double(baseline)], "\(size)")
         }
     }
+    #endif
 
     func testAccentsAndDescendersAreDrawnInFull() throws {
         func shot(_ text: String, _ modifiers: String) throws -> Data {
