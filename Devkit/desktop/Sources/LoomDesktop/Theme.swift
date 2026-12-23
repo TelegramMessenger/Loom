@@ -106,7 +106,7 @@ struct Palette {
     ]
 
     private static let derived: [(String, String)] = [
-        ("chatName", "text"), ("chatListHover", "highlight"), ("sidebar", "background"), ("sidebarSelected", "clear"), ("sidebarIcon", "text"), ("sidebarText", "text"),
+        ("link", "accent"), ("chatName", "text"), ("chatListHover", "highlight"), ("sidebar", "background"), ("sidebarSelected", "clear"), ("sidebarIcon", "text"), ("sidebarText", "text"),
         ("sidebarIconSelected", "accent"), ("sidebarTextSelected", "accent"), ("sidebarBadge", "accent"), ("sidebarBadgeMuted", "grayIcon"),
         ("searchField", "surface"), ("searchFieldFocused", "surface"), ("searchFieldBorder", "separator"), ("onlineDot", "accent"), ("accentIcon", "accent"), ("delivery", "accentIcon"), ("draftLabel", "red"),
         ("chatListService", "secondary"), ("chatListPreview", "secondary"), ("chatListDate", "secondary"), ("chatListArchiveName", "text"), ("sectionBar", "surface"), ("sectionBarText", "secondary"),
