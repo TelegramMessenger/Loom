@@ -1,5 +1,7 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 extension LoomView {
     static let cubeFollowKey = "loom.cube"
@@ -7,7 +9,7 @@ extension LoomView {
     static let cubeFollowSamples = 60
 
     static func cubeFace(of e: Element) -> (container: Element, index: Int, state: LoomCubeState)? {
-        guard let (parent, index) = Renderer.cubeFace(of: e), let state = LoomCubeState(parent.style.cube) else { return nil }
+        guard let (parent, index) = LoomCubeGeometry.face(of: e), let state = LoomCubeState(parent.style.cube) else { return nil }
         return (parent, index, state)
     }
 
@@ -24,7 +26,7 @@ extension LoomView {
         let frame = unposedFrameInRoot(face.container)
         let box = face.state.box.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame
         let state = face.state
-        let pose = { (progress: CGFloat) in self.nativeLayerTransform(state.transform(face: face.index, at: progress, in: box), view: view, layer: layer) }
+        let pose = { (progress: CGFloat) in self.nativeLayerTransform(CATransform3D(state.transform(face: face.index, at: progress, in: box)), view: view, layer: layer) }
         let transform = pose(state.progress)
         let opacity = state.faceOpacity(face.index, at: state.progress)
         CATransaction.begin()
@@ -69,5 +71,78 @@ extension LoomView {
         layer.transform = CATransform3DIdentity
         layer.opacity = 1
         CATransaction.commit()
+    }
+}
+
+extension Renderer {
+    static let cubeSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
+    static let cubeFadeCurve = CAMediaTimingFunction(name: .easeOut)
+
+    func applyCube(_ e: Element, _ l: LoomLayer) {
+        let id = ObjectIdentifier(l)
+        let previous = cubes[id]
+        guard let state = LoomCubeState(e.style.cube) else {
+            if previous != nil {
+                endCube(l)
+                for element in LoomCubeGeometry.faces(of: e) {
+                    guard let face = element.renderObject as? LoomLayer else { continue }
+                    face.transform = CATransform3DIdentity
+                    face.opacity = Float(element.style.opacity)
+                    face.isDoubleSided = !element.style.hidesBackface
+                }
+            }
+            return
+        }
+        let half = (state.box?.width ?? l.bounds.width) / 2
+        let offset = LoomCubeGeometry.boxOffset(state, center: CGPoint(x: l.bounds.midX, y: l.bounds.midY))
+        let settling = state.shouldSettle(from: previous)
+        let sublayer = CATransform3D(LoomCubeGeometry.pivoted(LoomCubeGeometry.sublayerTransform(progress: state.progress, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy))
+        if !CATransform3DEqualToTransform(l.sublayerTransform, sublayer) { l.sublayerTransform = sublayer }
+        if settling {
+            let from = previous ?? 0
+            cubeSettles[id] = from
+            let start = CATransform3D(LoomCubeGeometry.pivoted(LoomCubeGeometry.sublayerTransform(progress: from, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy))
+            let settle = CABasicAnimation(keyPath: "sublayerTransform")
+            settle.fromValue = NSValue(caTransform3D: start)
+            settle.toValue = NSValue(caTransform3D: sublayer)
+            settle.duration = 0.25
+            settle.timingFunction = Renderer.cubeSettleCurve
+            l.add(settle, forKey: "cube")
+        } else if !state.settle {
+            l.removeAnimation(forKey: "cube")
+        }
+        cubes[id] = state.progress
+        for (i, c) in LoomCubeGeometry.faces(of: e).enumerated() {
+            if let face = c.renderObject as? LoomLayer { applyCubeFace(index: i, face, state, animated: settling, from: previous) }
+        }
+    }
+
+    func endCube(_ l: LoomLayer) {
+        cubes[ObjectIdentifier(l)] = nil
+        l.removeAnimation(forKey: "cube")
+        l.sublayerTransform = CATransform3DIdentity
+    }
+
+    func applyCubeFace(_ e: Element, _ l: LoomLayer) {
+        guard let (p, i) = LoomCubeGeometry.face(of: e), let state = LoomCubeState(p.style.cube) else { return }
+        applyCubeFace(index: i, l, state, animated: false, from: nil)
+    }
+
+    private func applyCubeFace(index: Int, _ l: LoomLayer, _ state: LoomCubeState, animated: Bool, from previous: CGFloat?) {
+        if l.isDoubleSided { l.isDoubleSided = false }
+        let offset = LoomCubeGeometry.boxOffset(state, center: l.position)
+        let t = CATransform3D(LoomCubeGeometry.pivoted(LoomCubeGeometry.faceTransform(index: index, width: state.box?.width ?? l.bounds.width, direction: state.direction), dx: offset.dx, dy: offset.dy))
+        let opacity = state.faceOpacity(index, at: state.progress)
+        if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
+        let from = previous.map { state.faceOpacity(index, at: $0) } ?? opacity
+        if l.modelOpacity != opacity { l.opacity = opacity }
+        if animated, from != opacity {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = from
+            fade.toValue = opacity
+            fade.duration = 0.25
+            fade.timingFunction = Renderer.cubeFadeCurve
+            l.add(fade, forKey: "cubeFade")
+        }
     }
 }
