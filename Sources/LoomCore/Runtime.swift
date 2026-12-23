@@ -1597,6 +1597,7 @@ public final class LoomRuntime {
     private final class OffMainSlotState {
         let lock = LoomUnfairLock()
         var shadow: Value = .null
+        var shadowSource: SourceToken?
         var synced = false
         var epoch: UInt64 = 0
         var inFlight = 0
@@ -2818,7 +2819,7 @@ public final class LoomRuntime {
         }
         let state = offMainHub().state(for: slot)
         state.lock.lock()
-        let base = state.synced ? state.shadow : nil
+        let base = state.synced && state.shadowSource === token ? state.shadow : nil
         let baseEpoch = state.epoch
         state.lock.unlock()
         var delivery = LoomSlotDelivery.full(value)
@@ -2832,6 +2833,7 @@ public final class LoomRuntime {
         let expected = state.epoch
         let dropValue = state.shadow
         state.shadow = value
+        state.shadowSource = token
         state.synced = true
         state.epoch &+= 1
         if state.epoch == 0 { state.epoch = 1 }
@@ -2887,16 +2889,14 @@ public final class LoomRuntime {
                 state.inFlight -= 1
                 state.lock.unlock()
             } else {
-                var resync: Value? = nil
                 state.lock.lock()
                 state.inFlight -= 1
-                if state.epoch == ticket {
-                    resync = state.shadow
-                    state.synced = true
-                }
+                let latest = state.epoch == ticket
+                let superseded = !latest && state.shadowSource === token
+                if latest { state.synced = true }
                 state.lock.unlock()
-                if let resync {
-                    changed = set(slot: slot, resync)
+                if !superseded {
+                    changed = set(slot: slot, value)
                     mainState.tickets[slot] = ticket
                 }
             }
