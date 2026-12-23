@@ -137,4 +137,66 @@ final class NavGridSweepTests: XCTestCase {
             }
         }
     }
+
+    func testFloodFillAndSearchVisitTheSameCellConnections() throws {
+        var state: UInt64 = 29
+        func next(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        var work = 0, expanded = 0, points = 0, connected = 0
+        for (columns, rows) in [(1, 40), (40, 2), (3, 17), (16, 16), (32, 24)] {
+            func makeGrid() -> LoomNavGrid { LoomNavGrid(originX: 0, originZ: 0, sizeX: Float(columns), sizeZ: Float(rows), cell: 1)! }
+            for _ in 0..<3 {
+                func shape(_ index: Int) -> LoomNavShape {
+                    let x = Float(next(columns * 16)) / 16, z = Float(next(rows * 16)) / 16
+                    if index % 3 == 0 { return LoomNavShape(circleX: x, z: z, radius: Float(1 + next(24)) / 16)! }
+                    return LoomNavShape(boxX: x, z: z, width: Float(1 + next(96)) / 16, depth: Float(1 + next(32)) / 16, degrees: Float(next(4) * 90))!
+                }
+                let blocked = (0..<max(3, columns * rows / 16)).map(shape), open = (0..<3).map(shape)
+                let grid = makeGrid(), reference = makeGrid()
+                grid.update(blocked: blocked, open: open)
+                reference.update(blocked: blocked, open: open)
+                for radius: Float in [0, 0.25] {
+                    let labels = componentLabels(reference, radius)
+                    let free = labels.indices.filter { labels[$0] >= 0 }
+                    guard !free.isEmpty else { continue }
+                    for _ in 0..<12 {
+                        let a = free[next(free.count)], b = free[next(free.count)]
+                        let from = grid.center(a), to = grid.center(b)
+                        let expected = labels[a] == labels[b] || clear(reference, from, to, radius)
+                        XCTAssertEqual(grid.reachable(from: from, to: to, radius: radius), expected)
+                        let path = try XCTUnwrap(grid.path(from: from, to: to, radius: radius))
+                        XCTAssertEqual(path.reached, expected)
+                        connected += expected ? 1 : 0
+                        expanded += grid.lastExpanded
+                        points += path.points.count
+                    }
+                }
+                work += grid.work
+            }
+        }
+        XCTAssertEqual([work, expanded, points, connected], [57957, 6678, 943, 264])
+    }
+
+    private func componentLabels(_ grid: LoomNavGrid, _ radius: Float) -> [Int] {
+        var labels = [Int](repeating: -1, count: grid.cellCount)
+        for seed in labels.indices where labels[seed] < 0 && grid.clearance[seed] >= radius {
+            labels[seed] = seed
+            var pending = [seed]
+            while let cell = pending.popLast() {
+                let x = cell % grid.columns, z = cell / grid.columns
+                for nz in max(0, z - 1)...min(grid.rows - 1, z + 1) {
+                    for nx in max(0, x - 1)...min(grid.columns - 1, x + 1) {
+                        let near = nz * grid.columns + nx
+                        guard labels[near] < 0,
+                              grid.segmentClear(grid.center(cell), grid.center(near), radius, grid.clearance[cell], grid.clearance[near]) else { continue }
+                        labels[near] = seed
+                        pending.append(near)
+                    }
+                }
+            }
+        }
+        return labels
+    }
 }
