@@ -212,8 +212,8 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     private func surrounded(_ keepingComposition: Bool) -> Range<Int> {
         let selection = edit.selection
-        guard keepingComposition, let marked = edit.marked else { return selection }
-        return min(selection.lowerBound, marked.lowerBound)..<max(selection.upperBound, marked.upperBound)
+        guard keepingComposition, let marked = edit.marked, marked.lowerBound <= selection.lowerBound, selection.upperBound <= marked.upperBound else { return selection }
+        return marked
     }
 
     private mutating func delete(_ before: Int, _ after: Int, _ session: UInt64?, around kept: Range<Int>, from: Int, to: Int) -> LoomFieldEditResult {

@@ -383,8 +383,8 @@ fn adjust_composing_for_delete(shared: &mut ImeShared, del_start: usize, del_end
 
 fn apply_shadow_delete(shared: &mut ImeShared, before: usize, after: usize, code_points: bool) {
     let (lo, hi) = selected_range(shared);
-    let (start, end) = composing_span(shared).unwrap_or((lo, hi));
-    delete_around_shadow(shared, (lo.min(start), hi.max(end)), before, after, code_points);
+    let kept = composing_span(shared).filter(|&(start, end)| start <= lo && hi <= end).unwrap_or((lo, hi));
+    delete_around_shadow(shared, kept, before, after, code_points);
 }
 
 fn delete_around_shadow(shared: &mut ImeShared, (lo, hi): (usize, usize), before: usize, after: usize, code_points: bool) {

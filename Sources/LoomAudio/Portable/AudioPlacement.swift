@@ -15,7 +15,7 @@ struct LoomAudioPlacement: Equatable {
         let distance = simd_length(SIMD2(offset.x, offset.y))
         let nearness = clamp(1 - distance / range, 0, 1)
         let smoothed = nearness * nearness * (3 - 2 * nearness)
-        attenuation = rolloff != 1 && smoothed > 0 ? pow(smoothed, max(0, rolloff)) : smoothed
+        attenuation = rolloff != 1 && rolloff > 0 ? pow(smoothed, rolloff) : smoothed
     }
 
     func point(around listener: SIMD3<Float>, forward: SIMD3<Float>, up: SIMD3<Float>) -> SIMD3<Float> {
