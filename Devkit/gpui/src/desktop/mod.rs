@@ -57,6 +57,8 @@ mod processes;
 mod protection;
 mod scroll;
 #[cfg(target_os = "linux")]
+mod search;
+#[cfg(target_os = "linux")]
 mod secrets;
 mod shade;
 mod shader;
