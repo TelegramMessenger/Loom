@@ -1,73 +1,6 @@
 import AppKit
 import LoomCore
 
-struct LoomLinearOptions: Equatable {
-    enum Align { case bottom, center, top }
-
-    var align: Align = .bottom
-    var round = false
-    var radius: CGFloat?
-    var minimum = false
-    var fetching: CGFloat = 0
-    var fetchingColor: Value = .null
-    var ranges: [Range<CGFloat>] = []
-    var preview: CGFloat?
-    var previewColor: Value = .null
-    var scrubber = ""
-    var live = true
-    var scrubUsesControlWidth = false
-
-    struct Playback: Equatable {
-        var duration: Double
-        var begin: Double?
-        var offset: Double
-        var speed: Float
-        var seek: Int?
-    }
-
-    init(_ v: Value) {
-        guard case let .record(r) = v else { return }
-        for (k, value) in r {
-            switch k {
-            case "align":
-                switch value.text {
-                case "center": align = .center
-                case "top": align = .top
-                default: align = .bottom
-                }
-            case "round": round = value.isTruthy
-            case "radius": radius = value.asDouble.map { CGFloat($0) }
-            case "minimum": minimum = value.isTruthy
-            case "fetching": fetching = value.asDouble.map { CGFloat($0) } ?? 0
-            case "fetchingColor": fetchingColor = value
-            case "preview": preview = value.asDouble.map { CGFloat($0) }
-            case "previewColor": previewColor = value
-            case "scrubber": scrubber = value.text
-            case "live": live = value.isTruthy
-            case "scrubUsesControlWidth": scrubUsesControlWidth = value.isTruthy
-            case "ranges":
-                ranges = (value.asList ?? []).compactMap { item in
-                    guard let pair = item.asList, pair.count == 2, let a = pair[0].asDouble, let b = pair[1].asDouble, a <= b else { return nil }
-                    return CGFloat(a)..<CGFloat(b)
-                }
-            default: break
-            }
-        }
-    }
-
-    private static let durationField = LoomFieldSite.make("duration")
-    private static let beginField = LoomFieldSite.make("begin")
-    private static let offsetField = LoomFieldSite.make("offset")
-    private static let speedField = LoomFieldSite.make("speed")
-    private static let seekField = LoomFieldSite.make("seek")
-
-    static func playback(_ v: Value) -> Playback? {
-        guard case let .record(p) = v, let duration = durationField.read(p).asDouble else { return nil }
-        return Playback(duration: duration, begin: beginField.read(p).asDouble, offset: offsetField.read(p).asDouble ?? 0, speed: Float(speedField.read(p).asDouble ?? 1), seek: seekField.read(p).asDouble.flatMap { Int(exactly: $0.rounded(.towardZero)) })
-    }
-
-}
-
 final class LoomLinearLayer: CALayer {
     var appliedFrame = CGRect(x: 0, y: 0, width: -1, height: -1)
     var appliedRadius: CGFloat = 0
@@ -96,18 +29,7 @@ final class LoomLinearBar {
     var scrubbing: CGFloat?
     var now: () -> CFTimeInterval = { CACurrentMediaTime() }
 
-    private struct Applied: Equatable {
-        let seek: Int?
-        let duration: Double
-        let begin: Double
-        let offset: Double
-        let speed: Float
-        let width: CGFloat
-        let scrubber: CGRect
-
-        func drift(from b: Applied) -> Double { (offset - b.offset) + (b.begin - begin) * Double(speed) }
-        var end: Double { begin + (duration - offset) / Double(speed) }
-    }
+    private typealias Applied = LoomLinearPlaybackTiming
     private var applied: Applied?
     private var appliedSource: LoomLinearOptions.Playback?
 
@@ -168,29 +90,19 @@ final class LoomLinearBar {
     }
 
     func containerFrame(in bounds: CGRect, scale: CGFloat) -> CGRect {
-        let w = bounds.width - insets.leading - insets.trailing
-        switch options.align {
-        case .bottom: return CGRect(x: insets.leading, y: bounds.height - height, width: w, height: height)
-        case .top: return CGRect(x: insets.leading, y: 0, width: w, height: height)
-        case .center: return CGRect(x: insets.leading, y: LoomLinearBar.floor((bounds.height - height) / 2, scale), width: w, height: height)
-        }
+        LoomLinearGeometry.containerFrame(in: bounds, insets: insets, height: height, align: options.align, scale: scale)
     }
 
     func fraction(atX x: CGFloat, bounds: CGRect, scale: CGFloat) -> CGFloat {
-        let c = containerFrame(in: bounds, scale: scale)
-        guard c.width > 0 else { return 0 }
-        return min(max(max(x - c.minX, 0) / c.width, 0), 1)
+        LoomLinearGeometry.fraction(atX: x, bounds: bounds, insets: insets, height: height, align: options.align, scale: scale)
     }
 
     func scrubFraction(atX x: CGFloat, bounds: CGRect, scale: CGFloat) -> Double {
-        guard options.scrubUsesControlWidth else { return Double(Float(fraction(atX: x, bounds: bounds, scale: scale))) }
-        guard bounds.width > 0 else { return 0 }
-        return Double(min(max((x - bounds.minX) / bounds.width, 0), 1))
+        LoomLinearGeometry.scrubFraction(atX: x, bounds: bounds, insets: insets, height: height, align: options.align, scale: scale, usesControlWidth: options.scrubUsesControlWidth)
     }
 
     static func floor(_ v: CGFloat, _ scale: CGFloat) -> CGFloat {
-        let s = max(1, scale)
-        return (v * s).rounded(.down) / s
+        LoomLinearGeometry.floor(v, scale)
     }
 
     private struct Paint: Equatable {
@@ -324,14 +236,12 @@ final class LoomLinearBar {
         }
         LoomLinearBar.set(container, c)
         LoomLinearBar.set(container, radius: options.round ? c.height / 2 : 0)
-        let width = LoomLinearBar.floor(max(c.width * value, options.minimum ? height : 0), scale)
+        let width = LoomLinearGeometry.progressWidth(containerWidth: c.width, value: value, minimum: options.minimum, height: height, scale: scale)
         let fetchWidth = LoomLinearBar.floor(c.width * options.fetching, scale)
         LoomLinearBar.set(fetchingLayer, CGRect(x: 0, y: 0, width: max(0, fetchWidth), height: max(0, height)))
         LoomLinearBar.set(fetchingLayer, radius: options.round ? height / 2 : 0)
         if !options.ranges.isEmpty || !rangeLayers.isEmpty {
-            var visibleCount = 0
-            for r in options.ranges where r.contains(value) { visibleCount += 1 }
-            let visible = visibleCount == options.ranges.count ? options.ranges : options.ranges.filter { $0.contains(value) }
+            let visible = LoomLinearGeometry.visibleRanges(options.ranges, value: value)
             while rangeLayers.count > visible.count { rangeLayers.removeLast().removeFromSuperlayer() }
             while rangeLayers.count < visible.count {
                 let l = LoomLinearBar.track()
@@ -400,12 +310,7 @@ final class LoomLinearBar {
     }
 
     private func keepsPlaybackLayout(from a: CGFloat, to b: CGFloat) -> Bool {
-        for r in options.ranges where r.contains(a) != r.contains(b) { return false }
-        if let preview = options.preview {
-            let p = min(max(preview.isNaN ? 0 : preview, 0), 1)
-            if (p <= min(max(a.isNaN ? 0 : a, 0), 1)) != (p <= min(max(b.isNaN ? 0 : b, 0), 1)) { return false }
-        }
-        return true
+        LoomLinearGeometry.keepsPlaybackLayout(ranges: options.ranges, preview: options.preview, from: a, to: b)
     }
 
     private func runAttached(at t: Double) -> Bool {
