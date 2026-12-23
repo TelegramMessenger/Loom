@@ -22,7 +22,7 @@ struct LoomGlyphAtlas {
         let location: Int
         let style: Int
         let ink: CGPoint
-        let pixels: (x: Int, y: Int, w: Int, h: Int)
+        let pixels: InkPixelBox
     }
 
     private static func style(_ run: CTRun) -> Int {
@@ -81,17 +81,15 @@ struct LoomGlyphAtlas {
                     probe.textPosition = .zero
                     let r = CTRunGetImageBounds(run, probe, glyphRange)
                     guard !r.isNull, r.width > 0, r.height > 0, r.width.isFinite, r.height.isFinite else { continue }
-                    let x0 = Int(((at.x + o.x + r.minX) * scale).rounded(.down)) - pad
-                    let x1 = Int(((at.x + o.x + r.maxX) * scale).rounded(.up)) + pad
-                    let y0 = Int(((at.y + o.y - r.maxY) * scale).rounded(.down)) - pad
-                    let y1 = Int(((at.y + o.y - r.minY) * scale).rounded(.up)) + pad
-                    clusters.append(Cluster(line: li, run: run, range: glyphRange, location: cluster.location, style: runStyle, ink: CGPoint(x: at.x + o.x + r.minX, y: at.y + o.y - r.maxY), pixels: (x0, y0, x1 - x0, y1 - y0)))
+                    let pixels = InkPixelBox(x: InkPixelSpan(from: (at.x + o.x + r.minX) * scale, to: (at.x + o.x + r.maxX) * scale, pad: pad),
+                                             y: InkPixelSpan(from: (at.y + o.y - r.maxY) * scale, to: (at.y + o.y - r.minY) * scale, pad: pad))
+                    clusters.append(Cluster(line: li, run: run, range: glyphRange, location: cluster.location, style: runStyle, ink: CGPoint(x: at.x + o.x + r.minX, y: at.y + o.y - r.maxY), pixels: pixels))
                     if clusters.count > limit { return .failed }
                 }
             }
         }
         guard !clusters.isEmpty else { return .empty }
-        let packing = GlyphPacking(count: clusters.count, limit: Self.side) { (clusters[$0].pixels.w, clusters[$0].pixels.h) }
+        let packing = GlyphPacking(count: clusters.count, limit: Self.side) { (clusters[$0].pixels.x.length, clusters[$0].pixels.y.length) }
         let cells = packing.cells, width = packing.width, height = packing.height
         guard width > 0, height > 0, width <= LoomGlyphAtlas.side, height <= LoomGlyphAtlas.side, let bitmap = LoomBitmap(width: width, height: height, space: space) else { return .failed }
         let ctx = bitmap.context
@@ -110,8 +108,8 @@ struct LoomGlyphAtlas {
             let cell = cells[k]
             let o = box.origins[c.line]
             ctx.saveGState()
-            ctx.clip(to: CGRect(x: cell.x, y: cell.y, width: c.pixels.w, height: c.pixels.h))
-            ctx.translateBy(x: CGFloat(cell.x - c.pixels.x), y: CGFloat(cell.y - c.pixels.y))
+            ctx.clip(to: CGRect(x: cell.x, y: cell.y, width: c.pixels.x.length, height: c.pixels.y.length))
+            ctx.translateBy(x: CGFloat(cell.x - c.pixels.x.start), y: CGFloat(cell.y - c.pixels.y.start))
             ctx.scaleBy(x: scale, y: scale)
             if hosted {
                 ctx.translateBy(x: at.x, y: at.y)
@@ -127,17 +125,15 @@ struct LoomGlyphAtlas {
             ctx.restoreGState()
         }
         guard let image = bitmap.makeImage() else { return .failed }
-        let w = CGFloat(width), hh = CGFloat(height)
         var glyphs: [TextMorphGlyph] = []
         glyphs.reserveCapacity(clusters.count)
         for (k, c) in clusters.enumerated() {
-            let cell = cells[k]
             glyphs.append(TextMorphGlyph(
                 location: c.location,
                 line: c.line,
                 ink: c.ink,
-                frame: CGRect(x: CGFloat(c.pixels.x) / scale, y: CGFloat(c.pixels.y) / scale, width: CGFloat(c.pixels.w) / scale, height: CGFloat(c.pixels.h) / scale),
-                cell: CGRect(x: CGFloat(cell.x) / w, y: CGFloat(cell.y) / hh, width: CGFloat(c.pixels.w) / w, height: CGFloat(c.pixels.h) / hh),
+                frame: c.pixels.frame(scale: scale),
+                cell: c.pixels.cell(at: cells[k], width: width, height: height),
                 style: c.style
             ))
         }

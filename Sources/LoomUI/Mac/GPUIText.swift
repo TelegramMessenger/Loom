@@ -52,9 +52,9 @@ final class GPUIGlyph {
 
     convenience init?(_ glyph: CGGlyph, box: CGRect, font: CTFont, scale: CGFloat, origin: CGPoint, ink: CGColor, smooth: Bool, colored: Bool) {
         guard !box.isEmpty, !box.isInfinite, max(box.width, box.height) * scale <= CGFloat(GPUIText.maximumGlyph) else { return nil }
-        let pad = 3
-        let left = Int((box.minX * scale + origin.x).rounded(.down)) - pad, bottom = Int((box.minY * scale + origin.y).rounded(.down)) - pad
-        let wide = Int((box.maxX * scale + origin.x).rounded(.up)) + pad - left, tall = Int((box.maxY * scale + origin.y).rounded(.up)) + pad - bottom
+        let across = InkPixelSpan(from: box.minX * scale + origin.x, to: box.maxX * scale + origin.x, pad: 3)
+        let up = InkPixelSpan(from: box.minY * scale + origin.y, to: box.maxY * scale + origin.y, pad: 3)
+        let left = across.start, bottom = up.start, wide = across.length, tall = up.length
         self.init(width: wide, height: tall, left: left, top: -tall - bottom, colored: colored, reusable: true) { context in
             context.translateBy(x: 0, y: CGFloat(tall))
             context.scaleBy(x: scale, y: -scale)

@@ -706,13 +706,9 @@ final class TextRasterizer {
         let o = TextLayer.outset
         let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: size), inset: inset, align: align)
         let pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
-        let minX = Int(((ink.minX + at.x + o.width) * scale).rounded(.down)) - pad
-        let maxX = Int(((ink.maxX + at.x + o.width) * scale).rounded(.up)) + pad
-        let minY = Int(((ink.minY + at.y + o.height) * scale).rounded(.down)) - pad
-        let maxY = Int(((ink.maxY + at.y + o.height) * scale).rounded(.up)) + pad
-        let mx = max(0, min(minX, pw - maxX)), my = max(0, min(minY, ph - maxY))
-        guard mx > 0 || my > 0, pw - 2 * mx > 0, ph - 2 * my > 0 else { return nil }
-        return (mx, my)
+        return InkPixelBox(x: InkPixelSpan(from: (ink.minX + at.x + o.width) * scale, to: (ink.maxX + at.x + o.width) * scale, pad: pad),
+                           y: InkPixelSpan(from: (ink.minY + at.y + o.height) * scale, to: (ink.maxY + at.y + o.height) * scale, pad: pad))
+            .margins(width: pw, height: ph)
     }
 
     static func raster(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
@@ -747,10 +743,7 @@ final class TextRasterizer {
         if LoomBitmap.rowBytes(pw) * ph < LoomBitmap.ownedLimit, let ink = box.ink(), !ink.isEmpty {
             let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
             let pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
-            let minY = Int(((ink.minY + at.y + o.height) * scale).rounded(.down)) - pad
-            let maxY = Int(((ink.maxY + at.y + o.height) * scale).rounded(.up)) + pad
-            let candidate = max(0, min(minY, ph - maxY))
-            if candidate > 0, ph - 2 * candidate > 0 { my = candidate }
+            my = InkPixelSpan(from: (ink.minY + at.y + o.height) * scale, to: (ink.maxY + at.y + o.height) * scale, pad: pad).margin(in: ph) ?? 0
         }
         return LoomBitmap.draw(width: pw, height: ph - 2 * my, space: plan.key.space) { ctx in
             ctx.translateBy(x: 0, y: CGFloat(ph - my))
