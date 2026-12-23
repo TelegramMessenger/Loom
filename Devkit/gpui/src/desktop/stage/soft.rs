@@ -110,13 +110,15 @@ impl Layers {
         self.scratch_key = key;
     }
     pub(super) fn shift(&mut self, start: usize) {
-        for drawn in self.drawn.iter_mut().filter(|drawn| drawn.item >= start) {
+        let first = self.drawn.partition_point(|drawn| drawn.item < start);
+        for drawn in &mut self.drawn[first..] {
             drawn.item += 1;
         }
     }
 
     pub(super) fn forget(&mut self, start: usize) {
-        self.drawn.retain(|drawn| drawn.item < start);
+        let keep = self.drawn.partition_point(|drawn| drawn.item < start);
+        self.drawn.truncate(keep);
     }
 
     pub(super) fn begin(&mut self) {
@@ -254,6 +256,7 @@ fn grid(v: f32) -> u32 {
 impl Group {
     fn gather(items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn]) -> Option<Self> {
         let mut group = Self { parts: Vec::new(), bounds: Bounds::default() };
+        let mut cursor: Option<usize> = None;
         for (index, item) in items.iter().enumerate() {
             match &item.shape {
                 Shape::Quad(bounds, radii, fill, border, color) => {
@@ -267,8 +270,16 @@ impl Group {
                     }
                 }
                 Shape::Path(outline, fill) => {
-                    let index = drawn.iter().position(|d| d.item == start + index)?;
-                    group.add(item.clip, outline.area, Part::Path(index, outline.bounds, Ink::new(*fill, stops)));
+                    let target = start + index;
+                    let mut at = cursor.unwrap_or_else(|| drawn.partition_point(|d| d.item < target));
+                    while at < drawn.len() && drawn[at].item < target {
+                        at += 1;
+                    }
+                    if drawn.get(at).is_none_or(|d| d.item != target) {
+                        return None;
+                    }
+                    cursor = Some(at + 1);
+                    group.add(item.clip, outline.area, Part::Path(at, outline.bounds, Ink::new(*fill, stops)));
                 }
                 Shape::Text(id, line, x, baseline, scale, _, opacity, ink) => {
                     for mark in text::block(*id)?.marks(*line as usize, *x, *baseline, *scale, *opacity, *ink)? {
@@ -980,7 +991,7 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     };
     s.layers.put_scratch_key(key);
     s.frame.items.truncate(start);
-    s.layers.drawn.retain(|drawn| drawn.item < start);
+    s.layers.forget(start);
     s.push(Some(place), Shape::Image(media::Draw::whole(place, data)));
     true
 }
@@ -1061,7 +1072,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
         let shadow = if valid { shade(s, start, [dx, dy], sigma.max(MIN_SIGMA), rgba(color).into()) } else { None };
         let clip = s.clips.last().copied().unwrap_or_default();
         let mut content = s.frame.items.split_off(start.min(s.frame.items.len()));
-        let mut drawn = s.layers.drawn.split_off(s.layers.drawn.iter().position(|drawn| drawn.item >= start).unwrap_or(s.layers.drawn.len()));
+        let mut drawn = s.layers.drawn.split_off(s.layers.drawn.partition_point(|drawn| drawn.item < start));
         let done = shadow.is_some();
         if let Some(draw) = shadow {
             s.push(Some(draw.bounds), Shape::Image(draw));
@@ -1153,7 +1164,7 @@ pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: 
         let clips = std::mem::take(&mut s.layers.clips);
         let done = start >= s.frame.items.len() || t.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS && turn_layer(s, start, t, clips, opacity);
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
-        s.layers.drawn.retain(|drawn| drawn.item < start);
+        s.layers.forget(start);
         done
     })
 }
@@ -1195,7 +1206,7 @@ pub fn loom_reveal_end(w: f32, h: f32, radius: f32, inverted: bool, a: f32, b: f
             return true;
         }
         s.frame.items.truncate(start);
-        s.layers.drawn.retain(|drawn| drawn.item < start);
+        s.layers.forget(start);
         false
     })
 }
@@ -1224,7 +1235,7 @@ pub fn loom_bend_end(height: f32, fade: f32, above: f32, geometry: c_slice::Ref<
             }
         }
         s.frame.items.truncate(start);
-        s.layers.drawn.retain(|drawn| drawn.item < start);
+        s.layers.forget(start);
         false
     })
 }
@@ -2110,6 +2121,152 @@ mod tests {
         assert_eq!((place, image.size(0)), (plain, sharp.size(0)));
         assert!((127..=129).contains(&at(&image, 0.5, 0.5)[3]));
         crate::desktop::glass::set_window_effects(supported);
+        reset();
+    }
+
+    #[test]
+    fn gather_cursor_handles_mixed_shapes_sparse_paths_and_large_groups() {
+        let _guard = exclusive();
+        reset();
+        start();
+        square(0., 0.);
+        block(10., 10., 12., 12.);
+        loom_blur_begin();
+        let total = 512usize;
+        let mut expected_drawn = Vec::new();
+        STAGE.with_borrow(|s| assert_eq!(s.frame.items.len(), 2));
+        for i in 0..total {
+            if i % 3 == 0 {
+                square((i % 16) as f32 * 4., (i / 16) as f32 * 4.);
+            } else {
+                STAGE.with_borrow(|s| expected_drawn.push(s.frame.items.len()));
+                block((i % 16) as f32 * 4., (i / 16) as f32 * 4., 6., 6.);
+            }
+        }
+        let gathered = STAGE.with_borrow(|s| {
+            let group = Group::gather(&s.frame.items[2..], 2, &s.frame.stops, &s.layers.drawn).unwrap();
+            let indices: Vec<usize> = group.parts.iter().filter_map(|(_, part)| match part {
+                Part::Path(idx, ..) => Some(s.layers.drawn[*idx].item),
+                _ => None,
+            }).collect();
+            assert_eq!(indices, expected_drawn);
+            assert!(s.layers.drawn.windows(2).all(|w| w[0].item < w[1].item));
+            let missing_one: Vec<Drawn> = s.layers.drawn.iter().skip(1).map(|d| Drawn {
+                item: d.item,
+                style: d.style,
+                steps: d.steps.clone(),
+                dash: d.dash.clone(),
+            }).collect();
+            assert!(Group::gather(&s.frame.items[2..], 2, &s.frame.stops, &missing_one).is_none());
+            group.parts.len()
+        });
+        assert_eq!(gathered, total);
+        reset();
+    }
+
+    #[test]
+    fn shift_forget_and_shade_split_preserve_sorted_drawn_indices() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_shade_begin();
+        block(10., 10., 10., 10.);
+        square(20., 10.);
+        loom_shade_begin();
+        for i in 0..64 {
+            if i % 2 == 0 {
+                square(i as f32, 30.);
+            } else {
+                block(i as f32, 30., 8., 8.);
+            }
+        }
+        assert!(loom_shade_end(1., 2., 1., 0x0000ff80));
+        STAGE.with_borrow(|s| {
+            assert!(s.layers.drawn.windows(2).all(|w| w[0].item < w[1].item));
+            assert_eq!(s.layers.drawn.len(), 33);
+        });
+        assert!(loom_shade_end(0., 3., 1., 0x00ff0080));
+        STAGE.with_borrow(|s| assert!(s.layers.drawn.is_empty()));
+        stage(|s| {
+            let style = PathStyleKey::Fill(false);
+            for item in [2, 7, 10, 15, 22, 30] {
+                s.layers.drawn.push(Drawn { item, style, steps: Vec::new(), dash: Vec::new() });
+            }
+            s.layers.shift(10);
+            let shifted: Vec<usize> = s.layers.drawn.iter().map(|d| d.item).collect();
+            assert_eq!(shifted, [2, 7, 11, 16, 23, 31]);
+            assert!(s.layers.drawn.windows(2).all(|w| w[0].item < w[1].item));
+            s.layers.forget(20);
+            let kept: Vec<usize> = s.layers.drawn.iter().map(|d| d.item).collect();
+            assert_eq!(kept, [2, 7, 11, 16]);
+            s.layers.forget(0);
+            assert!(s.layers.drawn.is_empty());
+        });
+        reset();
+    }
+
+    #[test]
+    fn write_key_reuses_scratch_buffer_and_cache_hits_share_image() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_blur_begin();
+        for i in 0..8 {
+            block(i as f32 * 10. + 20., 20., 12., 12.);
+        }
+        let first = STAGE.with_borrow_mut(|s| {
+            let group = Group::gather(&s.frame.items, 0, &s.frame.stops, &s.layers.drawn).unwrap();
+            let mut key = std::mem::take(&mut s.layers.scratch_key);
+            group.write_key(&mut key, 1., 2., &s.layers.drawn);
+            let first = key.clone();
+            let ptr = key.as_ptr();
+            let cap = key.capacity();
+            group.write_key(&mut key, 1., 2., &s.layers.drawn);
+            assert_eq!(key.as_ptr(), ptr);
+            assert_eq!(key.capacity(), cap);
+            assert_eq!(key, first);
+            s.layers.put_scratch_key(key);
+            first
+        });
+        assert!(loom_blur_end(2.));
+        let cached = images().pop().unwrap().1;
+        let cap_after_first = STAGE.with_borrow(|s| s.layers.scratch_key.capacity());
+        assert!(first.len() > 0 && cap_after_first >= first.len());
+        start();
+        loom_blur_begin();
+        for i in 0..8 {
+            block(i as f32 * 10. + 60., 60., 12., 12.);
+        }
+        assert!(loom_blur_end(2.));
+        let hit = images().pop().unwrap().1;
+        assert!(Arc::ptr_eq(&cached, &hit));
+        assert_eq!(STAGE.with_borrow(|s| s.layers.scratch_key.capacity()), cap_after_first);
+        reset();
+    }
+
+    #[test]
+    fn effect_shade_reuses_scratch_key_and_canvas_cache() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_effect_begin(0., 0., 40., 40., 0.);
+        square(0., 0.);
+        assert!(effect(1, 0., [0., 0., 40., 40.], &[]));
+        let first = images().pop().unwrap().1;
+        let cap = STAGE.with_borrow(|s| s.layers.scratch_key.capacity());
+        assert!(cap > 0);
+        start();
+        loom_effect_begin(0., 0., 40., 40., 0.);
+        square(0., 0.);
+        assert!(effect(1, 0., [0., 0., 40., 40.], &[]));
+        let hit = images().pop().unwrap().1;
+        assert!(Arc::ptr_eq(&first, &hit));
+        assert_eq!(STAGE.with_borrow(|s| s.layers.scratch_key.capacity()), cap);
+        start();
+        loom_effect_begin(0., 0., 40., 40., 0.);
+        square(0., 0.);
+        assert!(effect(1, 1., [0., 0., 40., 40.], &[]));
+        assert_eq!(STAGE.with_borrow(|s| s.layers.canvases.len()), 1);
         reset();
     }
 }
