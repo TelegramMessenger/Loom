@@ -284,6 +284,7 @@ public final class SceneDriver3D {
         guard size.width >= 1, size.height >= 1 else { return false }
         if width == raster.width, height == raster.height, !raster.pixels.isEmpty, !needsDraw { return false }
         let start = DispatchTime.now().uptimeNanoseconds
+        defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
         if needsUpdate { scene.update() }
         needsUpdate = false
         view.lighting = SceneLighting3D(scene.authoredNodes)

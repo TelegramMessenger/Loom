@@ -119,6 +119,7 @@ public final class Node3D {
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
+    fileprivate weak var owner: Scene3DModel?
     public internal(set) var kind: Kind = .group
     var terrain: TerrainInstance?
     var parent = -1
@@ -440,10 +441,12 @@ public final class Scene3DModel {
 
     func existing(_ c: Element) -> Node3D? {
         if !panelNodes.isEmpty, c.style.panel3d != .null { return panelNodes[ObjectIdentifier(c)] }
-        return c.renderObject as? Node3D
+        guard let node = c.renderObject as? Node3D, node.owner === self else { return nil }
+        return node
     }
 
     func attach(_ n: Node3D, _ c: Element) {
+        n.owner = self
         if c.style.panel3d != .null { panelNodes[ObjectIdentifier(c)] = n } else { c.renderObject = n }
     }
     public internal(set) var time: Double = 0

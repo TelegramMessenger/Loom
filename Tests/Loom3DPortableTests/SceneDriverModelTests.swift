@@ -75,6 +75,36 @@ final class SceneDriverModelTests: XCTestCase {
         XCTAssertEqual(try pixel(.app, a, modifiers: #".meshes(hide: ["face"])"#), blue)
     }
 
+    func testReattachingTheSameTreeUsesTheNewSourceAndTrust() throws {
+        let first = SceneDriver3D(trust: .app, models: Models(triangle().encoded()))
+        let tree = try attach(first)
+        let original = try XCTUnwrap(first.scene.node("actor"))
+        XCTAssertNotNil(original.modelAsset)
+
+        let other = SceneDriver3D(trust: .user, models: Models(triangle(SIMD4(0, 1, 0, 1)).encoded()))
+        other.sync(tree)
+        XCTAssertTrue(other.draw(width: 64, height: 64))
+        XCTAssertEqual(Array(other.pixels[(32 * 64 + 32) * 4 ..< (32 * 64 + 33) * 4]), green)
+        let last = SceneDriver3D(trust: .untrusted)
+        last.sync(tree)
+        let actor = try XCTUnwrap(last.scene.node("actor"))
+        XCTAssertNil(actor.modelAsset)
+        XCTAssertNil(actor.animPlayer)
+        XCTAssertNotNil(original.modelAsset)
+    }
+
+    func testMarkerAtTheStartOfAStillAnimationIsSentOnce() throws {
+        let models = Models(DemoCharacter3D.payload().encoded())
+        var events: [[Value]] = []
+        let driver = SceneDriver3D(trust: .app, models: models, handlers: ["animationEvent"]) { _, args in events.append(args) }
+        let tree = try attach(driver, modifiers: #".play("walk").speed(0).events(["walk": [[0, "ready"]]])"#)
+        XCTAssertTrue(driver.draw(width: 64, height: 64))
+        XCTAssertFalse(driver.wantsClock)
+        XCTAssertEqual(events, [["ready"]])
+        driver.sync(tree)
+        XCTAssertEqual(events, [["ready"]])
+    }
+
     func testCachedModelsRespectTheTrustLimitsOfEachScene() throws {
         var payload = triangle()
         payload.meshes = Array(repeating: payload.meshes[0], count: ModelPreviewLimits.untrusted.maxMeshes + 1)

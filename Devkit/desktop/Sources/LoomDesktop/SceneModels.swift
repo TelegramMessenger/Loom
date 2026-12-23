@@ -16,11 +16,12 @@ final class SceneModels: LoomModelAssetSource {
             guard (1...200).contains(name.utf8.count) else { throw Failure("--models requires names of 1 to 200 bytes") }
             let file = URL(fileURLWithPath: path, relativeTo: manifest.deletingLastPathComponent())
             let payload = try Self.read(file, limit: remaining)
-            guard ModelLibrary.asset(named: name, sourceScope: modelAssetScope, data: payload, trust: .app) != nil else {
+            guard let asset = ModelLibrary.asset(named: name, sourceScope: modelAssetScope, data: payload, trust: .app) else {
                 throw Failure("--models expected a LoomModelPayload for \(name)")
             }
+            guard asset.byteCost <= remaining else { throw Failure("--models exceeds the decoded model budget at \(name)") }
             payloads[name] = payload
-            remaining -= payload.count
+            remaining -= max(payload.count, asset.byteCost)
         }
     }
 
