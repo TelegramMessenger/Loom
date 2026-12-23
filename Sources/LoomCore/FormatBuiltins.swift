@@ -108,6 +108,14 @@ public enum LoomLocaleFormatters {
         return LoomDate.zone(value)
     }
 
+    static func formatterZone(_ zone: TimeZone, at date: Date) -> TimeZone {
+        #if os(Windows)
+        return TimeZone(secondsFromGMT: zone.secondsFromGMT(for: date)) ?? LoomDate.utc
+        #else
+        return zone
+        #endif
+    }
+
     private static let templateLetters = Set("GyYuUQqMLwWdDFgEecabBhHKkjJmsSAzZOvVXx ',-./:".utf8)
 
     static func isTemplate(_ text: String) -> Bool {
@@ -124,6 +132,7 @@ public enum LoomLocaleFormatters {
     }
 
     static func formatTemplate(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {
+        let timeZone = formatterZone(timeZone, at: date)
         lock.lock()
         defer { lock.unlock() }
         let key = ZoneLocaleKey(locale: locale, timeZone: timeZone, pattern: template)
@@ -138,6 +147,7 @@ public enum LoomLocaleFormatters {
     }
 
     static func formatPattern(_ date: Date, pattern: String, locale: Locale, timeZone: TimeZone, currentCalendar: Bool) -> String {
+        let timeZone = formatterZone(timeZone, at: date)
         lock.lock()
         defer { lock.unlock() }
         let key = PatternKey(locale: locale, timeZone: timeZone, pattern: pattern, currentCalendar: currentCalendar)

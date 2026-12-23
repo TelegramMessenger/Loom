@@ -768,6 +768,7 @@ enum LoomFormatters {
     }
 
     static func formatDate(_ date: Date, locale: Locale, timeZone: TimeZone, style: DateStyle) -> String {
+        let timeZone = LoomLocaleFormatters.formatterZone(timeZone, at: date)
         let key = DateKey(locale: locale, timeZone: timeZone, style: style)
         lock.lock()
         defer { lock.unlock() }
@@ -796,6 +797,7 @@ enum LoomFormatters {
     }
 
     static func formatDate(_ date: Date, locale: Locale, timeZone: TimeZone, fixed: FixedDate) -> String {
+        let timeZone = LoomLocaleFormatters.formatterZone(timeZone, at: date)
         let key = FixedDateKey(locale: locale, timeZone: timeZone, format: fixed)
         lock.lock()
         defer { lock.unlock() }
@@ -939,6 +941,7 @@ enum LoomFormatters {
     #endif
 
     static func formatISO8601(_ date: Date, in zone: TimeZone, fractionalSeconds: Bool) -> String {
+        let zone = LoomLocaleFormatters.formatterZone(zone, at: date)
         let key = ISOKey(timeZone: zone, fractionalSeconds: fractionalSeconds)
         lock.lock()
         defer { lock.unlock() }
