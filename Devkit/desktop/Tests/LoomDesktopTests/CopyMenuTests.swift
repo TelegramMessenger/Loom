@@ -133,6 +133,18 @@ final class CopyMenuTests: XCTestCase {
         XCTAssertNil(plain.openMenu)
     }
 
+    func testAnOpenMenuTakesTheKeysBeforeTheDocument() throws {
+        let screen = try open("""
+        on key(name) { emit("key", name) }
+        Text("Hello world").selectable().frame(width: 400, height: 100)
+        """)
+        select(screen, try point(screen, "world"))
+        rightClick(screen, try point(screen, "world"))
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+        XCTAssertNil(screen.openMenu)
+        XCTAssertEqual(events, [])
+    }
+
     func testTheKeyboardCopiesAndEscapeCloses() throws {
         let screen = try open("Text(\"Hello world\").selectable().frame(width: 400, height: 100)")
         select(screen, try point(screen, "world"))
