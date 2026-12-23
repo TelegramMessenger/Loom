@@ -1012,7 +1012,9 @@ public final class LoomUserPrelude {
     private func completeWarm(_ tally: Tally, count: Int, host: Host, full: Bool, started: Date) {
         if full { prune(host) }
         storeLaunchIndex(host)
-        if !tally.transient.isEmpty {
+        if tally.transient.isEmpty {
+            locked { retries = 0 }
+        } else {
             let again: Bool = locked {
                 guard retries < Self.maxRetries else { return false }
                 retries += 1
