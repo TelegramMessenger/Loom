@@ -59,7 +59,9 @@ final class NativeTray: TrayOwner {
         case 4: notice = .taskbarCreated
         default: notice = .shellLost
         }
-        for handler in lock.withLock({ Array(handlers.values) }) { handler(notice) }
+        WindowsPlatform.onMain { [self] in
+            for handler in lock.withLock({ handlers.sorted { $0.key < $1.key }.map(\.value) }) { handler(notice) }
+        }
     }
 }
 #endif

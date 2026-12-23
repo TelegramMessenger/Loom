@@ -197,13 +197,16 @@ final class TrayTests: XCTestCase {
             .appendingPathComponent("media/fixtures/sample.png").path
         let tray = WindowsTray(owner: NativeTray.shared)
         var events: [WindowsTrayEvent] = []
-        let lock = NSLock()
-        let observation = tray.observe { event in lock.withLock { events.append(event) } }
-        func post(_ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) {
+        let observation = tray.observe { event in
+            XCTAssertTrue(Thread.isMainThread)
+            events.append(event)
+        }
+        @discardableResult func post(_ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM, waiting: TimeInterval = 0.5) -> Bool {
             let window = "LoomTrayHost".withCString(encodedAs: UTF16.self) { FindWindowW($0, nil) }
             XCTAssertNotNil(window)
-            XCTAssertTrue(PostMessageW(window, message, wParam, lParam))
-            Thread.sleep(forTimeInterval: 0.5)
+            let posted = PostMessageW(window, message, wParam, lParam)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: waiting))
+            return posted
         }
         var reply: Bool?
         let descriptor = WindowsTrayIconDescriptor(id: 4242, title: "Loom smoke", iconName: nil, isTemplate: false, tooltip: "Loom tray smoke test",
@@ -216,7 +219,19 @@ final class TrayTests: XCTestCase {
         post(callback, WPARAM(300 << 16 | 300), icon | LPARAM(WM_CONTEXTMENU))
         post(UINT(WM_KEYDOWN), WPARAM(VK_DOWN), 0)
         post(UINT(WM_KEYDOWN), WPARAM(VK_RETURN), 0)
-        XCTAssertEqual(lock.withLock { events }, [.activated, .secondaryActivated, .menuCommand(1)])
+        XCTAssertEqual(events, [.activated, .secondaryActivated, .menuCommand(1)])
+        var updates = 0
+        let busy = tray.observe { _ in
+            tray.modify(descriptor)
+            updates += 1
+        }
+        for _ in 0..<50 {
+            XCTAssertTrue(post(callback, 0, icon | LPARAM(WM_MBUTTONUP), waiting: 0))
+            tray.modify(descriptor)
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+        XCTAssertEqual(updates, 50)
+        busy.cancel()
         observation.cancel()
         tray.modify(WindowsTrayIconDescriptor(id: 4242, title: "Loom smoke", iconName: picture, isTemplate: false, tooltip: "Changed", menu: [], commands: []))
         Thread.sleep(forTimeInterval: 1.5)
