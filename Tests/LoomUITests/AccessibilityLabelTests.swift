@@ -145,4 +145,21 @@ final class AccessibilityLabelTests: XCTestCase {
         XCTAssertEqual(items.first?.accessibilityValue() as? String, "Step 2 of 4")
         XCTAssertEqual(items.dropFirst().first?.accessibilityCustomActions()?.map(\.name), ["Move up"])
     }
+
+    func testAnExplicitValueOfATextAndAStepSliderIsRead() throws {
+        let (_, items) = try elements("""
+        state size = 1
+        VStack {
+            Text("5").accessibility("Unread", value: "5 messages")
+            Text("Agree").accessibility(role: "checkBox", value: true)
+            StepSlider(value: size, steps: ["S", "M"]).onChange { size = newValue }.accessibility("Size", value: "13 points")
+            Text("Plain")
+        }
+        """)
+        XCTAssertEqual(items.first?.accessibilityLabel(), "Unread")
+        XCTAssertEqual(items.first?.accessibilityValue() as? String, "5 messages")
+        XCTAssertEqual(items.dropFirst().first?.accessibilityValue() as? Int, 1)
+        XCTAssertEqual(items.dropFirst(2).first?.accessibilityValue() as? String, "13 points")
+        XCTAssertEqual(items.last?.accessibilityValue() as? String, "Plain")
+    }
 }
