@@ -5234,13 +5234,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func retireListMoveNatives(_ moves: [LoomListRowCrossfade]) {
         guard !moves.isEmpty, !natives.isEmpty else { return }
-        func projectedLayer(_ element: Element) -> CALayer? {
-            if let layer = element.renderObject as? CALayer, layer.superlayer != nil { return layer }
-            for child in element.children {
-                if let layer = projectedLayer(child) { return layer }
-            }
-            return nil
-        }
         var byRow: [ObjectIdentifier: LoomListRowCrossfade] = [:]
         for move in moves {
             if let row = move.outgoing { byRow[ObjectIdentifier(row)] = move }
@@ -5254,7 +5247,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             nativeExits.removeValue(forKey: id)
             followFast.removeValue(forKey: id)
             hostSlots.removeValue(forKey: id)
-            if move.visibleOrigin, let row = move.outgoing, let target = projectedLayer(row),
+            if let target = move.snapshotTarget(isAttached: { (layer: CALayer) in layer.superlayer != nil }),
                let layer = native.view.layer, let host = layer.superlayer,
                let pixels = LoomCardFlip.snapshot(layer) {
                 CATransaction.begin()
