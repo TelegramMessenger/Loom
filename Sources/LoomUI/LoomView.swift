@@ -5406,11 +5406,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     @inline(__always) func heldBlocksFastPath(_ scroll: Element) -> Bool {
-        heldPosition != nil || (!heldScrolls.isEmpty && heldScrolls[ObjectIdentifier(scroll)] != nil)
+        (heldPosition != nil && scroll === firstScroll()) || (!heldScrolls.isEmpty && heldScrolls[ObjectIdentifier(scroll)] != nil)
     }
 
     func releaseHeldPositionForNavigation(_ scroll: Element? = nil) {
-        releaseHeldPosition()
+        if heldPosition != nil, scroll == nil || scroll === firstScroll() { releaseHeldPosition() }
         guard !heldScrolls.isEmpty else { return }
         if let scroll { heldScrolls[ObjectIdentifier(scroll)] = nil } else { heldScrolls.removeAll() }
     }
