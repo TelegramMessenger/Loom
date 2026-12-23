@@ -640,7 +640,7 @@ public final class LoomContextInk {
         if element.kind == .text {
             guard style.gradient == .null, element.children.isEmpty, !style.clip, style.background == nil, style.borderWidth == 0,
                   let font = fonts.font(element.effectiveFont) else { return nil }
-            let color = theme.color(style.foreground, default: "text")
+            let color = theme.color(element.effectiveForeground, default: "text")
             if !style.id.isEmpty, let source = fonts.labels[style.id] {
                 let label = source.replacingForeground(color)
                 return [.text(label, CGRect(origin: frame.origin, size: label.size))]
