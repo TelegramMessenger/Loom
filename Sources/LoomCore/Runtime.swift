@@ -4539,7 +4539,7 @@ public final class LoomRuntime {
             pass += 1
             var batch: [ValueChange] = []
             swap(&batch, &valueChanges)
-            for change in batch where change.element.parent != nil || change.element === root {
+            for change in batch where isInTree(change.element) {
                 perform(action: change.action, on: change.element, arguments: [change.new, change.old])
             }
             applyChangedSlots()
@@ -4591,6 +4591,12 @@ public final class LoomRuntime {
             markEpoch = saved
             if !boundaries.isEmpty { handOffBoundaries() }
         }
+    }
+
+    private func isInTree(_ element: Element) -> Bool {
+        var top = element
+        while let parent = top.parent { top = parent }
+        return top === root
     }
 
     public func flush() -> UpdateResult {
