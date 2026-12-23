@@ -26,7 +26,9 @@ final class GlassTierLayoutPlanTests: XCTestCase {
             for kinds in 0..<(2 << count) {
                 for place in -1...count {
                     let host = Layer(kinds & (1 << count) != 0), others = (0..<count).map { Layer(kinds & (1 << $0) != 0) }
-                    check(host, others, place < 0 ? others : others[..<place] + [host] + others[place...])
+                    var layers = others
+                    if place >= 0 { layers.insert(host, at: place) }
+                    check(host, others, layers)
                 }
             }
         }
