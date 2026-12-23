@@ -20,6 +20,7 @@ use gpui::{
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     mem::take,
     rc::Rc,
@@ -107,6 +108,12 @@ struct CachedPath {
     outline: Outline,
 }
 
+impl CachedPath {
+    fn outlines(&self, key: u64, style: PathStyleKey, steps: &[Step]) -> bool {
+        self.outline.key == key && self.style == style && self.steps == steps
+    }
+}
+
 impl PartialEq for Outline {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -142,6 +149,8 @@ struct Stage {
     steps: Vec<Step>,
     dash: Vec<Pixels>,
     paths: Vec<Option<CachedPath>>,
+    long_paths: HashMap<u64, CachedPath>,
+    earlier_long_paths: HashMap<u64, CachedPath>,
     cursor: u32,
     blend: Option<Blend>,
     curve: CornerCurve,
@@ -289,6 +298,7 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
         s.conics.sweep(|data| cx.drop_image(data, Some(window)));
         s.drawings.sweep(|data| cx.drop_image(data, Some(window)));
         s.layers.sweep(|data| cx.drop_image(data, Some(window)));
+        s.sweep_long_paths();
     });
 }
 
@@ -337,6 +347,10 @@ impl Stage {
         let curve = take(&mut self.curve);
         let Some(clip) = self.visible_clip(bounds) else { return };
         self.frame.items.push(Item { clip, shape, curve });
+    }
+
+    fn sweep_long_paths(&mut self) {
+        self.earlier_long_paths = take(&mut self.long_paths);
     }
 
     fn recycle(&mut self, mut frame: Frame) {
@@ -973,10 +987,21 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
     let key = key.finish();
     let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
         .then_some(key as usize % PATH_CACHE_ENTRIES);
+    let long = s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
     if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
-        && cached.outline.key == key && cached.style == style && cached.steps == s.steps
+        && cached.outlines(key, style, &s.steps)
     {
         return Some(cached.outline.clone());
+    }
+    if long {
+        if let Some(cached) = s.long_paths.get(&key).filter(|c| c.outlines(key, style, &s.steps)) {
+            return Some(cached.outline.clone());
+        }
+        if let Some(cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
+            let outline = cached.outline.clone();
+            s.long_paths.insert(key, cached);
+            return Some(outline);
+        }
     }
     let mut path = builder(&s.dash);
     let at = |x: f32, y: f32| point(px(x), px(y));
@@ -1002,6 +1027,9 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
             s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
         }
         s.paths[slot] = Some(CachedPath { style, steps: s.steps.clone(), outline: outline.clone() });
+    }
+    if long {
+        s.long_paths.insert(key, CachedPath { style, steps: s.steps.clone(), outline: outline.clone() });
     }
     Some(outline)
 }
@@ -1125,6 +1153,34 @@ mod tests {
         assert_eq!(frame(&[0.5]), [false]);
         assert_eq!(frame(&[0.4]), [true]);
         reset();
+    }
+
+    #[test]
+    fn a_long_path_is_kept_only_while_frames_draw_it() {
+        let mut stage = Stage {
+            steps: std::iter::once(Step::Move(0., 0.)).chain((1..64).map(|i| Step::Line(i as f32, (i % 7) as f32))).collect(),
+            ..Stage::default()
+        };
+        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1 };
+        let mut built = 0;
+        let mut draw = |stage: &mut Stage| {
+            build(stage, stroke, |_| {
+                built += 1;
+                PathBuilder::stroke(px(2.))
+            })
+            .is_some()
+        };
+        assert!(draw(&mut stage));
+        assert!(draw(&mut stage));
+        for _ in 0..3 {
+            stage.sweep_long_paths();
+            assert!(draw(&mut stage));
+        }
+        stage.sweep_long_paths();
+        stage.sweep_long_paths();
+        assert!(stage.long_paths.is_empty() && stage.earlier_long_paths.is_empty());
+        assert!(draw(&mut stage));
+        assert_eq!(built, 2);
     }
 
     #[test]
