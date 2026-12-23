@@ -99,3 +99,11 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         return sample
     }()
 }
+
+extension LoomEffects {
+    public static func videoLayer() -> AVSampleBufferDisplayLayer {
+        let layer = AVSampleBufferDisplayLayer()
+        layer.delegate = LoomActionlessDelegate.shared
+        return layer
+    }
+}
