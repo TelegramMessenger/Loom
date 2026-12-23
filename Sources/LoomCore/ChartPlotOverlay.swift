@@ -1,0 +1,90 @@
+import Foundation
+import LoomGeometry
+
+public struct ChartPlotViewport: Equatable {
+    public let range: ClosedRange<Double>
+    public let left: ClosedRange<Double>
+    public let right: ClosedRange<Double>?
+    public let leftTicks: [ChartYTick]
+    public let rightTicks: [ChartYTick]
+
+    public init(range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, leftTicks: [ChartYTick], rightTicks: [ChartYTick]) {
+        self.range = range
+        self.left = left
+        self.right = right
+        self.leftTicks = leftTicks
+        self.rightTicks = rightTicks
+    }
+
+    public func yRange(forSeries index: Int, dualAxis: Bool) -> ClosedRange<Double> {
+        dualAxis && index == 1 ? (right ?? left) : left
+    }
+}
+
+public struct ChartPlotOverlay: Equatable {
+    public struct Bullet: Equatable {
+        public let seriesIndex: Int
+        public let frame: CGRect
+    }
+
+    public static let bulletDiameter: CGFloat = 8
+    public static let bulletLineWidth: CGFloat = 2
+
+    public let hoveredIndex: Int
+    public let x: CGFloat
+    public let crosshairFrame: CGRect?
+    public let bullets: [Bullet]
+
+    public static func showsCrosshair(for type: ChartType) -> Bool {
+        type != .bars && type != .stackedBars && type != .pie
+    }
+
+    public static func showsBullets(for type: ChartType) -> Bool {
+        type == .line || type == .area || type == .step
+    }
+
+    public init?(
+        data: ChartData,
+        type: ChartType,
+        dualAxis: Bool,
+        visibleMask: [Bool],
+        hoveredIndex: Int?,
+        plotRect: CGRect,
+        viewport: ChartPlotViewport
+    ) {
+        guard type != .pie, let index = hoveredIndex, index >= 0, index < data.count else { return nil }
+        let leadingInterval = type.usesTrailingBuckets ? data.stepInterval : 0
+        let plotXMin = data.xMin - leadingInterval
+        let span = max(1e-9, data.xMax - plotXMin)
+        let visLo = plotXMin + viewport.range.lowerBound * span
+        let visHi = plotXMin + viewport.range.upperBound * span
+        let visSpan = max(1e-9, visHi - visLo)
+        let stepOffset = type == .step && dualAxis ? data.stepInterval * 0.5 : 0
+        let xValue = data.x[index] - stepOffset
+        let px = CGFloat((xValue - visLo) / visSpan) * plotRect.width
+
+        self.hoveredIndex = index
+        self.x = px
+        self.crosshairFrame = Self.showsCrosshair(for: type) ? CGRect(x: floor(px), y: 0, width: 1, height: plotRect.height) : nil
+
+        if Self.showsBullets(for: type) {
+            let radius = Self.bulletDiameter * 0.5
+            var bullets: [Bullet] = []
+            bullets.reserveCapacity(data.series.count)
+            for (seriesIndex, series) in data.series.enumerated() {
+                let visible = seriesIndex < visibleMask.count ? visibleMask[seriesIndex] : true
+                guard visible, index < series.values.count else { continue }
+                let yRange = viewport.yRange(forSeries: seriesIndex, dualAxis: dualAxis)
+                let denom = max(1e-9, yRange.upperBound - yRange.lowerBound)
+                let py = plotRect.height - CGFloat((series.values[index] - yRange.lowerBound) / denom) * plotRect.height
+                bullets.append(Bullet(
+                    seriesIndex: seriesIndex,
+                    frame: CGRect(x: px - radius, y: py - radius, width: Self.bulletDiameter, height: Self.bulletDiameter)
+                ))
+            }
+            self.bullets = bullets
+        } else {
+            self.bullets = []
+        }
+    }
+}

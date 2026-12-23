@@ -30,25 +30,12 @@ struct ChartPlane {
     let right: ClosedRange<Double>?
     let mask: [Bool]
     let isPreview: Bool
-    let low: Double
-    let high: Double
 
     init(_ data: ChartData, _ type: ChartType, size: CGSize, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, mask: [Bool], isPreview: Bool = false) {
         (self.data, self.type, self.size, self.range, self.left, self.right, self.mask, self.isPreview) = (data, type, size, range, left, right, mask, isPreview)
-        let start = data.xMin - Self.leading(data, type), span = max(1e-9, data.xMax - start)
-        low = start + range.lowerBound * span
-        high = start + range.upperBound * span
     }
 
     static func leading(_ data: ChartData, _ type: ChartType) -> Double { type.usesTrailingBuckets ? data.stepInterval : 0 }
-
-    func x(_ value: Double) -> CGFloat { CGFloat((value - low) / max(1e-9, high - low)) * size.width }
-
-    func y(_ value: Double, _ range: ClosedRange<Double>) -> CGFloat {
-        size.height - CGFloat((value - range.lowerBound) / max(1e-9, range.upperBound - range.lowerBound)) * size.height
-    }
-
-    func axis(_ series: Int) -> ClosedRange<Double> { series == 1 ? right ?? left : left }
 
     func shapes(_ layout: ChartShapes, hovered: Int? = nil) -> [ChartShape] {
         layout.makePaths(ChartPlotInput(data: data, type: type, size: size, scale: 2, range: range, left: left, right: right, weights: weights,

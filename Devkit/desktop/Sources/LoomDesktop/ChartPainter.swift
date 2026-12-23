@@ -91,10 +91,12 @@ extension Painter {
         if plot.plane.type == .pie {
             tooltip(plot, state, target, at: area.width / 4, c, bounds)
         } else {
-            let offset = plot.plane.type == .step && options.dualAxis ? state.data.stepInterval / 2 : 0
-            let x = area.minX + plot.plane.x(state.data.x[target] - offset)
-            marks(plot, state, target, at: x, c)
-            tooltip(plot, state, target, at: x, c, bounds)
+            let plane = plot.plane
+            let viewport = ChartPlotViewport(range: plane.range, left: plane.left, right: plane.right, leftTicks: plot.leftTicks, rightTicks: plot.rightTicks)
+            guard let overlay = ChartPlotOverlay(data: state.data, type: plane.type, dualAxis: options.dualAxis, visibleMask: state.mask,
+                                                 hoveredIndex: target, plotRect: area, viewport: viewport) else { return }
+            marks(overlay, state, area, c)
+            tooltip(plot, state, target, at: area.minX + overlay.x, c, bounds)
         }
     }
 
@@ -157,14 +159,12 @@ extension Painter {
         state.zoomOut = button
     }
 
-    private func marks(_ plot: ChartPlot, _ state: ChartState, _ index: Int, at x: CGFloat, _ c: Canvas) {
-        let area = plot.area, plane = plot.plane
-        guard plane.type != .bars, plane.type != .stackedBars else { return }
-        c.fill(CGRect(x: x.rounded(.down), y: area.minY, width: 1, height: area.height), tint(\.baseLine))
-        guard plane.type == .line || plane.type == .area || plane.type == .step else { return }
-        for (i, series) in state.data.series.enumerated() where state.mask[i] {
-            let y = area.minY + plane.y(series.values[index], plane.axis(i))
-            c.fill(CGRect(x: x - 5, y: y - 5, width: 10, height: 10), Radii(5), palette.ink(nil, "card"), border: 2, borderInk: ink(series, i))
+    private func marks(_ overlay: ChartPlotOverlay, _ state: ChartState, _ area: CGRect, _ c: Canvas) {
+        if let line = overlay.crosshairFrame { c.fill(line.offsetBy(dx: area.minX, dy: area.minY), tint(\.baseLine)) }
+        let stroke = ChartPlotOverlay.bulletLineWidth
+        for bullet in overlay.bullets {
+            let frame = bullet.frame.offsetBy(dx: area.minX, dy: area.minY).insetBy(dx: -stroke / 2, dy: -stroke / 2)
+            c.fill(frame, Radii(Double(frame.width / 2)), palette.ink(nil, "card"), border: Double(stroke), borderInk: ink(state.data.series[bullet.seriesIndex], bullet.seriesIndex))
         }
     }
 
