@@ -1617,7 +1617,8 @@ final class TextLayer: LoomLayer {
     }
 
     private func updateRoll(_ spec: TextRollSpec?) {
-        if let current = roll, current.string != box?.string || current.size != box?.size {
+        if let current = roll, current.string != box?.string || current.size != box?.size || !current.isDrawn(in: color, scale: contentsScale) {
+            if current.string == box?.string, current.size == box?.size { rollPlayed = 0 }
             current.remove()
             roll = nil
         }

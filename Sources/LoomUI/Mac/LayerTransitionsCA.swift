@@ -194,6 +194,8 @@ final class TextRoll {
     }()
     let string: NSString
     let size: CGSize
+    private let color: CGColor
+    private let scale: CGFloat
     private var columns: [Column] = []
 
     init?(box: TextBox, color: CGColor, turns: Int, scale: CGFloat, space: CGColorSpace) {
@@ -207,6 +209,8 @@ final class TextRoll {
         guard !digits.isEmpty, digits.count <= TextRoll.maxDigits else { return nil }
         self.string = string
         self.size = box.size
+        self.color = color
+        self.scale = scale
 
         let source = LoomCoreTextBackend.DigitSource(box: box, line: line, color: color)
         var ascent: CGFloat = 0
@@ -265,6 +269,10 @@ final class TextRoll {
             if steps > 0 { columns.append(Column(cells: cells, steps: steps, height: height)) }
         }
         CATransaction.commit()
+    }
+
+    func isDrawn(in color: CGColor, scale: CGFloat) -> Bool {
+        CFEqual(self.color, color) && self.scale == scale
     }
 
     static func render(_ line: CTLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: CGColorSpace, smooth: Bool) -> CGImage? {
