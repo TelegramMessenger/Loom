@@ -198,6 +198,14 @@ void loom_audio_push(LoomAudioSamples samples);
 static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
     if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
 }
+typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomSoundBytes;
+bool loom_sound_audible(void);
+uint32_t loom_sound_play(LoomSoundBytes bytes, float volume);
+void loom_sound_volume(uint32_t id, float volume);
+void loom_sound_stop(uint32_t id);
+static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t length, float volume) {
+    return loom_sound_play((LoomSoundBytes){data, length}, volume);
+}
 #endif
 
 void loom_host_attend(void (*_Nonnull work)(void));
@@ -276,11 +284,7 @@ int64_t loom_protection_run(bool opens, LoomClipboardBytes data, LoomClipboardBy
 bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
-bool loom_sound_audible(void);
 void loom_sound_beep(void);
-uint32_t loom_sound_play(LoomClipboardBytes bytes, float volume);
-void loom_sound_volume(uint32_t id, float volume);
-void loom_sound_stop(uint32_t id);
 bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);
@@ -298,9 +302,6 @@ static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull dat
 }
 static inline bool loom_take_protected(uint8_t *_Nonnull data, size_t length) {
     return loom_protection_take((LoomClipboardBuffer){data, length});
-}
-static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t length, float volume) {
-    return loom_sound_play((LoomClipboardBytes){data, length}, volume);
 }
 static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data, size_t length) {
     return loom_clipboard_write(kind, (LoomClipboardBytes){data, length});
