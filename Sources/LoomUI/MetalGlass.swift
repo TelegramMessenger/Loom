@@ -2054,12 +2054,12 @@ extension LoomMetalGlassPipelines {
 
 @available(macOS 10.14, *)
 extension LoomGlassSegmentedRenderer {
-    func encode(_ f: LoomGlassSegmentedFrame, plan: LoomMetalGlassGroup.Plan, pipelines: LoomMetalGlassPipelines, source: MTLTexture,
+    func encode(_ f: GlassProgramSegmented, plan: LoomMetalGlassGroup.Plan, pipelines: LoomMetalGlassPipelines, source: MTLTexture,
                 out: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> Bool {
         let scale = plan.scene.scale, gamma = plan.scene.renderOptions.targetGamma
         let canvas = CGSize(width: plan.root.canvas[0], height: plan.root.canvas[1])
         let places = labels.placements(f, scale: scale)
-        let passes = GlassSegmentedPasses(f.core, root: plan.root, labels: places.map { $0?.rect })
+        let passes = GlassSegmentedPasses(f, root: plan.root, labels: places.map { $0?.rect })
         let saved = pipelines.gcOrigin
         pipelines.gcOrigin = [Float(plan.originPixels[0]), Float(plan.originPixels[1]), Float(scale)]
         defer { pipelines.gcOrigin = saved }
@@ -2115,7 +2115,7 @@ extension LoomGlassSegmentedControl {
         let active = LoomMetalGlassGroup.hashBackdrop(root: root, stop: host, plan: plan, skipped: skipped, into: &h)
         h.combine(space.name)
         h.combine(plan.scene)
-        f.hash(into: &h)
+        h.combine(f.picture)
         let sig = h.finalize()
         let place = { (control: LoomGlassSegmentedControl, live: Bool) in
             guard let host = control.host else { return }

@@ -208,8 +208,7 @@ extension Painter {
         let selected = LoomSegmentSelection.nearestIndex(of: e.style.value, count: titles.count)
         let control = glassControl(e) ?? SegmentedGlass(e, layout: layout(), selected: selected)
         control.configure(labels: titles, size: size, selected: selected, layout: layout)
-        let shape = control.model.layout.controlSize
-        control.origin = CGPoint(x: ((e.frame.width - shape.width) / 2).rounded(), y: ((e.frame.height - shape.height) / 2).rounded())
+        control.origin = control.model.layout.origin(in: CGRect(origin: .zero, size: e.frame.size))
         let state = control.model.state(at: GlassClock.now())
         let dark = GlassLook.appearance(e.style.backdrop, palette)
         let frame = GlassProgramSegmented(layout: control.model.layout, state: state, dark: dark, key: glass.keyWindow(),

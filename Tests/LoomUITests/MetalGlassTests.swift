@@ -793,7 +793,7 @@ extension MetalGlassTests {
         try requireGPU()
         let layout = MetalGlassSegmentedLayout(labels: ["One", "Two"], advances: [30, 30], size: .extraLarge)
         let state = MetalGlassSegmentedLens(layout: layout, selected: 0).state(at: 0)
-        let frame = LoomGlassSegmentedFrame(layout: layout, state: state, dark: false, key: true, origin: CGPoint(x: 100, y: 100))
+        let frame = GlassProgramSegmented(layout: layout, state: state, dark: false, key: true, origin: CGPoint(x: 100, y: 100))
         for (scale, height) in [(1.0, 1.0), (2.0, 0.5), (3.0, 1.6 / 3)] {
             let (_, platter) = try XCTUnwrap(LoomGlassSegmentedRenderer.shared.plan(frame, canvas: [400, 300], scale: scale, gamma: 2.2))
             XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightHeight"] ?? 0, height, accuracy: 1e-9)

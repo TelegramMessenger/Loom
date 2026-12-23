@@ -14,7 +14,7 @@ final class LoomGlassSegmentedInput {
     private(set) var size: MetalGlassSegmentSize
     var dark = false
     var key = true
-    private var selection: LoomGlassSegmentedSelection
+    private var selection: GlassSegmentedSelection
     private let measure: ([String], MetalGlassSegmentSize) -> MetalGlassSegmentedLayout
     private let frames: LoomScreenFrames
     private let replay: () -> LoomGlassReplayClock?
@@ -27,7 +27,7 @@ final class LoomGlassSegmentedInput {
         self.measure = measure
         self.replay = replay
         model = MetalGlassSegmentedLens(layout: measure(labels, size), selected: selected)
-        selection = LoomGlassSegmentedSelection(selected)
+        selection = GlassSegmentedSelection(selected)
     }
 
     var isAnimating: Bool { model.state(at: modelTime()).animating }
@@ -37,7 +37,7 @@ final class LoomGlassSegmentedInput {
             self.labels = labels
             self.size = size
             model.setLayout(measure(labels, size), selected: selected ?? model.selected)
-            selection = LoomGlassSegmentedSelection(selected)
+            selection = GlassSegmentedSelection(selected)
         }
         self.dark = dark
         self.key = key
@@ -98,13 +98,12 @@ final class LoomGlassSegmentedInput {
         model.cancel(time: receiptTime())
     }
 
-    func frame(at time: Double, in area: CGRect) -> LoomGlassSegmentedFrame {
-        LoomGlassSegmentedFrame(layout: model.layout, state: model.state(at: time), dark: dark, key: key,
-                                origin: LoomGlassSegmentedFrame.origin(of: model.layout.controlSize, in: area))
+    func frame(at time: Double, in area: CGRect) -> GlassProgramSegmented {
+        GlassProgramSegmented(layout: model.layout, state: model.state(at: time), dark: dark, key: key, origin: model.layout.origin(in: area))
     }
 
     func localPoint(_ p: CGPoint, hostSize: CGSize) -> CGPoint {
-        let at = LoomGlassSegmentedFrame.origin(of: model.layout.controlSize, in: CGRect(origin: .zero, size: hostSize))
+        let at = model.layout.origin(in: CGRect(origin: .zero, size: hostSize))
         return CGPoint(x: p.x - at.x, y: p.y - at.y)
     }
 }
