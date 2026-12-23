@@ -1526,7 +1526,7 @@ public enum VM {
             if forms.count >= 3 {
                 idx = n10 == 1 && n100 != 11 ? 0 : (n10 >= 2 && n10 <= 4 && !(n100 >= 12 && n100 <= 14) ? 1 : 2)
             } else {
-                idx = n == 1 ? 0 : forms.count - 1
+                idx = n.magnitude == 1 ? 0 : forms.count - 1
             }
             let form = forms[idx].text
             let formBytes = form.utf8.count
