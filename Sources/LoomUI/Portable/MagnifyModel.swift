@@ -60,10 +60,10 @@ struct LoomMagnifyModel {
         reportedSize = contentSize
     }
 
-    mutating func layout(_ size: CGSize, content: CGSize, viewport: CGSize) -> CGRect? {
+    mutating func layout(_ size: CGSize, content: CGSize) -> CGRect? {
         guard layoutSize != size else { return nil }
         layoutSize = size
-        return ModalContainerLayout.centered(content, in: viewport)
+        return ModalContainerLayout.centered(content, in: size)
     }
 
     func smartStep(in canvas: Canvas) -> CGFloat {

@@ -76,6 +76,15 @@ final class MagnifyModelTests: XCTestCase {
         XCTAssertEqual(model.centered(in: canvas), CGRect(x: 40, y: 30, width: 161, height: 101))
     }
 
+    func testLayoutCentersInTheNewSizeOnceAndKeepsThePinchAnchor() {
+        var model = LoomMagnifyModel(contentSize: CGSize(width: 160, height: 100))
+        XCTAssertEqual(model.layout(canvas.size, content: model.contentSize), fitted)
+        XCTAssertNil(model.layout(canvas.size, content: model.contentSize))
+        let frame = model.zoom(by: 1, at: CGPoint(x: 60, y: 50), from: fitted, in: canvas) ?? .null
+        XCTAssertNil(model.layout(canvas.size, content: frame.size))
+        XCTAssertEqual(model.layout(CGSize(width: 400, height: 240), content: frame.size), CGRect(x: 40, y: 20, width: 320, height: 200))
+    }
+
     func testDragMovesTheContentWithinItsEdges() {
         var (model, frame) = magnified(by: 2)
         XCTAssertEqual(model.dragged(frame.origin, to: CGPoint(x: 157, y: 51), in: canvas), frame.origin)

@@ -133,4 +133,13 @@ final class MagnifyTests: XCTestCase {
         }
         XCTAssertNil(weakView)
     }
+
+    func testLayoutForANewSizeCentersTheContentInThatSize() {
+        let (view, content, window) = make()
+        defer { window.close() }
+        view.updateLayout(size: NSSize(width: 400, height: 240), animated: false)
+        view.setFrameSize(NSSize(width: 400, height: 240))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(content.frame, NSRect(x: 120, y: 70, width: 160, height: 100))
+    }
 }

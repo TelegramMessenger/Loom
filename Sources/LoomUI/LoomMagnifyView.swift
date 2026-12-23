@@ -83,7 +83,7 @@ public final class LoomMagnifyView: NSView {
     }
 
     public func updateLayout(size: NSSize, animated: Bool) {
-        if let target = model.layout(size, content: contentView.frame.size, viewport: frame.size) { place(target, animated: animated) }
+        if let target = model.layout(size, content: contentView.frame.size) { place(target, animated: animated) }
     }
 
     private func place(_ target: NSRect, animated: Bool) {
