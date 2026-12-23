@@ -67,18 +67,21 @@ final class RenderedInspectionTests: XCTestCase {
         XCTAssertNil(hit(.zero))
     }
 
-    func testTransparentRowUnitesDrawnChildrenAndIgnoresEmptyFrames() throws {
-        let root = try root("""
-        state show = true
-        VStack {
-            if show {
-                Rect().frame(width: 20, height: 10)
-                Rect().frame(width: 10, height: 15)
+    func testLazyRowUnitesDrawnChildrenAndIgnoresEmptyFrames() throws {
+        let document = try LoomCompiler.compile("""
+        List(spacing: 0) {
+            for i in range(40) key i {
+                Rect().frame(width: 100, height: 15)
+                Rect().frame(width: 100, height: 10)
                 Rect().frame(width: 0, height: 0)
             }
-        }
+        }.frame(width: 100, height: 80)
         """)
-        let row = try XCTUnwrap(root.children.first { $0.kind.isTransparent })
+        let session = LoomLayoutSession(document: document, measurer: Measurer(), visibleRowsOnly: true)
+        _ = session.layout(in: CGSize(width: 100, height: 80))
+        let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        let row = try XCTUnwrap(list.lazyRows?[1] ?? nil)
+        XCTAssertEqual(RenderedInspection.frame(row, presentation: { _ in nil }), CGRect(x: 0, y: 25, width: 100, height: 25))
         let children = row.layoutChildren
         guard children.count == 3 else { return XCTFail("Expected three children") }
         children[0].renderObject = Layer(CGRect(x: 30, y: 10, width: 20, height: 10))
