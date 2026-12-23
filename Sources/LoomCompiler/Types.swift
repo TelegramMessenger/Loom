@@ -12,13 +12,17 @@ indirect enum LoomType: Equatable, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case let .named(name): return name
+        case let .named(name): return Codegen.displayName(name)
         case let .list(element): return "[\(element)]"
         case let .dictionary(key, value): return "[\(key): \(value)]"
         case let .optional(wrapped): return "\(wrapped)?"
         case .unknown: return "unknown"
         case .null: return "nil"
         }
+    }
+
+    func description(beside other: LoomType) -> String {
+        description == other.description ? "a different \(self)" : description
     }
 
     var unwrapped: LoomType {
@@ -273,7 +277,7 @@ extension Codegen {
                         allLiterals = false
                         let baseType = typeOf(argument, scope, depth: depth + 1)
                         guard compatible(baseType, with: expected) || baseType == .named("record") else {
-                            throw error("expected \(expected), got \(baseType)", loc)
+                            throw error("expected \(expected), got \(baseType.description(beside: expected))", loc)
                         }
                     }
                 }
@@ -287,13 +291,13 @@ extension Codegen {
                 return
             case let (.enumeration(cases), .enumCase(name, _)):
                 guard cases.contains(name) else { throw error("unknown case \(name) on \(expected)", loc) }
-                if case let .named(type) = expected, file.types[type]?.payloads[name] != nil { throw error("\(type).\(name) requires a payload", loc) }
+                if case let .named(type) = expected, file.types[type]?.payloads[name] != nil { throw error("\(expected).\(name) requires a payload", loc) }
                 return
             default: break
             }
         }
         let actual = typeOf(expression, scope)
-        guard compatible(actual, with: expected) else { throw error("expected \(expected), got \(actual)", loc) }
+        guard compatible(actual, with: expected) else { throw error("expected \(expected), got \(actual.description(beside: expected))", loc) }
     }
 
     static func projects(_ expression: ExprAST) -> Bool {
@@ -463,7 +467,7 @@ extension Codegen {
             switch (pattern, actual) {
             case let (.named(name), _) where types.generics.contains(name):
                 let first = bindings[name] ?? actual
-                guard let common = commonType(first, actual) else { throw error("type parameter \(name) is both \(first) and \(actual)", loc) }
+                guard let common = commonType(first, actual) else { throw error("type parameter \(name) is both \(first) and \(actual.description(beside: first))", loc) }
                 bindings[name] = common
             case let (.list(a), .list(b)): try bind(a, b)
             case let (.optional(a), _): try bind(a, actual.unwrapped)
@@ -535,9 +539,10 @@ extension Codegen {
 
     func checkMember(_ base: ExprAST, _ field: String, scope: Scope, loc: Location?) throws -> String? {
         if let name = enumReference(base, scope), case let .enumeration(cases)? = file.types[name]?.shape {
-            if field == TypeCompletion.marker { throw TypeCompletion(fields: cases.sorted().map { ($0, name) } + [("allCases", "[\(name)]")], isEnum: true) }
-            guard cases.contains(field) else { throw error("unknown case \(field) on \(name)", loc) }
-            guard file.types[name]?.payloads[field] == nil else { throw error("\(name).\(field) requires a payload", loc) }
+            let shown = Self.displayName(name)
+            if field == TypeCompletion.marker { throw TypeCompletion(fields: cases.sorted().map { ($0, shown) } + [("allCases", "[\(shown)]")], isEnum: true) }
+            guard cases.contains(field) else { throw error("unknown case \(field) on \(shown)", loc) }
+            guard file.types[name]?.payloads[field] == nil else { throw error("\(shown).\(field) requires a payload", loc) }
             return field
         }
         let type = typeOf(base, scope)

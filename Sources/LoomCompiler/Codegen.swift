@@ -3008,7 +3008,7 @@ struct Codegen {
 
     private mutating func emitEnumConstructor(_ enumeration: String, _ member: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         if member == "from", let decl = file.types[enumeration] {
-            guard args.count == 1 else { throw Self.compileError("\(enumeration).from takes one string argument", l) }
+            guard args.count == 1 else { throw Self.compileError("\(Self.displayName(enumeration)).from takes one string argument", l) }
             let allowed = Value.list(decl.bareCases.map(Value.string))
             let ref = internExpr([.push(allowed), .local(0), .call(.contains, 2), .jumpIfFalse(6), .local(0), .jump(7), .push(.null)])
             try emitExpression(args[0], scope, &code)
@@ -3173,7 +3173,8 @@ struct Codegen {
               let payload = file.types[name]?.payloads[member], case let .lambda(parameters, body, _) = args[2],
               parameters.count == 1 else { throw error("use match(value, Enum.case, payload => expression, fallback)", loc) }
         let subjectType = typeOf(args[0], scope).unwrapped
-        guard subjectType == .unknown || canonical(subjectType) == canonical(.named(name)) else { throw error("pattern expects \(name), got \(subjectType)", loc) }
+        let pattern = LoomType.named(name)
+        guard subjectType == .unknown || canonical(subjectType) == canonical(pattern) else { throw error("pattern expects \(pattern), got \(subjectType.description(beside: pattern))", loc) }
         guard scope.localCount + Int32(EachOp.map.frame) <= Self.maxLocals else { throw error("too many locals in match", loc) }
         let subject = ExprAST.ident("$subject", loc)
         let frame = Scope(parent: scope)
