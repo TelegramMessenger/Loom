@@ -10,7 +10,18 @@ public enum LoomAccessibilityDisplay {
     private static var runtimes = LoomWeakSet<LoomRuntime>()
     private static var observer: LoomEventMonitor?
 
+    private static let motionSource: Void = {
+        LoomStandardLibrary.reduceMotionSource = (
+            current: { LoomView.input.reducesMotion },
+            observe: { LoomView.input.onAccessibilityChange($0).cancel })
+    }()
+
+    static func installMotionSource() {
+        _ = motionSource
+    }
+
     static func seeded(_ state: [String: Value], for document: Document) -> [String: Value] {
+        installMotionSource()
         var state = state
         for (slot, read) in [(motionSlot, reduceMotion), (transparencySlot, reduceTransparency)] where state[slot] == nil && document.slot(named: slot) != nil {
             state[slot] = .bool(read())

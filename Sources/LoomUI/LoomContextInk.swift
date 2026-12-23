@@ -415,6 +415,7 @@ public final class LoomContextInk {
     }
 
     public init(document: Document, trust: LoomTrust) {
+        LoomAccessibilityDisplay.installMotionSource()
         runtime = LoomRuntime(document: document, libraries: .standard, trust: trust)
         layout.fractionalFrames = true
     }

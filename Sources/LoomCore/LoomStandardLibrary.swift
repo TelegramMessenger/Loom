@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(AppKit)
-import AppKit
-#endif
 
 public enum LoomStandardLibrary {
     public static let format = LoomLibrary(name: "format", summary: "Formatting numbers, sizes, durations and the names of languages, regions and scripts. Pure and available to every document.", functions: [
@@ -243,14 +240,9 @@ public enum LoomStandardLibrary {
 
     public static var reduceMotionOverride: Bool?
 
-    public static var reduceMotion: Bool {
-        if let o = reduceMotionOverride { return o }
-        #if canImport(AppKit)
-        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        #else
-        return false
-        #endif
-    }
+    package static var reduceMotionSource: (current: () -> Bool, observe: (@escaping () -> Void) -> () -> Void)?
+
+    public static var reduceMotion: Bool { reduceMotionOverride ?? reduceMotionSource?.current() ?? false }
 
     static let minimumTickMs = 33.0
     static var clockFactory: ((Double, Bool, @escaping () -> Bool) -> () -> Void)?
@@ -727,15 +719,7 @@ public enum LoomStandardLibrary {
         }
         l.implementSource("motion.reduced") { _, _, emit in
             emit(.bool(reduceMotion))
-            #if canImport(AppKit)
-            let center = NSWorkspace.shared.notificationCenter
-            let token = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in
-                emit(.bool(reduceMotion))
-            }
-            return { center.removeObserver(token) }
-            #else
-            return {}
-            #endif
+            return reduceMotionSource?.observe { emit(.bool(reduceMotion)) } ?? {}
         }
         l.implementSource("time.now") { args, _, emit in
             emit(.double(Date().timeIntervalSince1970))
