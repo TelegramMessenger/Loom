@@ -8,12 +8,18 @@ struct BorrowedViews<View: AnyObject, Window: AnyObject> {
         case nowhere
     }
 
+    private struct Sibling {
+        weak var view: View?
+    }
+
     private struct Loan {
         let view: View
         weak var home: View?
         weak var window: Window?
         let frame: CGRect
-        weak var above: View?
+        let below: [Sibling]
+
+        func nearest(in views: [View]) -> View? { below.lazy.compactMap(\.view).first { sibling in views.contains { $0 === sibling } } }
     }
 
     private var loans: [Loan] = []
@@ -24,8 +30,15 @@ struct BorrowedViews<View: AnyObject, Window: AnyObject> {
 
     mutating func borrow(_ view: View, frame: CGRect, home: View?, siblings: [View], window: Window?) {
         guard !contains(view) else { return }
-        let index = siblings.firstIndex { $0 === view } ?? 0
-        loans.append(Loan(view: view, home: home, window: window, frame: frame, above: index > 0 ? siblings[index - 1] : nil))
+        var below = Array(siblings.prefix { $0 !== view }.reversed())
+        for loan in loans where loan.home === home && !loan.below.contains(where: { $0.view === view }) {
+            guard let nearest = loan.nearest(in: siblings + below) else {
+                below.append(loan.view)
+                continue
+            }
+            if let index = below.firstIndex(where: { $0 === nearest }) { below.insert(loan.view, at: index) }
+        }
+        loans.append(Loan(view: view, home: home, window: window, frame: frame, below: below.map(Sibling.init)))
     }
 
     mutating func release(_ view: View) -> Bool { take(view) != nil }
@@ -34,8 +47,7 @@ struct BorrowedViews<View: AnyObject, Window: AnyObject> {
         guard let loan = take(view) else { return nil }
         if let window = loan.window { return (.content(of: window), loan.frame) }
         guard let home = loan.home else { return (.nowhere, loan.frame) }
-        guard let above = loan.above, siblings(home).contains(where: { $0 === above }) else { return (.bottom(of: home), loan.frame) }
-        return (.above(above, in: home), loan.frame)
+        return (loan.nearest(in: siblings(home)).map { .above($0, in: home) } ?? .bottom(of: home), loan.frame)
     }
 
     private mutating func take(_ view: View) -> Loan? {

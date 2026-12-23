@@ -56,6 +56,41 @@ final class BorrowedViewsTests: XCTestCase {
         }
     }
 
+    func testViewsGivenBackInAnyOrderKeepTheirOrder() throws {
+        let orders = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]
+        for taken in orders {
+            for returned in orders {
+                var borrowed = Borrowed()
+                for view in taken { borrow(view, &borrowed) }
+                for view in returned { try giveBack(view, &borrowed) }
+                XCTAssertEqual(order, "abc")
+            }
+        }
+    }
+
+    func testAViewStaysAboveItsOtherSiblingsWhenItsNeighbourIsGone() throws {
+        var borrowed = Borrowed()
+        borrow(c, &borrowed)
+        borrow(b, &borrowed)
+        XCTAssertTrue(borrowed.release(b))
+        try giveBack(c, &borrowed)
+        XCTAssertEqual(order, "ac")
+    }
+
+    func testAViewFromAnotherHomeIsNotASibling() throws {
+        let other = View("other")
+        other.children = [View("d")]
+        var borrowed = Borrowed()
+        borrowed.borrow(other.children[0], frame: frame, home: other, siblings: other.children, window: nil)
+        other.children = []
+        borrow(a, &borrowed)
+        borrow(b, &borrowed)
+        try giveBack(b, &borrowed)
+        XCTAssertEqual(order, "bc")
+        try giveBack(a, &borrowed)
+        XCTAssertEqual(order, "abc")
+    }
+
     func testAWindowTakesItsContentBackWhileItLives() throws {
         var borrowed = Borrowed(), window: Window? = Window()
         borrowed.borrow(a, frame: frame, home: home, siblings: home.children, window: window)

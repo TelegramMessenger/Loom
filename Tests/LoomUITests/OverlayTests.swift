@@ -91,6 +91,19 @@ final class OverlayTests: XCTestCase {
         XCTAssertTrue(home.subviews.contains { $0 === grid })
     }
 
+    func testSiblingsGivenBackInTheOrderTheyWereBorrowedKeepTheirOrder() throws {
+        let (grid, card) = try presenter()
+        let home = try XCTUnwrap(card.superview)
+        let overlay = LoomOverlayWindow(document: try flight(), screenFrame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        for views in [[grid, card], [card, grid]] {
+            for view in views { overlay.borrow(view, at: view.frame) }
+            for view in views { overlay.giveBack(view) }
+            XCTAssertTrue(home.subviews.first === grid)
+            XCTAssertTrue(home.subviews.last === card)
+        }
+        overlay.close()
+    }
+
     func testASnapshotOfAForeignViewIsAnImageForTheOverlay() throws {
         let (grid, _) = try presenter()
         let image = try XCTUnwrap(LoomSnapshotImages.capture(grid, maximumPointSize: 72, scale: 2))
