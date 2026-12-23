@@ -43,18 +43,28 @@ impl Players {
         });
         let mut renderer =
             kept.unwrap_or_else(|| CPURenderer::from_shared(Arc::clone(composition)));
-        let mut words = vec![0; size.bytes / 4];
-        renderer
-            .render(
-                index as f32,
-                &mut words,
-                size.width,
-                size.height,
-                Default::default(),
-            )
-            .ok()?;
-        for (dst, word) in out.chunks_exact_mut(4).zip(words) {
-            dst.copy_from_slice(&word.to_le_bytes());
+        let mut draw = |pixels: &mut [u32]| {
+            renderer
+                .render(
+                    index as f32,
+                    pixels,
+                    size.width,
+                    size.height,
+                    Default::default(),
+                )
+                .ok()
+        };
+        if cfg!(target_endian = "little")
+            && let Ok(pixels) = bytemuck::try_cast_slice_mut(out)
+        {
+            draw(pixels)?;
+        } else {
+            let mut words = vec![0; size.bytes / 4];
+            draw(&mut words)?;
+            let (pixels, _) = out.as_chunks_mut::<4>();
+            for (pixel, word) in pixels.iter_mut().zip(words) {
+                *pixel = word.to_le_bytes();
+            }
         }
         if let Some(place) = place {
             self.0[place].renderer = Some(renderer);
@@ -122,6 +132,30 @@ mod tests {
             assert!(expected == out, "frame {index}");
         }
         assert!(players.0[0].renderer.is_some());
+    }
+
+    #[test]
+    fn a_frame_matches_at_every_byte_alignment() {
+        let (composition, size) = sticker();
+        let mut players = Players::default();
+        let now = Instant::now();
+        let mut storage = vec![0u32; size.bytes / 4 + 2];
+        let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut storage);
+        let mut expected = vec![0; size.bytes];
+        let index = composition.frame_count() as usize / 2;
+        players
+            .render(&composition, index, size, &mut expected, now)
+            .unwrap();
+        for offset in 4..8 {
+            bytes.fill(0xa5);
+            let (before, frame) = bytes.split_at_mut(offset);
+            let (frame, after) = frame.split_at_mut(size.bytes);
+            players
+                .render(&composition, index, size, frame, now)
+                .unwrap();
+            assert!(frame == expected, "offset {offset}");
+            assert!(before.iter().chain(after.iter()).all(|&b| b == 0xa5));
+        }
     }
 
     #[test]
