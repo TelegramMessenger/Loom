@@ -56,4 +56,14 @@ final class ScreenReadinessTests: XCTestCase {
         screen.finish(cancel)
         XCTAssertEqual(log, [])
     }
+
+    func testAWaitThatIsCancelledByAnEarlierOneDoesNotRun() {
+        let screen = LoomScreenReadiness()
+        var cancel: () -> Void = {}
+        _ = screen.wait { cancel() }
+        cancel = screen.wait(note("cancelled"))
+        _ = screen.wait(note("last"))
+        screen.finish {}
+        XCTAssertEqual(log, ["last"])
+    }
 }

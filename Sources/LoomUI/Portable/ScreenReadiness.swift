@@ -20,8 +20,9 @@ final class LoomScreenReadiness {
         guard !isReady else { return }
         isReady = true
         announce()
-        let ready = waiters
-        waiters.removeAll()
-        for waiter in ready { waiter.action() }
+        for id in waiters.map(\.id) {
+            guard let index = waiters.firstIndex(where: { $0.id == id }) else { continue }
+            waiters.remove(at: index).action()
+        }
     }
 }

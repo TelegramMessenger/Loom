@@ -36,6 +36,18 @@ final class NavigationStackTests: XCTestCase {
         XCTAssertTrue(navigation.controller === chat)
     }
 
+    func testAPushThatAnotherOneReplacedIsNotShownWhenItsScreenGetsReady() {
+        let navigation = LoomNavigationHost(LoomScreenHost(), nil)
+        navigation.loadViewIfNeeded(NSRect(x: 0, y: 0, width: 800, height: 600))
+        let chat = LoomScreenHost(), info = LoomScreenHost()
+        info.readyOnce()
+        _ = LoomController.waitUntilReady(chat) { navigation.push(info, false) }
+        navigation.push(chat, false)
+        chat.readyOnce()
+        XCTAssertTrue(navigation.controller === info)
+        XCTAssertEqual(navigation.stack.count, 2)
+    }
+
     func testReplacementAndPopNeverDuplicateTheRoot() {
         let root = Screen(), chat = Screen(), settings = Screen(), child = Screen()
         let nav = LoomNavigationController(root: root)
