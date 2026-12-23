@@ -12,10 +12,10 @@ final class ScenePhysicsTests: XCTestCase {
         return screen
     }
 
-    private func advance(_ screen: Screen, seconds: Int, scale: Double = 1) {
+    private func advance(_ screen: Screen, seconds: Int) {
         let start = screen.clock.advanced
         for step in 1...(60 * seconds) { screen.clock.advance(to: start + Double(step) / 60) }
-        screen.frame(screen.size, scale: scale, time: screen.clock.advanced)
+        screen.frame(screen.size, scale: 1, time: screen.clock.advanced)
     }
 
     func testAFallingBallReportsTheSensorAndFloorThenSleepsUntilReset() throws {
@@ -135,8 +135,16 @@ final class ScenePhysicsTests: XCTestCase {
         XCTAssertTrue(screen.takes("space", modifiers: 0))
         screen.frame(screen.size, scale: 0.25, time: 0)
         XCTAssertEqual(screen.runtime.value(of: "next"), .int(1))
-        advance(screen, seconds: 4, scale: 0.25)
+        for _ in 0..<120 {
+            let frame = try XCTUnwrap(screen.clock.next)
+            screen.clock.advance(to: frame.nextUp)
+            if let bumps = screen.runtime.value(of: "bumps")?.asInt, bumps > 0 { break }
+        }
         XCTAssertGreaterThan(screen.runtime.value(of: "bumps")?.asInt ?? 0, 0)
+        XCTAssertTrue(screen.takes("r", modifiers: 0))
+        screen.frame(screen.size, scale: 0.25, time: screen.clock.advanced)
+        XCTAssertEqual(screen.runtime.value(of: "bumps"), .int(0))
+        XCTAssertEqual(screen.runtime.value(of: "shots"), .list([]))
     }
 }
 #endif
