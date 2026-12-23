@@ -109,6 +109,10 @@ impl Layers {
         }
         self.scratch_key = key;
     }
+    pub(super) fn start(&self) -> Option<usize> {
+        self.open.last().map(|capture| capture.start)
+    }
+
     pub(super) fn shift(&mut self, start: usize) {
         let first = self.drawn.partition_point(|drawn| drawn.item < start);
         for drawn in &mut self.drawn[first..] {

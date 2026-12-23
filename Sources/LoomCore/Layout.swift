@@ -459,9 +459,10 @@ public final class LayoutEngine {
         if let fw = width { w = fw.isFinite ? fw : (p.width.isFinite ? p.width : w) } else if maxWidth == .infinity, p.width.isFinite { w = max(w, p.width) }
         if let fh = height { h = fh.isFinite ? fh : (p.height.isFinite ? p.height : h) } else if maxHeight == .infinity, p.height.isFinite { h = max(h, p.height) }
         if let a = e.storedStyle.aspect, a > 0 {
-            if height == nil, width != nil || content.height == 0 || takesOnlyOfferedHeight(e) {
+            let fillsHeightOnly = width == nil && maxWidth != .infinity && maxHeight == .infinity && p.height.isFinite
+            if height == nil, !fillsHeightOnly, width != nil || content.height == 0 || takesOnlyOfferedHeight(e) {
                 h = min(max(w, e.storedStyle.minWidth ?? 0), maxWidth ?? .infinity) / a
-            } else if width == nil, height != nil {
+            } else if width == nil, height != nil || fillsHeightOnly {
                 if let m = e.storedStyle.minHeight { h = max(h, m) }
                 if let m = maxHeight, m.isFinite { h = min(h, m) }
                 w = h * a
@@ -2288,18 +2289,28 @@ public final class LayoutEngine {
 
     private func grid(_ e: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {
         let children = e.layoutChildren
-        let n = e.storedStyle.columns
-        let spacing = e.storedStyle.spacing ?? 8
-        let width = inner.width.isFinite ? inner.width : CGFloat(n) * 80
+        let s = e.storedStyle
+        let spacing = s.spacing ?? 8
+        let rowSpacing = s.rowSpacing ?? spacing
+        let width = inner.width.isFinite ? inner.width : CGFloat(s.columns) * 80
+        var n = s.columns
+        if s.minCellWidth > 0 {
+            let pitch = s.minCellWidth + spacing
+            let columns = pitch == 0 ? 1 : (width + spacing) / pitch
+            n = Int(min(64, max(1, columns)))
+        }
         let colW = max(0, (width - spacing * CGFloat(n - 1)) / CGFloat(n))
-        let proposal = CGSize(width: colW, height: .infinity)
+        let fixedHeight = s.cellHeight > 0 ? s.cellHeight : nil
+        let proposal = CGSize(width: colW, height: fixedHeight ?? .infinity)
         var y: CGFloat = 0
         var row = 0
         while row * n < children.count {
             let slice = children[(row * n)..<min(children.count, row * n + n)]
-            var rowHeight: CGFloat = 0
-            for c in slice {
-                rowHeight = max(rowHeight, size(c, proposal).height)
+            var rowHeight: CGFloat = fixedHeight ?? 0
+            if fixedHeight == nil {
+                for c in slice {
+                    rowHeight = max(rowHeight, size(c, proposal).height)
+                }
             }
             if place {
                 for (k, c) in slice.enumerated() {
@@ -2310,10 +2321,10 @@ public final class LayoutEngine {
                     self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: w, height: h))
                 }
             }
-            y += rowHeight + spacing
+            y += rowHeight + rowSpacing
             row += 1
         }
-        return CGSize(width: width, height: children.isEmpty ? 0 : max(0, y - spacing))
+        return CGSize(width: width, height: children.isEmpty ? 0 : max(0, y - rowSpacing))
     }
 
     private func wrap(_ e: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {

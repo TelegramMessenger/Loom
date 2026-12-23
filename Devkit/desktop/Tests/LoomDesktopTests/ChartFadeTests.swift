@@ -48,10 +48,15 @@ final class ChartFadeTests: XCTestCase {
         XCTAssertLessThan(opening.progress, 1)
         screen.frame(size, scale: 1, time: 2)
         XCTAssertNil(state.fading(at: 2, still: false))
+        let slices = state.plot(size).slices
+        XCTAssertFalse(slices.isEmpty)
         tap(screen, 24, 20)
         XCTAssertNil(state.zoom)
         screen.frame(size, scale: 1, time: 3)
-        XCTAssertEqual(try XCTUnwrap(state.fading(at: 3, still: false)).picture.shownType, .pie)
+        let closing = try XCTUnwrap(state.fading(at: 3, still: false))
+        XCTAssertEqual(closing.picture.shownType, .pie)
+        XCTAssertEqual(closing.picture.plot(size).slices, slices)
+        XCTAssertTrue(state.plot(size).slices.isEmpty)
     }
 
     func testTheChartUnderAFadeTakesTheClicks() throws {

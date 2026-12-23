@@ -39,6 +39,7 @@ final class ChartTests: XCTestCase {
         }
         """)
         let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
         screen.emitted = { [weak self] name, args in
             self?.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
