@@ -142,4 +142,23 @@ final class MagnifyTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(content.frame, NSRect(x: 120, y: 70, width: 160, height: 100))
     }
+
+    private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ point: NSPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    func testADragThatStartsOnTheLeftOrBottomEdgePans() throws {
+        let (view, content, window) = make()
+        defer { window.close() }
+        view.add(magnify: 2, for: NSPoint(x: 120, y: 80))
+        XCTAssertEqual(content.frame.origin, NSPoint(x: -120, y: -70))
+        view.mouseDown(with: try mouse(.leftMouseDown, view, NSPoint(x: 0, y: 80)))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, NSPoint(x: 30, y: 80)))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, NSPoint(x: 30, y: 80)))
+        XCTAssertEqual(content.frame.origin, NSPoint(x: -90, y: -70))
+        view.mouseDown(with: try mouse(.leftMouseDown, view, NSPoint(x: 100, y: 0)))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, NSPoint(x: 100, y: 25)))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, NSPoint(x: 100, y: 25)))
+        XCTAssertEqual(content.frame.origin, NSPoint(x: -90, y: -45))
+    }
 }

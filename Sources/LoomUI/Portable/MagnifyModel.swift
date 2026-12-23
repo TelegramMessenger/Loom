@@ -90,7 +90,7 @@ struct LoomMagnifyModel {
     mutating func release() { drag = nil }
 
     func dragged(_ origin: CGPoint, to pointer: CGPoint, in canvas: Canvas) -> CGPoint {
-        guard let drag, drag.pointer.x != 0, drag.pointer.y != 0 else { return origin }
+        guard let drag else { return origin }
         return panned(origin, to: CGPoint(x: drag.origin.x + pointer.x - drag.pointer.x, y: drag.origin.y + pointer.y - drag.pointer.y), in: canvas)
     }
 

@@ -98,6 +98,15 @@ final class MagnifyModelTests: XCTestCase {
         XCTAssertEqual(model.dragged(frame.origin, to: CGPoint(x: 157, y: 51), in: canvas), frame.origin)
     }
 
+    func testADragCanStartOnTheLeftOrBottomEdge() {
+        var (model, frame) = magnified(by: 2)
+        model.press(at: CGPoint(x: 0, y: 80), content: frame.origin)
+        XCTAssertEqual(model.dragged(frame.origin, to: CGPoint(x: 30, y: 80), in: canvas), CGPoint(x: -90, y: -70))
+        frame.origin = CGPoint(x: -90, y: -70)
+        model.press(at: .zero, content: frame.origin)
+        XCTAssertEqual(model.dragged(frame.origin, to: CGPoint(x: 0, y: 25), in: canvas), CGPoint(x: -90, y: -45))
+    }
+
     func testTheWheelScrollsTheMovedAxisOnly() {
         let (model, frame) = magnified(by: 2)
         XCTAssertEqual(model.scrolled(frame.origin, by: wheel(dx: -23, dy: 17), in: canvas), CGPoint(x: -143, y: -87))
