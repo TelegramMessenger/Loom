@@ -1166,6 +1166,10 @@ final class Screen: LoomRuntimeDelegate {
     private func menu(_ p: CGPoint) {
         guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !KeyEntry.holds($0) && !$0.style.disabled }) else { return }
         guard let action = e.style.onMenu else { return editMenu(e, p) }
+        showMenu(e, action, local, p)
+    }
+
+    private func showMenu(_ e: Element, _ action: Int32, _ local: CGPoint, _ p: CGPoint) {
         var arguments: [Value] = []
         if e.style.menuPoint {
             let segment = e.kind == .segments ? painter.segmentFrames(of: e).firstIndex { local.x >= $0.minX && local.x < $0.maxX } : nil
@@ -1992,9 +1996,10 @@ final class Screen: LoomRuntimeDelegate {
             let center = CGPoint(x: node.frame.midX, y: node.frame.midY), middle = placement.inverse?.apply(center) ?? center
             activate(e, window(e).inverse?.apply(middle) ?? .zero, middle, 0)
         case .menu:
-            guard let menu = s.onMenu else { return }
-            let local = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2), p = window(e).apply(local)
-            runtime.perform(action: menu, on: e, arguments: s.menuPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y))] : [], directInput: true)
+            guard let menu = s.onMenu,
+                  let area = e.kind == .segments ? Painter.segmentFrames(e, type).dropFirst(Int(node.part)).first : CGRect(origin: .zero, size: e.frame.size) else { return }
+            let local = CGPoint(x: area.midX, y: area.midY)
+            showMenu(e, menu, local, window(e).apply(local))
         case .increment, .decrement:
             let up = action == .increment
             if let adjust = s.onAccessibilityAdjust { return runtime.perform(action: adjust, on: e, arguments: [.bool(up)], directInput: true) }

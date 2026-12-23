@@ -6,8 +6,8 @@ final class AccessTests: XCTestCase {
     private let size = CGSize(width: 300, height: 200)
     private var events: [String] = []
 
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.emitted = { name, args in
             self.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
@@ -167,6 +167,52 @@ final class AccessTests: XCTestCase {
         try perform(screen, "Song", .named, value: 1)
         try perform(screen, "Song", .named, value: 9)
         XCTAssertEqual(events, ["step 1"])
+    }
+
+    func testShowMenuOnASegmentOpensTheMenuForThatSegment() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            Segments(titles: ["All", "Missed", "Outgoing"], selected: 0).frame(width: 300, height: 100)
+                .onMenu { emit("calls", segment, x, y, rootX, rootY) }
+            Segments(titles: ["Day", "Auto", "Night"], selected: 0).frame(width: 300, height: 100).layoutDirection(.leftToRight)
+                .onMenu { emit("theme", segment, x, y, rootX, rootY) }
+        }
+        """, rightToLeft: true)
+        for node in screen.accessNodes() where node.allowed.contains(.menu) { screen.perform(node, .menu, value: .nan, text: "") }
+        XCTAssertEqual(events, [
+            "calls 0 248 50 248 50", "calls 1 150 50 150 50", "calls 2 52 50 52 50",
+            "theme 0 52 50 52 150", "theme 1 150 50 150 150", "theme 2 248 50 248 150",
+        ])
+    }
+
+    func testShowMenuOnAnotherViewReportsItsMiddleAndNoSegment() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 300, height: 120)
+            Rect().frame(width: 300, height: 80).accessibility("Photo", role: "button").onMenu { emit("menu", segment, x, y, rootX, rootY) }
+        }
+        """)
+        try perform(screen, "Photo", .menu)
+        XCTAssertEqual(events, ["menu -1 150 40 150 160"])
+    }
+
+    func testDisabledAndRemovedSegmentsRefuseShowMenu() throws {
+        let screen = try open("""
+        state titles = ["All", "Missed"]
+        state off = false
+        Segments(titles: titles, selected: 0).disabled(off).onMenu { emit("menu", segment) }
+        """)
+        let nodes = screen.accessNodes()
+        screen.change(0) { $0.set("titles", .list([.string("All")])) }
+        screen.frame(size, scale: 1, time: 1)
+        for node in nodes { screen.perform(node, .menu, value: .nan, text: "") }
+        XCTAssertEqual(events, ["menu 0"])
+
+        screen.change(0) { $0.set("off", .bool(true)) }
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(screen.accessNodes().map(\.allowed), [.reveal])
+        try perform(screen, "All", .menu)
+        XCTAssertEqual(events, ["menu 0"])
     }
 
     func testRevealScrollsToTheView() throws {
