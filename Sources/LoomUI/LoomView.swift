@@ -430,9 +430,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var inlinePlaybackRuns = 0
     var inlinePlaybackScheduledRuns = 0
     var pendingReveal: LoomPendingReveal? {
-        didSet {
-            if oldValue !== pendingReveal { oldValue?.takePlacementCompletion()?() }
-        }
+        didSet { oldValue?.leave(for: pendingReveal) }
     }
     public internal(set) var isPlacingMinimalReveal = false
     var pendingRevealScheduled = false
@@ -5653,12 +5651,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             if keepAnchors(anchors) { prefetchNear = true }
             if applyPins(pins) { prefetchNear = true }
-            if let alignment {
-                let target = alignment.target(in: self).offset
-                if target != alignment.scroll.scrollOffset.y {
-                    setAnchoredOffset(alignment.scroll, target)
-                    prefetchNear = true
-                }
+            if let alignment, let target = alignment.nextOffset {
+                setAnchoredOffset(alignment.scroll, target)
+                prefetchNear = true
             }
             if applyHeldPosition() { prefetchNear = true }
             if prefetch {
@@ -6083,7 +6078,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             compensated = compensateSettle(offsets, removed: &removed, only: e.kind == .scroll ? e : nil)
             runtime.mergeLazyRowRemovals(into: &removed)
             if let alignment = minimalRevealAlignment, alignment.scroll === e, let layer = e.renderObject as? ScrollLayer, let start = alignment.animationStart() {
-                if alignment.target(in: self).canAnimate {
+                if alignment.target.canAnimate {
                     if !start.near { layer.dropResiduals() }
                     layer.revealFrom = CGPoint(x: e.scrollOffset.x, y: start.offset)
                     layer.revealTarget = e.scrollOffset.y
