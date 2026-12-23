@@ -1591,6 +1591,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func pressBar(at p: CGPoint, jumps: Bool) -> Bool {
         guard let (e, offset) = painter.bar.press(at: p, jumps: jumps, in: self) else { return false }
+        scrollActions.cancel(e)
         _ = closeSwipes()
         cancelLongPress()
         (pressedChild, painter.pressed, drag, swipePress, selecting, selectingText) = (nil, nil, nil, false, false, false)
@@ -2364,6 +2365,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let (e, _) = hit(runtime.root, pointer ?? CGPoint(x: size.width / 2, y: size.height / 2), { e, _ in e.kind == .scroll && e.maxScrollOffset > 0 }) else { return }
         let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -e.frame.height * 0.9, "pagedown": e.frame.height * 0.9, "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]
         guard let step = steps[name] else { return }
+        scrollActions.cancel(e)
         e.scrollOffset.y = min(max(0, e.scrollOffset.y + step), e.maxScrollOffset)
         e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
         painter.scrolled = (e, clock.now)
