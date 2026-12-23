@@ -3705,6 +3705,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         weak var element: Element?
         let start: CGPoint
         let initial: Bool
+        let asked: Bool?
         var dragged = false
     }
 
@@ -3712,7 +3713,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard let (t, _) = hit(runtime.root, p, { $0.kind == .toggle && !$0.style.disabled }), let l = t.renderObject as? ToggleLayer else { return }
         l.setLifted(true)
         liftedToggle = l
-        toggleDrag = ToggleDrag(element: t, start: p, initial: l.isOn)
+        toggleDrag = ToggleDrag(element: t, start: p, initial: l.isOn, asked: l.isOn == (t.style.value != 0) ? nil : l.isOn)
         installToggleEscape()
     }
 
@@ -4551,6 +4552,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         dragging = nil
         sliderTrack = nil
         let toggleDragged = toggleDrag?.dragged == true ? liftedToggle : nil
+        let askedSide = toggleDrag?.asked
         let draggedToggle = toggleDragged == nil ? nil : toggleDrag?.element
         let clickedToggle = toggleDragged == nil ? toggleDrag?.element : nil
         dropToggle()
@@ -4610,8 +4612,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard activatesOnRelease else { return }
         let disabledButton = e.kind == .button && e.style.disabled
         if let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if !disabledButton, l.isOn != (t.style.value != 0) {
-                activate(e, directInput: true)
+            if !disabledButton, l.isOn != askedSide ?? (t.style.value != 0) {
+                activate(e, directInput: true, turning: l.isOn)
                 updateNow()
             }
             if e.style.disabled || t.style.disabled || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
@@ -4647,7 +4649,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         let before = l.isOn
-        activate(e, directInput: directInput, at: local)
+        activate(e, directInput: directInput, at: local, turning: !before)
         updateNow()
         if t.renderObject === l, l.isOn == before { l.move(to: !before, animated: true) }
     }
@@ -4678,11 +4680,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return (e.renderObject as? SegmentsLayer)?.slotFrames ?? []
     }
 
-    func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil) {
+    func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil, turning side: Bool? = nil) {
         if e.kind == .button && e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
         activeElement = e
         if e.kind == .toggle, !e.style.disabled {
-            let newValue = Value.bool(e.style.value == 0)
+            let newValue = Value.bool(side ?? (e.style.value == 0))
             if e.style.binding != nil {
                 runtime.writeBinding(e, newValue)
             } else if action == nil, let a = e.style.onChange {
