@@ -422,7 +422,9 @@ final class CharacterRig3D {
         guard managing else { return }
         managing = false
         player.setLocomotionBlend(clip: -1, weight: 0)
-        player.setSpeed(node.speedSpec ?? 1)
+        var playSpeed: Float?
+        if case let .record(r) = node.playSpec { playSpeed = r["speed"].map { Scene3DModel.float($0, 1) } }
+        player.setSpeed(playSpeed ?? node.speedSpec ?? 1)
     }
 
     private func nodeYaw() -> Float {
