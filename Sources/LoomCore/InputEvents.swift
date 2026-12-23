@@ -47,6 +47,7 @@ public struct LoomPointerCapture {
 public protocol LoomInputHost {
     var modifiers: LoomModifierFlags { get }
     var isActive: Bool { get }
+    var eventTime: TimeInterval { get }
     var reducesMotion: Bool { get }
     var reducesTransparency: Bool { get }
     func onAccessibilityChange(_ action: @escaping () -> Void) -> LoomEventMonitor
@@ -55,6 +56,10 @@ public protocol LoomInputHost {
     func onDeactivation(_ action: @escaping () -> Void) -> LoomEventMonitor
     func onKeyLoss(of window: LoomHostWindow, _ action: @escaping () -> Void) -> LoomEventMonitor
     func monitor(_ kinds: Set<LoomEventKind>, _ consumes: @escaping (LoomInputEvent) -> Bool) -> LoomEventMonitor
+}
+
+public extension LoomInputHost {
+    var eventTime: TimeInterval { LoomHostClock.now }
 }
 
 public enum LoomKeyNames {

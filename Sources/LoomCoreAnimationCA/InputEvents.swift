@@ -103,6 +103,7 @@ public struct LoomAppKitInput: LoomInputHost {
     }
 
     public var isActive: Bool { NSApp?.isActive == true }
+    public var eventTime: TimeInterval { NSApp?.currentEvent?.timestamp ?? LoomHostClock.now }
 
     public func hasModal(over window: LoomHostWindow) -> Bool {
         (window as? NSWindow)?.attachedSheet != nil || NSApp?.modalWindow != nil
