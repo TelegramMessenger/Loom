@@ -263,6 +263,7 @@ public struct LoomClusterBreaker {
         isHardBreak = scalars.map { [0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029].contains($0) }
         breaks = scalars.indices.map { index in
             if clusters[index].isWhitespace { return scalars[index] != 0xA0 && scalars[index] != 0x202F }
+            if scalars[index] == 0x2D, index + 1 < scalars.count, (0x30...0x39).contains(scalars[index + 1]) { return false }
             if [0x2D, 0xAD, 0x200B, 0x2010, 0x2013, 0x2014].contains(scalars[index]) { return true }
             guard index + 1 < scalars.count else { return Self.isIdeograph(scalars[index]) }
             let next = scalars[index + 1]

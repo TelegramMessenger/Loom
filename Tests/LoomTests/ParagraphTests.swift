@@ -82,6 +82,12 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(breaks("漢字\u{A0}漢", width: 35), ["漢", "字\u{A0}漢"])
     }
 
+    func testHyphensStayWithTheNumberTheyPrecede() {
+        XCTAssertEqual(breaks("low -5", width: 55), ["low ", "-5"])
+        XCTAssertEqual(breaks("on 2026-12-22", width: 105), ["on ", "2026-12-22"])
+        XCTAssertEqual(breaks("over-long", width: 60), ["over-", "long"])
+    }
+
     func testTrailingSpacesDoNotCountAsInk() {
         let line = content("ab  ").breaker().rest(at: 0)
         XCTAssertEqual(line.metrics.width, 40)
