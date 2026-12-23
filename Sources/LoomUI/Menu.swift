@@ -576,12 +576,20 @@ final class LoomMenuWindow: NSPanel {
     }
 
     func finishDismissal(active: Bool = NSApp.isActive, currentMain: NSWindow? = NSApp.mainWindow, key: NSWindow? = NSApp.keyWindow) {
-        if tookMain, active, currentMain === self || currentMain?.isVisible != true {
-            if let previousMain, previousMain !== self, previousMain.isVisible, previousMain.canBecomeMain {
-                previousMain.makeMain()
-            } else if let key, key !== self, key.isVisible, key.canBecomeMain {
-                key.makeMain()
-            }
+        let candidate: (NSWindow?) -> LoomMenuWindowDismissalPolicy.Candidate? = { window in
+            window.map { .init(isSelf: $0 === self, isVisible: $0.isVisible, canBecomeMain: $0.canBecomeMain) }
+        }
+        switch LoomMenuWindowDismissalPolicy.restoration(
+            tookMain: tookMain,
+            appActive: active,
+            currentMainIsSelf: currentMain === self,
+            currentMainVisible: currentMain?.isVisible == true,
+            previousMain: candidate(previousMain),
+            keyWindow: candidate(key)
+        ) {
+        case .previousMain: previousMain?.makeMain()
+        case .keyWindow: key?.makeMain()
+        case .none: break
         }
         tookMain = false
         previousMain = nil
@@ -784,20 +792,18 @@ public final class LoomMenuPresenter {
 
     public var windows: [NSWindow] { host.map { [$0] } ?? [] }
 
-    private static var keepOpenOwner: Weak?
+    private static var keepOpen = LoomMenuKeepOpenToken<LoomMenuPresenter>()
 
     public static func keepOpenOnNextMouseUp(for view: NSView? = nil) {
-        if let owner = shown.last(where: { item in
-            guard let presenter = item.presenter, !presenter.isClosed else { return false }
+        keepOpen.arm(from: shown.compactMap(\.presenter)) { presenter in
+            guard !presenter.isClosed else { return false }
             guard let view else { return true }
             return presenter.topPanel.map { view.isDescendant(of: $0.view) } ?? false
-        }) { keepOpenOwner = owner }
+        }
     }
 
     private func consumeKeepOpen() -> Bool {
-        guard let owner = LoomMenuPresenter.keepOpenOwner, owner.presenter === self else { return false }
-        LoomMenuPresenter.keepOpenOwner = nil
-        return true
+        LoomMenuPresenter.keepOpen.consume(for: self)
     }
 
     public static func topPanelFrame(menu rect: NSRect, size: NSSize, extra: CGFloat, alignsToOuterFrame: Bool = false) -> NSRect {
@@ -1134,85 +1140,65 @@ public final class LoomMenuPresenter {
         return host.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: panelView) ?? false
     }
 
-    private func handsOffTopPanelInput(_ event: NSEvent, fromParent: Bool) -> Bool {
-        guard blocksParentInput, let topPanelWindow, let expandedWindow = topPanel?.view.window,
-              expandedWindow !== topPanelWindow else { return false }
-        if event.window === expandedWindow { return true }
-        guard fromParent else { return false }
-        switch event.type {
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp:
-            return true
-        case .keyDown:
-            return event.keyCode == 53
-        default:
-            return false
-        }
-    }
-
     func handle(_ event: NSEvent) -> NSEvent? {
         if openingPress?.consume(event) == true { return nil }
         let routedEvent = routePointerEvent(event)
         let eventWindow = routedEvent?.window
         let inMenu = eventWindow != nil && eventWindow === host
-        if let sidePanelWindow, eventWindow === sidePanelWindow { return routedEvent }
+        let isSidePanel = sidePanelWindow != nil && eventWindow === sidePanelWindow
         let isParentEvent = parentWindow != nil && eventWindow === parentWindow
-        let blockedParentEvent = blocksParentInput && isParentEvent
-        if let routedEvent, handsOffTopPanelInput(routedEvent, fromParent: blockedParentEvent) { return routedEvent }
-        switch event.type {
-        case .keyDown:
-            guard (isParentEvent && !usesWindowKeyboardRouting) || inMenu else { return event }
-            return handleKeyDown(event) || blockedParentEvent ? nil : event
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            if inMenu { return event }
-            if style.consumeOutsideClick {
-                let button = event.buttonNumber
-                var release: Any?
-                release = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { next in
-                    guard next.buttonNumber == button else { return next }
-                    switch next.type {
-                    case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return nil
-                    default:
-                        if let release { NSEvent.removeMonitor(release) }
-                        release = nil
-                        return [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(next.type) ? nil : next
-                    }
+        let expandedWindow = topPanelWindow != nil ? topPanel?.view.window : nil
+        let hasExpandedTopPanel = expandedWindow != nil && expandedWindow !== topPanelWindow
+        let kind = LoomMenuEventPolicy.EventKind(routedEvent ?? event)
+        let context = LoomMenuEventPolicy.Context(
+            appearMode: appearMode == .click ? .click : .hover,
+            consumeOutsideClick: style.consumeOutsideClick,
+            blocksParentInput: blocksParentInput,
+            usesWindowKeyboardRouting: usesWindowKeyboardRouting,
+            inMenu: inMenu,
+            isSidePanel: isSidePanel,
+            isParentEvent: isParentEvent,
+            hasRoutedEvent: routedEvent != nil,
+            hasExpandedTopPanel: hasExpandedTopPanel,
+            inExpandedTopPanel: hasExpandedTopPanel && eventWindow === expandedWindow,
+            isTopPanel: kind == .leftMouseUp && routedEvent.map(isTopPanelEvent) == true
+        )
+        switch LoomMenuEventPolicy.route(kind, context: context, interacted: &interacted, consumeKeepOpen: consumeKeepOpen) {
+        case .passThrough:
+            return routedEvent
+        case .swallow:
+            return nil
+        case let .handleKeyDown(swallowIfUnhandled):
+            return handleKeyDown(event) || swallowIfUnhandled ? nil : event
+        case .consumeOutsideDrag:
+            let button = event.buttonNumber
+            var release: Any?
+            release = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { next in
+                let decision = LoomMenuEventPolicy.outsideClickMonitor(
+                    sameButton: next.buttonNumber == button,
+                    isDrag: [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(next.type),
+                    isUp: [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(next.type)
+                )
+                if decision.removesMonitor {
+                    if let release { NSEvent.removeMonitor(release) }
+                    release = nil
                 }
-                closeAll()
-                return nil
+                return decision.swallows ? nil : next
             }
-            if appearMode == .click {
-                if (event.type == .rightMouseDown && isParentEvent && !blockedParentEvent) || event.type == .otherMouseDown {
-                    close(animated: false)
-                    return blockedParentEvent ? nil : routedEvent
-                }
-                interacted = true
-            } else {
-                closeAll()
-            }
-            return blockedParentEvent ? nil : routedEvent
-        case .leftMouseUp, .rightMouseUp:
-            if event.type == .leftMouseUp, let routedEvent, isTopPanelEvent(routedEvent) {
-                if !consumeKeepOpen() {
-                    DispatchQueue.main.async { [weak self] in self?.closeAll() }
-                }
-                return routedEvent
-            }
-            if event.type == .leftMouseUp { _ = consumeKeepOpen() }
-            if inMenu { return event }
-            guard appearMode == .click else { return blockedParentEvent ? nil : routedEvent }
-            let was = interacted
-            interacted = true
-            if was {
-                closeAll()
-            }
-            return blockedParentEvent ? nil : routedEvent
-        case .mouseMoved:
-            if !inMenu { checkHover() }
-            return blockedParentEvent ? nil : routedEvent
-        case .mouseEntered, .mouseExited, .scrollWheel:
-            return blockedParentEvent ? nil : routedEvent
-        default:
-            return event
+            closeAll()
+            return nil
+        case let .closeAll(swallow):
+            closeAll()
+            return swallow ? nil : routedEvent
+        case .closeAllAsync:
+            DispatchQueue.main.async { [weak self] in self?.closeAll() }
+            return routedEvent
+        case let .closeUnanimated(swallow):
+            close(animated: false)
+            return swallow ? nil : routedEvent
+        case let .checkHover(swallow):
+            checkHover()
+            return swallow ? nil : routedEvent
         }
     }
 
@@ -1551,6 +1537,24 @@ public final class LoomMenuPresenter {
         hoverCloseTimer = nil
         if restoreMouseMoved == false { parentWindow?.acceptsMouseMovedEvents = false }
         restoreMouseMoved = nil
+    }
+}
+
+private extension LoomMenuEventPolicy.EventKind {
+    init(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown: self = .keyDown(event.keyCode)
+        case .leftMouseDown: self = .leftMouseDown
+        case .rightMouseDown: self = .rightMouseDown
+        case .otherMouseDown: self = .otherMouseDown
+        case .leftMouseUp: self = .leftMouseUp
+        case .rightMouseUp: self = .rightMouseUp
+        case .mouseMoved: self = .mouseMoved
+        case .mouseEntered: self = .mouseEntered
+        case .mouseExited: self = .mouseExited
+        case .scrollWheel: self = .scrollWheel
+        default: self = .other
+        }
     }
 }
 

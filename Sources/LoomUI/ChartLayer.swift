@@ -78,54 +78,17 @@ final class ChartLayer: LoomLayer {
     private var errorLayer: CALayer?
 
     private var plotGeometry = ChartPlotGeometry()
-    private var pendingPlot: PlotRequest?
-    private var renderingPlotEpoch: UInt64?
-    private var plotEpoch: UInt64 = 0
+    private var plotState = ChartPlotState()
     private var seriesColors: [CGColor] = []
 
-    private struct PlotViewport {
-        let range: ClosedRange<Double>
-        let left: ClosedRange<Double>
-        let right: ClosedRange<Double>?
-        let leftTicks: [ChartYTick]
-        let rightTicks: [ChartYTick]
+    private var viewport: ChartPlotViewport {
+        ChartPlotViewport(range: effectiveRange, left: motion.left, right: motion.right, leftTicks: leftTicks, rightTicks: rightTicks)
     }
-
-    private struct PlotRequest {
-        let drawing: ChartPlotInput
-        let rect: CGRect
-        let viewport: PlotViewport
-    }
-
-    private var viewport: PlotViewport {
-        PlotViewport(range: effectiveRange, left: motion.left, right: motion.right, leftTicks: leftTicks, rightTicks: rightTicks)
-    }
-    private var presentedViewport: PlotViewport?
-    private var lastPlotKey: PlotKey?
+    private var lastPlotKey: ChartPlotKey?
     private var lastAxesKey: AxesKey?
     private var lastTooltipKey: TooltipKey?
     private(set) var plotRedraws = 0
     private(set) var axesRedraws = 0
-
-    private struct PlotKey: Equatable {
-        let size: CGSize
-        let scale: CGFloat
-        let type: ChartType
-        let dualAxis: Bool
-        let style: ChartVisualStyle
-        let rangeLo: Double
-        let rangeHi: Double
-        let yLeftLo: Double
-        let yLeftHi: Double
-        let yRightLo: Double
-        let yRightHi: Double
-        let weightsStamp: Int
-        let piePopStamp: Int
-        let hoveredBarIndex: Int
-        let themeIdentity: Int
-        let dataCount: Int
-        let seriesCount: Int
-    }
 
     private struct AxesKey: Equatable {
         let plotRect: CGRect
@@ -393,7 +356,7 @@ final class ChartLayer: LoomLayer {
             return
         }
         let redrawsBars = hit.redrawsBars
-        let displayed = redrawsBars ? nil : presentedViewport
+        let displayed = redrawsBars ? nil : plotState.presentedViewport
         let newIndex = hit.index(data: data, range: displayed?.range ?? effectiveRange,
                                  stepMidpointOffset: effectiveType == .step && options.dualAxis, leadingInterval: leadingInterval)
         if newIndex != hoveredIndex {
@@ -585,7 +548,7 @@ final class ChartLayer: LoomLayer {
         overlayLayer?.frame = pr
 
         renderPlot(plotRect: pr)
-        if renderingPlotEpoch != plotEpoch {
+        if !plotState.isRenderingCurrentEpoch {
             renderChrome(plotRect: pr, viewport: viewport)
         }
         hasRenderedOnce = true
@@ -722,7 +685,7 @@ final class ChartLayer: LoomLayer {
         xTickImages.removeAll(keepingCapacity: true)
     }
 
-    private func renderAxes(plotRect pr: CGRect, viewport: PlotViewport) {
+    private func renderAxes(plotRect pr: CGRect, viewport: ChartPlotViewport) {
         let type = effectiveType
         if type == .pie {
             guard lastAxesKey != nil || lastYAxisKey != nil else { return }
@@ -850,35 +813,29 @@ final class ChartLayer: LoomLayer {
         renderOverlayAndTooltip(plotRect: pr)
     }
 
-    private func renderChrome(plotRect pr: CGRect, viewport: PlotViewport) {
+    private func renderChrome(plotRect pr: CGRect, viewport: ChartPlotViewport) {
         renderHeader(range: viewport.range)
         renderAxes(plotRect: pr, viewport: viewport)
         renderOverlayAndTooltip(plotRect: pr, viewport: viewport)
     }
 
     private func invalidatePlot() {
-        plotEpoch &+= 1
-        pendingPlot = nil
-        presentedViewport = nil
+        plotState.invalidatePlot()
     }
 
-    private func presentPlot(_ paths: [ChartPlotPath], request: PlotRequest) {
-        presentedViewport = request.viewport
-        let drawing = request.drawing
-        let size = drawing.size
-        let frame = CGRect(origin: .zero, size: size)
+    private func presentPlot(_ paths: [ChartPlotPath], request: ChartPlotRequest) {
+        plotState.markPresented(request.viewport)
+        let plan = request.plan
+        let frame = plan.frame
         ensureShapePool(&seriesShapes, count: paths.count, parent: plotLayer)
         for index in paths.count..<seriesShapes.count { seriesShapes[index].isHidden = true }
 
-        let hasArea = drawing.type == .area
-        let hasHighlight = drawing.hoveredIndex != nil
-        if hasArea { ensureAreaPool(count: paths.count) }
-        if hasHighlight { ensureShapePool(&highlights, count: paths.count, parent: plotLayer) }
-        for index in (hasArea ? paths.count : 0)..<areaGradients.count { areaGradients[index].isHidden = true }
-        for index in (hasHighlight ? paths.count : 0)..<highlights.count { highlights[index].isHidden = true }
+        if plan.hasArea { ensureAreaPool(count: paths.count) }
+        if plan.hasHighlight { ensureShapePool(&highlights, count: paths.count, parent: plotLayer) }
+        for index in plan.visibleAreaCount(pathCount: paths.count)..<areaGradients.count { areaGradients[index].isHidden = true }
+        for index in plan.visibleHighlightCount(pathCount: paths.count)..<highlights.count { highlights[index].isHidden = true }
         for (index, part) in paths.enumerated() {
             let color = seriesColors[part.seriesIndex]
-            let opacity = Float(drawing.weights[part.seriesIndex])
             let shape = seriesShapes[index]
             shape.isHidden = false
             shape.frame = frame
@@ -886,26 +843,26 @@ final class ChartLayer: LoomLayer {
             shape.fillColor = part.stroke ? nil : color
             shape.strokeColor = part.stroke ? color : nil
             if part.stroke {
-                let step = drawing.type == .step
-                shape.lineWidth = 2
+                let step = plan.strokeStyle == .step
+                shape.lineWidth = ChartPlotPresentationPlan.strokeWidth
                 shape.lineJoin = step ? .miter : .round
                 shape.lineCap = step ? .butt : .round
             }
-            shape.opacity = hasHighlight ? 0.5 : (drawing.type.startsAtZero ? 1 : opacity)
+            shape.opacity = plan.seriesOpacity(forSeries: part.seriesIndex)
 
-            if hasArea {
+            if plan.hasArea {
                 let gradient = areaGradients[index]
                 gradient.isHidden = part.underlay == nil
                 if let underlay = part.underlay {
                     gradient.frame = frame
-                    gradient.colors = [color.copy(alpha: 0.28) ?? color, color.copy(alpha: 0) ?? color]
-                    gradient.opacity = opacity
+                    gradient.colors = [color.copy(alpha: ChartPlotPresentationPlan.areaTopAlpha) ?? color, color.copy(alpha: 0) ?? color]
+                    gradient.opacity = plan.areaOpacity(forSeries: part.seriesIndex)
                     let mask = areaMasks[index]
                     mask.frame = frame
                     mask.path = underlay
                 }
             }
-            if hasHighlight {
+            if plan.hasHighlight {
                 let shape = highlights[index]
                 shape.isHidden = part.highlight == nil
                 if let highlight = part.highlight {
@@ -919,23 +876,19 @@ final class ChartLayer: LoomLayer {
     }
 
     private func drawPendingPlot() {
-        guard renderingPlotEpoch == nil, let request = pendingPlot else { return }
-        pendingPlot = nil
-        let epoch = plotEpoch
-        renderingPlotEpoch = epoch
+        guard let job = plotState.beginRender() else { return }
         let geometry = plotGeometry
         Self.plotQueue.async { [weak self] in
-            let paths = autoreleasepool { geometry.makePaths(request.drawing) }
+            let paths = autoreleasepool { geometry.makePaths(job.request.drawing) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                if epoch == self.plotEpoch {
-                    self.presentPlot(paths, request: request)
-                    self.renderChrome(plotRect: request.rect, viewport: request.viewport)
+                if self.plotState.finishRender(epoch: job.epoch) {
+                    self.presentPlot(paths, request: job.request)
+                    self.renderChrome(plotRect: job.request.rect, viewport: job.request.viewport)
                 }
                 CATransaction.commit()
-                self.renderingPlotEpoch = nil
                 self.drawPendingPlot()
             }
         }
@@ -954,27 +907,19 @@ final class ChartLayer: LoomLayer {
             return
         }
 
-        var wHasher = Hasher()
-        for w in motion.weights { wHasher.combine(Int((w * 1000).rounded())) }
-        var pHasher = Hasher()
-        for p in motion.piePop { pHasher.combine(Int((p * 1000).rounded())) }
-
         let scale = max(1, contentsScale)
-        let key = PlotKey(
+        let key = ChartPlotKey(
             size: pr.size,
             scale: scale,
             type: type,
             dualAxis: options.dualAxis,
             style: options.style,
-            rangeLo: effectiveRange.lowerBound,
-            rangeHi: effectiveRange.upperBound,
-            yLeftLo: (motion.left.lowerBound * 1000).rounded(),
-            yLeftHi: (motion.left.upperBound * 1000).rounded(),
-            yRightLo: ((motion.right?.lowerBound ?? 0) * 1000).rounded(),
-            yRightHi: ((motion.right?.upperBound ?? 0) * 1000).rounded(),
-            weightsStamp: wHasher.finalize(),
-            piePopStamp: pHasher.finalize(),
-            hoveredBarIndex: (type == .bars || type == .stackedBars) ? (hoveredIndex ?? -1) : -1,
+            range: effectiveRange,
+            left: motion.left,
+            right: motion.right,
+            weights: motion.weights,
+            piePopStamp: ChartPlotKey.quantizedStamp(motion.piePop),
+            hoveredIndex: hoveredIndex,
             themeIdentity: theme.identity,
             dataCount: data.count,
             seriesCount: series.count
@@ -995,19 +940,23 @@ final class ChartLayer: LoomLayer {
         cachedPieSlices = []
 
         let viewport = viewport
-        let drawing = ChartPlotInput(
-            data: data, type: type, size: pr.size, scale: scale, range: viewport.range,
-            left: viewport.left, right: viewport.right, weights: motion.weights,
-            hoveredIndex: (type == .bars || type == .stackedBars) ? hoveredIndex : nil
+        let plan = ChartPlotPresentationPlan(
+            data: data,
+            type: type,
+            size: pr.size,
+            scale: scale,
+            viewport: viewport,
+            weights: motion.weights,
+            hoveredIndex: hoveredIndex
         )
-        let request = PlotRequest(drawing: drawing, rect: pr, viewport: viewport)
+        let request = ChartPlotRequest(plan: plan, rect: pr, viewport: viewport)
         if offMain {
-            pendingPlot = request
+            plotState.queue(request)
             drawPendingPlot()
         } else {
             invalidatePlot()
-            let geometry = renderingPlotEpoch == nil ? plotGeometry : ChartPlotGeometry()
-            presentPlot(geometry.makePaths(drawing), request: request)
+            let geometry = plotState.isRendering ? ChartPlotGeometry() : plotGeometry
+            presentPlot(geometry.makePaths(plan.drawing), request: request)
         }
     }
 
@@ -1050,7 +999,7 @@ final class ChartLayer: LoomLayer {
         for i in slices.count..<pieLabelLayers.count { pieLabelLayers[i].isHidden = true }
     }
 
-    private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: PlotViewport? = nil) {
+    private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: ChartPlotViewport? = nil) {
         let viewport = displayed ?? viewport
         let type = effectiveType
         if type == .pie {
@@ -1065,56 +1014,48 @@ final class ChartLayer: LoomLayer {
             return
         }
 
-        guard let idx = hoveredIndex, idx >= 0, idx < data.count else {
+        guard let overlay = ChartPlotOverlay(
+            data: data,
+            type: type,
+            dualAxis: options.dualAxis,
+            visibleMask: visibleMask,
+            hoveredIndex: hoveredIndex,
+            plotRect: pr,
+            viewport: viewport
+        ) else {
             hoverLineLayer?.isHidden = true
             for b in bulletLayers { b.isHidden = true }
             tooltipLayer?.isHidden = true
             return
         }
 
-        let span = max(1e-9, data.xMax - plotXMin)
-        let visLo = plotXMin + viewport.range.lowerBound * span
-        let visHi = plotXMin + viewport.range.upperBound * span
-        let visSpan = max(1e-9, visHi - visLo)
-        let stepOffset = (type == .step && options.dualAxis) ? data.stepInterval * 0.5 : 0
-        let xVal = data.x[idx] - stepOffset
-        let px = CGFloat((xVal - visLo) / visSpan) * pr.width
-
-        let showLine = type != .bars && type != .stackedBars
-        if showLine {
+        if let crosshairFrame = overlay.crosshairFrame {
             let hoverLineLayer = self.hoverLineLayer ?? makeHoverLine(plotRect: pr)
             hoverLineLayer.isHidden = false
             hoverLineLayer.backgroundColor = palette.hoverLine
-            hoverLineLayer.frame = CGRect(x: floor(px), y: 0, width: 1, height: pr.height)
+            hoverLineLayer.frame = crosshairFrame
         } else {
             hoverLineLayer?.isHidden = true
         }
 
-        let showBullets = type == .line || type == .area || type == .step
-        if showBullets, let overlayLayer {
-            ensureShapePool(&bulletLayers, count: data.series.count, parent: overlayLayer)
-            for (si, s) in data.series.enumerated() {
-                let b = bulletLayers[si]
-                let vis = si < visibleMask.count ? visibleMask[si] : true
-                guard vis, idx < s.values.count else {
-                    b.isHidden = true
-                    continue
-                }
-                let yRange = (options.dualAxis && si == 1) ? (viewport.right ?? viewport.left) : viewport.left
-                let denom = max(1e-9, yRange.upperBound - yRange.lowerBound)
-                let py = pr.height - CGFloat((s.values[idx] - yRange.lowerBound) / denom) * pr.height
+        if !overlay.bullets.isEmpty, let overlayLayer {
+            ensureShapePool(&bulletLayers, count: overlay.bullets.count, parent: overlayLayer)
+            let ellipse = CGRect(origin: .zero, size: CGSize(width: ChartPlotOverlay.bulletDiameter, height: ChartPlotOverlay.bulletDiameter))
+            for (index, bullet) in overlay.bullets.enumerated() {
+                let b = bulletLayers[index]
+                let s = data.series[bullet.seriesIndex]
                 b.isHidden = false
-                b.frame = CGRect(x: px - 4, y: py - 4, width: 8, height: 8)
-                b.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 8, height: 8), transform: nil)
+                b.frame = bullet.frame
+                b.path = CGPath(ellipseIn: ellipse, transform: nil)
                 b.fillColor = palette.card
-                b.strokeColor = palette.seriesColor(s, index: si, theme: theme)
-                b.lineWidth = 2
+                b.strokeColor = palette.seriesColor(s, index: bullet.seriesIndex, theme: theme)
+                b.lineWidth = ChartPlotOverlay.bulletLineWidth
             }
         } else {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        renderTooltip(index: idx, anchorX: pr.minX + px, plotRect: pr)
+        renderTooltip(index: overlay.hoveredIndex, anchorX: pr.minX + overlay.x, plotRect: pr)
     }
 
     private func makeHoverLine(plotRect: CGRect) -> CALayer {
