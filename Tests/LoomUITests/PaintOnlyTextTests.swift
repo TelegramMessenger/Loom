@@ -132,6 +132,17 @@ final class PaintOnlyTextTests: XCTestCase {
         XCTAssertTrue(try box(view, "t0").key.strike)
     }
 
+    func testTheStrikeOverAnEllipsisHasTheColourOfTheTextBeforeIt() throws {
+        for text in ["Text { Span(\"Call \"); Span(\"Anna about the tickets\").color(.red) }", "Text(\"Call [Anna about the tickets](t)\").markdown()"] {
+            let box = try box(view("VStack { \(text).font(size: 20).strikethrough().lineLimit(1).frame(width: 120).id(\"t\") }"), "t")
+            XCTAssertTrue(box.truncated)
+            let context = try XCTUnwrap(LoomRasterSpace.context(width: 160, height: 40, space: LoomRasterSpace.sRGB))
+            box.draw(in: context, color: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), height: box.size.height)
+            let pixels = [UInt8](try XCTUnwrap(context.makeImage()?.dataProvider?.data) as Data)
+            XCTAssertFalse(stride(from: 0, to: pixels.count, by: 4).contains { pixels[$0 + 1] == 255 && pixels[$0] == 0 && pixels[$0 + 2] == 0 }, text)
+        }
+    }
+
     private func legacyStrikeColumns(_ box: TextBox) throws -> ClosedRange<Int> {
         let width = Int(ceil(box.size.width)), height = Int(ceil(box.size.height))
         let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
