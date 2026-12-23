@@ -442,14 +442,29 @@ extension Codegen {
         }
     }
 
+    private func commonType(_ a: LoomType, _ b: LoomType) -> LoomType? {
+        if a == b || canonical(a) == canonical(b) { return a }
+        switch (a, b) {
+        case (.unknown, _): return b
+        case (_, .unknown): return a
+        case let (.list(a), .list(b)): return commonType(a, b).map(LoomType.list)
+        case let (.optional(a), .optional(b)): return commonType(a, b).map(LoomType.optional)
+        case let (.dictionary(ak, av), .dictionary(bk, bv)):
+            guard let key = commonType(ak, bk), let value = commonType(av, bv) else { return nil }
+            return .dictionary(key, value)
+        default: return nil
+        }
+    }
+
     func genericBindings(_ types: FunctionTypes, parameters: [String], arguments: [ExprAST], scope: Scope, loc: Location?, depth: Int = 0) throws -> [String: LoomType] {
         var bindings: [String: LoomType] = [:]
         func bind(_ pattern: LoomType, _ actual: LoomType) throws {
             guard actual != .unknown, actual != .null else { return }
             switch (pattern, actual) {
             case let (.named(name), _) where types.generics.contains(name):
-                if let first = bindings[name], canonical(first) != canonical(actual) { throw error("type parameter \(name) is both \(first) and \(actual)", loc) }
-                bindings[name] = actual
+                let first = bindings[name] ?? actual
+                guard let common = commonType(first, actual) else { throw error("type parameter \(name) is both \(first) and \(actual)", loc) }
+                bindings[name] = common
             case let (.list(a), .list(b)): try bind(a, b)
             case let (.optional(a), _): try bind(a, actual.unwrapped)
             case let (.dictionary(ak, av), .dictionary(bk, bv)):

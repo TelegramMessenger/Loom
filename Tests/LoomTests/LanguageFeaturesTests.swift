@@ -999,4 +999,31 @@ final class LanguageFeaturesTests: XCTestCase {
             XCTAssertTrue(String(describing: error).contains("unknown field label"))
         }
     }
+
+    func testATypeParameterTakesTheElementTypeBesideAnEmptyList() throws {
+        let source = #"""
+        type Note { text: string }
+        func orElse<T>(value: T?, fallback: T) -> T = value ?? fallback
+        func second<T>(a: T, b: T) -> T = b
+        state names: [string]? = nil
+        state groups: [string: [int]] = ["a": [1]]
+        state notes: [Note] = [["text": "One"]]
+        VStack {
+            Text("\(orElse(names, []))")
+            Text("\(orElse([], ["b"]))")
+            Text("\(orElse(groups.a, []))")
+            Text(second([], notes)[0].text)
+        }
+        """#
+        XCTAssertEqual(text(LoomRuntime(document: try compile(source))), ["[]", "[]", "[1]", "One"])
+        for (view, message) in [
+            ("Text(str(second([1], [\"b\"])))", "type parameter T is both [int] and [string]"),
+            ("Text(str(second([1], [1, \"b\"])))", "expected int, got string"),
+            ("Text(second([], notes)[0].title)", "unknown field title on Note"),
+        ] {
+            XCTAssertThrowsError(try compile(source + "\n" + view), view) { error in
+                XCTAssertEqual((error as? CompileError)?.message, message)
+            }
+        }
+    }
 }
