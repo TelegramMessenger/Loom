@@ -2,26 +2,7 @@ import AppKit
 import LoomCore
 
 final class WaveformLayer: LoomLayer {
-    struct Metrics: Equatable {
-        var bar: CGFloat = 2
-        var gap: CGFloat = 1
-        var minHeight: CGFloat = 2
-        var maxHeight: CGFloat = 11
-        var radius: CGFloat = 1
-        var alignsToBottom = false
-
-        init() {}
-
-        init(_ v: Value) {
-            guard case let .record(r) = v else { return }
-            if let x = r["width"]?.asDouble { bar = max(0.5, CGFloat(x)) }
-            if let x = r["gap"]?.asDouble { gap = max(0, CGFloat(x)) }
-            if let x = r["min"]?.asDouble { minHeight = max(0, CGFloat(x)) }
-            if let x = r["max"]?.asDouble { maxHeight = max(0, CGFloat(x)) }
-            if let x = r["radius"]?.asDouble { radius = max(0, CGFloat(x)) }
-            alignsToBottom = r["alignment"]?.asString == "bottom"
-        }
-    }
+    typealias Metrics = WaveformMetrics
 
     struct Drawing: Equatable {
         var peaks: [CGFloat] = []
@@ -64,7 +45,7 @@ final class WaveformLayer: LoomLayer {
     }
 
     var playedWidth: CGFloat {
-        max(0, min(drawing.progress, drawing.trim.upperBound) - drawing.trim.lowerBound)
+        WaveformProgress.playedWidth(progress: drawing.progress, trim: drawing.trim)
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -78,12 +59,7 @@ final class WaveformLayer: LoomLayer {
         next.unplayed = theme.color(s.foreground, default: "accent")
         next.outside = theme.colorOrNil(s.offTint) ?? next.unplayed
         next.played = theme.colorOrNil(s.tint) ?? next.unplayed
-        let from = CGFloat(s.minValue)
-        if s.maxValue > s.minValue {
-            next.trim = from ..< CGFloat(s.maxValue)
-        } else {
-            next.trim = s.minValue == 0 && s.maxValue == 0 ? 0 ..< .greatestFiniteMagnitude : from ..< from
-        }
+        next.trim = WaveformProgress.trim(min: s.minValue, max: s.maxValue)
         next.progress = CGFloat(s.progress ?? 0)
         next.size = bounds.size
         apply(next)
@@ -134,20 +110,11 @@ final class WaveformLayer: LoomLayer {
     }
 
     static func bars(_ d: Drawing, height: CGFloat, width: CGFloat) -> (outside: CGPath, inside: CGPath) {
-        let m = d.metrics
-        let step = m.bar + m.gap
         let outside = CGMutablePath()
         let inside = CGMutablePath()
-        guard step > 0, width > 0 else { return (outside, inside) }
-        let count = min(d.peaks.count, Int(floor((width + m.gap) / step)))
-        for i in 0 ..< max(0, count) {
-            let x = CGFloat(i) * step
-            let h = min(m.maxHeight, max(m.minHeight, d.peaks[i] * m.maxHeight))
-            let radius = min(m.radius, m.bar / 2, h / 2)
-            let y = m.alignsToBottom ? height - h : (height - h) / 2
-            let rect = CGRect(x: x, y: y, width: m.bar, height: h)
-            let path = d.trim.contains(x + m.bar / 2) ? inside : outside
-            path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
+        for bar in WaveformBars.layout(peaks: d.peaks, metrics: d.metrics, height: height, width: width, trim: d.trim) {
+            let path = bar.inside ? inside : outside
+            path.addRoundedRect(in: bar.rect, cornerWidth: bar.radius, cornerHeight: bar.radius)
         }
         return (outside, inside)
     }
