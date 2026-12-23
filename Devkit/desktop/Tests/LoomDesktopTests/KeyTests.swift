@@ -323,6 +323,29 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(try press("enter"), ["field return", "key return", "sent a"])
     }
 
+    func testAPassedShiftReturnAddsALineOnlyToAMultilineField() throws {
+        let screen = try openWithPass("""
+        state note = ""
+        state title = ""
+        state moves = false
+        on fieldKey(name, id, send, modifiers) { emit("field", name, id, send, join(modifiers, "+")); if moves { ui.focus("title") }; ui.pass() }
+        VStack(spacing: 0) {
+            TextField("Note", text: $note).lineLimit(3).id("note").onTap { emit("sent") }
+            TextField("Title", text: $title).id("title")
+        }
+        """)
+        XCTAssertTrue(screen.focus(on: "note"))
+        screen.type("a")
+        XCTAssertEqual(try press("enter", modifiers: 1), ["field return note false shift"])
+        XCTAssertEqual(screen.runtime.value(of: "note")?.asString, "a\n")
+        XCTAssertEqual(try press("enter"), ["field return note true ", "sent"])
+        screen.change(0) { $0.set("moves", .bool(true)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(try press("enter", modifiers: 1), ["field return note false shift"])
+        XCTAssertEqual(screen.runtime.value(of: "note")?.asString, "a\n")
+        XCTAssertEqual(screen.runtime.value(of: "title")?.asString, "")
+    }
+
     func testMarkedTextKeepsItsKeys() throws {
         let screen = try openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)")
         var session: UInt32 = 0
