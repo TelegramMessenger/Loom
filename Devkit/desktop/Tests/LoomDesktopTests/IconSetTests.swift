@@ -32,6 +32,11 @@ final class IconSetTests: XCTestCase {
         XCTAssertEqual(try shot("Image(\"card\").renderingMode(\"original\")", set), try rect("\"#ff0000\""))
     }
 
+    func testACheckmarkOfASetFillsItsFrame() throws {
+        let set = ["--icons", folder.appendingPathComponent("icons.lvt").path], frame = ".frame(width: 40, height: 40)"
+        XCTAssertEqual(try shot("Image(\"card\").checkmark(\"card\").selected(true)" + frame, set), try shot("Image(\"card\")" + frame, set))
+    }
+
     func testASetLeavesOtherNamesMissing() throws {
         let images = try Images(icons: folder.appendingPathComponent("icons.lvt"), media: nil)
         XCTAssertEqual(images.size("card"), CGSize(width: 20, height: 10))

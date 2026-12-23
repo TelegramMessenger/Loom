@@ -111,13 +111,20 @@ final class CheckmarkTests: XCTestCase {
 
         func shot(_ view: String) throws -> Data {
             let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
-            try Data("ZStack { \(view).frame(width: 24, height: 24) }".utf8).write(to: page)
+            try Data("ZStack { \(view) }".utf8).write(to: page)
             let options = try Options([page.path, "--icons", folder.path, "--size", "40,40", "--shot", file.path])
             XCTAssertTrue(try Desktop.run(Screen(options), options))
             return try Data(contentsOf: file)
         }
-        let plain = try shot("Image(\"box\")")
-        XCTAssertEqual(try shot("\(Self.box).selected(false)"), plain)
-        XCTAssertNotEqual(try shot("\(Self.box).selected(true)"), plain)
+        let room = ".frame(width: 24, height: 20)", plain = try shot("Image(\"box\")" + room)
+        XCTAssertEqual(try shot("\(Self.box).selected(false)" + room), plain)
+        XCTAssertNotEqual(try shot("\(Self.box).selected(true)" + room), plain)
+        let pair = "Image(\"box\") Image(\"tick\")", on = "\(Self.box).selected(true)", small = ".frame(width: 10, height: 10)"
+        for view in [on, on + small, on + ".frame(width: 36, height: 36)", on + ".frame(width: 36, height: 36).clip()"] {
+            XCTAssertEqual(try shot(view), try shot(pair), view)
+        }
+        XCTAssertNotEqual(try shot(on + small + ".clip()"), try shot(pair))
+        let symbol = ".symbol(size: 12).frame(width: 36, height: 36)"
+        XCTAssertEqual(try shot(on + symbol), try shot("Image(\"box\")\(symbol) Image(\"tick\")\(symbol)"))
     }
 }

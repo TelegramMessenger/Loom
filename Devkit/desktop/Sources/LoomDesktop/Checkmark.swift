@@ -40,6 +40,7 @@ extension Painter {
         var c = c
         c.alpha *= pose.opacity
         c.t = Affine.translation(-x, -y).then(.scale(pose.scale, pose.scale)).then(.translation(x, y)).then(c.t)
-        image(e, ShownContent.Face(name: e.style.checkmark, tint: palette.ink(e.style.tint)), c, rect, Radii())
+        let (canvas, place, radii) = symbolPlace(e, e.style.checkmark, c, rect, Radii())
+        image(e, ShownContent.Face(name: e.style.checkmark, tint: palette.ink(e.style.tint)), canvas, place, radii)
     }
 }
