@@ -582,29 +582,24 @@ public final class LoomSwipeBack {
     }
 
     public func update(on stage: LoomNavigationStage, delta: CGFloat, geometry: LoomStageGeometry, active: NSView, activeMetrics: LoomPageMetrics, previous: NSView, previousMetrics: LoomPageMetrics) -> CGFloat {
-        let keepLeft = activeMetrics.keptLeft(in: geometry.width)
-        let activeRestX = keepLeft + activeMetrics.insetLeft
-        let previousStart = keepLeft > 0 ? 0 : LoomNavigationStage.retreat(width: geometry.slotWidth, fullSlide: activeMetrics.fullSlide)
-        let swipe = LoomNavigationStage.swipePosition(delta: delta, width: geometry.width, activeX: activeRestX, previousX: previousStart, fullSlide: activeMetrics.fullSlide)
-        stage.place(active, at: swipe.position)
-        stage.place(previous, at: swipe.previous + previousMetrics.insetLeft)
-        active.layer?.opacity = swipe.opacity
-        return swipe.position - activeRestX
+        let plan = LoomSwipeBackPlan(geometry: geometry, active: activeMetrics, previous: previousMetrics, shift: LoomNavigationStage.sectionMotion?.shift)
+        let frame = plan.frame(at: delta)
+        stage.place(active, at: frame.activeX)
+        stage.place(previous, at: frame.previousX)
+        active.layer?.opacity = frame.activeOpacity
+        return frame.travelled
     }
 
     public func cancel(on stage: LoomNavigationStage, geometry: LoomStageGeometry, active: NSView, activeMetrics: LoomPageMetrics, previous: NSView, previousMetrics: LoomPageMetrics, duration: CFTimeInterval, curve: CAMediaTimingFunctionName?, animated: Bool, previousStillHidden: @escaping () -> Bool) {
-        let keepLeft = activeMetrics.keptLeft(in: geometry.width)
+        let plan = LoomSwipeBackPlan(geometry: geometry, active: activeMetrics, previous: previousMetrics, shift: LoomNavigationStage.sectionMotion?.shift)
         let motion = geometry.motion(base: duration)
-        stage.slide(active, to: keepLeft + activeMetrics.insetLeft, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing)
-
-        let previousStart = keepLeft > 0 ? 0 : LoomNavigationStage.retreat(width: geometry.slotWidth, fullSlide: activeMetrics.fullSlide)
-
+        stage.slide(active, to: plan.activeRestX, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing)
         LoomNavigationStage.fade(active, to: 1, duration: motion.duration / 2, animated: animated, curve: .easeOut, timing: motion.timing)
-        stage.slide(previous, to: previousStart + previousMetrics.insetLeft, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing, completion: { [weak self, weak previous] completed in
+        stage.slide(previous, to: plan.previousRestX, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing, completion: { [weak self, weak previous] completed in
             if completed {
                 self?.removeUnderlays()
             }
-            if completed, keepLeft == 0, previousStillHidden() {
+            if completed, plan.coversPrevious, previousStillHidden() {
                 previous?.removeFromSuperview()
             }
         })
