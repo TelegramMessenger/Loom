@@ -98,33 +98,26 @@ struct LoomRowEntry: OptionSet {
 }
 
 struct LoomRowKeepMargin {
-    struct Restore {
-        let keep: CGFloat
-        let raised: CGFloat?
-        let generation: Int
-    }
-
-    private var original: CGFloat?
-    private var raised: CGFloat?
+    private var current: (original: CGFloat, raised: CGFloat)?
     private var generation = 0
 
     mutating func raise(_ keep: CGFloat, to height: CGFloat) -> CGFloat? {
+        generation &+= 1
         guard keep < height else { return nil }
-        original = original ?? keep
-        raised = height
+        let original = current.flatMap { $0.raised == keep ? $0.original : nil } ?? keep
+        current = (original, height)
         return height
     }
 
-    mutating func scheduleRestore() -> Restore? {
-        guard let original else { return nil }
+    mutating func scheduleRestore() -> Int? {
+        guard current != nil else { return nil }
         generation &+= 1
-        return Restore(keep: original, raised: raised, generation: generation)
+        return generation
     }
 
-    mutating func finish(_ restore: Restore, keep: CGFloat?) -> CGFloat? {
-        guard restore.generation == generation else { return nil }
-        original = nil
-        raised = nil
-        return keep == restore.raised ? restore.keep : nil
+    mutating func finish(_ restore: Int, keep: CGFloat?) -> CGFloat? {
+        guard restore == generation, let current else { return nil }
+        self.current = nil
+        return keep == current.raised ? current.original : nil
     }
 }

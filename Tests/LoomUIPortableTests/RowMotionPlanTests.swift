@@ -93,4 +93,20 @@ final class RowMotionPlanTests: XCTestCase {
         XCTAssertNil(margin.finish(try XCTUnwrap(margin.scheduleRestore()), keep: 80))
         XCTAssertNil(margin.scheduleRestore())
     }
+    func testAKeepMarginTheHostSetsDuringAMotionIsKept() throws {
+        var margin = LoomRowKeepMargin()
+        XCTAssertEqual(margin.raise(50, to: 200), 200)
+        _ = margin.scheduleRestore()
+        XCTAssertEqual(margin.raise(80, to: 200), 200)
+        XCTAssertEqual(margin.finish(try XCTUnwrap(margin.scheduleRestore()), keep: 200), 80)
+    }
+
+    func testAMarginRaisedAgainWhileARestoreWaitsStillComesDown() throws {
+        var margin = LoomRowKeepMargin()
+        XCTAssertEqual(margin.raise(50, to: 200), 200)
+        let first = try XCTUnwrap(margin.scheduleRestore())
+        XCTAssertEqual(margin.raise(200, to: 300), 300)
+        XCTAssertNil(margin.finish(first, keep: 300))
+        XCTAssertEqual(margin.finish(try XCTUnwrap(margin.scheduleRestore()), keep: 300), 50)
+    }
 }
