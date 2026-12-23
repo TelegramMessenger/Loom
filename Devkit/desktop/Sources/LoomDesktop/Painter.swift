@@ -44,6 +44,7 @@ final class Painter {
     var bodies: ElementBodies? { didSet { tilts.bodies = bodies } }
     let cubes: Cubes
     let headers: LoomHeaderPins
+    let transitions: Transitions
     var palette: Palette { type.palette }
     var scale: CGFloat = 1
     var time = 0.0 {
@@ -158,6 +159,7 @@ final class Painter {
         usesMask = uses([.mask])
         repeats = uses([.replicate])
         headers = LoomHeaderPins(document)
+        transitions = Transitions(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -181,6 +183,11 @@ final class Painter {
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false
+        transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
+        if !transitions.isEmpty {
+            isCalm = false
+            again(1.0 / 60)
+        }
         fireTimers.removeAll(keepingCapacity: true)
         mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
@@ -359,6 +366,7 @@ final class Painter {
             for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas, slid: animations.scrolled.slide.y), visible) }
             if let tab = tabs?.pickup, tab.layoutParent === e { draw(tab, look(tab), canvas, visible, raised: true) }
         }
+        defer { drawLeaving(transitions.leaving(lastIn: e), of: e, canvas, visible) }
         guard usesBlend, e.children.contains(where: { look($0).cuts }) else {
             for (child, look) in shownChildren(e) { draw(child, look, canvas, visible) }
             return
@@ -375,6 +383,16 @@ final class Painter {
             canvas.finish(.over)
         }
         if !grouped { paint(cutting: false) }
+    }
+
+    private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
+        guard !elements.isEmpty else { return }
+        let outer = (goneForeground, drawsGone), held = (strips.count, fireTimers.count)
+        (goneForeground, drawsGone) = (host().flatMap(foreground), true)
+        for e in elements { draw(e, look(e), canvas, visible) }
+        (goneForeground, drawsGone) = outer
+        strips.removeSubrange(held.0...)
+        fireTimers.removeSubrange(held.1...)
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
@@ -401,6 +419,7 @@ final class Painter {
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
         if look.holdsBody, bodies?.hides(e) == true { return }
         let canvas = shaken(e, canvas)
         var c = canvas
@@ -424,6 +443,8 @@ final class Painter {
         }
         c.alpha *= side?.face.opacity ?? shown?.opacity ?? look.opacity
         if let entering, entering.children.contains(where: { $0 === e }) { c.alpha *= entering.opacity }
+        let moving = transitions.pose(e)
+        if let moving { c.alpha *= moving.opacity }
         let tilt = tilts.tilt(e, palette, type.generation)
         if let tilt {
             if tilt.moving { again(1.0 / 60) }
@@ -444,9 +465,9 @@ final class Painter {
             paint(beside.swipe, under: e, on: beside.canvas, at: c.t)
         }
         defer { if let beside { paint(beside.swipe, beside.canvas) } }
+        if let scale = moving?.scale, scale != 1 { c.t = Self.scaled(scale, e, frame).then(c.t) }
         if let press = presses.current(e, at: time) {
-            let anchor = e.style.transformAnchor, x = Double(frame.width * anchor.x), y = Double(frame.height * anchor.y)
-            c.t = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(c.t)
+            c.t = Self.scaled(press.scale, e, frame).then(c.t)
             c.pressFactor *= press.scale
             if press.isMoving { again(1.0 / 60) }
         }
@@ -503,6 +524,11 @@ final class Painter {
             rewind(seen, scrolled)
         }
         compose(e, look, shown, c, bounds, radii, resting: resting, visible)
+    }
+
+    private static func scaled(_ scale: Double, _ e: Element, _ frame: CGRect) -> Affine {
+        let anchor = e.style.transformAnchor, x = Double(frame.width * anchor.x), y = Double(frame.height * anchor.y)
+        return Affine.translation(-x, -y).then(.scale(scale, scale)).then(.translation(x, y))
     }
 
     private func rewind(_ seen: Bool, _ scrolled: Int) {
@@ -1445,7 +1471,7 @@ final class Painter {
             return
         }
         let id = resolved.id, registered = resolved.registered
-        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, revision: registered?.revision, at: time)
+        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, revision: registered?.revision, isGone: drawsGone, at: time)
         let picture = (LoomImagePlacement(mode) ?? .fill).rect(of: size, in: rect)
         if !c.image(sampled(id, LoomImageSampling(e.style.sampling), c, picture, registered: registered?.image), rect, picture: picture, radii, time: played?.time ?? time, tint: tint) {
             placeholder(name, c, rect, radii)

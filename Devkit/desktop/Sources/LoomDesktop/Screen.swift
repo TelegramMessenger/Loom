@@ -347,6 +347,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         fixture?.prepare(made.runtime)
         made.runtime.delegate = self
+        made.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
         SystemDisplay.adopt(made.runtime, given: state)
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }

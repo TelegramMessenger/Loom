@@ -1119,11 +1119,6 @@ final class Renderer {
         CATransaction.commit()
     }
 
-    static func ownFade(_ e: Element) -> LoomCurve? {
-        guard let c = e.style.animationCurve, e.style.transition == "fade" || e.style.transition == "opacity" else { return nil }
-        return c
-    }
-
     private static let listMoveEntrance = "loom.listMove.enter"
 
     static func fadeInListMove(_ layer: CALayer, curve: LoomCurve) {
@@ -1268,7 +1263,7 @@ final class Renderer {
     }
 
     private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0, ghost: Bool = false) {
-        let own = Renderer.ownFade(e)
+        let own = e.style.ownFade
         let fades = animation > 0 || own != nil
         var tops: [LoomLayer] = []
         func collect(_ x: Element) {
@@ -1466,7 +1461,7 @@ final class Renderer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         collectMatched(removed, retiring: false, exitsRetire: true)
-        for e in removed { Renderer.ownFade(e) != nil || Renderer.hasExit(e) ? retire(e) : detach(e) }
+        for e in removed { e.style.ownFade != nil || Renderer.hasExit(e) ? retire(e) : detach(e) }
         TextRasterizer.shared.beginSync()
         FlatRasterizer.shared.beginSync()
         glassMotionPassStart = glassPlacementClock()
@@ -1572,7 +1567,7 @@ final class Renderer {
                 }
                 detach(e)
             } else {
-                (animation > 0 || Renderer.ownFade(e) != nil || Renderer.hasExit(e)) && allowsTransitions ? retire(e) : detach(e)
+                (animation > 0 || e.style.ownFade != nil || Renderer.hasExit(e)) && allowsTransitions ? retire(e) : detach(e)
             }
         }
         TextRasterizer.shared.beginSync()
