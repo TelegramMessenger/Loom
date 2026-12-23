@@ -28,8 +28,7 @@ final class LoomGlass {
     private var sized: [CALayer] = []
     private var rounded: [CALayer] = []
     private var backdrop: CALayer?
-    private var size: CGSize = .zero
-    private var radius: CGFloat = -1
+    private var layerLayout = LoomGlassLayerLayout()
     private var fallback = false
     private var fill: CAShapeLayer?
 
@@ -47,8 +46,7 @@ final class LoomGlass {
         sized = []
         rounded = []
         backdrop = nil
-        size = .zero
-        radius = -1
+        layerLayout = LoomGlassLayerLayout()
         if !key.shaped, let parts = LoomGlassTemplates.clone(key) {
             fallback = false
             root.backgroundColor = nil
@@ -76,51 +74,38 @@ final class LoomGlass {
         }
     }
 
-    static func metrics(_ size: CGSize) -> (bleed: CGFloat, refraction: CGFloat, refractionHeight: CGFloat) {
-        LoomGlassMetrics.metrics(size)
-    }
-
     func layout(size: CGSize, radius: CGFloat, curve: LoomCurve?) {
-        let r = max(0, min(radius, min(size.width, size.height) / 2))
-        guard size != self.size || r != self.radius else { return }
-        let fromSize = self.size, fromRadius = self.radius
-        let animate = curve != nil && fromSize != .zero
-        self.size = size
-        self.radius = r
-        let rect = CGRect(origin: .zero, size: size)
-        root.frame = rect
+        guard let update = layerLayout.update(size: size, radius: radius, animated: curve != nil, includesBackdrop: !fallback && backdrop != nil) else { return }
+        let animationCurve = update.animationStartRadius == nil ? nil : curve
+        root.frame = update.frame
         if fallback {
-            if animate, let c = curve {
-                root.add(c.animation(keyPath: "cornerRadius", from: fromRadius), forKey: "cornerRadius")
+            if let c = animationCurve, let start = update.animationStartRadius {
+                root.add(c.animation(keyPath: "cornerRadius", from: start), forKey: "cornerRadius")
             }
-            root.cornerRadius = r
+            root.cornerRadius = update.radius
             return
         }
         for l in sized {
-            if animate, let c = curve {
+            if let c = animationCurve {
                 let from = l.presentation() ?? l
                 l.add(c.animation(keyPath: "bounds", from: NSValue(rect: from.bounds)), forKey: "bounds")
                 l.add(c.animation(keyPath: "position", from: NSValue(point: from.position)), forKey: "position")
             }
-            l.frame = rect
+            l.frame = update.frame
         }
         for l in rounded {
-            if animate, let c = curve {
+            if let c = animationCurve {
                 l.add(c.animation(keyPath: "cornerRadius", from: (l.presentation() ?? l).cornerRadius), forKey: "cornerRadius")
             }
-            l.cornerRadius = r
+            l.cornerRadius = update.radius
         }
-        if let b = backdrop {
-            let m = LoomGlass.metrics(size)
-            let values: [(String, CGFloat)] = [("inputBleedAmount", m.bleed), ("inputBleedHeight", m.bleed), ("inputInnerRefractionAmount", m.refraction), ("inputInnerRefractionHeight", m.refractionHeight)]
-            let old = animate ? LoomGlass.metrics(fromSize) : m
-            let oldValues: [CGFloat] = [old.bleed, old.bleed, old.refraction, old.refractionHeight]
-            for (i, (name, v)) in values.enumerated() {
+        if let b = backdrop, let parameters = update.backdrop {
+            parameters.forEachParameter { name, value, start in
                 let path = "filters.glassBackground.\(name)"
-                if animate, let c = curve, oldValues[i] != v {
-                    b.add(c.animation(keyPath: path, from: oldValues[i]), forKey: path)
+                if let c = animationCurve, let start {
+                    b.add(c.animation(keyPath: path, from: start), forKey: path)
                 }
-                b.setValue(v, forKeyPath: path)
+                b.setValue(value, forKeyPath: path)
             }
         }
     }
