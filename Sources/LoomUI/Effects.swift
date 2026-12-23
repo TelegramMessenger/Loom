@@ -7,9 +7,12 @@ final class LoomGradientLayer: CAGradientLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomPathLayer: CAShapeLayer {
+class LoomShapeLayer: CAShapeLayer {
+    final var animatesPath = false
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
+
+final class LoomPathLayer: LoomShapeLayer {}
 
 final class LoomSlicedImageMask: CALayer {
     private(set) var previousOwnerFlip: Bool?
@@ -56,13 +59,9 @@ final class LoomSlicedImageMask: CALayer {
     }
 }
 
-final class LoomBoxFillLayer: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomBoxFillLayer: LoomShapeLayer {}
 
-final class LoomBorderLayer: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomBorderLayer: LoomShapeLayer {}
 
 struct LoomDrawnBox: Hashable {
     static let cache = LoomImageCache<LoomDrawnBox>(byteLimit: 2 << 20, countLimit: 256)
@@ -250,14 +249,28 @@ extension Renderer {
         if let band = fx.band { finishShimmer(l, s, band) }
     }
 
-    func setShadowPath(_ l: LoomLayer, _ path: CGPath?) {
-        guard l.shadowPath != path else { return }
-        if let shapeCurve, let shown = l.displayed.shadowPath, let old = l.shadowPath.map(Renderer.roundable), let new = path.map(Renderer.roundable), LoomSurfaceValues.elementCount(old) == LoomSurfaceValues.elementCount(new) {
-            l.add(shapeCurve.animation(keyPath: "shadowPath", from: Renderer.roundable(shown), to: new), forKey: "shadowPath")
+    func setShadowPath(_ l: LoomLayer, _ path: CGPath?, from given: CGPath? = nil) {
+        let hadShadow = l.castsShadow, animates = l.animatesShadowPath
+        l.castsShadow = true
+        guard shapeCurve != nil || animates else {
+            l.shadowPath = path
+            return
+        }
+        let old = l.shadowPath
+        guard given != nil || !hadShadow || old != path else { return }
+        let start = given ?? (hadShadow ? (animates ? l.displayed.shadowPath : old) : Renderer.outline(of: l.displayed))
+        l.animatesShadowPath = false
+        if let shapeCurve, let start = start.map(Renderer.roundable), let end = path.map(Renderer.roundable), start != end, LoomSurfaceValues.elementCount(start) == LoomSurfaceValues.elementCount(end) {
+            l.add(shapeCurve.animation(keyPath: "shadowPath", from: start, to: end), forKey: "shadowPath")
+            l.animatesShadowPath = true
         } else {
             l.removeAnimation(forKey: "shadowPath")
         }
         l.shadowPath = path
+    }
+
+    static func outline(of l: CALayer) -> CGPath {
+        CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
     }
 
     static func roundable(_ path: CGPath) -> CGPath {
@@ -268,7 +281,7 @@ extension Renderer {
 
     func shadowPath(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) -> CGPath {
         if e.kind != .circle, s.pathData.isEmpty, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius) { return radii.path(l.bounds) }
-        return CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
+        return Renderer.outline(of: l)
     }
 
     func repaintDrawnBox(_ l: LoomLayer, _ s: ElementStyle) {
@@ -435,18 +448,25 @@ extension Renderer {
         return start.path(shown.bounds, inset: inset)
     }
 
-    private func setPath(_ shape: CAShapeLayer, _ path: CGPath) {
+    private func setPath(_ shape: LoomShapeLayer, _ path: CGPath) {
+        guard shapeCurve != nil || shape.animatesPath else {
+            shape.path = path
+            return
+        }
         guard shape.path != path else { return }
         if LoomSurfaceValues.elementCount(shape.path) != LoomSurfaceValues.elementCount(path) {
             shape.removeAnimation(forKey: "path")
+            shape.animatesPath = false
         } else if let shapeCurve {
-            shape.add(shapeCurve.animation(keyPath: "path", from: (shape.presentation() ?? shape).path), forKey: "path")
+            let shown = shape.animatesPath ? shape.presentation() ?? shape : shape
+            shape.add(shapeCurve.animation(keyPath: "path", from: shown.path), forKey: "path")
+            shape.animatesPath = true
         }
         shape.path = path
     }
 
     private func animateTint(_ shape: CAShapeLayer, _ key: String, from shown: KeyPath<CAShapeLayer, CGColor?>, to color: CGColor?, of l: LoomLayer) {
-        guard shape[keyPath: shown] != color, let curve = l.tintCurve else { return }
+        guard let curve = l.tintCurve, shape[keyPath: shown] != color else { return }
         let old = (shape.presentation() ?? shape)[keyPath: shown]
         shape.add(curve.animation(keyPath: key, from: old ?? color?.copy(alpha: 0), to: color == nil ? old?.copy(alpha: 0) : nil), forKey: key)
     }

@@ -563,11 +563,10 @@ extension Renderer {
         if corner != l.cornerRadius {
             for layer in [l] + Renderer.gradientLayers(l) { layer.add(curve.animation(keyPath: "cornerRadius", from: corner), forKey: "loom.matched.cornerRadius") }
         }
-        if let path = l.shadowPath {
+        if l.castsShadow, let path = l.shadowPath {
             let radius = min(corner, start.width / 2, start.height / 2)
-            l.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: start.size), cornerWidth: radius, cornerHeight: radius, transform: nil)
             shapeCurve = curve
-            setShadowPath(l, path)
+            setShadowPath(l, path, from: CGPath(roundedRect: CGRect(origin: .zero, size: start.size), cornerWidth: radius, cornerHeight: radius, transform: nil))
             shapeCurve = nil
         }
         l.noteMatchedMove()
