@@ -534,7 +534,7 @@ final class Painter {
         }
         let look = glass.enabled && glassSegments(e) == nil ? glassLook(e) : nil
         if !s.pathData.isEmpty {
-            if look == nil { flatOutline(e, c, bounds) }
+            if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
             path(e, c, bounds, shown)
             if let look { glassPath(e, look, c, resting, bounds, shown) }
             return nil
@@ -731,7 +731,7 @@ final class Painter {
         return Gradient(stops: stops.map { ((offset + $0.at * length) / span, $0.ink) }, angle: atan2(dy, dx) * 180 / .pi + 90)
     }
 
-    func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect) -> (VectorContent, VectorNode, Canvas)? {
+    func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame? = nil) -> (VectorContent, VectorNode, Canvas)? {
         let s = e.style
         guard let vector = images.path(s.pathData), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = vector.content.box(node) else { return nil }
         var inner = c
@@ -740,12 +740,12 @@ final class Painter {
             let dx = (Double(bounds.width) - Double(box.width) * k) / 2, dy = (Double(bounds.height) - Double(box.height) * k) / 2
             inner.t = Affine.translation(-Double(box.minX), -Double(box.minY)).then(.scale(k, k)).then(.translation(dx, dy)).then(c.t)
         }
-        return (vector.content, node, inner)
+        return (frame?.content ?? vector.content, frame?.node ?? node, inner)
     }
 
     private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Shown?) {
         let s = e.style
-        guard let (vector, node, inner) = outline(e, c, bounds) else { return }
+        guard let (vector, node, inner) = outline(e, c, bounds, frame: shown?.pathFrame) else { return }
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
             loom_path_begin()
             inner.trace(vector, node)

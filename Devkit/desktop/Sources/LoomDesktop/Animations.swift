@@ -134,6 +134,7 @@ struct Shown {
     var gradientColors: [Ink]?
     var gradientStops: [Double]?
     var gradientAngle: Double?
+    var pathFrame: PathFrame?
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
 }
@@ -180,7 +181,66 @@ private struct GradientTrack<Item> {
     }
 }
 
+struct PathFrame {
+    let content: VectorContent
+    let node: VectorNode
+
+    init?(_ data: String) {
+        guard let content = Images.compilePath(data)?.content,
+              let node = content.nodes.first(where: { !$0.group && $0.verbCount > 0 }) else { return nil }
+        self.content = content
+        self.node = node
+    }
+
+    private init(content: VectorContent, node: VectorNode) {
+        self.content = content
+        self.node = node
+    }
+
+    fileprivate func blended(_ other: PathFrame, by fraction: Double) -> PathFrame {
+        if fraction == 0 { return self }
+        if fraction == 1 { return other }
+        var result = content
+        result.points = zip(content.points, other.content.points).map { a, b in
+            Float(Double(a) + (Double(b) - Double(a)) * fraction)
+        }
+        return PathFrame(content: result, node: node)
+    }
+}
+
+private struct PathTrack {
+    let frames: [PathFrame]
+    let segments: LoomKeyframeSegments
+    let discrete: Bool
+
+    init?(_ k: LoomKeyframes) {
+        guard let values = k.lists["path"], values.count >= 2 else { return nil }
+        var decoded: [PathFrame] = []
+        for value in values {
+            guard let data = value.asString, let frame = PathFrame(data) else { return nil }
+            decoded.append(frame)
+        }
+        frames = decoded
+        segments = LoomKeyframeSegments(count: decoded.count, in: k, named: "path")
+        let first = decoded[0].content
+        discrete = decoded.dropFirst().contains {
+            $0.content.verbs != first.verbs || $0.content.points.count != first.points.count
+        }
+    }
+
+    func sample(_ progress: Double) -> PathFrame? {
+        guard progress.isFinite else { return nil }
+        if discrete {
+            let index = Int(min(1, max(0, progress)) * Double(frames.count))
+            return frames[min(index, frames.count - 1)]
+        }
+        guard let part = segments.sample(at: progress), part.fraction.isFinite else { return nil }
+        return frames[part.from].blended(frames[part.to], by: part.fraction)
+    }
+}
+
 private struct DesktopKeyframes {
+    let path: PathTrack?
     let source: LoomKeyframes
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
@@ -190,6 +250,7 @@ private struct DesktopKeyframes {
     let gradientAngle: LoomKeyframeTrack?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double) {
+        path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
             return colors.count == 1 ? colors + colors : colors
@@ -237,7 +298,8 @@ private struct DesktopKeyframes {
             }
             look.gradientStops = gradientStops?.sample(u, count: max(2, count)) { a, b, t in a + (b - a) * t }
         }
-        guard fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
+        if !e.style.pathData.isEmpty { look.pathFrame = path?.sample(u) }
+        guard look.pathFrame != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
