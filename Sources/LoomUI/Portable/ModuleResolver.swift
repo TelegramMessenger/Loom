@@ -7,7 +7,7 @@ public enum LoomModules {
     }
 
     static func fileResolver(root: URL, fallback: LoomModuleResolver?, useLocal: @escaping (String) -> Bool, validate: ((URL, Data) throws -> Void)?) -> LoomModuleResolver {
-        let root = root.standardizedFileURL.resolvingSymlinksInPath()
+        let root = root.resolvedFile
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         return { path, importer in
             let base: URL
@@ -17,7 +17,7 @@ public enum LoomModules {
             } else {
                 base = root
             }
-            let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+            let file = base.appendingPathComponent(path).resolvedFile
             guard file.path.hasPrefix(prefix) else { throw LoomOverrideError("module path leaves the source directory") }
             let info: URLResourceValues
             do {
