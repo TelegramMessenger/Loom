@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
@@ -126,8 +126,8 @@ public enum ContainedViewLayoutTransition {
     }
 }
 
-public extension NSView {
-    func _change(pos position: NSPoint, animated: Bool, removeOnCompletion: Bool = true, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = CAMediaTimingFunctionName.easeOut, forceAnimateIfHasAnimation: Bool = false, completion: ((Bool) -> Void)? = nil) {
+public extension LoomHost {
+    func _change(pos position: CGPoint, animated: Bool, removeOnCompletion: Bool = true, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = CAMediaTimingFunctionName.easeOut, forceAnimateIfHasAnimation: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard position != frame.origin else {
             completion?(true)
             return
@@ -140,17 +140,19 @@ public extension NSView {
             }
             layer.animatePosition(from: origin, to: position, duration: duration, timingFunction: timingFunction, removeOnCompletion: removeOnCompletion, completion: completion)
         }
-        if self is NSVisualEffectView { layer?.sublayers?.forEach(animate) }
+        let layer = hostLayer
+        if drawsSystemMaterial { layer?.sublayers?.forEach(animate) }
         if let layer { animate(layer) }
-        setFrameOrigin(position)
+        place(at: position)
         if LoomViewChange.completesNow(animated: animated, hasLayer: layer != nil) { completion?(true) }
     }
 
-    func _change(size: NSSize, animated: Bool, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = .easeOut, completion: ((Bool) -> Void)? = nil) {
+    func _change(size: CGSize, animated: Bool, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = .easeOut, completion: ((Bool) -> Void)? = nil) {
         guard size != frame.size else {
             completion?(true)
             return
         }
+        let layer = hostLayer
         if let layer, animated {
             let resizing = layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil
             switch LoomViewChange.size(layer.bounds, to: size, shown: resizing ? layer.presentation()?.bounds.size : nil) {
@@ -170,7 +172,7 @@ public extension NSView {
     }
 
     func _change(opacity to: CGFloat, animated: Bool = true, removeOnCompletion: Bool = true, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = CAMediaTimingFunctionName.easeOut, completion: ((Bool) -> Void)? = nil) {
-        guard let layer, layer.opacity != Float(to) else {
+        guard let layer = hostLayer, layer.opacity != Float(to) else {
             completion?(true)
             return
         }
@@ -185,15 +187,16 @@ public extension NSView {
     }
 }
 
-public func performSubviewRemoval(_ view: NSView, animated: Bool, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = .easeOut, scale: Bool = false, completed: ((Bool) -> Void)? = nil) {
+public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = .easeOut, scale: Bool = false, completed: ((Bool) -> Void)? = nil) {
     if animated {
-        let from = view.layer?.presentation()?.opacity ?? view.layer?.opacity ?? 1
-        view.layer?.animateAlpha(from: CGFloat(from), to: 0, duration: duration, timingFunction: timingFunction, removeOnCompletion: false, completion: { [weak view] finish in
+        let layer = view.hostLayer
+        let from = layer?.presentation()?.opacity ?? layer?.opacity ?? 1
+        layer?.animateAlpha(from: CGFloat(from), to: 0, duration: duration, timingFunction: timingFunction, removeOnCompletion: false, completion: { [weak view] finish in
             completed?(finish)
             view?.removeFromSuperview()
         })
         if scale {
-            view.layer?.animateScaleCenter(from: 1, to: 0.01, duration: duration, removeOnCompletion: false, timingFunction: timingFunction)
+            layer?.animateScaleCenter(from: 1, to: 0.01, duration: duration, removeOnCompletion: false, timingFunction: timingFunction)
         }
     } else {
         view.removeFromSuperview()
@@ -201,22 +204,18 @@ public func performSubviewRemoval(_ view: NSView, animated: Bool, duration: Doub
 }
 
 public extension ContainedViewLayoutTransition {
-    func updateFrame(view: NSView, frame: CGRect, completion: ((Bool) -> Void)? = nil) {
+    func updateFrame(view: LoomHost, frame: CGRect, completion: ((Bool) -> Void)? = nil) {
         let change = LoomViewChange.frame(view.frame, to: frame, animated: isAnimated)
         guard case let .run(completesWithSize) = change else {
             if change == .jump { view.frame = frame }
             completion?(true)
             return
         }
-        if view is NSVisualEffectView {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = duration
-                context.timingFunction = timingFunction == .spring
-                    ? CAMediaTimingFunction(controlPoints: 0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0)
-                    : CAMediaTimingFunction(name: timingFunction)
-                context.allowsImplicitAnimation = view is NSVisualEffectView
-                view.animator().frame = frame
-            }, completionHandler: { completion?(true) })
+        if view.drawsSystemMaterial {
+            let timing = timingFunction == .spring
+                ? CAMediaTimingFunction(controlPoints: 0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0)
+                : CAMediaTimingFunction(name: timingFunction)
+            view.move(to: frame, duration: duration, timing: timing, implicitly: true) { completion?(true) }
             return
         }
         view._change(size: frame.size, animated: true, duration: duration, timingFunction: timingFunction, completion: completesWithSize ? completion : nil)

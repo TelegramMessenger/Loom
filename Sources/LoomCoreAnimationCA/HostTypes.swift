@@ -295,13 +295,20 @@ public enum LoomMotionPreferences {
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 
-    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction) {
-        guard duration > 0, let view = appKitView else { self.frame = frame; return }
-        NSAnimationContext.runAnimationGroup { context in
+    internal var drawsSystemMaterial: Bool { self is NSVisualEffectView }
+
+    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, implicitly: Bool = false, completion: (() -> Void)? = nil) {
+        guard duration > 0, let view = appKitView else {
+            self.frame = frame
+            completion?()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = timing
+            if implicitly { context.allowsImplicitAnimation = true }
             view.animator().frame = frame
-        }
+        }, completionHandler: completion)
     }
 
     func postLayoutChange(focusing element: Any? = nil) {
