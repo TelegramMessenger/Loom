@@ -941,7 +941,7 @@ public final class TextSystem: TextMeasurer {
     static func ink(_ text: String, _ e: Element) -> ColorRef? { ink(text, e, e.style) }
 
     static func cacheUnits(_ key: TextKey) -> Int {
-        max(1, key.text.utf16.count + key.markdown.utf16.count)
+        max(1, key.text.utf16.count + key.markdown.utf16.count + LoomSpans.plainText(key.spans).utf16.count)
     }
 
     static func ink(_ text: String, _ e: Element, _ s: ElementStyle) -> ColorRef? {
