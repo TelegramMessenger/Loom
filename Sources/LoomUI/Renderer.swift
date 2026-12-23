@@ -2,38 +2,6 @@ import AppKit
 import LoomCore
 import LoomCoreAnimation
 
-struct ThemeBits: OptionSet {
-    let rawValue: UInt16
-    static let base = ThemeBits(rawValue: 1 << 0)
-    static let border = ThemeBits(rawValue: 1 << 1)
-    static let configure = ThemeBits(rawValue: 1 << 2)
-    static let effects = ThemeBits(rawValue: 1 << 3)
-    static let vector = ThemeBits(rawValue: 1 << 4)
-    static let surface = ThemeBits(rawValue: 1 << 5)
-    static let shader = ThemeBits(rawValue: 1 << 6)
-    static let group = ThemeBits(rawValue: 1 << 7)
-    static let flat = ThemeBits(rawValue: 1 << 8)
-    static let hosted = ThemeBits(rawValue: 1 << 9)
-    static let all = ThemeBits(rawValue: 0x3ff)
-}
-
-public struct LoomRecolorResult {
-    public var layers = 0
-    public var properties = 0
-    public var reshaped = 0
-}
-
-extension ColorRef {
-    var isLiteral: Bool {
-        switch self {
-        case .rgba: return true
-        case let .alpha(base, _), let .fixed(base, _): return base.isLiteral
-        case let .mix(a, b, _), let .mixColors(a, b, _), let .mixHSB(a, b, _): return a.isLiteral && b.isLiteral
-        case .token, .themed, .shade: return false
-        }
-    }
-}
-
 struct LoomListRowCrossfade {
     let outgoing: Element?
     let incoming: Element?
@@ -44,6 +12,8 @@ struct LoomListRowCrossfade {
 extension ImageLayer: LoomPostponableImage {
     var showsPicture: Bool { contents != nil }
 }
+
+extension LoomLayer: LoomThemeBoundLayer {}
 
 final class Renderer {
     var theme: LoomTheme {
@@ -62,9 +32,9 @@ final class Renderer {
     var gradientColors: (items: [Value], colors: [CGColor])?
     var materialTint: (value: Value, generation: Int, color: CGColor)?
     private(set) var themeGeneration = 0
-    private(set) var themeBindings: [LoomLayer?] = []
+    private let boundLayers = LoomThemeBindings<LoomLayer>()
+    var themeBindings: [LoomLayer?] { boundLayers.slots }
     var readsThemeWallpaper = false
-    private var deadBindings = 0
     private(set) var detaches = 0
     private(set) var renders = 0
     var placements = 0
@@ -3366,50 +3336,26 @@ final class Renderer {
     }
 
     @inline(__always) private func bindTheme(_ l: LoomLayer, _ bits: ThemeBits, keeping: ThemeBits) {
-        let merged = bits.union(l.themeBits.intersection(keeping))
-        l.themeBits = merged
-        if l.themeSlot < 0, !merged.isEmpty {
-            l.themeSlot = Int32(themeBindings.count)
-            themeBindings.append(l)
-        }
+        boundLayers.bind(l, bits, keeping: keeping)
     }
 
     private func unbindTheme(_ l: LoomLayer) {
-        let slot = Int(l.themeSlot)
-        l.themeSlot = -1
-        l.themeBits = []
-        themeBindings[slot] = nil
-        deadBindings += 1
-    }
-
-    private func compactBindings() {
-        var live: [LoomLayer?] = []
-        live.reserveCapacity(themeBindings.count - deadBindings)
-        for case let layer? in themeBindings {
-            layer.themeSlot = Int32(live.count)
-            live.append(layer)
-        }
-        themeBindings = live
-        deadBindings = 0
+        boundLayers.unbind(l)
     }
 
     func recolor() -> LoomRecolorResult {
         (hostView as? LoomView)?.invalidateRenderedText()
-        var result = LoomRecolorResult()
-        if deadBindings > 0 && deadBindings * 2 > themeBindings.count { compactBindings() }
-        guard !themeBindings.isEmpty else { return result }
+        boundLayers.compact()
+        guard !boundLayers.isEmpty else { return LoomRecolorResult() }
         TextRasterizer.shared.beginSync()
         FlatRasterizer.shared.beginSync()
-        for i in themeBindings.indices {
-            guard let layer = themeBindings[i], !layer.themeBits.isEmpty, let element = layer.owner else { continue }
-            let bits = layer.themeBits
-            result.layers += 1
-            result.properties += bits.rawValue.nonzeroBitCount
-            if !recolor(element, layer, bits) { result.reshaped += 1 }
+        let result = boundLayers.recolor { layer, element, bits in
+            let keepsLines = recolor(element, layer, bits)
             if let text = layer as? TextLayer, text.textTrackLayer != nil, text.textTrackStale {
                 text.keyframes = nil
                 applyKeyframes(element, text)
             }
+            return keepsLines
         }
         FlatRasterizer.shared.endThemeSync()
         TextRasterizer.shared.endThemeSync()
@@ -3418,24 +3364,15 @@ final class Renderer {
         return result
     }
 
-    private func adoptText(_ e: Element) -> Bool {
+    private func takesColors(_ e: Element) -> Bool {
         guard let box = e.textLayout as? TextBox, let text = textSystem else { return true }
-        if text.adopt(box) { return true }
-        e.invalidateLayout()
-        e.dirty.insert(.layout)
-        return false
-    }
-
-    private func adoptTexts(_ e: Element) -> Bool {
-        var ok = e.kind == .text ? adoptText(e) : true
-        for c in e.children where !c.style.hidden { ok = adoptTexts(c) && ok }
-        return ok
+        return text.adopt(box)
     }
 
     private func recolor(_ e: Element, _ l: LoomLayer, _ bits: ThemeBits) -> Bool {
         let s = e.style
         if bits.contains(.flat), let f = l as? FlatLayer {
-            guard adoptTexts(e) else { return false }
+            guard LoomThemedText.keepsAllLines(in: e, takesColors: takesColors) else { return false }
             f.paint(Flattener.plan(e, theme: theme, scale: scale, interfaceScale: interfaceScale, text: textSystem, lift: isSourceImage), size: f.bounds.size, scale: scale, async: false)
             return true
         }
@@ -3459,7 +3396,7 @@ final class Renderer {
         }
         if bits.contains(.border) { l.borderColor = theme.color(s.borderColor, default: "separator") }
         if bits.contains(.configure) {
-            if e.kind == .text { ok = adoptText(e) }
+            ok = LoomThemedText.keepsLines(e, takesColors: takesColors)
             if ok { l.configure(e, theme: theme) }
         }
         if bits.contains(.effects) { applyEffects(l, e, s) }
