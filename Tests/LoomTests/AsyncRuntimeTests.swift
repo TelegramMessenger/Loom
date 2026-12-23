@@ -52,6 +52,40 @@ final class AsyncRuntimeTests: XCTestCase {
         rt.perform(action: try XCTUnwrap(e.style.onTap), on: e)
     }
 
+    func testPlainFunctionsOfLetsAndReturnsMayAwait() throws {
+        let libs = makeLibraries(
+            onFetch: { args, call in call.reply(.string("user \(args[0].text)")) },
+            onConfirm: { args, call in call.reply(.bool(args[0] == "Delete?")) }
+        )
+        let doc = try Document(data: LoomCompiler.compile("""
+        import api
+        state out = []
+        func user(id) {
+            let answer = await api.fetch(id)
+            return answer
+        }
+        func again(id) { return await api.fetch(id) }
+        func confirmed(title) {
+            if await api.confirm(title, "") { return "yes" } else { return "no" }
+        }
+        func caption(id) {
+            let shown = "<\\(await user(id))>"
+            return shown
+        }
+        func double(n) {
+            let twice = n * 2
+            return twice
+        }
+        on go() { out = [await user(1), await again(2), await confirmed("Delete?"), await confirmed("Leave?"), await caption(double(2))] }
+        Text(str(double(4)))
+        """, libraries: libs, trust: .user).encoded())
+        let runtime = LoomRuntime(document: doc, libraries: libs, trust: .user)
+        XCTAssertEqual(runtime.root.style.text, "8")
+        XCTAssertTrue(runtime.handle("go"))
+        spin(2) { runtime.value(of: "out") != .list([]) }
+        XCTAssertEqual(runtime.value(of: "out"), .list(["user 1", "user 2", "yes", "no", "<user 4>"]))
+    }
+
     func testBasicSequentialAwaitAndLocalsPreserved() throws {
         var pending: [(Value, LoomCall)] = []
         let libs = makeLibraries(

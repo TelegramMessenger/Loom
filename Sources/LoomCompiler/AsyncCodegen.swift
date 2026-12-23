@@ -1,5 +1,34 @@
 import LoomCore
 
+extension ExprAST {
+    var containsAwait: Bool {
+        switch self {
+        case .awaitCall:
+            return true
+        case .literal, .ident, .binding, .enumCase:
+            return false
+        case let .interpolation(parts), let .list(parts):
+            return parts.contains(where: \.containsAwait)
+        case let .record(fields):
+            return fields.contains { $0.1.containsAwait }
+        case let .unary(_, x):
+            return x.containsAwait
+        case let .binary(_, a, b):
+            return a.containsAwait || b.containsAwait
+        case let .ternary(c, a, b):
+            return c.containsAwait || a.containsAwait || b.containsAwait
+        case let .field(b, _, _):
+            return b.containsAwait
+        case let .index(b, i):
+            return b.containsAwait || i.containsAwait
+        case let .call(_, args, _):
+            return args.contains(where: \.containsAwait)
+        case let .lambda(_, b, _):
+            return b.containsAwait
+        }
+    }
+}
+
 extension Codegen {
     struct CPSContext {
         var nextAction: Int32 = -1
@@ -43,32 +72,7 @@ extension Codegen {
         }
     }
 
-    func containsAwait(_ e: ExprAST) -> Bool {
-        switch e {
-        case .awaitCall:
-            return true
-        case .literal, .ident, .binding, .enumCase:
-            return false
-        case let .interpolation(parts), let .list(parts):
-            return parts.contains(where: containsAwait)
-        case let .record(fields):
-            return fields.contains { containsAwait($0.1) }
-        case let .unary(_, x):
-            return containsAwait(x)
-        case let .binary(_, a, b):
-            return containsAwait(a) || containsAwait(b)
-        case let .ternary(c, a, b):
-            return containsAwait(c) || containsAwait(a) || containsAwait(b)
-        case let .field(b, _, _):
-            return containsAwait(b)
-        case let .index(b, i):
-            return containsAwait(b) || containsAwait(i)
-        case let .call(_, args, _):
-            return args.contains(where: containsAwait)
-        case let .lambda(_, b, _):
-            return containsAwait(b)
-        }
-    }
+    func containsAwait(_ e: ExprAST) -> Bool { e.containsAwait }
 
     mutating func nextTemp(_ prefix: String) -> String {
         let n = asyncTempCounter

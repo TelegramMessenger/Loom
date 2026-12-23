@@ -321,6 +321,9 @@ struct Parser {
             var actionFailure: CompileError? = nil
             do {
                 let pureBlock = try parsePureFunctionBlock()
+                guard !pureBlock.body.containsAwait, !pureBlock.bindings.contains(where: { $0.value.containsAwait }) else {
+                    throw CompileError(message: "await is only allowed inside actions", line: l.line, column: l.column)
+                }
                 if !pureBlock.bindings.isEmpty { f.funcBindings[name] = pureBlock.bindings }
                 f.functions.append((name, params, pureBlock.body, l))
                 if !pureBlock.bindings.isEmpty, generics.isEmpty, let stmts = actionReading(endingIn: pureBlock.body, from: savedP) {
