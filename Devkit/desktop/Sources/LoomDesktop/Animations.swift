@@ -494,8 +494,7 @@ private struct DesktopKeyframes {
         let isBorder = BoxEdge.hasStrokeBorder(e)
         if isPath || isSvg || isBorder {
             if let value = sample("lineWidth") {
-                if isPath || isBorder { look.border = max(0, value) }
-                if isSvg { look.strokeWidth = max(0, value) }
+                if isPath { look.border = max(0, value) } else { look.strokeWidth = max(0, value) }
             }
             look.dashPhase = sample("lineDashPhase")
             let start = sample("strokeStart"), end = sample("strokeEnd")

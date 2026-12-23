@@ -17,7 +17,7 @@ struct BoxShadow {
 }
 
 enum BoxEdge {
-    case line(Double, dash: [Double], phase: Double, trim: StrokeTrim?)
+    case line(Double, stroke: Double?, clipped: Bool, dash: [Double], phase: Double, trim: StrokeTrim?)
     case sides(Insets, clipped: Bool)
     case moving([CGRect], clipped: Bool)
 
@@ -48,7 +48,7 @@ enum BoxEdge {
         let strokes = Self.hasStrokeBorder(e)
         let phase = (strokes ? shown?.dashPhase : nil) ?? strokeDash?.phase ?? 0
         let trim = strokes ? shown?.pathStroke : nil
-        self = .line(width, dash: dash, phase: phase, trim: trim)
+        self = .line(width, stroke: strokes ? shown?.strokeWidth : nil, clipped: s.clip, dash: dash, phase: phase, trim: trim)
     }
 
     func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ ink: Ink) {
@@ -56,9 +56,11 @@ enum BoxEdge {
             if clipped, !radii.isZero { c.clipping(bounds, radii, paint) } else { paint(c) }
         }
         switch self {
-        case let .line(width, dash, phase, trim):
-            if trim != nil || (phase != 0 && dash.contains { $0 > 0 }) {
-                c.strokeBox(bounds, radii, width: width, ink: ink, dash: dash, phase: phase, trim: trim)
+        case let .line(width, stroke, clipped, dash, phase, trim):
+            if stroke != nil || trim != nil || (phase != 0 && dash.contains { $0 > 0 }) {
+                let line = stroke ?? width
+                func draw(_ canvas: Canvas) { canvas.strokeBox(bounds, radii, border: width, width: line, ink: ink, dash: dash, phase: phase, trim: trim) }
+                if clipped, line > width { c.clipping(bounds, radii, draw) } else { draw(c) }
             } else {
                 c.fill(bounds, radii, nil, border: width, borderInk: ink, dash: dash)
             }
