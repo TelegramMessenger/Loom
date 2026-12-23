@@ -585,7 +585,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         loom_host_redraw()
     }
 
-    private func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }) -> Screen? {
+    func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }) -> Screen? {
         guard !nested.isEmpty, !files.isEmpty || painter.bar.target(at: p, in: self) == nil else { return nil }
         return hit(p) { blocks($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
     }
@@ -960,6 +960,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
+        if let input = WindowInput(button: button, modifiers: modifiers) { announce(input, at: p) }
         if button == 0 { pressedLink = nil }
         tooltips.dismiss()
         if let menu = painter.hostMenu {
@@ -1642,6 +1643,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
+        announce(.scroll(dx: dx, dy: dy, precise: precise, momentum: false), at: p)
         tooltips.dismiss()
         endGlide()
         if let menu = painter.hostMenu {

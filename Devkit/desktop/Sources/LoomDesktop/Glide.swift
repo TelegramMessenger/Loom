@@ -67,6 +67,7 @@ extension Screen {
             endGlide()
             return false
         }
+        announce(.scroll(dx: dx, dy: dy, precise: true, momentum: true), at: p)
         let moves = moveGlide(p, dx: dx, dy: dy)
         if moves { glideOwner?.last = p } else { glideOwner = nil }
         return moves
