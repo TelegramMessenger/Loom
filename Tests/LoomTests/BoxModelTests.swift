@@ -468,6 +468,28 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "raised").frame.size, CGSize(width: 120, height: 60))
     }
 
+    func testMinimumWidthWrapsTheContentAtThatWidth() throws {
+        let label = "Text(\"aaaaaaaaaaaaaaaa\").frame(minWidth: 140).id(\"label\")"
+        for parent in ["VStack(spacing: 0, alignment: .leading)", "ZStack", "ScrollView", "Wrap"] {
+            let root = try layout("\(parent) { \(label) }", CGSize(width: 70, height: 100))
+            XCTAssertEqual(find(root, "label").frame.size, CGSize(width: 140, height: 16), parent)
+        }
+        let value = "Text(\"bbbbbbbbbbbbbbbbbbbb\")"
+        for siblings in ["Rect().frame(width: 100, height: 10)", value, "\(value); \(value)"] {
+            let root = try layout("HStack(spacing: 0, alignment: .top) { \(label); \(siblings) }", CGSize(width: 200, height: CGFloat.infinity))
+            XCTAssertEqual(find(root, "label").frame.size, CGSize(width: 140, height: 16), siblings)
+        }
+    }
+
+    func testTextPlacedBelowItsMinimumWidthKeepsAllItsLines() throws {
+        let label = "Text(\"aaaaaaaaaaaaaaaa\").frame(minWidth: 140).id(\"label\")"
+        for source in ["List { \(label) }", "Grid(columns: 1) { \(label) }", "ViewThatFits { \(label) }",
+                       "VStack(alignment: .stretch) { \(label) }", "VStack { \(label).fillWidth() }", "ZStack { \(label).fillWidth() }"] {
+            let root = try layout(source, CGSize(width: 70, height: CGFloat.infinity))
+            XCTAssertEqual(find(root, "label").frame.size, CGSize(width: 70, height: 32), source)
+        }
+    }
+
     func testBoxPropertiesCompile() throws {
         let doc = try LoomCompiler.compile("""
         VStack {
