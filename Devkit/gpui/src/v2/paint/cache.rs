@@ -116,10 +116,12 @@ pub(in crate::v2) struct Cache {
     layer_seen: Map<(u64, u64), (u64, u64)>,
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
+    layer_budget: usize,
     pool: Map<(u32, u32), Vec<(Option<GpuTexture>, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
     sized: Vec<SizedTarget>,
     pool_bytes: usize,
+    pool_budget: usize,
     skipped_paints: u64,
     scratch_needed: u32,
     // Uncached targets drawn this frame return to the pool when it ends.
@@ -151,8 +153,6 @@ pub(in crate::v2) struct Cache {
 // Pixels of new gradient bitmaps per frame, and the largest one cached.
 const RASTER_BUDGET: usize = 256 * 1024;
 const MAX_GRADIENT_PIXELS: usize = 256 * 256;
-const LAYER_BUDGET: usize = 256 * 1024 * 1024;
-const POOL_BUDGET: usize = 128 * 1024 * 1024;
 const POOL_IDLE_FRAMES: u64 = 2;
 const SIZED_IDLE_FRAMES: u64 = 6;
 const SETTLED_USES: u32 = 3;
@@ -215,6 +215,54 @@ impl Cache {
                 })
                 .sum();
         (self.layer_bytes, self.pool_bytes - deferred)
+    }
+
+    fn layer_budget(&self) -> usize {
+        if self.layer_budget == 0 {
+            crate::budget::MAX_LAYER_BUDGET
+        } else {
+            self.layer_budget
+        }
+    }
+
+    fn pool_budget(&self) -> usize {
+        if self.pool_budget == 0 {
+            crate::budget::MAX_POOL_BUDGET
+        } else {
+            self.pool_budget
+        }
+    }
+
+    pub(in crate::v2) fn set_viewport(&mut self, width: u32, height: u32) {
+        self.layer_budget = crate::budget::layer_budget(width, height);
+        self.pool_budget = crate::budget::pool_budget(width, height);
+        self.trim_pool_to_budget();
+    }
+
+    fn trim_pool_to_budget(&mut self) {
+        let budget = self.pool_budget();
+        while self.pool_bytes > budget {
+            let Some(size) = self
+                .pool
+                .iter()
+                .filter_map(|(&size, textures)| {
+                    let first = textures.first()?;
+                    Some((first.1, std::cmp::Reverse(texture_bytes(size)), size))
+                })
+                .min()
+                .map(|(_, _, size)| size)
+            else {
+                break;
+            };
+            let bytes = texture_bytes(size);
+            if let Some(textures) = self.pool.get_mut(&size) {
+                textures.remove(0);
+                if textures.is_empty() {
+                    self.pool.remove(&size);
+                }
+            }
+            self.pool_bytes = self.pool_bytes.saturating_sub(bytes);
+        }
     }
 
     pub(in crate::v2) fn begin(&mut self, reset: bool) {
@@ -416,7 +464,7 @@ impl Cache {
 
     fn return_target(&mut self, size: (u32, u32), texture: Option<GpuTexture>) {
         let bytes = texture_bytes(size);
-        if self.pool_bytes + bytes <= POOL_BUDGET {
+        if self.pool_bytes + bytes <= self.pool_budget() {
             self.pool_bytes += bytes;
             crate::budget::return_target(self.pool.entry(size).or_default(), texture, self.frame);
         }
@@ -688,7 +736,7 @@ impl Cache {
             usage: FrameUse::new(has_gradient),
         };
         let bytes = Self::layer_size(&layer);
-        if self.layer_bytes + bytes > LAYER_BUDGET {
+        if self.layer_bytes + bytes > self.layer_budget() {
             self.transient.push(layer);
             return;
         }
@@ -1113,5 +1161,42 @@ mod tests {
         write_source_key(&mut cache.lookup_key, k3.iter().copied(), 1.0, area);
         assert!(cache.lookup_layer_stable());
     }
-}
 
+    #[test]
+    fn viewport_sets_scaled_budgets_and_trims_pooled_targets() {
+        let mut cache = Cache::default();
+        assert_eq!(cache.layer_budget(), crate::budget::MAX_LAYER_BUDGET);
+        assert_eq!(cache.pool_budget(), crate::budget::MAX_POOL_BUDGET);
+
+        cache.set_viewport(5120, 2880);
+        assert_eq!(cache.layer_budget(), crate::budget::layer_budget(5120, 2880));
+        assert_eq!(cache.pool_budget(), crate::budget::pool_budget(5120, 2880));
+
+        let full = (PAGE, PAGE);
+        let short = (PAGE, crate::budget::SHORT_PAGE_HEIGHT);
+        let full_bytes = texture_bytes(full);
+        let short_bytes = texture_bytes(short);
+        cache.frame = 1;
+        cache.return_target(short, None);
+        for frame in 2..=5 {
+            cache.frame = frame;
+            cache.return_target(full, None);
+        }
+        assert_eq!(cache.pool_bytes, short_bytes + 4 * full_bytes);
+
+        cache.set_viewport(1520, 2720);
+        assert_eq!(cache.layer_budget(), crate::budget::layer_budget(1520, 2720));
+        assert_eq!(cache.pool_budget(), crate::budget::MIN_POOL_BUDGET);
+        assert_eq!(cache.pool_bytes, 3 * full_bytes);
+        assert!(!cache.pool.contains_key(&short));
+        let remaining = cache.pool.get(&full).unwrap();
+        assert_eq!(remaining.iter().map(|entry| entry.1).collect::<Vec<_>>(), [3, 4, 5]);
+        assert_eq!(crate::budget::deferred_count(remaining), 3);
+        assert_eq!(cache.target_bytes(), (0, 0));
+
+        cache.set_viewport(0, 0);
+        assert_eq!(cache.layer_budget(), crate::budget::MIN_LAYER_BUDGET);
+        assert_eq!(cache.pool_budget(), crate::budget::MIN_POOL_BUDGET);
+        assert_eq!(cache.pool_bytes, 3 * full_bytes);
+    }
+}
