@@ -2270,6 +2270,11 @@ public final class LayoutEngine {
         return shifted
     }
 
+    static func fillsColumn(_ c: Element) -> Bool {
+        let s = c.storedStyle
+        return s.width == nil && (s.widthPercent ?? 1) >= 1
+    }
+
     private func grid(_ e: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {
         let children = e.layoutChildren
         let n = e.storedStyle.columns
@@ -2288,7 +2293,10 @@ public final class LayoutEngine {
             if place {
                 for (k, c) in slice.enumerated() {
                     let x = CGFloat(k) * (colW + spacing)
-                    self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: colW, height: rowHeight))
+                    let own = size(c, proposal)
+                    let w = LayoutEngine.fillsColumn(c) ? colW : min(own.width, colW)
+                    let h = c.storedStyle.height?.isFinite == true ? own.height : rowHeight
+                    self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: w, height: h))
                 }
             }
             y += rowHeight + spacing
