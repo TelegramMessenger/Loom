@@ -25,16 +25,6 @@ final class LoomRaisedAnchor {
 
 final class LoomScrollRaisedLayer: CALayer {}
 
-final class LoomOverMediaMark {
-    static let enabled = ProcessInfo.processInfo.environment["TG_LOOM_SCROLL_MEDIA_ORDER"] != "0"
-    weak var element: Element?
-    var suspended = false
-
-    init(_ e: Element) {
-        element = e
-    }
-}
-
 final class LoomRaisedView: NSView {
     enum Plane { case below, overMedia, above }
     let plane: Plane
@@ -160,7 +150,7 @@ extension Renderer {
             return PlaneTarget(plane: .below, host: host, anchor: lowered[id])
         }
         guard let mark = overMedia[id], mark.element === e else { return nil }
-        mark.suspended = !Renderer.staysOverMedia(e)
+        mark.suspended = !LoomOverMediaMarks.staysOverMedia(e)
         guard !mark.suspended, let scroll = Renderer.raisingScroll(e) else { return nil }
         let anchor = scrollRaised[id].flatMap { $0.scroll === scroll ? $0 : nil }
         guard let host = anchor?.layer.superlayer ?? scrollRaisedHost?(scroll) else { return nil }
@@ -170,7 +160,7 @@ extension Renderer {
     private func loweredTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> CALayer? {
         var p = e.parent
         while let x = p {
-            if Renderer.liftStops(x) || x.style.aboveNatives || x.style.belowNatives { return nil }
+            if LoomOverMediaMarks.liftStops(x) || x.style.aboveNatives || x.style.belowNatives { return nil }
             p = x.parent
         }
         return existing?.layer.superlayer ?? loweredHost?()
@@ -222,107 +212,8 @@ extension Renderer {
         return found
     }
 
-    static func liftStops(_ parent: Element) -> Bool {
-        parent.isLazy || parent.kind.isScroll || parent.kind == .list || parent.kind == .hlist
-    }
-
-    static func keepsLiftedContent(_ s: ElementStyle) -> Bool {
-        s.pressScale == 1 && s.opacity >= 1 && s.scale == 1 && s.scaleX == 1 && s.scaleY == 1 && s.rotation == 0
-            && s.transform == .null && s.rotation3D == .null && s.cube == .null
-    }
-
-    static func outermostLiftBlocker(_ media: Element) -> Element? {
-        var found: Element?
-        var current = media
-        while let parent = current.parent, !liftStops(parent) {
-            if !keepsLiftedContent(parent.style) { found = parent }
-            current = parent
-        }
-        return found
-    }
-
-    static func staysOverMedia(_ e: Element) -> Bool {
-        var current = e
-        while let parent = current.parent, !liftStops(parent) {
-            if !keepsLiftedContent(parent.style) { return false }
-            var after = false
-            for s in parent.children {
-                if after, !s.style.hidden, containsMedia(s) { return false }
-                if s === current { after = true }
-            }
-            current = parent
-        }
-        return true
-    }
-
-    static func containsMedia(_ e: Element) -> Bool {
-        if e.kind == .media { return true }
-        for c in e.children where containsMedia(c) { return true }
-        return false
-    }
-
-    private func unmarkOverMedia(_ s: Element) {
-        if s.kind.isTransparent, !s.isLazy {
-            for c in s.children { unmarkOverMedia(c) }
-            return
-        }
-        let id = ObjectIdentifier(s)
-        guard overMedia[id]?.element === s else { return }
-        overMedia[id] = nil
-        s.touched = true
-    }
-
     func markOverMedia(_ media: Element) {
-        var rect = media.frame.offsetBy(dx: media.style.offsetX, dy: media.style.offsetY)
-        var current = media
-        var inScroll: Bool?
-        var blocker = Renderer.outermostLiftBlocker(media)
-        while let parent = current.parent, !Renderer.liftStops(parent) {
-            let siblings = parent.children
-            if siblings.count > 1, parent.kind != .fits, siblings.last !== current, let index = siblings.firstIndex(where: { $0 === current }) {
-                var start = index + 1
-                if blocker == nil {
-                    for i in stride(from: siblings.count - 1, to: index, by: -1) where !siblings[i].style.hidden && Renderer.containsMedia(siblings[i]) {
-                        start = i + 1
-                        break
-                    }
-                }
-                let kept = blocker == nil ? start : siblings.count
-                if !overMedia.isEmpty, kept > index + 1 {
-                    for s in siblings[(index + 1)..<kept] { unmarkOverMedia(s) }
-                }
-                if blocker == nil {
-                    for s in siblings[start...] where !markLifted(s, over: rect, media: media, inScroll: &inScroll) { return }
-                }
-            }
-            if !parent.kind.isTransparent {
-                rect = rect.offsetBy(dx: parent.frame.minX + parent.style.offsetX, dy: parent.frame.minY + parent.style.offsetY)
-            }
-            if parent === blocker { blocker = nil }
-            current = parent
-        }
-        if overMedia.count >= overMediaPrune {
-            overMedia = overMedia.filter { $0.value.element != nil }
-            overMediaPrune = max(256, overMedia.count * 2)
-        }
-    }
-
-    private func markLifted(_ s: Element, over rect: CGRect, media: Element, inScroll: inout Bool?) -> Bool {
-        let style = s.style
-        guard !style.hidden, s.kind != .spacer else { return true }
-        if s.kind.isTransparent, !s.isLazy {
-            for c in s.children where !markLifted(c, over: rect, media: media, inScroll: &inScroll) { return false }
-            return true
-        }
-        let frame = s.frame.offsetBy(dx: style.offsetX, dy: style.offsetY)
-        guard frame.width > 0, frame.height > 0, frame.intersects(rect) else { return true }
-        let id = ObjectIdentifier(s)
-        if overMedia[id]?.element === s { return true }
-        if inScroll == nil { inScroll = Renderer.raisingScroll(media) != nil }
-        guard inScroll == true else { return false }
-        overMedia[id] = LoomOverMediaMark(s)
-        s.touched = true
-        return true
+        overMedia.markContent(over: media) { Renderer.raisingScroll(media) != nil }
     }
 
     static func raisedScrollBounds(_ content: CALayer) -> CGRect {

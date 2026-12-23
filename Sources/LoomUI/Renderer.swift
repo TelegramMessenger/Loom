@@ -190,13 +190,12 @@ final class Renderer {
     var raisedScrollHost: ((Element) -> CALayer?)?
     var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
     var scrollRaisedHost: ((Element) -> CALayer?)?
-    var overMedia: [ObjectIdentifier: LoomOverMediaMark] = [:] { didSet { noteRaisedRoutes() } }
+    var overMedia = LoomOverMediaMarks() { didSet { noteRaisedRoutes() } }
     private var routesRaised = false
 
     private func noteRaisedRoutes() {
         routesRaised = !raised.isEmpty || !scrollRaised.isEmpty || !overMedia.isEmpty
     }
-    var overMediaPrune = 256
     var liftsOverMedia = false
     let followHub = LoomFollowHub()
     let pausedLayers = NSHashTable<CALayer>.weakObjects()
@@ -2460,7 +2459,7 @@ final class Renderer {
     func walk(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool = false, shallow: Bool = false, cull: Bool = false) {
         if !e.dirty.isSubset(of: .moved) { observeBlendingGlassChange(e) }
         if let activePresentation {
-            if e.style.aboveNatives || (overMedia[ObjectIdentifier(e)]?.element === e && Renderer.staysOverMedia(e)),
+            if e.style.aboveNatives || (overMedia[ObjectIdentifier(e)]?.element === e && LoomOverMediaMarks.staysOverMedia(e)),
                !(activePresentation.loadedForeground.map { Renderer.reaches(host, $0) } ?? false) {
                 let foreground = activePresentation.foreground
                 let local = foreground.convert(offset, from: host)
