@@ -57,6 +57,7 @@ struct Surface {
     viewport: Size<DevicePixels>,
     scale: f32,
     resources: Resources,
+    changes: Changes,
     cache: paint::Cache,
     scene: Scene,
     list: List,
@@ -104,6 +105,7 @@ impl Surface {
             viewport: Default::default(),
             scale,
             resources: Default::default(),
+            changes: Default::default(),
             cache: Default::default(),
             scene: Scene::default(),
             list: List::default(),
@@ -146,7 +148,7 @@ impl Surface {
     }
 
     fn stage(&mut self, frame: &[&[u8]]) -> Result<()> {
-        let mut changes = Changes::default();
+        let mut changes = std::mem::take(&mut self.changes);
         let start = std::time::Instant::now();
         let runs = frame::read(
             frame,
@@ -173,6 +175,7 @@ impl Surface {
         // Cache keys name resources by handle and generation, so new or
         // released resources never alias cached work and need no reset.
         changes.apply(&mut self.resources);
+        self.changes = changes;
         Ok(())
     }
 

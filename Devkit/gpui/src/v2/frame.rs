@@ -292,6 +292,9 @@ impl<T: ?Sized> Default for Edits<T> {
 
 impl<T: ?Sized> Edits<T> {
     fn get<'a>(&'a self, base: &'a Table<T>, id: u64) -> Option<&'a (u64, Rc<T>)> {
+        if self.0.is_empty() {
+            return base.get(&id);
+        }
         match self.0.get(&id) {
             Some(edit) => edit.as_ref(),
             None => base.get(&id),
@@ -329,12 +332,18 @@ impl<T: ?Sized> Edits<T> {
         }
     }
 
-    fn apply(self, base: &mut Table<T>) {
-        for (id, edit) in self.0 {
+    fn apply(&mut self, base: &mut Table<T>) {
+        if self.0.is_empty() {
+            return;
+        }
+        for (id, edit) in self.0.drain() {
             match edit {
                 Some(value) => base.insert(id, value),
                 None => base.remove(&id),
             };
+        }
+        if self.0.capacity() > 512 {
+            self.0 = Default::default();
         }
     }
 }
@@ -350,13 +359,13 @@ pub(super) struct Changes {
 }
 
 impl Changes {
-    pub fn apply(self, resources: &mut Resources) {
+    pub fn apply(&mut self, resources: &mut Resources) {
         self.texts.apply(&mut resources.texts);
         self.images.apply(&mut resources.images);
         self.paths.apply(&mut resources.paths);
         self.glyphs.apply(&mut resources.glyphs);
-        resources.uploads += self.uploads;
-        resources.uploaded_bytes += self.uploaded_bytes;
+        resources.uploads += std::mem::take(&mut self.uploads);
+        resources.uploaded_bytes += std::mem::take(&mut self.uploaded_bytes);
     }
 }
 
