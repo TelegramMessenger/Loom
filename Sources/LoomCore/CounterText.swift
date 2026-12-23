@@ -4,7 +4,7 @@ public enum LoomCounterText {
     public struct Segment: Equatable {
         public let text: String
         public let numeric: Bool
-        fileprivate let decimalSeparator: Bool
+        fileprivate var decimalSeparator: Bool
 
         public init(text: String, numeric: Bool) {
             self.text = text
@@ -63,12 +63,25 @@ public enum LoomCounterText {
 
     public static func segments(_ text: String, count: String) -> [Segment] {
         var out: [Segment] = []
+        func appendCount(_ value: Substring) {
+            let start = out.count
+            var hasDigits = false
+            for ch in value {
+                let numeric = decimal(ch) != nil
+                if numeric && !hasDigits {
+                    hasDigits = true
+                    let point = out.count - 1
+                    if point >= start, out[point].text == "." || out[point].text == ",",
+                       point == start || startsFraction(after: out[point - 1].text) {
+                        out[point].decimalSeparator = true
+                    }
+                }
+                out.append(Segment(text: String(ch), numeric: numeric))
+            }
+        }
         if !count.isEmpty, count == text {
             out.reserveCapacity(text.utf8.count)
-            for ch in text {
-                let t = String(ch)
-                out.append(Segment(text: t, numeric: decimal(ch) != nil))
-            }
+            appendCount(text[...])
             return out
         }
         #if os(Linux) || os(Windows)
@@ -78,15 +91,17 @@ public enum LoomCounterText {
         #endif
         if let r = found {
             out.append(Segment(literal: String(text[..<r.lowerBound])))
-            for ch in text[r] {
-                let t = String(ch)
-                out.append(Segment(text: t, numeric: decimal(ch) != nil))
-            }
+            appendCount(text[r])
             out.append(Segment(literal: String(text[r.upperBound...])))
         } else {
             out.append(Segment(literal: text))
         }
         return out.filter { !$0.text.isEmpty }
+    }
+
+    private static func startsFraction(after text: String) -> Bool {
+        guard let ch = text.first else { return false }
+        return ch.isWhitespace || ch.isCurrencySymbol || ch == "+" || ch == "-" || ch == "\u{2212}"
     }
 
     public static func numericValue(_ segments: [Segment]) -> Int {
