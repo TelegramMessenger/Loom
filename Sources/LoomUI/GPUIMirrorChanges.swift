@@ -542,21 +542,15 @@ extension GPUIAnimated {
 
 private extension GPUILayerTracks.Target {
     func value(_ value: Any) -> SIMD4<Double>? {
-        if let number = value as? NSNumber {
-            switch self {
-            case .position, .bounds, .boundsOrigin, .boundsSize, .transform, .translation: return nil
-            default: return SIMD4(repeating: number.doubleValue)
-            }
-        }
-        guard let boxed = value as? NSValue else { return nil }
-        switch self {
-        case .position, .boundsOrigin: return SIMD4(Double(boxed.pointValue.x), Double(boxed.pointValue.y), 0, 0)
-        case .boundsSize, .translation: return SIMD4(Double(boxed.sizeValue.width), Double(boxed.sizeValue.height), 0, 0)
-        case .bounds:
+        if let number = value as? NSNumber { return readsNumber ? SIMD4(repeating: number.doubleValue) : nil }
+        guard let boxed = value as? NSValue, let box else { return nil }
+        switch box {
+        case .point: return SIMD4(Double(boxed.pointValue.x), Double(boxed.pointValue.y), 0, 0)
+        case .size: return SIMD4(Double(boxed.sizeValue.width), Double(boxed.sizeValue.height), 0, 0)
+        case .rect:
             let rect = boxed.rectValue
             return SIMD4(Double(rect.origin.x), Double(rect.origin.y), Double(rect.size.width), Double(rect.size.height))
         case .transform: return GPUIAnimated.parts(LoomTransform3D(boxed.caTransform3DValue))
-        default: return nil
         }
     }
 }

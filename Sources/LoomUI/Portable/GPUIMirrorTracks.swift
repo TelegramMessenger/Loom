@@ -67,6 +67,25 @@ struct GPUILayerTracks {
             }
         }
 
+        enum Box { case point, size, rect, transform }
+
+        var box: Box? {
+            switch self {
+            case .position, .boundsOrigin: return .point
+            case .boundsSize, .translation: return .size
+            case .bounds: return .rect
+            case .transform: return .transform
+            default: return nil
+            }
+        }
+
+        var readsNumber: Bool {
+            switch self {
+            case .position, .bounds, .boundsOrigin, .boundsSize, .transform, .translation: return false
+            default: return true
+            }
+        }
+
         var scales: Bool {
             switch self {
             case .transform, .scale, .scaleX, .scaleY: return true
