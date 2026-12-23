@@ -105,9 +105,11 @@ final class ContextInkPlanTests: XCTestCase {
             XCTAssertEqual(LoomInkTurn(style(edit), frame: frame), .vanished)
         }
         func corner(_ edit: (inout Style) -> Void) throws -> CGPoint {
-            var turned: LoomTransform?
-            if case let .turned(transform)? = LoomInkTurn(style(edit), frame: frame) { turned = transform }
-            return CGPoint(x: frame.minX, y: frame.minY).applying(try XCTUnwrap(turned))
+            guard case let .turned(transform)? = LoomInkTurn(style(edit), frame: frame) else {
+                XCTFail("not turned")
+                return .zero
+            }
+            return CGPoint(x: frame.minX, y: frame.minY).applying(transform)
         }
         let quarter = try corner { $0.rotation = 90 }
         XCTAssertEqual(Double(quarter.x), 40, accuracy: 1e-9)
