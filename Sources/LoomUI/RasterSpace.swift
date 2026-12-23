@@ -1,7 +1,6 @@
 import AppKit
-import LoomCore
 
-public enum LoomRasterSpace {
+extension LoomRasterSpace {
     public static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let lock = NSLock()
     private static var known: [CGColorSpace] = [sRGB]
@@ -69,22 +68,6 @@ final class LoomGroupMask: CALayer {
 }
 
 extension LoomRasterSpace {
-    static let group = Value.string("row")
-
-    static let thumb = Value.string("thumb")
-
-    static func inRowGroup(_ e: Element) -> Bool {
-        guard e.style.mask == thumb else { return false }
-        var p = e.parent
-        var depth = 0
-        while let x = p, depth < 6 {
-            if x.style.mask == group { return true }
-            p = x.parent
-            depth += 1
-        }
-        return false
-    }
-
     static func isDeep(_ contents: Any?) -> Bool {
         guard let c = contents, CFGetTypeID(c as CFTypeRef) == CGImage.typeID else { return false }
         return (c as! CGImage).bitsPerComponent > 8

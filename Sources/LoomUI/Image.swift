@@ -62,3 +62,92 @@ public extension LoomImage {
     init(_ image: NSImage) { native = image }
     var nsImage: NSImage { native }
 }
+
+public final class LoomImageLoad {
+    private let display = ImageLayer()
+    private var request: LoomImageRequest?
+    private var generation = 0
+    public var layer: CALayer { display }
+    public var didDisplay: ((CGImage) -> Void)? { didSet { noteDisplay() } }
+    public var image: CGImage? {
+        get { display.contents as! CGImage? }
+        set { display.applyLoaded(newValue, animated: false); noteDisplay() }
+    }
+
+    public init() {
+        display.anchorPoint = .zero
+    }
+
+    public var preventsCapture = false {
+        didSet {
+            guard oldValue != preventsCapture else { return }
+            clear()
+            guard preventsCapture, #available(macOS 10.15, *) else { display.mask = nil; return }
+            let placeholder = LoomCaptureMask.Placeholder()
+            display.mask = placeholder
+            LoomCaptureMask.make { [weak display, weak placeholder] mask in
+                guard let display, let placeholder, display.mask === placeholder else { return }
+                mask.frame = display.bounds
+                display.mask = mask
+            }
+        }
+    }
+
+    public func noteDisplay() {
+        if let image { didDisplay?(image) }
+    }
+
+    public func clear() {
+        cancel()
+        image = nil
+    }
+
+    public func cancel() {
+        generation &+= 1
+        let previous = request
+        request = nil
+        previous?.cancel()
+    }
+
+    public func load(_ start: (@escaping (CGImage?, Bool) -> Void) -> LoomImageRequest?) {
+        let next = generation &+ 1
+        cancel()
+        guard generation == next else { return }
+        let pending = start { [weak self] image, animated in
+            guard let self, generation == next else { return }
+            display.applyLoaded(image, animated: animated && display.contents != nil)
+            noteDisplay()
+        }
+        if generation == next { request = pending } else { pending?.cancel() }
+    }
+
+    static weak var loading: ImageLayer?
+    static var offered: CGImage?
+
+    public static var rasterSpace: CGColorSpace? {
+        loading?.rasterSpace
+    }
+
+    public static var shownImage: CGImage? {
+        guard let layer = loading, layer.offersShown, let contents = layer.contents else { return nil }
+        let object = contents as AnyObject
+        guard CFGetTypeID(object) == CGImage.typeID else { return nil }
+        let image = object as! CGImage
+        offered = image
+        return image
+    }
+}
+
+public extension LoomImageOptions {
+    func cornerPath(in rect: CGRect) -> CGPath { LoomCornerRadii(self).path(rect) }
+}
+
+public protocol LoomInlineMedia: AnyObject {
+    var layer: CALayer { get }
+    func setPlayable(_ playable: Bool)
+    func hosted(in view: NSView?)
+}
+
+public extension LoomInlineMedia {
+    func hosted(in view: NSView?) {}
+}

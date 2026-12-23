@@ -1,9 +1,9 @@
-import LoomGeometry
 import LoomCore
 
 extension ImageLayer {
-    func sourceRasterSpace(_ e: Element, _ source: LoomImageSource) -> CGColorSpace? {
-        guard rasterSpace !== LoomRasterSpace.sRGB, LoomRasterSpace.inRowGroup(e), source.drawsRowThumbInWindowSpace(e.style.image) else { return nil }
-        return rasterSpace
+    func sourceRasterSpace(_ e: Element, _ source: LoomImageSource) -> LoomColorSpace? {
+        LoomRasterSpace.sourceSpace(e, window: rasterSpace, sRGB: LoomRasterSpace.sRGB) {
+            source.drawsRowThumbInWindowSpace($0)
+        }
     }
 }
