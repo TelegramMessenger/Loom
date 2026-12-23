@@ -2923,30 +2923,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func nativePaintOrder(from root: Element? = nil) -> [ObjectIdentifier: Int] {
-        var order: [ObjectIdentifier: Int] = [:]
-        func walk(_ e: Element) {
-            if renderer.nativeKinds.contains(e.kind) { order[ObjectIdentifier(e)] = order.count }
-            let children = paintSiblings(of: e)
-            if children.contains(where: { $0.style.zIndex != 0 }) {
-                for c in children.enumerated().sorted(by: { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }) { walk(c.element) }
-            } else {
-                for c in children { walk(c) }
-            }
-        }
-        walk(root ?? runtime.root)
-        return order
-    }
-
-    private func paintSiblings(of e: Element) -> [Element] {
-        guard e.children.contains(where: { $0.kind.isTransparent && $0.renderObject == nil && !$0.children.isEmpty }) else { return e.children }
-        var flat: [Element] = []
-        func collect(_ parent: Element) {
-            for c in parent.children {
-                if c.kind.isTransparent, c.renderObject == nil, c.style.zIndex == 0 { collect(c) } else { flat.append(c) }
-            }
-        }
-        collect(e)
-        return flat
+        HostedPaintOrder(from: root ?? runtime.root, hosts: { renderer.nativeKinds.contains($0.kind) }, isDrawn: { $0.renderObject != nil }).ranks
     }
 
     private func forEachPlacedNative(_ order: [ObjectIdentifier: Int], in parent: NSView, excluding: NSView? = nil, _ visit: (Int, NSView) -> Void) {
@@ -2957,31 +2934,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func paintNeighbour(_ index: Int, order: [ObjectIdentifier: Int], excluding: NSView) -> (NSView, Bool)? {
-        var after: (index: Int, view: NSView)?
-        var before: (index: Int, view: NSView)?
-        forEachPlacedNative(order, in: self, excluding: excluding) { rank, view in
-            if rank > index {
-                if rank < (after?.index ?? Int.max) { after = (rank, view) }
-            } else if rank > (before?.index ?? -1) {
-                before = (rank, view)
-            }
-        }
-        if let after { return (after.view, false) }
-        return before.map { ($0.view, true) }
+    private func paintNeighbour(_ index: Int, order: [ObjectIdentifier: Int], excluding: NSView) -> (view: NSView, above: Bool)? {
+        var neighbour = HostedPaintOrder.Neighbour<NSView>(of: index)
+        forEachPlacedNative(order, in: self, excluding: excluding) { neighbour.add($1, rank: $0) }
+        return neighbour.place
     }
 
     private func orderNatives(_ order: [ObjectIdentifier: Int], in parent: NSView) {
-        var wanted: [(index: Int, view: NSView)] = []
-        forEachPlacedNative(order, in: parent) { wanted.append(($0, $1)) }
-        wanted.sort { $0.index < $1.index }
-        guard wanted.count > 1 else { return }
-        let current = parent.subviews
-        let members = Set(wanted.map { ObjectIdentifier($0.view) })
-        let slots = current.indices.filter { members.contains(ObjectIdentifier(current[$0])) }
-        guard zip(slots, wanted).contains(where: { current[$0.0] !== $0.1.view }) else { return }
-        var ordered = current
-        for (slot, item) in zip(slots, wanted) { ordered[slot] = item.view }
+        var hosted: [(rank: Int, view: NSView)] = []
+        forEachPlacedNative(order, in: parent) { hosted.append(($0, $1)) }
+        guard hosted.count > 1, let ordered = HostedPaintOrder.restacked(parent.subviews, hosted: hosted) else { return }
         parent.subviews = ordered
     }
 

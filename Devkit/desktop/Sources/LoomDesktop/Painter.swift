@@ -178,8 +178,7 @@ final class Painter {
     func ordered(_ e: Element) -> [Element] {
         var children: [Element] = []
         if e.isPager { children = e.layoutChildren.filter { e.pageAttached($0) && !look($0).skipped } } else { gather(e, into: &children) }
-        guard children.contains(where: { $0.style.zIndex != 0 }) else { return children }
-        return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
+        return Element.stackedByDepth(children)
     }
 
     func below(_ target: Element?, _ e: Element) -> Bool {
