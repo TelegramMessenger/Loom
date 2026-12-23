@@ -781,6 +781,39 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
+    func testBoxAndHullRaysKeepStartAndEndConventions() {
+        let wedge = [V3(-1, -1, -1), V3(-1, 1, -1), V3(-1, 0, 1), V3(1, -1, -1), V3(1, 1, -1), V3(1, 0, 1)]
+        for shape: P3Geometry in [.box(halfExtents: V3(1, 1, 1)), .hull(points: wedge)] {
+            let w = world()
+            w.addShape(w.createBody(.init(type: .static)), shape)
+            XCTAssertNil(w.rayCastClosest(from: .zero, to: V3(2, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-2, 0, 0), to: V3(-1, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-1, 0, 0), to: V3(-2, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-1, 0, 0), to: V3(-1, 0.25, 0)))
+            let hit = w.rayCastClosest(from: V3(-1, 0, 0), to: V3(2, 0, 0))
+            XCTAssertEqual(hit?.fraction, 0)
+            XCTAssertEqual(hit?.point, V3(-1, 0, 0))
+            XCTAssertEqual(hit?.normal, V3(-1, 0, 0))
+        }
+    }
+
+    func testRayFromTheTopOfATiledFloorStopsAtTheFloor() {
+        let w = world()
+        for x: Float in [-1, 1] {
+            let tile = w.createBody(P3BodyDef(type: .static, position: V3(x, -0.5, 0)))
+            w.addShape(tile, .box(halfExtents: V3(1, 0.5, 1)))
+        }
+        let buried = w.createBody(P3BodyDef(type: .static, position: V3(0, -4, 0)))
+        w.addShape(buried, .sphere(radius: 2))
+        for x: Float in [-1, 0, 1] {
+            let down = w.rayCastClosest(from: V3(x, 0, 0), to: V3(x, -5, 0))
+            XCTAssertEqual(down?.fraction, 0)
+            XCTAssertEqual(down?.normal, V3(0, 1, 0))
+            XCTAssertNil(w.rayCastClosest(from: V3(x, 0, 0), to: V3(x, 5, 0)))
+        }
+        XCTAssertNil(w.rayCastClosest(from: V3(-2, 0, 0), to: V3(0, 2, 0)))
+    }
+
     func testRayCastHitsClosest() {
         let w = world()
         P3Scenes.ground(w)
