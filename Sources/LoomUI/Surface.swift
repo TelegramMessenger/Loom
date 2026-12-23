@@ -111,11 +111,11 @@ extension LoomSurfaceValues {
     }
 
     static func lineCap(_ s: String) -> CAShapeLayerLineCap {
-        CAShapeLayerLineCap(rawValue: LoomSurfaceStyle.lineCap(s).rawValue)
+        LoomStrokeCap(named: s).layerCap
     }
 
     static func lineJoin(_ s: String) -> CAShapeLayerLineJoin {
-        CAShapeLayerLineJoin(rawValue: LoomSurfaceStyle.lineJoin(s).rawValue)
+        LoomStrokeJoin(named: s).layerJoin
     }
 
     static func elementCount(_ path: CGPath?) -> Int {
