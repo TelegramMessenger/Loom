@@ -73,7 +73,9 @@ public struct LoomContextText {
     }
 }
 
-public indirect enum LoomContextPaint {
+public typealias LoomContextPaint = LoomPaintPlan<LoomContextCanvas>
+
+public struct LoomContextCanvas: LoomPaintCanvas {
     public enum Shape {
         case rect(CGRect)
         case ellipse(CGRect)
@@ -137,88 +139,36 @@ public indirect enum LoomContextPaint {
         }
     }
 
-    public struct Line {
-        let width: CGFloat
-        let cap: CGLineCap?
-        let join: CGLineJoin?
-        let dash: [CGFloat]?
+    let context: CGContext
 
-        public init(width: CGFloat, cap: CGLineCap? = nil, join: CGLineJoin? = nil, dash: [CGFloat]? = nil) {
-            self.width = width
-            self.cap = cap
-            self.join = join
-            self.dash = dash
-        }
-    }
+    public func save() { context.saveGState() }
+    public func restore() { context.restoreGState() }
+    public func translate(x: CGFloat, y: CGFloat) { context.translateBy(x: x, y: y) }
+    public func scale(x: CGFloat, y: CGFloat) { context.scaleBy(x: x, y: y) }
+    public func concatenate(_ transform: CGAffineTransform) { context.concatenate(transform) }
+    public func clip(to shape: Shape) { shape.addClip(in: context) }
+    public func clip(to rect: CGRect, mask: CGImage) { context.clip(to: rect, mask: mask) }
+    public func setFill(_ color: Color) { color.setFill(in: context) }
+    public func setStroke(_ color: Color) { color.setStroke(in: context) }
+    public func setLine(width: CGFloat) { context.setLineWidth(width) }
+    public func setLine(cap: CGLineCap) { context.setLineCap(cap) }
+    public func setLine(join: CGLineJoin) { context.setLineJoin(join) }
+    public func setLine(dash: [CGFloat]) { context.setLineDash(phase: 0, lengths: dash) }
+    public func fill(_ shape: Shape) { shape.fill(in: context) }
+    public func fill(rect: CGRect) { context.fill(rect) }
+    public func stroke(_ shape: Shape, width: CGFloat) { shape.stroke(in: context, width: width) }
+    public func draw(text: LoomContextText, dirtyRect: CGRect) { text.draw(in: context, dirtyRect: dirtyRect) }
+    public func draw(ink: LoomContextInk, dirtyRect: CGRect) { ink.draw(in: context, dirtyRect: dirtyRect) }
+}
 
-    case group([LoomContextPaint])
-    case isolated([LoomContextPaint])
-    case culled(CGRect, [LoomContextPaint])
-    case clipped(Shape, [LoomContextPaint])
-    case transformed(CGAffineTransform, [LoomContextPaint])
-    case fill(Shape, Color)
-    case stroke(Shape, Color, Line)
-    case imageMask(CGImage, CGRect, Color)
-    case text(LoomContextText)
-    case prepared(LoomContextInk)
-
+extension LoomPaintPlan where Canvas == LoomContextCanvas {
     @discardableResult
     public func draw(in context: CGContext, dirtyRect: CGRect) -> Bool {
-        LoomContextInk.drawing(in: context, flipped: nil) { replay(in: context, dirtyRect: dirtyRect) }
+        LoomContextInk.drawing(in: context, flipped: nil) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
     }
 
     @discardableResult
     public func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool) -> Bool {
-        LoomContextInk.drawing(in: context, flipped: flipped) { replay(in: context, dirtyRect: dirtyRect) }
-    }
-
-    private func replay(in context: CGContext, dirtyRect: CGRect) {
-        switch self {
-        case let .group(children):
-            Self.draw(children, in: context, dirtyRect: dirtyRect)
-        case let .isolated(children):
-            context.saveGState()
-            Self.draw(children, in: context, dirtyRect: dirtyRect)
-            context.restoreGState()
-        case let .culled(bounds, children):
-            if bounds.intersects(dirtyRect) { Self.draw(children, in: context, dirtyRect: dirtyRect) }
-        case let .clipped(shape, children):
-            context.saveGState()
-            shape.addClip(in: context)
-            Self.draw(children, in: context, dirtyRect: dirtyRect)
-            context.restoreGState()
-        case let .transformed(transform, children):
-            context.saveGState()
-            context.concatenate(transform)
-            Self.draw(children, in: context, dirtyRect: dirtyRect.applying(transform.inverted()))
-            context.restoreGState()
-        case let .fill(shape, color):
-            color.setFill(in: context)
-            shape.fill(in: context)
-        case let .stroke(shape, color, line):
-            color.setStroke(in: context)
-            context.setLineWidth(line.width)
-            if let cap = line.cap { context.setLineCap(cap) }
-            if let join = line.join { context.setLineJoin(join) }
-            if let dash = line.dash { context.setLineDash(phase: 0, lengths: dash) }
-            shape.stroke(in: context, width: line.width)
-        case let .imageMask(image, rect, color):
-            context.saveGState()
-            context.translateBy(x: rect.minX, y: rect.maxY)
-            context.scaleBy(x: 1, y: -1)
-            let bounds = CGRect(origin: .zero, size: rect.size)
-            context.clip(to: bounds, mask: image)
-            color.setFill(in: context)
-            context.fill(bounds)
-            context.restoreGState()
-        case let .text(text):
-            text.draw(in: context, dirtyRect: dirtyRect)
-        case let .prepared(ink):
-            ink.draw(in: context, dirtyRect: dirtyRect)
-        }
-    }
-
-    private static func draw(_ children: [LoomContextPaint], in context: CGContext, dirtyRect: CGRect) {
-        for child in children { child.replay(in: context, dirtyRect: dirtyRect) }
+        LoomContextInk.drawing(in: context, flipped: flipped) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
     }
 }
