@@ -444,8 +444,8 @@ final class RadialProgressLayer: LoomLayer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
         }
-        let frame = CGRect(x: 0, y: 0, width: p.diameter, height: p.diameter)
-        if frame != box || relayout {
+        let frame = RadialProgressPresentationPolicy.layerFrame(diameter: p.diameter)
+        if RadialProgressPresentationPolicy.needsLayerReset(frame: frame, currentBox: box, relayout: relayout) {
             box = frame
             for l in [body, arc, cut] {
                 l.contentsScale = p.scale
@@ -489,15 +489,17 @@ final class RadialProgressLayer: LoomLayer {
     func draw(at time: CFTimeInterval) {
         guard let p = paint else { return }
         let f = model.frame(at: time)
-        let resting = time >= horizon
+        let resting = RadialProgressPresentationPolicy.isResting(time: time, horizon: horizon)
         func show(_ layer: RadialPartLayer, _ part: RadialRaster.Part) {
-            guard layer.part != part else { return }
-            let first = layer.part == nil
-            layer.part = part
-            if resting || first || !layer.drawn {
-                layer.drawn = !(resting || first)
-                layer.contents = RadialRaster.image(p, part, cached: resting || first, icon: { [images] in images?($0) })
-            } else {
+            switch RadialProgressPresentationPolicy.partDisplayDecision(isSamePart: layer.part == part, isFirst: layer.part == nil,
+                                                                       resting: resting, wasDrawn: layer.drawn) {
+            case .skip: return
+            case let .renderImmediate(cached, nextDrawn):
+                layer.part = part
+                layer.drawn = nextDrawn
+                layer.contents = RadialRaster.image(p, part, cached: cached, icon: { [images] in images?($0) })
+            case .setNeedsDisplay:
+                layer.part = part
                 layer.setNeedsDisplay()
             }
         }
