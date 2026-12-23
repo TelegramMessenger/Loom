@@ -85,7 +85,9 @@ struct Access {
     let screen: Screen
     let type: Typesetter
     let field: Field?
+    let timeEntry: TimeEntry?
     let texts: FieldTexts
+    let strings: [String: String]
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
 
@@ -107,6 +109,7 @@ struct Access {
         }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
+        if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
         let rich = rich(e)
         if let role = role(e, rich) {
             var node = describe(e, role, rich)
@@ -114,7 +117,7 @@ struct Access {
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
-            node.names = Self.names(e) + Self.swipes(e).map(\.title)
+            node.names = Self.names(e) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
             node.link = single(e, rich)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
@@ -145,7 +148,8 @@ struct Access {
         var allowed: Allowed = [.reveal]
         if s.onMenu != nil { allowed.insert(.menu) }
         if Field.takes(e) { return s.disabled ? allowed : allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
-        if s.onAccessibilityPress != nil ? !s.disabled : Screen.interactive(e) && e.kind != .slider { allowed.insert(.press) }
+        let charts = e.kind == .chart || e.kind == .chartPreview || e.kind == .chartLegend
+        if s.onAccessibilityPress != nil ? !s.disabled : Screen.interactive(e) && e.kind != .slider && (!charts || s.onTap != nil) { allowed.insert(.press) }
         let slides = e.kind == .stepSlider || (e.kind == .slider && (s.binding != nil || s.onChange != nil))
         if !s.disabled, slides || s.onAccessibilityAdjust != nil { allowed.insert(.adjust) }
         if !s.disabled, slides { allowed.insert(.edit) }
@@ -169,6 +173,9 @@ struct Access {
         case .searchField: return .search
         case .tokenField, .codeField: return Field.secret(e) ? .secret : .field
         case .keyEntry: return .field
+        case .chart: return .image
+        case .chartPreview: return .slider
+        case .chartLegend: return .group
         default: return s.onTap != nil || s.onAccessibilityPress != nil ? .button : s.onAccessibilityAdjust != nil ? .slider : nil
         }
     }
@@ -220,16 +227,20 @@ struct Access {
             let low = e.kind == .slider ? s.minValue : 0, high = e.kind == .slider ? s.maxValue : 1
             node.range = (s.value, low, high)
         case .stepSlider:
-            let options = zip(s.steps.asList ?? [], LoomSegmentOption.read(s.steps)).map { $0.fields?["label"]?.text ?? $1.title }, index = Int(s.value.rounded())
-            node.range = (s.value, 0, Double(max(0, s.stepCount - 1)))
-            if node.label.isEmpty { node.label = [options.first, options.last].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{2013} ") }
-            if node.value.isEmpty, options.indices.contains(index) { node.value = options[index] }
+            let options = StepOption.read(s.steps), index = screen.shownStep(e)
+            node.range = (Double(index), 0, Double(max(0, s.stepCount - 1)))
+            if node.label.isEmpty { node.label = [options.first, options.last].compactMap { $0?.label }.joined(separator: " \u{2013} ") }
+            if node.value.isEmpty, options.indices.contains(index) { node.value = options[index].label }
         case .textField, .searchField, .tokenField, .codeField:
             if node.label.isEmpty { node.label = s.placeholder }
             if !Field.secret(e) { node.value = field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
         case .keyEntry:
             if !node.value.isEmpty { node.help = node.value }
             node.value = s.text
+        case .chart, .chartPreview, .chartLegend:
+            let chart = ChartState.of(e).accessibility(e.kind)
+            if node.label.isEmpty { node.label = chart.label }
+            if node.value.isEmpty { node.value = chart.value }
         default:
             gather(e, &node)
         }

@@ -471,17 +471,6 @@ public final class LoomDocumentModal: NSObject {
         return nil
     }
 
-    private static func kindName(_ appear: LoomModalView.Appear) -> String {
-        switch appear {
-        case .bottomToCenter: return "bottom"
-        case .scaleCenter: return "scale"
-        case .scaleFrom: return "rect"
-        case .alpha: return "alpha"
-        case .none: return "none"
-        case .animateBackground: return "background"
-        }
-    }
-
     private func startMorph(from rect: NSRect, image: CGImage?, cornerRadius: CGFloat, corners: CACornerMask) {
         guard let content else { return }
         let border = morphBorder
@@ -514,7 +503,7 @@ public final class LoomDocumentModal: NSObject {
         let view = topView
         let window = presentingWindow
         let traits = content.modalTraits
-        let kind = Self.kindName(appear)
+        let kind = appear.planKind
         let plan = Self.evaluate("modalPresentation", [.string(kind), .bool(animated), .bool(Self.host.reduceMotion()),
             .bool(traits.fullScreen), .bool(traits.contentBelow), .bool(isOverlay), Self.layerDuration.map(Value.double) ?? .null,
             .bool(morphSource != nil), .bool(morphRegion != nil), .bool(traits.dynamicSize), .bool(traits.placed)])
@@ -552,13 +541,11 @@ public final class LoomDocumentModal: NSObject {
         let morphStaticSource = plan["snapshot"] == .bool(true) ? morphSnapshot ?? Self.host.snapshot() : nil
         rootView.onParentResize = { [weak self] size in self?.applySize(plan.layoutName("resize"), size) }
 
-        var belowView: NSView?
-        if !isOverlay {
-            belowView = view.subviews.first { Self.isOverlayRoot($0) || Self.host.overlayRoot($0) }
-            if belowView == nil {
-                belowView = view.subviews.first(where: Self.host.floatsAbove)
-            }
-        }
+        let belowView = modalInsertionAnchor(
+            isOverlay: isOverlay, subviews: { view.subviews },
+            isOverlayRoot: Self.isOverlayRoot, isExternalOverlayRoot: { Self.host.overlayRoot($0) },
+            floatsAbove: Self.host.floatsAbove
+        )
 
         let background = rootView
         let presentedContainer = containerView
@@ -602,10 +589,8 @@ public final class LoomDocumentModal: NSObject {
         revealBackground()
         if animated {
             let morphs = morphSourceView != nil || morphStaticSource != nil || sourceRegion != nil
-            var from: Value = .null
-            if case let .scaleFrom(rect) = appear { from = Self.rectValue(rect) }
             let motion = Self.styled("enterSheet", [.string(kind), .bool(traits.fullScreen),
-                .bool(!morphs && plan["ordinary"] == .bool(true)), .bool(traits.visualEffect), from, Self.rectValue(presentedContainer.frame)])
+                .bool(!morphs && plan["ordinary"] == .bool(true)), .bool(traits.visualEffect), appear.planSource, Self.rectValue(presentedContainer.frame)])
             background.play("present", [motion["body"]!, layerMotion.map(Value.double) ?? .null], moving: [.chrome, .box]) { [weak self] in
                 guard let self, !self.isClosing else { return }
                 self.content?.modalDidAppear(true)

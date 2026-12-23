@@ -419,9 +419,7 @@ final class SyntaxAPITests: XCTestCase {
     }
 
     func testComponentsSkipCommentsAndStrings() {
-        let source = """
-        // A component that shows one chat
-        /* component Retired(old) */
+        let source = "// component Old(name)\n/* component Retired(old) */\n" + """
         component Chat(name) {
             Text("Pick a component first")
             Text(\"\"\"

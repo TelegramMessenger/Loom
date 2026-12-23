@@ -34,14 +34,7 @@ final class ShaderCodeTests: XCTestCase {
     }
 
     func testAnalyzeIgnoresComments() {
-        let source = """
-        LOOM_COLOR_EFFECT(fade) {
-            // was loom_color(u.args[0]) with u.args[3]
-            /* LOOM_LAYER_EFFECT(fade) */
-            return color * half(u.args[0].x / 2);
-        }
-        // LOOM_FILL(fade)
-        """
+        let source = "LOOM_COLOR_EFFECT(fade) { /* LOOM_LAYER_EFFECT(fade) loom_color(u.args[3]) */ return color * half(u.args[0].x / 2); } // LOOM_FILL(fade)"
         let info = LoomShaderCode.analyze(name: "fade", source: source, line: 1)
         XCTAssertEqual(info?.kind, "color")
         XCTAssertEqual(info?.argCount, 1)

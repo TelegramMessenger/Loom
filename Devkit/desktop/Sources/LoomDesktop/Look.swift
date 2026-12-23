@@ -45,9 +45,11 @@ final class Look {
     private var corners: (size: CGSize, radii: Radii)?
     private var text: Text?
     var changes: ShownContent?
+    let hasParticleOverlay: Bool
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
+        hasParticleOverlay = e.kind != .particles && s.particles != .null
         stamp = e.styleStamp
         self.palette = generation
         hidden = s.hidden
@@ -74,7 +76,7 @@ final class Look {
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.desktopBackdrop == .null,
-              s.borderSides == .null, s.mask == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+              s.borderSides == .null, s.dash == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
