@@ -559,10 +559,11 @@ final class Painter {
     }
 
     func animated(_ e: Element) -> Shown? {
+        animations.follow(e)
         guard animations.covers(e), !isFixture || e.style.scrub != nil else { return nil }
         let shown = shown(e)
         guard shown.running || e.style.scrub != nil else { return nil }
-        if shown.running { again(1.0 / 60) }
+        if shown.running, !animations.stands(e) { again(1.0 / 60) }
         return shown.look
     }
 
