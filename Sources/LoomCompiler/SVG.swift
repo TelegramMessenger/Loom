@@ -320,9 +320,24 @@ struct NumberScanner {
     }
 
     mutating func unit(in units: [(String, Double)]) -> Double {
-        for (name, scale) in units where b[i...].starts(with: name.utf8) {
-            i += name.utf8.count
-            return scale
+        for (name, scale) in units {
+            let utf8 = name.utf8
+            guard i + utf8.count <= b.count else { continue }
+            var matched = true
+            var offset = 0
+            for expected in utf8 {
+                let actual = b[i + offset]
+                let lower = actual >= UInt8(ascii: "A") && actual <= UInt8(ascii: "Z") ? actual | 0x20 : actual
+                if lower != expected {
+                    matched = false
+                    break
+                }
+                offset += 1
+            }
+            if matched {
+                i += utf8.count
+                return scale
+            }
         }
         return 1
     }
@@ -508,8 +523,14 @@ struct SVGBuilder {
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
         if let v = p["paint-order"], !SVGBuilder.isInherit(v) {
             let order = v.lowercased().split(whereSeparator: \.isWhitespace)
-            s.strokeFirst = order.first { $0 == "fill" || $0 == "stroke" } == "stroke"
-            s.markerIndex = order.firstIndex(of: "markers") ?? 2
+            if order == ["normal"] {
+                s.strokeFirst = false
+                s.markerIndex = 2
+            } else if !order.isEmpty, order.count <= 3, Set(order).count == order.count,
+                      order.allSatisfy({ $0 == "fill" || $0 == "stroke" || $0 == "markers" }) {
+                s.strokeFirst = order.first { $0 == "fill" || $0 == "stroke" } == "stroke"
+                s.markerIndex = order.firstIndex(of: "markers") ?? 2
+            }
         }
         if let v = p["stroke-linecap"] {
             switch v.trimmingCharacters(in: .whitespaces).lowercased() {
@@ -1197,7 +1218,7 @@ struct SVGBuilder {
         let box = SVGBuilder.numbers(e.attrs["viewBox"] ?? "")
         let vw = p["width"].flatMap { length($0, axis: 0) } ?? Double(viewport.width)
         let vh = p["height"].flatMap { length($0, axis: 1) } ?? Double(viewport.height)
-        guard vw != 0, vh != 0 else { return nil }
+        guard vw > 0, vh > 0 else { return nil }
         viewport = CGSize(width: vw, height: vh)
         var t = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y))
         if box.count == 4, box[2] > 0, box[3] > 0, vw > 0, vh > 0 {
@@ -1382,7 +1403,7 @@ struct SVGBuilder {
         if g.radial {
             let cx = coord("cx", g.userSpace ? w / 2 : 0.5, axis: 0), cy = coord("cy", g.userSpace ? h / 2 : 0.5, axis: 1)
             let r = coord("r", g.userSpace ? d / 2 : 0.5, axis: 2)
-            g.coords = [cx, cy, r, coord("fx", Double(cx), axis: 0), coord("fy", Double(cy), axis: 1), coord("fr", 0, axis: 2)]
+            g.coords = [cx, cy, r, coord("fx", Double(cx), axis: 0), coord("fy", Double(cy), axis: 1), max(0, coord("fr", 0, axis: 2))]
         } else {
             g.coords = [coord("x1", 0, axis: 0), coord("y1", 0, axis: 1), coord("x2", g.userSpace ? w : 1, axis: 0), coord("y2", 0, axis: 1)]
         }
@@ -1408,7 +1429,7 @@ struct SVGBuilder {
         if g.offsets.isEmpty {
             result = .none
             gradientIndex[key] = -1
-        } else if g.offsets.count == 1 || (g.radial ? g.coords[2] == 0 : g.coords[0] == g.coords[2] && g.coords[1] == g.coords[3]) {
+        } else if g.offsets.count == 1 || (g.radial ? g.coords[2] <= 0 : g.coords[0] == g.coords[2] && g.coords[1] == g.coords[3]) {
             result = .color(g.colors[g.colors.count - 1])
         } else {
             guard c.gradients.count < limits.maxGradients else { throw SVGError(message: "more than \(limits.maxGradients) gradients") }

@@ -1,6 +1,5 @@
 import XCTest
-import LoomCore
-@testable import LoomUI
+@testable import LoomCore
 
 final class ShaderClockTests: XCTestCase {
     func testAnchorLinearAndTimedProgress() throws {
@@ -40,6 +39,21 @@ final class ShaderClockTests: XCTestCase {
         XCTAssertEqual(boosted.rate(sinceKick: 0), 8, accuracy: 1e-9)
         XCTAssertEqual(boosted.rate(sinceKick: 2), 5, accuracy: 1e-9)
         XCTAssertEqual(boosted.rate(sinceKick: 4), 2, accuracy: 1e-9)
+    }
+
+    func testNamedClockSamplesOnePhasePerFrameAndFreezesAcrossSkippedFrames() throws {
+        let spec = try XCTUnwrap(LoomShaderClock(.record(["speed": .double(2), "name": .string("backdrop")])))
+        let view = NSObject()
+        let first = LoomShaderClockState.make(spec, view: view, now: 10)
+        XCTAssertEqual(first.sample(spec, at: 10, frame: 1), 0, accuracy: 1e-9)
+        XCTAssertEqual(first.sample(spec, at: 10.0625, frame: 2), 0.125, accuracy: 1e-9)
+        let faster = try XCTUnwrap(LoomShaderClock(.record(["speed": .double(4), "name": .string("backdrop")])))
+        let second = LoomShaderClockState.make(faster, view: view)
+        XCTAssertTrue(first === second)
+        XCTAssertEqual(second.sample(spec, at: 10.0625, frame: 2), 0.125, accuracy: 1e-9)
+        XCTAssertEqual(second.sample(faster, at: 10.125, frame: 3), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(second.sample(faster, at: 12, frame: 5), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(first.sample(faster, at: 12.0625, frame: 6), 0.5, accuracy: 1e-9)
     }
 
     func testClockStateAdvancesAndClampsLargeStep() throws {

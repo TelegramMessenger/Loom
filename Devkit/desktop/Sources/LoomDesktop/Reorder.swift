@@ -22,6 +22,7 @@ final class Reorder {
     var drag: ReorderDrag
     var cancelHold: (() -> Void)?
     private let session: LoomLayoutSession
+    private let bodies: ElementBodies?
     private let pressedContent: Affine
     private var pointer: CGPoint?
     private var order: [Int]?
@@ -30,10 +31,10 @@ final class Reorder {
     private var gapSliding: Slide?
     private var slides: [ObjectIdentifier: Slide] = [:]
 
-    init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, at p: CGPoint) {
+    init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, at p: CGPoint) {
         guard let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index),
-              let back = Painter.content(container).inverse else { return nil }
-        (self.loop, self.row, self.container, self.session, pressedContent) = (loop, row, container, session, back)
+              let back = Painter.content(container, bodies).inverse else { return nil }
+        (self.loop, self.row, self.container, self.session, self.bodies, pressedContent) = (loop, row, container, session, bodies, back)
         drag = ReorderDrag(from: index, range: range, down: back.apply(p), row: Self.slot(row), horizontal: container.rowLineIsHorizontal, hold: loop.style.hold,
                            grid: loop.isLazyGrid || container.kind == .grid && row.layoutChildren.count == 1, lazy: loop.isLazy)
     }
@@ -62,7 +63,7 @@ final class Reorder {
         return slot.isNull ? .zero : slot
     }
 
-    private func content(_ p: CGPoint) -> CGPoint { Painter.content(container).inverse?.apply(p) ?? p }
+    private func content(_ p: CGPoint) -> CGPoint { Painter.content(container, bodies).inverse?.apply(p) ?? p }
 
     func startsLift(at p: CGPoint) -> Bool { drag.startsLift(at: pressedContent.apply(p)) }
 
@@ -81,7 +82,7 @@ final class Reorder {
 
     private var target: CGPoint {
         guard let pointer else { return slot.origin }
-        let edge = scroll.map { content(Painter.content($0).apply(.zero)) }
+        let edge = scroll.map { content(Painter.content($0, bodies).apply(.zero)) }
         return drag.position(at: content(pointer), from: drag.origin, contentStart: drag.horizontal ? edge?.x : edge?.y ?? content(.zero).y)
     }
 

@@ -59,6 +59,12 @@ A view with an `opacity` below 1 fades as one picture when its parts overlap: ch
 
 A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with an emoji, an inner shadow, glass, a backdrop or a `.blend(...)` casts no such shadow.
 
+## Physics
+
+On Linux and Windows a `Physics` container runs its rigid bodies and joints, with the solver and the rules of [Loom2D](../../docs/loom2d.md): `.body(...)`, `.joint(...)`, force fields, dragging and throwing, the events, `p2d` actions, queries and sources, and `.body(.platformer)` driven by `p2d.input`. Children are drawn and hit where their bodies are. A paused world asks for no frames, neither does a world at rest unless the document has `.platformer`, `on tick` or `on fixedTick`, and a document without `Physics` has no world.
+
+Not simulated: soft bodies, particle ropes and cloth, fluids and grains, letters, tilemaps, sprites, confetti and cameras. These views stay as they are laid out. Keys don't drive a `.platformer`, and `p2d.keys()` is empty. On macOS LoomDesktop has no physics yet.
+
 ## Rounded clips
 
 A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. If a path, text, a shadow or a radial gradient reaches into a corner, the renderer masks the whole view. Without effects these are cut by the rectangle.

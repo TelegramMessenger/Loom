@@ -1021,4 +1021,76 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(verbs(edgeContent, edgeContent.nodes[1]).filter { $0 == .cubic }.count, 4)
         XCTAssertEqual(verbs(edgeContent, edgeContent.nodes[2]), [.move, .line, .line, .line, .close])
     }
+
+    func testInvalidPaintOrderKeepsInheritedValue() throws {
+        let (content, _) = try vector("""
+        <svg viewBox="0 0 20 20">
+          <g paint-order="stroke fill">
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="bogus"/>
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="normal stroke"/>
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="fill fill"/>
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="normal"/>
+          </g>
+        </svg>
+        """)
+        XCTAssertEqual(content.nodes.count, 7)
+        for pair in 0..<3 {
+            let strokeNode = content.nodes[pair * 2]
+            let fillNode = content.nodes[pair * 2 + 1]
+            XCTAssertTrue(strokeNode.fill.isNone)
+            XCTAssertFalse(strokeNode.stroke.isNone)
+            XCTAssertFalse(fillNode.fill.isNone)
+            XCTAssertTrue(fillNode.stroke.isNone)
+        }
+        XCTAssertFalse(content.nodes[6].fill.isNone)
+        XCTAssertFalse(content.nodes[6].stroke.isNone)
+    }
+
+    func testTransformUnitsAreCaseInsensitive() throws {
+        let (content, _) = try vector("""
+        <svg viewBox="0 0 100 100">
+          <rect width="10" height="10" fill="red" transform="translate(10PX, 20PX)"/>
+          <rect width="10" height="10" fill="blue" transform="rotate(90DEG)"/>
+          <rect width="10" height="10" fill="green" transform="rotate(0.25TURN)"/>
+        </svg>
+        """)
+        XCTAssertEqual(content.nodes.count, 3)
+        let shifted = content.transform(content.nodes[0].transform)
+        XCTAssertEqual(shifted.tx, 10, accuracy: 0.0001)
+        XCTAssertEqual(shifted.ty, 20, accuracy: 0.0001)
+        let rotated = content.transform(content.nodes[1].transform)
+        XCTAssertEqual(rotated.a, 0, accuracy: 0.0001)
+        XCTAssertEqual(rotated.b, 1, accuracy: 0.0001)
+        XCTAssertEqual(rotated.c, -1, accuracy: 0.0001)
+        XCTAssertEqual(rotated.d, 0, accuracy: 0.0001)
+        let turned = content.transform(content.nodes[2].transform)
+        XCTAssertEqual(turned.a, 0, accuracy: 0.0001)
+        XCTAssertEqual(turned.b, 1, accuracy: 0.0001)
+    }
+
+    func testNegativeRadialGradientRadiusAndNegativeNestedSVGDimensions() throws {
+        let (content, _) = try vector("""
+        <svg viewBox="0 0 100 100">
+          <defs>
+            <radialGradient id="negR" r="-10">
+              <stop offset="0" stop-color="#ff0000"/>
+              <stop offset="1" stop-color="#0000ff"/>
+            </radialGradient>
+            <radialGradient id="negFR" r="0.5" fr="-0.2">
+              <stop offset="0" stop-color="#ff0000"/>
+              <stop offset="1" stop-color="#0000ff"/>
+            </radialGradient>
+          </defs>
+          <rect width="10" height="10" fill="url(#negR)"/>
+          <rect width="10" height="10" fill="url(#negFR)"/>
+          <svg width="-20" height="40">
+            <rect width="10" height="10" fill="green"/>
+          </svg>
+        </svg>
+        """)
+        XCTAssertEqual(content.nodes.count, 2)
+        XCTAssertEqual(content.nodes[0].fill, .color(0x0000_ffff))
+        XCTAssertEqual(content.gradients.count, 1)
+        XCTAssertEqual(content.gradients[0].coords[5], 0)
+    }
 }

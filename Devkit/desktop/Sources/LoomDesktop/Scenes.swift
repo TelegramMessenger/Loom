@@ -125,7 +125,7 @@ final class Scenes {
     }
 
     private func target(at point: CGPoint) -> (scene: Shown, local: CGPoint)? {
-        guard let (element, local) = screen.hit(point, { $0.kind == .scene3D || Screen.interactive($0) }),
+        guard let (element, local) = screen.hit(point, { $0.kind == .scene3D || Screen.interactive($0) || $0.style.physics != .null }),
               let scene = shown.first(where: { $0.element === element }) else { return nil }
         return (scene, local)
     }

@@ -200,6 +200,10 @@ pub mod capture {
     }
 
     pub fn shot(name: &str, side: f32, draw: fn()) -> image::RgbaImage {
+        shot_at(name, side, 2., draw)
+    }
+
+    pub fn shot_at(name: &str, side: f32, scale: f32, draw: fn()) -> image::RgbaImage {
         let _guard = crate::desktop::media::tests::exclusive();
         DRAW.set(draw);
         let file = format!("loom-blend-{name}-{}.png", std::process::id());
@@ -209,7 +213,7 @@ pub mod capture {
             target.as_c_str().into(),
             side,
             side,
-            2.,
+            scale,
             frame,
             mouse,
             scroll,

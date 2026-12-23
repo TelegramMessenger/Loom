@@ -6,7 +6,6 @@ import LoomCore
 import LoomUI
 
 extension Screen: LoomAudioHost {
-    var trust: LoomTrust { runtime.trust }
     var bounds: CGRect { CGRect(origin: .zero, size: size) }
     var sounds: LoomAudioAssetSource? { nil }
     var spatialAudioSources: [LoomSpatialAudioSource] { [] }

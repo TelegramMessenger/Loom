@@ -472,10 +472,11 @@ struct LoomTiledParser {
             }
         } else if let dictionary = raw as? Object {
             guard dictionary.count <= LoomTiled.maxProperties else { throw LoomTilemapError("more than \(LoomTiled.maxProperties) properties") }
+            let types = object["propertytypes"] as? Object
             for (name, value) in dictionary {
                 guard name.utf8.count <= LoomTiled.maxString else { throw LoomTilemapError("property name is longer than \(LoomTiled.maxString) bytes") }
                 if let text = value as? String, text.utf8.count > LoomTiled.maxString { throw LoomTilemapError("property \(name) is longer than \(LoomTiled.maxString) bytes") }
-                result[name] = value
+                result[name] = types?[name] as? String == "color" ? color(value) : value
             }
         } else {
             throw LoomTilemapError("properties must be an array")

@@ -110,7 +110,7 @@ pub(in crate::v2) struct Cache {
     pub(super) pages: Vec<Page>,
     levels: Vec<crate::budget::ScratchLevel>,
     pub(super) spare_scenes: Vec<Scene>,
-    recycled: Vec<((u32, u32), GpuTexture)>,
+    recycled: Vec<((u32, u32), GpuTexture, bool)>,
     pub(super) lookup_key: Vec<u8>,
     // Uncached layers by the frame they first appeared in and their last.
     layer_seen: Map<(u64, u64), (u64, u64)>,
@@ -122,6 +122,8 @@ pub(in crate::v2) struct Cache {
     sized: Vec<SizedTarget>,
     pool_bytes: usize,
     pool_budget: usize,
+    viewport: (u32, u32),
+    resized: Option<u64>,
     skipped_paints: u64,
     scratch_needed: u32,
     // Uncached targets drawn this frame return to the pool when it ends.
@@ -236,32 +238,36 @@ impl Cache {
     pub(in crate::v2) fn set_viewport(&mut self, width: u32, height: u32) {
         self.layer_budget = crate::budget::layer_budget(width, height);
         self.pool_budget = crate::budget::pool_budget(width, height);
-        self.trim_pool_to_budget();
+        if self.viewport != (0, 0) && self.viewport != (width, height) {
+            self.resized = Some(self.frame);
+        }
+        self.viewport = (width, height);
+        self.make_room(0, self.frame);
     }
 
-    fn trim_pool_to_budget(&mut self) {
+    fn make_room(&mut self, bytes: usize, before: u64) {
         let budget = self.pool_budget();
-        while self.pool_bytes > budget {
+        while self.pool_bytes + bytes > budget {
             let Some(size) = self
                 .pool
                 .iter()
                 .filter_map(|(&size, textures)| {
-                    let first = textures.first()?;
-                    Some((first.1, std::cmp::Reverse(texture_bytes(size)), size))
+                    let (_, returned) = textures.first()?;
+                    (*returned < before)
+                        .then_some((*returned, std::cmp::Reverse(texture_bytes(size)), size))
                 })
                 .min()
                 .map(|(_, _, size)| size)
             else {
                 break;
             };
-            let bytes = texture_bytes(size);
             if let Some(textures) = self.pool.get_mut(&size) {
                 textures.remove(0);
                 if textures.is_empty() {
                     self.pool.remove(&size);
                 }
             }
-            self.pool_bytes = self.pool_bytes.saturating_sub(bytes);
+            self.pool_bytes = self.pool_bytes.saturating_sub(texture_bytes(size));
         }
     }
 
@@ -340,13 +346,13 @@ impl Cache {
                 continue;
             }
             for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
-                self.recycled.push((size, texture));
+                self.recycled.push((size, texture, layer.rounded));
             }
         }
         self.layer_bytes -= freed_bytes;
         let mut recycled = std::mem::take(&mut self.recycled);
-        for (size, texture) in recycled.drain(..) {
-            self.give(size, texture);
+        for (size, texture, drawn) in recycled.drain(..) {
+            self.return_target(size, Some(texture), drawn);
         }
         if recycled.capacity() > RECYCLED_CAPACITY_LIMIT {
             recycled.shrink_to(RECYCLED_CAPACITY_LIMIT);
@@ -361,7 +367,7 @@ impl Cache {
         }
         for layer in std::mem::take(&mut self.transient) {
             for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
-                self.give(layer.size, texture);
+                self.return_target(layer.size, Some(texture), true);
             }
         }
         self.tiles.retain(|_, (_, usage)| usage.used);
@@ -409,7 +415,7 @@ impl Cache {
                 if page.height > fit {
                     continue;
                 }
-                self.return_target((PAGE, page.height), page.texture);
+                self.return_target((PAGE, page.height), page.texture, true);
             } else {
                 scratch_needed = scratch_needed.max(crate::budget::scratch_page_height(page.shelf.needed));
             }
@@ -427,6 +433,7 @@ impl Cache {
             self.skipped_paints += 1;
             if self.skipped_paints == POOL_IDLE_FRAMES {
                 self.trim_pool(0);
+                self.make_room(0, u64::MAX);
             }
         }
     }
@@ -459,14 +466,32 @@ impl Cache {
 
     /// Returns a render target to the pool once nothing draws it any more.
     pub(super) fn give(&mut self, size: (u32, u32), texture: GpuTexture) {
-        self.return_target(size, Some(texture));
+        self.return_target(size, Some(texture), false);
     }
 
-    fn return_target(&mut self, size: (u32, u32), texture: Option<GpuTexture>) {
+    fn return_target(&mut self, size: (u32, u32), texture: Option<GpuTexture>, drawn: bool) {
         let bytes = texture_bytes(size);
-        if self.pool_bytes + bytes <= self.pool_budget() {
+        let mut budget = self.pool_budget();
+        if drawn {
+            self.make_room(bytes, self.frame);
+            budget *= 2;
+        }
+        if self.pool_bytes + bytes <= budget {
             self.pool_bytes += bytes;
             crate::budget::return_target(self.pool.entry(size).or_default(), texture, self.frame);
+        }
+    }
+
+    fn steady_window(&self) -> (u32, u32) {
+        let (width, height) = self.viewport;
+        let whole = (crate::budget::padded(width), crate::budget::padded(height));
+        let resizes = self
+            .resized
+            .is_some_and(|resized| self.frame.saturating_sub(resized) <= STILL_FRAMES);
+        if resizes || 2 * texture_bytes(whole) > self.pool_budget() {
+            (0, 0)
+        } else {
+            self.viewport
         }
     }
 
@@ -500,9 +525,10 @@ impl Cache {
                 keeps_changing |= known.changed;
             }
         }
+        let window = self.steady_window();
         let shared = (
-            crate::budget::changing_target_side(exact.0),
-            crate::budget::changing_target_side(exact.1),
+            crate::budget::changing_target_side(exact.0, window.0),
+            crate::budget::changing_target_side(exact.1, window.1),
         );
         let target = if keeps_changing && dimensions(shared.0, shared.1).is_ok() {
             self.drop_left_targets(exact, shared);
@@ -1177,10 +1203,10 @@ mod tests {
         let full_bytes = texture_bytes(full);
         let short_bytes = texture_bytes(short);
         cache.frame = 1;
-        cache.return_target(short, None);
+        cache.return_target(short, None, false);
         for frame in 2..=5 {
             cache.frame = frame;
-            cache.return_target(full, None);
+            cache.return_target(full, None, false);
         }
         assert_eq!(cache.pool_bytes, short_bytes + 4 * full_bytes);
 

@@ -18,9 +18,10 @@ final class ShaderFillTests: XCTestCase {
 
         func reduceMotion() { painter.reducesMotion = true }
 
-        func nextFrame(at time: Double) -> Double? {
+        func nextFrame(at time: Double, media: Double = 0) -> Double? {
             let size = CGSize(width: 200, height: 200)
             painter.time = time
+            painter.media = media
             return painter.paint(session.layout(in: size), size: size, background: .clear)
         }
 
@@ -103,6 +104,48 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertNotNil(stage.nextFrame(at: 20))
         XCTAssertNotNil(stage.nextFrame(at: 20.25))
         XCTAssertEqual(try stage.seconds("fill"), 0.75, accuracy: 1e-9)
+    }
+
+    func testShaderFillClockFreezesAndResumesAtItsCurrentPhase() throws {
+        let stage = try Stage("""
+        state moving = true
+        state speed = 0.0
+        MetalView("blob", "red", [7], animated: moving, clock: ["speed": speed])
+            .frame(width: 60, height: 60).id("fill")
+        """)
+
+        func frame(_ time: Double, _ phase: Double, moving: Bool, line: UInt = #line) throws {
+            XCTAssertEqual(stage.nextFrame(at: time) != nil, moving, line: line)
+            XCTAssertEqual(try stage.seconds("fill"), phase, accuracy: 1e-9, line: line)
+        }
+
+        try frame(10, 0, moving: false)
+        try frame(12, 0, moving: false)
+        stage.set("speed", .double(2))
+        try frame(20, 0, moving: true)
+        try frame(20.0625, 0.125, moving: true)
+        stage.set("speed", .double(0.5))
+        try frame(20.125, 0.25, moving: true)
+        try frame(20.1875, 0.28125, moving: true)
+        stage.set("moving", .bool(false))
+        try frame(21, 0.28125, moving: false)
+        stage.set("moving", .bool(true))
+        try frame(30, 0.28125, moving: true)
+        try frame(30.0625, 0.3125, moving: true)
+        stage.set("speed", .double(0))
+        try frame(30.125, 0.34375, moving: false)
+        try frame(40, 0.34375, moving: false)
+    }
+
+    func testShaderFillAnchorsToMediaTime() throws {
+        let stage = try Stage("""
+        MetalView("blob", animated: true, clock: ["since": 100, "from": 3, "speed": 0])
+            .frame(width: 60, height: 60).id("fill")
+        """)
+        XCTAssertNotNil(stage.nextFrame(at: 1, media: 99))
+        XCTAssertEqual(try stage.seconds("fill"), 3, accuracy: 1e-9)
+        XCTAssertNotNil(stage.nextFrame(at: 2, media: 101.5))
+        XCTAssertEqual(try stage.seconds("fill"), 4.5, accuracy: 1e-9)
     }
 
     func testAShaderWithoutADrawingStaysIdle() throws {
