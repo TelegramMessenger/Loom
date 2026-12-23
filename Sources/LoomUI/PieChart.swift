@@ -789,11 +789,6 @@ enum PieChartText {
         let labelSize: CGSize
     }
 
-    struct Counter {
-        let cells: [(box: TextBox, x: CGFloat)]
-        let size: CGSize
-    }
-
     private static let baseFont = Style().font
     private static var fonts: [CGFloat: LoomFont] = [:]
     private static var digitWidths: [CGFloat: CGFloat] = [:]
@@ -879,54 +874,26 @@ enum PieChartText {
         return width
     }
 
-    static func measure(_ text: String, size: CGFloat, width: CGFloat) -> Counter {
-        let font = font(size)
-        let (lh, spacing) = metrics(font)
-        let numSize = digitWidth(size)
-        var cells: [(box: TextBox, x: CGFloat)] = []
-        var remaining = width
-        var x: CGFloat = 0
-        var total: CGFloat = 0
-        for ch in text {
-            let s = String(ch)
-            let b = box(s, size: size, align: .center, width: remaining)
-            let isDigit = Int(s) != nil
-            var w = b.size.width
-            if isDigit { w = max(w, numSize) }
-            remaining -= max(w, 4) - 2
-            cells.append((b, x))
-            if s == " " {
-                x += 4
-                total += 4
-            } else {
-                x += b.size.width
-                total += w
-            }
+    static func measure(_ text: String, size: CGFloat, width: CGFloat) -> PieChartTotal<TextBox> {
+        let (lh, spacing) = metrics(font(size))
+        return PieChartTotal(text, fontSize: size, width: width, digitWidth: digitWidth(size), height: lh + spacing) { character, remaining in
+            let b = box(character, size: size, align: .center, width: remaining)
+            return (b, b.size.width)
         }
-        return Counter(cells: cells, size: CGSize(width: total, height: text.isEmpty ? 0 : lh + spacing))
     }
 
     static func counterBox(_ text: String, limit: CGFloat) -> CounterBox {
-        let c = counter(text, limit: limit)
-        let size = c.cells.first.map { $0.box.key.font.size ?? 15 } ?? 15
-        let font = font(size)
-        let segments = c.cells.map { CounterBox.Segment(text: String($0.box.string), numeric: Int(String($0.box.string)) != nil) }
-        let advances = c.cells.map { String($0.box.string) == " " ? 4 : $0.box.size.width }
-        let baseline = c.cells.first?.box.origins.first?.y ?? 0
+        let total = counter(text, limit: limit)
+        let font = font(total.fontSize)
+        let baseline = total.cells.first?.glyph.origins.first?.y ?? 0
         var spec = baseFont
-        spec.size = size
+        spec.size = total.fontSize
         let key = CounterBox.Key(text: text, font: spec, count: text)
-        return CounterBox(key: key, segments: segments, boxes: c.cells.map { $0.box }, offsets: c.cells.map { $0.x }, advances: advances, size: c.size, baseline: baseline, mid: baseline - font.capHeight / 2, morphHeight: font.ascender - font.descender)
+        return CounterBox(key: key, segments: total.segments, boxes: total.cells.map { $0.glyph }, offsets: total.cells.map { $0.x }, advances: total.cells.map { $0.advance }, size: total.size, baseline: baseline, mid: baseline - font.capHeight / 2, morphHeight: font.ascender - font.descender)
     }
 
-    static func counter(_ text: String, limit: CGFloat) -> Counter {
-        var size: CGFloat = 15
-        var value = measure(text, size: size, width: .greatestFiniteMagnitude)
-        while value.size.width > limit && size > 1 {
-            size -= 1
-            value = measure(text, size: size, width: size < 6 ? limit - 4 : .greatestFiniteMagnitude)
-        }
-        return value
+    static func counter(_ text: String, limit: CGFloat) -> PieChartTotal<TextBox> {
+        PieChartTotal.fitting(limit) { size, width in measure(text, size: size, width: width) }
     }
 
     private struct LabelKey: Hashable {
