@@ -4208,6 +4208,12 @@ final class ScrollLayer: LoomLayer {
         }
         indicatorHideAt = 0
         guard indicator.opacity != 0 else { return }
+        let fade = { [weak self] () -> Void in self?.fadeIndicator() }
+        if !LoomFrameCommit.inNextFrame(fade) { fade() }
+    }
+
+    private func fadeIndicator() {
+        guard indicatorHideAt == 0, indicator.opacity != 0 else { return }
         indicator.opacity = 0
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1

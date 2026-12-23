@@ -296,6 +296,56 @@ final class LayerScrollTests: XCTestCase {
         XCTAssertEqual(layer.indicator.opacity, 1, "a shown knob stays until the next step")
     }
 
+    func testAFadingKnobNeedsNoCommitOfItsOwn() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = .init(width: 4, radius: 2, inset: 3, day: nil, night: nil, hold: 0.1)
+        let (view, _) = try make(source())
+        let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
+        var shown = false
+        XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: view, frames: 40) { frame in
+            if frame == 2 { layer.flashIndicator() }
+            if frame == 3 { shown = layer.indicator.opacity == 1 }
+        }, 0)
+        XCTAssertTrue(shown)
+        XCTAssertEqual(layer.indicator.opacity, 0)
+    }
+
+    func testAKnobShownAgainBeforeItsFrameDoesNotFade() throws {
+        let (view, _) = try make(source())
+        let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
+        let savedClock = ScrollLayer.indicatorClock, savedSchedule = ScrollLayer.scheduleIndicatorWork
+        defer {
+            ScrollLayer.indicatorClock = savedClock
+            ScrollLayer.scheduleIndicatorWork = savedSchedule
+        }
+        var now: CFTimeInterval = 100
+        var scheduled: [() -> Void] = []
+        ScrollLayer.indicatorClock = { now }
+        ScrollLayer.scheduleIndicatorWork = { _, work in scheduled.append(work) }
+        func endHold() {
+            now += ScrollLayer.indicatorHold
+            let due = scheduled
+            scheduled = []
+            for work in due { work() }
+        }
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        for show in [layer.flashIndicator, layer.showIndicator] {
+            layer.flashIndicator()
+            endHold()
+            XCTAssertEqual(layer.indicator.opacity, 1, "the knob waits for a frame")
+            show()
+            LoomFrameCommit.frame(bracket: true) {}
+            XCTAssertEqual(layer.indicator.opacity, 1)
+        }
+        layer.flashIndicator()
+        endHold()
+        LoomFrameCommit.frame(bracket: true) {}
+        XCTAssertEqual(layer.indicator.opacity, 0)
+        XCTAssertNotNil(layer.indicator.animation(forKey: "flash"))
+    }
+
     func testTheKnobShrinksWhileStretched() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
