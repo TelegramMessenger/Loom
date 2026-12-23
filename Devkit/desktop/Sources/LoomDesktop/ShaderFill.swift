@@ -3,12 +3,24 @@ import Foundation
 import LoomCore
 
 enum ShaderFill: String {
-    case blob
+    case gradient, aurora, meshGradient, blob
 
     init?(_ shader: Value) {
         guard case let .record(fields) = shader, fields["fill"]?.isTruthy == true, fields["instances"] ?? .null == .null,
               let name = fields["value"]?.asString else { return nil }
         self.init(rawValue: name)
+        #if os(Android)
+        if raster != nil { return nil }
+        #endif
+    }
+
+    fileprivate var raster: UInt32? {
+        switch self {
+        case .gradient: return 0
+        case .aurora: return 1
+        case .meshGradient: return 2
+        case .blob: return nil
+        }
     }
 }
 
@@ -153,18 +165,33 @@ struct ShaderBlob {
     }
 }
 
+extension Canvas {
+    fileprivate func shader(_ kind: UInt32, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii) -> Bool {
+        let whole = t.area(rect), (shown, corners) = shaped(rect, radii)
+        guard shown.width > 0, shown.height > 0 else { return true }
+        for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
+        return loom_shader_paint(kind, time, Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
+                                 Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                                 Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(alpha))
+    }
+}
+
 extension Painter {
     func fill(_ shader: ShaderFill?, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader else { return false }
-        guard shader != nil else {
+        guard let shader else {
             Log.note("no drawing for shader \(fields["value"]?.text ?? "")")
             return false
         }
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
-        let animated = fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
+        let animated = shader != .gradient && !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         if animated { time.advance(to: self.time) } else { time.pause() }
+        let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600))
         let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette)
-        ShaderBlob(arguments).paint(c, bounds, radii, at: Float(time.seconds.truncatingRemainder(dividingBy: 3600)))
-        return animated
+        guard let raster = shader.raster else {
+            ShaderBlob(arguments).paint(c, bounds, radii, at: seconds)
+            return animated
+        }
+        return !c.shader(raster, arguments, at: seconds, bounds, radii) || animated
     }
 }

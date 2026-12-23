@@ -78,7 +78,7 @@ struct Canvas {
         return canvas
     }
 
-    private func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
+    func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
         let area = t.area(rect), radii = radii.isZero ? radii : radii.map { $0 * t.magnitude }
         guard let shape = clip?.quad(area.rect, radii) else { return (area, radii) }
         return (Area(shape.rect), shape.radii)

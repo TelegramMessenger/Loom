@@ -58,7 +58,9 @@ Call `LoomShaders.register(bundle: .module)` once before a screen uses it, then 
 
 ## LoomDesktop
 
-GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws only the built-in `blob` of `MetalView`, as a path. `clock:`, `passes:` and `animatesArgs:` are ignored, and an animated blob runs at normal speed, also with Reduce Motion or Low Power Mode on. With `.mask(image:)` a blob is not drawn. No other shader is drawn: the view stays plain.
+GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws the built-in `MetalView` fills on the CPU on every desktop system. `gradient`, `aurora` and `meshGradient` are evaluated on a 128 × 128 grid that GPUI scales to the view, within 2 levels of the shader's colours. `blob` is a path. A frame evaluates at most 16 such grids; further views start with 16 × 16 points, and those that stay still sharpen in the next frames.
+
+`clock:`, `passes:` and `animatesArgs:` are ignored. An animated fill runs at normal speed, also in Low Power Mode, and stands still with Reduce Motion. With `.mask(image:)` a fill is not drawn. Shaders over a view's content, `atlas`, `quad` and custom Metal are not drawn: the view stays plain.
 
 ## Watchdog
 
