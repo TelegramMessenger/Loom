@@ -1477,43 +1477,22 @@ final class Renderer {
 
     func scopedScrollHost(_ scroll: Element) -> (host: CALayer, offset: CGPoint)? {
         guard !initial, lifted == nil, !pagers, activePresentation == nil, LoomShaders.live == 0,
-              let layer = scroll.renderObject as? ScrollLayer, layer.owner === scroll, let host = layer.superlayer else { return nil }
-        var stacks: [Element] = []
-        var node = scroll.parent
-        while let x = node {
-            if let l = x.renderObject as? LoomLayer {
-                guard l.contentHost === host else { return nil }
-                var above = x.parent
-                while let a = above {
-                    if a.renderObject is ScrollLayer { return nil }
-                    above = a.parent
-                }
-                return (host, placedOffset(stacks))
-            }
-            guard x.renderObject == nil else { return nil }
-            if !x.kind.isTransparent {
-                guard placesScopedScroll(x) else { return nil }
-                stacks.append(x)
-            }
-            node = x.parent
-        }
-        return host === root ? (host, placedOffset(stacks)) : nil
+              let layer = scroll.renderObject as? ScrollLayer, layer.owner === scroll, let host = layer.superlayer,
+              let scoped = LoomScopedScroll(of: scroll, hasLayer: { $0.renderObject is LoomLayer }, isScroll: { $0.renderObject is ScrollLayer },
+                                            isHostedElsewhere: { isHostedElsewhere($0) }) else { return nil }
+        let expected = scoped.owner == nil ? root : (scoped.owner?.renderObject as? LoomLayer)?.contentHost
+        guard host === expected else { return nil }
+        return (host, scoped.offset(placing: { placedFrame($0, $1) }))
     }
 
-    private func placesScopedScroll(_ e: Element) -> Bool {
-        guard e.kind == .vstack || e.kind == .hstack || e.kind == .zstack, !e.style.hidden, !e.style.aboveNatives, !e.style.belowNatives else { return false }
+    private func isHostedElsewhere(_ e: Element) -> Bool {
         let id = ObjectIdentifier(e)
-        return presentations[id] == nil && lowered[id] == nil && raised[id] == nil && scrollRaised[id] == nil && overMedia[id] == nil
+        return presentations[id] != nil || lowered[id] != nil || raised[id] != nil || scrollRaised[id] != nil || overMedia[id] != nil
     }
 
-    private func placedOffset(_ innerFirst: [Element]) -> CGPoint {
-        var offset = CGPoint.zero
-        for e in innerFirst.reversed() {
-            let layoutFrame = e.frame.offsetBy(dx: offset.x, dy: offset.y)
-            let fractional = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
-            offset = (fractional && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)).origin
-        }
-        return offset
+    private func placedFrame(_ e: Element, _ frame: CGRect) -> CGRect {
+        let fractional = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
+        return fractional && LoomRuntimeLimits.isSane(frame) ? frame : snap(frame)
     }
 
     func detachesInPlace(_ removed: [Element]) -> Bool {
@@ -3592,24 +3571,11 @@ extension Renderer {
         let chain = keyframeChain(for: l, stopAt: stop, row: row)
         let bubbleLayer = chain.bubble
         let rowLayer = chain.row
-        let rowKf = rowLayer?.keyframes
-        let bubbleKf = bubbleLayer?.keyframes
-        let timeline = bubbleKf ?? rowKf
-        guard let k = timeline, let since = k.since, let landing = LoomViewportFlight.landing(k, maximumDuration: limits.duration) else {
+        guard let plan = LoomViewportFlightPlan(bubble: bubbleLayer?.keyframes, row: rowLayer?.keyframes, now: CACurrentMediaTime(), maximumDuration: limits.duration) else {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return
         }
-        let duration = min(k.duration, limits.duration)
-        let delay = min(k.delay, limits.duration)
-        if CACurrentMediaTime() >= landing {
-            if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
-            return
-        }
-        guard let flight = LoomViewportFlight(bubble: bubbleKf, row: rowKf) else {
-            if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
-            return
-        }
-        let sig = "\(since):\(duration):\(delay):\(resting.minX):\(resting.minY):\(resting.width):\(resting.height):\(g.minX):\(g.minY):\(g.width):\(g.height):\(contentsFlipped):\(flight.count)"
+        let sig = plan.signature(resting: resting, attached: g, contentsFlipped: contentsFlipped)
         if let existing = l.animation(forKey: Renderer.viewportFlightKey), existing.value(forKey: Renderer.viewportFlightSignatureKey) as? String == sig {
             return
         }
@@ -3620,15 +3586,15 @@ extension Renderer {
             let own = row.convert(l.bounds, from: l)
             return CGPoint(x: resting.minX - own.minX + row.bounds.width / 2, y: resting.minY - own.minY + row.bounds.height / 2)
         } ?? CGPoint(x: resting.midX, y: resting.midY)
-        let rects = flight.frames(resting: resting, rowCenter: rowCenter, bubble: pose(bubbleLayer), row: pose(rowLayer)).map {
+        let rects = plan.flight.frames(resting: resting, rowCenter: rowCenter, bubble: pose(bubbleLayer), row: pose(rowLayer)).map {
             NSValue(rect: Renderer.viewportContentsRect(layerRect: $0, attached: g, contentsFlipped: contentsFlipped))
         }
         let anim = CAKeyframeAnimation(keyPath: "contentsRect")
         anim.values = rects
-        if let times = k.times, times.count == flight.count { anim.keyTimes = times.map { NSNumber(value: $0) } }
-        anim.timingFunctions = LoomKeyframeTiming(k).functions(for: nil, values: flight.count)
-        anim.duration = duration
-        anim.beginTime = l.convertTime(since, from: nil) + delay
+        if let times = plan.times { anim.keyTimes = times.map { NSNumber(value: $0) } }
+        anim.timingFunctions = LoomKeyframeTiming(plan.frames).functions(for: nil, values: plan.flight.count)
+        anim.duration = plan.duration
+        anim.beginTime = l.convertTime(plan.since, from: nil) + plan.delay
         anim.fillMode = .backwards
         anim.setValue(sig, forKey: Renderer.viewportFlightSignatureKey)
         l.add(anim, forKey: Renderer.viewportFlightKey)
