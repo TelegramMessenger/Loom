@@ -433,8 +433,8 @@ extension Codegen {
 
             case let .compound(name, op, e, loc):
                 if containsAwait(e) {
-                    let (pre, pe) = try lowerExpr(.binary(op, .ident(name, loc), e))
-                    ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
+                    let (pre, pe) = try lowerExpr(e)
+                    ops += try compileLowered(pre + [.compound(name, op, pe, loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
                 if let local = scope.lookupMutable(name) {

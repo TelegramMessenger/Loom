@@ -522,6 +522,42 @@ final class AsyncRuntimeTests: XCTestCase {
         }
     }
 
+    func testAwaitedCompoundChangesKeepChangesMadeWhileWaiting() throws {
+        var pending: [LoomCall] = []
+        let libs = makeLibraries(onFetch: { _, call in pending.append(call) })
+        let doc = try LoomCompiler.compile("""
+        import api
+        state total = 10
+        state cart = ["total": 10]
+        state rows = [["n": 10], ["n": 50]]
+        state counts = [10, 50]
+        state row = 0
+        on slot() { total += await api.fetch(0) }
+        on field() { cart.total += await api.fetch(0) }
+        on rowField() { rows[row].n += await api.fetch(0) }
+        on element() { counts[row] -= 0 - await api.fetch(0) }
+        on local() { var sum = 10; sum += await api.fetch(0); total += sum - 10 }
+        Text("ok")
+        """, libraries: libs)
+        for handler in ["slot", "field", "rowField", "element", "local"] {
+            pending = []
+            let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+            XCTAssertTrue(rt.handle(handler))
+            XCTAssertTrue(rt.handle(handler))
+            rt.set("row", .int(1))
+            XCTAssertEqual(pending.count, 2, handler)
+            pending[1].reply(.int(5))
+            pending[0].reply(.int(2))
+            spin(0.5) { rt.pendingAwaitCount == 0 }
+            switch handler {
+            case "slot", "local": XCTAssertEqual(rt.value(of: "total"), .int(17), handler)
+            case "field": XCTAssertEqual(rt.value(of: "cart"), .record(["total": .int(17)]))
+            case "rowField": XCTAssertEqual(rt.value(of: "rows"), .list([.record(["n": .int(17)]), .record(["n": .int(50)])]))
+            default: XCTAssertEqual(rt.value(of: "counts"), .list([.int(17), .int(50)]))
+            }
+        }
+    }
+
     func testStateReadsAfterAwaitSeeCurrentState() throws {
         var call: LoomCall?
         let libs = makeLibraries(onFetch: { _, c in call = c })

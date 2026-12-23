@@ -228,6 +228,7 @@ VStack { Text(status); Button("Load") { emit("load") }; Button("Cancel") { time.
 ```
 
 - `await lib.fn(…)` suspends an action on an async library function; `await(timeout: 2) lib.fn(…)` fails with `"timeout"`. A failure goes to the nearest `catch err { … }`; an uncaught one ends the action.
+- `total += await …`, `list.append(await …)` and `list.remove(at: await …)` change the value as it is after the wait, so changes made meanwhile stay.
 - `await all(a(), b())` waits for two to eight calls and returns their results in order; `await race(a(), b())` returns the first. An error, a race winner, a timeout or closing the screen cancels the rest; `time.cancelAwaits()` cancels every suspended action.
 - `events.send(topic, payload)` queues data for `on message(topic, payload)` in documents of the same host scope; `journal.print(value)` appends to that scope's journal.
 

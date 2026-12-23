@@ -830,8 +830,14 @@ struct Parser {
         }
         if let op = compound {
             next()
-            let e = try expr()
+            var value: [StmtAST] = []
+            let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &value)
             guard index != nil || field != nil else { return .compound(name, op, e, l) }
+            if let i = index, !value.isEmpty, awaited.isEmpty {
+                awaited.append(.local("$index", i, mutable: false, l, nil))
+                index = .ident("$index", l)
+            }
+            awaited += value
             return Parser.after(awaited, Parser.store(name, index, field, .binary(op, Parser.read(name, index, field, l, fieldLocation), e), l))
         }
         if index == nil && field == nil { throw error("expected an assignment") }
