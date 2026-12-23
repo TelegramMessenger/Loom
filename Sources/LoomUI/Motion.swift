@@ -29,7 +29,7 @@ extension LoomLayer {
 
     static var actionShift: CGFloat = 0
 
-    private var displayed: CALayer {
+    var displayed: CALayer {
         guard !animatesFromModel, let shown = presentation(), shown.minificationFilterBias == minificationFilterBias else { return self }
         return shown
     }

@@ -239,7 +239,7 @@ extension Renderer {
             l.shadowOpacity = Float(LoomEffects.number(LoomEffects.field(v, "opacity")) ?? 0.18)
             l.shadowRadius = radius
             l.shadowOffset = CGSize(width: LoomEffects.number(LoomEffects.field(v, "x")) ?? 0, height: LoomEffects.number(LoomEffects.field(v, "y")) ?? radius / 3)
-            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? shadowPath(l, e, s) : nil
+            setShadowPath(l, s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? shadowPath(l, e, s) : nil)
             l.masksToBounds = false
         }
         applyBlur(l, s)
@@ -248,6 +248,22 @@ extension Renderer {
         applyMask(l, s)
         applyBox(l, e, fx, s)
         if let band = fx.band { finishShimmer(l, s, band) }
+    }
+
+    func setShadowPath(_ l: LoomLayer, _ path: CGPath?) {
+        guard l.shadowPath != path else { return }
+        if let shapeCurve, let shown = l.displayed.shadowPath, let old = l.shadowPath.map(Renderer.roundable), let new = path.map(Renderer.roundable), LoomSurfaceValues.elementCount(old) == LoomSurfaceValues.elementCount(new) {
+            l.add(shapeCurve.animation(keyPath: "shadowPath", from: Renderer.roundable(shown), to: new), forKey: "shadowPath")
+        } else {
+            l.removeAnimation(forKey: "shadowPath")
+        }
+        l.shadowPath = path
+    }
+
+    static func roundable(_ path: CGPath) -> CGPath {
+        guard LoomSurfaceValues.elementCount(path) == 5 else { return path }
+        let box = path.boundingBoxOfPath, corner = min(0.01, box.width / 2, box.height / 2)
+        return CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil)
     }
 
     func shadowPath(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) -> CGPath {

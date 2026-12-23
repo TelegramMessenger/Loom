@@ -141,6 +141,7 @@ final class Renderer {
     var tracking = false
     var liveResizing = false
     var zoomGroup: LoomZoomGroup?
+    var shapeCurve: LoomCurve?
     var suppressesLayoutAnimations: Bool { liveResizing || rescaling || LoomView.isReplacingAppearance }
     private var allowsTransitions: Bool { !initial && !suppressesLayoutAnimations }
     var trust: LoomTrust = .untrusted
@@ -2573,6 +2574,7 @@ final class Renderer {
             let recordsGlassMotion = l.curve != nil && !move.movesRow && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
+            var resizeCurve = zooming || grouped ? nil : l.curve
             if sizeChanged {
                 if settleGeometry {
                     withoutLayerActions { l.bounds = CGRect(origin: .zero, size: box.size) }
@@ -2589,7 +2591,7 @@ final class Renderer {
                 l.position = CGPoint(x: l.position.x, y: l.position.y + shift)
                 CATransaction.commit()
             }
-            if rowLevel { moveRowPart(l, e, move, to: center, oldSize: oldSize, size: box.size, shift: shift, created: created) }
+            if rowLevel, moveRowPart(l, e, move, to: center, oldSize: oldSize, size: box.size, shift: shift, created: created) { resizeCurve = structuralCurve }
             if l.position != center {
                 counters.moved &+= 1
                 noteHostGeometry(e, l, fresh: created && !promoted)
@@ -2608,7 +2610,9 @@ final class Renderer {
             let hadShader = l.shader != nil
             if created || sizeChanged || (forced && !shallow) || !e.dirty.isSubset(of: Dirty.unpainted) {
                 glassVisible = visible
+                shapeCurve = l.shader == nil ? resizeCurve : nil
                 paint(e, l)
+                shapeCurve = nil
                 glassVisible = nil
                 if e.kind == .media, l.hosted != nil || offersHostedLayer(e) {
                     hostMedia(e, l)
@@ -3051,16 +3055,16 @@ final class Renderer {
         clearSubtree(e)
     }
 
-    private func moveRowPart(_ l: LoomLayer, _ e: Element, _ move: LoomLayoutMove, to center: CGPoint, oldSize: CGSize, size: CGSize, shift: CGFloat, created: Bool) {
+    private func moveRowPart(_ l: LoomLayer, _ e: Element, _ move: LoomLayoutMove, to center: CGPoint, oldSize: CGSize, size: CGSize, shift: CGFloat, created: Bool) -> Bool {
         let rowsMove = animation > 0 && !rowMotionOrigins.isEmpty
         if rowsMove, let block = LoomRowMotionOrigin.blockShift(of: e, in: rowMotionOrigins) {
             addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: size, newSize: size, curve: structuralCurve)
             noteMotionReference(l, shift: block)
-            return
+            return false
         }
         if move.addsResidual { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: size, curve: move == .compensation ? Renderer.compensationCurve : structuralCurve) }
         if move == .implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: size) }
-        guard created else { return }
+        guard created else { return move.movesRow }
         if rowsMove, let origin = LoomRowMotionOrigin.entrance(of: e, in: rowMotionOrigins, center: center, size: size) {
             let from = CGPoint(x: origin.center.x, y: origin.center.y + shift)
             addResidual(l, from: from, to: center, oldSize: origin.size, newSize: size, curve: structuralCurve)
@@ -3071,6 +3075,7 @@ final class Renderer {
                   let late = LoomRowMotionLinger.shift(of: e, in: lingeringMotions, now: CACurrentMediaTime()) {
             addLateResidual(l, dy: late.shift, linger: late.linger)
         }
+        return move.movesRow
     }
 
     private final class MotionReference {
@@ -3339,7 +3344,7 @@ final class Renderer {
             l.shadowRadius = s.shadow
             l.shadowOffset = CGSize(width: 0, height: s.shadow / 3)
             l.shadowColor = LoomTheme.rgb(0)
-            l.shadowPath = shadowPath(l, e, s)
+            setShadowPath(l, shadowPath(l, e, s))
         } else if l.modelShadowOpacity != 0 {
             l.shadowOpacity = 0
         }
