@@ -62,6 +62,11 @@ public extension LoomFont {
     var isBold: Bool { CTFontGetSymbolicTraits(self).contains(.traitBold) }
     var isItalic: Bool { CTFontGetSymbolicTraits(self).contains(.traitItalic) }
     var isMonospaced: Bool { CTFontGetSymbolicTraits(self).contains(.traitMonoSpace) }
+
+    internal static var hasNativeBaselineReference: Bool { true }
+    internal var baselineLineHeight: CGFloat { floor(CTFontGetAscent(self) + CTFontGetDescent(self)) }
+    internal var baselineCapHeight: CGFloat { CTFontGetCapHeight(self) }
+    internal var baselineReferenceFont: LoomFont? { LoomFont.systemFont(ofSize: pointSize) }
     var weight: LoomFontWeight { LoomFontWeight(rawValue: (CTFontCopyTraits(self) as? [CFString: Any])?[kCTFontWeightTrait] as? CGFloat ?? 0) }
 
     func italicized() -> LoomFont {
@@ -107,24 +112,36 @@ public final class LoomFont: Hashable {
     public let descender: CGFloat
     public let leading: CGFloat
     public let capHeight: CGFloat
+    public let isMonospaced: Bool
 
-    public init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat) {
+    public convenience init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat) {
+        self.init(name: name, size: size, ascender: ascender, descender: descender, leading: leading, capHeight: capHeight, isMonospaced: false)
+    }
+
+    public init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat, isMonospaced: Bool) {
         fontName = name
         pointSize = size
         self.ascender = ascender
         self.descender = descender
         self.leading = leading
         self.capHeight = capHeight
+        self.isMonospaced = isMonospaced
     }
+
+    static var hasNativeBaselineReference: Bool { false }
+    var baselineLineHeight: CGFloat { floor(ascender - descender) }
+    var baselineCapHeight: CGFloat { capHeight }
+    var baselineReferenceFont: LoomFont? { nil }
 
     public static func == (lhs: LoomFont, rhs: LoomFont) -> Bool {
         lhs.fontName == rhs.fontName && lhs.pointSize == rhs.pointSize && lhs.ascender == rhs.ascender && lhs.descender == rhs.descender
-            && lhs.leading == rhs.leading && lhs.capHeight == rhs.capHeight
+            && lhs.leading == rhs.leading && lhs.capHeight == rhs.capHeight && lhs.isMonospaced == rhs.isMonospaced
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(fontName)
         hasher.combine(pointSize)
+        hasher.combine(isMonospaced)
     }
 }
 #endif
