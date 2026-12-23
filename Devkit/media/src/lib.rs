@@ -2,9 +2,11 @@
 
 mod process;
 mod sound;
+mod stickers;
 mod video;
 
 pub use sound::{SOUND_RATE, decode_sound};
+pub use stickers::{STICKER_REST, loom_media_rest};
 
 use flate2::read::GzDecoder;
 use image::{
@@ -18,7 +20,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, LazyLock, Mutex},
 };
-use tlottie::{CPURenderer, Composition};
+use tlottie::Composition;
 
 const MAX_INPUT: usize = 32 << 20;
 const MAX_JSON: usize = 4 << 20;
@@ -219,37 +221,25 @@ impl Media {
         }
     }
 
-    fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
+    fn index(&self, seconds: f64) -> Option<usize> {
         if !seconds.is_finite() {
             return None;
         }
-        let out = out.get_mut(..self.size.bytes)?;
         let time = (seconds * SECOND as f64).round() as u64;
-        let index = self
-            .starts
+        self.starts
             .partition_point(|&start| start <= time)
-            .checked_sub(1)?;
+            .checked_sub(1)
+    }
+
+    fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
+        let index = self.index(seconds)?;
+        let out = out.get_mut(..self.size.bytes)?;
         match &self.source {
             Source::Pixels(pixels) => {
                 let start = index * self.size.bytes;
                 out.copy_from_slice(&pixels[start..start + self.size.bytes]);
             }
-            Source::Sticker(comp) => {
-                let mut renderer = CPURenderer::from_shared(Arc::clone(comp));
-                let mut words = vec![0; self.size.bytes / 4];
-                renderer
-                    .render(
-                        index as f32,
-                        &mut words,
-                        self.size.width,
-                        self.size.height,
-                        Default::default(),
-                    )
-                    .ok()?;
-                for (dst, word) in out.chunks_exact_mut(4).zip(words) {
-                    dst.copy_from_slice(&word.to_le_bytes());
-                }
-            }
+            Source::Sticker(comp) => stickers::render(comp, index, self.size, out)?,
         }
         Some(())
     }
@@ -353,6 +343,10 @@ pub fn loom_media_clock(id: u64, elapsed_seconds: f64, repeat: bool) -> f64 {
 pub fn loom_media_frame_at(id: u64, seconds: f64, mut rgba: slice::Mut<'_, u8>) -> bool {
     catch_unwind(AssertUnwindSafe(|| get(id)?.render(seconds, &mut rgba)))
         .is_ok_and(|result| result.is_some())
+}
+
+pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
+    get(id)?.index(seconds)
 }
 
 pub fn loom_media_take_still(id: u64) -> Option<(u32, u32, Vec<u8>)> {
