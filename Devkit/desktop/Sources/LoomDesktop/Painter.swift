@@ -841,11 +841,11 @@ final class Painter {
     }
 
     private func rest(of e: Element) -> Animations.Rest {
-        Animations.Rest(frame: e.frame, stamp: e.styleStamp, palette: type.generation, pressed: pressLook === e, hovered: hoverColored === e)
+        Animations.Rest(frame: e.frame, stamp: e.styleStamp, palette: type.generation, pressed: pressLook === e, hovered: hoverColored === e, rightToLeft: e.rightToLeft, mirrored: e.mirroredInParent)
     }
 
     func stands(_ e: Element) -> Bool {
-        animations.leaves(e) || animations.covers(e) && (isFixture && e.style.scrub == nil || animations.rests(e, rest(of: e)))
+        animations.leaves(e) || animations.covers(e) && (isFixture && e.style.scrub == nil || animations.rests(animations.known(e), rest(of: e)))
     }
 
     func cycles(_ e: Element) -> Bool { animations.cycles(e, rest(of: e)) }
@@ -853,20 +853,21 @@ final class Painter {
     func animated(_ e: Element) -> Moving? {
         animations.follow(e)
         guard animations.covers(e), !isFixture || e.style.scrub != nil else { return nil }
-        let rest = rest(of: e)
-        if animations.rests(e, rest) { return nil }
-        let shown = shown(e)
+        let rest = rest(of: e), known = animations.known(e)
+        if animations.rests(known, rest) { return nil }
+        let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
         guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil else {
             animations.settle(e, rest)
             return nil
         }
         animations.play(e, rest)
         if shown.running, !animations.stands(e) { again(1.0 / 60) }
-        return Moving(shown.look)
+        return shown.look
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
-        animations.shown(e, model(e), palette: palette, reduced: reducesMotion)
+        let shown = animations.shown(e, animations.known(e), rest(of: e), palette: palette, reduced: reducesMotion) { model(e) }
+        return (shown.look.shown, shown.running)
     }
 
     private func model(_ e: Element) -> Shown {
