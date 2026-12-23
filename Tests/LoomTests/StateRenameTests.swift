@@ -71,6 +71,16 @@ final class StateRenameTests: XCTestCase {
         XCTAssertNoThrow(try LoomElementSource.edit("state last = 0\nText(\"a\").onDrag { last = dx }", ["op": "rename", "from": "last", "toName": "x"]))
     }
 
+    func testLibrariesSlotsAndShadersKeepTheirName() throws {
+        XCTAssertEqual(try rename("time", in: "import time\nstate time = 0 from time.now(1000)\non wait() { await time.sleep(1); emit(\"at\", time) }\nText(str(time))"),
+                       "import time\nstate renamed = 0 from time.now(1000)\non wait() { await time.sleep(1); emit(\"at\", renamed) }\nText(str(renamed))")
+        XCTAssertEqual(try rename("header", in: "state header = \"Hi\"\ncomponent Panel() { VStack { slot header { Text(\"None\") } } }\nPanel { slot header { Text(header) } }"),
+                       "state renamed = \"Hi\"\ncomponent Panel() { VStack { slot header { Text(\"None\") } } }\nPanel { slot header { Text(renamed) } }")
+        let shader = "shader wave \"\"\"\nLOOM_COLOR_EFFECT(wave) { return color; }\n\"\"\"\n"
+        XCTAssertEqual(try rename("wave", in: "state wave = true\n\(shader)Rect().shader(\"wave\", animated: wave)"),
+                       "state renamed = true\n\(shader)Rect().shader(\"wave\", animated: renamed)")
+    }
+
     func testEnumCasesKeepTheirName() throws {
         let source = "enum Tab { all, unread }\nstate unread = 3\nstate tab: Tab = .unread\nText(tab == Tab.unread ? str(unread) : \"\")"
         XCTAssertEqual(try rename("unread", in: source),

@@ -292,8 +292,18 @@ extension LoomElementSource {
             if token.kind == .symbol("}") { isInsideType = false }
             let previous = tokens[index - 1].kind
             if isInsideType, previous == .symbol("{") || previous == .symbol(",") { offsets.insert(token.loc.offset) }
+            if previous == .ident("slot") || previous == .ident("shader"), !nameOffsets.contains(tokens[index - 1].loc.offset) { offsets.insert(token.loc.offset) }
+            if namesLibrary(at: index) { offsets.insert(token.loc.offset) }
         }
         return offsets
+    }
+
+    private func namesLibrary(at index: Int) -> Bool {
+        guard case let .ident(name) = tokens[index].kind, file.imports.contains(name) else { return false }
+        if tokens[index - 1].kind == .ident("import") { return true }
+        var end = index
+        while tokens[end + 1].kind == .symbol("."), case .ident = tokens[end + 2].kind { end += 2 }
+        return end > index && tokens[end + 1].kind == .symbol("(")
     }
 
     private func refers(to name: String, _ tokens: [Token], at index: Int) -> Bool {
