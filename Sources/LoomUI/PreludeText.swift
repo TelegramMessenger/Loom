@@ -1,5 +1,5 @@
-import CommonCrypto
 import Foundation
+import LoomCore
 
 public final class LoomPreludeText {
     private let lock = NSLock()
@@ -38,15 +38,7 @@ public final class LoomPreludeText {
 
     public func digest(after tag: String) -> String {
         if let known = locked({ digests[tag] }) { return known }
-        var context = CC_SHA256_CTX()
-        CC_SHA256_Init(&context)
-        let prefix = Array(tag.utf8)
-        CC_SHA256_Update(&context, prefix, CC_LONG(prefix.count))
-        let body = Array(bytes)
-        CC_SHA256_Update(&context, body, CC_LONG(body.count))
-        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        CC_SHA256_Final(&digest, &context)
-        let made = digest.map { String(format: "%02x", $0) }.joined()
+        let made = LoomSHA256.digest(Array(tag.utf8) + bytes).map { String(format: "%02x", $0) }.joined()
         locked { digests[tag] = made }
         return made
     }
