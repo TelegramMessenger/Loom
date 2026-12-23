@@ -267,12 +267,26 @@ final class TextBlock {
     func isRightToLeft(_ line: Int) -> Bool { rightToLeft.indices.contains(line) && rightToLeft[line] }
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+        (0..<lines).flatMap { rects($0, from, to, at: origin($0)) }
+    }
+
+    private func rects(_ line: Int, _ from: Int, _ to: Int, at: CGPoint) -> [CGRect] {
+        let last = end(line)
+        let a = max(from, start(line)), b = min(to, last)
+        guard a < b else { return [] }
+        guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: at)] }
+        return extents(line, a..<b).map { rect(line, $0, at: at) }
+    }
+
+    func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {
         (0..<lines).flatMap { line -> [CGRect] in
-            let last = end(line)
-            let a = max(from, start(line)), b = min(to, last)
-            guard a < b else { return [] }
-            guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: origin(line))] }
-            return extents(line, a..<b).map { rect(line, $0, at: origin(line)) }
+            let at = origin(line), last = end(line)
+            let band = LoomSelectionShapeModel.band(baseline: at.y + CGFloat(baselines[line]), lineHeight: lineHeight, metrics: lineMetrics[line])
+            var parts = rects(line, range.lowerBound, range.upperBound, at: at)
+            if parts.isEmpty, range.lowerBound <= last, range.upperBound > last, start(line + 1) > last {
+                parts = [CGRect(x: at.x + CGFloat(x(line, last)), y: 0, width: 0, height: 0)]
+            }
+            return parts.map { CGRect(x: $0.minX, y: band.y, width: $0.width, height: band.height) }
         }
     }
 
@@ -513,7 +527,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func piece(_ letter: LoomTextMorph.Letter, of block: TextBlock) -> LoomTextPiece {
-        piece(of: block, from: letter.units.lowerBound, to: letter.units.upperBound, token: false) { UInt32(letter.bytes.lowerBound)..<UInt32(letter.bytes.upperBound) }
+        piece(letter.bytes, units: letter.units, of: block)
+    }
+
+    func piece(_ bytes: Range<Int>, units: Range<Int>, of block: TextBlock) -> LoomTextPiece {
+        piece(of: block, from: units.lowerBound, to: units.upperBound, token: false) { UInt32(bytes.lowerBound)..<UInt32(bytes.upperBound) }
     }
 
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {

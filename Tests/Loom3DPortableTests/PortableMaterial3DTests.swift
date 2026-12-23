@@ -20,8 +20,8 @@ final class PortableMaterial3DTests: XCTestCase {
     }.frame(width: 100, height: 100)
     """
 
-    private func draw(_ trust: LoomTrust) throws -> SceneDriver3D {
-        let document = try LoomCompiler.compile(Self.source, trust: trust)
+    private func draw(_ trust: LoomTrust, _ source: String = source) throws -> SceneDriver3D {
+        let document = try LoomCompiler.compile(source, trust: trust)
         let runtime = LoomRuntime(document: document, trust: trust)
         _ = runtime.flush()
         var container: Element? = runtime.root.kind == .scene3D ? runtime.root : nil
@@ -46,6 +46,28 @@ final class PortableMaterial3DTests: XCTestCase {
             XCTAssertEqual(pixel(driver, 65, 50), SIMD4(0, 255, 0, 255), "\(trust)")
             XCTAssertEqual(pixel(driver, 5, 5), SIMD4(0, 0, 0, 255), "\(trust)")
         }
+    }
+
+    func testCameraShiftMovesThePictureWithoutChangingItsPerspective() throws {
+        func scene(_ shift: String) -> String {
+            """
+            Scene3D(camera: .perspective(fov: 40, position: [0, 0, 6], target: [0, 0, 0]\(shift)), background: "#000000") {
+                Light(.ambient, intensity: 1)
+                Mesh(geometry: ["positions": [-0.4, -0.4, 0, 0.4, -0.4, 0, 0.4, 0.4, 0, -0.4, 0.4, 0], "indices": [0, 1, 2, 0, 2, 3]]).material(.unlit("#FFFFFF"))
+            }.frame(width: 100, height: 100)
+            """
+        }
+        func rows(_ driver: SceneDriver3D, at x: Int) -> [Int] { (0 ..< 100).filter { pixel(driver, x, $0).x > 128 } }
+        func columns(_ driver: SceneDriver3D, at y: Int) -> [Int] { (0 ..< 100).filter { pixel(driver, $0, y).x > 128 } }
+        let centred = try draw(.user, scene(""))
+        let raised = try draw(.user, scene(", shift: [0.2, 0.5]"))
+        let lit = rows(centred, at: 50), up = rows(raised, at: 60)
+        XCTAssertFalse(lit.isEmpty)
+        XCTAssertEqual(up.count, lit.count)
+        XCTAssertEqual(try XCTUnwrap(lit.first) - XCTUnwrap(up.first), 25)
+        let wide = columns(centred, at: 50), moved = columns(raised, at: 25)
+        XCTAssertEqual(moved.count, wide.count)
+        XCTAssertEqual(try XCTUnwrap(moved.first) - XCTUnwrap(wide.first), 10)
     }
 
     func testCustomGeometryIsValidatedAndCached() throws {
