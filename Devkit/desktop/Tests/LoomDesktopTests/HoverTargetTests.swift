@@ -46,7 +46,10 @@ final class HoverTargetTests: XCTestCase {
     func testAViewAboveWithoutAHoverColorKeepsTheHighlight() throws {
         let screen = try open(row("", "Rect().frame(width: 200, height: 40)"))
         XCTAssertEqual(highlighted(screen, 20), "row")
+        screen.frame(size, scale: 1, time: 0.1)
         XCTAssertEqual(highlighted(screen, 180), "button")
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(highlighted(screen, 20), "row")
     }
 
     func testADisabledViewIsSkipped() throws {
@@ -59,7 +62,10 @@ final class HoverTargetTests: XCTestCase {
             HStack(spacing: 0) {
                 Image("outer").hoverImage("outer over").frame(width: 100, height: 40)
                 HStack { Image("inner").hoverImage("inner over").frame(width: 50, height: 40) }.onTap {}
-                HStack { Rect().frame(width: 50, height: 40) }.onTap {}
+                HStack {
+                    Rect().frame(width: 50, height: 40)
+                    Image("hidden").hoverImage("never").hidden(true)
+                }.onTap {}
             }.onTap {}
             Rect().frame(width: 200, height: 40)
         }

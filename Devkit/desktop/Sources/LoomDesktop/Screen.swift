@@ -771,7 +771,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             _ = hit(runtime.root, p) { e, _ in
                 guard !e.style.disabled else { return false }
                 if colored == nil, painter.hoverColors, e.style.hoverColor != nil { colored = e }
-                if content == nil, painter.stateContent, Painter.changesContent(e) { content = e }
+                if content == nil, painter.stateContent, painter.changesContent(e) { content = e }
                 return (colored != nil || !painter.hoverColors) && (content != nil || !painter.stateContent)
             }
         }

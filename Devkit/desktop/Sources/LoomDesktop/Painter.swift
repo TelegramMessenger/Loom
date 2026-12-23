@@ -1011,9 +1011,17 @@ final class Painter {
 
     private static func stateTarget(_ e: Element) -> Element? { sequence(first: e, next: \.parent).first(where: takesState) }
 
-    static func changesContent(_ e: Element) -> Bool {
-        func holds(_ e: Element) -> Bool { e.style.hasStateContent || e.children.contains { !takesState($0) && holds($0) } }
-        return takesState(e) && holds(e)
+    func changesContent(_ e: Element) -> Bool {
+        func holds(_ e: Element) -> Bool {
+            if e.style.hasStateContent { return true }
+            var found = false
+            forEachShown(e) { child, _ in
+                found = !Self.takesState(child) && holds(child)
+                return !found
+            }
+            return found
+        }
+        return Self.takesState(e) && holds(e)
     }
 
     private static func placed(_ size: CGSize, in rect: CGRect, mode: String) -> CGRect {
