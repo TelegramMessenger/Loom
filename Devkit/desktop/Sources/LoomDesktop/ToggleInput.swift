@@ -63,7 +63,8 @@ extension Screen {
         guard let drag, drag.motion.isDragged else { return false }
         let pressed = painter.pressed
         painter.pressed = nil
-        guard let e = pressed, !e.style.tapOnPress, !isBusy(e), LoomLazyAnchor.isAttached(e, in: runtime), painter.below(e, drag.element),
+        guard let e = pressed, !e.style.tapOnPress, !e.style.disabled, !drag.element.style.disabled, !isBusy(e),
+              LoomLazyAnchor.isAttached(e, in: runtime), painter.below(e, drag.element),
               drag.motion.turns(to: drag.motion.side, from: currentValue(drag.element.style) != 0),
               let local = window(e).inverse?.apply(p) else { return true }
         activate(e, local, p, modifiers, turning: drag.motion.side)

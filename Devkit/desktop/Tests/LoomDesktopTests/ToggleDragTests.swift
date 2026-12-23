@@ -73,6 +73,17 @@ final class ToggleDragTests: XCTestCase {
         XCTAssertEqual(drag(try open("Toggle(value: false).disabled(true).onChange { emit(\"on\", newValue) }"), from: 10, by: 12), [])
     }
 
+    func testASwitchDisabledDuringTheDragChangesNothing() throws {
+        let screen = try open("state locked = false\nToggle(value: false).disabled(locked).onTap { emit(\"tap\") }")
+        events = []
+        screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 22, y: 12), held: true)
+        screen.change(0) { $0.set("locked", .bool(true)) }
+        screen.frame(screen.initialSize, scale: 1, time: 0)
+        screen.up(CGPoint(x: 22, y: 12), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, [])
+    }
+
     func testAMirroredSwitchTurnsOnTowardsTheLeft() throws {
         let source = "Toggle(value: false).flipsForRightToLeft().onChange { emit(\"on\", newValue) }"
         XCTAssertEqual(drag(try open(source, rightToLeft: true), from: 30, by: -12), ["on true"])
