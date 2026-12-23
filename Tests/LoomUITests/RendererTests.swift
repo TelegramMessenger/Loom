@@ -516,6 +516,16 @@ final class StructuralAnimationTests: XCTestCase {
         XCTAssertTrue(avatar.contents as AnyObject? === FakeImageSource.image("peer:2"))
     }
 
+    func testAWideCircleIsACapsuleInAFlatRow() throws {
+        let view = LoomView(document: try LoomCompiler.compile("VStack { Circle().fill(.accent).frame(width: 40, height: 10).id(\"c\") }"), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        view.updateNow()
+        let circle = try XCTUnwrap(view.element(id: "c"))
+        XCTAssertEqual(circle.frame.size, CGSize(width: 40, height: 10))
+        guard case let .fill(_, _, radius, ellipse) = Flattener.ops(circle, theme: .light, scale: 2).first else { return XCTFail() }
+        XCTAssertFalse(ellipse)
+        XCTAssertEqual(radius, 5)
+    }
+
     func testFlatRowOpacityFollowsExplicitAnimationOnly() throws {
         let view = try structuralView("""
         state dim = false
