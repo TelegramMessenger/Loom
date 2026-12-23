@@ -1,0 +1,60 @@
+import Foundation
+
+protocol ModalStackMember: AnyObject {
+    associatedtype Window: AnyObject
+    var window: Window? { get }
+    var isClosing: Bool { get }
+    var blocksInput: Bool { get }
+    var dimAlpha: CGFloat? { get }
+}
+
+struct ModalStack<Modal: AnyObject> {
+    private struct Entry {
+        weak var modal: Modal?
+    }
+
+    private var entries: [Entry] = []
+
+    var presented: [Modal] { entries.compactMap(\.modal) }
+
+    mutating func push(_ modal: Modal) {
+        entries.removeAll { $0.modal == nil }
+        entries.append(Entry(modal: modal))
+    }
+
+    mutating func remove(_ modal: Modal) {
+        entries.removeAll { $0.modal == nil || $0.modal === modal }
+    }
+
+    func contains(where matches: (Modal) -> Bool) -> Bool {
+        entries.contains { $0.modal.map(matches) == true }
+    }
+
+    func last(where matches: (Modal) -> Bool) -> Modal? {
+        entries.last { $0.modal.map(matches) == true }?.modal
+    }
+}
+
+extension ModalStack where Modal: ModalStackMember {
+    func receivesInput(_ modal: Modal) -> Bool {
+        last(where: { $0.window === modal.window && $0.blocksInput }) === modal
+    }
+
+    func dimOwner(in window: Modal.Window?, except excluded: Modal? = nil) -> Modal? {
+        last(where: { $0 !== excluded && $0.window === window && !$0.isClosing && $0.dimAlpha != nil })
+    }
+}
+
+struct ModalDimHandover {
+    let times: [Double]
+    let alphas: [CGFloat]
+
+    init(of own: CGFloat, against other: CGFloat, showing: Bool, steps: Int = 10) {
+        let progress = (0 ... steps).map { CGFloat($0) / CGFloat(steps) }
+        times = progress.map { Double($0) }
+        alphas = progress.map { value in
+            let otherOpacity = showing ? 1 - value : value
+            return max(0, 1 - (1 - own) / (1 - other * otherOpacity))
+        }
+    }
+}

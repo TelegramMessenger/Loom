@@ -17,7 +17,7 @@ public protocol LoomMorphCornerProviding: AnyObject {
 
 public protocol LoomFloatingAboveModals: AnyObject {}
 
-public final class LoomModalView: LoomPresentationSlot {
+public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     public struct Options: OptionSet {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
@@ -142,11 +142,7 @@ public final class LoomModalView: LoomPresentationSlot {
         }
     }
 
-    private struct Weak {
-        weak var modal: LoomModalView?
-    }
-
-    private static var presented: [Weak] = []
+    private static var stack = ModalStack<LoomModalView>()
 
     public static var reduceMotion: () -> Bool = { false }
     public static var windowRedirect: ((NSWindow) -> NSWindow)?
@@ -333,7 +329,7 @@ public final class LoomModalView: LoomPresentationSlot {
             LoomView.releaseActivePointerLock()
         }
         if let key, overlay == nil {
-            for modal in presented.compactMap(\.modal) where modal.key == key && modal.window === parent.window && modal.overlayPresentation == nil {
+            for modal in stack.presented where modal.key == key && modal.window === parent.window && modal.overlayPresentation == nil {
                 modal.close()
             }
         }
@@ -363,23 +359,23 @@ public final class LoomModalView: LoomPresentationSlot {
     }
 
     public static func hasModals(in window: NSWindow) -> Bool {
-        presented.contains { $0.modal?.blocksInput == true && $0.modal?.isPresented(in: window) == true }
+        stack.contains { $0.blocksInput && $0.isPresented(in: window) }
     }
 
     public static func closeAll(in window: NSWindow? = nil) {
-        for modal in presented.compactMap(\.modal) where modal.style.closable && (window.map { modal.isPresented(in: $0) } ?? true) {
+        for modal in stack.presented where modal.style.closable && (window.map { modal.isPresented(in: $0) } ?? true) {
             modal.close()
         }
     }
 
     static func dismissAll(in presentation: LoomModalOverlayPresentation) {
-        for modal in presented.compactMap(\.modal) where modal.overlayPresentation === presentation {
+        for modal in stack.presented where modal.overlayPresentation === presentation {
             modal.close(.noneDelayed(0))
         }
     }
 
     public static func isOverlayRoot(_ view: NSView) -> Bool {
-        presented.contains { $0.modal?.options.contains(.overlay) == true && $0.modal?.root === view }
+        stack.contains { $0.options.contains(.overlay) && $0.root === view }
     }
 
     private static func belowView(in parent: NSView) -> NSView? {
@@ -389,9 +385,8 @@ public final class LoomModalView: LoomPresentationSlot {
 
     private func show(in parent: NSView, appear: Appear, animated: Bool) {
         let window = parent.window
-        let dimmedBelow = LoomModalView.lastDim(in: window, except: self)
-        LoomModalView.presented.removeAll { $0.modal == nil }
-        LoomModalView.presented.append(Weak(modal: self))
+        let dimmedBelow = LoomModalView.stack.dimOwner(in: window, except: self)
+        LoomModalView.stack.push(self)
         let root = self.root
         presentedAnimated = animated
         root.layer?.opacity = 0
@@ -592,13 +587,14 @@ public final class LoomModalView: LoomPresentationSlot {
     }
 
     func routeKey(_ code: UInt16) -> Bool {
-        guard blocksInput, isTop else { return false }
-        if options.contains(.redirectMouseAfterClosing) { close(); return false }
-        if window?.isComposingText == true { return false }
-        if style.anchor != nil, onPopoverKey?(code) == true { return true }
-        guard code == 53 else { return false }
-        handleEscape()
-        return true
+        let response = ModalKeyResponse(code, receives: isTop, dismissesOnAnyKey: options.contains(.redirectMouseAfterClosing),
+                                        composing: window?.isComposingText == true, handledByPopover: style.anchor != nil && onPopoverKey?(code) == true)
+        switch response {
+        case .dismiss: close()
+        case .escape: handleEscape()
+        case .pass, .handled: break
+        }
+        return response.consumesKey
     }
 
     private func handleEscape() {
@@ -619,28 +615,19 @@ public final class LoomModalView: LoomPresentationSlot {
         }
     }
 
-    private var blocksInput: Bool { !isClosing && !options.contains(.preserveFocus) }
+    var blocksInput: Bool { !isClosing && !options.contains(.preserveFocus) }
+    var dimAlpha: CGFloat? { dimColor?.alpha }
 
-    private var isTop: Bool {
-        LoomModalView.presented.last(where: { $0.modal?.window === window && $0.modal?.blocksInput == true })?.modal === self
-    }
-
-    private static func lastDim(in window: NSWindow?, except: LoomModalView?) -> LoomModalView? {
-        presented.compactMap(\.modal).last { $0 !== except && $0.window === window && !$0.isClosing && $0.dimColor != nil }
-    }
+    private var isTop: Bool { LoomModalView.stack.receivesInput(self) }
 
     func setDim(visible: Bool, against other: LoomModalView, duration: CFTimeInterval) {
         guard let color = dimColor, let layer else { return }
         layer.backgroundColor = visible ? color : CGColor(gray: 0, alpha: 0)
-        guard duration > 0, let otherAlpha = other.dimColor?.alpha else { return }
-        let steps = (0...10).map { CGFloat($0) / 10 }
+        guard duration > 0, let otherAlpha = other.dimAlpha else { return }
+        let handover = ModalDimHandover(of: color.alpha, against: otherAlpha, showing: visible)
         let animation = CAKeyframeAnimation(keyPath: "backgroundColor")
-        animation.values = steps.map { value -> CGColor in
-            let otherOpacity = visible ? 1 - value : value
-            let alpha = max(0, 1 - (1 - color.alpha) / (1 - otherAlpha * otherOpacity))
-            return color.copy(alpha: alpha) ?? color
-        }
-        animation.keyTimes = steps.map { NSNumber(value: Double($0)) }
+        animation.values = handover.alphas.map { alpha -> CGColor in color.copy(alpha: alpha) ?? color }
+        animation.keyTimes = handover.times.map { NSNumber(value: $0) }
         animation.duration = duration
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(animation, forKey: "backgroundColor")
@@ -715,14 +702,14 @@ public final class LoomModalView: LoomPresentationSlot {
     public func close(_ disappear: Disappear = .common, completion: (() -> Void)? = nil) {
         guard !isClosing else { return }
         let window = self.window
-        let wasDimOwner = LoomModalView.lastDim(in: window, except: nil) === self
+        let wasDimOwner = LoomModalView.stack.dimOwner(in: window) === self
         isClosing = true
         if let area = style.anchor?.exitArea { containerView.removeTrackingArea(area) }
         style.anchor?.detach()
         if let source = style.anchor?.source, source.anchoredPopover === self { source.anchoredPopover = nil }
         removeEventHandlers()
-        LoomModalView.presented.removeAll { $0.modal == nil || $0.modal === self }
-        if wasDimOwner, let below = LoomModalView.lastDim(in: window, except: self) {
+        LoomModalView.stack.remove(self)
+        if wasDimOwner, let below = LoomModalView.stack.dimOwner(in: window, except: self) {
             if case .noneDelayed = disappear {
                 below.setDim(visible: true, against: self, duration: 0)
             } else {
