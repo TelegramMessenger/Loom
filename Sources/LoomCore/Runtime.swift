@@ -5273,6 +5273,7 @@ public final class LoomRuntime {
             if !initial && e.values[i] == v { return }
             if !initial, key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
             if !e.values.isEmpty { e.setValue(i, v) }
+            if !initial, key == .id, e.kind == .scroll { scrollTargetGeneration &+= 1 }
             switch key {
             case .loadMore:
                 updateLoadMore(e, v)
