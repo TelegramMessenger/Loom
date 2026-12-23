@@ -418,6 +418,21 @@ final class SyntaxAPITests: XCTestCase {
         ])
     }
 
+    func testComponentsSkipCommentsAndStrings() {
+        let source = """
+        // A component that shows one chat
+        /* component Retired(old) */
+        component Chat(name) {
+            Text("Pick a component first")
+            Text(\"\"\"
+            component Quoted(text)
+            \"\"\")
+        }
+        """
+
+        XCTAssertEqual(LoomSyntax.components(source), [LoomComponentInfo(name: "Chat", parameters: ["name"])])
+    }
+
     func testStateSlotsParsesMultilineDeclarations() {
         let source = """
         state count = 0
