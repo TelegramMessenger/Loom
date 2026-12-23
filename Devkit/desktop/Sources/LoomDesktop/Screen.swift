@@ -256,7 +256,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
         if let selection = painter.selection {
             let e = selection.element
-            if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
+            if !fieldIsVisible(e) || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
         }
         if let field = painter.field {
             if field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
