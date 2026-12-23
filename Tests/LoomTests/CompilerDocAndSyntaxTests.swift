@@ -205,6 +205,23 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         }
     }
 
+    func testShaderPassRejectsInstanceAndMaterialShaders() {
+        for kind in ["INSTANCE", "MATERIAL"] {
+            let source = """
+            shader wash \"\"\"
+            LOOM_COLOR_EFFECT(wash) { return color; }
+            \"\"\"
+            shader other \"\"\"
+            LOOM_\(kind)(other) { return half4(1); }
+            \"\"\"
+            Text("hi").colorEffect("wash", passes: [["shader": "other"]])
+            """
+            XCTAssertThrowsError(try LoomCompiler.compile(source), kind) { error in
+                XCTAssertTrue("\(error)".contains("other is a LOOM_\(kind) shader"), "\(error)")
+            }
+        }
+    }
+
     func testRepeatedShaderCallsKeepTheirOwnDiagnosticsAndTrustChecks() throws {
         let block = """
         shader wash \"\"\"
