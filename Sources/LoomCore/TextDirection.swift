@@ -10,11 +10,11 @@ public enum LoomTextDirection {
     }
 
     public static func lines(_ text: String, starts: [Int]) -> [Bool] {
-        var paragraphs: [(start: Int, isRightToLeft: Bool)] = [], start = 0, isRightToLeft = false
-        for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        var paragraphs: [(start: Int, isRightToLeft: Bool)] = [], isRightToLeft = false
+        for paragraph in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let start = text.utf8.distance(from: text.startIndex, to: paragraph.startIndex)
             isRightToLeft = paragraph.unicodeScalars.lazy.compactMap(strongDirection).first ?? isRightToLeft
             paragraphs.append((start, isRightToLeft))
-            start += paragraph.utf8.count + 1
         }
         return starts.map { line in paragraphs.last { $0.start <= line }?.isRightToLeft ?? false }
     }
