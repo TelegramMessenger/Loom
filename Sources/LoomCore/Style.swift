@@ -475,7 +475,7 @@ public struct Insets: Hashable {
 }
 
 
-@usableFromInline protocol StyleValueBox: AnyObject, Hashable {
+protocol StyleValueBox: AnyObject, Hashable {
     associatedtype Payload: Hashable
     var v: Payload { get set }
     init()
@@ -484,9 +484,9 @@ public struct Insets: Hashable {
 
 extension StyleValueBox {
     @inline(__always)
-    @usableFromInline static func == (a: Self, b: Self) -> Bool { a === b || a.v == b.v }
+    static func == (a: Self, b: Self) -> Bool { a === b || a.v == b.v }
     @inline(__always)
-    @usableFromInline func hash(into h: inout Hasher) { h.combine(v) }
+    func hash(into h: inout Hasher) { h.combine(v) }
 }
 
 @inline(__always)
@@ -500,50 +500,50 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     box = fresh
 }
 
-@usableFromInline final class RareFxBox: StyleValueBox {
-    @usableFromInline var v: RareFx
-    @usableFromInline init() { self.v = RareFx() }
-    @usableFromInline init(copy other: RareFxBox) { self.v = other.v }
+final class RareFxBox: StyleValueBox {
+    var v: RareFx
+    init() { self.v = RareFx() }
+    init(copy other: RareFxBox) { self.v = other.v }
 }
-@usableFromInline final class RareTextBox: StyleValueBox {
-    @usableFromInline var v: RareText
-    @usableFromInline init() { self.v = RareText() }
-    @usableFromInline init(copy other: RareTextBox) { self.v = other.v }
+final class RareTextBox: StyleValueBox {
+    var v: RareText
+    init() { self.v = RareText() }
+    init(copy other: RareTextBox) { self.v = other.v }
 }
-@usableFromInline final class RareControlBox: StyleValueBox {
-    @usableFromInline var v: RareControl
-    @usableFromInline init() { self.v = RareControl() }
-    @usableFromInline init(copy other: RareControlBox) { self.v = other.v }
+final class RareControlBox: StyleValueBox {
+    var v: RareControl
+    init() { self.v = RareControl() }
+    init(copy other: RareControlBox) { self.v = other.v }
 }
-@usableFromInline final class RareChartBox: StyleValueBox {
-    @usableFromInline var v: RareChart
-    @usableFromInline init() { self.v = RareChart() }
-    @usableFromInline init(copy other: RareChartBox) { self.v = other.v }
+final class RareChartBox: StyleValueBox {
+    var v: RareChart
+    init() { self.v = RareChart() }
+    init(copy other: RareChartBox) { self.v = other.v }
 }
-@usableFromInline final class RareAccessBox: StyleValueBox {
-    @usableFromInline var v: RareAccess
-    @usableFromInline init() { self.v = RareAccess() }
-    @usableFromInline init(copy other: RareAccessBox) { self.v = other.v }
+final class RareAccessBox: StyleValueBox {
+    var v: RareAccess
+    init() { self.v = RareAccess() }
+    init(copy other: RareAccessBox) { self.v = other.v }
 }
-@usableFromInline final class RareMotionBox: StyleValueBox {
-    @usableFromInline var v: RareMotion
-    @usableFromInline init() { self.v = RareMotion() }
-    @usableFromInline init(copy other: RareMotionBox) { self.v = other.v }
+final class RareMotionBox: StyleValueBox {
+    var v: RareMotion
+    init() { self.v = RareMotion() }
+    init(copy other: RareMotionBox) { self.v = other.v }
 }
-@usableFromInline final class RareInteractBox: StyleValueBox {
-    @usableFromInline var v: RareInteract
-    @usableFromInline init() { self.v = RareInteract() }
-    @usableFromInline init(copy other: RareInteractBox) { self.v = other.v }
+final class RareInteractBox: StyleValueBox {
+    var v: RareInteract
+    init() { self.v = RareInteract() }
+    init(copy other: RareInteractBox) { self.v = other.v }
 }
-@usableFromInline final class RareLayoutBox: StyleValueBox {
-    @usableFromInline var v: RareLayout
-    @usableFromInline init() { self.v = RareLayout() }
-    @usableFromInline init(copy other: RareLayoutBox) { self.v = other.v }
+final class RareLayoutBox: StyleValueBox {
+    var v: RareLayout
+    init() { self.v = RareLayout() }
+    init(copy other: RareLayoutBox) { self.v = other.v }
 }
-@usableFromInline final class RareBox: StyleValueBox {
-    @usableFromInline var v: Rare
-    @usableFromInline init() { self.v = Rare() }
-    @usableFromInline init(copy other: RareBox) { self.v = other.v }
+final class RareBox: StyleValueBox {
+    var v: Rare
+    init() { self.v = Rare() }
+    init(copy other: RareBox) { self.v = other.v }
 }
 
 @usableFromInline struct Rare: Hashable {
@@ -602,13 +602,13 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     var controlled: Bool = false
     var hardEdges: Bool = false
     var hold: Bool = false
-    @usableFromInline var fx: RareFxBox? = nil
-    @usableFromInline var text: RareTextBox? = nil
-    @usableFromInline var control: RareControlBox? = nil
-    @usableFromInline var access: RareAccessBox? = nil
-    @usableFromInline var motion: RareMotionBox? = nil
-    @usableFromInline var interact: RareInteractBox? = nil
-    @usableFromInline var layout: RareLayoutBox? = nil
+    var fx: RareFxBox? = nil
+    var text: RareTextBox? = nil
+    var control: RareControlBox? = nil
+    var access: RareAccessBox? = nil
+    var motion: RareMotionBox? = nil
+    var interact: RareInteractBox? = nil
+    var layout: RareLayoutBox? = nil
     @usableFromInline static let defaults = Rare()
 
     var hasPhysics: Bool {
@@ -1599,7 +1599,7 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     @usableFromInline var playback: Value = .null
     @usableFromInline var knob: CGFloat? = nil
     @usableFromInline var origin: Double? = nil
-    @usableFromInline var chart: RareChartBox?
+    var chart: RareChartBox?
 
     mutating func mutateChart(_ f: (inout RareChart) -> Void) {
         mutateStyleBox(&chart, f)
@@ -1700,7 +1700,7 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
 }
 
 public struct Style: Hashable {
-    @usableFromInline var rare: RareBox? = nil
+    var rare: RareBox? = nil
 
     private mutating func mutateRare(_ f: (inout Rare) -> Void) {
         mutateStyleBox(&rare, f)
