@@ -97,7 +97,6 @@ class Judging(unittest.TestCase):
         same = report(10)["benches"]
         self.assertEqual([r["track"] for r in arena.compare(report(10), head, repeat=(same, same))["wins"]], ["instructions"])
 
-
     def test_memory_growth_after_the_measured_frames_blocks_a_win(self):
         base, head = report(10), report(9)
         base["benches"]["fling"]["tracks"]["settled-memory"] = arena.track([100, 100.2, 99.8])
@@ -130,9 +129,6 @@ class Judging(unittest.TestCase):
         head = report(10)
         head["benches"]["fling"]["tracks"]["commits"] = arena.track([2])
         self.assertFalse(arena.compare(report(10), head)["passed"])
-
-
-
 
     def test_desktop_reports_read_the_settled_memory_window(self):
         runs = [{"frames": 240, "processMs": 480, "frameMs": [1, 2, 3], "peakMegabytes": 100, "settledPeakMegabytes": 112, "settledGrowthMegabytes": 8}]

@@ -195,7 +195,6 @@ class Suite:
         return result
 
 
-
 def desktop_tracks(reports):
     tracks = {"time": track([round(r["processMs"] / r["frames"], 4) for r in reports], [round(percentile(r["frameMs"], 0.95), 4) for r in reports]),
               "memory": track([round(r["peakMegabytes"], 1) for r in reports])}
