@@ -959,7 +959,8 @@ final class Painter {
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {
-            for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
+            let ink = glass.keyWindow() ? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
+            for rect in type.placed(e).rects(selection.range) { c.fill(rect, ink) }
         }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
         guard let shown = look.changes else { return draw(placed, e, c) }

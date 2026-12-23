@@ -54,4 +54,30 @@ final class TextSelectionTests: XCTestCase {
             screen.up(end, button: 0, clicks: 2, modifiers: 0)
         }
     }
+
+    private func shot(_ colors: String, active: Bool = true, dark: Bool = false) throws -> Data {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
+        try Data("{\"Mine\": {\"isDark\": \(dark), \"fonts\": {}, \"colors\": {\(colors)}}}".utf8).write(to: theme)
+        try Data("Text(\"one two three\").selectable().frame(width: 200, height: 40)".utf8).write(to: page)
+        let options = try Options([page.path, "--theme", theme.path + ":Mine", "--size", "200x40", "--scale", "1", "--select", "10,20,10,20,2", "--shot", image.path])
+        let screen = try Screen(options)
+        if !active { screen.painter.glass.keyWindow = { false } }
+        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertEqual(screen.selectedText, "one")
+        return try Data(contentsOf: image)
+    }
+
+    func testTheSelectionTakesTheColourOfTheThemeAndTurnsGreyInAnInactiveWindow() throws {
+        let accent = "\"accent\": \"#0000ff\""
+        for dark in [false, true] {
+            XCTAssertEqual(try shot(accent, dark: dark), try shot(accent + ", \"selection\": \"#0000ff4d\"", dark: dark))
+            XCTAssertEqual(try shot(accent + ", \"selection\": \"#ff0000\"", dark: dark), try shot("\"accent\": \"#00ff00\", \"selection\": \"#ff0000\"", dark: dark))
+            for colors in [accent, accent + ", \"selection\": \"#ff0000\""] {
+                XCTAssertEqual(try shot(colors, active: false, dark: dark), try shot("\"selection\": \"#aaaaaa\"", dark: dark))
+            }
+        }
+    }
 }
