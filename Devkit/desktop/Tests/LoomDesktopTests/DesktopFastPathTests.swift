@@ -46,13 +46,13 @@ final class DesktopFastPathTests: XCTestCase {
         let palette = try Palette(file: nil, name: "Day")
         let plain = try XCTUnwrap(LoomRuntime(document: try LoomCompiler.compile("Text(\"plain\")")).root)
         let plainLook = Look(plain, palette, 0)
-        XCTAssertFalse(plainLook.hasShadowStyle)
+        XCTAssertNil(plainLook.shadow)
         XCTAssertFalse(plainLook.hasMask)
         XCTAssertFalse(plainLook.bendsBottom)
 
         let masked = try XCTUnwrap(LoomRuntime(document: try LoomCompiler.compile("Text(\"shimmer\").mask(\"shimmer\")")).root)
         let maskedLook = Look(masked, palette, 0)
         XCTAssertTrue(maskedLook.hasMask)
-        XCTAssertFalse(maskedLook.hasShadowStyle)
+        XCTAssertNil(maskedLook.shadow)
     }
 }

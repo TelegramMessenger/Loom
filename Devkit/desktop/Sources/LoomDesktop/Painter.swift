@@ -492,10 +492,11 @@ final class Painter {
     }
 
     private func compose(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        guard shown != nil || look.hasShadowStyle, let (shadow, ink) = shadow(e, shown), !shadow.usesPath, ink.a > 0 else {
+        guard let shadow = shadow(look, shown), !shadow.plan.usesPath, shadow.ink.a > 0 else {
             return draw(e, look, shown, c, bounds, radii, resting: resting, visible)
         }
-        c.shaded(dx: Double(shadow.offset.width), dy: Double(shadow.offset.height), radius: Double(shadow.radius), ink) {
+        let plan = shadow.plan
+        c.shaded(dx: Double(plan.offset.width), dy: Double(plan.offset.height), radius: Double(plan.radius), shadow.ink) {
             draw(e, look, shown, c, bounds, radii, resting: resting, visible)
         }
     }
@@ -508,7 +509,7 @@ final class Painter {
         }
         let outside = shaded, visible = shades.last?.visible ?? visible
         if !shades.isEmpty {
-            castShadow(e, c, bounds, boxRadii(e, bounds, radii), shown)
+            shadow(look, shown)?.paint(c, bounds, boxRadii(e, bounds, radii))
             guard !visible.isEmpty else { return }
             shaded = e
             for shade in shades { shade.begin() }
@@ -559,12 +560,13 @@ final class Painter {
         var surface = c
         surface.blend = c.frame == nil && c.mixing !== e ? look.blend : nil
         switch look.surface {
-        case _ where shown != nil: paintBorder = box(e, surface, bounds, radii, shown, resting: resting, in: visible)
+        case _ where shown != nil: paintBorder = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible)
         case .none: break
         case let .plain(ink, border, line):
             surface.fill(bounds, radii, ink)
             if border > 0 { plainBorder = (border, line) }
-        case .custom: paintBorder = box(e, surface, bounds, radii, resting: resting, in: visible)
+        case let .custom(box?): paintBorder = box.paint(surface, bounds, radii, palette)
+        case .custom: paintBorder = box(e, look, surface, bounds, radii, resting: resting, in: visible)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown) }
         if look.hasParticleOverlay {
@@ -822,9 +824,9 @@ final class Painter {
         }
     }
 
-    private func shadow(_ e: Element, _ shown: Moving?) -> (LoomShadowPlan, Ink)? {
-        guard let shadow = shown?.shadow ?? LoomShadowPlan(e.style) else { return nil }
-        return (shadow, palette.ink(shadow.color, "black").faded(shown?.shadowOpacity ?? Double(shadow.opacity)))
+    private func shadow(_ look: Look, _ shown: Moving?) -> BoxShadow? {
+        guard let shown else { return look.shadow }
+        return BoxShadow(shown.shadow, palette, opacity: shown.shadowOpacity)
     }
 
     private func boxRadii(_ e: Element, _ bounds: CGRect, _ radii: Radii) -> Radii {
@@ -836,17 +838,12 @@ final class Painter {
         }
     }
 
-    private func castShadow(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving?) {
-        guard let (shadow, ink) = shadow(e, shown), shadow.usesPath else { return }
-        c.shadow(bounds, radii, dx: Double(shadow.offset.width), dy: Double(shadow.offset.height), blur: Double(shadow.radius), ink)
-    }
-
-    private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving? = nil, resting: Affine, in visible: Area) -> (() -> Void)? {
+    private func box(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving? = nil, resting: Affine, in visible: Area) -> (() -> Void)? {
         let s = e.style
         if e.kind == .searchField, s.stripWheel { return nil }
         let radii = boxRadii(e, bounds, radii)
         defer { ripple(e, c, bounds, radii) }
-        if shaded !== e { castShadow(e, c, bounds, radii, shown) }
+        if shaded !== e { shadow(resolved, shown)?.paint(c, bounds, radii) }
         let look = glass.enabled && glassSegments(e) == nil ? glassLook(e) : nil
         if !s.pathData.isEmpty {
             if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
@@ -888,9 +885,6 @@ final class Painter {
             return nil
         }
         if e.kind == .rect, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
-        let sides = s.borderSides.fields == nil ? nil : shown?.sides ?? Self.sides(s)
-        let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
-        let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
         if let look {
             glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
         } else if let wallpaper {
@@ -901,30 +895,9 @@ final class Painter {
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
-        guard let sides else {
-            guard border > 0 else { return nil }
-            let pattern = LoomStrokeDash(s.dash)?.pattern ?? []
-            guard let dash = Self.borderIntervals(pattern) else { return nil }
-            return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
-        }
+        guard let edge = BoxEdge(e, shown) else { return nil }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        let top = min(bounds.height, sides.top), bottom = min(bounds.height - top, sides.bottom)
-        let leading = min(bounds.width, sides.leading), trailing = min(bounds.width - leading, sides.trailing)
-        let middle = bounds.height - top - bottom
-        let paintSides: (Canvas) -> Void = { canvas in
-            if top > 0 { canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: top), line) }
-            if bottom > 0 { canvas.fill(CGRect(x: 0, y: bounds.height - bottom, width: bounds.width, height: bottom), line) }
-            guard middle > 0 else { return }
-            if leading > 0 { canvas.fill(CGRect(x: 0, y: top, width: leading, height: middle), line) }
-            if trailing > 0 { canvas.fill(CGRect(x: bounds.width - trailing, y: top, width: trailing, height: middle), line) }
-        }
-        return {
-            if !radii.isZero, e.style.clip {
-                c.clipping(bounds, radii, paintSides)
-            } else {
-                paintSides(c)
-            }
-        }
+        return { edge.paint(c, bounds, radii, line) }
     }
 
     static func sides(_ s: ElementStyle) -> Insets {
