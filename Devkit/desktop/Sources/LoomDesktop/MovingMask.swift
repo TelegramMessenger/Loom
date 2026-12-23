@@ -54,40 +54,6 @@ struct KeyframeMask {
         let t = c.t, origin = t.apply(rect.origin)
         loom_reveal_begin()
         body(c, visible)
-        if loom_reveal_end(Float(rect.width), Float(rect.height), Float(radius), inverted, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(origin.x), Float(origin.y)) { return }
-        if !inverted {
-            c.clipping(rect, Radii(radius)) { body($0, visible.shared(area)) }
-            return
-        }
-        for band in outside(area, visible: visible, radius: radius * t.magnitude) {
-            c.clipped(to: band) { body($0, band) }
-        }
-    }
-
-    private func outside(_ area: Area, visible: Area, radius: Double) -> [Area] {
-        var bands: [Area] = []
-        func add(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) {
-            let band = Area(left: left, top: top, right: right, bottom: bottom).shared(visible)
-            if !band.isEmpty { bands.append(band) }
-        }
-        func sides(_ top: Double, _ bottom: Double, _ inset: Double) {
-            add(visible.left, top, area.left + inset, bottom)
-            add(area.right - inset, top, visible.right, bottom)
-        }
-        add(visible.left, visible.top, visible.right, area.top)
-        add(visible.left, area.bottom, visible.right, visible.bottom)
-        let r = min(radius, area.width / 2, area.height / 2)
-        sides(area.top + r, area.bottom - r, 0)
-        if r > 0 {
-            let count = min(16, ceil(r)), step = r / count
-            for i in 0..<Int(count) {
-                let a = Double(i) * step, b = a + step
-                let y = r - (a + b) / 2
-                let inset = r - sqrt(max(0, r * r - y * y))
-                sides(area.top + a, area.top + b, inset)
-                sides(area.bottom - b, area.bottom - a, inset)
-            }
-        }
-        return bands
+        _ = loom_reveal_end(Float(rect.width), Float(rect.height), Float(radius), inverted, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(origin.x), Float(origin.y))
     }
 }

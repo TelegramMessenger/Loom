@@ -216,7 +216,7 @@ impl Group {
                 Shape::Image(draw) => {
                     group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.data.clone()));
                 }
-                Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
+                Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
             }
             if group.parts.len() > MAX_PARTS {
                 return None;
@@ -597,6 +597,7 @@ impl Bend<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Reveal {
     size: [f32; 2],
     radius: f32,
@@ -605,6 +606,75 @@ struct Reveal {
 }
 
 impl Reveal {
+    fn bands(&self, clip: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        let [left, top, right, bottom] = edges(&clip);
+        let [w, h] = self.size;
+        let [a, b, c, d, x, y] = self.matrix;
+        let r = self.radius.clamp(0., w.min(h) / 2.);
+        let mut polygon = Vec::with_capacity(37);
+        for (corner, (cx, cy)) in [(w - r, h - r), (r, h - r), (r, r), (w - r, r)].into_iter().enumerate() {
+            for i in 0..=8 {
+                let angle = (corner * 8 + i) as f32 * std::f32::consts::PI / 16.;
+                let (u, v) = (cx + r * angle.cos(), cy + r * angle.sin());
+                polygon.push((x + a * u + c * v, y + b * u + d * v));
+            }
+        }
+        polygon.push(polygon[0]);
+        let mut ys = vec![top, bottom];
+        ys.extend(polygon.iter().map(|p| p.1).filter(|v| top < *v && *v < bottom));
+        if b != 0. || c != 0. {
+            let low = polygon.iter().map(|p| p.1).fold(bottom, f32::min).max(top);
+            let high = polygon.iter().map(|p| p.1).fold(top, f32::max).min(bottom);
+            if high > low {
+                ys.extend((1..32).map(|i| low + (high - low) * i as f32 / 32.));
+            }
+        }
+        ys.sort_by(f32::total_cmp);
+        ys.dedup();
+        let mut bands = Vec::new();
+        for pair in ys.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            let mid = (lo + hi) / 2.;
+            let mut add = |l: f32, r: f32| {
+                if r > l { bands.push(rect(l, lo, r - l, hi - lo)); }
+            };
+            let (mut l, mut r) = (right, left);
+            for edge in polygon.windows(2) {
+                let ((x0, y0), (x1, y1)) = (edge[0], edge[1]);
+                if (y0 <= mid) != (y1 <= mid) {
+                    let x = x0 + (x1 - x0) * ((mid - y0) / (y1 - y0));
+                    l = l.min(x);
+                    r = r.max(x);
+                }
+            }
+            if self.inverted {
+                if l >= r { add(left, right); } else {
+                    add(left, l);
+                    add(r, right);
+                }
+            } else {
+                add(l.max(left), r.min(right));
+            }
+        }
+        bands
+    }
+
+    fn fallback(&self, s: &mut super::Stage, start: usize) {
+        let Some(&clip) = s.clips.last() else { return };
+        let bands: Arc<[_]> = self.bands(clip).into();
+        let items = s.frame.items.split_off(start);
+        for mut item in items {
+            item.shape = match item.shape {
+                Shape::Masked(shape, inner) => {
+                    let shared: Vec<_> = bands.iter().flat_map(|a| inner.iter().map(move |b| a.intersect(b))).filter(|b| !b.is_empty()).collect();
+                    Shape::Masked(shape, shared.into())
+                }
+                shape => Shape::Masked(Box::new(shape), bands.clone()),
+            };
+            s.frame.items.push(item);
+        }
+    }
+
     fn draw(&self, mut map: Pixmap, scale: f32) -> Option<Arc<RenderImage>> {
         let [a, b, c, d, x, y] = self.matrix.map(|v| v * scale);
         let mut path = PathBuilder::new();
@@ -731,9 +801,10 @@ pub fn loom_reveal_end(w: f32, h: f32, radius: f32, inverted: bool, a: f32, b: f
             return true;
         }
         let reveal = Reveal { size: [w, h], radius, inverted, matrix: [a, b, c, d, x, y] };
-        if w > 0. && h > 0. && [w, h, radius, a, b, c, d, x, y].into_iter().all(f32::is_finite)
-            && paint_layer(s, start, Effect::Reveal(reveal))
-        {
+        if w > 0. && h > 0. && [w, h, radius, a, b, c, d, x, y].into_iter().all(f32::is_finite) {
+            if !paint_layer(s, start, Effect::Reveal(reveal)) {
+                reveal.fallback(s, start);
+            }
             return true;
         }
         s.frame.items.truncate(start);
@@ -837,6 +908,41 @@ mod tests {
         assert_eq!(at(&inverse, 0.5, 0.5)[3], 0);
         assert_eq!(at(&inverse, 0.26, 0.26)[3], 255);
         reset();
+    }
+
+    #[test]
+    fn nested_reveals_clip_an_unsupported_shadow_without_replaying_it() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_reveal_begin();
+        loom_reveal_begin();
+        loom_shadow(0., 0., 40., 40., 0., 0., 0., 0., 0., 0., 3., 0., true, 0x000000ff);
+        assert!(loom_reveal_end(20., 20., 10., true, 1., 0., 0., 1., 10., 10.));
+        assert!(loom_reveal_end(30., 40., 0., false, 1., 0., 0., 1., 0., 0.));
+        STAGE.with_borrow(|s| {
+            assert_eq!(s.frame.items.len(), 1);
+            let Shape::Masked(shape, bands) = &s.frame.items[0].shape else { panic!() };
+            assert!(matches!(**shape, Shape::Shadow(..)));
+            let coverage = |x, y| bands.iter().filter(|b| b.contains(&point(px(x), px(y)))).count();
+            assert_eq!(coverage(5., 5.), 1);
+            assert_eq!(coverage(11., 11.), 1);
+            assert_eq!(coverage(20., 19.), 0);
+            assert_eq!(coverage(35., 5.), 0);
+            assert!(s.layers.open.is_empty());
+        });
+        reset();
+    }
+
+    #[test]
+    fn fallback_bands_follow_a_rotated_diamond() {
+        let reveal = Reveal { size: [10., 10.], radius: 0., inverted: false, matrix: [1., 1., -1., 1., 20., 10.] };
+        let bands = reveal.bands(rect(0., 0., 40., 40.));
+        let inside = |x, y| bands.iter().any(|b| b.contains(&point(px(x), px(y))));
+        assert!(inside(20., 12.));
+        assert!(inside(12., 20.));
+        assert!(!inside(12., 12.));
+        assert!(!inside(28., 28.));
     }
 
     #[test]

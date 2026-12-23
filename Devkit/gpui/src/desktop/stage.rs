@@ -50,6 +50,7 @@ enum Step {
 
 #[derive(PartialEq)]
 enum Shape {
+    Masked(Box<Shape>, std::sync::Arc<[Bounds<Pixels>]>),
     Quad(Bounds<Pixels>, Corners<Pixels>, Fill, Edges<Pixels>, Hsla),
     Shadow(Bounds<Pixels>, Corners<Pixels>, BoxShadow),
     Path(Outline, Fill),
@@ -547,6 +548,12 @@ impl Scene {
 impl Shape {
     fn paint(&self, stops: &[Stop], window: &mut Window) {
         match self {
+            Shape::Masked(shape, bands) => {
+                let clip = window.content_mask().bounds;
+                for band in bands.iter().filter(|b| b.intersects(&clip)) {
+                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window));
+                }
+            }
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);

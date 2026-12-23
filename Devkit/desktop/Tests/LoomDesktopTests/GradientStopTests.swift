@@ -18,6 +18,19 @@ final class GradientStopTests: XCTestCase {
         return try Data(contentsOf: file)
     }
 
+    func testNestedInvertedMasksLeaveOnlyTheOuterStrips() throws {
+        let mask = ".keyframes(maskWidth: [40, 40], maskInvert: true, duration: 1).scrub(by: 0.5)"
+        let box = ##"Rect().fill("#ff0000").frame(width: 80, height: 60)"##
+        let strip = ##"Rect().fill("#ff0000").frame(width: 20, height: 60)"##
+        func render(_ source: String) throws -> Data {
+            try shot(source: "ZStack { " + source + " }.fillWidth().fillHeight()", scale: 2)
+        }
+        let masked = "ZStack { " + box + mask + " }.frame(width: 80, height: 60)" + mask
+        let expected = strip + ".offset(x: -30); " + strip + ".offset(x: 30)"
+        XCTAssertEqual(try render(masked), try render(expected))
+        XCTAssertNotEqual(try render(masked), try render(box))
+    }
+
     func testMaskKeyframesClipTheWholeGroup() throws {
         let group = ##"ZStack { Rect().fill("#ff0000").frame(width: 80, height: 60); Rect().fill("#0000ff").frame(width: 20, height: 20) }.frame(width: 80, height: 60)"##
         func render(_ suffix: String) throws -> Data {
