@@ -129,7 +129,8 @@ final class FocusTraversalTests: XCTestCase {
         var found: Element?
         scroll.forEachDescendant { if $0.style.id == "clear-0" { found = $0 } }
         let clear = try XCTUnwrap(found)
-        let frame = LoomFocusTraversal.absoluteFrame(clear)
+        let layoutFrame = LoomFocusTraversal.absoluteFrame(clear)
+        let frame = layoutFrame.offsetBy(dx: 0, dy: 600)
         XCTAssertGreaterThanOrEqual(frame.minY, 0)
         XCTAssertLessThanOrEqual(frame.maxY, 30)
         let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: clear, in: runtime))
@@ -138,7 +139,8 @@ final class FocusTraversalTests: XCTestCase {
         LoomFocusTraversal.reveal(clear) { _, delta in moved.append(delta) }
         XCTAssertEqual(moved, [])
         rows.pinnedRow = nil
-        XCTAssertEqual(LoomFocusTraversal.absoluteFrame(clear).minY, frame.minY - 600)
+        XCTAssertEqual(LoomFocusTraversal.absoluteFrame(clear), layoutFrame)
+        XCTAssertNil(LoomFocusTraversal.ring(around: clear, in: runtime))
     }
 
     func testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated() throws {

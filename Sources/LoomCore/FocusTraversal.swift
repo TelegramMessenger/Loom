@@ -83,26 +83,31 @@ public enum LoomFocusTraversal {
 
     package static func absoluteFrame(_ e: Element) -> CGRect {
         var r = e.frame
-        var child = e
-        var p = e.parent
+        var p = e.layoutParent
         while let x = p {
-            if let pin = x.pinnedRow, pin.row === child { r = r.offsetBy(dx: 0, dy: pin.dy) }
-            child = x
-            if !x.kind.isTransparent {
-                r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
-                if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            }
-            p = x.parent
+            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
+            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
+            p = x.layoutParent
         }
         return r
+    }
+
+    private static func focusFrame(_ e: Element) -> CGRect {
+        var frame = absoluteFrame(e)
+        var child = e
+        while let parent = child.parent {
+            if let pin = parent.pinnedRow, pin.row === child { frame.origin.y += pin.dy }
+            child = parent
+        }
+        return frame
     }
 
     package static func reveal(_ e: Element, scroll: (Element, CGFloat) -> Void) {
         var parent = e.layoutParent
         while let ancestor = parent {
             if ancestor.kind.isScroll {
-                let frame = absoluteFrame(e)
-                let viewport = absoluteFrame(ancestor)
+                let frame = focusFrame(e)
+                let viewport = focusFrame(ancestor)
                 if ancestor.kind == .hscroll {
                     if frame.minX < viewport.minX { scroll(ancestor, frame.minX - viewport.minX - 8) }
                     else if frame.maxX > viewport.maxX { scroll(ancestor, frame.maxX - viewport.maxX + 8) }
@@ -117,14 +122,14 @@ public enum LoomFocusTraversal {
     }
 
     package static func ring(around e: Element, in runtime: LoomRuntime) -> (frame: CGRect, radius: CGFloat)? {
-        let frame = absoluteFrame(e)
+        let frame = focusFrame(e)
         var ring = frame.insetBy(dx: -3, dy: -3)
         let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
         var visible = LoomLazyAnchor.isAttached(e, in: runtime) && !sequence(first: e, next: { $0.parent }).contains { $0.style.hidden }
         var current = e.layoutParent
         while visible, let ancestor = current {
             if ancestor.kind.isScroll {
-                let viewport = absoluteFrame(ancestor)
+                let viewport = focusFrame(ancestor)
                 visible = viewport.intersects(frame)
                 ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
             }
