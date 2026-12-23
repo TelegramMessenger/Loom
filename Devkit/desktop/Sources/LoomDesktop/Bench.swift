@@ -69,7 +69,7 @@ final class Bench: SceneStage {
     private func finish() {
         let now = Usage(), measured = measuredUsage ?? now, system = ProcessInfo.processInfo.operatingSystemVersionString
         let report = Report(scenario: scenario.name, system: system, frames: frames, frameMs: spent, wallMs: (.now - began) / .milliseconds(1),
-                            processMs: (measured.seconds - usage.seconds) * 1000, megaCycles: measured.cycles > 0 ? Double(measured.cycles - usage.cycles) / 1e6 : nil, peakMegabytes: now.peakMegabytes,
+                            processMs: (measured.seconds - usage.seconds) * 1000, megaCycles: measured.cycles > 0 ? Double(measured.cycles - usage.cycles) / 1e6 : nil, peakMegabytes: measured.peakMegabytes,
                             settledPeakMegabytes: settledPeakMegabytes, settledGrowthMegabytes: max(0, now.currentMegabytes - settledStartMegabytes))
         do {
             try JSONEncoder().encode(report).write(to: output)

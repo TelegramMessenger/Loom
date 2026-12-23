@@ -93,11 +93,11 @@ public final class LayoutBench {
         var counters = recorder.finish(frames: options.frames)
         meter.finish(frames: options.frames, into: &counters)
         if let gpu { counters.gpu = max(0, GPUClock.milliseconds() - gpu) / Double(options.frames) }
+        let encodingTimes = stage.takeEncodingTimes()
         let settledMemory = measureSettledMemory(stage)
         counters.settledPeakMegabytes = settledMemory.peak
         counters.settledGrowthMegabytes = settledMemory.growth
-        let encodingTimes = stage.takeEncodingTimes()
-        if probes, options.paced { counters.idleSubmissions = idleSubmissions(stage, from: origin + Double(options.frames) * Stage.period) }
+        if probes, options.paced { counters.idleSubmissions = idleSubmissions(stage, from: stage.now) }
         let settled = counters.idleSubmissions < 0 ? nil : still(stage)
         return RunRecord(frames: samples, counters: counters, encodingTimes: encodingTimes, still: settled)
     }
