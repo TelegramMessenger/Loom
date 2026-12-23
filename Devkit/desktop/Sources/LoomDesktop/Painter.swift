@@ -475,7 +475,7 @@ final class Painter {
         }
         let stencil = s.mask.fields?["image"]?.asString.flatMap { images.picture($0) }
         let shader = e.kind == .rect && stencil == nil ? ShaderFill(s.shader) : nil
-        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette) : nil
+        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette, shown: shown) : nil
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
@@ -569,11 +569,11 @@ final class Painter {
         return (base.mixed(coat.opaque(1), coat.a).opaque(dark ? 0.94 : 0.97), border ? line : nil)
     }
 
-    static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette) -> Gradient? {
+    static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Shown? = nil) -> Gradient? {
         guard case let .record(g) = value, case let .list(items)? = g["colors"], !items.isEmpty else { return nil }
-        var inks = items.map { palette.ink(ColorRef($0), "clear") }
+        var inks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
         if inks.count == 1 { inks.append(inks[0]) }
-        var places = (g["stops"] ?? g["locations"])?.asList?.compactMap(\.asDouble) ?? []
+        var places = shown?.gradientStops ?? (g["stops"] ?? g["locations"])?.asList?.compactMap(\.asDouble) ?? []
         if places.count != inks.count { places = inks.indices.map { Double($0) / Double(inks.count - 1) } }
         #if !os(Android)
         if g["type"]?.asString == "conic" {

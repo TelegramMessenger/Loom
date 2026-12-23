@@ -41,6 +41,11 @@ final class AnimationTests: XCTestCase {
         try Stage("\(state)\nZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers).id(\"box\") }.fillWidth().fillHeight()")
     }
 
+    func testOvershootDoesNotReadTheNextColorSegment() throws {
+        let stage = try box(##".keyframes(background: ["#ff0000", "#00ff00", "#0000ff"], duration: 1, curve: cubicBezier(0.25, 2, 0.75, 2)).scrub(by: 0.25)"##)
+        XCTAssertEqual(try stage.paint(1).look.fill.ink, Ink(0, 1, 0))
+    }
+
     func testColorKeyframesUseSegmentTimesAndReturnToModel() throws {
         let stage = try box(##".keyframes(background: ["#000000", "#00ff00", "#0000ff"], times: [0, 0.25, 1], duration: 2, curve: "linear")"##)
         let first = try stage.paint(2)

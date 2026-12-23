@@ -131,31 +131,49 @@ struct Shown {
     var border: Double
     var edge: Tone
     var dividerInk: Ink?
+    var gradientColors: [Ink]?
+    var gradientStops: [Double]?
 }
 
 private struct KeyframeFill {
     let colors: [ColorRef?]
-    let positions: LoomKeyframeTrack
+    let segments: LoomKeyframeSegments
 
     init?(_ frames: LoomKeyframes, for element: Element) {
         let shape = element.kind == .rect || element.kind == .circle || element.kind == .divider || !element.style.pathData.isEmpty
         let name = shape && frames.colors["foreground"] != nil ? "foreground" : "background"
         guard let values = frames.colors[name], values.count >= 2 else { return nil }
         colors = values.map { ColorRef($0) }
-        positions = LoomKeyframeTrack(values.indices.map { Double($0) }, in: frames, named: name)
+        segments = LoomKeyframeSegments(count: values.count, in: frames, named: name)
     }
 
     func ink(at progress: Double, palette: Palette) -> Ink? {
-        let position = positions.value(at: progress)
-        guard position.isFinite else { return nil }
-        let bounded = min(Double(colors.count - 1), max(0, position))
-        let index = Int(bounded)
+        guard let part = segments.sample(at: progress), part.fraction.isFinite else { return nil }
         func resolve(_ i: Int) -> Ink {
             colors[i].map { palette.ink($0, "text") } ?? Ink(0, 0, 0, 0)
         }
-        let first = resolve(index)
-        let fraction = bounded - Double(index)
-        return fraction == 0 ? first : first.mixedPremultiplied(resolve(index + 1), fraction)
+        if part.fraction <= 0 { return resolve(part.from) }
+        if part.fraction >= 1 { return resolve(part.to) }
+        return resolve(part.from).mixedPremultiplied(resolve(part.to), part.fraction)
+    }
+}
+
+private struct GradientTrack<Item> {
+    let frames: [[Item]]
+    let segments: LoomKeyframeSegments
+
+    init?(_ k: LoomKeyframes, name: String, decode: ([Value]) -> [Item]) {
+        guard let source = k.lists[name], source.count >= 2 else { return nil }
+        let rows = source.map { decode($0.asList ?? []) }
+        guard let first = rows.first, !first.isEmpty, rows.allSatisfy({ $0.count == first.count }) else { return nil }
+        frames = rows
+        segments = LoomKeyframeSegments(count: rows.count, in: k, named: name)
+    }
+
+    func sample<Output>(_ progress: Double, count: Int, mix: (Item, Item, Double) -> Output) -> [Output]? {
+        guard frames[0].count == count, let part = segments.sample(at: progress), part.fraction.isFinite else { return nil }
+        let t = min(1, max(0, part.fraction))
+        return zip(frames[part.from], frames[part.to]).map { mix($0.0, $0.1, t) }
     }
 }
 
@@ -164,8 +182,15 @@ private struct DesktopKeyframes {
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
     let fill: KeyframeFill?
+    let gradientColors: GradientTrack<ColorRef?>?
+    let gradientStops: GradientTrack<Double>?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double) {
+        gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
+            let colors = list.map { ColorRef($0) }
+            return colors.count == 1 ? colors + colors : colors
+        }
+        gradientStops = GradientTrack<Double>(k, name: "gradientStops") { list in list.map { $0.asDouble ?? 0 } }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
         var start = (k.since ?? now) + k.delay
@@ -185,7 +210,15 @@ private struct DesktopKeyframes {
 
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }
-        guard fill != nil || !tracks.isEmpty, let u = scrub ?? clock.progress(at: now) else { return false }
+        guard let u = scrub ?? clock.progress(at: now) else { return false }
+        if gradientColors != nil || gradientStops != nil,
+           let count = e.style.gradient.fields?["colors"]?.asList?.count, count > 0 {
+            look.gradientColors = gradientColors?.sample(u, count: max(2, count)) { a, b, t in
+                palette.ink(a, "clear").mixedPremultiplied(palette.ink(b, "clear"), t)
+            }
+            look.gradientStops = gradientStops?.sample(u, count: max(2, count)) { a, b, t in a + (b - a) * t }
+        }
+        guard fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
