@@ -152,6 +152,7 @@ final class Painter {
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
+        mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.place.bounds(bounds)
         screen = size
