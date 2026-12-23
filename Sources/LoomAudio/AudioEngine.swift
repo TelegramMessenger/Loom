@@ -735,7 +735,7 @@ public final class LoomAudioSession {
                 let dist = simd_length(SIMD2(d.x, d.y))
                 let t = clamp(1 - dist / range, 0, 1)
                 att = t * t * (3 - 2 * t)
-                if settings.rolloff != 1, settings.rolloff > 0 { att = pow(att, settings.rolloff) }
+                if att > 0, settings.rolloff != 1 { att = pow(att, max(0, settings.rolloff)) }
             }
         }
         if v.spatial {
