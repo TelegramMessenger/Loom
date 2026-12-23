@@ -217,4 +217,30 @@ final class ValueChangeTests: XCTestCase {
         _ = rt.flush()
         XCTAssertEqual(rt.value(of: "runs"), .int(1))
     }
+
+    func testRowsThatAppearInAnUpdateDoNotRunTheirBlocks() throws {
+        let rt = try runtime("""
+        state messages = [["id": "a", "status": "sent"]]
+        state newest = 0
+        state log = []
+        VStack {
+            for message, index in messages key message.id {
+                Text(message.status)
+                    .onChange(of: message.status) { log.append([message.id, oldValue, newValue]) }
+                    .onChange(of: index) { log.append([message.id, oldValue, newValue]) }
+                    .onChange(of: index == newest) { log.append([message.id, newValue]) }
+            }
+        }
+        """)
+        func message(_ id: String) -> Value { .record(["id": .string(id), "status": .string("sending")]) }
+        func log(after ops: [LoomListOp]) -> String? {
+            XCTAssertTrue(rt.applyListOps("messages", ops))
+            _ = rt.flush()
+            return rt.value(of: "log")?.text
+        }
+        let sent: [String: Value] = ["status": .string("sent")]
+        XCTAssertEqual(log(after: [.insert(at: 1, record: message("b")), .patch(key: .string("b"), fields: sent)]), "[]")
+        XCTAssertEqual(log(after: [.insert(at: 2, record: message("c")), .remove(key: .string("a"))]), "[[b, 1, 0], [b, true]]")
+        XCTAssertEqual(log(after: [.patch(key: .string("c"), fields: sent)]), "[[b, 1, 0], [b, true], [c, sending, sent]]")
+    }
 }

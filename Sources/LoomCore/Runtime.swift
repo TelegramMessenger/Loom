@@ -6881,7 +6881,7 @@ public final class LoomRuntime {
                     let row = makeRow(e, node: node, item: item, index: idx)
                     localPatchLocal = savedLocal
                     children.insert(row, at: idx)
-                    if otherChanged { insertedRows.insert(ObjectIdentifier(row)) }
+                    insertedRows.insert(ObjectIdentifier(row))
                 }
             case let .move(from, to, _):
                 children.insert(children.remove(at: from), at: to)
@@ -6921,8 +6921,10 @@ public final class LoomRuntime {
         e.children = children
         for row in updatedRows {
             guard row.parent === e else { continue }
-            let fields = updatedFields[ObjectIdentifier(row)] ?? nil
-            updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
+            let id = ObjectIdentifier(row)
+            let earlierValueChanges = valueChanges.count
+            updateRowWithPatch(row, itemSlot: itemSlot, fields: updatedFields[id] ?? nil, changed: changed)
+            if insertedRows.contains(id) { valueChanges.removeSubrange(earlierValueChanges...) }
         }
         if otherChanged {
             Element.withEach(e.children) { row in
