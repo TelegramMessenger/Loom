@@ -506,6 +506,20 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(xs, [200, 800])
     }
 
+    func testPathStrokePhaseMatchesRepeatedDashIntervals() throws {
+        func endpoints(_ pattern: [Double], _ phase: Double) throws -> [CGFloat] {
+            let dash = try XCTUnwrap(StrokeDash(pattern, phase: phase, scale: 1))
+            return try stroke("M0 0 H12", .null, dash: dash).compactMap { $0.1.last?.x }
+        }
+        XCTAssertEqual(try endpoints([4, 2], 1), [0, 3, 5, 9, 11, 12])
+        XCTAssertEqual(try endpoints([4, 2], 4), [2, 6, 8, 12])
+        XCTAssertEqual(try endpoints([4, 2], 5), [1, 5, 7, 11])
+        XCTAssertEqual(try endpoints([4, 2], -1), [1, 5, 7, 11])
+        XCTAssertEqual(try endpoints([4, 2], 13), [0, 3, 5, 9, 11, 12])
+        XCTAssertEqual(try endpoints([6, 0, 4, 8], 7), [0, 3, 11, 12])
+        XCTAssertEqual(try endpoints([0, 4], 2), [])
+    }
+
     func testPathStrokePhaseRestartsAtContoursAndPreservesCorners() throws {
         let dash = try XCTUnwrap(StrokeDash([10, 5], phase: 3, scale: 1))
         let parts = try stroke("M0 0 H4 V16 M30 0 H50", .null, dash: dash)
