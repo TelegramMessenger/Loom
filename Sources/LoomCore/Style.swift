@@ -355,7 +355,7 @@ public enum LoomFontFeatures {
         let tags: [String]
         switch v {
         case let .list(items): tags = items.compactMap { $0.asString }
-        case let .string(text): tags = text.split(separator: ",").map { String($0) }
+        case let .string(text): tags = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         default: tags = []
         }
         var valid: [String] = []
