@@ -7617,6 +7617,7 @@ public final class LoomRuntime {
                     middleRows[j - p] = row
                     let hinted = hasHeightHint(e) && !LazyEdit.same(row.locals[itemSlot], items[j]) ? hintedHeight(e, items[j]) : 0
                     middleHeights[j - p] = hinted > 0 ? hinted : e.rowHeights[i]
+                    if hinted > 0 { row.subtreeNeedsLayout = true }
                 }
             }
         }
