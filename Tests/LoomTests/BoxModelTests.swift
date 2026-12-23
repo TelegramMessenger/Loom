@@ -202,6 +202,30 @@ final class BoxModelTests: XCTestCase {
         }
     }
 
+    func testModifiersOfAGroupFollowTheState() throws {
+        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        state open = false
+        state log = []
+        component Details() { Group { Text("One"); Text("Two") } }
+        VStack {
+            Group { Text("Direct").id("text") }.hidden(!open).color(open ? "#FF0000" : "#0000FF").id("direct").onChange(of: open) { log.append(newValue) }
+            Details().hidden(!open).id("component")
+            for row in [1, 2] key row { Group { Text("Row") }.hidden(open == (row == 1)).id("row-\\(row)") }
+        }
+        """))
+        _ = rt.flush()
+        for open in [false, true, false] {
+            rt.set("open", .bool(open))
+            _ = rt.flush()
+            XCTAssertEqual(find(rt.root, "direct").style.hidden, !open)
+            XCTAssertEqual(find(rt.root, "component").style.hidden, !open)
+            XCTAssertEqual(find(rt.root, "row-1").style.hidden, open)
+            XCTAssertEqual(find(rt.root, "row-2").style.hidden, !open)
+            XCTAssertEqual(find(rt.root, "text").effectiveForeground, ColorRef(.string(open ? "#FF0000" : "#0000FF")))
+        }
+        XCTAssertEqual(rt.value(of: "log"), .list([.bool(true), .bool(false)]))
+    }
+
     func testPercentSizes() throws {
         let root = try layout("""
         VStack(spacing: 0, alignment: .leading) {

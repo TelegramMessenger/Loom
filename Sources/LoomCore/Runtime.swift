@@ -5979,7 +5979,7 @@ public final class LoomRuntime {
         var previousItems: [Value]? = nil
         var precomputedEdit: LazyEdit? = nil
         var wholeList = false
-        if own && e.kind != .group && e.kind != .forEach {
+        if own && e.kind != .forEach && (e.kind != .group || nodes[Int(e.node)].kind == .group) {
             updateProps(e, changed: changed, localsChanged: localsChanged)
         } else if own && e.kind == .forEach && reflectedItems == nil {
             let node = nodes[Int(e.node)]
