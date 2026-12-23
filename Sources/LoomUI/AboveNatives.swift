@@ -517,7 +517,7 @@ extension Renderer {
             p = q
         }
         let f = e.frame
-        if s.clip && !f.contains(p) { return false }
+        if s.clip || e.kind.isScroll, !f.contains(p) { return false }
         let inner = CGPoint(x: p.x - f.minX, y: p.y - f.minY)
         if e.children.contains(where: { paintedHit($0, inner) }) { return true }
         guard f.contains(p), LoomView.inHitShape(e, inner) else { return false }
