@@ -739,7 +739,7 @@ struct DocumentSymbols {
         for op in ["==", "!="] where trimmed.hasSuffix(op) {
             let lhs = trimmed.dropLast(op.count).trimmingCharacters(in: .whitespaces)
             let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
-            if let type = variableType(named: ident, at: dotPos) {
+            if !lhs.dropLast(ident.count).hasSuffix("."), let type = variableType(named: ident, at: dotPos) {
                 let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
                 if enums[clean] != nil { return clean }
             }
@@ -872,16 +872,37 @@ extension LoomCompletion {
         var lexer = Lexer(prefix)
         guard let tokens = try? lexer.tokens() else { return nil }
         var closers: [String] = []
-        for token in tokens {
+        var openConditionals = [0]
+        for (i, token) in tokens.enumerated() {
             switch token.kind {
-            case .symbol("("): closers.append(")")
-            case .symbol("["): closers.append("]")
-            case .symbol("{"): closers.append("}")
-            case .symbol(")"), .symbol("]"), .symbol("}"): if !closers.isEmpty { closers.removeLast() }
+            case .symbol("("), .symbol("["), .symbol("{"):
+                closers.append(token.kind == .symbol("(") ? ")" : token.kind == .symbol("[") ? "]" : "}")
+                openConditionals.append(0)
+            case .symbol(")"), .symbol("]"), .symbol("}"):
+                if !closers.isEmpty {
+                    closers.removeLast()
+                    openConditionals.removeLast()
+                }
+            case .symbol("?") where i + 1 < tokens.count && startsConditionalValue(tokens[i + 1], after: token):
+                openConditionals[openConditionals.count - 1] += 1
+            case .symbol(":"):
+                openConditionals[openConditionals.count - 1] = max(0, openConditionals[openConditionals.count - 1] - 1)
             default: break
             }
         }
-        return complete(prefix + closers.reversed().joined())
+        let end = closers.reversed().joined()
+        if let typed = complete(prefix + end) { return typed }
+        guard let open = openConditionals.last, open > 0 else { return nil }
+        return complete(prefix + String(repeating: " : nil", count: open) + end)
+    }
+
+    private static func startsConditionalValue(_ token: Token, after question: Token) -> Bool {
+        switch token.kind {
+        case .ident: return token.loc.line == question.loc.line
+        case .number, .string: return true
+        case let .symbol(symbol): return [".", "(", "[", "-", "!"].contains(symbol)
+        case .eof: return false
+        }
     }
 
     private static func importTokens(_ symbols: DocumentSymbols) -> [Token] {
