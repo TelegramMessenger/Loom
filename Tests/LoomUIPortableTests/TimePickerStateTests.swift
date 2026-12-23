@@ -41,11 +41,19 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertEqual(state.time.hours, 23)
     }
 
-    func testAZeroIsReplacedByTheNextDigit() {
-        var state = editing(LoomTimeValue(hours: 12, minutes: 0))
-        type([0, 4], in: &state)
-        XCTAssertEqual(state.time.hours, 4)
-        XCTAssertEqual(state.focusedField, 0)
+    func testALeadingZeroIsTheFirstDigitOfAField() {
+        for (digits, time) in [
+            ([0, 9, 3, 0], LoomTimeValue(hours: 9, minutes: 30)), ([0, 8, 0, 5], LoomTimeValue(hours: 8, minutes: 5)),
+            ([0, 0, 1, 5], LoomTimeValue(hours: 0, minutes: 15)), ([1, 0, 0, 0], LoomTimeValue(hours: 10, minutes: 0)),
+        ] {
+            var state = editing(LoomTimeValue(hours: 12, minutes: 45))
+            type(digits, in: &state)
+            XCTAssertEqual(state.time, time)
+            XCTAssertEqual(state.focusedField, 0)
+        }
+        var state = editing(LoomTimeValue(hours: 12, minutes: 45, seconds: 50))
+        type([0, 9, 0, 5, 0, 7], in: &state)
+        XCTAssertEqual(state.time, LoomTimeValue(hours: 9, minutes: 5, seconds: 7))
     }
 
     func testATimeFromTheHostStartsANewEntryOnlyInTheEditedField() {
