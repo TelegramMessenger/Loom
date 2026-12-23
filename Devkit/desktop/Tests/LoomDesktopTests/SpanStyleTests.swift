@@ -20,4 +20,11 @@ final class SpanStyleTests: XCTestCase {
         XCTAssertEqual(faces.map(\.size), [24, 24, 24, 11])
         XCTAssertEqual(faces.map(\.weight), ["medium", "medium", "bold", "regular"].map(Palette.weight))
     }
+
+    func testCodeIsOnePointSmallerThanItsText() throws {
+        let faces = try faces("Text(\"Run `npm i` now\").markdown(.rich).font(size: 20)")
+        XCTAssertEqual(faces.map(\.size), [20, 19, 20])
+        XCTAssertEqual(faces.map(\.family), [Palette.system, Palette.monospaced, Palette.system])
+        XCTAssertEqual(try self.faces("Text { Span(\"a\").code(); Span(\"b\").code().fontSize(9); Span(\"c\").monospaced() }").map(\.size), [12, 9, 13])
+    }
 }

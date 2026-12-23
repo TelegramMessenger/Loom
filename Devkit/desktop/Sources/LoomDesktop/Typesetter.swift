@@ -310,6 +310,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if let size = run.size { font.size = CGFloat(size) }
             if let weight = run.weight { font.weight = weight }
             if run.mono || run.code { font.monospaced = true }
+            if run.code, run.size == nil { font.size = CGFloat(max(1, palette.face(font).size - 1)) }
             var face = palette.face(font)
             if run.rounded { face.family = Palette.rounded }
             var span = Span(text: piece, face: face, flags: flags, ink: base, kern: run.kern ?? kern)
