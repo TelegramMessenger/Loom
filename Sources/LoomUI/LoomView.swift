@@ -497,8 +497,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var firedOnPress = false
     private(set) weak var hovered: Element?
     private weak var hoveredSegments: SegmentsLayer?
-    private weak var hoverHandler: Element?
-    private var lastHoverPoint: CGPoint = .zero
+    private let hoverHandler = LoomHoverHandler()
     private weak var scrubHover: Element?
     private var scrubHoverValue: Double?
     var dropSession: LoomDropSession?
@@ -3635,30 +3634,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func updateHoverHandler(_ p: CGPoint?, scrolled scroll: Element? = nil) {
         let found = p.flatMap { hit(runtime.root, $0, { $0.style.onHover != nil && !$0.style.disabled }) }
-        let e = found?.0
-        guard hoverHandler !== e else {
-            if let e, let local = found?.1, e.style.hoverPoint, scroll == nil || local != lastHoverPoint, let action = e.style.onHover {
-                runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, local))
-            }
-            return
-        }
-        if let old = hoverHandler, let action = old.style.onHover {
-            hoverHandler = scroll == nil ? e : nil
-            runtime.perform(action: action, on: old, arguments: hoverArguments(old, false, p.map { hoverLocal(old, $0) }))
-            if let scroll {
-                if hoverHandler == nil { refreshHover(scrolled: scroll) }
-                return
-            }
-        } else {
-            hoverHandler = e
-        }
-        if let e = e, let action = e.style.onHover { runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, found?.1)) }
-    }
-
-    private func hoverArguments(_ e: Element, _ hovering: Bool, _ local: CGPoint?) -> [Value] {
-        guard e.style.hoverPoint else { return [.bool(hovering)] }
-        if let local { lastHoverPoint = local }
-        return [.bool(hovering), .double(Double(lastHoverPoint.x)), .double(Double(lastHoverPoint.y))]
+        hoverHandler.update(found.map { ($0.0, $0.1) }, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
+                            perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } })
     }
 
     private func hoverLocal(_ e: Element, _ p: CGPoint) -> CGPoint {

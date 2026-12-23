@@ -34,8 +34,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var updates: [String: Value]
     private(set) var size: CGSize
     private var pointer: CGPoint?
-    private var hoverTarget: Element?
-    private var lastHoverPoint = CGPoint.zero
+    private let hoverHandler = LoomHoverHandler(keepsElement: true)
     private weak var pressedSpoiler: Element?
     private var pressedLink: (Element, String)?
     var files: [String] = []
@@ -381,7 +380,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             exitChild(at: nil)
             hoverAfterScroll(childPointer)
         } else if let pointer {
-            if rowsChanged || hoverTarget.map(hoverUnavailable) == true { hoverAfterScroll(pointer) }
+            if rowsChanged || hoverHandler.element.map(hoverUnavailable) == true { hoverAfterScroll(pointer) }
         }
         if let child = pressedChild, !nested.values.contains(where: { $0 === child }) {
             child.cancelReorder()
@@ -405,7 +404,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
 
     private var keptElements: [Element] {
-        [painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, painter.stepChoice?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements + scrollActions.keptTargets
+        [painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, painter.stepChoice?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements + scrollActions.keptTargets
     }
 
     func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
@@ -562,7 +561,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    private func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil) {
+    private func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause = .content) {
         pointer = point
         let p = showBar(at: point) ? nil : point
         var tooltipHit: (element: Element, local: CGPoint)?
@@ -584,22 +583,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.hovered = top?.element
         if let top, [.chart, .pieChart].contains(top.element.kind) { painter.chartPointer = top.local }
         let found = hoverHit.flatMap { !isBusy($0.element) ? $0 : nil }
-        func arguments(_ on: Bool, _ e: Element, _ at: CGPoint?) -> [Value] {
-            guard e.style.hoverPoint else { return [.bool(on)] }
-            if let at {
-                lastHoverPoint = at
-            } else if let point = p ?? leavingAt, LoomLazyAnchor.isAttached(e, in: runtime), let local = window(e).inverse?.apply(point) {
-                lastHoverPoint = local
-            }
-            return [.bool(on), .double(Double(lastHoverPoint.x)), .double(Double(lastHoverPoint.y))]
-        }
-        if found?.element === hoverTarget {
-            if let found, found.element.style.hoverPoint, let action = found.element.style.onHover { runtime.perform(action: action, on: found.element, arguments: arguments(true, found.element, found.local)) }
-        } else {
-            if let old = hoverTarget, let action = old.style.onHover { runtime.perform(action: action, on: old, arguments: arguments(false, old, nil)) }
-            if let found, let action = found.element.style.onHover { runtime.perform(action: action, on: found.element, arguments: arguments(true, found.element, found.local)) }
-            hoverTarget = found?.element
-        }
+        hoverHandler.update(found, cause: cause, leavingAt: { old in
+            guard let point = p ?? leavingAt, LoomLazyAnchor.isAttached(old, in: runtime) else { return nil }
+            return window(old).inverse?.apply(point)
+        }, perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if point != nil { hover(point) } })
         loom_host_redraw()
     }
 
@@ -772,7 +759,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else if let e = painter.pressed {
             painter.leftPress = hit(p) { $0 === e } == nil ? e : nil
         }
-        hover(p)
+        hover(p, cause: .move)
     }
 
     var reorder: Reorder? { painter.reorder }
