@@ -1,113 +1,7 @@
-import AppKit
+import Foundation
 import LoomCore
-
-struct LoomShaderTextureSpec: Equatable {
-    enum Source: Equatable {
-        case asset(String)
-        case noise(UInt32, Int, Int)
-        case element(String)
-        case glyphs(LoomGlyphAtlasSpec)
-        case values([Float], Int, Int)
-    }
-
-    let source: Source
-    let wrap: MTLSamplerAddressMode
-    var filter: MTLSamplerMinMagFilter
-    var mipmapped = false
-    var columns = 1
-    var rows = 1
-
-    init?(_ value: Value) {
-        guard case let .record(fields) = value else { return nil }
-        if let grid = fields["grid"] {
-            guard let list = grid.asList, list.count == 2,
-                  let c = list[0].asDouble.flatMap(Int.init(exactly:)), let r = list[1].asDouble.flatMap(Int.init(exactly:)),
-                  (1...256).contains(c), (1...256).contains(r) else { return nil }
-            columns = c
-            rows = r
-        }
-        switch fields["wrap"]?.asString ?? "clamp" {
-        case "clamp": wrap = .clampToEdge
-        case "repeat": wrap = .repeat
-        case "mirror": wrap = .mirrorRepeat
-        case "zero": wrap = .clampToZero
-        default: return nil
-        }
-        switch fields["filter"]?.asString ?? "linear" {
-        case "linear": filter = .linear
-        case "nearest": filter = .nearest
-        case "trilinear":
-            filter = .linear
-            mipmapped = true
-        default: return nil
-        }
-        if fields["glyphs"] != nil {
-            guard !mipmapped, fields["asset"] == nil, fields["noise"] == nil, fields["element"] == nil, fields["grid"] == nil, let glyphs = LoomGlyphAtlasSpec(fields) else { return nil }
-            source = .glyphs(glyphs)
-            return
-        }
-        if let values = fields["values"] {
-            guard !mipmapped, fields["asset"] == nil, fields["noise"] == nil, fields["element"] == nil, fields["grid"] == nil,
-                  let list = values.asList, let width = fields["width"]?.asDouble.flatMap(Int.init(exactly:)),
-                  let height = fields["height"]?.asDouble.flatMap(Int.init(exactly:)),
-                  Self.valid(width, height), width * height <= 65_536, list.count == width * height else { return nil }
-            var numbers: [Float] = []
-            numbers.reserveCapacity(list.count)
-            for item in list {
-                guard let number = item.asDouble, number.isFinite else { return nil }
-                numbers.append(Float(number))
-            }
-            source = .values(numbers, width, height)
-            filter = .nearest
-            return
-        }
-        switch (fields["asset"], fields["noise"], fields["element"]) {
-        case let (.string(name)?, nil, nil) where !name.isEmpty && name.utf8.count <= 200:
-            source = .asset(name)
-        case let (nil, nil, .string(id)?) where !id.isEmpty && id.utf8.count <= 200:
-            source = .element(id)
-        case let (nil, seed?, nil):
-            guard !mipmapped, let seed = seed.asDouble.flatMap(UInt32.init(exactly:)),
-                  let width = fields["width"]?.asDouble.flatMap(Int.init(exactly:)),
-                  let height = fields["height"]?.asDouble.flatMap(Int.init(exactly:)),
-                  Self.valid(width, height) else { return nil }
-            source = .noise(seed, width, height)
-        default: return nil
-        }
-    }
-
-    static func valid(_ width: Int, _ height: Int) -> Bool {
-        LoomTexturePixels.validShaderSize(width, height)
-    }
-
-    static func list(_ value: Value) -> [Self]? {
-        guard case let .list(list) = value, list.count <= 2 else { return nil }
-        let specs = list.compactMap(Self.init)
-        return specs.count == list.count ? specs : nil
-    }
-}
-
-final class LoomTextureReservation {
-    private static let lock = NSLock()
-    private(set) static var allocated = 0
-    private let bytes: Int
-
-    init?(width: Int, height: Int, mipmapped: Bool = false) {
-        guard LoomShaderTextureSpec.valid(width, height) else { return nil }
-        let cost = width * height * (mipmapped ? 16 : 12) / 3
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        guard Self.allocated + cost <= 32 << 20 else { return nil }
-        Self.allocated += cost
-        bytes = cost
-    }
-
-    deinit {
-        Self.lock.lock()
-        Self.allocated -= bytes
-        Self.lock.unlock()
-    }
-}
+import LoomCoreAnimationCA
+import LoomGeometry
 
 final class LoomShaderTexture: LoomShaderAtlas {
     let texture: MTLTexture
@@ -240,14 +134,10 @@ final class LoomShaderTextures {
                 width = made.pixelWidth
                 height = made.pixelHeight
                 signature.combine(atlasKey)
-            case let .noise(seed, w, h):
+            case let .noise(_, w, h), let .values(_, w, h):
+                guard !slot.preparing, slot.signature == nil else { continue }
                 width = w
                 height = h
-                signature.combine(seed)
-            case let .values(numbers, w, h):
-                width = w
-                height = h
-                signature.combine(numbers)
             case let .asset(name):
                 guard let asset = renderer.theme.images?(name) else { clear(slot); continue }
                 width = asset.width
@@ -351,8 +241,8 @@ final class LoomShaderTextures {
     private static func sharedKey(_ signature: Int, _ spec: LoomShaderTextureSpec) -> Int {
         var h = Hasher()
         h.combine(signature)
-        h.combine(spec.wrap.rawValue)
-        h.combine(spec.filter.rawValue)
+        h.combine(spec.wrap)
+        h.combine(spec.filter)
         h.combine(spec.mipmapped)
         h.combine(spec.columns)
         h.combine(spec.rows)
@@ -425,56 +315,50 @@ final class LoomShaderTextures {
 
     private static func sampler(_ spec: LoomShaderTextureSpec, device: MTLDevice) -> MTLSamplerState? {
         let descriptor = MTLSamplerDescriptor()
-        descriptor.sAddressMode = spec.wrap
-        descriptor.tAddressMode = spec.wrap
-        descriptor.minFilter = spec.filter
-        descriptor.magFilter = spec.filter
+        switch spec.wrap {
+        case .clamp: descriptor.sAddressMode = .clampToEdge
+        case .repeat: descriptor.sAddressMode = .repeat
+        case .mirror: descriptor.sAddressMode = .mirrorRepeat
+        case .zero: descriptor.sAddressMode = .clampToZero
+        }
+        descriptor.tAddressMode = descriptor.sAddressMode
+        descriptor.minFilter = spec.filter == .nearest ? .nearest : .linear
+        descriptor.magFilter = descriptor.minFilter
         if spec.mipmapped { descriptor.mipFilter = .linear }
         return device.makeSamplerState(descriptor: descriptor)
     }
 
     private static func make(_ spec: LoomShaderTextureSpec, image rawImage: CGImage?, layout: LoomGlyphAtlasLayout?, width: Int, height: Int, device: MTLDevice, reservation: LoomTextureReservation) -> LoomShaderTexture? {
-        let image = layout.flatMap { $0.render() } ?? rawImage
         guard let sampler = sampler(spec, device: device) else { return nil }
-        let format: MTLPixelFormat
-        let bytes: [UInt8]
-        let stride: Int
+        func makeTexture(_ format: MTLPixelFormat) -> MTLTexture? {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: spec.mipmapped)
+            d.usage = .shaderRead
+            d.storageMode = device.loomUnifiedMemory ? .shared : .managed
+            return device.makeTexture(descriptor: d)
+        }
+
+        let region = MTLRegionMake2D(0, 0, width, height)
+        let texture: MTLTexture
         switch spec.source {
         case let .noise(seed, _, _):
-            format = .r8Unorm
-            stride = width
-            var rng = seed
-            bytes = (0..<(width * height)).map { _ in
-                rng = rng &* 1664525 &+ 1013904223
-                return UInt8(rng >> 24)
-            }
+            guard let made = makeTexture(.r8Unorm) else { return nil }
+            texture = made
+            let bytes = LoomShaderTextureSpec.noise(seed: seed, count: width * height)
+            texture.replace(region: region, mipmapLevel: 0, withBytes: bytes, bytesPerRow: width)
         case let .values(numbers, _, _):
-            format = .r32Float
-            stride = width * 4
-            var packed: [UInt8] = []
-            packed.reserveCapacity(numbers.count * 4)
-            for number in numbers {
-                let bits = number.bitPattern
-                packed.append(UInt8(truncatingIfNeeded: bits))
-                packed.append(UInt8(truncatingIfNeeded: bits >> 8))
-                packed.append(UInt8(truncatingIfNeeded: bits >> 16))
-                packed.append(UInt8(truncatingIfNeeded: bits >> 24))
-            }
-            bytes = packed
+            guard let made = makeTexture(.r32Float) else { return nil }
+            texture = made
+            texture.replace(region: region, mipmapLevel: 0, withBytes: numbers, bytesPerRow: width * MemoryLayout<Float>.stride)
         case .asset, .element, .glyphs:
-            format = .bgra8Unorm
-            guard let image, let ctx = LoomShaderState.context(width, height) else { return nil }
+            guard let image = layout?.render() ?? rawImage, let ctx = LoomShaderState.context(width, height) else { return nil }
             ctx.setBlendMode(.copy)
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            guard let raster = ctx.makeImage(), let data = raster.dataProvider?.data, CFDataGetLength(data) == raster.bytesPerRow * height else { return nil }
-            stride = raster.bytesPerRow
-            bytes = Array(data as Data)
+            guard let raster = ctx.makeImage(), let data = raster.dataProvider?.data, CFDataGetLength(data) == raster.bytesPerRow * height,
+                  let made = makeTexture(.bgra8Unorm) else { return nil }
+            texture = made
+            let bytes = Array(data as Data)
+            texture.replace(region: region, mipmapLevel: 0, withBytes: bytes, bytesPerRow: raster.bytesPerRow)
         }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: spec.mipmapped)
-        d.usage = .shaderRead
-        d.storageMode = device.loomUnifiedMemory ? .shared : .managed
-        guard let texture = device.makeTexture(descriptor: d) else { return nil }
-        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes, bytesPerRow: stride)
         if spec.mipmapped, texture.mipmapLevelCount > 1 {
             guard let queue = LoomShaders.shared.queue, let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
             blit.generateMipmaps(for: texture)
