@@ -833,6 +833,7 @@ mod tests {
     }
 
     fn pressed(strokes: &[&'static str], is_held: bool) -> Vec<Vec<Received>> {
+        let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         PASTE.set(Some(paste));
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
@@ -989,6 +990,7 @@ mod tests {
             LIFTS.set(LIFTS.get() + 1);
             false
         }
+        let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
@@ -1033,6 +1035,7 @@ mod tests {
         extern "C" fn count() {
             COUNT.set(COUNT.get() + 1);
         }
+        let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scroll, key);
         super::super::idle::loom_input_observe(count);
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
