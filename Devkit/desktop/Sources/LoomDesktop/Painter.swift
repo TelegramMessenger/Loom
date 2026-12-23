@@ -100,6 +100,7 @@ final class Painter {
         if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
+        made.checkmark = (kept as? Look)?.checkmark
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -607,7 +608,9 @@ final class Painter {
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
         case .text: text(e, look, c, inner)
-        case .image: picture(e, look, c, inner, s.clip ? radii : Radii())
+        case .image:
+            picture(e, look, c, inner, s.clip ? radii : Radii())
+            if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
         case .svg:
             if let vector = s.vector { c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint)) }
         case .media: media(e, c, inner, radii)
