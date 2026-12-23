@@ -101,7 +101,7 @@ final class LoomGlassWaveAtlas {
 }
 
 final class LoomGlassWaveBackdrop {
-    static let sourceName = "loom.glassWave.displacement"
+    static let sourceName = LoomGlassWaveRuntimePlan.sourceName
     let container = LoomShaderSource()
     let backdrop: CALayer
     let mask = LoomShaderSource()
@@ -171,7 +171,7 @@ final class LoomGlassWaveMask {
 }
 
 final class GlassWaveLayer: LoomLayer {
-    static let colorDuration = 0.3
+    static let colorDuration = LoomGlassWaveRuntimePlan.colorDuration
     static var isActive: () -> Bool = { NSApp?.isActive ?? false }
     static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -234,8 +234,13 @@ final class GlassWaveLayer: LoomLayer {
 
     private var mode: LoomGlassWaveMode { spec.flat ? .flat : backdrop != nil ? .glass : .plain }
     private var animates: Bool {
-        guard !spec.flat, !Self.reducesMotion() else { return false }
-        return disc.map { !$0.settled } ?? (spec.animated && Self.isActive())
+        LoomGlassWaveRuntimePlan.shouldAnimateWave(
+            isFlat: spec.flat,
+            reducesMotion: Self.reducesMotion(),
+            discSettled: disc?.settled,
+            specAnimated: spec.animated,
+            appActive: Self.isActive()
+        )
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -269,9 +274,15 @@ final class GlassWaveLayer: LoomLayer {
         }
         let recolored = colors != palette
         if recolored {
-            let animated = !palette.isEmpty && visible && !Self.reducesMotion() && frameDriver != nil
+            let animated = LoomGlassWaveRuntimePlan.shouldFadePalette(
+                hadPalette: !palette.isEmpty,
+                visible: visible,
+                reducesMotion: Self.reducesMotion(),
+                hasDriver: frameDriver != nil,
+                hadShown: !shown.isEmpty
+            )
             palette = colors
-            fade = animated && !shown.isEmpty ? (shown, 0) : nil
+            fade = animated ? (shown, 0) : nil
         }
         refreshFrames()
         if changed || recolored { redraw() }

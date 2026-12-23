@@ -1,6 +1,7 @@
 import Foundation
 import LoomCore
 import LoomCoreAnimation
+import LoomGeometry
 
 struct ModalMorphCorners<T> {
     var bottomLeft: T

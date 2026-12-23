@@ -921,7 +921,12 @@ struct Parser {
         try enter()
         defer { depth -= 1 }
         if consume("!") { return .unary(.not, try unary()) }
-        if consume("-") { return .unary(.neg, try unary()) }
+        if consume("-") {
+            let isMinimumMagnitude = tok.integerMagnitude == Int.min.magnitude
+            let operand = try unary()
+            if isMinimumMagnitude, case .literal(.double) = operand { return .literal(.int(.min)) }
+            return .unary(.neg, operand)
+        }
         if let l = consumeIdentifier("await") { return try awaitExpression(l) }
         return try postfix(try primary())
     }
@@ -1037,9 +1042,9 @@ struct Parser {
         let (form, l) = primaryForm()
         switch form {
         case let .number(v, isInt):
-            let exact = tok.integer
+            let magnitude = tok.integerMagnitude
             next()
-            if isInt, let exact { return .literal(.int(exact)) }
+            if let magnitude, let exact = Int(exactly: magnitude) { return .literal(.int(exact)) }
             return .literal(isInt && v < 9e15 ? .int(Int(v)) : .double(v))
         case let .string(s): return try stringLiteral(s, l)
         case .qualifiedCall: return try qualifiedCallExpression(l)

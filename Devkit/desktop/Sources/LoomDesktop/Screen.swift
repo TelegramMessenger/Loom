@@ -72,6 +72,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var swipePress = false
     private var shown = false
     private var drawing = false
+    private weak var frameRoot: Screen?
+    private var frameNumber: UInt64 = 0
     private(set) var scale = 1.0
     let themeListeners = ThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
@@ -222,6 +224,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
 
     func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = Canvas()) {
+        frame(size, scale: scale, time: time, on: canvas, rootScreen: self, number: frameNumber &+ 1)
+    }
+
+    private func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, rootScreen: Screen, number: UInt64) {
+        let resumingFrames = frameRoot !== rootScreen || number &- frameNumber > 1
+        frameRoot = rootScreen
+        frameNumber = number
         if size != self.size || !shown { resized?(size) }
         self.size = size
         shown = true
@@ -232,8 +241,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             themeListeners.notify()
         }
         nested = [:]
-        painter.embed = embedded.map { find in { [weak self] name, element, canvas, rect, radii in
-            guard let self, let child = find(name) else { return false }
+        painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
+            guard let self, let rootScreen, let child = find(name) else { return false }
             self.nested[name] = child
             child.parent = self
             child.hostElement = element
@@ -242,11 +251,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
                 inner.t = child.placement
-                child.frame(rect.size, scale: scale, time: time, on: inner)
+                child.frame(rect.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
             }
             return true
         } }
-        clock.advance(to: time)
+        clock.advance(to: time, resumingFrames: resumingFrames)
         type.spoilers.time = time
         type.sweep()
         session.engine.scale = CGFloat(scale)
@@ -1367,13 +1376,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let s = e.style, f = fraction(e, at: local), value = s.minValue + f * (s.maxValue - s.minValue)
         if SeekBar.takes(e) {
-            if let hovered = scrubHover, hovered.element === e, hovered.value != value {
-                scrubHover = (e, value)
-                scrub(e, "hover", value)
+            let preview = scrubValue(e, at: local, trackFraction: f)
+            if let hovered = scrubHover, hovered.element === e, hovered.value != preview {
+                scrubHover = (e, preview)
+                scrub(e, "hover", preview)
             }
             if SeekBar.isLive(e) { return change(e, .double(value)) }
             painter.scrub = (e, f)
-            scrub(e, "move", value)
+            scrub(e, "move", preview)
             loom_host_redraw()
         } else if Painter.KnobSlider(e) != nil {
             change(e, .double(value))
@@ -1395,6 +1405,18 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             fraction = (local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16)
         }
         return max(0, min(1, Double(fraction)))
+    }
+
+    private func scrubValue(_ e: Element, at local: CGPoint, trackFraction: Double) -> Double {
+        let fraction: Double
+        if SeekBar.usesControlWidth(e) {
+            let width = e.frame.width
+            fraction = width > 0 ? Double(max(0, min(1, local.x / width))) : 0
+        } else {
+            fraction = trackFraction
+        }
+        let s = e.style
+        return s.minValue + fraction * (s.maxValue - s.minValue)
     }
 
     private func scrub(_ e: Element, _ phase: String, _ value: Double?) {
@@ -1437,7 +1459,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             scrub(old.element, "hover", nil)
         }
         guard let (e, local) = found else { return }
-        let value = e.style.minValue + fraction(e, at: local) * (e.style.maxValue - e.style.minValue)
+        let value = scrubValue(e, at: local, trackFraction: fraction(e, at: local))
         guard scrubHover?.value != value else { return }
         scrubHover = (e, value)
         scrub(e, "hover", value)
@@ -1567,15 +1589,19 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if painter.swipes.tracks, swipe(p, dx: dx, dy: dy, precise: precise) { return true }
         var topHit: (element: Element, local: CGPoint)?
         var actionHit: (element: Element, local: CGPoint)?
-        var containerHit: (element: Element, local: CGPoint)?
-        var fieldHit: (element: Element, local: CGPoint)?
+        var container: Element?
+        var input: Element?
+        func collectTargets(_ e: Element, _: CGPoint) -> Bool {
+            if container == nil, e.kind == .scroll || e.kind == .hscroll { container = e }
+            if input == nil, Field.takes(e) { input = e }
+            return container != nil && input != nil
+        }
         let needsTop = runtime.hasSwallowsScroll
         _ = hit(runtime.root, p) { e, local in
             if needsTop, topHit == nil { topHit = (e, local) }
             if actionHit == nil, e.style.onScroll != nil && !e.style.disabled { actionHit = (e, local) }
-            if containerHit == nil, e.kind == .scroll || e.kind == .hscroll { containerHit = (e, local) }
-            if fieldHit == nil, Field.takes(e) { fieldHit = (e, local) }
-            return (!needsTop || topHit != nil) && actionHit != nil && containerHit != nil && fieldHit != nil
+            let found = collectTargets(e, local)
+            return (!needsTop || topHit != nil) && actionHit != nil && found
         }
         let handler = actionHit.flatMap { isBusy($0.element) ? nil : $0 }
         let top = topHit.flatMap { isBusy($0.element) ? nil : $0.element }
@@ -1599,10 +1625,17 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             hoverAfterScroll(p)
             return true
         }
+        let row = painter.swipes.open?.element
+        let offset = row.map(painter.swipes.offset)
         if swipe(p, dx: dx, dy: dy, precise: precise) { return true }
+        if let row, offset != painter.swipes.offset(row) {
+            container = nil
+            input = nil
+            _ = hit(runtime.root, p, collectTargets)
+        }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
-        var node = containerHit?.element
+        var node = container
         while let e = node {
             if e.kind == .scroll {
                 let id = String(describing: ObjectIdentifier(e))
@@ -1617,7 +1650,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             node = e.parent
         }
-        let firstField = fieldHit.flatMap { !isBusy($0.element) ? $0.element : nil }
+        let firstField = input.flatMap { !isBusy($0) ? $0 : nil }
         let editor = painter.field.flatMap { field in
             field.element.flatMap { e -> (field: Field, id: String, overflow: Double)? in
                 guard Field.multiline(e), firstField === e else { return nil }

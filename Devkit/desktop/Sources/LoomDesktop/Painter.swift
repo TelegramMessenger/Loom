@@ -264,13 +264,15 @@ final class Painter {
     private func paint(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         let paintBorder: (() -> Void)?
+        var surface = c
+        surface.blend = look.blend
         switch look.surface {
-        case _ where shown != nil: paintBorder = box(e, c, bounds, radii, shown, resting: resting, in: visible)
+        case _ where shown != nil: paintBorder = box(e, surface, bounds, radii, shown, resting: resting, in: visible)
         case .none: paintBorder = nil
         case let .plain(ink, border, line):
-            c.fill(bounds, radii, ink)
+            surface.fill(bounds, radii, ink)
             paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
-        case .custom: paintBorder = box(e, c, bounds, radii, resting: resting, in: visible)
+        case .custom: paintBorder = box(e, surface, bounds, radii, resting: resting, in: visible)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible) }
         if look.hasParticleOverlay {
