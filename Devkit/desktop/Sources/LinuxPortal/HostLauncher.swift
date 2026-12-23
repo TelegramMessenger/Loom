@@ -13,6 +13,12 @@ enum HostLauncher {
         return badge
     }
 
+    static func identifyWindows() { loom_host_identify(windowID(desktopFile())) }
+
+    static func windowID(_ desktopFile: String) -> String {
+        desktopFile.hasSuffix(".desktop") ? String(desktopFile.dropLast(".desktop".count)) : desktopFile
+    }
+
     static func desktopFile(environment: [String: String] = ProcessInfo.processInfo.environment, process: Int32 = ProcessInfo.processInfo.processIdentifier) -> String {
         if let id = environment["FLATPAK_ID"], !id.isEmpty { return id + ".desktop" }
         if let path = environment["GIO_LAUNCHED_DESKTOP_FILE"], !path.isEmpty, environment["GIO_LAUNCHED_DESKTOP_FILE_PID"] == String(process) {

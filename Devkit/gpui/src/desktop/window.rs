@@ -60,6 +60,7 @@ enum GlideFrame {
 }
 
 thread_local! {
+    static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: Cell<Option<extern "C" fn(bool, bool)>> = const { Cell::new(None) };
@@ -670,6 +671,20 @@ pub fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
 }
 
 #[ffi_export]
+pub fn loom_host_identify(app: char_p::Ref<'_>) {
+    IDENTITY.set(Some(app.to_string()).filter(|app| !app.is_empty()));
+}
+
+fn window_options(title: String, bounds: Bounds<Pixels>) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        app_id: IDENTITY.with_borrow(Clone::clone),
+        ..Default::default()
+    }
+}
+
+#[ffi_export]
 pub fn loom_host_run(
     title: char_p::Ref<'_>,
     width: f32,
@@ -701,11 +716,7 @@ pub fn loom_host_run(
             #[cfg(target_os = "linux")]
             super::keyboard::watch(cx);
             super::idle::watch(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
-                titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
-                ..Default::default()
-            };
+            let options = window_options(title, Bounds::centered(None, extent, cx));
             let window = cx.open_window(options, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
@@ -1089,6 +1100,17 @@ pub fn loom_host_quit() {
 mod tests {
     use super::*;
     use gpui::{TestAppContext, TestDispatcher};
+
+    #[test]
+    fn a_window_carries_the_id_of_its_app() {
+        let app = || window_options("Chats".into(), Bounds::default()).app_id;
+        assert_eq!(app(), None);
+        loom_host_identify(c"org.telegram.desktop".into());
+        assert_eq!(app().as_deref(), Some("org.telegram.desktop"));
+        assert_eq!(app().as_deref(), Some("org.telegram.desktop"));
+        loom_host_identify(c"".into());
+        assert_eq!(app(), None);
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {

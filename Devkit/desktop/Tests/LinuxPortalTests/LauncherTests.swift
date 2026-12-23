@@ -55,6 +55,12 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(file("/tmp/applications/work/Telegram.desktop"), "Telegram.desktop")
     }
 
+    func testWindowsAreNamedAfterTheDesktopFile() {
+        XCTAssertEqual(HostLauncher.windowID("telegram.desktop"), "telegram")
+        XCTAssertEqual(HostLauncher.windowID("org.telegram.desktop.desktop"), "org.telegram.desktop")
+        XCTAssertEqual(HostLauncher.windowID("chat"), "chat")
+    }
+
     func testTheCountOnTheSessionBus() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_LAUNCHER_SMOKE"] == "1")
         XCTAssertTrue(LinuxPlatform.install())

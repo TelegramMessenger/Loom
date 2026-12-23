@@ -83,6 +83,7 @@ public final class LinuxPlatform: PlatformServicing {
         let media = HostMediaBus.connect()
         let status = HostStatusBus.connect()
         let launcher = HostLauncher.connect()
+        HostLauncher.identifyWindows()
         let secrets = HostSecretBus.connect()
         let keyboard = HostKeyboard.connect()
         let previewer = HostPreviewer.connect()

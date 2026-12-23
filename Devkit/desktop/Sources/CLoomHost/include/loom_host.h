@@ -252,6 +252,7 @@ static inline bool loom_pixels_draw(const uint8_t *_Nonnull data, size_t length,
     return length > 0 && loom_pixels_paint((LoomPixels){data, length}, width, x, y, w, h, ix, iy, iw, ih, tl, tr, br, bl, opacity);
 }
 
+void loom_host_identify(const char *_Nonnull app);
 bool loom_host_run(const char *_Nonnull title, float width, float height,
                    void (*_Nonnull frame)(float width, float height, float scale, double time),
                    void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),
