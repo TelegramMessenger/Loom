@@ -64,7 +64,7 @@ extension LoomElementIndex {
             if row["tappable"] as? Bool == true && row["disabled"] == nil && min(f.width, f.height) < 24 {
                 flag("target", i, "\(f.width) × \(f.height) pt")
             }
-            if let gap = (layout["spacing"] as? NSNumber)?.doubleValue, !spacing.contains(where: { Double($0) == gap }) {
+            if let gap = LoomElementDiff.number(layout["spacing"])?.doubleValue, !spacing.contains(where: { Double($0) == gap }) {
                 flag("spacing", i, "\(gap) pt")
             }
             guard ["vstack", "hstack"].contains(kind), let group = children[i] else { continue }
@@ -78,11 +78,5 @@ extension LoomElementIndex {
         }
         if let last = rows.indices.last, rows[last]["more"] as? Bool == true { flag("incomplete", last, "Inspection limit reached") }
         return issues
-    }
-}
-
-extension LoomView {
-    @_spi(LoomTools) public func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
-        LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
     }
 }
