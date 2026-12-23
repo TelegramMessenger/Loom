@@ -688,6 +688,17 @@ struct DocumentSymbols {
                 if enums[candidate] != nil { return candidate }
             }
         }
+        if trimmed.hasSuffix("=") {
+            let target = trimmed.dropLast()
+            if let last = target.last, !"=!<>+-*/".contains(last) {
+                let lhs = target.trimmingCharacters(in: .whitespaces)
+                let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
+                if !lhs.dropLast(ident.count).hasSuffix("."), let type = variableType(named: ident, at: dotPos) {
+                    let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
+                    if enums[clean] != nil { return clean }
+                }
+            }
+        }
         for op in ["==", "!="] {
             if let range = trimmed.range(of: op, options: .backwards) {
                 let lhs = trimmed[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
