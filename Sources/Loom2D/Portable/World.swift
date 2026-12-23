@@ -1536,8 +1536,9 @@ public final class P2World {
             let xf = sims[sh.body].transform
             var pt = P2Vertices()
             pt[0] = p
-            let d = P2Distance.distance(worldPoly(s, xf), Int(sh.count), pt, 1)
-            if d.distance <= sh.radius {
+            let poly = worldPoly(s, xf)
+            let count = Int(sh.count)
+            if poly.encloses(p, count: count) || P2Distance.distance(poly, count, pt, 1).distance <= sh.radius {
                 if best == nil || sims[sh.body].type == .dynamic { best = sh.body }
             }
         }
