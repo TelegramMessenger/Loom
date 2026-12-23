@@ -177,25 +177,9 @@ extension Renderer {
     }
 
     private func raisedTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> (CALayer, CALayer?)? {
-        var scroll: Element?
-        var inList = false
-        var horizontal = false
-        var p = e.parent
-        while let x = p {
-            if x.kind == .list {
-                guard !inList, scroll == nil, raisedScrollHost != nil, liftsOverMedia, followsMedia else { return nil }
-                inList = true
-            } else if e.style.aboveNativesInScroll, x.kind == .hlist || (x.kind == .hscroll && !x.style.pager) {
-                guard scroll == nil, !inList else { return nil }
-                horizontal = true
-            } else if x.kind.isScroll || x.kind == .hlist {
-                guard scroll == nil, !horizontal, x.kind == .scroll else { return nil }
-                scroll = x
-            }
-            p = x.parent
-        }
-        guard let x = scroll else {
-            guard !inList, existing?.inScroll != true, let top = existing?.layer.superlayer ?? raisedHost?() else { return nil }
+        guard let space = LoomRaisedSpace(of: e, raisesInLists: raisedScrollHost != nil && liftsOverMedia && followsMedia) else { return nil }
+        guard case let .scroll(x) = space else {
+            guard existing?.inScroll != true, let top = existing?.layer.superlayer ?? raisedHost?() else { return nil }
             return (top, nil)
         }
         guard let host = raisedScrollHost, let s = x.renderObject as? ScrollLayer, !s.horizontal else { return nil }
@@ -205,21 +189,7 @@ extension Renderer {
     }
 
     static func raisingScroll(_ e: Element) -> Element? {
-        var p = e.parent
-        var found: Element?
-        while let x = p {
-            if found == nil {
-                if x.kind == .hscroll || x.kind == .hlist { return nil }
-                if x.kind == .scroll {
-                    guard let s = x.renderObject as? ScrollLayer, !s.horizontal, !x.style.aboveNatives else { return nil }
-                    found = x
-                }
-            } else if x.style.aboveNatives {
-                return nil
-            }
-            p = x.parent
-        }
-        return found
+        LoomRaisedSpace.overMedia(e) { ($0.renderObject as? ScrollLayer)?.horizontal == false }
     }
 
     static func liftStops(_ parent: Element) -> Bool {
