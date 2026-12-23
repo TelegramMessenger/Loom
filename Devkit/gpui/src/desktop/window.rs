@@ -31,8 +31,10 @@ struct Pending {
     redraw: bool,
     quit: bool,
     paste: bool,
+    paste_selection: bool,
     wake: Option<f64>,
     copy: Option<String>,
+    selection: Option<String>,
     url: Option<String>,
 }
 
@@ -171,14 +173,40 @@ fn paste(cx: &mut App) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn select(text: String, cx: &App) {
+    cx.write_to_primary(ClipboardItem::new_string(text));
+}
+
+#[cfg(not(target_os = "linux"))]
+fn select(_: String, _: &App) {}
+
+#[cfg(target_os = "linux")]
+fn selected(cx: &App) -> Option<String> {
+    cx.read_from_primary()?.text()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn selected(_: &App) -> Option<String> {
+    None
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
         paste(cx);
+    }
+    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) {
+        if let Some(text) = selected(cx) {
+            field::paste(&text);
+        }
     }
     field::attend(window, cx);
     let pending = PENDING.take();
     if let Some(text) = pending.copy {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    if let Some(text) = pending.selection {
+        select(text, cx);
     }
     if let Some(url) = pending.url {
         cx.open_url(&url);
@@ -752,6 +780,16 @@ pub fn loom_host_on_lift(lift: extern "C" fn() -> bool) {
 #[ffi_export]
 pub fn loom_host_paste() {
     PENDING.with_borrow_mut(|p| p.paste = true);
+}
+
+#[ffi_export]
+pub fn loom_host_paste_selection() {
+    PENDING.with_borrow_mut(|p| p.paste_selection = true);
+}
+
+#[ffi_export]
+pub fn loom_host_select(text: char_p::Ref<'_>) {
+    PENDING.with_borrow_mut(|p| p.selection = Some(text.to_str().to_owned()));
 }
 
 #[ffi_export]

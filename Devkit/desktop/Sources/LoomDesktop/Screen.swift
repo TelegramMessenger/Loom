@@ -50,6 +50,7 @@ final class Screen: LoomRuntimeDelegate {
     private var hoveredRows = 0
     private var composed: (text: String, session: UInt64)?
     private var selectingText = false
+    private var selectionGrew = false
     private var clearing = false
     private var traced = ""
     private var longPress: (() -> Void)?
@@ -776,6 +777,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         hover(p)
         if button == 1 { return menu(p) }
+        if button == 2 { return pasteSelection(at: p) }
         guard button == 0 else { return }
         #if os(macOS)
         if modifiers & 2 != 0 { return menu(p) }
@@ -925,6 +927,7 @@ final class Screen: LoomRuntimeDelegate {
             drag = nil
             return change(e, .string(ColorPicker.of(e).hex))
         }
+        if button == 0 { offerSelection() }
         selecting = false
         selectingText = false
         if button == 0, let e = drag, Painter.KnobSlider(e) != nil { slide(e, p) }
@@ -960,6 +963,36 @@ final class Screen: LoomRuntimeDelegate {
         activate(e, local, p, modifiers)
     }
 
+    private func offerSelection() {
+        defer { selectionGrew = false }
+        guard let offer = Self.offerSelection else { return }
+        if selectingText || selectionGrew {
+            if let selection = painter.selection, !selection.range.isEmpty { offer(selection.selected) }
+        } else if !clearing, let field = painter.field, let e = field.element, e === painter.pressed, !Field.secret(e), !KeyEntry.holds(e), !field.edit.selection.isEmpty {
+            offer(field.edit.selected)
+        }
+    }
+
+    private func pasteSelection(at p: CGPoint) {
+        guard let paste = Self.pasteSelection, let (e, local) = hit(p, Self.interactive), Field.takes(e), !e.style.disabled, !clears(e, at: local),
+              !e.style.declinesFocus || painter.field?.element === e else { return }
+        painter.selection = nil
+        let wasFocused = painter.field?.element === e
+        focus(e, notify: false)
+        guard let field = painter.field else { return }
+        if KeyEntry.holds(e) {
+            pressClicks = 1
+            point("click", e, at: local, modifiers: 0, wasFocused: wasFocused)
+        } else {
+            settle(field)
+            field.place(spot(e, field, p))
+            field.since = clock.now
+        }
+        publish()
+        onFieldSync?(field, true)
+        paste()
+    }
+
     private func select(_ p: CGPoint, clicks: Int, extending: Bool) -> Bool {
         let found = hit(p) { takesText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
         guard let (e, local) = found else {
@@ -970,6 +1003,7 @@ final class Screen: LoomRuntimeDelegate {
         if extending, painter.selection?.element === e {
             pressedLink = nil
             painter.selection?.grow(to: placed.offset(local))
+            selectionGrew = true
             return true
         }
         painter.selection = nil
@@ -1897,6 +1931,14 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_copy(text)
         return true
     }
+
+    #if os(Linux)
+    static var offerSelection: ((String) -> Void)? = { loom_host_select($0) }
+    static var pasteSelection: (() -> Void)? = { loom_host_paste_selection() }
+    #else
+    static var offerSelection: ((String) -> Void)?
+    static var pasteSelection: (() -> Void)?
+    #endif
 
     private static func copyVisible(_ text: String) -> Bool {
         Log.note("copied \(text.debugDescription)")
