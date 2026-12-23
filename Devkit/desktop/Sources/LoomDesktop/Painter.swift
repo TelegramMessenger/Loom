@@ -484,7 +484,7 @@ final class Painter {
             if mixed { return }
             rewind(seen, scrolled)
         }
-        if c.alpha < canvas.alpha * 0.999, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
+        if c.alpha < canvas.alpha * 0.999, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
             let faded = c.faded { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
@@ -569,7 +569,7 @@ final class Painter {
         var surface = c
         surface.blend = c.frame == nil && c.mixing !== e ? look.blend : nil
         switch look.surface {
-        case _ where shown != nil: paintBorder = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
+        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): paintBorder = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
         case .none: break
         case let .plain(ink, border, line):
             surface.fill(bounds, radii, ink)
