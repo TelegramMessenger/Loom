@@ -459,14 +459,9 @@ final class FlatRasterizer {
     static let shared = FlatRasterizer()
     private let queue = DispatchQueue(label: "loom.flat", qos: .userInitiated, attributes: .concurrent)
     typealias Job = (FlatLayer, Int, [DrawOp], CGSize, CGFloat, CGColorSpace)
-    private var batch: [Job] = []
-    private var syncDepth = 0
-    private var hasDrawnText = false
-    private var syncJobs: [Job] = []
-    private var repaints: [Job] = []
-    static let syncRepaintLimit = 4
+    private var pictures = FlatPictureQueue<Job>()
 
-    func beginSync() { syncDepth += 1 }
+    func beginSync() { pictures.beginFrame() }
 
     func waitForPending() { queue.sync(flags: .barrier) {} }
 
@@ -475,23 +470,18 @@ final class FlatRasterizer {
     func endThemeSync() { endSync(useRasterWorkers: true) }
 
     @inline(__always) private func endSync(useRasterWorkers: Bool) {
-        syncDepth -= 1
-        guard syncDepth == 0, !syncJobs.isEmpty else { return }
-        var taken: [Job] = []
-        swap(&taken, &syncJobs)
-        if !hasDrawnText, let i = taken.firstIndex(where: { job in
+        let taken = pictures.endFrame { job in
             job.2.contains {
                 if case .text = $0 { return true }
                 return false
             }
-        }) {
-            hasDrawnText = true
-            let job = taken.remove(at: i)
+        }
+        guard let (first, jobs) = taken else { return }
+        if let job = first {
             let image = Flattener.draw(job.2, size: job.3, scale: job.4, space: job.5)
             if job.0.generation == job.1 { job.0.contents = image }
-            if taken.isEmpty { return }
+            if jobs.isEmpty { return }
         }
-        let jobs = taken
         let images: [CGImage?]
         if useRasterWorkers, jobs.count >= 8 {
             images = LoomParallel.mapOnWorkers(jobs.count, queue: queue) { i in
@@ -510,48 +500,18 @@ final class FlatRasterizer {
     func render(_ layer: FlatLayer, ops: [DrawOp], size: CGSize, scale: CGFloat, async: Bool, repaint: Bool = false) {
         layer.generation += 1
         let job: Job = (layer, layer.generation, ops, size, scale, layer.rasterSpace)
-        if repaint {
-            var jobs: [Job] = []
-            swap(&jobs, &repaints)
-            jobs.append(job)
-            swap(&jobs, &repaints)
-            return
-        }
-        if !async && syncDepth > 0 {
-            var jobs: [Job] = []
-            swap(&jobs, &syncJobs)
-            jobs.append(job)
-            swap(&jobs, &syncJobs)
-            return
-        }
-        if !async {
-            layer.contents = Flattener.draw(ops, size: size, scale: scale, space: layer.rasterSpace)
-            return
-        }
-        var jobs: [Job] = []
-        swap(&jobs, &batch)
-        jobs.append(job)
-        swap(&jobs, &batch)
+        if pictures.add(job, async: async, repaint: repaint) { return }
+        layer.contents = Flattener.draw(ops, size: size, scale: scale, space: layer.rasterSpace)
     }
 
     func flush() {
+        let repaints = pictures.takeRepaints()
         if !repaints.isEmpty {
-            var jobs: [Job] = []
-            swap(&jobs, &repaints)
-            if jobs.count <= FlatRasterizer.syncRepaintLimit {
-                let images = LoomParallel.map(jobs.count) { i in Flattener.draw(jobs[i].2, size: jobs[i].3, scale: jobs[i].4, space: jobs[i].5) }
-                for (job, image) in zip(jobs, images) where job.0.generation == job.1 { job.0.contents = image }
-            } else {
-                var pending: [Job] = []
-                swap(&pending, &batch)
-                pending += jobs
-                swap(&pending, &batch)
-            }
+            let images = LoomParallel.map(repaints.count) { i in Flattener.draw(repaints[i].2, size: repaints[i].3, scale: repaints[i].4, space: repaints[i].5) }
+            for (job, image) in zip(repaints, images) where job.0.generation == job.1 { job.0.contents = image }
         }
-        guard !batch.isEmpty else { return }
-        var taken: [Job] = []
-        swap(&taken, &batch)
-        let jobs = taken
+        let jobs = pictures.takeBatch()
+        guard !jobs.isEmpty else { return }
         queue.async {
             let images = LoomParallel.map(jobs.count) { i in
                 return Flattener.draw(jobs[i].2, size: jobs[i].3, scale: jobs[i].4, space: jobs[i].5)
@@ -565,44 +525,5 @@ final class FlatRasterizer {
                 }
             }
         }
-    }
-}
-
-enum LoomParallel {
-    private final class Slot<T> {
-        var value: T?
-    }
-
-    static func mapOnWorkers<T>(_ count: Int, queue: DispatchQueue, _ body: @escaping (Int) -> T?) -> [T?] {
-        guard count > 1 else { return count == 1 ? [body(0)] : [] }
-        let slots = (0..<count).map { _ in Slot<T>() }
-        let group = DispatchGroup()
-        queue.async(group: group) {
-            DispatchQueue.concurrentPerform(iterations: count - 1) { index in
-                let i = index + 1
-                slots[i].value = body(i)
-            }
-        }
-        slots[0].value = body(0)
-        group.wait()
-        return slots.map { $0.value }
-    }
-
-    static func mapOffMain<T>(_ count: Int, queue: DispatchQueue, _ body: @escaping (Int) -> T?) -> [T?] {
-        guard count > 0 else { return [] }
-        let slots = (0..<count).map { _ in Slot<T>() }
-        let group = DispatchGroup()
-        queue.async(group: group, qos: .userInteractive, flags: .enforceQoS) {
-            DispatchQueue.concurrentPerform(iterations: count) { i in slots[i].value = body(i) }
-        }
-        group.wait()
-        return slots.map { $0.value }
-    }
-
-    static func map<T>(_ count: Int, _ body: (Int) -> T?) -> [T?] {
-        if count == 1 { return [body(0)] }
-        let slots = (0..<count).map { _ in Slot<T>() }
-        DispatchQueue.concurrentPerform(iterations: count) { i in slots[i].value = body(i) }
-        return slots.map { $0.value }
     }
 }
