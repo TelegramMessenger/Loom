@@ -153,12 +153,21 @@ enum LoomElementCapture {
         let renderer = renderer(texture, device: device, queue: queue)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let layout = LoomCaptureCanvas(width: width, height: height, scale: scale)
+        renderer.submitCapture(canvas(copy.make(), layout: LoomCaptureCanvas(width: width, height: height, scale: scale)), flushAfterDetach: true)
+        if LoomElementCapturePlan.shouldGenerateMipmaps(mipmapped: mipmapped, mipmapLevelCount: texture.mipmapLevelCount) {
+            guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+            buffer.commit()
+        }
+        return texture
+    }
+
+    static func canvas(_ root: CALayer, layout: LoomCaptureCanvas, origin: CGPoint = .zero) -> CALayer {
         let canvas = LoomShaderSource()
         canvas.anchorPoint = .zero
         canvas.frame = layout.frame
         canvas.sublayerTransform = CATransform3DMakeAffineTransform(layout.transform)
-        let root = copy.make()
         root.anchorPoint = .zero
         root.position = .zero
         root.transform = CATransform3DIdentity
@@ -167,16 +176,10 @@ enum LoomElementCapture {
         let holder = LoomShaderSource()
         holder.anchorPoint = .zero
         holder.frame = layout.holder
+        holder.bounds.origin = origin
         holder.isGeometryFlipped = true
         holder.addSublayer(root)
         canvas.addSublayer(holder)
-        renderer.submitCapture(canvas, flushAfterDetach: true)
-        if LoomElementCapturePlan.shouldGenerateMipmaps(mipmapped: mipmapped, mipmapLevelCount: texture.mipmapLevelCount) {
-            guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
-            blit.generateMipmaps(for: texture)
-            blit.endEncoding()
-            buffer.commit()
-        }
-        return texture
+        return canvas
     }
 }
