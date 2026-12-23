@@ -636,6 +636,25 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertGreaterThan(abs(w.rotation(b).real), 0.995)
     }
 
+    func testShapeAddedAfterAJointKeepsTheAnchorOnTheBody() {
+        for type in [P3JointType.ball, .hinge, .fixed, .slider] {
+            let w = world()
+            w.def.gravity = .zero
+            let a = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
+            let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(1, 5, 0)))
+            w.addShape(b, .box(halfExtents: V3(repeating: 0.2)))
+            var jd = P3JointDef(type: type, bodyA: a, bodyB: b)
+            jd.worldAnchor = V3(0, 5, 0)
+            let joint = w.createJoint(jd)
+            var side = P3ShapeDef()
+            side.position = V3(2, 1, 0)
+            w.addShape(b, .box(halfExtents: V3(repeating: 0.2)), side)
+            XCTAssertEqual(w.sliderTranslation(joint), 0, accuracy: 1e-5, "\(type)")
+            run(w, 60)
+            XCTAssertLessThan(simd_length(w.position(b) - V3(1, 5, 0)), 1e-3, "\(type)")
+        }
+    }
+
     func testSliderStaysOnAxisWithinLimits() {
         let w = world()
         let a = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))

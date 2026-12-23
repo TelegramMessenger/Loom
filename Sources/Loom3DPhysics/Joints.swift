@@ -125,7 +125,7 @@ extension P3World {
         var lower = clean(d.lower, -big, big), upper = clean(d.upper, -big, big)
         if lower > upper { swap(&lower, &upper) }
         let j = P3Joint(type: d.type, alive: true, collideConnected: d.collideConnected, bodyA: d.bodyA, bodyB: d.bodyB,
-                        localA: localA - a.localCenter, localB: localB - b.localCenter, localAxisA: axisA, localAxisB: axisB,
+                        localA: localA, localB: localB, localAxisA: axisA, localAxisB: axisB,
                         refQ: a.q.conjugate * b.q, enableLimit: d.enableLimit, lower: lower, upper: upper,
                         motorEnabled: d.enableMotor, motorSpeed: clean(d.motorSpeed, -1000, 1000), maxMotorForce: clean(d.maxMotorForce, 0, 1e9),
                         enableSpring: d.enableSpring, hertz: clean(d.hertz, 0, 1000), dampingRatio: clean(d.dampingRatio, 0, 100), length: clean(length, 0, big))
@@ -219,7 +219,7 @@ extension P3World {
         guard j >= 0, Int(j) < joints.count, joints[j].alive else { return 0 }
         let jt = joints[j]
         let a = sims[jt.bodyA], b = sims[jt.bodyB]
-        let pA = a.c + rotate(a.q, jt.localA), pB = b.c + rotate(b.q, jt.localB)
+        let pA = a.transform.apply(jt.localA), pB = b.transform.apply(jt.localB)
         return dot3(rotate(a.q, jt.localAxisA), pB - pA)
     }
 
@@ -264,8 +264,8 @@ extension P3World {
             joints[j].IB = dynB ? worldInertia(sb.q, sb.invInertiaLocal) : M3(0)
             joints[j].qA0 = sa.q
             joints[j].qB0 = sb.q
-            joints[j].rA0 = rotate(sa.q, joints[j].localA)
-            joints[j].rB0 = rotate(sb.q, joints[j].localB)
+            joints[j].rA0 = rotate(sa.q, joints[j].localA - sa.localCenter)
+            joints[j].rB0 = rotate(sb.q, joints[j].localB - sb.localCenter)
             joints[j].axisA0 = rotate(sa.q, joints[j].localAxisA)
             joints[j].axisB0 = rotate(sb.q, joints[j].localAxisB)
             joints[j].dCenter = sb.c - sa.c
