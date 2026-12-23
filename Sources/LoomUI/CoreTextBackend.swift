@@ -1174,6 +1174,32 @@ extension LoomCoreTextBackend {
     static func foreground(_ attributes: NSDictionary) -> Any? {
         attributes[NSAttributedString.Key.foregroundColor.rawValue as NSString] ?? attributes[kCTForegroundColorAttributeName as NSString]
     }
+
+    @inline(__always)
+    static func color(_ value: Any?) -> CGColor? {
+        guard let value else { return nil }
+        if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
+        if let value = value as? NSColor { return value.cgColor }
+        return nil
+    }
+
+    @inline(__always)
+    static func foregroundColor(_ attributes: NSDictionary) -> CGColor? {
+        color(foreground(attributes))
+    }
+
+    static func singleLineFieldMetrics(_ font: LoomFont) -> (height: CGFloat, baseline: CGFloat) {
+        let field = NSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = font
+        field.stringValue = "Hg"
+        let height = ceil(field.intrinsicContentSize.height)
+        field.frame = NSRect(x: 0, y: 0, width: 200, height: height)
+        return (height: height, baseline: field.firstBaselineOffsetFromTop)
+    }
 }
 
 extension LoomLegacyStrike {
@@ -1196,16 +1222,9 @@ extension LoomLegacyStrike {
         var strikes: [LoomLegacyStrike] = []
         out.enumerateAttributes(in: all, options: []) { attributes, range, _ in
             guard let cap = attributes[LoomCoreTextBackend.legacyStrikeKey] as? NSNumber else { return }
-            strikes.append(LoomLegacyStrike(range: range, cap: CGFloat(cap.doubleValue), ink: attributes[LoomCoreTextBackend.inkKey] as? Int, color: color(attributes[.foregroundColor])))
+            strikes.append(LoomLegacyStrike(range: range, cap: CGFloat(cap.doubleValue), ink: attributes[LoomCoreTextBackend.inkKey] as? Int, color: LoomCoreTextBackend.color(attributes[.foregroundColor])))
         }
         return (out, strikes)
-    }
-
-    private static func color(_ value: Any?) -> CGColor? {
-        guard let value else { return nil }
-        if let value = value as? NSColor { return value.cgColor }
-        if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
-        return nil
     }
 }
 

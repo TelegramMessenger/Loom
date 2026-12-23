@@ -244,4 +244,20 @@ final class PreparedTextSharingTests: XCTestCase {
         let box = try XCTUnwrap(system.layout(afterResetKey, width: 60, generation: nil))
         XCTAssertTrue(box.truncated)
     }
+
+    func testCoreTextBackendForegroundColorAndFieldMetrics() throws {
+        let cg = CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 0.8)
+        let ns = NSColor(srgbRed: 0.7, green: 0.3, blue: 0.1, alpha: 1.0)
+        let cgAttrs: NSDictionary = [kCTForegroundColorAttributeName as NSString: cg]
+        let nsAttrs: NSDictionary = [NSAttributedString.Key.foregroundColor.rawValue as NSString: ns]
+        XCTAssertEqual(LoomCoreTextBackend.foregroundColor(cgAttrs), cg)
+        XCTAssertEqual(LoomCoreTextBackend.foregroundColor(nsAttrs), ns.cgColor)
+        XCTAssertNil(LoomCoreTextBackend.foregroundColor([:]))
+
+        let font = LoomTheme.light.font(FontSpec(size: 14))
+        let metrics = try XCTUnwrap(TextSystem.fieldMetrics(font))
+        XCTAssertGreaterThan(metrics.height, 0)
+        XCTAssertGreaterThan(metrics.baseline, 0)
+        XCTAssertLessThanOrEqual(metrics.baseline, metrics.height)
+    }
 }

@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import LoomGeometry
 import CoreText
 import LoomCore
 
@@ -302,10 +303,7 @@ final class TextBox {
 
     func runInk(_ attributes: NSDictionary) -> CGColor? {
         if let colors = inkColors, let i = attributes[LoomCoreTextBackend.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
-        guard let value = LoomCoreTextBackend.foreground(attributes) else { return nil }
-        if let value = value as? NSColor { return value.cgColor }
-        if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
-        return nil
+        return LoomCoreTextBackend.foregroundColor(attributes)
     }
 
     enum SpoilerMode {
@@ -2851,16 +2849,7 @@ public final class TextSystem: TextMeasurer {
         fieldMetricsLock.unlock()
         if let cached { return cached }
         guard Thread.isMainThread else { return nil }
-        let field = NSTextField()
-        field.isBordered = false
-        field.drawsBackground = false
-        field.cell?.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.font = font
-        field.stringValue = "Hg"
-        let height = ceil(field.intrinsicContentSize.height)
-        field.frame = NSRect(x: 0, y: 0, width: 200, height: height)
-        let metrics = (height: height, baseline: field.firstBaselineOffsetFromTop)
+        let metrics = LoomCoreTextBackend.singleLineFieldMetrics(font)
         fieldMetricsLock.lock()
         if fieldMetricsCache.count > 64 { fieldMetricsCache.removeAll() }
         fieldMetricsCache[key] = metrics
