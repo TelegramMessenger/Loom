@@ -123,6 +123,27 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNotNil(tip.contents)
     }
 
+    func testTooltipShowsNewValuesAfterDataReplacesAPieZoom() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state x = []
+        state series = []
+        Chart(type: .percent, series: series, x: x, zoomToPie: true, animated: false).id("chart")
+        """, state: ["x": sample.x, "series": sample.series])
+        let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+        chart.hover(at: CGPoint(x: 220, y: 120))
+        let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
+        let before = try XCTUnwrap(tip.contents) as AnyObject
+        XCTAssertEqual(chart.click(at: CGPoint(x: 220, y: 120)), .internalHandled)
+        let replacement = try XCTUnwrap(sample.series.asList).reversed()
+        view.runtime.set("series", .list(Array(replacement)))
+        view.updateNow()
+        XCTAssertEqual(chart.effectiveType, .percent)
+        chart.hover(at: CGPoint(x: 220, y: 120))
+        XCTAssertFalse(tip.isHidden)
+        XCTAssertFalse(try XCTUnwrap(tip.contents) as AnyObject === before)
+    }
+
     func testPieTooltipTracksTheSumAndSeriesAtTheSameSlicePosition() throws {
         let view = try mount("""
         state r = [0.0, 0.30]
