@@ -438,4 +438,14 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(rules([.init("one ", style: plain), .init("two three", style: struck)], width: 80), [CGRect(x: 40, y: 0, width: 40, height: 9)])
     }
     #endif
+
+    func testTruncatedKeepsTheTokenInsideTheWidth() throws {
+        let line = content("abcdefgh").breaker().rest(at: 0), token = content("…").breaker().rest(at: 0)
+        XCTAssertTrue(line.truncated(to: 80, token: token) === line)
+        let cut = try XCTUnwrap(line.truncated(to: 45, token: token))
+        XCTAssertEqual(cut.metrics.width, 40)
+        XCTAssertEqual(cut.glyphs.map(\.isToken), [false, false, false, true])
+        XCTAssertEqual(cut.cut, 3 ..< 8)
+        XCTAssertNil(line.truncated(to: 5, token: token))
+    }
 }

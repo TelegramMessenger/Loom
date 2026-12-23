@@ -9,6 +9,7 @@ public final class SceneDriver3D {
 
     let scene = Scene3DModel()
     private let raster = SceneRaster3D()
+    private var sprites: [String: SceneSprite3D] = [:]
     private let tick: ((Double) -> Void)?
     private var primary = true
     private var handlers: Set<String> = []
@@ -33,7 +34,6 @@ public final class SceneDriver3D {
     public private(set) var needsDraw = true
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
-    public var picture: (String) -> ScenePicture3D? = { _ in nil }
 
     public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], tick: ((Double) -> Void)? = nil) {
         self.tick = tick
@@ -96,7 +96,16 @@ public final class SceneDriver3D {
         scene.hasTerrainWork || !paused && (ticks && ticking || isLively || wantsPhysics || view.linear && scene.picturesSlide)
     }
 
-    private var isLively: Bool { scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled }
+    private var isLively: Bool {
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites
+    }
+
+    private var animatingSprites: Bool {
+        !sprites.isEmpty && scene.emitterNodes.contains { node in
+            guard node.shown, let emitter = node.emitter, emitter.isActive else { return false }
+            return sprites[emitter.spec.image] != nil
+        }
+    }
 
     public var ticks: Bool { primary && tick != nil }
     public var pixels: [UInt8] { raster.pixels }
@@ -124,12 +133,6 @@ public final class SceneDriver3D {
         if element.frame.size != size {
             size = element.frame.size
             needsDraw = true
-        }
-    }
-
-    private func syncPictures() {
-        scene.syncMaterialInputs { source in
-            scene.trust == .app ? ScenePictures3D(source, find: picture) { [weak self] in self?.needsDraw = true } : nil
         }
     }
 
@@ -277,19 +280,43 @@ public final class SceneDriver3D {
         }
     }
 
+    private func updateSprites(_ sprite: (String) -> SceneSprite3D?) {
+        let isGlossy = view.linear && scene.usesMaterialShaders
+        guard scene.trust == .app, isGlossy || !scene.emitterNodes.isEmpty || !sprites.isEmpty else { return }
+        var active: [String: SceneSprite3D] = [:]
+        var seen: Set<String> = []
+        func use(_ name: String) {
+            guard !name.isEmpty, seen.insert(name).inserted, let image = sprite(name) else { return }
+            active[name] = image
+            if sprites[name] !== image { needsDraw = true }
+        }
+        for node in scene.emitterNodes where node.shown {
+            guard let emitter = node.emitter, emitter.isActive || !emitter.particles.isEmpty else { continue }
+            use(emitter.spec.image)
+        }
+        if isGlossy {
+            for node in scene.nodes where node.shown {
+                guard let gloss = node.gloss else { continue }
+                for map in [gloss.texture, gloss.emissive] { use(map.picture?.asset ?? "") }
+            }
+        }
+        if sprites.count != active.count { needsDraw = true }
+        sprites = active
+    }
+
     @discardableResult
-    public func draw(width: Int, height: Int) -> Bool {
+    public func draw(width: Int, height: Int, sprite: (String) -> SceneSprite3D? = { _ in nil }) -> Bool {
         guard size.width >= 1, size.height >= 1 else { return false }
-        if view.linear, scene.usesMaterialShaders { syncPictures() }
-        if width == raster.width, height == raster.height, !raster.pixels.isEmpty, !needsDraw { return false }
         let start = DispatchTime.now().uptimeNanoseconds
         if needsUpdate { scene.update() }
         needsUpdate = false
+        updateSprites(sprite)
+        if width == raster.width, height == raster.height, !raster.pixels.isEmpty, !needsDraw { return false }
         view.lighting = SceneLighting3D(scene.authoredNodes)
         look(after: unseen)
         unseen = 0
         needsDraw = false
-        guard raster.draw(scene, view, width: width, height: height) else { return false }
+        guard raster.draw(scene, view, width: width, height: height, sprites: sprites) else { return false }
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return true
     }
@@ -326,13 +353,12 @@ public final class SceneDriver3D {
     }
 
     public func release() {
+        sprites.removeAll()
         raster.release()
-        scene.materialTextures = [:]
-        scene.materialSourcesDirty = true
         needsDraw = true
     }
 
-    public var bufferBytes: Int { scene.materialTextures.values.reduce(raster.bytes) { $0 + (($1 as? ScenePictures3D)?.bytes ?? 0) } }
+    public var bufferBytes: Int { raster.bytes }
 
     private static func arguments(_ id: String, _ point: F3) -> [Value] {
         [.string(id), Scene3DModel.rounded(point.x), Scene3DModel.rounded(point.y), Scene3DModel.rounded(point.z)]

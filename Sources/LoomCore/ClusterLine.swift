@@ -216,6 +216,11 @@ public final class LoomClusterLine: LoomLineGeometry {
         return (cut(to: maxWidth - reserve, truncation: truncation, mark: token()), true)
     }
 
+    public func truncated(to width: CGFloat, token: LoomClusterLine) -> LoomClusterLine? {
+        guard metrics.width > width else { return self }
+        return token.metrics.width > width ? nil : cut(to: width, truncation: .end, mark: token)
+    }
+
     func cut(to width: CGFloat, truncation: LoomTextTruncation, mark: LoomClusterLine) -> LoomClusterLine {
         cut(to: width, truncation: truncation, mark: mark, measuring: false)
     }

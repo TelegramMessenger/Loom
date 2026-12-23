@@ -1,6 +1,7 @@
 import Foundation
 import LoomCore
 import LoomSIMD
+import LoomUI
 
 struct GlossSlide3D: Equatable {
     var by = SIMD2<Float>(0, 0)
@@ -34,7 +35,8 @@ struct GlossSlide3D: Equatable {
 }
 
 struct GlossMap3D: Equatable {
-    var texture: Value = .null
+    private(set) var texture: Value = .null
+    private(set) var picture: LoomShaderTextureSpec?
     var offset = SIMD2<Float>(0, 0)
     var scale = SIMD2<Float>(1, 1)
     var slide: GlossSlide3D?
@@ -45,19 +47,20 @@ struct GlossMap3D: Equatable {
     init(_ value: Value?) {
         guard let value else { return }
         if let name = value.asString {
-            texture = Self.source(name, wrap: nil, filter: nil)
+            show(name, wrap: nil, filter: nil)
             return
         }
         guard case let .record(r) = value, let name = r["asset"]?.asString else { return }
-        texture = Self.source(name, wrap: r["wrap"], filter: r["filter"])
+        show(name, wrap: r["wrap"], filter: r["filter"])
         offset = Self.pair(r["offset"], offset)
         scale = Self.pair(r["scale"], scale)
         slide = GlossSlide3D(r["slide"])
     }
 
-    private static func source(_ name: String, wrap: Value?, filter: Value?) -> Value {
-        guard !name.isEmpty else { return .null }
-        return .record(LoomRecord(["asset": .string(String(name.prefix(200))), "wrap": wrap ?? .string("clamp"), "filter": filter ?? .string("trilinear")]))
+    private mutating func show(_ name: String, wrap: Value?, filter: Value?) {
+        guard !name.isEmpty else { return }
+        texture = .record(LoomRecord(["asset": .string(String(name.prefix(200))), "wrap": wrap ?? .string("clamp"), "filter": filter ?? .string("trilinear")]))
+        picture = LoomShaderTextureSpec(texture)
     }
 
     static func pair(_ v: Value?, _ fallback: SIMD2<Float>) -> SIMD2<Float> {

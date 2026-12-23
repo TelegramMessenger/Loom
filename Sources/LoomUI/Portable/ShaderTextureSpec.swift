@@ -29,7 +29,7 @@ package struct LoomShaderTextureSpec: Equatable {
     var columns = 1
     var rows = 1
 
-    init?(_ value: Value) {
+    package init?(_ value: Value) {
         guard case let .record(fields) = value else { return nil }
         if let grid = fields["grid"] {
             guard let list = grid.asList, list.count == 2,
@@ -88,14 +88,14 @@ package struct LoomShaderTextureSpec: Equatable {
         LoomTexturePixels.validShaderSize(width, height)
     }
 
-    package static func list(_ value: Value) -> [Self]? {
+    static func list(_ value: Value) -> [Self]? {
         guard case let .list(list) = value, list.count <= 2 else { return nil }
         let specs = list.compactMap(Self.init)
         return specs.count == list.count ? specs : nil
     }
 }
 
-package final class LoomTextureReservation {
+final class LoomTextureReservation {
     private static let lock = NSLock()
     private static var used = 0
     static var allocated: Int {
@@ -105,7 +105,7 @@ package final class LoomTextureReservation {
     }
     private let bytes: Int
 
-    package init?(width: Int, height: Int, mipmapped: Bool = false) {
+    init?(width: Int, height: Int, mipmapped: Bool = false) {
         guard LoomShaderTextureSpec.valid(width, height) else { return nil }
         let cost = width * height * (mipmapped ? 16 : 12) / 3
         Self.lock.lock()

@@ -64,12 +64,9 @@ final class LinearScene3DTests: XCTestCase {
         var scene = root
         root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
         let driver = SceneDriver3D(trust: .app)
-        driver.picture = { name in
-            guard name == "half" else { return nil }
-            return ScenePicture3D(width: 32, height: 32) { count in (0..<count / 4).flatMap { $0 % 32 < 16 ? [0, 0, 255, 255] : [255, 0, 0, 255] as [UInt8] } }
-        }
+        let half = SceneSprite3D(width: 32, height: 32, bgra: (0..<32 * 32).flatMap { $0 % 32 < 16 ? [0, 0, 255, 255] : [255, 0, 0, 255] as [UInt8] })
         driver.sync(scene)
-        XCTAssertTrue(driver.draw(width: Self.side, height: Self.side))
+        XCTAssertTrue(driver.draw(width: Self.side, height: Self.side) { $0 == "half" ? half : nil })
         return driver.pixels
     }
 

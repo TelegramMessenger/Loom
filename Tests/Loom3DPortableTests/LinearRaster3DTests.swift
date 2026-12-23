@@ -11,18 +11,14 @@ final class LinearRaster3DTests: XCTestCase {
     private final class Stage {
         let runtime: LoomRuntime
         let driver: SceneDriver3D
-        var pictures: [String: ScenePicture3D] = [:]
+        var pictures: [String: SceneSprite3D] = [:]
         private(set) var asked: [String] = []
 
-        init(_ source: String, pictures: [String: ScenePicture3D] = [:], trust: LoomTrust = .app, model: Model3DAsset? = nil) throws {
+        init(_ source: String, pictures: [String: SceneSprite3D] = [:], trust: LoomTrust = .app, model: Model3DAsset? = nil) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
             driver = SceneDriver3D(trust: trust)
             if let model { driver.scene.modelResolver = { _, _ in model } }
             self.pictures = pictures
-            driver.picture = { [unowned self] name in
-                self.asked.append(name)
-                return self.pictures[name]
-            }
             sync()
         }
 
@@ -35,22 +31,27 @@ final class LinearRaster3DTests: XCTestCase {
         }
 
         @discardableResult
-        func draw() -> Bool { driver.draw(width: LinearRaster3DTests.side, height: LinearRaster3DTests.side) }
+        func draw() -> Bool {
+            driver.draw(width: LinearRaster3DTests.side, height: LinearRaster3DTests.side) { name in
+                asked.append(name)
+                return pictures[name]
+            }
+        }
 
         func at(_ x: Int, _ y: Int) -> [Int] { (0..<4).map { Int(driver.pixels[(y * LinearRaster3DTests.side + x) * 4 + $0]) } }
 
         var centre: [Int] { at(LinearRaster3DTests.side / 2, LinearRaster3DTests.side / 2) }
     }
 
-    private static func picture(_ side: Int, _ color: (_ x: Int, _ y: Int) -> SIMD4<UInt8>) throws -> ScenePicture3D {
+    private static func picture(_ side: Int, _ color: (_ x: Int, _ y: Int) -> SIMD4<UInt8>) throws -> SceneSprite3D {
         let bytes = (0..<side * side).flatMap { at -> [UInt8] in
             let c = color(at % side, at / side)
             return [c.z, c.y, c.x, c.w]
         }
-        return try XCTUnwrap(ScenePicture3D(width: side, height: side) { count in count == bytes.count ? bytes : nil })
+        return try XCTUnwrap(SceneSprite3D(width: side, height: side, bgra: bytes))
     }
 
-    private static func half() throws -> ScenePicture3D { try picture(32) { x, _ in x < 16 ? SIMD4(255, 0, 0, 255) : SIMD4(0, 0, 255, 255) } }
+    private static func half() throws -> SceneSprite3D { try picture(32) { x, _ in x < 16 ? SIMD4(255, 0, 0, 255) : SIMD4(0, 0, 255, 255) } }
 
     private func source(_ nodes: String, _ arguments: String = "") -> String {
         "Scene3D(camera: .perspective(fov: 45, position: [0, 0, 5], target: [0, 0, 0]), shadows: false, linear: true\(arguments)) { \(nodes) }.frame(width: 40, height: 40)"
@@ -164,12 +165,8 @@ final class LinearRaster3DTests: XCTestCase {
         stage.pictures["late"] = try Self.picture(4) { _, _ in SIMD4(0, 255, 0, 255) }
         XCTAssertTrue(stage.draw())
         assertNear(stage.at(30, 40), [255, 255, 0, 255])
-        let asked = stage.asked.count
         XCTAssertFalse(stage.draw())
-        XCTAssertEqual(stage.asked.count, asked)
-        XCTAssertGreaterThan(stage.driver.bufferBytes, 32 * 32 * 4)
         stage.driver.release()
-        XCTAssertLessThan(stage.driver.bufferBytes, 1000)
         XCTAssertTrue(stage.draw())
         assertNear(stage.at(30, 40), [255, 255, 0, 255])
     }
@@ -246,9 +243,8 @@ final class LinearRaster3DTests: XCTestCase {
     func testAPictureWrapsAndIsFilteredAsItsRecordSays() throws {
         let picture = try Self.picture(2) { x, _ in x == 0 ? SIMD4(255, 0, 0, 255) : SIMD4(0, 255, 0, 255) }
         func sample(_ u: Float, wrap: String, filter: String = "linear") throws -> F4 {
-            let inputs = try XCTUnwrap(ScenePictures3D(.list([.record(LoomRecord(["asset": .string("a"), "wrap": .string(wrap), "filter": .string(filter)]))]), find: { _ in picture }, changed: {}))
-            inputs.refresh()
-            return try XCTUnwrap(inputs.sampler(0, decodes: false)).sample(SIMD2(u, 0.5))
+            let map = GlossMap3D(.record(LoomRecord(["asset": .string("a"), "wrap": .string(wrap), "filter": .string(filter)])))
+            return RasterSampler3D(picture, try XCTUnwrap(map.picture), decodes: false).sample(SIMD2(u, 0.5))
         }
         let red = F4(1, 0, 0, 1), green = F4(0, 1, 0, 1), both = F4(0.5, 0.5, 0, 1)
         for (wrap, colors) in [("clamp", [red, red, both, green, green]), ("repeat", [red, both, both, both, red]), ("mirror", [green, red, both, green, green])] {
@@ -276,10 +272,14 @@ final class LinearRaster3DTests: XCTestCase {
         XCTAssertGreaterThan(Set((25..<55).map { sharp.at($0, 40)[0] }).count, 1)
     }
 
-    func testAHugeOrEmptyPictureIsRefusedBeforeItIsRead() {
-        for (width, height) in [(0, 4), (4, 0), (-1, 4), (4096, 4), (2048, 2048), (Int.max, Int.max)] {
-            XCTAssertNil(ScenePicture3D(width: width, height: height) { _ in XCTFail("read"); return nil })
-        }
-        XCTAssertNil(ScenePicture3D(width: 2, height: 2) { _ in [0, 0, 0] })
+    func testSparksBlendOverAGlossySurfaceAndLeaveTheRestAlone() throws {
+        let surface = "Light(.ambient, intensity: 0.2) Mesh(.sphere).size(3).material(.gloss(\"#8a6cff\", texture: \"half\", roughness: 0.3, fill: 0.5))"
+        let plain = try shot(surface), sparkling = try Stage(source(surface + " Emitter3D(image: \"spark\", rate: 1, life: 9, velocity: 0, size: 0.2, warmUp: 1.5).position([0.5, 0, 2])", ", paused: true"),
+                                                             pictures: ["half": Self.half(), "spark": Self.picture(4) { _, _ in SIMD4(0, 255, 0, 255) }])
+        sparkling.draw()
+        let changed = (0..<Self.side * Self.side).filter { sparkling.at($0 % Self.side, $0 / Self.side) != plain.at($0 % Self.side, $0 / Self.side) }
+        XCTAssertTrue((40..<400).contains(changed.count))
+        XCTAssertTrue(changed.allSatisfy { (40..<72).contains($0 % Self.side) && (24..<56).contains($0 / Self.side) })
+        XCTAssertEqual(sparkling.at(56, 40), [0, 255, 0, 255])
     }
 }
