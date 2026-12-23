@@ -298,6 +298,25 @@ public struct LoomRun: Hashable {
         }
     }
 
+    var attributeBytes: Int {
+        guard let rare else { return 0 }
+        var bytes = 0
+        func add(_ text: String?) { bytes += text?.utf8.count ?? 0 }
+        add(rare.customWeight)
+        add(rare.link)
+        add(rare.emoji)
+        add(rare.image)
+        add(rare.style)
+        add(rare.fontName)
+        if let quote = rare.quote?.value {
+            add(quote.id)
+            add(quote.icon)
+            add(quote.header)
+            add(quote.link)
+        }
+        return bytes
+    }
+
     func sameStyle(_ o: LoomRun) -> Bool {
         flags == o.flags && sizeRaw == o.sizeRaw && rgbaColor == o.rgbaColor && LoomRun.sameRare(rare, o.rare)
     }
