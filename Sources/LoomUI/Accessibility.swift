@@ -374,6 +374,7 @@ extension LoomView {
         let explicit = e.style.accessibilityRole
         if explicit == "none" { return nil }
         if let role = LoomView.role(named: explicit) { return role }
+        if runtime.hasAdjustables, e.style.onAccessibilityAdjust != nil, e.style.onTap == nil, accessibilityPressAction(for: e) == nil { return .slider }
         switch e.kind {
         case .text:
             if textBox(e)?.actions.isEmpty == false, textActionHandler(e) != nil { return .group }
@@ -395,7 +396,6 @@ extension LoomView {
         case .chartLegend: return .group
         default:
             if e.style.onTap != nil || accessibilityPressAction(for: e) != nil { return .button }
-            if runtime.hasAdjustables && e.style.onAccessibilityAdjust != nil { return .slider }
             return e.style.accessibilityLabel.isEmpty || holdsReadableViews(e) ? nil : .group
         }
     }
