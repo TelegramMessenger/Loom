@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -99,20 +99,14 @@ extension LoomEditorView {
 
     public func type(_ text: String) {
         window?.makeFirstResponder(codeView)
-        for ch in text {
-            if ch == "\n" {
-                codeView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-            } else {
-                codeView.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0))
-            }
-        }
+        codeView.type(text)
         if pendingCompile != nil { compile(immediately: true) }
     }
 
     public func saveForTesting() { save() }
 
     public func acceptCompletion() {
-        codeView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        codeView.pressReturn()
         if pendingCompile != nil { compile(immediately: true) }
     }
 
