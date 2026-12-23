@@ -79,12 +79,7 @@ struct GPUILayerTracks {
             }
         }
 
-        var readsNumber: Bool {
-            switch self {
-            case .position, .bounds, .boundsOrigin, .boundsSize, .transform, .translation: return false
-            default: return true
-            }
-        }
+        var readsNumber: Bool { box == nil }
 
         var scales: Bool {
             switch self {
