@@ -71,6 +71,20 @@ final class ScrollTargetsTests: XCTestCase {
         XCTAssertNil(view.scrollElement(id: "a1"))
     }
 
+    func testScrollElementFindsAScrollViewAfterItsIdChanges() throws {
+        let view = try makeView("""
+        state tab = "inbox"
+        ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id(tab)
+        """)
+        XCTAssertNotNil(view.scrollElement(id: "inbox"))
+        XCTAssertNil(view.scrollElement(id: "archive"))
+
+        view.runtime.set("tab", .string("archive"))
+        view.updateNow()
+        XCTAssertNotNil(view.scrollElement(id: "archive"))
+        XCTAssertNil(view.scrollElement(id: "inbox"))
+    }
+
     func testScrollingOneScrollViewLeavesTheOtherAlone() throws {
         let view = try twoScrollView()
         let a = try XCTUnwrap(view.scrollElement(id: "a"))
