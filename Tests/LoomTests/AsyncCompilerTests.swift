@@ -135,6 +135,16 @@ final class AsyncCompilerTests: XCTestCase {
         """, containing: "expected int, got string")
     }
 
+    func testCoalescedAwaitHasTheUnwrappedType() throws {
+        _ = try compile("""
+        import time
+        state cached: bool? = nil
+        state seen: bool = false
+        func show(on: bool) { seen = on }
+        Button("Go") { show(cached ?? await time.sleep(1)) }
+        """)
+    }
+
     func testAwaitedMutationKeepsRecordContext() throws {
         _ = try compile("""
         type Item { count: int }
