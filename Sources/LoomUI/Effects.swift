@@ -846,12 +846,18 @@ extension Renderer {
             }
             if p.strokeStart != strokeStart { layer.add(curve.animation(keyPath: "strokeStart", from: p.strokeStart), forKey: "strokeStart") }
             if p.strokeEnd != strokeEnd { layer.add(curve.animation(keyPath: "strokeEnd", from: p.strokeEnd), forKey: "strokeEnd") }
+            if layer.lineWidth != s.borderWidth, l.shader == nil { layer.add(curve.animation(keyPath: "lineWidth", from: p.lineWidth), forKey: "lineWidth") }
         }
         layer.path = newPath
         layer.strokeStart = max(0, min(1, strokeStart))
         layer.strokeEnd = max(0, min(1, strokeEnd))
-        layer.fillColor = theme.colorOrNil(s.background ?? s.foreground)
-        layer.strokeColor = s.borderWidth > 0 ? theme.color(s.borderColor, default: "separator") : nil
+        let fill = theme.colorOrNil(s.background ?? s.foreground), stroke = s.borderWidth > 0 ? theme.color(s.borderColor, default: "separator") : nil
+        if existing != nil {
+            animateTint(layer, "fillColor", from: \.fillColor, to: fill, of: l)
+            animateTint(layer, "strokeColor", from: \.strokeColor, to: stroke, of: l)
+        }
+        layer.fillColor = fill
+        layer.strokeColor = stroke
         layer.lineWidth = s.borderWidth
         if let d = LoomSurfaceValues.dashPattern(s.dash) {
             layer.lineDashPattern = d

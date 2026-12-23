@@ -223,4 +223,32 @@ final class EffectMotionTests: XCTestCase {
             XCTAssertEqual(try width(shape.path), 60, mask)
         }
     }
+
+    func testAPathAnimatesItsColoursAndLineWidth() throws {
+        for motion in ["", ".colorAnimation(duration: 0.5)"] {
+            let view = try render("Path(\"M0 0 L10 0 L5 8 Z\").fill(on ? \"#ff0000\" : \"#0000ff\").border(on ? \"#00ff00\" : \"#000000\", on ? 6 : 1).frame(width: 40, height: 40)\(motion)")
+            let shape = try XCTUnwrap(try layer(view).sublayers?.first { $0 is LoomPathLayer } as? LoomPathLayer)
+            turn(view)
+            let fill = try XCTUnwrap(shape.animation(forKey: "fillColor") as? CABasicAnimation, "the fill changes its colour smoothly")
+            XCTAssertEqual((fill.fromValue as! CGColor).components, [0, 0, 1, 1])
+            XCTAssertEqual(fill.duration, motion.isEmpty ? 1 : 0.5)
+            let stroke = try XCTUnwrap(shape.animation(forKey: "strokeColor") as? CABasicAnimation, "the stroke changes its colour smoothly")
+            XCTAssertEqual((stroke.fromValue as! CGColor).components, [0, 0, 0, 1])
+            let line = try XCTUnwrap(shape.animation(forKey: "lineWidth") as? CABasicAnimation, "the stroke changes its width smoothly")
+            XCTAssertEqual((line.fromValue as? NSNumber)?.doubleValue, 1)
+            XCTAssertEqual(shape.lineWidth, 6)
+        }
+    }
+
+    func testAPathFadesItsFillInAndOut() throws {
+        let view = try render("Path(\"M0 0 L10 0 L5 8 Z\").fill(on ? \"clear\" : \"#0000ff\").frame(width: 40, height: 40)")
+        let shape = try XCTUnwrap(try layer(view).sublayers?.first { $0 is LoomPathLayer } as? LoomPathLayer)
+        for (on, from, to) in [(true, 1, 0), (false, 0, nil)] as [(Bool, CGFloat, CGFloat?)] {
+            turn(view, on: on)
+            let fade = try XCTUnwrap(shape.animation(forKey: "fillColor") as? CABasicAnimation, "on: \(on)")
+            XCTAssertEqual((fade.fromValue as! CGColor).components, [0, 0, 1, from], "on: \(on)")
+            XCTAssertEqual((fade.toValue as! CGColor?)?.components, to.map { [0, 0, 1, $0] }, "on: \(on)")
+        }
+        XCTAssertEqual(shape.fillColor?.components, [0, 0, 1, 1])
+    }
 }
