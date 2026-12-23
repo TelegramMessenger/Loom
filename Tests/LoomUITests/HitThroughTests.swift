@@ -46,6 +46,26 @@ final class HitThroughTests: XCTestCase {
         container.hitTest(container.convert(p, to: container.superview))
     }
 
+    func testARaisedScrollViewIsNotPaintedOutsideItsFrame() throws {
+        let (view, _, _) = try makeView("""
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        Rect().frame(width: 100, height: 40).background("#000000")
+                        Rect().frame(width: 150, height: 40).background("#000000")
+                    }
+                }.frame(width: 100, height: 40)
+            }.frame(width: 300, height: 60, alignment: .topLeading).aboveNatives().id("raised")
+        }.frame(width: 300, height: 200)
+        """)
+        var raised: Element?
+        view.runtime.root.forEachDescendant { if $0.style.id == "raised" { raised = $0 } }
+        let root = try XCTUnwrap(raised)
+        XCTAssertTrue(Renderer.paintedHit(root, CGPoint(x: 50, y: 20)))
+        XCTAssertFalse(Renderer.paintedHit(root, CGPoint(x: 170, y: 20)))
+    }
+
     func testAHitThroughViewAndItsSubtreeLetClicksReachTheViewBelow() throws {
         let (view, below, container) = try makeView("""
         ZStack(alignment: .topLeading) {
