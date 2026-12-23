@@ -218,6 +218,39 @@ fn jpeg_frame(orientation: Option<u8>) -> image::RgbaImage {
 }
 
 #[test]
+fn rgb_stills_keep_every_channel_and_add_opaque_alpha() {
+    use image::{
+        ExtendedColorType, ImageEncoder,
+        codecs::{png::PngEncoder, webp::WebPEncoder},
+    };
+
+    for (width, height) in [(1, 1), (2, 1), (3, 5), (35, 7)] {
+        let rgb = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([x as u8, (x * 3 + y) as u8, (255 - y) as u8])
+        });
+        let expected = image::DynamicImage::ImageRgb8(rgb.clone())
+            .into_rgba8()
+            .into_raw();
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut webp = Vec::new();
+        WebPEncoder::new_lossless(&mut webp)
+            .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
+            .unwrap();
+        for bytes in [png, webp] {
+            let id = loom_media_open_bytes(bytes.as_slice().into());
+            assert_ne!(id, 0);
+            assert_eq!(frame(id, 0.0), expected);
+            let (w, h, pixels) = loom_media_take_still(id).unwrap();
+            assert_eq!((w, h), (width, height));
+            assert_eq!(pixels, expected);
+        }
+    }
+}
+
+#[test]
 fn rotates_jpeg_frame_and_display_size() {
     let image = jpeg_frame(Some(6));
     assert_eq!(image.dimensions(), (48, 64));

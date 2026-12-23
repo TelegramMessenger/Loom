@@ -12,7 +12,8 @@ pub use stickers::{STICKER_REST, loom_media_rest};
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{
-    AnimationDecoder, ImageDecoder, ImageFormat, ImageReader, Limits, codecs::gif::GifDecoder,
+    AnimationDecoder, ColorType, ImageDecoder, ImageFormat, ImageReader, Limits,
+    codecs::gif::GifDecoder, metadata::Orientation,
 };
 use safer_ffi::{prelude::*, slice};
 use std::{
@@ -75,6 +76,19 @@ enum Source {
     Clip(video::Clip),
 }
 
+fn decode_opaque_rgb(decoder: impl ImageDecoder, size: Size) -> Option<Vec<u8>> {
+    let mut pixels = vec![[0; 4]; size.bytes / 4];
+    let rgb_bytes = pixels.len() * 3;
+    decoder
+        .read_image(&mut pixels.as_flattened_mut()[..rgb_bytes])
+        .ok()?;
+    for index in (0..pixels.len()).rev() {
+        let [red, green, blue] = pixels.as_flattened().as_chunks::<3>().0[index];
+        pixels[index] = [red, green, blue, 255];
+    }
+    Some(pixels.into_flattened())
+}
+
 fn premultiply(pixels: &mut [u8]) {
     for pixel in pixels.chunks_exact_mut(4) {
         let alpha = u16::from(pixel[3]);
@@ -120,14 +134,19 @@ impl Media {
                 let mut decoder = reader.into_decoder().ok()?;
                 let (width, height) = decoder.dimensions();
                 let mut size = Size::new(width, height)?;
-                let orientation = decoder
-                    .orientation()
-                    .unwrap_or(image::metadata::Orientation::NoTransforms);
+                let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+                if decoder.color_type() == ColorType::Rgb8
+                    && orientation == Orientation::NoTransforms
+                {
+                    return Self::still(size, decode_opaque_rgb(decoder, size)?);
+                }
                 let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
                 image.apply_orientation(orientation);
                 let pixels = image.into_rgba8();
                 (size.width, size.height) = pixels.dimensions();
-                Self::still(size, pixels.into_raw())
+                let mut pixels = pixels.into_raw();
+                premultiply(&mut pixels);
+                Self::still(size, pixels)
             }
             _ => None,
         }
@@ -175,16 +194,15 @@ impl Media {
         Self::animation(starts, duration, frames)
     }
 
-    fn still(size: Size, mut pixels: Vec<u8>) -> Option<Self> {
-        if pixels.len() != size.bytes {
+    fn still(size: Size, premultiplied: Vec<u8>) -> Option<Self> {
+        if premultiplied.len() != size.bytes {
             return None;
         }
-        premultiply(&mut pixels);
         Some(Self {
             size,
             starts: vec![0],
             duration: 0,
-            source: Source::Pixels(pixels),
+            source: Source::Pixels(premultiplied),
         })
     }
 
