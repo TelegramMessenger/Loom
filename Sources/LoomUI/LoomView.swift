@@ -3951,7 +3951,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         pointer = p
         let windowPress = windowPointerPress
         let item = DispatchWorkItem { [weak self, weak e, weak windowPress] in
-            guard let self, let e, self.pressed === e, let action = e.style.onLongPress,
+            guard let self, let e, self.pressed === e, let action = e.style.onLongPress, !e.style.disabled, !self.isBusy(e),
                   let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
             if windowPress.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress) else { return }
