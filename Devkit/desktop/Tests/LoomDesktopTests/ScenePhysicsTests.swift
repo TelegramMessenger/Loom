@@ -141,7 +141,7 @@ final class ScenePhysicsTests: XCTestCase {
             if let bumps = screen.runtime.value(of: "bumps")?.asInt, bumps > 0 { break }
         }
         XCTAssertGreaterThan(screen.runtime.value(of: "bumps")?.asInt ?? 0, 0)
-        XCTAssertTrue(screen.takes("r", modifiers: 0))
+        screen.edit(0, session: 0, range: nil, text: "r", selected: nil)
         screen.frame(screen.size, scale: 0.25, time: screen.clock.advanced)
         XCTAssertEqual(screen.runtime.value(of: "bumps"), .int(0))
         XCTAssertEqual(screen.runtime.value(of: "shots"), .list([]))
