@@ -138,6 +138,25 @@ impl Stage {
         }
     }
 
+    fn fade_items(&mut self, items: Range<usize>, opacity: f32) {
+        for [_, _, fill, end, _, border, _, _] in &mut self.items[items] {
+            fill[3] *= opacity;
+            end[3] *= opacity;
+            border[3] *= opacity;
+        }
+    }
+
+    fn finish_fade_without_layer(&mut self, mut capture: FadeCapture, opacity: f32) {
+        let mut start = capture.start;
+        for child in &mut capture.children {
+            self.fade_items(start..child.items.start, opacity);
+            child.opacity *= opacity;
+            start = child.items.end;
+        }
+        self.fade_items(start..self.items.len(), opacity);
+        self.current_fades().extend(capture.children);
+    }
+
     fn finish_fade(&mut self, opacity: f32) -> bool {
         let Some(capture) = self.capturing.pop() else {
             return false;
@@ -166,8 +185,8 @@ impl Stage {
             .saturating_mul(2)
             .min(MAX_FADE_PIXELS);
         if self.fade_pixels + area > budget {
-            self.discard_fade(capture);
-            return false;
+            self.finish_fade_without_layer(capture, opacity);
+            return true;
         }
         self.fade_count += 1;
         self.fade_pixels += area;

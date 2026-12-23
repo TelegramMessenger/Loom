@@ -212,6 +212,50 @@ fn nested_capture_composites_into_its_parent_in_draw_order() {
 }
 
 #[test]
+fn nested_fades_finish_in_one_pass_near_the_texture_budget() {
+    begin(SIZE, 1.);
+    for width in [37., 33.] {
+        assert!(loom_fade_begin());
+        quad(0., 0., width, 23., 0xffffffff);
+        assert!(loom_fade_end(0.5));
+    }
+
+    assert!(loom_fade_begin());
+    quad(3., 4., 16., 13., RED);
+    assert!(loom_fade_begin());
+    for _ in 0..5 {
+        assert!(loom_fade_begin());
+    }
+    assert!(loom_fade_begin());
+    quad(11., 7., 4., 6., RED);
+    quad(13., 7., 4., 6., BLUE);
+    assert!(!loom_fade_begin());
+    quad(11., 7., 1., 1., GREEN & !0xff | 128);
+    assert!(loom_fade_end(0.5));
+    for _ in 0..5 {
+        assert!(loom_fade_end(1.));
+    }
+    quad(20., 7., 5., 6., GREEN);
+    assert!(loom_fade_end(0.5));
+    quad(16., 10., 12., 7., BLUE);
+    assert!(loom_fade_end(0.5));
+
+    assert!(loom_fade_begin());
+    quad(29., 4., 4., 8., RED);
+    quad(31., 4., 4., 8., GREEN);
+    assert!(loom_fade_end(0.5));
+
+    let frame = Harness::new().render(SIZE);
+    frame.expect_pixel(5, 9, FADED_RED);
+    frame.expect_pixel(11, 7, [239, 128, 112, 255]);
+    frame.expect_pixel(14, 9, [223, 112, 144, 255]);
+    frame.expect_pixel(18, 11, [128, 64, 191, 255]);
+    frame.expect_pixel(22, 9, [191, 255, 191, 255]);
+    frame.expect_pixel(31, 9, [128, 255, 128, 255]);
+    frame.expect_pixel(36, 9, WHITE);
+}
+
+#[test]
 fn capture_respects_scoped_clips_at_device_scale() {
     begin(SIZE, 2.);
     loom_clip_push(3., 2., 10., 8.);
