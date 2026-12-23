@@ -132,6 +132,12 @@ public enum LoomCounterText {
             || ch.unicodeScalars.allSatisfy { $0.properties.generalCategory == .format }
     }
 
+    private static func isGrouped(_ segments: [Segment], before point: Int) -> Bool {
+        guard point >= 5, segments[(point - 3)..<point].allSatisfy(\.numeric), segments[point - 5].numeric else { return false }
+        let group = segments[point - 4].text
+        return group != segments[point].text && [".", ",", " ", "\u{A0}", "\u{202F}", "\u{2009}", "'", "\u{2019}"].contains(group)
+    }
+
     private static func decimalPoint(_ segments: [Segment]) -> Int? {
         let separators = segments.indices.dropFirst().dropLast().filter {
             (segments[$0].text == "." || segments[$0].text == ",") && segments[$0 - 1].numeric && segments[$0 + 1].numeric
@@ -140,6 +146,6 @@ public enum LoomCounterText {
               separators.filter({ segments[$0].text == segments[last].text }).count == 1 else { return nil }
         let fractionDigits = segments[(last + 1)...].prefix(while: \.numeric).count
         let zeroWhole = segments[last - 1].text.first.flatMap(decimal) == 0 && (last < 2 || !segments[last - 2].numeric)
-        return fractionDigits != 3 || zeroWhole ? last : nil
+        return fractionDigits != 3 || zeroWhole || isGrouped(segments, before: last) ? last : nil
     }
 }

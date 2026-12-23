@@ -48,6 +48,15 @@ final class CounterRollTests: XCTestCase {
         }
     }
 
+    func testAThirdDecimalAfterAGroupedNumberIsStillADecimal() {
+        for (smaller, larger) in [("1,234.567", "1,234.6"), ("1.234,567", "1.234,6"), ("1\u{A0}234,567", "1\u{A0}234,6"), ("1\u{202F}234,567", "1\u{202F}235"),
+                                  ("1'234.567", "1'234.6"), ("12,34,567.125", "12,34,567.5"), ("1,234.567", "1,235"), ("$1,234.567", "$1,234.6"),
+                                  ("1,234", "1,234.567"), ("999", "1.000"), ("1,234", "1,235"), ("1.234.567", "1.234.568")] {
+            XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
+            XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
+        }
+    }
+
     func testLocalizedCountsKeepTheirGlyphsAndRollLikeASCIIDigits() throws {
         for (high, low) in [("\u{661}\u{663}", "\u{661}\u{662}"), ("\u{6f1}\u{6f3}", "\u{6f1}\u{6f2}"), ("\u{ff11}\u{ff13}", "\u{ff11}\u{ff12}")] {
             let count = LoomCounterText.segments("Items: \(low)!", count: low)
