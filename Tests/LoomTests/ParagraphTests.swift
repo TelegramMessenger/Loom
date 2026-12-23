@@ -75,6 +75,13 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(breaks("abc", width: 0), [])
     }
 
+    func testIdeographsKeepTheirPunctuation() {
+        XCTAssertEqual(breaks("漢字。漢字", width: 25), ["漢", "字。", "漢字"])
+        XCTAssertEqual(breaks("漢字「漢」", width: 35), ["漢字", "「漢」"])
+        XCTAssertEqual(breaks("漢字!漢", width: 25), ["漢", "字!", "漢"])
+        XCTAssertEqual(breaks("漢字\u{A0}漢", width: 35), ["漢", "字\u{A0}漢"])
+    }
+
     func testTrailingSpacesDoNotCountAsInk() {
         let line = content("ab  ").breaker().rest(at: 0)
         XCTAssertEqual(line.metrics.width, 40)

@@ -264,7 +264,9 @@ public struct LoomClusterBreaker {
         breaks = scalars.indices.map { index in
             if clusters[index].isWhitespace { return scalars[index] != 0xA0 && scalars[index] != 0x202F }
             if [0x2D, 0xAD, 0x200B, 0x2010, 0x2013, 0x2014].contains(scalars[index]) { return true }
-            return Self.isIdeograph(scalars[index]) || index + 1 < scalars.count && Self.isIdeograph(scalars[index + 1])
+            guard index + 1 < scalars.count else { return Self.isIdeograph(scalars[index]) }
+            let next = scalars[index + 1]
+            return (Self.isIdeograph(scalars[index]) || Self.isIdeograph(next)) && !Self.staysWithNext(scalars[index]) && !Self.staysWithPrevious(next)
         }
     }
 
@@ -325,6 +327,24 @@ public struct LoomClusterBreaker {
         let lead = UInt32(text.character(at: index - 1))
         return lead & 0xFC00 == 0xD800 ? 0x10000 + (lead & 0x3FF) << 10 + unit & 0x3FF : unit
     }
+
+    private static func staysWithNext(_ scalar: UInt32) -> Bool {
+        if joiners.contains(scalar) { return true }
+        let category = Unicode.Scalar(scalar)?.properties.generalCategory
+        return category == .openPunctuation || category == .initialPunctuation
+    }
+
+    private static func staysWithPrevious(_ scalar: UInt32) -> Bool {
+        if joiners.contains(scalar) || nonstarters.contains(scalar) { return true }
+        let category = Unicode.Scalar(scalar)?.properties.generalCategory
+        return category == .closePunctuation || category == .finalPunctuation
+    }
+
+    private static let joiners: Set<UInt32> = [0xA0, 0x202F, 0x2060, 0xFEFF]
+    private static let nonstarters: Set<UInt32> = [
+        0x21, 0x2C, 0x2E, 0x3A, 0x3B, 0x3F, 0x2025, 0x2026, 0x3001, 0x3002, 0x3005, 0x309D, 0x309E, 0x30FB, 0x30FD, 0x30FE,
+        0xFF01, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF1F,
+    ]
 
     private static func isIdeograph(_ scalar: UInt32) -> Bool {
         (0x3040...0x30FF).contains(scalar) || (0x3400...0x4DBF).contains(scalar) || (0x4E00...0x9FFF).contains(scalar)
