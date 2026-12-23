@@ -91,6 +91,23 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("format.currency", [.int(100), .string("USD"), .bool(true), .bool(true)]), .null)
     }
 
+    func testFormatCurrencyUsesTheMinorUnitsOfEachCurrency() {
+        func fmt(_ amount: Int, _ code: String) -> Value {
+            libs.callPure("format.currency", [.int(amount), .string(code)])
+        }
+
+        XCTAssertEqual(fmt(150_000, "BDT"), .string("৳ 1,500.00"))
+        XCTAssertEqual(fmt(150_000, "BND"), .string("$1.500,00"))
+        XCTAssertEqual(fmt(150_000, "BTN"), .string("Nu. 1,500.00"))
+        XCTAssertEqual(fmt(150_000, "CVE"), .string("$1,500.00"))
+        XCTAssertEqual(fmt(150_000, "KHR"), .string("1,500.00៛"))
+        XCTAssertEqual(fmt(150_000, "LKR"), .string("₨ 1,500.00"))
+        XCTAssertEqual(fmt(150_000, "MVR"), .string("1,500.00 MVR"))
+        XCTAssertEqual(fmt(150_000, "MZN"), .string("MT1,500.00"))
+        XCTAssertEqual(fmt(150_000, "TMT"), .string("1\u{00A0}500,00m"))
+        XCTAssertEqual(fmt(1_500, "XAF"), .string("1,500F"))
+    }
+
     func testFormatCurrencyTrimsZeroDecimals() {
         func trimmed(_ amount: Int, _ code: String) -> Value {
             libs.callPure("format.currency", [.int(amount), .string(code), .bool(true)])
