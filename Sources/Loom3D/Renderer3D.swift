@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomModelPayload
 import LoomUI
 import Metal
 import QuartzCore
@@ -8,6 +9,21 @@ import LoomSIMD
 struct TerrainBaseVertices {
     let buffer: MTLBuffer
     let offset: UInt32
+}
+
+public final class ModelTexture3D {
+    public let width: Int
+    public let height: Int
+    public private(set) var pixels: Data
+    var gpu: MTLTexture? {
+        didSet { if gpu != nil { pixels = Data() } }
+    }
+
+    init(_ texture: ModelPreviewPayload.Texture) {
+        width = texture.width
+        height = texture.height
+        pixels = texture.pixels
+    }
 }
 
 final class GPUMesh {

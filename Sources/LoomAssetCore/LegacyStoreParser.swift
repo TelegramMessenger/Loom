@@ -64,7 +64,7 @@ public enum LoomAssetLegacyStoreParser {
             guard let count = varint(), count <= UInt64(maxBytes), count <= UInt64(data.endIndex - offset) else { return nil }
             let end = offset + Int(count)
             defer { offset = end }
-            return String(data: data[offset..<end], encoding: .utf8)
+            return LoomWireBytes.text(data[offset..<end])
         }
 
         mutating func count(max: Int, minBytes: Int) -> Int? {

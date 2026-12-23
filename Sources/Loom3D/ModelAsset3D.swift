@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 import LoomSIMD
 import LoomCore
 import LoomModelPayload
@@ -49,21 +48,6 @@ public struct ModelVertex3D {
         j3 = joints.w
         pad0 = 0
         pad1 = 0
-    }
-}
-
-public final class ModelTexture3D {
-    public let width: Int
-    public let height: Int
-    public private(set) var pixels: Data
-    var gpu: MTLTexture? {
-        didSet { if gpu != nil { pixels = Data() } }
-    }
-
-    init(_ texture: ModelPreviewPayload.Texture) {
-        width = texture.width
-        height = texture.height
-        pixels = texture.pixels
     }
 }
 

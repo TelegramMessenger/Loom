@@ -97,7 +97,7 @@ public enum LoomAssetArchiveParser {
             guard body <= start, packed <= start - body else { throw failure }
             let nameBytes = data[nameStart..<(nameStart + nameLength)]
             guard nameBytes.elementsEqual(data[(offset + 30)..<(offset + 30 + nameLength)]),
-                  let name = String(data: nameBytes, encoding: .utf8),
+                  let name = LoomWireBytes.text(nameBytes),
                   LoomAssetArchivePayload.validPath(name), names.insert(name.lowercased()).inserted,
                   size <= LoomAssetArchivePayload.byteLimit(for: name) else { throw failure }
             entries.append(Entry(name: name, offset: offset, payload: body..<(body + packed), method: method,

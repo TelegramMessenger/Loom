@@ -1013,7 +1013,7 @@ private struct ModelPreviewReader {
         }
         let range = try take(count)
         let raw = data[range]
-        guard !raw.contains(0), let text = String(data: raw, encoding: .utf8) else {
+        guard !raw.contains(0), let text = LoomWireBytes.text(raw) else {
             throw ModelPreviewPayloadError.malformed
         }
         return text

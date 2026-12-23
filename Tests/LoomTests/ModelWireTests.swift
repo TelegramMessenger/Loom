@@ -76,6 +76,18 @@ final class ModelWireTests: XCTestCase {
         }
     }
 
+    func testNamesKeepALeadingByteOrderMark() throws {
+        var model = payload(skinned: true)
+        model.meshes[0].name = "\u{feff}body"
+        model.skeleton?.joints[0].name = "\u{feff}"
+        var second = model.animations[0]
+        model.animations[0].name = "walk"
+        second.name = "\u{feff}walk"
+        model.animations.append(second)
+        try model.validate(limits: .plugin)
+        XCTAssertEqual(try ModelPreviewPayload.decode(model.encoded(), limits: .plugin), model)
+    }
+
     func testPluginLimitsTakeSixtyFourClipsPerModel() throws {
         var model = payload(skinned: true)
         let tracks = model.animations[0].tracks
