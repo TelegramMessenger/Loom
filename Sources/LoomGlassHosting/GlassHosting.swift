@@ -96,6 +96,7 @@ public struct System {
     }
 
     public static var pixel: CGFloat { 1 / backingScale }
+    package static var secondaryLabelColor: CGColor { NSColor.secondaryLabelColor.cgColor }
 
     public static var isScrollInverted: Bool {
         UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
