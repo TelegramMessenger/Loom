@@ -1,7 +1,7 @@
 use super::stage::{self, corners, rect};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, Pixels, RenderImage, Window};
-use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_height, loom_media_open_path, loom_media_width};
+use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_height, loom_media_open_path, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -119,6 +119,9 @@ fn work(jobs: &Mutex<Receiver<Job>>) {
 }
 
 fn frame(media: u64, seconds: f64) -> Option<Pixmap> {
+    if let Some((width, height, bytes)) = loom_media_take_still(media) {
+        return Some(Pixmap::from_rgba(width, height, bytes));
+    }
     let (width, height) = (loom_media_width(media), loom_media_height(media));
     let mut data = vec![0; width as usize * height as usize * 4];
     if !loom_media_frame_at(media, seconds, data.as_mut_slice().into()) {
@@ -662,6 +665,45 @@ pub mod tests {
         assert_eq!(count(), 0);
         assert_eq!(cpu_bytes(), 0);
         assert_eq!(loom_image_state(id), 0);
+    }
+
+    fn paint_at(id: u32, time: f64) -> bool {
+        loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1.)
+    }
+
+    #[test]
+    fn a_painted_still_is_held_once_and_never_decoded_again() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture("sample.png"));
+        wait_until(|| paint_at(id, 0.));
+        let handle = STORE.with_borrow(|s| s.items[0].handle);
+        assert_eq!(loom_media_width(handle), 0);
+        for step in 0..500 {
+            assert!(paint_at(id, step as f64 * 0.7), "step {step}");
+            for _ in 0..step % 4 {
+                STORE.with_borrow_mut(retire_idle);
+            }
+            assert!(STORE.with_borrow(|s| s.items[0].wanted.is_none()));
+            assert_eq!(cpu_bytes(), crate::budget::pixmap_bytes(64, 48));
+        }
+        assert_eq!((loom_image_state(id), loom_image_width(id), loom_image_height(id)), (1, 64, 48));
+        reset();
+        assert_eq!((count(), cpu_bytes()), (0, 0));
+    }
+
+    #[test]
+    fn a_painted_animation_keeps_its_decoder() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture("sample.gif"));
+        wait_until(|| paint_at(id, 0.));
+        let shown = || STORE.with_borrow(|s| s.items[0].tick);
+        wait_until(|| paint_at(id, 0.5) && shown() == playback_tick(0.5, 1.));
+        let handle = STORE.with_borrow(|s| s.items[0].handle);
+        assert_ne!(loom_media_width(handle), 0);
+        reset();
+        assert_eq!(loom_media_width(handle), 0);
     }
 
     #[test]
