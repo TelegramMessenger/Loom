@@ -108,6 +108,50 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.clips.count, 2)
     }
 
+    func testUnreadableInlinePaintsKeepTheEarlierDeclaration() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 9 9">
+          <path d="M0 0h9v9z" fill="#313233" style="fill:#313233;fill:color(display-p3 0.1922 0.1961 0.2000);fill-opacity:1"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.fill), [.color(0x3132_33ff)])
+    }
+
+    func testUnreadableAttributePaintKeepsTheParentPaint() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 9 9">
+          <g fill="#ff0000"><path d="M0 0h9v9z" fill="undefined"/></g>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.fill), [.color(0xff00_00ff)])
+    }
+
+    func testGradientStopsIgnoreAnUnreadableStylePaint() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 9 9">
+          <defs><linearGradient id="g">
+            <stop offset="0" stop-color="#00ff00" style="stop-color:color(display-p3 0 1 0)"/>
+            <stop offset="1" stop-color="#0000ff"/>
+          </linearGradient></defs>
+          <rect width="9" height="9" fill="url(#g)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.gradients.first?.colors, [0x00ff_00ff, 0x0000_ffff])
+    }
+
+    func testStyleTransformFunctionsComposeWithTheirNeighbours() throws {
+        let (mirrored, _) = try vector(#"<svg viewBox="0 0 24 24"><path d="M2 2h9v9z" style="transform: translateX(24px) scaleX(-1)"/></svg>"#)
+        let (matrix, _) = try vector(#"<svg viewBox="0 0 24 24"><path d="M2 2h9v9z" style="transform: matrix(-1, 0, 0, 1, 24, 0)"/></svg>"#)
+        XCTAssertEqual(mirrored.transforms, matrix.transforms)
+        XCTAssertEqual(mirrored.points, matrix.points)
+        let (shiftedX, _) = try vector(#"<svg viewBox="0 0 24 24"><path d="M2 2h9v9z" style="transform: translateX(5px)"/></svg>"#)
+        let (shifted, _) = try vector(#"<svg viewBox="0 0 24 24"><path d="M2 2h9v9z" style="transform: translate(5px)"/></svg>"#)
+        XCTAssertEqual(shiftedX.transforms, shifted.transforms)
+        let (stretched, _) = try vector(#"<svg viewBox="0 0 24 24"><path d="M2 2h9v9z" style="transform: scaleY(2)"/></svg>"#)
+        let (stretchedMatrix, _) = try vector(#"<svg viewBox="0 0 24 24"><path d="M2 2h9v9z" style="transform: matrix(1, 0, 0, 2, 0, 0)"/></svg>"#)
+        XCTAssertEqual(stretched.transforms, stretchedMatrix.transforms)
+    }
+
     func testInheritedCurrentColorFollowsTheShapeColor() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">

@@ -416,6 +416,7 @@ struct SVGBuilder {
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !key.isEmpty else { continue }
             let (value, isImportant) = SVGStyleSheet.stripImportant(decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines))
+            guard !SVGStyleSheet.paints.contains(key) || SVGStyleSheet.isPaint(value) else { continue }
             if isImportant { important.insert(key) } else if important.contains(key) { continue }
             out[key] = value
         }
@@ -425,11 +426,11 @@ struct SVGBuilder {
     mutating func inherit(_ parent: SVGStyle, _ p: [String: String]) -> SVGStyle {
         var s = parent
         if let v = p["color"], v != "inherit", let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
-        if let v = p["fill"], v != "inherit" { s.fill = paint(v, current: s.color) }
+        if let v = p["fill"], v != "inherit", let parsed = paint(v, current: s.color) { s.fill = parsed }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
         if let v = p["fill-rule"], v != "inherit" { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
         if let v = p["clip-rule"], v != "inherit" { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
-        if let v = p["stroke"], v != "inherit" { s.stroke = paint(v, current: s.color) }
+        if let v = p["stroke"], v != "inherit", let parsed = paint(v, current: s.color) { s.stroke = parsed }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
         if let v = p["stroke-linecap"] {
@@ -487,7 +488,7 @@ struct SVGBuilder {
         return s
     }
 
-    mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint {
+    mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint? {
         let v = raw.trimmingCharacters(in: .whitespaces)
         let lower = v.lowercased()
         if lower == "none" || lower.hasPrefix("context-") { return .none }
@@ -505,11 +506,11 @@ struct SVGBuilder {
         }
         if lower.hasPrefix("var(") {
             warn("CSS variables are not supported")
-            return .none
+            return nil
         }
         if let col = SVGBuilder.color(v, current: current) { return .color(col) }
         warn("unknown paint \(v.prefix(32))")
-        return .none
+        return nil
     }
 
     func length(_ raw: String, axis: Int) -> Double? {
@@ -739,7 +740,11 @@ struct SVGBuilder {
                 }
             case "skewX" where a.count == 1: t = CGAffineTransform(a: 1, b: 0, c: tan(a[0] * .pi / 180), d: 1, tx: 0, ty: 0)
             case "skewY" where a.count == 1: t = CGAffineTransform(a: 1, b: tan(a[0] * .pi / 180), c: 0, d: 1, tx: 0, ty: 0)
-            default: return m
+            case "translateX" where a.count == 1: t = CGAffineTransform(translationX: a[0], y: 0)
+            case "translateY" where a.count == 1: t = CGAffineTransform(translationX: 0, y: a[0])
+            case "scaleX" where a.count == 1: t = CGAffineTransform(scaleX: a[0], y: 1)
+            case "scaleY" where a.count == 1: t = CGAffineTransform(scaleX: 1, y: a[0])
+            default: break
             }
             m = t.concatenating(m)
         }
