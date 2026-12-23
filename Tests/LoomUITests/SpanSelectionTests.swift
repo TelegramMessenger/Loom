@@ -122,4 +122,23 @@ final class SpanSelectionTests: XCTestCase {
         view.mouseUp(with: try mouse(.leftMouseUp, at: 14))
         XCTAssertEqual(view.selectedText, "alpha bravo gamma")
     }
+
+    func testDoubleClickSelectsAWholeEmoji() throws {
+        for (text, emoji) in [("I ❤️ it", "❤️"), ("a 👨‍👩‍👧 b", "👨‍👩‍👧"), ("ok ☺️", "☺️")] {
+            let document = try LoomCompiler.compile("Text(\"\(text)\").font(size: 14).selectable().id(\"body\")")
+            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 300, height: 40))
+            view.updateNow()
+            let element = try XCTUnwrap(view.element(id: "body"))
+            let box = try XCTUnwrap(view.textBox(element))
+            let frame = view.rect(of: element)
+            let span = try XCTUnwrap(box.visualSpans(box.string.range(of: emoji), in: box.lines[0]).first)
+            let point = CGPoint(x: frame.minX + box.origins[0].x + (span.lowerBound + span.upperBound) / 2, y: frame.midY)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                                                             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+            }
+            XCTAssertEqual(view.selectedText.map { Array($0.unicodeScalars) }, Array(emoji.unicodeScalars), text)
+        }
+    }
 }
