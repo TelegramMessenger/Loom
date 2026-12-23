@@ -141,6 +141,14 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(drawn, CGRect(x: 20, y: 20, width: 60, height: 20))
     }
 
+    func testAPillChangesItsCornersDuringTheWholeAnimation() throws {
+        let stage = try box(".cornerRadius(on ? 8 : 999).animation(duration: 1, curve: \"linear\")")
+        try stage.paint(0)
+        XCTAssertEqual(try stage.paint(1, ["on": .bool(true)]).look.radii, Radii(20))
+        XCTAssertEqual(try stage.paint(1.5).look.radii, Radii(14))
+        XCTAssertEqual(try stage.paint(2).look.radii, Radii(8))
+    }
+
     func testNewAndReturningViewsStartInPlace() throws {
         let stage = try box(".opacity(on ? 1 : 0.5).hidden(gone).animation(duration: 1, curve: \"linear\")", state: "state on = false\nstate gone = false")
         try stage.paint(0)
