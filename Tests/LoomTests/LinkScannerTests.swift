@@ -148,6 +148,19 @@ final class LinkScannerTests: XCTestCase {
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
     }
 
+    func testMailNamesThatStartLikeADomainAreLinkedWhole() {
+        let cases: [(String, [String])] = [
+            ("write to jet.li+news@example.com.", ["jet.li+news@example.com"]),
+            ("example.com%tag&co@example.org", ["example.com%tag&co@example.org"]),
+            ("詳見jet.li+news@example.com", ["jet.li+news@example.com"]),
+            ("example.com,jet.li+news@example.com", ["example.com", "jet.li+news@example.com"]),
+            ("example.com+soon", ["example.com"]),
+            ("example.com+john@example", ["example.com"]),
+            ("example.com#john@example.org", ["example.com#john@example.org"]),
+        ]
+        for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
+    }
+
     func testHashInMailLocalPartKeepsAdjacentHashtagSeparate() {
         let address = "john#tag@example.com"
         let text = "\(address) #swift"
@@ -213,7 +226,7 @@ final class LinkScannerTests: XCTestCase {
     }
 
     func testLongHostileTextScansInLinearTime() {
-        for piece in ["a.", "(", "https://a(", "a@", "://", "https://a)", "a.com/", "@a.com", "mailto:", "a&", "www.", "-"] {
+        for piece in ["a.", "(", "https://a(", "a@", "://", "https://a)", "a.com/", "@a.com", "mailto:", "a&", "a.com+", "a.com+@", "www.", "-"] {
             func seconds(_ count: Int) -> Double {
                 let units = Array(String(repeating: piece, count: count).utf16)
                 let started = ProcessInfo.processInfo.systemUptime
