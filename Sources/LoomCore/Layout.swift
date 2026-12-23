@@ -1588,9 +1588,9 @@ public final class LayoutEngine {
                             let mid = (lo + hi) / 2
                             if priorities[mid] < priority { lo = mid + 1 } else { hi = mid }
                         }
-                        lowerRest = lo
+                        lowerRest = min(lo, count - 1)
                     }
-                    let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count)).rounded(.down)
+                    let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count - lowerRest)).rounded(.down)
                     sizes[i] = size(children[i], proposal(main: min(sizes[i].width, share)))
                     remaining -= sizes[i].width
                     used += sizes[i].width
