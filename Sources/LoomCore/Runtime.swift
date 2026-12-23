@@ -2521,12 +2521,10 @@ public final class LoomRuntime {
         if inPlaceState.count != exprs.count { inPlaceState = [UInt8](repeating: 0, count: exprs.count) }
         let state = inPlaceState[i]
         if state == LoomRuntime.treeNone { return false }
-        if state == 0 {
-            let code = exprs[i].code
-            guard code.count == 2, case .slot(s) = code[0], case .each(.map, _, _) = code[1] else {
-                inPlaceState[i] = LoomRuntime.treeNone
-                return false
-            }
+        let code = exprs[i].code
+        guard code.count == 2, case .slot(s) = code[0], case .each(.map, _, _) = code[1] else {
+            if state == 0 { inPlaceState[i] = LoomRuntime.treeNone }
+            return false
         }
         #if DEBUG || LOOM_DIAGNOSTICS
         if diagnostics != nil { return false }
