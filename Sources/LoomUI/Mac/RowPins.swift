@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
-import QuartzCore
 
 final class LoomRowPins: LoomViewPlugin {
     private struct Placed {
@@ -43,7 +42,8 @@ final class LoomRowPins: LoomViewPlugin {
 
     func transform(for element: Element) -> LoomPluginTransform? {
         guard element.style.rowPin != .null, view?.rowPinSource != nil else { return nil }
-        return CATransform3DMakeTranslation(0, placed[ObjectIdentifier(element)]?.shift ?? LoomRowPins.parked, 0)
+        let shift = placed[ObjectIdentifier(element)]?.shift ?? LoomRowPins.parked
+        return LoomPluginLayerPose.scale(x: 1, y: 1, movedBy: CGPoint(x: 0, y: shift))
     }
 
     func hitTransform(for element: Element) -> LoomPluginTransform? { transform(for: element) }
@@ -89,15 +89,10 @@ final class LoomRowPins: LoomViewPlugin {
             let id = ObjectIdentifier(element), known = old.pins[id]
             guard let end = placed[id], let layer = element.renderObject as? CALayer,
                   let start = known?.resting ?? old.rows.flatMap({ spec.pin(in: $0, height: end.resting.height, viewport: old.viewport) })?.placed(at: old.offset) else { continue }
-            let from = known?.top ?? start.top(at: 0)
-            let move = LoomSpanPin.move(from: start, to: end.resting)
-            let stacked = abs(end.top - end.resting.top(at: 0)) > 0.01 || abs(from - start.top(at: 0)) > 0.01
-            let progress = stacked ? [0, 1] : move.progress
-            let values = stacked ? [from - end.top, 0] : move.values
-            guard values.contains(where: { abs($0) > 0.25 }) else { continue }
+            guard let motion = end.resting.release(from: start, previousTop: known?.top, to: end.top) else { continue }
             motionSerial &+= 1
-            let animation = LoomRowMotion.verticalKeyframes(values: values.map { NSValue(point: CGPoint(x: 0, y: $0)) },
-                                                            keyTimes: progress.map { NSNumber(value: Double($0)) }, duration: duration)
+            let animation = LoomRowMotion.verticalKeyframes(values: motion.values.map { NSValue(point: CGPoint(x: 0, y: $0)) },
+                                                            keyTimes: motion.progress.map { NSNumber(value: Double($0)) }, duration: duration)
             animation.timingFunction = timing
             layer.add(animation, forKey: "loom.rowPin.move.\(motionSerial)")
         }
@@ -115,22 +110,19 @@ final class LoomRowPins: LoomViewPlugin {
         let origin = LoomRowPins.top(of: scroll) + scroll.frame.minY
         let plan = LoomRowPinPlan(elements.map { ($0.spec, $0.element.frame.height) }, rows: rows, viewport: scroll.frame.height)
         let glide = source.glidePath(of: scroll) ?? LoomRowPins.flightPath(of: scroll)
-        let scale = max(1, view.content.contentsScale)
+        let scale = view.content.contentsScale
         var now: [String: Bool] = [:]
-        func snap(_ y: CGFloat) -> CGFloat { (y * scale).rounded() / scale }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for (index, item) in plan.items.enumerated() {
             guard let item else { continue }
             let (element, spec, own) = elements[index]
             let id = ObjectIdentifier(element)
-            let top = plan.top(item, at: offset)
-            let resting = abs(top - item.pin.start) < 0.01
-            let shift = (resting ? snap(top) + snap(-offset) : snap(top - offset)) + origin - own - element.frame.minY
-            let isHeld = plan.isHeld(item, at: offset) || (glide?.offsets.contains { plan.isHeld(item, at: offset + $0) } ?? false)
-            if isHeld { now[spec.id] = plan.isAway(item, at: offset) }
+            let placement = plan.placement(item, at: offset, scale: scale, glide: glide?.offsets ?? [])
+            let top = placement.top
+            let shift = placement.shift + origin - own - element.frame.minY
+            if let away = placement.heldAway { now[spec.id] = away }
             let previous = placed[id]
-            let leader = plan.leader(of: item, at: offset).map { elements[$0].spec.id }
+            let leader = placement.leader.map { elements[$0].spec.id }
             placed[id] = Placed(element: element, id: spec.id, shift: shift, resting: item.pin.placed(at: offset), top: top - offset, leader: leader)
             if previous?.shift != shift { view.refreshTransform(element) }
             guard let layer = element.renderObject as? CALayer else { continue }
@@ -142,7 +134,7 @@ final class LoomRowPins: LoomViewPlugin {
                 follower.stop(layer)
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         report(now, to: view)
     }
 
