@@ -57,8 +57,26 @@ final class Card {
     let hasKeys: Bool
 
     struct Anchor {
-        weak var screen: Screen?
-        weak var element: Element?
+        private weak var screen: Screen?
+        private weak var element: Element?
+        private let id: String
+
+        init(screen: Screen, element: Element) {
+            self.screen = screen
+            self.element = element
+            id = element.style.id
+        }
+
+        mutating func visibleFrame() -> CGRect? {
+            guard let screen, Desktop.containsAnchorScreen(screen) else { return nil }
+            if let element {
+                if let frame = screen.popoverAnchorFrame(for: element) { return frame }
+                if LoomLazyAnchor.isAttached(element, in: screen.runtime) { return nil }
+            }
+            guard !id.isEmpty, let replacement = screen.visiblePopoverAnchor(id: id) else { return nil }
+            element = replacement.element
+            return replacement.frame
+        }
     }
 
     struct Pointer {
@@ -68,7 +86,7 @@ final class Card {
 
     private(set) var frame = CGRect.zero
     private var control: CGRect?
-    private let anchor: Anchor?
+    private var anchor: Anchor?
     private var size: CGSize?
     private var look: [String: Value] = [:]
     private var pointer: Pointer?
@@ -120,8 +138,7 @@ final class Card {
     }
 
     func followAnchor(in size: CGSize, tracksPointer: Bool) -> Bool {
-        guard let anchor, let screen = anchor.screen, let element = anchor.element,
-              Desktop.containsAnchorScreen(screen), let visible = screen.popoverAnchorFrame(for: element) else { return false }
+        guard let visible = anchor?.visibleFrame() else { return false }
         var placement = frame
         if visible != control {
             control = visible

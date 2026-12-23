@@ -2,6 +2,17 @@ import Foundation
 import LoomCore
 
 extension Screen {
+    func visiblePopoverAnchor(id: String) -> (element: Element, frame: CGRect)? {
+        func find(in element: Element) -> (element: Element, frame: CGRect)? {
+            if element.style.id == id, let frame = popoverAnchorFrame(for: element) { return (element, frame) }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                if let found = find(in: child) { return found }
+            }
+            return nil
+        }
+        return find(in: runtime.root)
+    }
+
     func popoverAnchorFrame(for element: Element) -> CGRect? {
         var source = self
         var target = element

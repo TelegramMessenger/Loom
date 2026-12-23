@@ -326,6 +326,61 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(try openPopover(), CGRect(x: 12, y: 54, width: 200, height: 100))
     }
 
+    func testAPopoverFollowsAReplacementAnchorInItsPage() throws {
+        try write("page", """
+        state on = false
+        state visibility = "visible"
+        on poke() { on = !on }
+        on showAnchor(value) { visibility = value }
+        ZStack {
+            if visibility != "removed" {
+                if on {
+                    Rect().fill(.accent).frame(width: 40, height: 40).onTap { emit("open", "popover") }.id("anchor")
+                } else {
+                    Rect().fill(.text).frame(width: 40, height: 40).onTap { emit("open", "popover") }.id("anchor")
+                }
+            }
+        }.hidden(visibility == "hidden")
+        """)
+        try write("popover", """
+        meta presentation = "popover"
+        meta width = 60
+        meta height = 50
+        meta autoclose = false
+        Rect().fillWidth().fillHeight().onTap {}.id("anchor")
+        """)
+        try start()
+        let source = try XCTUnwrap(page)
+        let original = try XCTUnwrap(source.element(withId: "anchor"))
+        let point = try source.tapPoint("anchor")
+        click(point)
+        let popover = try XCTUnwrap(Desktop.card)
+
+        XCTAssertTrue(source.send("poke"))
+        draw()
+        let replacement = try XCTUnwrap(source.element(withId: "anchor"))
+        XCTAssertFalse(replacement === original)
+        XCTAssertFalse(LoomLazyAnchor.isAttached(original, in: source.runtime))
+        XCTAssertEqual(try source.tapPoint("anchor"), point)
+        XCTAssertTrue(Desktop.card === popover)
+
+        XCTAssertTrue(source.send("showAnchor", [.string("hidden")]))
+        draw()
+        XCTAssertTrue(source.hasElement("anchor"))
+        XCTAssertThrowsError(try source.tapPoint("anchor"))
+        XCTAssertNil(Desktop.card)
+
+        XCTAssertTrue(source.send("showAnchor", [.string("visible")]))
+        draw()
+        click(point)
+        XCTAssertNotNil(Desktop.card)
+        XCTAssertTrue(source.send("showAnchor", [.string("removed")]))
+        draw()
+        XCTAssertFalse(source.hasElement("anchor"))
+        XCTAssertNil(Desktop.card)
+        XCTAssertTrue(Desktop.screen === source)
+    }
+
     func testAPopoverClosesWhenThePointerLeaves() throws {
         let frame = try openPopover(), outside = CGPoint(x: frame.midX, y: frame.maxY + 60)
         for p in [CGPoint(x: frame.midX, y: frame.maxY + 15), CGPoint(x: 50, y: 25)] {
