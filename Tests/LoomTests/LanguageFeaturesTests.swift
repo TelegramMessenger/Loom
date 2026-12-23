@@ -291,6 +291,18 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(text(runtime), ["0,1", "c0"])
     }
 
+    func testALetClosurePassedThroughAComponentParameterCanBeCalled() throws {
+        let document = try compile(#"""
+        state total = 2
+        component Tag(value, caption) { Text(caption(value)) }
+        VStack {
+            let label = n => "#" + str(n)
+            Tag(value: total, caption: label)
+        }
+        """#)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["#2"])
+    }
+
     func testTypedRecordsAndEnumCases() throws {
         let document = try compile("""
         type Message { id: string, text: string, date: int? }
