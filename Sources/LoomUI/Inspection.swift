@@ -1,5 +1,6 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomGeometry
 
 extension LoomView {
     public func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
@@ -44,7 +45,7 @@ extension LoomView {
             }
             if !drawn.isNull { return drawn }
         }
-        if let layer = e.renderObject as? CALayer, layer.superlayer != nil, layer.isDescendant(of: content) {
+        if let layer = (e.renderObject as? LoomHostLayer)?.appKitLayer, layer.superlayer != nil, layer.isDescendant(of: content) {
             let source = layer.presentation() ?? layer
             let target = content.presentation() ?? content
             let rect = target.convert(source.bounds, from: source)
@@ -53,7 +54,7 @@ extension LoomView {
         let laid = absoluteFrame(e)
         var p = e.parent
         while let x = p {
-            if x.renderObject is CALayer {
+            if x.renderObject is LoomHostLayer {
                 let moved = renderedFrame(x)
                 let base = absoluteFrame(x)
                 return laid.offsetBy(dx: moved.minX - base.minX, dy: moved.minY - base.minY)
@@ -65,41 +66,5 @@ extension LoomView {
 
     public func outline(_ elements: [Element], color: CGColor, fill: CGColor? = nil) {
         outline([(elements, color, fill)])
-    }
-
-    public func outline(_ groups: [(elements: [Element], border: CGColor, fill: CGColor?)]) {
-        let host: CALayer
-        if let existing = content.sublayers?.first(where: { $0.name == "loom.inspect" }) {
-            host = existing
-        } else {
-            host = CALayer()
-            host.name = "loom.inspect"
-            host.zPosition = 2000
-            content.addSublayer(host)
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        host.frame = content.bounds
-        let frames: [(CGRect, CGColor, CGColor?)] = groups.flatMap { g in
-            g.elements.map { (renderedFrame($0), g.border, g.fill) }.filter { $0.0.width > 0 && $0.0.height > 0 }
-        }
-        var layers = host.sublayers ?? []
-        while layers.count < frames.count {
-            let l = CALayer()
-            l.borderWidth = 1
-            host.addSublayer(l)
-            layers.append(l)
-        }
-        for (i, l) in layers.enumerated() {
-            if i < frames.count {
-                l.isHidden = false
-                l.frame = frames[i].0.integral
-                l.borderColor = frames[i].1
-                l.backgroundColor = frames[i].2
-            } else {
-                l.isHidden = true
-            }
-        }
-        CATransaction.commit()
     }
 }
