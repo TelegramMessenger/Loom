@@ -127,4 +127,22 @@ final class AccessibilityLabelTests: XCTestCase {
             XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("pin")]), row)
         }
     }
+
+    func testAViewWithOnlyALabelIsReadUnlessItHoldsReadableViews() throws {
+        let (_, items) = try elements("""
+        VStack(spacing: 12) {
+            ZStack(alignment: .leading) {
+                Rect().fill(.track).fillWidth().frame(height: 8)
+                Rect().fill(.accent).frame(width: "50%", height: 8)
+            }.fillWidth().accessibilityLabel("Progress").accessibilityValue("Step 2 of 4")
+            Rect().frame(width: 20, height: 20).onDrag { }.accessibilityLabel("Handle").accessibilityAction("Move up") { }
+            VStack { Text("Anna") }.accessibilityLabel("Contact")
+            VStack { TimePicker(time: ["hours": 9, "minutes": 30]) }.accessibilityLabel("Alarm")
+            \(String(repeating: "VStack { ", count: 30))Text("Deep")\(String(repeating: " }.accessibilityLabel(\"Group\")", count: 30))
+        }
+        """)
+        XCTAssertEqual(items.map { $0.accessibilityLabel() }, ["Progress", "Handle", "Anna", "Deep"])
+        XCTAssertEqual(items.first?.accessibilityValue() as? String, "Step 2 of 4")
+        XCTAssertEqual(items.dropFirst().first?.accessibilityCustomActions()?.map(\.name), ["Move up"])
+    }
 }

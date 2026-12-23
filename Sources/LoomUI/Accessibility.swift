@@ -393,7 +393,18 @@ extension LoomView {
         case .chart: return .image
         case .chartPreview: return .slider
         case .chartLegend: return .group
-        default: return e.style.onTap != nil || accessibilityPressAction(for: e) != nil ? .button : (runtime.hasAdjustables && e.style.onAccessibilityAdjust != nil ? .slider : nil)
+        default:
+            if e.style.onTap != nil || accessibilityPressAction(for: e) != nil { return .button }
+            if runtime.hasAdjustables && e.style.onAccessibilityAdjust != nil { return .slider }
+            return e.style.accessibilityLabel.isEmpty || holdsReadableViews(e) ? nil : .group
+        }
+    }
+
+    private func holdsReadableViews(_ e: Element) -> Bool {
+        e.children.contains { child in
+            guard !child.style.hidden, child.style.accessibilityRole != "none", e.hostsChosenAlternative(child) else { return false }
+            return child.kind.isScroll || child.kind.isFieldInput || nativeView(for: child) != nil || !child.style.accessibilityLabel.isEmpty
+                || accessibilityRole(for: child) != nil || holdsReadableViews(child)
         }
     }
 
