@@ -60,10 +60,7 @@ final class ChartLayer: LoomLayer {
     private var leftTickLayers: [CALayer] = []
     private var rightTickLayers: [CALayer] = []
     private var xTickLayers: [CALayer] = []
-    private var xTickIndices: [Int] = []
-    private var xTickImages: [Int: (image: CGImage, size: CGSize)] = [:]
-    private var xTickStyle: XTickStyle?
-    private var lastYAxisKey: YAxisKey?
+    private var axes = ChartAxesState<CGColorSpace, (image: CGImage, size: CGSize)>()
     private let plotLayer = CALayer()
     private var seriesShapes: [CAShapeLayer] = []
     private var areaGradients: [CAGradientLayer] = []
@@ -85,38 +82,9 @@ final class ChartLayer: LoomLayer {
         ChartPlotViewport(range: effectiveRange, left: motion.left, right: motion.right, leftTicks: leftTicks, rightTicks: rightTicks)
     }
     private var lastPlotKey: ChartPlotKey?
-    private var lastAxesKey: AxesKey?
     private var lastTooltipKey: TooltipKey?
     private(set) var plotRedraws = 0
-    private(set) var axesRedraws = 0
-
-    private struct AxesKey: Equatable {
-        let plotRect: CGRect
-        let range: ClosedRange<Double>
-        let style: XTickStyle
-    }
-
-    private struct XTickStyle: Equatable {
-        let format: ChartXFormat
-        let themeIdentity: Int
-        let space: CGColorSpace
-        let scale: CGFloat
-    }
-
-    private struct YAxisKey: Equatable {
-        let plotRect: CGRect
-        let left: ClosedRange<Double>
-        let right: ClosedRange<Double>?
-        let leftTicks: [ChartYTick]
-        let rightTicks: [ChartYTick]
-        let type: ChartType
-        let dualAxis: Bool
-        let leftVisible: Bool
-        let themeIdentity: Int
-        let space: CGColorSpace
-        let scale: CGFloat
-        let currency: String
-    }
+    var axesRedraws: Int { axes.redraws }
 
     private struct TooltipKey: Equatable {
         let index: Int
@@ -190,10 +158,9 @@ final class ChartLayer: LoomLayer {
         invalidatePlot()
         plotGeometry = ChartPlotGeometry()
         lastPlotKey = nil
-        invalidateAxes()
+        axes = ChartAxesState()
         lastTooltipKey = nil
         plotRedraws = 0
-        axesRedraws = 0
         for s in seriesShapes { s.removeFromSuperlayer() }
         seriesShapes.removeAll()
         for gradient in areaGradients { gradient.removeFromSuperlayer() }
@@ -252,7 +219,7 @@ final class ChartLayer: LoomLayer {
         if changedData {
             pieZoom = nil
             clearHover()
-            invalidateAxes()
+            axes.invalidate()
             lastPlotKey = nil
             invalidatePlot()
             plotGeometry = ChartPlotGeometry()
@@ -679,56 +646,32 @@ final class ChartLayer: LoomLayer {
         return (button, label)
     }
 
-    private func invalidateAxes() {
-        lastAxesKey = nil
-        lastYAxisKey = nil
-        xTickImages.removeAll(keepingCapacity: true)
-    }
-
     private func renderAxes(plotRect pr: CGRect, viewport: ChartPlotViewport) {
-        let type = effectiveType
-        if type == .pie {
-            guard lastAxesKey != nil || lastYAxisKey != nil else { return }
-            invalidateAxes()
+        let scale = max(1, contentsScale)
+        switch axes.update(data: data, type: effectiveType, options: options, visible: visibleMask, viewport: viewport,
+                           plotRect: pr, themeIdentity: theme.identity, space: rasterSpace, scale: scale) {
+        case .none:
+            return
+        case .hide:
             baselineLayer.isHidden = true
             for layers in [gridLayers, leftTickLayers, rightTickLayers, xTickLayers] {
                 for layer in layers { layer.isHidden = true }
             }
-            return
+        case let .draw(vertical, labelFormat):
+            if let vertical { updateYAxis(vertical) }
+            if let labelFormat { updateXAxis(plotRect: pr, range: viewport.range, format: labelFormat, scale: scale) }
         }
+    }
 
-        let scale = max(1, contentsScale)
-        let format = ChartMath.resolvedXFormat(options.xFormat, x: data.x, stepInterval: data.stepInterval)
-        let style = XTickStyle(format: format, themeIdentity: theme.identity, space: rasterSpace, scale: scale)
-        if style != xTickStyle {
-            xTickStyle = style
-            xTickImages.removeAll(keepingCapacity: true)
-        }
-        let xKey = AxesKey(plotRect: pr, range: viewport.range, style: style)
-        let yKey = YAxisKey(plotRect: pr, left: viewport.left, right: viewport.right, leftTicks: viewport.leftTicks,
-                           rightTicks: viewport.rightTicks, type: type, dualAxis: options.dualAxis,
-                           leftVisible: visibleMask.first ?? true, themeIdentity: theme.identity, space: rasterSpace, scale: scale, currency: options.currency)
-        guard xKey != lastAxesKey || yKey != lastYAxisKey else { return }
-        axesRedraws += 1
-        if yKey != lastYAxisKey {
-            lastYAxisKey = yKey
-            updateYAxis(yKey)
-        }
-        guard xKey != lastAxesKey else { return }
-        lastAxesKey = xKey
-
-        ChartMath.horizontalTickIndices(x: data.x, plotWidth: pr.width, sideInset: pr.minX, format: format,
-                                        stepInterval: data.stepInterval, range: viewport.range, type: type, into: &xTickIndices)
-
-        ensurePool(&xTickLayers, count: xTickIndices.count, parent: axesLayer)
+    private func updateXAxis(plotRect pr: CGRect, range: ClosedRange<Double>, format: ChartXFormat, scale: CGFloat) {
+        ensurePool(&xTickLayers, count: axes.ticks.count, parent: axesLayer)
         var usedCount = 0
-        for index in xTickIndices {
+        for index in axes.ticks {
             let value = data.x[index]
-            let image = xTickImages[index] ?? ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular,
-                                                                 color: palette.secondary, scale: scale, space: rasterSpace)
+            let image = axes.label(at: index) ?? ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular,
+                                                                      color: palette.secondary, scale: scale, space: rasterSpace)
             guard let image else { continue }
-            if xTickImages.count >= 128 { xTickImages.removeAll(keepingCapacity: true) }
-            xTickImages[index] = image
+            axes.keep(image, at: index)
             let layer = xTickLayers[usedCount]
             layer.isHidden = false
             layer.contents = image.image
@@ -737,7 +680,7 @@ final class ChartLayer: LoomLayer {
                 value: value,
                 plotXMin: plotXMin,
                 xMax: data.xMax,
-                visibleRange: viewport.range,
+                visibleRange: range,
                 plotRect: pr,
                 labelSize: image.size
             )
@@ -746,7 +689,7 @@ final class ChartLayer: LoomLayer {
         for i in usedCount..<xTickLayers.count { xTickLayers[i].isHidden = true }
     }
 
-    private func updateYAxis(_ axis: YAxisKey) {
+    private func updateYAxis(_ axis: ChartVerticalAxis<CGColorSpace>) {
         let pr = axis.plotRect
         let usesBarGrid = ChartAxisLayout.usesBarGrid(type: axis.type, dualAxis: axis.dualAxis)
         let gridColor = usesBarGrid ? palette.barGridLine : palette.gridLine
