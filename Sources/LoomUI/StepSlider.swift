@@ -194,6 +194,7 @@ final class StepSliderLayer: LoomLayer {
             sync(&titleLayers, 0)
             sync(&imageLayers, 0)
             sync(&markerLayers, 0)
+            rendered = nil
             lens?.reset()
             CATransaction.commit()
             return
