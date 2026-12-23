@@ -56,15 +56,15 @@ final class KeyEntryStateTests: XCTestCase {
 
     func testAnEmptyClipboardOrSelectionSendsNothing() throws {
         let state = try state("1234.5", [1, 3])
-        XCTAssertEqual(state.insert("7"), LoomKeyEntry.text("insert", "7"))
-        XCTAssertNil(state.insert(""))
+        XCTAssertEqual(state.insert("7", busy: false), LoomKeyEntry.text("insert", "7"))
+        XCTAssertNil(state.insert("", busy: false))
         XCTAssertEqual(state.cut(busy: false), LoomKeyEntry.command("cut"))
         XCTAssertNil(try self.state("1234.5", [2, 2]).cut(busy: false))
         XCTAssertEqual(state.paste(busy: false) { "7,25" }, LoomKeyEntry.text("paste", "7,25"))
         XCTAssertNil(state.paste(busy: false) { nil })
         XCTAssertEqual(state.set("", busy: false), LoomKeyEntry.text("set", ""))
         XCTAssertEqual(state.select(NSRange(location: 1, length: 99), busy: false), LoomKeyEntry.select(1..<6))
-        XCTAssertEqual(state.pointer("click", at: CGPoint(x: 3, y: 4), clicks: 2, shift: true, wasFocused: false),
+        XCTAssertEqual(state.pointer("click", at: CGPoint(x: 3, y: 4), clicks: 2, shift: true, wasFocused: false, busy: false),
                        LoomKeyEntry.pointer("click", at: CGPoint(x: 3, y: 4), clicks: 2, shift: true, wasFocused: false))
     }
 
@@ -75,44 +75,60 @@ final class KeyEntryStateTests: XCTestCase {
             reads += 1
             return "7"
         }
-        XCTAssertNil(state.insert("7"))
-        XCTAssertNil(state.selectAll())
+        XCTAssertNil(state.insert("7", busy: false))
+        XCTAssertNil(state.selectAll(busy: false))
         XCTAssertNil(state.cut(busy: false))
         XCTAssertNil(state.paste(busy: false, clipboard))
         XCTAssertNil(state.set("5", busy: false))
         XCTAssertNil(state.select(NSRange(location: 0, length: 1), busy: false))
-        XCTAssertNil(state.pointer("drag", at: .zero, clicks: 1, shift: false, wasFocused: true))
-        XCTAssertEqual(state.action(for: "deleteBackward:"), .ignored)
-        XCTAssertEqual(state.action(for: "selectAll:"), .ignored)
-        XCTAssertFalse(state.validates("paste:") { clipboard() != nil })
+        XCTAssertNil(state.pointer("drag", at: .zero, clicks: 1, shift: false, wasFocused: true, busy: false))
+        XCTAssertEqual(state.action(for: "deleteBackward:", busy: false), .ignored)
+        XCTAssertEqual(state.action(for: "selectAll:", busy: false), .ignored)
+        XCTAssertEqual(state.action(for: "insertNewline:", busy: false), .ignored)
+        XCTAssertFalse(state.validates("paste:", busy: false) { clipboard() != nil })
         XCTAssertEqual(reads, 0)
-        XCTAssertTrue(state.validates("copy:") { false })
-        XCTAssertFalse(state.validates("cut:") { true })
-        XCTAssertFalse(state.validates("selectAll:") { true })
+        XCTAssertTrue(state.validates("copy:", busy: false) { false })
+        XCTAssertFalse(state.validates("cut:", busy: false) { true })
+        XCTAssertFalse(state.validates("selectAll:", busy: false) { true })
+    }
+
+    func testABusyEntrySendsNoEditsUntilItIsReady() throws {
+        let state = try state("1234.5", [1, 3])
+        for (busy, count) in [(true, 0), (false, 8)] {
+            let sent = [state.insert("7", busy: busy), state.selectAll(busy: busy), state.cut(busy: busy), state.paste(busy: busy) { "7" }, state.set("5", busy: busy),
+                        state.select(NSRange(location: 0, length: 1), busy: busy), state.pointer("click", at: .zero, clicks: 1, shift: false, wasFocused: true, busy: busy),
+                        state.pointer("drag", at: .zero, clicks: 1, shift: false, wasFocused: true, busy: busy)]
+            XCTAssertEqual(sent.compactMap { $0 }.count, count)
+            XCTAssertEqual(state.action(for: "deleteBackward:", busy: busy), busy ? .ignored : .send(LoomKeyEntry.command("deleteBackward")))
+            for action in ["cut:", "paste:", "selectAll:"] { XCTAssertEqual(state.validates(action, busy: busy) { true }, !busy) }
+            XCTAssertTrue(state.validates("copy:", busy: busy) { true })
+        }
+        XCTAssertEqual(state.action(for: "insertNewline:", busy: true), .ignored)
+        XCTAssertEqual(state.action(for: "insertTab:", busy: true), .moveFocus(forward: true))
     }
 
     func testBindingsBecomeRecordsFocusMovesAndSubmits() throws {
         let state = try state("12", [1, 1])
-        XCTAssertEqual(state.action(for: "insertNewline:"), .submit)
-        XCTAssertEqual(state.action(for: "insertBacktab:"), .moveFocus(forward: false))
-        XCTAssertEqual(state.action(for: "selectAll:"), .send(LoomKeyEntry.command("selectAll")))
-        XCTAssertEqual(state.action(for: "moveWordRightAndModifySelection:"), .send(LoomKeyEntry.command("end", shift: true)))
-        XCTAssertEqual(state.action(for: "cancelOperation:"), .pass)
-        XCTAssertEqual(state.action(for: "noop:"), .ignored)
+        XCTAssertEqual(state.action(for: "insertNewline:", busy: false), .submit)
+        XCTAssertEqual(state.action(for: "insertBacktab:", busy: false), .moveFocus(forward: false))
+        XCTAssertEqual(state.action(for: "selectAll:", busy: false), .send(LoomKeyEntry.command("selectAll")))
+        XCTAssertEqual(state.action(for: "moveWordRightAndModifySelection:", busy: false), .send(LoomKeyEntry.command("end", shift: true)))
+        XCTAssertEqual(state.action(for: "cancelOperation:", busy: false), .pass)
+        XCTAssertEqual(state.action(for: "noop:", busy: false), .ignored)
     }
 
     func testMenuItemsFollowTheSelectionTheTextAndTheClipboard() throws {
         let caret = try state("12", [1, 1]), empty = try state("", [0, 0]), marked = try state("12", [0, 1])
         for action in ["copy:", "cut:"] {
-            XCTAssertFalse(caret.validates(action) { true })
-            XCTAssertTrue(marked.validates(action) { false })
+            XCTAssertFalse(caret.validates(action, busy: false) { true })
+            XCTAssertTrue(marked.validates(action, busy: false) { false })
         }
-        XCTAssertTrue(caret.validates("paste:") { true })
-        XCTAssertFalse(caret.validates("paste:") { false })
-        XCTAssertTrue(caret.validates("selectAll:") { false })
-        XCTAssertFalse(empty.validates("selectAll:") { false })
-        XCTAssertTrue(empty.validates("undo:") { false })
-        XCTAssertTrue(empty.validates(nil) { false })
+        XCTAssertTrue(caret.validates("paste:", busy: false) { true })
+        XCTAssertFalse(caret.validates("paste:", busy: false) { false })
+        XCTAssertTrue(caret.validates("selectAll:", busy: false) { false })
+        XCTAssertFalse(empty.validates("selectAll:", busy: false) { false })
+        XCTAssertTrue(empty.validates("undo:", busy: false) { false })
+        XCTAssertTrue(empty.validates(nil, busy: false) { false })
     }
 
     func testAccessibilityRangesCountUTF16AndStayInTheText() throws {

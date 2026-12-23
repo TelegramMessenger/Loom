@@ -202,6 +202,48 @@ final class KeyEntryTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "submits")?.asInt, 1)
     }
 
+    func testABusyEntryTakesNoTextSelectionOrDragFromOutsideTheKeyboard() throws {
+        let doc = try LoomCompiler.compile("""
+        state saving = false
+        state edits = []
+        state submits = 0
+        VStack {
+            KeyEntry(text: "12", selection: [0, 1]).frame(width: 100, height: 30).id("entry")
+                .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
+        }.busy(saving)
+        """)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        window.contentView = view
+        view.updateNow()
+        let field = try entry(view)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+            let point = view.convert(view.content.convert(NSPoint(x: x, y: 10), from: field), to: nil)
+            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        func enabled(_ action: Selector) -> Bool { field.responder.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
+        view.mouseDown(with: event(.leftMouseDown, 20))
+        XCTAssertTrue(enabled(#selector(NSResponder.selectAll(_:))))
+        view.runtime.set("saving", .bool(true))
+        view.updateNow()
+        view.mouseDragged(with: event(.leftMouseDragged, 60))
+        field.responder.insertText("7")
+        field.responder.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        field.responder.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        field.responder.selectAll(nil)
+        XCTAssertEqual(log(view), ["click"])
+        XCTAssertEqual(view.runtime.value(of: "submits")?.asInt, 0)
+        XCTAssertFalse(enabled(#selector(NSResponder.selectAll(_:))))
+        XCTAssertFalse(enabled(#selector(LoomKeyEntryResponder.cut(_:))))
+        XCTAssertTrue(enabled(#selector(LoomKeyEntryResponder.copy(_:))))
+        view.runtime.set("saving", .bool(false))
+        view.updateNow()
+        field.responder.insertText("7")
+        XCTAssertEqual(log(view), ["click", "insert:7"])
+    }
+
     func testVoiceOverSeesATextFieldAndCanSetItsValue() throws {
         let (window, view) = try make(text: "1234.5", selection: [2, 4])
         let field = try entry(view)

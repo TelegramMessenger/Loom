@@ -135,17 +135,17 @@ final class LoomKeyEntryResponder: LoomKeyFieldResponder {
 
     override func insertText(_ insertString: Any) {
         guard let entry else { return }
-        entry.send(entry.state.insert((insertString as? NSAttributedString)?.string ?? (insertString as? String) ?? ""))
+        entry.send(entry.state.insert((insertString as? NSAttributedString)?.string ?? (insertString as? String) ?? "", busy: entry.isBusy))
     }
 
     override func doCommand(by selector: Selector) {
         guard let entry else { return }
-        if !entry.perform(entry.state.action(for: NSStringFromSelector(selector))) { nextResponder?.doCommand(by: selector) }
+        if !entry.perform(entry.state.action(for: NSStringFromSelector(selector), busy: entry.isBusy)) { nextResponder?.doCommand(by: selector) }
     }
 
     override func selectAll(_ sender: Any?) {
         guard let entry else { return }
-        entry.send(entry.state.selectAll())
+        entry.send(entry.state.selectAll(busy: entry.isBusy))
     }
 
     @objc func copy(_ sender: Any?) {
@@ -166,7 +166,8 @@ final class LoomKeyEntryResponder: LoomKeyFieldResponder {
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        entry?.state.validates(item.action.map(NSStringFromSelector)) { NSPasteboard.general.string(forType: .string) != nil } ?? false
+        guard let entry else { return false }
+        return entry.state.validates(item.action.map(NSStringFromSelector), busy: entry.isBusy) { NSPasteboard.general.string(forType: .string) != nil }
     }
 }
 

@@ -101,7 +101,7 @@ final class KeyEntryLayer: LoomLayer {
     }
 
     func pointer(_ kind: String, _ event: LoomInputEvent, at point: CGPoint, wasFocused: Bool) {
-        send(state.pointer(kind, at: point, clicks: event.clickCount, shift: event.eventModifiers.contains(.shift), wasFocused: wasFocused))
+        send(state.pointer(kind, at: point, clicks: event.clickCount, shift: event.eventModifiers.contains(.shift), wasFocused: wasFocused, busy: isBusy))
     }
 
     func perform(_ action: LoomKeyEntryState.Action) -> Bool {

@@ -51,12 +51,12 @@ struct LoomKeyEntryState {
         return .interpret
     }
 
-    func action(for binding: String) -> Action {
+    func action(for binding: String, busy: Bool) -> Action {
         switch LoomKeyEntry.action(for: binding) {
-        case .submit: return .submit
+        case .submit: return accepts(busy: busy) ? .submit : .ignored
         case let .moveFocus(forward): return .moveFocus(forward: forward)
-        case .selectAll: return selectAll().map(Action.send) ?? .ignored
-        case let .command(name, shift): return locked ? .ignored : .send(LoomKeyEntry.command(name, shift: shift))
+        case .selectAll: return selectAll(busy: busy).map(Action.send) ?? .ignored
+        case let .command(name, shift): return accepts(busy: busy) ? .send(LoomKeyEntry.command(name, shift: shift)) : .ignored
         case .pass: return .pass
         case .ignore: return .ignored
         }
@@ -64,12 +64,12 @@ struct LoomKeyEntryState {
 
     func accepts(busy: Bool) -> Bool { !locked && !busy }
 
-    func insert(_ text: String) -> Value? {
-        locked || text.isEmpty ? nil : LoomKeyEntry.text("insert", text)
+    func insert(_ text: String, busy: Bool) -> Value? {
+        accepts(busy: busy) && !text.isEmpty ? LoomKeyEntry.text("insert", text) : nil
     }
 
-    func selectAll() -> Value? {
-        locked ? nil : LoomKeyEntry.command("selectAll")
+    func selectAll(busy: Bool) -> Value? {
+        accepts(busy: busy) ? LoomKeyEntry.command("selectAll") : nil
     }
 
     func cut(busy: Bool) -> Value? {
@@ -88,16 +88,16 @@ struct LoomKeyEntryState {
         accepts(busy: busy) ? LoomKeyEntry.select(entry.characterRange(range)) : nil
     }
 
-    func pointer(_ kind: String, at point: CGPoint, clicks: Int, shift: Bool, wasFocused: Bool) -> Value? {
-        locked ? nil : LoomKeyEntry.pointer(kind, at: point, clicks: clicks, shift: shift, wasFocused: wasFocused)
+    func pointer(_ kind: String, at point: CGPoint, clicks: Int, shift: Bool, wasFocused: Bool, busy: Bool) -> Value? {
+        accepts(busy: busy) ? LoomKeyEntry.pointer(kind, at: point, clicks: clicks, shift: shift, wasFocused: wasFocused) : nil
     }
 
-    func validates(_ action: String?, pasteboardHasText: () -> Bool) -> Bool {
+    func validates(_ action: String?, busy: Bool, pasteboardHasText: () -> Bool) -> Bool {
         switch action {
         case "copy:": return !entry.selected.isEmpty
-        case "cut:": return !locked && !entry.selected.isEmpty
-        case "paste:": return !locked && pasteboardHasText()
-        case "selectAll:": return !locked && !entry.text.isEmpty
+        case "cut:": return accepts(busy: busy) && !entry.selected.isEmpty
+        case "paste:": return accepts(busy: busy) && pasteboardHasText()
+        case "selectAll:": return accepts(busy: busy) && !entry.text.isEmpty
         default: return true
         }
     }
