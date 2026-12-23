@@ -1139,14 +1139,6 @@ final class GPUIMirror {
         let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: node.bounds))
         if let text = drawing.value as? GPUIText {
             emit(text, in: target, node.space.clip)
-        } else if let drawn = drawing.value as? GPUIRingDrawing {
-            include(target)
-            guard target.intersects(node.space.clip) else { return }
-            var ring = drawn.ring
-            ring.rect = target
-            ring.radius *= Float(node.space.scale)
-            ring.width *= Float(node.space.scale)
-            items.append(.ring(ring))
         } else if let scene = drawing.value as? GPUIFlatScene {
             let clip = node.space.clip.intersection(target)
             guard !clip.isEmpty else { return include(target) }
@@ -1452,7 +1444,7 @@ extension LoomGPUIHost {
     static func attach(_ window: NSWindow) {
         guard enabled, surfaces[ObjectIdentifier(window)]?.window !== window else { return }
         guard LoomGPUIRenderer.shared != nil else {
-            if LoomGPUIOverlay.enabled, let content = window.contentView { DispatchQueue.main.async { returnToPictures(content) } }
+            if GPUIText.enabled, let content = window.contentView { DispatchQueue.main.async { returnToPictures(content) } }
             return
         }
         surfaces[ObjectIdentifier(window)] = LoomGPUIWindowSurface(window: window)
@@ -1468,7 +1460,6 @@ extension LoomGPUIHost {
     static func returnToPictures(_ content: NSView) {
         GPUIText.enabled = false
         GPUIFlatScene.enabled = false
-        LoomGPUIOverlay.enabled = false
         func visit(_ view: NSView) {
             if let view = view as? LoomView {
                 view.renderer.rescale(view.runtime.root)

@@ -8,6 +8,20 @@ pub const SHORT_PAGE_HEIGHT: u32 = 256;
 pub const GUTTER: u32 = 2;
 pub const PREPARED_IDLE_SWEEPS: u32 = 1;
 pub const PREPARED_COPY_CAP: usize = 32;
+pub(crate) const MIN_LAYER_BUDGET: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_LAYER_BUDGET: usize = 256 * 1024 * 1024;
+pub(crate) const MIN_POOL_BUDGET: usize = 48 * 1024 * 1024;
+pub(crate) const MAX_POOL_BUDGET: usize = 128 * 1024 * 1024;
+
+pub(crate) fn layer_budget(width: u32, height: u32) -> usize {
+    let window = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+    window.saturating_mul(3).clamp(MIN_LAYER_BUDGET, MAX_LAYER_BUDGET)
+}
+
+pub(crate) fn pool_budget(width: u32, height: u32) -> usize {
+    let window = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+    window.saturating_mul(2).clamp(MIN_POOL_BUDGET, MAX_POOL_BUDGET)
+}
 
 pub fn padded(extent: u32) -> u32 {
     extent.saturating_add(2 * GUTTER)
@@ -408,5 +422,35 @@ mod tests {
             oversized_scratch_bytes(1024, padded(200)),
             6 * 1024 * 1024
         );
+    }
+
+    #[test]
+    fn budgets_clamp_at_tiny_zero_and_overflow_sizes() {
+        for (w, h) in [(0, 0), (1, 1), (640, 480)] {
+            assert_eq!(layer_budget(w, h), MIN_LAYER_BUDGET);
+            assert_eq!(pool_budget(w, h), MIN_POOL_BUDGET);
+        }
+        assert_eq!(layer_budget(u32::MAX, u32::MAX), MAX_LAYER_BUDGET);
+        assert_eq!(pool_budget(u32::MAX, u32::MAX), MAX_POOL_BUDGET);
+        assert_eq!(layer_budget(8192, 4320), MAX_LAYER_BUDGET);
+        assert_eq!(pool_budget(8192, 4320), MAX_POOL_BUDGET);
+    }
+
+    #[test]
+    fn budgets_scale_across_window_sizes() {
+        let three_full_pages = 3 * scratch_page_bytes(PAGE);
+        for (w, h, expected_layer, expected_pool) in [
+            (1520, 2720, pixmap_bytes(1520, 2720) * 3, MIN_POOL_BUDGET),
+            (3600, 2720, pixmap_bytes(3600, 2720) * 3, pixmap_bytes(3600, 2720) * 2),
+            (4800, 2720, pixmap_bytes(4800, 2720) * 3, pixmap_bytes(4800, 2720) * 2),
+            (5120, 2880, pixmap_bytes(5120, 2880) * 3, pixmap_bytes(5120, 2880) * 2),
+        ] {
+            assert_eq!(layer_budget(w, h), expected_layer);
+            assert_eq!(pool_budget(w, h), expected_pool);
+            assert!(pool_budget(w, h) >= three_full_pages);
+        }
+        let five_k = pixmap_bytes(5120, 2880);
+        assert!(layer_budget(5120, 2880) >= 3 * five_k);
+        assert!(pool_budget(5120, 2880) >= 2 * five_k);
     }
 }

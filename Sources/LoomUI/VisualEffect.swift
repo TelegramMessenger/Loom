@@ -512,18 +512,7 @@ extension FireTimerLayer.Palette {
     }
 }
 
-extension StoryRingLayer {
-    var ringLayer: CALayer { layers.ring }
-}
-
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-extension LoomGPUIOverlay {
-    func showUnsupportedBorder() {
-        borderColor = LoomNativeColors.unsupportedBorder
-        borderWidth = 2
-    }
-}
-
 struct GPUIMirrorLayers {
     let model: CALayer
     var shown: CALayer

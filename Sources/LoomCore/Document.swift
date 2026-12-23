@@ -46,7 +46,6 @@ public enum NodeKind: UInt8, CaseIterable {
     case chart = 43
     case chartPreview = 44
     case chartLegend = 45
-    case storyRing = 46
     case keyEntry = 47
     case glassWave = 48
 
@@ -94,7 +93,6 @@ public enum NodeKind: UInt8, CaseIterable {
         case "Chart": return .chart
         case "ChartPreview": return .chartPreview
         case "ChartLegend": return .chartLegend
-        case "StoryRing": return .storyRing
         case "GlassWave": return .glassWave
         case "KeyEntry": return .keyEntry
         default: return nil
@@ -321,7 +319,6 @@ public enum PropKey: UInt16, CaseIterable {
     case chartOptions = 211
     case onZoom = 212
     case onZoomOut = 213
-    case storyRing = 214
     case strikeStyle = 215
     case firstLineIndent = 216
     case loadMore = 217

@@ -133,21 +133,6 @@ public struct LoomFontFamily: Hashable {
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-private final class LoomColorTable<Key: Hashable> {
-    private let lock = NSLock()
-    private var colors: [Key: CGColor] = [:]
-
-    func color(_ key: Key, make: () -> CGColor) -> CGColor {
-        lock.lock()
-        defer { lock.unlock() }
-        if let known = colors[key] { return known }
-        if colors.count >= 512 { colors.removeAll(keepingCapacity: true) }
-        let color = make()
-        colors[key] = color
-        return color
-    }
-}
-
 public struct LoomTheme {
     public var colors: [String: CGColor] {
         didSet { refreshIdentity() }
@@ -220,20 +205,15 @@ public struct LoomTheme {
         nativeFonts == other.nativeFonts && fontFamily == other.fontFamily && LoomThemeIdentity.sameSizes(fontSizes, other.fontSizes)
     }
 
-    private struct Literal: Hashable {
-        let hex: UInt32
-        let alpha: CGFloat
-    }
-
-    private static let literals = LoomColorTable<Literal>()
-    private static let fades = LoomColorTable<ShadeKey>()
+    private static let literals = LoomThemeColorTable<UInt32, CGColor>()
+    private static let fades = LoomThemeColorTable<CGColor, CGColor>()
 
     public static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-        literals.color(Literal(hex: hex, alpha: alpha)) { CGColor.loomRGB(hex, alpha) }
+        literals.color(hex, alpha: alpha) { CGColor.loomRGB(hex, alpha) }
     }
 
     static func faded(_ color: CGColor, to alpha: CGFloat) -> CGColor {
-        fades.color(ShadeKey(color: color, amount: alpha)) { color.copy(alpha: alpha) ?? color }
+        fades.color(color, alpha: alpha) { color.copy(alpha: alpha) ?? color }
     }
 
     public static let light = LoomTheme(colors: [

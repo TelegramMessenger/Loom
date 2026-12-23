@@ -58,6 +58,13 @@ enum GLTFMath {
         return abs(simd_determinant(m)) > 1e-7 * volume
     }
 
+    static func cofactor(_ m: simd_float3x3) -> simd_float3x3 {
+        let largest = max(simd_length(m.columns.0), simd_length(m.columns.1), simd_length(m.columns.2))
+        guard largest > 0 else { return m }
+        let a = m.columns.0 / largest, b = m.columns.1 / largest, c = m.columns.2 / largest
+        return simd_float3x3(simd_cross(b, c), simd_cross(c, a), simd_cross(a, b))
+    }
+
     static func finiteInverse(_ m: GM4) -> GM4? {
         guard isInvertible(linearPart(m)) else { return nil }
         let inv = m.inverse
@@ -121,8 +128,8 @@ enum GLTFMath {
 
     static func bake(_ m: GM4, positions: inout [Float], normals: inout [Float], indices: inout [UInt32]) {
         let linear = linearPart(m)
-        let det = simd_determinant(linear)
-        let normalMatrix = isInvertible(linear) ? linear.inverse.transpose : linear
+        let invertible = isInvertible(linear)
+        let normalMatrix = invertible ? linear.inverse.transpose : cofactor(linear)
         var i = 0
         while i + 2 < positions.count {
             let p = m * GF4(positions[i], positions[i + 1], positions[i + 2], 1)
@@ -135,7 +142,7 @@ enum GLTFMath {
             }
             i += 3
         }
-        if det < 0 {
+        if invertible, simd_determinant(linear) < 0 {
             var t = 0
             while t + 2 < indices.count {
                 indices.swapAt(t + 1, t + 2)

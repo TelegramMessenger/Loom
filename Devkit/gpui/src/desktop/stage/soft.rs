@@ -625,7 +625,7 @@ fn cover(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, coverage: &[u8], [r, g,
     }
 }
 
-fn round_channel(value: f32) -> u8 {
+pub(in crate::desktop) fn round_channel(value: f32) -> u8 {
     if value < 0.5 { 0 } else { (value + 0.5) as u8 }
 }
 

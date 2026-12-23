@@ -25,7 +25,11 @@ impl Media {
         let Some(pixels) = self.pixels.as_ref().filter(|p| self.reduced.is_none() && p.width.max(p.height) > blur::SOURCE_SIDE) else { return false };
         if !self.reducing {
             self.reducing = true;
-            submit(Job::Reduce(self.request(generation, id), self.tick, Arc::clone(&pixels.image), (pixels.width, pixels.height)));
+            submit(Job::reduce(
+                self.request(generation, id),
+                &pixels.image,
+                (pixels.width, pixels.height),
+            ));
         }
         true
     }

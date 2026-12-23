@@ -332,6 +332,66 @@ final class LanguageFeaturesTests: XCTestCase {
         """))
     }
 
+    func testEnumCasesNamedLikeBuiltinsBuildTheirPayload() throws {
+        let declaration = "enum Act { none, replace(string), first(string), filter(int), open(string) }"
+        let resolver: LoomModuleResolver = { path, _ in
+            LoomModuleSource(id: path, text: declaration + "\nfunc swap(text) -> Act = Act.replace(text)")
+        }
+        let body = """
+        state act: Act = Act.first("hi")
+        state picked: Act = Act.none
+        func label(act: Act) = match(act, Act.first, text => "first " + text,
+            match(act, Act.replace, text => "replace " + text,
+            match(act, Act.filter, n => "filter " + str(n),
+            match(act, Act.open, text => "open " + text, "none"))))
+        on pick() { picked = Act.filter(7) }
+        VStack {
+            Text(label(act))
+            Text(label(Act.replace("a")))
+            Text(label(Act.open("b")))
+            Text(label(picked))
+            Text(["x", "y"].first())
+        }
+        """
+        for source in [
+            "import \"./acts.loom\"\n" + body.replacingOccurrences(of: "Act.replace(\"a\")", with: "swap(\"a\")"),
+            "import \"./acts.loom\"\n" + body,
+            declaration + "\n" + body,
+            body + "\n" + declaration,
+        ] {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, modules: resolver))
+            XCTAssertTrue(runtime.handle("pick"))
+            runtime.flush()
+            XCTAssertEqual(text(runtime), ["first hi", "replace a", "open b", "filter 7", "x"], source)
+        }
+        XCTAssertThrowsError(try LoomCompiler.compile("import \"./acts.loom\"\nstate act: Act = Act.first(3)\nText(\"\")", modules: resolver)) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "expected string, got int")
+        }
+        let wrapper = try LoomCompiler.compile("""
+        import "./acts.loom"
+        func open(kind, value) = "mine " + value
+        func wrap(value) = Act.replace(value)
+        VStack { Text(open("a", "b")); Text(match(wrap("c"), Act.replace, text => text, "none")) }
+        """, modules: resolver)
+        XCTAssertEqual(text(LoomRuntime(document: wrapper)), ["mine b", "c"])
+        XCTAssertThrowsError(try LoomCompiler.compile("import \"./acts.loom\"\nfunc open(kind, value) = str(kind) + value\nText(str(open(Act, \"b\")))", modules: resolver)) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "unknown name Act")
+        }
+    }
+
+    func testEnumCasesNamedLikeBuiltinsWithoutAPayloadRejectAValue() {
+        let declaration = "enum Act { first, open }"
+        let resolver: LoomModuleResolver = { path, _ in LoomModuleSource(id: path, text: declaration) }
+        for header in ["import \"./acts.loom\"", declaration] {
+            for member in ["first", "open", "last"] {
+                XCTAssertThrowsError(try LoomCompiler.compile(header + "\nText(str(Act.\(member)(\"hi\")))", modules: resolver), "\(header) \(member)") { error in
+                    XCTAssertEqual((error as? CompileError)?.message, "expected an enum case with one payload", "\(header) \(member)")
+                }
+            }
+        }
+        XCTAssertEqual(try LoomRuntime(document: LoomCompiler.compile("import \"./acts.loom\"\nText(Act.first)", modules: resolver)).root.style.text, "first")
+    }
+
     func testEnumComparisonsCheckShorthandOnEitherSide() throws {
         let declarations = """
         enum Tab { all, unread }

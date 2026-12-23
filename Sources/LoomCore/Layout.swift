@@ -1057,8 +1057,6 @@ public final class LayoutEngine {
             return CGSize(width: 20, height: 20)
         case .radialProgress, .infiniteProgress, .voiceBlob:
             return CGSize(width: 40, height: 40)
-        case .storyRing:
-            return CGSize(width: 40, height: 40)
         case .glassWave:
             let wave = LoomGlassWaveSpec(e.storedStyle.glassWave)
             return CGSize(width: wave.disc != nil ? wave.height : inner.width.isFinite ? inner.width : 200, height: wave.height)

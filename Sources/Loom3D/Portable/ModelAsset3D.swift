@@ -170,6 +170,7 @@ public final class ModelSubmesh3D {
         var smoothNormals: [F3]? = nil
         if !hasNormals {
             var accum = [F3](repeating: .zero, count: count)
+            var mag = [Float](repeating: 0, count: count)
             var t = 0
             while t + 2 < mesh.indices.count {
                 let ia = Int(mesh.indices[t]), ib = Int(mesh.indices[t + 1]), ic = Int(mesh.indices[t + 2])
@@ -181,10 +182,14 @@ public final class ModelSubmesh3D {
                 accum[ia] += fn
                 accum[ib] += fn
                 accum[ic] += fn
+                let m = simd_length(fn)
+                mag[ia] += m
+                mag[ib] += m
+                mag[ic] += m
             }
             for i in 0 ..< count {
                 let l = simd_length(accum[i])
-                accum[i] = l > 1e-6 ? accum[i] / l : F3(0, 1, 0)
+                accum[i] = l > 1e-6 * mag[i] ? accum[i] / l : F3(0, 1, 0)
             }
             smoothNormals = accum
         }

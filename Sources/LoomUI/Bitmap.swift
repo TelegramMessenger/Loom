@@ -318,7 +318,7 @@ final class GPUIDisplayImages {
 public func makeDisplayImage(_ image: CGImage) -> CGImage {
     guard let space = currentDisplayColorSpace() else {
         #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if LoomGPUIOverlay.enabled, image.colorSpace == LoomRasterSpace.sRGB { return GPUIDisplayImages.shared.matching(image) }
+        if GPUIText.enabled, image.colorSpace == LoomRasterSpace.sRGB { return GPUIDisplayImages.shared.matching(image) }
         #endif
         let defaults = UserDefaults.standard
         let usesSRGB = defaults.object(forKey: "TGWindowsUseSRGB") == nil ? true : defaults.bool(forKey: "TGWindowsUseSRGB")

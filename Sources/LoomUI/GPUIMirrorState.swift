@@ -10,7 +10,6 @@ struct GPUILayerDrawing {
         let layer = layers.model, shown = layers.shown
         let kind = type(of: layer), drawing: GPUIDrawing?
         if kind == TextLayer.self || kind == FlatLayer.self { drawing = (layer as? LoomLayer)?.gpuiDrawing }
-        else if kind == LoomGPUIOverlay.self { drawing = (layer as? LoomGPUIOverlay)?.drawing }
         else { return nil }
         guard let value = drawing else { return nil }
         self.value = value

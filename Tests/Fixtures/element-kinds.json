@@ -46,16 +46,17 @@
     "chart": 43,
     "chartPreview": 44,
     "chartLegend": 45,
-    "storyRing": 46,
     "keyEntry": 47,
     "glassWave": 48
   },
   "allowed": {},
   "retired": {
-    "waveform": 40
+    "waveform": 40,
+    "storyRing": 46
   },
   "retiredProperties": {
     "peaks": 190,
-    "bars": 191
+    "bars": 191,
+    "storyRing": 214
   }
 }

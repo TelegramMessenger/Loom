@@ -23,7 +23,6 @@ final class FlattenRulesTests: XCTestCase {
             #"HStack { VStack { Toggle(value: false) } }"#,
             "state level = 0.5\nHStack { Slider(value: $level) }",
             "state tab = 0\nHStack { Segments(titles: [\"A\", \"B\"], binding: $tab) }",
-            "HStack { StoryRing(count: 3, unseen: 1) }",
             "state rows = [1, 2]\nHStack { for row in rows { Text(\"a\") }.onMove { rows = rows } }",
         ], false, Flattener.hasFlatKinds)
     }

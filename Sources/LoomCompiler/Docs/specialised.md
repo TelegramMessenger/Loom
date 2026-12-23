@@ -1,8 +1,9 @@
 # Specialised views
 
-Views for particular products: radial and arc progress, voice and audio visualisation, story rings, countdown rings, pie charts and interactive charts. Read it only when a design needs one of them.
+Views for particular products: radial and arc progress, voice and audio visualisation, countdown rings, pie charts and interactive charts. Read it only when a design needs one of them.
 
-These views are leaving the engine: the engine keeps generic drawing primitives, and product visuals are components in the host's prelude, built from `Path`, `Rect`, gradients and masks. A waveform, for example, is one `Path` of rounded bars filled in one colour, and a second copy of it clipped to the played width. New product views are not added here.
+These views are leaving the engine: the engine keeps generic drawing primitives, and product visuals are components in the host's prelude, built from `Path`, `Rect`, gradients and masks. A waveform, for example, is one `Path` of rounded bars filled in one colour, and a second copy of it clipped to the played width;
+a story ring is a gradient `Rect` masked by `mask(path:, stroke:)` with one arc per story. New product views are not added here.
 
 [Progress and media indicators](#progress-and-media-indicators) · [Charts](#charts)
 
@@ -56,18 +57,6 @@ The arguments other than `level` are stored as one record in the `glassWave` pro
 - `disc: 60` draws a round button instead of a bar: a circle of that diameter with two translucent rings around it that grow, wobble and speed up with the level (a voice recording button). It takes `level`, `max`, `colors`, `flat`, `animated` and `seed`; the bar's other metrics do nothing. Without a `.frame` it is large enough for the widest rings and the shadow.
 - A disc smooths the level by 0.9 per 60 Hz frame. `animated: false` draws the rings back to three quarters of their size in 0.15 s and stops, `true` lets them out in 0.35 s. `flat: true` leaves only the circle. It keeps moving while the app is inactive.
 - The wave is drawn by Metal, so it stays blank in `loom shot`.
-
-### StoryRing
-
-`StoryRing(count: n, unseen: k, active: a, close: c, live: l, rounded: r, colors: [c1, c2], closeColors: […], liveColors: […], seen: […], lineWidth: 2, seenWidth: 1, spacing: 1, loading: on, loadingColors: […], upload: p)`
-
-A story ring around an avatar, drawn with Core Graphics; the arguments are stored as one record in the `storyRing` property. The ring fills the element: its outer edge is the frame (give the avatar inside it the frame inset by 3 pt). `count` stories of which the last `unseen` are unseen;
-with 2 to 49 stories, not `live`, not `rounded` and `spacing` x 3 pt >= 2 pt, every story is a segment (a 3 pt gap, starting at the top, clockwise), the seen ones in `seen`, the unseen ones in the active colours; otherwise one ring (a rounded square for `rounded`, corner 33 %), in the active colours when `active` or `live`, else `seen`.
-The line is `lineWidth` (2) when `active` (default `unseen > 0`), else `seenWidth` (1). Active colours: `liveColors` when `live` (#FF3777→#FF2D55), else `closeColors` when `close` (#7CD636→#26B470), else `colors` (#34C76F→#3DA1FD); `seen` defaults to #D8D8E1, or `secondary` at 50 % in a dark theme. Every gradient runs top to bottom; a single colour is a solid line.
-`loading: true` cross-fades the ring (0.2 s easeOut) into loading dashes: 30 rotating dashes on the active radius, green/blue (green for `close`, `seen` when nothing is unseen; custom colours are ignored), or `loadingColors` when given; `upload: p` draws a rotating arc in `colors` up to `p` (at least 2.8 %), animated 0.3 s between values.
-An open animation that starts from the avatar should start from the avatar element, never the ring: hand the host the avatar through `LoomView.interactionView(id:)` (a Loom `Image`) or a native avatar view. 40 pt unless `.frame` sets the size.
-
-`.morphRadius()` on the element rounds that proxy with the element's `cornerRadius` or glass radius (`.morphRadius(12.5)`: that radius), at most half the shorter side; without it the proxy keeps the clipped layer's radius.
 
 ### FireTimer
 

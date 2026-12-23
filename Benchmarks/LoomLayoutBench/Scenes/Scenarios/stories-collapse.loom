@@ -7,7 +7,7 @@ VStack(spacing: 0) {
     ZStack(alignment: .topLeading) {
         for s, i in slice(stories, 0, 24) key s.id {
             ZStack {
-                StoryRing(count: s.count, unseen: s.unseen, loading: s.loading).frame(width: 64, height: 64)
+                StoryRing(count: s.count, unseen: s.unseen, size: 64, loading: s.loading).frame(width: 64, height: 64)
                 Avatar(name: s.name, hue: s.hue, size: 54)
             }.frame(width: 64, height: 64).scale(1 - 0.55 * t).offset(x: 12 + i * (76 - 62 * t), y: 10 - 14 * t).opacity(i < 3 ? 1 : 1 - t).zIndex(24 - i)
             Text(s.name).font(size: 11).lineLimit(1).frame(width: 72).textAlign(.center).offset(x: 8 + i * (76 - 62 * t), y: 78).opacity(1 - t * 2)

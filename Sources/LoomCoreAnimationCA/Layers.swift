@@ -154,34 +154,6 @@ public final class LoomScrollBend {
     }
 }
 
-private final class StoryRingImageLayer: LoomActionlessLayer {
-    override init() {
-        super.init()
-        anchorPoint = .zero
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-}
-
-public final class LoomStoryRingLayers {
-    public let ring: CALayer = StoryRingImageLayer()
-    public var progress: CALayer?
-
-    public init() {}
-
-    public func reset() {
-        ring.contents = nil
-        ring.opacity = 1
-        ring.removeAllAnimations()
-        progress?.removeFromSuperlayer()
-        progress = nil
-    }
-}
-
 public final class LoomWallpaperPart: CALayer {
     public override func action(forKey event: String) -> CAAction? { NSNull() }
 }

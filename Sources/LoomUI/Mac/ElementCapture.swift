@@ -63,7 +63,7 @@ struct LoomCapturedProperties {
                     draw: { Self.drawn(layer) },
                     fallback: {
                         #if (DEBUG || LOOM_BENCH) && os(macOS)
-                        return (layer as? TextLayer)?.gpuiText?.picture ?? (layer as? LoomGPUIOverlay)?.drawing?.picture
+                        return (layer as? TextLayer)?.gpuiText?.picture
                         #else
                         return nil
                         #endif
