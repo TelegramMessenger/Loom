@@ -228,6 +228,56 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try late.paint(13).wake)
     }
 
+    func testAStoppedTimelineSettlesBackToTheModel() throws {
+        let stage = try box(#".offset(x: 10).opacity(0.5).keyframes(x: on ? [] : [0, 100], scale: on ? [] : [1, 3], opacity: on ? [] : [1, 0], duration: 2, repeat: true, curve: "linear", settle: 0.4)"#)
+        stage.draw(0)
+        XCTAssertEqual(try stage.paint(1).look.turn.x, 50, accuracy: 0.001)
+        let first = try stage.paint(1, ["on": .bool(true)])
+        XCTAssertNotNil(first.wake)
+        XCTAssertEqual(first.look.turn.x, 50, accuracy: 0.001)
+        XCTAssertEqual(first.look.turn.sx, 2, accuracy: 0.001)
+        let half = try stage.paint(1.2).look
+        XCTAssertEqual(half.turn.x, 30, accuracy: 0.001)
+        XCTAssertEqual(half.turn.sx, 1.5, accuracy: 0.001)
+        XCTAssertEqual(half.turn.sy, 1.5, accuracy: 0.001)
+        XCTAssertEqual(half.opacity, 0.5, accuracy: 0.001)
+        let done = try stage.paint(1.41)
+        XCTAssertNil(done.wake)
+        XCTAssertEqual(done.look.turn.x, 10)
+        XCTAssertEqual(done.look.turn.sx, 1)
+    }
+
+    func testATimelineSnapsBackWithoutSettleWithReducedMotionAndAfterItsEnd() throws {
+        let snapping = try box(#".keyframes(x: on ? [] : [0, 100], duration: 2, repeat: true, curve: "linear")"#)
+        snapping.draw(0)
+        snapping.draw(1)
+        let snapped = try snapping.paint(1, ["on": .bool(true)])
+        XCTAssertNil(snapped.wake)
+        XCTAssertEqual(snapped.look.turn.x, 0)
+        let source = #".keyframes(x: on ? [] : [0, 100], duration: 1, curve: "linear", settle: 1)"#
+        let ended = try box(source)
+        ended.draw(0)
+        ended.draw(3)
+        XCTAssertNil(try ended.paint(3, ["on": .bool(true)]).wake)
+        let calm = try box(source)
+        calm.draw(0)
+        calm.draw(0.5)
+        calm.painter.reducesMotion = true
+        let still = try calm.paint(0.5, ["on": .bool(true)])
+        XCTAssertNil(still.wake)
+        XCTAssertEqual(still.look.turn.x, 0)
+    }
+
+    func testANewTimelineCoversTheOneThatSettles() throws {
+        let stage = try box(#".keyframes(x: on ? [] : [0, 100], y: on ? [0, 10] : [0, 40], duration: 2, curve: "linear", settle: 1)"#)
+        stage.draw(0)
+        stage.draw(1)
+        try stage.paint(1, ["on": .bool(true)])
+        let look = try stage.paint(1.5).look
+        XCTAssertEqual(look.turn.x, 25, accuracy: 0.001)
+        XCTAssertEqual(look.turn.y, 2.5, accuracy: 0.001)
+    }
+
     func testOpacityMovesBetweenBothStates() throws {
         let stage = try box(".opacity(on ? 1 : 0).animation(duration: 1, curve: \"linear\")")
         XCTAssertEqual(try stage.paint(0).look.opacity, 0)

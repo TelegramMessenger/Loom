@@ -206,13 +206,14 @@ extension Renderer {
         }
         if l.sampledTrack != nil { sampled.cancel(l) }
         if let old = l.keyframes {
-            let shown = Renderer.shownValues(l, settling: old)
+            let settle = suppressesLayoutAnimations ? nil : LoomKeyframeSettle(leaving: old, maximumDuration: limits.duration)
+            let shown = settle.map { Renderer.shownValues(l, of: $0.tracks) } ?? []
             for key in l.animationKeys() ?? [] where Renderer.keyframeKeySet.contains(key) { l.removeAnimation(forKey: key) }
             if old.values["width"] != nil || old.values["height"] != nil, let mask = l.slicedImageMask {
                 mask.removeAnimation(forKey: "loom.kf.width.mask")
                 mask.removeAnimation(forKey: "loom.kf.height.mask")
             }
-            if !suppressesLayoutAnimations { Renderer.settle(l, from: shown, duration: min(old.settle, limits.duration)) }
+            if let settle { Renderer.settle(l, from: shown, duration: settle.duration) }
             for sub in l.sublayers ?? [] where sub is LoomPathLayer { sub.removeAnimation(forKey: "loom.kf.foreground") }
             if l.keyframes?.values["reveal"] != nil, l.mask is LoomRevealMask { l.mask = nil }
             if let old = l.keyframes, old.values.keys.contains(where: LoomKeyframes.shapeTracks.contains) {
@@ -435,12 +436,10 @@ extension Renderer {
         return a
     }
 
-    static let settleTracks = ["opacity", "scale", "scaleX", "scaleY", "rotation", "x", "y"]
-
-    static func shownValues(_ l: CALayer, settling old: LoomKeyframes) -> [(String, Any)] {
-        guard old.settle > 0, let shown = l.presentation() else { return [] }
-        return settleTracks.compactMap { track in
-            guard old.values[track] != nil, let path = keyframePaths[track], let value = shown.value(forKeyPath: path) else { return nil }
+    static func shownValues(_ l: CALayer, of tracks: [String]) -> [(String, Any)] {
+        guard let shown = l.presentation() else { return [] }
+        return tracks.compactMap { track in
+            guard let path = keyframePaths[track], let value = shown.value(forKeyPath: path) else { return nil }
             return (path, value)
         }
     }
