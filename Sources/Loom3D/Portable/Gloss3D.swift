@@ -85,6 +85,10 @@ struct Gloss3D: Equatable {
     private(set) var textures: Value?
     var slides: Bool { texture.slide != nil || emissive.slide != nil }
 
+    func moves(from start: Double, to end: Double) -> Bool {
+        slides && (texture.transform(at: start) != texture.transform(at: end) || emissive.transform(at: start) != emissive.transform(at: end))
+    }
+
     init() {}
 
     init(_ r: LoomRecord) {
@@ -104,6 +108,16 @@ struct Gloss3D: Equatable {
         gloss.roughness = n.material == 2 ? Float(n.roughness) / 255 : 1
         gloss.metalness = n.material == 2 ? Float(n.metalness) / 255 : 0
         gloss.lit = n.material != 0
+        return gloss
+    }
+
+    static func surface(_ n: Node3D, _ material: ModelMaterial3D) -> Gloss3D {
+        var gloss = n.gloss ?? .plain(n)
+        if n.gloss == nil, !n.hasMaterialOverride {
+            gloss.lit = material.materialKind != 0
+            gloss.metalness = Float(material.metalness) / 255
+            gloss.roughness = Float(material.roughness) / 255
+        }
         return gloss
     }
 }

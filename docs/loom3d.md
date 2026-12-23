@@ -128,7 +128,9 @@ LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same sce
 - The first directional light, or the default sun, casts shadows. The 1024² map uses the same camera fit, normal offset, edge fade and four filtered comparisons as Metal. `shadows`, `shadowStrength`, `shadowAmbient`, the light's `shadow`, `.castShadow` and `.receiveShadow` apply. Linear scenes skip the map.
 - The map takes 4 MiB. Visible geometry gets the triangle budget first, then casters up to two units outside the view. If the depth pass exceeds 16 map areas of work (rows plus samples), the frame falls back to unshadowed lighting.
 - The renderer skips contact and cloud shadows, `.ascii` looks, glyph materials, grass, particles, emitters, tilt-shift and `Panel3D`. 3D physics and `g3d` functions do not run.
-- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `mist`, `vignette` and `idleFps` are ignored.
+- Linear scenes (`RasterGloss3D.swift`) follow the shader of `LinearScene3D.swift`: the same lights, clear coat and `fill`, models in their bind pose, no fog and no shadows. The four samples of a pixel are averaged in linear light. In an ordinary scene `.gloss` is `pbr`, as with Metal.
+- `texture:` and `emissive:` come from the host by name through `SceneDriver3D(picture:)`, with wrap, filter, offset, scale and slide. `trilinear` pictures are reduced in steps of a half. The size limits are those of shader textures: 2048 px a side, 1,048,576 pixels, 32 MB together. A surface is drawn when its pictures are there, and a scene asks for frames only while one slides.
+- Shader materials draw as `lambert`. `mist`, `vignette` and `idleFps` are ignored.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests

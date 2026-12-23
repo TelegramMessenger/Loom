@@ -9,11 +9,11 @@ public final class SceneDriver3D {
     let scene = Scene3DModel()
     private let raster = SceneRaster3D()
     private let tick: ((Double) -> Void)?
+    private let picture: (String) -> ScenePicture3D?
     private weak var container: Element?
     private var spec = Value.null
     private var camera = SceneCamera3D()
     private var view = SceneView3D()
-    private var linear = false
     private var paused = false
     private var ticking = true
     private var size = CGSize.zero
@@ -27,11 +27,13 @@ public final class SceneDriver3D {
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
-    public init(trust: LoomTrust, tick: ((Double) -> Void)? = nil) {
-        self.tick = tick
+    public init(trust: LoomTrust, tick: ((Double) -> Void)? = nil, picture: @escaping (String) -> ScenePicture3D? = { _ in nil },
+                model: ((String) -> Model3DAsset?)? = nil) {
+        (self.tick, self.picture) = (tick, picture)
         scene.trust = trust
         scene.limits = SceneLimits.forTrust(trust)
         scene.allowsPhysics = false
+        scene.modelResolver = model.map { find in { name, _ in find(name) } }
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -39,7 +41,7 @@ public final class SceneDriver3D {
     }
 
     public var wantsClock: Bool {
-        scene.hasTerrainWork || !paused && (tick != nil && ticking || isLively)
+        scene.hasTerrainWork || !paused && (tick != nil && ticking || isLively || view.linear && scene.picturesSlide)
     }
 
     private var isLively: Bool { scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled }
@@ -67,6 +69,12 @@ public final class SceneDriver3D {
         }
     }
 
+    private func syncPictures() {
+        scene.syncMaterialInputs { source in
+            scene.trust == .app ? ScenePictures3D(source, find: picture) { [weak self] in self?.needsDraw = true } : nil
+        }
+    }
+
     private func configure(_ value: Value) {
         spec = value
         let fields = value.asRecord, followed = camera.follow
@@ -78,7 +86,8 @@ public final class SceneDriver3D {
         if let fog = fields?["fog"]?.asList, fog.count == 2 { view.fog = (Scene3DModel.float(fog[0], 10), Scene3DModel.float(fog[1], 40)) }
         view.triangles = scene.limits.triangles
         view.shadows = SceneShadows3D(fields)
-        linear = fields?["linear"]?.isTruthy ?? false
+        scene.linear = fields?["linear"]?.isTruthy ?? false
+        view.linear = scene.linear
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         paused = fields?["paused"]?.isTruthy ?? false
         let ticked = ticking
@@ -93,6 +102,7 @@ public final class SceneDriver3D {
         guard !paused else { return }
         let step = min(max(elapsed.isFinite ? elapsed : 0, 0), Self.longestStep)
         needsDraw = needsDraw || isLively
+        if view.linear, scene.picturesMove(from: scene.time, to: scene.time + step) { needsDraw = true }
         scene.time += step
         unseen += step
         if step > 0 { stirred = false }
@@ -124,6 +134,7 @@ public final class SceneDriver3D {
     @discardableResult
     public func draw(width: Int, height: Int) -> Bool {
         guard size.width >= 1, size.height >= 1 else { return false }
+        if view.linear, scene.usesMaterialShaders { syncPictures() }
         if width == raster.width, height == raster.height, !raster.pixels.isEmpty, !needsDraw { return false }
         let start = DispatchTime.now().uptimeNanoseconds
         if needsUpdate { scene.update() }
@@ -148,7 +159,7 @@ public final class SceneDriver3D {
         let turn = M3D.lookAt(eye: position, target: target)
         let distance = max(0.1, simd_length(position - target))
         view.viewProj = camera.projection(distance: distance, aspect: Float(max(1, size.width)) / Float(max(1, size.height)), fov: camera.fov) * turn
-        view.shadow = view.shadows.active(view.lighting, linear: linear)
+        view.shadow = view.shadows.active(view.lighting, linear: view.linear)
             ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
             : nil
         view.eye = position
@@ -170,10 +181,12 @@ public final class SceneDriver3D {
 
     public func release() {
         raster.release()
+        scene.materialTextures = [:]
+        scene.materialSourcesDirty = true
         needsDraw = true
     }
 
-    public var bufferBytes: Int { raster.bytes }
+    public var bufferBytes: Int { scene.materialTextures.values.reduce(raster.bytes) { $0 + (($1 as? ScenePictures3D)?.bytes ?? 0) } }
 
     private static func arguments(_ id: String, _ point: F3) -> [Value] {
         [.string(id), Scene3DModel.rounded(point.x), Scene3DModel.rounded(point.y), Scene3DModel.rounded(point.z)]

@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-struct LoomShaderTextureSpec: Equatable {
+package struct LoomShaderTextureSpec: Equatable {
     enum Source: Equatable {
         case asset(String)
         case noise(UInt32, Int, Int)
@@ -10,18 +10,22 @@ struct LoomShaderTextureSpec: Equatable {
         case values([Float], Int, Int)
     }
 
-    enum Wrap: String {
+    package enum Wrap: String {
         case clamp, `repeat`, mirror, zero
     }
 
-    enum Filter: String {
+    package enum Filter: String {
         case linear, nearest, trilinear
     }
 
     let source: Source
-    let wrap: Wrap
-    let filter: Filter
-    var mipmapped: Bool { filter == .trilinear }
+    package let wrap: Wrap
+    package let filter: Filter
+    package var mipmapped: Bool { filter == .trilinear }
+    package var asset: String? {
+        guard case let .asset(name) = source else { return nil }
+        return name
+    }
     var columns = 1
     var rows = 1
 
@@ -84,14 +88,14 @@ struct LoomShaderTextureSpec: Equatable {
         LoomTexturePixels.validShaderSize(width, height)
     }
 
-    static func list(_ value: Value) -> [Self]? {
+    package static func list(_ value: Value) -> [Self]? {
         guard case let .list(list) = value, list.count <= 2 else { return nil }
         let specs = list.compactMap(Self.init)
         return specs.count == list.count ? specs : nil
     }
 }
 
-final class LoomTextureReservation {
+package final class LoomTextureReservation {
     private static let lock = NSLock()
     private static var used = 0
     static var allocated: Int {
@@ -101,7 +105,7 @@ final class LoomTextureReservation {
     }
     private let bytes: Int
 
-    init?(width: Int, height: Int, mipmapped: Bool = false) {
+    package init?(width: Int, height: Int, mipmapped: Bool = false) {
         guard LoomShaderTextureSpec.valid(width, height) else { return nil }
         let cost = width * height * (mipmapped ? 16 : 12) / 3
         Self.lock.lock()

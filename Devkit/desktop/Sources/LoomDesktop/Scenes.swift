@@ -48,11 +48,13 @@ final class Scenes {
     private var heldKeys: Set<String> = []
     private let handlers: Set<String>
     private let handlesKeys: Bool
+    private let media: SceneMedia
 
     init(_ screen: Screen) {
         self.screen = screen
         handlers = Set(screen.document.handlers.map(\.name))
         handlesKeys = handlers.contains("key")
+        media = SceneMedia(screen.images, trust: screen.runtime.trust)
     }
 
     var takesKeys: Bool { handlesKeys && images > 0 }
@@ -65,10 +67,10 @@ final class Scenes {
     }
 
     private func driver(isMain: Bool) -> SceneDriver3D {
-        guard isMain, handlers.contains("tick") else { return SceneDriver3D(trust: screen.runtime.trust) }
-        return SceneDriver3D(trust: screen.runtime.trust) { [weak screen] step in
+        let ticks = isMain && handlers.contains("tick"), media = media
+        return SceneDriver3D(trust: screen.runtime.trust, tick: ticks ? { [weak screen] step in
             _ = screen?.runtime.handle("tick", [.double(step)])
-        }
+        } : nil, picture: media.picture, model: media.model)
     }
 
     func sync() {

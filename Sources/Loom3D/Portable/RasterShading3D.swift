@@ -108,9 +108,9 @@ struct RasterLight3D {
 }
 
 final class RasterTexture3D {
-    private let width: Int
-    private let height: Int
-    private let texels: [SIMD4<UInt8>]
+    let width: Int
+    let height: Int
+    let texels: [SIMD4<UInt8>]
 
     init?(_ texture: ModelTexture3D) {
         width = texture.width

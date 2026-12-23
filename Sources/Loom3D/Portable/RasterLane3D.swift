@@ -92,6 +92,7 @@ struct RasterFrame3D {
     var height = 0
     var clear = SIMD4<UInt8>(0, 0, 0, 0)
     var light = RasterLight3D()
+    var gloss: RasterGlossLight3D?
     var vertices: [RasterVertex3D] = []
     var triangles: [RasterTriangle3D] = []
     var surfaces: [RasterSurface3D] = []
@@ -142,7 +143,11 @@ final class RasterLane3D {
             for index in frame.bands[band] {
                 Self.cover(frame.triangles[Int(index)], index &+ 1, top: top, bottom: bottom, width: frame.width, &depth, &owner)
             }
-            Self.shade(frame, top: top, bottom: bottom, owner, &pixels, start)
+            if let gloss = frame.gloss {
+                Self.shade(frame, gloss, top: top, bottom: bottom, owner, &pixels, start)
+            } else {
+                Self.shade(frame, top: top, bottom: bottom, owner, &pixels, start)
+            }
         }
         swap(&depth, &self.depth)
         swap(&owner, &self.owner)
@@ -150,7 +155,7 @@ final class RasterLane3D {
     }
 
     @inline(__always)
-    private static func put(_ color: SIMD4<UInt8>, _ pixels: inout [UInt8], _ at: Int) {
+    static func put(_ color: SIMD4<UInt8>, _ pixels: inout [UInt8], _ at: Int) {
         pixels[at] = color.x
         pixels[at + 1] = color.y
         pixels[at + 2] = color.z
