@@ -100,6 +100,26 @@ fn measure(items: &[Record], range: Range<usize>, m: Transform) -> Rect {
     total
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turned_group_measures_its_shadow_where_it_is_cast() {
+        let shadow: Vec<u8> = [100f32.to_bits(), 0, 2f32.to_bits(), 0xff, 0].iter().flat_map(|w| w.to_le_bytes()).collect();
+        let mut quad = vec![0; 64];
+        for (i, v) in [0f32, 0., 10., 10.].iter().enumerate() {
+            quad[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut items = [Record::leaf(70, &shadow), Record::leaf(3, &quad), Record::leaf(71, &[])];
+        (items[0].end, items[1].end, items[2].end) = (2, 1, 2);
+        let quarter = measure(&items, 0..3, Transform::from_row(0., 1., -1., 0., 0., 0.));
+        assert!(quarter.bottom().0 >= 116., "{quarter:?}");
+        let half = measure(&items, 0..3, Transform::from_scale(-1., -1.));
+        assert!(half.left().0 <= -116., "{half:?}");
+    }
+}
+
 fn apply(m: Transform, x: f32, y: f32) -> [f32; 2] {
     [m.sx * x + m.kx * y + m.tx, m.ky * x + m.sy * y + m.ty]
 }
