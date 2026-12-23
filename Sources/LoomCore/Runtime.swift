@@ -1391,6 +1391,7 @@ public final class LoomRuntime {
         refreshing = true
         let saved = beginMarks()
         update(root, changed: SlotSet(), localsChanged: false)
+        parkedLazyRows.removeAll()
         markEpoch = saved
         if !boundaries.isEmpty { handOffBoundaries() }
         refreshing = false
@@ -1936,6 +1937,13 @@ public final class LoomRuntime {
     private func discardNestedParkedLazyRows(_ row: Element) {
         if row.isLazy { discardParkedLazyRows(row) }
         Element.withEach(row.children) { discardNestedParkedLazyRows($0) }
+    }
+
+    private func discardParkedLazyRows(reading changed: SlotSet) {
+        for (list, pool) in parkedLazyRows {
+            let current = pool.filter { !$0.subtreeDeps.intersects(changed) }
+            if current.count < pool.count { parkedLazyRows[list] = current.isEmpty ? nil : current }
+        }
     }
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
@@ -4425,6 +4433,7 @@ public final class LoomRuntime {
             let saved = beginMarks()
             runSelectors(changed)
             update(root, changed: changed, localsChanged: false)
+            discardParkedLazyRows(reading: changed)
             if hasFlushListOps {
                 hasFlushListOps = false
                 flushListOps.removeAll(keepingCapacity: true)
