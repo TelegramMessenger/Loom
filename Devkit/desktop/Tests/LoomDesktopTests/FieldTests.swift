@@ -362,12 +362,39 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(events, [["true", "search"], ["false", ""], ["group"], [""]])
     }
 
-    func testWrappedFieldEdgesUseOriginalTextOffsets() throws {
+    private func startTextSystem() throws {
         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }
         let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
                                          { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
-        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        guard captured else { throw Failure("Could not initialize the desktop text system") }
+    }
+
+    func testARightClickOnEitherHalfOfASelectedLetterKeepsTheSelection() throws {
+        try startTextSystem()
+        let document = try LoomCompiler.compile("""
+        state note = "one two"
+        VStack { TextField("Note", text: $note).id("note").fillWidth() }
+        """)
+        let size = CGSize(width: 300, height: 400)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var focused: Field?
+        screen.onFieldSync = { field, _ in focused = field }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "note"))
+        let field = try XCTUnwrap(focused)
+        for (letter, part, kept) in [(0, 0.25, true), (2, 0.25, true), (2, 0.75, true), (3, 0.25, false), (6, 0.75, false)] {
+            field.edit.select(0..<3)
+            let left = try XCTUnwrap(screen.caret(field.session, letter..<letter)), right = try XCTUnwrap(screen.caret(field.session, letter + 1..<letter + 1))
+            screen.down(CGPoint(x: left.minX + (right.minX - left.minX) * part, y: left.midY), button: 1, clicks: 1, modifiers: 0)
+            XCTAssertEqual(field.edit.selected, kept ? "one" : "")
+            XCTAssertEqual(screen.openMenu?.enabled.contains(.copy), kept)
+            screen.key("escape", modifiers: 0)
+        }
+    }
+
+    func testWrappedFieldEdgesUseOriginalTextOffsets() throws {
+        try startTextSystem()
         let typesetter = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
         for secure in [false, true] {
             let (session, field) = try open("""

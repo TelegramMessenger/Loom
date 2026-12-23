@@ -947,8 +947,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 settle(field)
                 let spot = spot(e, field, p), at = spot.offset
                 if clicks == 2 {
-                    let under = window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).character(under: $0.apply(p)) } ?? 0
-                    field.edit.select(field.edit.word(at: under))
+                    field.edit.select(field.edit.word(at: character(e, field, under: p)))
                 } else if clicks > 2 {
                     field.edit.select(0..<field.edit.length)
                 } else {
@@ -1453,8 +1452,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         focus(e, notify: false)
         guard let field = painter.field else { return }
         settle(field)
-        let at = spot(e, field, p)
-        if !field.edit.selection.contains(at.offset) { field.place(at) }
+        if !field.edit.selection.contains(character(e, field, under: p)) { field.place(spot(e, field, p)) }
         onFieldSync?(field, true)
         let edit = field.edit
         var enabled: Set<EditMenu.Command> = [.paste]
@@ -1797,6 +1795,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func spot(_ e: Element, _ field: Field, _ p: CGPoint) -> FieldSpot {
         window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).spot($0.apply(p)) } ?? FieldSpot(offset: 0, line: 0)
+    }
+
+    private func character(_ e: Element, _ field: Field, under p: CGPoint) -> Int {
+        window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).character(under: $0.apply(p)) } ?? 0
     }
 
     private func clears(_ e: Element, at local: CGPoint) -> Bool {
