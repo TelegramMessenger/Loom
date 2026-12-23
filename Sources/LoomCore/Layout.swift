@@ -675,6 +675,7 @@ public final class LayoutEngine {
     private func isFlexible(_ c: Element, vertical: Bool) -> Bool {
         if isFixedSpacer(c, vertical: vertical) { return false }
         if c.kind == .spacer || c.storedStyle.grow > 0 { return true }
+        if (vertical ? c.storedStyle.height : c.storedStyle.width) == .infinity { return true }
         if (vertical ? c.storedStyle.maxHeight : c.storedStyle.maxWidth) == .infinity { return true }
         return vertical && c.kind == .fits && c.layoutChildren.contains { isFlexible($0, vertical: true) }
     }
@@ -725,7 +726,9 @@ public final class LayoutEngine {
         }
         if inner.height.isFinite {
             let c = children[choice]
-            if fillsFitsHeight(c, in: e) {
+            if c.storedStyle.height == .infinity {
+                chosen = self.size(c, inner)
+            } else if fillsFitsHeight(c, in: e) {
                 chosen = CGSize(width: self.size(c, CGSize(width: inner.width, height: inner.height)).width, height: inner.height)
             } else if chosen.height > inner.height + 0.5 {
                 chosen = self.size(c, CGSize(width: inner.width, height: inner.height))
@@ -936,7 +939,7 @@ public final class LayoutEngine {
                 var fills = false
                 for c in children {
                     total += self.size(c, p).height
-                    if c.storedStyle.maxHeight == .infinity { fills = true }
+                    if (c.storedStyle.maxHeight ?? c.storedStyle.height) == .infinity { fills = true }
                 }
                 let lead = fills ? 0 : max(0, inner.height - total)
                 y += lead
@@ -946,7 +949,7 @@ public final class LayoutEngine {
             }
             for c in children {
                 let cs = self.size(c, p)
-                let fillsViewport = c.storedStyle.maxHeight == .infinity && inner.height.isFinite
+                let fillsViewport = (c.storedStyle.maxHeight ?? c.storedStyle.height) == .infinity && inner.height.isFinite
                 let h = fillsViewport ? max(cs.height, inner.height - y - e.contentInsetBottom) : cs.height
                 if place { self.place(c, CGRect(x: origin.x, y: origin.y + y, width: inner.width.isFinite ? max(cs.width, c.storedStyle.maxWidth == .infinity ? inner.width : cs.width) : cs.width, height: h)) }
                 y += h
@@ -2281,7 +2284,8 @@ public final class LayoutEngine {
         let limit = inner.width.isFinite ? inner.width : .greatestFiniteMagnitude
         var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0, maxW: CGFloat = 0
         for c in children {
-            let rest = c.storedStyle.maxWidth == .infinity && inner.width.isFinite ? c.storedStyle.minWidth : nil
+            let fills = c.storedStyle.width == .infinity || c.storedStyle.maxWidth == .infinity
+            let rest = fills && inner.width.isFinite ? c.storedStyle.minWidth : nil
             if let rest, x > 0, limit - x < rest {
                 y += lineH + spacing
                 x = 0
