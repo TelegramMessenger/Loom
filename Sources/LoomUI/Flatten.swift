@@ -4,6 +4,7 @@ import LoomCoreAnimationCA
 import LoomGeometry
 
 typealias DrawOp = FlatOp<LoomTheme>
+typealias FlatPlan = FlatDrawing<LoomTheme>
 
 extension TextBox: FlatText {}
 
@@ -88,7 +89,7 @@ final class FlatLayer: LoomLayer {
         contentsGravity = .bottomLeft
     }
 
-    func paint(_ plan: FlatPlan<LoomTheme>, size: CGSize, scale: CGFloat, async: Bool, repaint: Bool = false) {
+    func paint(_ plan: FlatPlan, size: CGSize, scale: CGFloat, async: Bool, repaint: Bool = false) {
         if !show(plan.ops, size: size, scale: scale) {
             FlatRasterizer.shared.render(self, ops: plan.ops, size: size, scale: scale, async: async, repaint: repaint)
         }
@@ -178,7 +179,7 @@ extension Flattener {
         plan(e, theme: theme, scale: scale, text: text).ops
     }
 
-    static func plan(_ e: Element, theme: LoomTheme, scale: CGFloat, interfaceScale: CGFloat = 1, text: TextSystem? = nil, lift: (Element) -> Bool = { _ in false }) -> FlatPlan<LoomTheme> {
+    static func plan(_ e: Element, theme: LoomTheme, scale: CGFloat, interfaceScale: CGFloat = 1, text: TextSystem? = nil, lift: (Element) -> Bool = { _ in false }) -> FlatPlan {
         FlatPlan(e, theme: theme, grid: LoomInterfaceScale(factor: interfaceScale, density: scale), shaper: text, isLifted: lift)
     }
 

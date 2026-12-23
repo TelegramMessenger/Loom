@@ -60,14 +60,14 @@ final class FlatPlanTests: XCTestCase {
 
     private typealias Op = FlatOp<Palette>
 
-    private func plan(_ source: String, scale: CGFloat = 2, factor: CGFloat = 1, shaper: Shaper? = nil, lifts: Bool = false) throws -> FlatPlan<Palette> {
+    private func plan(_ source: String, scale: CGFloat = 2, factor: CGFloat = 1, shaper: Shaper? = nil, lifts: Bool = false) throws -> FlatDrawing<Palette> {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("HStack(alignment: .top, spacing: 0) { \(source)\n Spacer() }.padding(leading: 11, top: 5)"), trust: .app)
         return try withExtendedLifetime(runtime) {
             _ = runtime.flush()
             LayoutEngine(measurer: Measurer()).layout(runtime.root, in: CGSize(width: 200, height: 100))
             let row = try XCTUnwrap(runtime.root.children.first)
             XCTAssertEqual(row.frame.origin, CGPoint(x: 11, y: 5))
-            return FlatPlan(row, theme: Palette(), grid: LoomInterfaceScale(factor: factor, density: scale), shaper: shaper) { lifts && $0.style.image == "avatar" }
+            return FlatDrawing(row, theme: Palette(), grid: LoomInterfaceScale(factor: factor, density: scale), shaper: shaper) { lifts && $0.style.image == "avatar" }
         }
     }
 
@@ -201,6 +201,22 @@ final class FlatPlanTests: XCTestCase {
         let last = try XCTUnwrap(plan.overlay(2, scale: 2))
         XCTAssertEqual(last.box, CGRect(x: 145, y: 0, width: 5, height: 5))
         XCTAssertEqual(last.ops.map(describe), ["fill 0 0 5 5 red r0"])
+    }
+
+    func testWhatTouchesARaisedPartIsRaisedWithIt() {
+        func fill(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Op { .fill(CGRect(x: x, y: y, width: w, height: h), Palette.shade("red"), 0, ellipse: false) }
+        var plan = FlatDrawing<Palette>()
+        plan.append(fill(0, 0, 300, 60))
+        plan.lift(CGRect(x: 10, y: 10, width: 40, height: 40))
+        plan.append(fill(60, 10, 100, 20))
+        plan.append(fill(40, 40, 12, 12))
+        plan.append(fill(51, 45, 20, 4))
+        plan.append(fill(50, 0, 10, 10))
+        plan.lift(CGRect(x: 200, y: 10, width: 40, height: 40))
+        plan.append(fill(230, 40, 12, 12))
+        plan.append(fill(66, 46, 2, 2))
+        XCTAssertEqual(plan.ops.map { frame($0.rect) }, ["0 0 300 60", "60 10 100 20", "50 0 10 10"])
+        XCTAssertEqual(plan.overlays.map { $0.map { frame($0.rect) } }, [["40 40 12 12", "51 45 20 4", "66 46 2 2"], ["230 40 12 12"]])
     }
 
     func testARaisedPictureCoversWholePixelsAroundAllItsParts() throws {

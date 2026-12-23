@@ -67,14 +67,14 @@ enum FlatOp<Theme: FlatTheme> {
     }
 }
 
-struct FlatPlan<Theme: FlatTheme> {
+struct FlatDrawing<Theme: FlatTheme> {
     typealias Op = FlatOp<Theme>
 
     private(set) var ops: [Op] = []
     private(set) var overlays: [[Op]] = []
     private var levels = FlatLevels()
 
-    private init() {}
+    init() {}
 
     init(_ e: Element, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, isLifted: (Element) -> Bool) {
         visit(e, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), theme: theme, grid: grid, shaper: shaper, isLifted: isLifted, root: true)
@@ -90,7 +90,11 @@ struct FlatPlan<Theme: FlatTheme> {
         return (box, ops.map { $0.offsetBy(dx: -box.minX, dy: -box.minY) })
     }
 
-    private mutating func append(_ op: Op) {
+    mutating func lift(_ r: CGRect) {
+        levels.lift(r)
+    }
+
+    mutating func append(_ op: Op) {
         let level = levels.level(of: op.rect)
         if level == 0 {
             ops.append(op)
@@ -104,7 +108,7 @@ struct FlatPlan<Theme: FlatTheme> {
         let s = e.style
         if s.hidden { return }
         if isLifted(e) {
-            levels.lift(e.frame.offsetBy(dx: origin.x, dy: origin.y))
+            lift(e.frame.offsetBy(dx: origin.x, dy: origin.y))
             return
         }
         if e.kind.isTransparent {
@@ -115,7 +119,7 @@ struct FlatPlan<Theme: FlatTheme> {
         let r = e.kind == .image ? frame.inset(by: s.padding) : frame
         let alpha = root ? 1 : s.opacity
         if alpha < 1, e.children.isEmpty, e.kind == .svg || e.kind == .text || s.borderWidth > 0 {
-            var content = FlatPlan()
+            var content = FlatDrawing()
             content.paint(e, s, in: r, alpha: 1, roundsImage: r != frame, theme: theme, grid: grid, shaper: shaper)
             if !content.ops.isEmpty { append(.translucent(r, alpha, content.ops)) }
             return
