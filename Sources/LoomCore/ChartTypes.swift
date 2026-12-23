@@ -176,17 +176,17 @@ public enum ChartRange {
     }
 }
 
-package struct ChartRangeSelection {
+public struct ChartRangeSelection {
     private var external = 0.0...1.0
     private var interaction: ClosedRange<Double>?
     private var savedOverview: ClosedRange<Double>?
     private var wasZoomed = false
 
-    package init() {}
+    public init() {}
 
-    package var range: ClosedRange<Double> { interaction ?? external }
+    public var range: ClosedRange<Double> { interaction ?? external }
 
-    package mutating func configure(_ range: ClosedRange<Double>, zoomed: Bool, changedData: Bool) {
+    public mutating func configure(_ range: ClosedRange<Double>, zoomed: Bool, changedData: Bool) {
         if zoomed != wasZoomed {
             if zoomed {
                 savedOverview = interaction
@@ -202,7 +202,7 @@ package struct ChartRangeSelection {
         external = range
     }
 
-    package mutating func select(_ range: ClosedRange<Double>) {
+    public mutating func select(_ range: ClosedRange<Double>) {
         interaction = range
     }
 }

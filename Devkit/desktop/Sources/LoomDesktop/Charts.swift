@@ -120,11 +120,9 @@ final class ChartState {
     private(set) var zoom: ChartPieZoom?
     var zoomOut = CGRect.zero
     private let cache: ChartDataCache
-    private var givenRange = Value.null
     private var givenSeries = Value.null
-    private var pickedRange: ClosedRange<Double>?
+    private var selection = ChartRangeSelection()
     private var pickedSeries: [String]?
-    private var overview: ClosedRange<Double>?
     private var drag: ChartPreviewInteraction.Drag?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
@@ -162,23 +160,19 @@ final class ChartState {
             small = nil
         }
         if options.dualAxis != self.options.dualAxis { small = nil }
-        if options.zoomed != self.options.zoomed {
-            (pickedRange, overview) = options.zoomed ? (nil, pickedRange) : (overview, nil)
-        } else if changed || s.chartRange != givenRange {
-            pickedRange = nil
-        }
+        selection.configure(ChartRange.parse(s.chartRange, minRange: options.minRange), zoomed: options.zoomed, changedData: changed)
         if s.chartVisible != givenSeries { pickedSeries = nil }
-        (self.data, self.type, self.options, givenRange, givenSeries) = (data, type, options, s.chartRange, s.chartVisible)
+        (self.data, self.type, self.options, givenSeries) = (data, type, options, s.chartVisible)
         update()
     }
 
     private func update() {
-        range = zoom?.range ?? pickedRange ?? ChartRange.parse(givenRange, minRange: options.minRange)
+        range = zoom?.range ?? selection.range
         mask = ChartVisibility.parse(pickedSeries.map { .list($0.map { .string($0) }) } ?? givenSeries, series: data.series)
     }
 
     func select(_ range: ClosedRange<Double>) {
-        if zoom != nil { zoom?.range = range } else { pickedRange = range }
+        if zoom != nil { zoom?.range = range } else { selection.select(range) }
         update()
     }
 
