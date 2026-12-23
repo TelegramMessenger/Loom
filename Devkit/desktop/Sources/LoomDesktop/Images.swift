@@ -184,8 +184,6 @@ final class Images {
 
     var host: ((String, CGSize) -> HostPicture?)?
 
-    func file(_ name: String) -> URL? { lookup(name) }
-
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
 
     func kind(_ name: String) -> LoomContentTransition.Picture {

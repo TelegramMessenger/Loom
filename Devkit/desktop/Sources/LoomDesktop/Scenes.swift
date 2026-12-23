@@ -48,7 +48,7 @@ final class Scenes {
     private var heldKeys: Set<String> = []
     private let handlers: Set<String>
     private let handlesKeys: Bool
-    private let media: SceneMedia
+    private let pictures: ScenePictures
 
     private let materials: [String: LoomShaderProgram]
 
@@ -57,7 +57,7 @@ final class Scenes {
         materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
         handlesKeys = handlers.contains("key")
-        media = SceneMedia(screen.images, trust: screen.runtime.trust)
+        pictures = ScenePictures(screen.images)
     }
 
     var takesKeys: Bool { handlesKeys && images > 0 }
@@ -70,10 +70,10 @@ final class Scenes {
     }
 
     private func driver(isMain: Bool) -> SceneDriver3D {
-        let ticks = isMain && handlers.contains("tick"), media = media
+        let ticks = isMain && handlers.contains("tick"), pictures = pictures
         return SceneDriver3D(trust: screen.runtime.trust, materials: materials, tick: ticks ? { [weak screen] step in
             _ = screen?.runtime.handle("tick", [.double(step)])
-        } : nil, picture: media.picture, model: media.model)
+        } : nil, picture: pictures.picture)
     }
 
     func sync() {
