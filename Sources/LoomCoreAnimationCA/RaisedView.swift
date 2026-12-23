@@ -7,24 +7,21 @@ package protocol LoomRaisedOwner: LoomHost {
 }
 
 package final class LoomRaisedView: NSView {
-    package enum Plane { case below, overMedia, above }
-    package static let belowPlaneZ: CGFloat = -1000
-
-    package let plane: Plane
+    package let plane: LoomRaisedPlane
     package weak var owner: LoomRaisedOwner?
     package weak var scroll: Element?
     package weak var space: CALayer?
     package let content = CALayer()
 
-    package init(frame frameRect: NSRect, plane: Plane = .above) {
+    package init(frame frameRect: NSRect, plane: LoomRaisedPlane = .above) {
         self.plane = plane
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        if plane != .overMedia { layer?.masksToBounds = true }
-        if plane == .below {
+        if plane.clips { layer?.masksToBounds = true }
+        if plane.fillsHost {
             autoresizingMask = [.width, .height]
-            layer?.zPosition = Self.belowPlaneZ
+            layer?.zPosition = LoomRaisedPlane.belowZ
         }
         content.anchorPoint = .zero
         content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
@@ -37,18 +34,17 @@ package final class LoomRaisedView: NSView {
     package override var wantsUpdateLayer: Bool { true }
     package override func updateLayer() {}
     package override func isAccessibilityElement() -> Bool { false }
-    package override func accessibilityChildren() -> [Any]? { plane == .below ? nil : super.accessibilityChildren() }
-    package override func menu(for event: NSEvent) -> NSMenu? { plane == .below ? nil : super.menu(for: event) }
+    package override func accessibilityChildren() -> [Any]? { plane.answers ? super.accessibilityChildren() : nil }
+    package override func menu(for event: NSEvent) -> NSMenu? { plane.answers ? super.menu(for: event) : nil }
 
     package override func hitTest(_ point: NSPoint) -> NSView? {
-        guard plane != .below, let owner, !isHidden else { return nil }
-        if plane == .overMedia {
-            guard let scroll else { return nil }
+        let press = plane.press(isHidden: isHidden, isOwned: owner != nil, hasScroll: scroll != nil)
+        guard press != .passes, let owner else { return nil }
+        if press == .overScroll, let scroll {
             return owner.takesRaisedPress(at: convert(point, from: superview), over: scroll) ? owner.appKitView : nil
         }
         if let v = super.hitTest(point), v !== self { return v }
-        let p = convert(point, from: superview)
-        return owner.takesRaisedPress(at: p, in: content) ? owner.appKitView : nil
+        return owner.takesRaisedPress(at: convert(point, from: superview), in: content) ? owner.appKitView : nil
     }
 
     package func fit(_ bounds: CGRect) {

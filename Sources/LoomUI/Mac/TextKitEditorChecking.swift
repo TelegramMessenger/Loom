@@ -31,8 +31,7 @@ extension LoomTextKitEditor {
     public func spellingMark(at index: Int) -> SpellingMark? {
         guard index >= 0, index < textStorage.length,
               let value = layoutManager.temporaryAttribute(.spellingState, atCharacterIndex: index, effectiveRange: nil) as? Int else { return nil }
-        if value & SpellingMark.spelling.rawValue != 0 { return .spelling }
-        return value & SpellingMark.grammar.rawValue != 0 ? .grammar : nil
+        return LoomTextCheckingSession.Mark(state: value).flatMap { SpellingMark(rawValue: $0.rawValue) }
     }
 
     func textCheckingSettingsChanged() {
@@ -88,8 +87,8 @@ extension LoomTextKitEditor {
             var run = NSRange(location: 0, length: 0)
             let value = layoutManager.temporaryAttribute(.spellingState, atCharacterIndex: index, longestEffectiveRange: &run,
                                                          in: NSRange(location: index, length: length - index)) as? Int
-            if let value, value != 0, run.length > 0 {
-                addDots(for: run, to: value & SpellingMark.spelling.rawValue != 0 ? spelling : grammar)
+            if let value, let mark = LoomTextCheckingSession.Mark(state: value), run.length > 0 {
+                addDots(for: run, to: mark == .spelling ? spelling : grammar)
             }
             index = max(index + 1, NSMaxRange(run))
         }
@@ -139,10 +138,7 @@ extension LoomTextKitEditor {
         if kinds.contains(.replacement) { types |= NSTextCheckingResult.CheckingType.replacement.rawValue }
         let caret = selection.location
         let typedLength = (typed as NSString).length
-        let text = textStorage.string as NSString
-        let paragraph = text.paragraphRange(for: NSRange(location: max(0, caret - 1), length: 0))
-        let checked = NSRange(location: paragraph.location, length: caret - paragraph.location)
-        guard checked.length > 0 else { return }
+        guard let checked = LoomTextCheckingSession.typedRange(in: textStorage.string as NSString, caret: caret) else { return }
         let candidates: [LoomTextCheckingSession.SubstitutionCandidate] = textChecker(textStorage.string, checked, types, documentTag).compactMap { result in
             guard let replacement = result.replacementString else { return nil }
             let kind: LoomTextCheckingSession.SubstitutionKind
@@ -170,28 +166,29 @@ extension LoomTextKitEditor {
     }
 
     func misspelledRange(at index: Int) -> NSRange? {
-        let length = textStorage.length
-        for candidate in [index, index - 1] where candidate >= 0 && candidate < length {
+        LoomTextCheckingSession.misspelling(at: index, length: textStorage.length) { candidate in
             var range = NSRange(location: 0, length: 0)
             let value = layoutManager.temporaryAttribute(.spellingState, atCharacterIndex: candidate, effectiveRange: &range) as? Int
-            if let value, value & SpellingMark.spelling.rawValue != 0 { return range }
+            return value.map { ($0, range) }
         }
-        return nil
+    }
+
+    private static func setting(_ toggle: TextCheckingToggle) -> ReferenceWritableKeyPath<LoomTextKitEditor, Bool> {
+        switch toggle {
+        case .spelling: return \.isContinuousSpellCheckingEnabled
+        case .grammar: return \.isGrammarCheckingEnabled
+        case .correction: return \.isAutomaticSpellingCorrectionEnabled
+        case .quotes: return \.isAutomaticQuoteSubstitutionEnabled
+        case .dashes: return \.isAutomaticDashSubstitutionEnabled
+        case .replacement: return \.isAutomaticTextReplacementEnabled
+        case .smartInsertDelete: return \.smartInsertDeleteEnabled
+        case .links: return \.isAutomaticLinkDetectionEnabled
+        case .dataDetectors: return \.isAutomaticDataDetectionEnabled
+        }
     }
 
     func toggleState(_ action: Selector) -> Bool? {
-        switch NSStringFromSelector(action) {
-        case "toggleContinuousSpellChecking:": return isContinuousSpellCheckingEnabled
-        case "toggleGrammarChecking:": return isGrammarCheckingEnabled
-        case "toggleAutomaticSpellingCorrection:": return isAutomaticSpellingCorrectionEnabled
-        case "toggleAutomaticQuoteSubstitution:": return isAutomaticQuoteSubstitutionEnabled
-        case "toggleAutomaticDashSubstitution:": return isAutomaticDashSubstitutionEnabled
-        case "toggleAutomaticTextReplacement:": return isAutomaticTextReplacementEnabled
-        case "toggleSmartInsertDelete:": return smartInsertDeleteEnabled
-        case "toggleAutomaticLinkDetection:": return isAutomaticLinkDetectionEnabled
-        case "toggleAutomaticDataDetection:": return isAutomaticDataDetectionEnabled
-        default: return nil
-        }
+        TextCheckingToggle(rawValue: NSStringFromSelector(action)).map { self[keyPath: Self.setting($0)] }
     }
 
     func validateTextChecking(_ item: NSValidatedUserInterfaceItem) -> Bool? {
@@ -201,33 +198,20 @@ extension LoomTextKitEditor {
     }
 
     func allowsTextCheckingCommand(_ action: Selector) -> Bool? {
-        if toggleState(action) != nil { return true }
-        switch NSStringFromSelector(action) {
-        case "checkSpelling:", "showGuessPanel:": return textStorage.length > 0
-        case "ignoreSpelling:", "changeSpelling:", "learnSpelling:": return isEditable
-        default: return allowsStandardMenuCommand(action)
-        }
+        TextCheckingCommand(NSStringFromSelector(action))?.isAllowed(isEditable: isEditable, textLength: textStorage.length) ?? allowsStandardMenuCommand(action)
     }
 
     func performTextCheckingCommand(_ name: String, sender: Any?) -> Bool {
-        switch name {
-        case "toggleContinuousSpellChecking:": isContinuousSpellCheckingEnabled.toggle()
-        case "toggleGrammarChecking:": isGrammarCheckingEnabled.toggle()
-        case "toggleAutomaticSpellingCorrection:": isAutomaticSpellingCorrectionEnabled.toggle()
-        case "toggleAutomaticQuoteSubstitution:": isAutomaticQuoteSubstitutionEnabled.toggle()
-        case "toggleAutomaticDashSubstitution:": isAutomaticDashSubstitutionEnabled.toggle()
-        case "toggleAutomaticTextReplacement:": isAutomaticTextReplacementEnabled.toggle()
-        case "toggleSmartInsertDelete:": smartInsertDeleteEnabled.toggle()
-        case "toggleAutomaticLinkDetection:": isAutomaticLinkDetectionEnabled.toggle()
-        case "toggleAutomaticDataDetection:": isAutomaticDataDetectionEnabled.toggle()
-        case "checkSpelling:": return selectNextMisspelling()
-        case "showGuessPanel:":
+        switch TextCheckingCommand(name) {
+        case let .toggle(toggle)?: self[keyPath: Self.setting(toggle)].toggle()
+        case .check?: return selectNextMisspelling()
+        case .showPanel?:
             NSSpellChecker.shared.spellingPanel.orderFront(sender)
             _ = selectNextMisspelling()
-        case "ignoreSpelling:": ignoreSpelling(sender)
-        case "learnSpelling:": learnSpelling(sender)
-        case "changeSpelling:": changeSpelling(sender)
-        default: return performStandardMenuCommand(name, sender: sender)
+        case .ignore?: ignoreSpelling(sender)
+        case .learn?: learnSpelling(sender)
+        case .change?: changeSpelling(sender)
+        case nil: return performStandardMenuCommand(name, sender: sender)
         }
         return true
     }
@@ -241,8 +225,7 @@ extension LoomTextKitEditor {
 
     @objc func applySpellingGuess(_ sender: Any?) {
         guard let choice = (sender as? NSMenuItem)?.representedObject as? TextEditorSpellingChoice, let replacement = choice.replacement,
-              NSMaxRange(choice.range) <= textStorage.length,
-              (textStorage.string as NSString).substring(with: choice.range) == choice.word else { return }
+              choice.applies(to: textStorage.string as NSString) else { return }
         let attributes = textStorage.attributes(at: choice.range.location, effectiveRange: nil)
         _ = edit(.other, replacing: choice.range, with: NSAttributedString(string: replacement, attributes: attributes), checks: true)
     }

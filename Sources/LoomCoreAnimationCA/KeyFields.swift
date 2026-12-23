@@ -188,3 +188,37 @@ package final class LoomTimeFieldElement: LoomFieldPartElement {
 package final class LoomCodeCellElement: LoomFieldPartElement {
     package override func accessibilityRole() -> NSAccessibility.Role? { .textField }
 }
+
+extension NSTextField: LoomSecretTextHost {}
+
+public enum LoomTextContentType {
+    public static func apply(_ name: String, to field: NSTextField) {
+        guard #available(macOS 11.0, *) else { return }
+        let type: NSTextContentType?
+        switch name {
+        case "username": type = .username
+        case "password": type = .password
+        case "oneTimeCode": type = .oneTimeCode
+        default: type = nil
+        }
+        if field.contentType != type { field.contentType = type }
+    }
+}
+
+package enum LoomSecureField {
+    package static func configure(_ field: NSTextField, secure: Bool) {
+        let value = field.stringValue
+        let enabled = field.isEnabled
+        let cell: NSTextFieldCell = secure ? NSSecureTextFieldCell(textCell: value) : NSTextFieldCell(textCell: value)
+        cell.isEditable = true
+        cell.isSelectable = true
+        cell.isEnabled = enabled
+        cell.isBordered = false
+        cell.drawsBackground = false
+        cell.focusRingType = .none
+        cell.usesSingleLineMode = true
+        cell.isScrollable = true
+        field.cell = cell
+        if field is NSSecureTextField { field.setAccessibilitySubrole(.secureTextField) }
+    }
+}
