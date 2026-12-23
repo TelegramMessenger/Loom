@@ -1237,11 +1237,15 @@ final class LoomMetalGlassPipelines {
         renderer = nil
     }
 
-    static func steps(_ path: CGPath, rect: CGRect) -> [MetalGlassPathSDF.Step] {
+    static func steps(_ path: CGPath, rect: CGRect? = nil) -> [MetalGlassPathSDF.Step] {
         var steps: [MetalGlassPathSDF.Step] = []
         path.applyWithBlock { element in
             let e = element.pointee
-            func p(_ i: Int) -> [Double] { [Double(e.points[i].x - rect.minX), Double(rect.maxY - e.points[i].y)] }
+            func p(_ i: Int) -> [Double] {
+                let point = e.points[i]
+                guard let rect else { return [Double(point.x), Double(point.y)] }
+                return [Double(point.x - rect.minX), Double(rect.maxY - point.y)]
+            }
             switch e.type {
             case .moveToPoint: steps.append(.move(p(0)))
             case .addLineToPoint: steps.append(.line(p(0)))
@@ -1254,15 +1258,20 @@ final class LoomMetalGlassPipelines {
         return steps
     }
 
-    private func flood(_ path: CGPath, rect: CGRect, scale: Double, width w: Int, height h: Int, into dist: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> Bool {
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
-                                  bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+    static func coverageContext(_ path: CGPath, rect: CGRect, scale: Double, width w: Int, height h: Int, bytesPerRow: Int) -> CGContext? {
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         ctx.setShouldAntialias(true)
         ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         ctx.addPath(path)
         ctx.setFillColor(gray: 1, alpha: 1)
         ctx.fillPath()
+        return ctx
+    }
+
+    private func flood(_ path: CGPath, rect: CGRect, scale: Double, width w: Int, height h: Int, into dist: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> Bool {
+        guard let ctx = Self.coverageContext(path, rect: rect, scale: scale, width: w, height: h, bytesPerRow: 0) else { return false }
         let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .a8Unorm, width: w, height: h, mipmapped: false)
         md.usage = .shaderRead
         guard let data = ctx.data, let mask = device.makeTexture(descriptor: md),
@@ -2070,5 +2079,47 @@ extension Renderer {
         metalGlass.busy = busy
         if drawn > 0 { metalGlass.record(pass: CACurrentMediaTime() - start) } else { metalGlass.record(hash: CACurrentMediaTime() - start) }
         return drawn
+    }
+}
+
+extension GlassProgramOutline {
+    init?(_ path: CGPath, rect: CGRect, scale: Double) {
+        guard #available(macOS 10.14, *) else { return nil }
+        let steps = LoomMetalGlassPipelines.steps(path)
+        self.init(steps: steps, box: Self.list(path.boundingBoxOfPath), rect: Self.list(rect)) { width, height in
+            LoomMetalGlassPipelines.coverageContext(path, rect: rect, scale: scale, width: width, height: height, bytesPerRow: width)?.loomCoverage
+        }
+    }
+}
+
+extension CGContext {
+    var loomCoverage: [UInt8]? {
+        guard bytesPerRow == width, let data = makeImage()?.dataProvider?.data as Data?, data.count >= width * height else { return nil }
+        return Array(data.prefix(width * height))
+    }
+}
+
+@available(macOS 10.14, *)
+extension LoomMetalGlassPipelines {
+    func drawsGPUI(_ plan: LoomMetalGlassGroup.Plan, over out: MTLTexture, commandBuffer: MTLCommandBuffer, build: (GlassProgramBuilder) -> Bool) -> Bool {
+        guard let gpui = LoomGlassBackends.shared.gpui else { return false }
+        let frame = GlassProgramFrame(originPixels: plan.originPixels, size: [out.width, out.height])
+        return GlassProgramDrawing.draw(frame: frame, build: build, encode: { gpui.encode($0, over: out, commandBuffer: commandBuffer) }, missed: gpui.missed)
+    }
+
+    private func program(_ builder: GlassProgramBuilder, plan: LoomMetalGlassGroup.Plan, press: [GlassProgramPress], lensed: (MTLTexture, CGRect)?) -> Bool {
+        guard let shape = GlassProgramDrawing.shape(path: plan.sdfPath, rect: plan.sdfRect, dark: plan.sdfDark,
+                                                   group: plan.sdfGroup, smoothness: plan.sdfSmoothness, clamp: plan.sdfClamp,
+                                                   outline: { GlassProgramOutline($0, rect: $1, scale: plan.scene.scale) }) else { return false }
+        var content: GlassProgramContent?
+        if let (texture, rect) = lensed {
+            guard let copy = device.makeTexture(descriptor: Self.surfaceDescriptor(texture.width, texture.height)), let cb = queue.makeCommandBuffer(),
+                  self.copy(cb, from: texture, to: copy) else { return false }
+            finish(cb)
+            guard cb.error == nil, let image = LoomShaders.readBack(copy), let data = image.dataProvider?.data as Data?,
+                  let pixels = GlassProgramContent(bgra: data, width: texture.width, height: texture.height, bytesPerRow: image.bytesPerRow, rect: rect) else { return false }
+            content = pixels
+        }
+        return builder.glass(GlassProgramGlass(plan: plan.core, shape: shape, content: content, press: press))
     }
 }
