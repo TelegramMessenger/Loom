@@ -63,7 +63,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pressing: HeldView?
     private var pressedToken: (hit: TokenList.Hit, keepsFocus: Bool)?
     private var passed = false
-    private var selecting = false
+    private var selecting = false { didSet { if !selecting { cancelDragScroll() } } }
+    private var cancelDragScroll: () -> Void = {}
     private var pressedWord: Range<Int>?
     private var pressClicks = 1
     private var hoveredRows = 0
@@ -775,13 +776,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if KeyEntry.holds(e) {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
             } else {
-                if let word = pressedWord {
-                    let reached = field.unit(pressClicks, at: character(e, field, under: p))
-                    field.edit.select(min(word.lowerBound, reached.lowerBound)..<max(word.upperBound, reached.upperBound), reversed: reached.lowerBound < word.lowerBound)
-                } else {
-                    field.place(spot(e, field, p), extending: true)
-                }
-                reveal(field)
+                select(in: field, e, to: p)
             }
         }
         if held, selectingText, var selection = painter.selection, let e = selection.element, let local = window(e).inverse?.apply(p),
@@ -1353,6 +1348,35 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         publish()
         onFieldSync?(field, true)
         paste()
+    }
+
+    private func select(in field: Field, _ e: Element, to p: CGPoint) {
+        cancelDragScroll()
+        guard let local = window(e).inverse?.apply(p) else { return }
+        let layout = FieldLayout(e, type, field: field, texts: painter.texts), area = layout.area, scroll = field.scroll, shift = field.shift
+        let shown = CGPoint(x: min(max(local.x, area.minX), area.maxX), y: min(max(local.y, area.minY), area.maxY))
+        func moved(_ offset: Double, by distance: CGFloat, limit: Double) -> Double { max(0, min(limit, offset + Double(min(max(distance, -24), 24)))) }
+        if Field.multiline(e) {
+            field.scroll = moved(field.scroll, by: local.y - shown.y, limit: layout.overflow)
+        } else {
+            field.shift = moved(field.shift, by: local.x - shown.x, limit: max(0, layout.textWidth + 2 - Double(area.width)))
+        }
+        let scrolls = (field.scroll, field.shift) != (scroll, shift)
+        let reached = window(e).apply(CGPoint(x: field.shift == shift ? local.x : shown.x, y: shown.y))
+        if let word = pressedWord {
+            let unit = field.unit(pressClicks, at: character(e, field, under: reached))
+            field.edit.select(min(word.lowerBound, unit.lowerBound)..<max(word.upperBound, unit.upperBound), reversed: unit.lowerBound < word.lowerBound)
+        } else {
+            field.place(spot(e, field, reached), extending: true)
+        }
+        guard scrolls else {
+            if area.contains(local) { reveal(field) }
+            return
+        }
+        cancelDragScroll = clock.schedule(0.05) { [weak self, weak field] in
+            guard let self, let field, self.painter.field === field, let e = field.element else { return }
+            self.select(in: field, e, to: p)
+        }
     }
 
     private func select(_ p: CGPoint, clicks: Int, extending: Bool) -> Bool {
