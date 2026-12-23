@@ -969,6 +969,36 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(rt.stats.elements - created, 20 * 2)
     }
 
+    func testUnrealizingAnOuterRowAlsoRetiresItsNestedGrid() throws {
+        let rt = try runtime("""
+        ScrollView {
+            List {
+                for i in range(2) {
+                    LazyGrid(columns: 1, cellHeight: 20) {
+                        for j in range(4) { Text(str(j)) }
+                    }
+                }
+            }
+        }
+        """)
+        let outer = try list(rt)
+        rt.realize(outer, row: 0)
+        let grid = try XCTUnwrap(rt.lazyForEaches.first { $0 !== outer })
+        XCTAssertNotNil(rt.realize(grid, row: 0))
+        _ = rt.flush()
+        rt.unrealize(outer, row: 0)
+        let remaining = rt.liveElements
+        rt.unrealize(grid, row: 0)
+        XCTAssertEqual(rt.liveElements, remaining)
+        XCTAssertNil(rt.realize(grid, row: 1))
+        rt.realize(outer, row: 1)
+        XCTAssertTrue(rt.lazyForEaches.contains { $0 === grid })
+        XCTAssertEqual(grid.children.count, 1)
+        rt.unrealize(grid, row: 0)
+        XCTAssertTrue(grid.children.isEmpty)
+        XCTAssertNotNil(rt.realize(grid, row: 1))
+    }
+
     func testSameFrameRecycleKeepsRenderObjectUntilRendererDetaches() throws {
         let source = """
         state items = []

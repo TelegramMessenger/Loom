@@ -84,6 +84,23 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(LoomRichMarkdown.parse(#"Plain\!"#).string, #"Plain\!"#)
     }
 
+    func testRichLinksIgnoreBracketsInsideInlineCode() {
+        let coded = LoomRichMarkdown.parse("[`[` key](https://example.com)")
+        XCTAssertEqual(coded.string, "[ key")
+        XCTAssertEqual(coded.links.map(\.range), [NSRange(location: 0, length: 5)])
+        XCTAssertEqual(coded.links.map(\.target), ["https://example.com"])
+
+        let linked = LoomRichMarkdown.parse("`[a](` opens [docs](https://example.com)")
+        XCTAssertEqual(linked.string, "[a]( opens docs")
+        XCTAssertEqual(linked.links.map(\.range), [NSRange(location: 11, length: 4)])
+        XCTAssertEqual(linked.links.map(\.target), ["https://example.com"])
+
+        let labelCode = LoomRichMarkdown.parse("[`[a](` docs](https://example.com)")
+        XCTAssertEqual(labelCode.string, "[a]( docs")
+        XCTAssertEqual(labelCode.links.map(\.range), [NSRange(location: 0, length: 9)])
+        XCTAssertEqual(labelCode.links.map(\.target), ["https://example.com"])
+    }
+
     func testEscapedOpeningBracketsDoNotStartLinks() {
         for source in [#"\[x](y)"#, #"a\[x](y)"#] {
             let escaped = LoomMarkdown.parse(source)

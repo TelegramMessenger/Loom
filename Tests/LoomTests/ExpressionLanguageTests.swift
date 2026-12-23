@@ -571,6 +571,18 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(rt.root)[1], "b")
     }
 
+    func testMinByAndMaxByIgnoreItemsWithoutKeys() throws {
+        let doc = try LoomCompiler.compile("""
+        state empty = [["id": 1], ["id": 2]]
+        state mixed = [["id": 1], ["id": 2, "readAt": 5], ["id": 3, "readAt": 2]]
+        VStack {
+            Text("\\(maxBy(empty, m => m.readAt)?.id ?? "none") \\(minBy(empty, m => m.readAt)?.id ?? "none")")
+            Text("\\(maxBy(mixed, m => m.readAt)?.id ?? "none") \\(minBy(mixed, m => m.readAt)?.id ?? "none")")
+        }
+        """)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["none none", "2 3"])
+    }
+
     func testLambdasOverTypedDictionariesReceiveEntries() throws {
         let doc = try LoomCompiler.compile("""
         type Ticket { label: string, votes: int }

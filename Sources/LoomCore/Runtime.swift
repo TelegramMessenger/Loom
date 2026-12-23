@@ -47,6 +47,7 @@ final class ScrollState {
     var createdHi: CGFloat = -1
     var scrollOffset: CGPoint = CGPoint.zero
     var lazyRows: [Element?]? = nil
+    var isRegisteredLazyList = false
     var realizedLo: Int = Int.max
     var realizedHi: Int = -1
     var realizedKnown = false
@@ -1720,27 +1721,35 @@ public final class LoomRuntime {
         return lazyLists
     }
 
+    private func registerLazyList(_ list: Element) {
+        guard !list.lazyState.isRegisteredLazyList else { return }
+        list.lazyState.isRegisteredLazyList = true
+        editLazyLists { $0.append(list) }
+    }
+
+    private func retireLazyList(_ list: Element) {
+        list.lazyState.isRegisteredLazyList = false
+        discardParkedLazyRows(list)
+    }
+
     private func pruneLazyLists() {
-        guard let r = root else { return editLazyLists { $0.removeAll() } }
         let lists = lazyLists
         var kept: [Element] = []
         var removed = false
         for (index, list) in lists.enumerated() {
             var x = list
             while let p = x.parent { x = p }
-            if x === r {
+            if x === root {
                 if removed { kept.append(list) }
-            } else if !removed {
+                continue
+            }
+            retireLazyList(list)
+            if !removed {
                 kept = Array(lists.prefix(index))
                 removed = true
             }
         }
-        if removed {
-            editLazyLists { $0 = kept }
-            let live = Set(kept.map { ObjectIdentifier($0) })
-            parkedLazyRows = parkedLazyRows.filter { live.contains($0.key) }
-            parkedLazyRowWindows = parkedLazyRowWindows.filter { live.contains($0.key) }
-        }
+        if removed { editLazyLists { $0 = kept } }
     }
 
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
@@ -1832,7 +1841,8 @@ public final class LoomRuntime {
 
     @discardableResult
     public func realize(_ e: Element, row i: Int) -> Element? {
-        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count else { return nil }
+        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count,
+              e.lazyState.isRegisteredLazyList else { return nil }
         if let r = e.lazyRows?[i] { return r }
         if trust < .app, exceeded != nil || liveElements >= maximumElements {
             if exceeded == nil { exceeded = "more than \(maximumElements) elements" }
@@ -1936,7 +1946,8 @@ public final class LoomRuntime {
     }
 
     public func unrealize(_ e: Element, row i: Int) {
-        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count, let row = e.lazyRows?[i] else { return }
+        guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count, let row = e.lazyRows?[i],
+              e.lazyState.isRegisteredLazyList else { return }
         e.setLazyRow(i, nil)
         let n = e.children.count
         var a = 0, b = n - 1
@@ -2109,7 +2120,7 @@ public final class LoomRuntime {
             e.measuredFor = nil
             e.textLayout = nil
             if e.kind == .scroll { registerScrollTarget(e) }
-            if e.isLazy, !lazyLists.contains(where: { $0 === e }) { editLazyLists { $0.append(e) } }
+            if e.isLazy { registerLazyList(e) }
             if e.style.geometryBinding != nil || e.style.scrollBinding != nil {
                 geometryTargets.append(LoomGeometryTarget(e))
             }
@@ -4926,7 +4937,7 @@ public final class LoomRuntime {
                 e.lazyRows = [Element?](repeating: nil, count: items.count)
                 e.rowHeights = hintedHeights(e, items)
                 e.children = []
-                editLazyLists { $0.append(e) }
+                registerLazyList(e)
                 let sticky = stickyTemplate(e.node, node).deps
                 var merged = SlotSet()
                 swap(&merged, &e.deps)
@@ -5790,7 +5801,10 @@ public final class LoomRuntime {
         if e.kind == .forEach {
             if let binding = forEachBinding(e.node) { boundLists[binding.target]?[ObjectIdentifier(e)] = nil }
             if !listProjections.isEmpty { _ = takeProjection(ObjectIdentifier(e)) }
-            if e.isLazy, let i = lazyLists.firstIndex(where: { $0 === e }) { editLazyLists { _ = $0.remove(at: i) } }
+            if e.isLazy {
+                retireLazyList(e)
+                if let i = lazyLists.firstIndex(where: { $0 === e }) { editLazyLists { _ = $0.remove(at: i) } }
+            }
         }
         lazyRowResources?.unregister(e)
         var count = 1

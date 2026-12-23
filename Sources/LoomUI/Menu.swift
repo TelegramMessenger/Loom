@@ -644,7 +644,7 @@ public final class LoomMenuPresenter {
         let content: LoomView
         let parentRow: Int?
         var source: AnyObject?
-        var loading: Int?
+        var loading: LoomMenuSubtree.SubmenuLoad?
         var selected: Int?
         var hovered: Int?
         var submenuTimer: Timer?
@@ -1274,13 +1274,12 @@ public final class LoomMenuPresenter {
     func activate(_ level: Level, row: Int, byMouse: Bool) {
         guard !isClosed, row >= 0, row < level.entries.count else { return }
         let entry = level.entries[row]
-        guard entry.selectable, entry.enabled else { return }
-        if entry.hasSubmenu, !(byMouse && entry.picksWithSubmenu) {
-            presentSubmenu(from: level, row: row)
-            if !byMouse, let child = levels.last, child.parentRow == row {
-                select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: self.style.keyboardSubmenus))
-            }
+        switch LoomMenuSubtree.activation(entry, byMouse: byMouse) {
+        case .ignore: return
+        case let .submenu(focus):
+            presentSubmenu(from: level, row: row, focus: focus)
             return
+        case .pick: break
         }
         let path = self.path(level, row: row)
         if let shouldPick, !shouldPick(path, entry) { return }
@@ -1407,6 +1406,13 @@ public final class LoomMenuPresenter {
         level.content.onEmit = nil
     }
 
+    private func presentSubmenu(from level: Level, row: Int, focus: LoomMenuSubtree.SubmenuFocus) {
+        presentSubmenu(from: level, row: row)
+        if focus == .keyboard, let child = levels.last, child.parentRow == row {
+            select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: style.keyboardSubmenus))
+        }
+    }
+
     func presentSubmenu(from level: Level, row: Int) {
         guard !isClosed, let index = levels.firstIndex(where: { $0 === level }) else { return }
         if index + 1 < levels.count {
@@ -1416,22 +1422,18 @@ public final class LoomMenuPresenter {
         guard let screen = level.window.screen ?? NSScreen.main, let element = level.content.element(id: "menu.\(row)") else { return }
         let entry = level.entries[row]
         if entry.submenu.isEmpty {
-            guard let load = entry.loadSubmenu, level.loading != row else { return }
-            level.loading = row
-            let revision = keyboardRevision
-            load { [weak self, weak level, title = entry.title, weak source = entry.source] entries in
-                guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }) else { return }
-                level.loading = nil
+            guard let load = entry.loadSubmenu, level.loading?.row != row else { return }
+            let pending = LoomMenuSubtree.SubmenuLoad(row: row, entry: entry, keyboardRevision: keyboardRevision)
+            level.loading = pending
+            load { [weak self, weak level] entries in
                 let entries = LoomMenuEntry.purify(entries)
-                guard !entries.isEmpty, row < level.entries.count, level.entries[row].opensSubmenu(titled: title, from: source) else { return }
+                guard let self, let level, !self.isClosed, self.levels.contains(where: { $0 === level }),
+                      pending.accept(entries, in: level.entries, loading: &level.loading) else { return }
                 level.entries[row].submenu = entries
                 level.entries[row].loadSubmenu = nil
-                let hovered = self.keyboardRevision == revision && self.row(in: level, at: NSEvent.mouseLocation) == row
-                guard hovered || level.selected == row else { return }
-                self.presentSubmenu(from: level, row: row)
-                if !hovered, let child = self.levels.last, child.parentRow == row {
-                    self.select(child, LoomMenuNavigation.step(child.entries, from: nil, forward: true, wrap: self.style.keyboardSubmenus))
-                }
+                guard let focus = pending.focus(keyboardRevision: self.keyboardRevision,
+                                                hovered: self.row(in: level, at: NSEvent.mouseLocation), selected: level.selected) else { return }
+                self.presentSubmenu(from: level, row: row, focus: focus)
             }
             return
         }

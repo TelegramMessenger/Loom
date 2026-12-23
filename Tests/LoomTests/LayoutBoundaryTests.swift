@@ -1112,16 +1112,21 @@ final class LayoutBoundaryTests: XCTestCase {
         """)
         let rt = LoomRuntime(document: doc)
         weak var list: Element?
+        weak var parked: Element?
         do {
             let fe = try XCTUnwrap(rt.lazyForEaches.first)
             list = fe
             rt.realize(fe, row: 0)
+            parked = rt.realize(fe, row: 1)
+            rt.unrealize(fe, row: 1)
         }
         _ = rt.flush()
+        XCTAssertNotNil(parked)
         rt.set("show", .bool(false))
         _ = rt.flush()
         XCTAssertTrue(rt.lazyForEaches.isEmpty)
         XCTAssertNil(list)
+        XCTAssertNil(parked)
         rt.set("show", .bool(true))
         _ = rt.flush()
         XCTAssertEqual(rt.lazyForEaches.count, 1)
