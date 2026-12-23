@@ -110,6 +110,7 @@ final class LoomLinearBar {
     }
     private var applied: Applied?
     private var appliedSource: LoomLinearOptions.Playback?
+    private var startedAt: Double?
 
     static func plain() -> LoomLinearLayer {
         let l = LoomLinearLayer()
@@ -317,7 +318,6 @@ final class LoomLinearBar {
         let c = containerFrame(in: bounds, scale: scale)
         if c.width != containerWidth {
             applied = nil
-            appliedSource = nil
             for l in [progressLayer, fetchingLayer] + rangeLayers { l.removeAnimation(forKey: LoomLinearBar.widthKey) }
             scrubber.removeAnimation(forKey: LoomLinearBar.positionKey)
             containerWidth = c.width
@@ -418,12 +418,10 @@ final class LoomLinearBar {
         let attached = runAttached(at: t)
         if appliedSource == p, attached { return }
         var run = p
-        if p.begin == nil, appliedSource == p, let a = applied {
-            run.begin = a.begin
-            run.offset = a.offset
-        }
+        if p.begin == nil { run.begin = appliedSource == p ? startedAt : nil }
         appliedSource = p
         let next = Applied(seek: p.seek, duration: p.duration, begin: run.begin ?? t, offset: run.offset, speed: p.speed, width: c.width, scrubber: scrubber.appliedFrame)
+        startedAt = next.begin
         if let a = applied, attached, a.seek == next.seek, a.speed == next.speed, a.duration == next.duration, a.width == next.width, a.scrubber == next.scrubber {
             if abs(a.drift(from: next)) < 0.2 { return }
         }
