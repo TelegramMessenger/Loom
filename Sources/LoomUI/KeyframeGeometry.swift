@@ -1,5 +1,7 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
+import LoomGeometry
 
 enum LoomKeyframeGeometry {
     static let matrixKey = "loom.kf.matrix"
@@ -8,7 +10,6 @@ enum LoomKeyframeGeometry {
     static let marker = "loom.kf.matrix"
     static let serialKey = "loom.kf.serial"
     static let startKey = "loom.kf.start"
-    static let vertices = 12
     static var serial = 0
 
     static func foldsOffset(_ k: LoomKeyframes, _ track: String) -> Bool {
@@ -30,11 +31,7 @@ enum LoomKeyframeGeometry {
 
     static func rects(_ k: LoomKeyframes) -> [CGRect]? {
         guard let frames = k.lists["maskRect"], frames.count >= 2 else { return nil }
-        return frames.map { frame in
-            let n = (frame.asList ?? []).map { CGFloat($0.asDouble ?? 0) }
-            guard n.count == 4 else { return .zero }
-            return CGRect(x: n[0], y: n[1], width: n[2], height: n[3]).standardized
-        }
+        return LoomKeyframeMaskGeometry.rects(frames.map { (frame) in (frame.asList ?? []).map { CGFloat($0.asDouble ?? 0) } }).map { $0.cgRect }
     }
 
     static func maskPaths(_ k: LoomKeyframes, layer l: CALayer) -> [CGPath]? {
@@ -49,10 +46,7 @@ enum LoomKeyframeGeometry {
 
     static func path(_ points: [CGPoint], origin: CGPoint) -> CGPath {
         let path = CGMutablePath()
-        var padded = points.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
-        if padded.isEmpty { padded = [.zero] }
-        while padded.count < vertices { padded.append(padded[padded.count - 1]) }
-        path.addLines(between: Array(padded.prefix(vertices)))
+        path.addLines(between: LoomKeyframeMaskGeometry.padded(points.map { LoomPoint(x: $0.x - origin.x, y: $0.y - origin.y) }).map { $0.cgPoint })
         path.closeSubpath()
         return path
     }
@@ -92,33 +86,7 @@ enum LoomKeyframeGeometry {
             }
         }
         guard !quad.isEmpty else { return [] }
-        return clip(quad, to: rect).map(backward)
-    }
-
-    static func clip(_ polygon: [CGPoint], to r: CGRect) -> [CGPoint] {
-        var out = polygon
-        let edges: [(CGPoint) -> CGFloat] = [{ $0.x - r.minX }, { r.maxX - $0.x }, { $0.y - r.minY }, { r.maxY - $0.y }]
-        for inside in edges {
-            guard !out.isEmpty else { break }
-            let input = out
-            out = []
-            for (index, current) in input.enumerated() {
-                let previous = input[(index + input.count - 1) % input.count]
-                let dc = inside(current), dp = inside(previous)
-                if dc >= 0 {
-                    if dp < 0 { out.append(cross(previous, current, dp, dc)) }
-                    out.append(current)
-                } else if dp >= 0 {
-                    out.append(cross(previous, current, dp, dc))
-                }
-            }
-        }
-        return out
-    }
-
-    private static func cross(_ a: CGPoint, _ b: CGPoint, _ da: CGFloat, _ db: CGFloat) -> CGPoint {
-        let f = da / (da - db)
-        return CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
+        return LoomKeyframeMaskGeometry.clip(quad.map { LoomPoint($0) }, to: LoomRect(rect)).map { backward($0.cgPoint) }
     }
 
     static func mask(of layer: CALayer?) -> CAShapeLayer? {
