@@ -396,17 +396,20 @@ final class Screen: LoomRuntimeDelegate {
         guard let p = pointer else { return }
         if painter.menu != nil || painter.bar.shown != nil { return loom_cursor(0) }
         var firstText: (Element, CGPoint)?
+        var firstTextOrInteractive: (Element, CGPoint)?
         var name = ""
         let field = hit(runtime.root, p) { e, local in
             if Field.takes(e), Field.opens(e) { return true }
             if firstText == nil, takesText(e) { firstText = (e, local) }
+            if firstTextOrInteractive == nil, takesText(e) || Self.interactive(e) { firstTextOrInteractive = (e, local) }
             if name.isEmpty { name = e.style.cursor }
             if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
             return false
         }
         if let (e, local) = field, clears(e, at: local) { return loom_cursor(0) }
         if field != nil { return loom_cursor(2) }
-        if spoiler(at: p) != nil { return loom_cursor(1) }
+        if let (e, local) = firstTextOrInteractive, !isBusy(e), e.kind == .text,
+           type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) { return loom_cursor(1) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, name.isEmpty, e.style.selectable, type.placed(e).covers(local) { return loom_cursor(2) }
         let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
@@ -427,14 +430,24 @@ final class Screen: LoomRuntimeDelegate {
     private func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil) {
         pointer = point
         let p = showBar(at: point) ? nil : point
-        hoverSegments(p)
-        tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true && painter.reorder?.isLifted != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
-        let top = p.flatMap { hit($0, { !$0.kind.isTransparent }) }
+        var tooltipHit: (element: Element, local: CGPoint)?
+        var topHit: (element: Element, local: CGPoint)?
+        var hoverHit: (element: Element, local: CGPoint)?
+        let showsTooltip = painter.pressed == nil && gesture?.active != true && painter.reorder?.isLifted != true
+        if let p {
+            _ = hit(runtime.root, p) { e, local in
+                if showsTooltip, tooltipHit == nil, !e.style.tooltip.isEmpty { tooltipHit = (e, local) }
+                if topHit == nil, !e.kind.isTransparent { topHit = (e, local) }
+                if runtime.hoverHandlers, hoverHit == nil, e.style.onHover != nil && !e.style.disabled { hoverHit = (e, local) }
+                return topHit != nil && (!showsTooltip || tooltipHit != nil) && (!runtime.hoverHandlers || hoverHit != nil)
+            }
+        }
+        let top = topHit.flatMap { !isBusy($0.element) ? $0 : nil }
+        hoverSegments(p, top: top?.element)
+        tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil }, p)
         painter.hovered = top?.element
         if let top, top.element.kind == .chart { painter.chartPointer = top.local }
-        let found = p.flatMap { point in
-            runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
-        }
+        let found = hoverHit.flatMap { !isBusy($0.element) ? $0 : nil }
         func arguments(_ on: Bool, _ e: Element, _ at: CGPoint?) -> [Value] {
             guard e.style.hoverPoint else { return [.bool(on)] }
             if let at {
