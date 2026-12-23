@@ -120,6 +120,21 @@ final class LoadMoreTrackerTests: XCTestCase {
         XCTAssertEqual(pages(), [])
     }
 
+    func testHorizontalScrollViewPagesForAVerticalStackInside() throws {
+        let document = try LoomCompiler.compile("""
+        ScrollView(axis: .horizontal) {
+            VStack { Text("Row") }.loadMore()
+        }.frame(height: 100)
+        """)
+        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
+        let tracker = LoomLoadMoreTracker()
+        _ = session.layout(in: CGSize(width: 240, height: 100))
+        var requested: [String] = []
+        tracker.check(session.runtime) { requested.append($0) }
+
+        XCTAssertEqual(requested, ["list"])
+    }
+
     func testScrollViewModifierPagesAgainForANewTokenWhileThereIsMore() throws {
         let document = try LoomCompiler.compile("""
         state rows = 2
