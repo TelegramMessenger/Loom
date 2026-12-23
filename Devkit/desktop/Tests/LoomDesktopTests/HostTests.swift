@@ -486,6 +486,23 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, [["7", "7", "type"], ["", "", "delete"]])
     }
 
+    func testTheSoftKeyboardTypesOnlyDigitsIntoACode() throws {
+        let screen = try open("""
+        state code = ""
+        VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", newValue.code) } }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text).joined()); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeCommitText("a", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
+        XCTAssertEqual(edits, ["7"])
+        XCTAssertTrue(screen.imeBatch(begin: true, session: session))
+        XCTAssertTrue(screen.imeCommitText("8b", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeBatch(begin: false, session: session))
+        XCTAssertEqual(edits, ["7", "78"])
+    }
+
     func testTheKeyboardActionSubmitsOnlyACompleteCodeOnce() throws {
         let screen = try open("""
         state code = ""
