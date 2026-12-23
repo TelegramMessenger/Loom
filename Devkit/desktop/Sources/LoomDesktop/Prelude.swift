@@ -158,7 +158,14 @@ final class Environment: LoomEnvironment {
 
     func formatted(_ key: String, _ args: [Value]) -> String? {
         let count = args.first?.asInt
-        guard let format = count.flatMap({ strings[key + ($0 == 1 ? "_one" : "_other")] ?? strings[key + "_countable"] }) ?? strings[key] else { return nil }
+        let template: String?
+        if let count, key.hasSuffix("_other") {
+            let base = String(key.dropLast("_other".count))
+            template = strings[base + (count.magnitude == 1 ? "_one" : "_other")] ?? strings[key] ?? strings[base + "_countable"]
+        } else {
+            template = count.flatMap({ strings[key + ($0 == 1 ? "_one" : "_other")] ?? strings[key + "_countable"] }) ?? strings[key]
+        }
+        guard let format = template else { return nil }
         var out = "", next = 0
         var rest = format[...]
         while let mark = rest.firstIndex(of: "%") {
