@@ -53,6 +53,13 @@ final class RegexCountedTests: XCTestCase {
         XCTAssertEqual(LoomRegex.extract("a", pattern: #"(a*(a*|a))+b*"#, group: 1), "")
         let repeated = String(repeating: "a", count: 3000)
         XCTAssertEqual(LoomRegex.extract(repeated, pattern: #"^((a?)*)*$"#), repeated)
+        for count in [10, 15, 25] {
+            let input = String(repeating: "a", count: count) + "!b"
+            XCTAssertEqual(LoomRegex.extract(input, pattern: "(a*)*b"), "b")
+        }
+        for input in ["a", "aa", "ab", "aab"] {
+            XCTAssertEqual(LoomRegex.extract(input, pattern: #"(a*(a*|a))+b*"#, group: 1), "")
+        }
     }
 
     func testRejectsIncompleteReversedAndOversizedCounts() {
