@@ -684,6 +684,7 @@ final class InfiniteProgressLayer: LoomLayer {
 
     func reset() {
         shape.removeAllAnimations()
+        shape.strokeEnd = 0
         laidOut = nil
         started = false
         progress = nil
