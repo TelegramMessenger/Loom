@@ -43,11 +43,11 @@ struct GLTFJPEG {
     private var isJFIF = false
     private var adobeTransform: UInt8?
 
-    static func rgba(_ bytes: [UInt8], maxSourcePixels: Int) -> GLTFPNG.Image? {
+    static func rgba(_ bytes: [UInt8], maxSourcePixels: Int, maxDimension: Int = .max) -> GLTFPNG.Image? {
         guard bytes.count > 4, bytes[0] == 0xFF, bytes[1] == 0xD8 else { return nil }
         var jpeg = GLTFJPEG(bytes: bytes, maxSourcePixels: maxSourcePixels)
         guard jpeg.readSegments() else { return nil }
-        return jpeg.image()
+        return jpeg.image(maxDimension: maxDimension)
     }
 
     private init(bytes: [UInt8], maxSourcePixels: Int) {
@@ -352,18 +352,17 @@ struct GLTFJPEG {
         return planes.map(\.name) == [82, 71, 66]
     }
 
-    private mutating func image() -> GLTFPNG.Image {
+    private mutating func image(maxDimension: Int) -> GLTFPNG.Image {
         let samples = planes.indices.map { index -> [UInt8] in
             let plane = planes[index]
             planes[index].coefficients = []
             return GLTFJPEGTransform.samples(plane.coefficients, plane.table, columns: plane.columns, rows: plane.rows)
         }
-        var pixels = [UInt8](repeating: 255, count: width * height * 4)
         var lines = planes.map { _ in [UInt8](repeating: 0, count: width + 8) }
         let isRGB = isRGB
-        for y in 0..<height {
+        return GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { y, pixels, start in
             for index in planes.indices { expand(samples[index], planes[index], row: y, to: &lines[index]) }
-            var target = y * width * 4
+            var target = start
             for x in 0..<width {
                 let first = Int(lines[0][x])
                 if planes.count == 1 {
@@ -380,10 +379,10 @@ struct GLTFJPEG {
                     pixels[target + 1] = GLTFJPEGTransform.byte(first + (32768 - 22554 * blue - 46802 * red) >> 16)
                     pixels[target + 2] = GLTFJPEGTransform.byte(first + (116130 * blue + 32768) >> 16)
                 }
+                pixels[target + 3] = 255
                 target += 4
             }
         }
-        return GLTFPNG.Image(width: width, height: height, pixels: pixels)
     }
 
     private func expand(_ samples: [UInt8], _ plane: Plane, row: Int, to line: inout [UInt8]) {

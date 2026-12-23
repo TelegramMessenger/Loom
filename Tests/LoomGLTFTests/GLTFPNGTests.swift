@@ -4,6 +4,24 @@ import LoomWireBytes
 import XCTest
 @testable import LoomGLTF
 
+extension GLTFPNG.Image {
+    func fitted(_ limit: Int) -> Self {
+        Self.render(width: width, height: height, maxDimension: limit) { y, buffer, start in
+            let count = width * 4
+            buffer.replaceSubrange(start..<(start + count), with: pixels[(y * count)..<((y + 1) * count)])
+        }
+    }
+
+    func checkTextureSizes(_ bytes: [UInt8], named name: String) throws {
+        for limit in [1, 3, 7, 32] {
+            let expected = fitted(limit)
+            let texture = try XCTUnwrap(GLTFTextureDecoder.rgba(Data(bytes), maxDimension: limit, maxSourcePixels: width * height), name)
+            XCTAssertEqual([texture.width, texture.height], [expected.width, expected.height], "\(name) at \(limit)")
+            XCTAssertEqual(Array(texture.pixels), expected.pixels, "\(name) at \(limit)")
+        }
+    }
+}
+
 final class GLTFPNGTests: XCTestCase {
     private struct Sample {
         let name: String
@@ -26,9 +44,27 @@ final class GLTFPNGTests: XCTestCase {
     func testReadsEveryColorKindDepthAndInterlacing() throws {
         for sample in samples {
             let image = try XCTUnwrap(GLTFPNG.rgba(bytes(sample), maxSourcePixels: 1024), sample.name)
+            try image.checkTextureSizes(bytes(sample), named: sample.name)
             XCTAssertEqual([image.width, image.height], [sample.width, sample.height], sample.name)
             XCTAssertEqual(LoomInflater.crc32(image.pixels[...]), sample.checksum, sample.name)
         }
+    }
+
+    func testBadPaletteIndexDoesNotInheritThePreviousRowsColor() throws {
+        let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAMAAACuX0YVAAAAA1BMVEX/AAAZ4gk3AAAADElEQVR4nGNgYGAEAAAFAAL1TUHOAAAAAElFTkSuQmCC"))
+        let fitted = try XCTUnwrap(GLTFTextureDecoder.rgba(bytes, maxDimension: 1, maxSourcePixels: 2))
+        XCTAssertEqual(Array(fitted.pixels), [128, 0, 0, 255])
+    }
+
+    func testResamplingOnlyNeedsOneVisitPerRow() {
+        var seen = [Int]()
+        let fitted = GLTFPNG.Image.render(width: 19, height: 23, maxDimension: 7) { y, output, start in
+            XCTAssertEqual(start, 0)
+            XCTAssertEqual(output.count, 19 * 4)
+            seen.append(y)
+        }
+        XCTAssertEqual(seen, Array(0..<23))
+        XCTAssertEqual([fitted.width, fitted.height], [6, 7])
     }
 
     func testStoresPremultipliedColor() throws {
@@ -40,6 +76,7 @@ final class GLTFPNGTests: XCTestCase {
         for sample in samples {
             let png = try bytes(sample)
             XCTAssertNil(GLTFPNG.rgba(png, maxSourcePixels: sample.width * sample.height - 1), sample.name)
+            XCTAssertNil(GLTFPNG.rgba(png, maxSourcePixels: sample.width * sample.height - 1, maxDimension: 1), sample.name)
             for length in 0..<png.count { XCTAssertNil(GLTFPNG.rgba(Array(png.prefix(length)), maxSourcePixels: 1024), sample.name) }
         }
     }

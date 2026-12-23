@@ -13,7 +13,8 @@ struct GLTFPNG {
     private static let transparency: UInt32 = 0x7452_4E53
     private static let data: UInt32 = 0x4944_4154
     private static let end: UInt32 = 0x4945_4E44
-    private static let wholeImage = [(x: 0, y: 0, stepX: 1, stepY: 1)]
+    private typealias Pass = (x: Int, y: Int, stepX: Int, stepY: Int)
+    private static let wholeImage: [Pass] = [(x: 0, y: 0, stepX: 1, stepY: 1)]
     private static let interlacedPasses = [(x: 0, y: 0, stepX: 8, stepY: 8), (x: 4, y: 0, stepX: 8, stepY: 8), (x: 0, y: 4, stepX: 4, stepY: 8),
                                            (x: 2, y: 0, stepX: 4, stepY: 4), (x: 0, y: 2, stepX: 2, stepY: 4), (x: 1, y: 0, stepX: 2, stepY: 2),
                                            (x: 0, y: 1, stepX: 1, stepY: 2)]
@@ -27,7 +28,7 @@ struct GLTFPNG {
     private var colors: [UInt8] = []
     private var clear: [UInt8] = []
 
-    static func rgba(_ bytes: [UInt8], maxSourcePixels: Int) -> Image? {
+    static func rgba(_ bytes: [UInt8], maxSourcePixels: Int, maxDimension: Int = .max) -> Image? {
         guard bytes.count > 33, bytes.starts(with: signature), number(bytes, 8) == 13, number(bytes, 12) == header,
               var png = GLTFPNG(header: bytes[16..<29], maxSourcePixels: maxSourcePixels) else { return nil }
         var compressed: [UInt8] = []
@@ -62,7 +63,7 @@ struct GLTFPNG {
                 guard isOptional else { return nil }
             }
         }
-        return png.decode(compressed)
+        return png.decode(compressed, maxDimension: maxDimension)
     }
 
     private init?(header: ArraySlice<UInt8>, maxSourcePixels: Int) {
@@ -84,30 +85,33 @@ struct GLTFPNG {
         bytes[index..<(index + 4)].reduce(0) { $0 << 8 | UInt32($1) }
     }
 
-    private func decode(_ compressed: [UInt8]) -> Image? {
+    private func decode(_ compressed: [UInt8], maxDimension: Int) -> Image? {
         guard kind != 3 || !colors.isEmpty else { return nil }
-        let passes = (isInterlaced ? Self.interlacedPasses : Self.wholeImage).compactMap { pass -> (x: Int, y: Int, stepX: Int, stepY: Int, columns: Int, rows: Int)? in
+        let bits = channels * depth
+        var size = 0
+        let passes = (isInterlaced ? Self.interlacedPasses : Self.wholeImage).compactMap { pass -> (pass: Pass, columns: Int, rows: Int, stride: Int, start: Int)? in
             let columns = (width - pass.x + pass.stepX - 1) / pass.stepX
             let rows = (height - pass.y + pass.stepY - 1) / pass.stepY
-            return columns > 0 && rows > 0 ? (pass.x, pass.y, pass.stepX, pass.stepY, columns, rows) : nil
+            guard columns > 0, rows > 0 else { return nil }
+            let stride = (columns * bits + 7) / 8 + 1
+            let start = size
+            size += rows * stride
+            return (pass, columns, rows, stride, start)
         }
-        let bits = channels * depth
-        let size = passes.reduce(0) { $0 + $1.rows * ((($1.columns * bits + 7) / 8) + 1) }
         guard var raw = LoomInflater.zlib(compressed, expected: size) else { return nil }
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        var start = 0
-        for pass in passes {
-            let rowBytes = (pass.columns * bits + 7) / 8
-            for row in 0..<pass.rows {
-                guard Self.unfilter(&raw, at: start, count: rowBytes, distance: max(1, bits / 8), hasRowAbove: row > 0) else { return nil }
-                for column in 0..<pass.columns {
-                    let target = ((pass.y + row * pass.stepY) * width + pass.x + column * pass.stepX) * 4
-                    write(raw, row: start + 1, column: column, to: &pixels, at: target)
-                }
-                start += rowBytes + 1
+        for (_, _, rows, stride, start) in passes {
+            for row in 0..<rows {
+                guard Self.unfilter(&raw, at: start + row * stride, count: stride - 1, distance: max(1, bits / 8), hasRowAbove: row > 0) else { return nil }
             }
         }
-        return Image(width: width, height: height, pixels: pixels)
+        return Image.render(width: width, height: height, maxDimension: maxDimension) { y, pixels, offset in
+            for (pass, columns, _, stride, start) in passes where y >= pass.y && (y - pass.y) % pass.stepY == 0 {
+                let row = start + (y - pass.y) / pass.stepY * stride + 1
+                for column in 0..<columns {
+                    write(raw, row: row, column: column, to: &pixels, at: offset + (pass.x + column * pass.stepX) * 4)
+                }
+            }
+        }
     }
 
     private static func unfilter(_ raw: inout [UInt8], at start: Int, count: Int, distance: Int, hasRowAbove: Bool) -> Bool {
@@ -151,7 +155,7 @@ struct GLTFPNG {
         let first = sample(raw, row, column * channels)
         if kind == 3 {
             guard first * 3 + 2 < colors.count else {
-                pixels[target + 3] = 255
+                store(0, 0, 0, 255, &pixels, target)
                 return
             }
             store(Int(colors[first * 3]), Int(colors[first * 3 + 1]), Int(colors[first * 3 + 2]), first < clear.count ? Int(clear[first]) : 255, &pixels, target)
@@ -183,8 +187,14 @@ struct GLTFPNG {
 }
 
 extension GLTFPNG.Image {
-    func fitted(_ maxDimension: Int) -> Self {
-        guard maxDimension >= 1, max(width, height) > maxDimension else { return self }
+    static func render(width: Int, height: Int, maxDimension: Int, row draw: (Int, inout [UInt8], Int) -> Void) -> Self {
+        guard maxDimension >= 1, max(width, height) > maxDimension else {
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            for y in 0..<height { draw(y, &pixels, y * width * 4) }
+            return Self(width: width, height: height, pixels: pixels)
+        }
+        var pixels = [UInt8](repeating: 0, count: width * 4)
+        var current = -1
         let scale = Double(maxDimension) / Double(max(width, height))
         let columns = Self.shares(width, max(1, Int((Double(width) * scale).rounded())))
         let rows = Self.shares(height, max(1, Int((Double(height) * scale).rounded())))
@@ -193,9 +203,13 @@ extension GLTFPNG.Image {
         for row in rows {
             var line = [Float](repeating: 0, count: columns.count * 4)
             for (y, height) in row {
+                if current != y {
+                    draw(y, &pixels, 0)
+                    current = y
+                }
                 for (x, column) in columns.enumerated() {
                     for (source, width) in column {
-                        for channel in 0..<4 { line[x * 4 + channel] += Float(pixels[(y * self.width + source) * 4 + channel]) * width * height }
+                        for channel in 0..<4 { line[x * 4 + channel] += Float(pixels[source * 4 + channel]) * width * height }
                     }
                 }
             }

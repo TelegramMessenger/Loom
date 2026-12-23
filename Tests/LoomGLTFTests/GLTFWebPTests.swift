@@ -32,6 +32,7 @@ final class GLTFWebPTests: XCTestCase {
     func testReadsTheSamePixelsAsLibwebp() throws {
         for sample in samples {
             let image = try XCTUnwrap(GLTFWebP.rgba(bytes(sample), maxSourcePixels: sample.width * sample.height), sample.name)
+            try image.checkTextureSizes(bytes(sample), named: sample.name)
             XCTAssertEqual([image.width, image.height], [sample.width, sample.height], sample.name)
             XCTAssertEqual(LoomInflater.crc32(image.pixels[...]), sample.checksum, sample.name)
         }
@@ -41,6 +42,7 @@ final class GLTFWebPTests: XCTestCase {
         for sample in samples {
             let webp = try bytes(sample)
             XCTAssertNil(GLTFWebP.rgba(webp, maxSourcePixels: sample.width * sample.height - 1), sample.name)
+            XCTAssertNil(GLTFWebP.rgba(webp, maxSourcePixels: sample.width * sample.height - 1, maxDimension: 1), sample.name)
             for length in webp.indices { XCTAssertNil(GLTFWebP.rgba(Array(webp.prefix(length)), maxSourcePixels: 4096), "\(sample.name) \(length)") }
         }
     }

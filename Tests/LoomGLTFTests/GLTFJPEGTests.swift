@@ -30,6 +30,7 @@ final class GLTFJPEGTests: XCTestCase {
     func testReadsTheSamePixelsAsLibjpeg() throws {
         for sample in samples {
             let image = try XCTUnwrap(GLTFJPEG.rgba(bytes(sample), maxSourcePixels: 1024), sample.name)
+            try image.checkTextureSizes(bytes(sample), named: sample.name)
             XCTAssertEqual([image.width, image.height], [sample.width, sample.height], sample.name)
             XCTAssertEqual(LoomInflater.crc32(image.pixels[...]), sample.checksum, sample.name)
         }
@@ -39,6 +40,7 @@ final class GLTFJPEGTests: XCTestCase {
         for sample in samples {
             let jpeg = try bytes(sample)
             XCTAssertNil(GLTFJPEG.rgba(jpeg, maxSourcePixels: sample.width * sample.height - 1), sample.name)
+            XCTAssertNil(GLTFJPEG.rgba(jpeg, maxSourcePixels: sample.width * sample.height - 1, maxDimension: 1), sample.name)
             let end = try marker(0xDA, in: jpeg) + 12
             for length in 0..<end { XCTAssertNil(GLTFJPEG.rgba(Array(jpeg.prefix(length)), maxSourcePixels: 1024), "\(sample.name) \(length)") }
             XCTAssertEqual(GLTFJPEG.rgba(jpeg.dropLast(2), maxSourcePixels: 1024)?.pixels, GLTFJPEG.rgba(jpeg, maxSourcePixels: 1024)?.pixels, sample.name)

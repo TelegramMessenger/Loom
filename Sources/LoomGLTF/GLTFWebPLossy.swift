@@ -537,11 +537,10 @@ struct GLTFWebPLossy {
         }
     }
 
-    func pixels(opacity: [UInt8]) -> [UInt8] {
-        var result = [UInt8](repeating: 0, count: width * height * 4)
+    func image(opacity: [UInt8], maxDimension: Int) -> GLTFPNG.Image {
         let lastRow = (height - 1) / 2
         let lastColumn = (width - 1) / 2
-        for row in 0..<height {
+        return GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { row, pixels, start in
             let near = blue.origin + row / 2 * blue.stride
             let far = blue.origin + min(lastRow, max(0, row / 2 + (row % 2 == 0 ? -1 : 1))) * blue.stride
             let line = luma.origin + row * luma.stride
@@ -551,14 +550,12 @@ struct GLTFWebPLossy {
                 let blueness = Self.blend(blue.pixels[near + place], blue.pixels[near + side], blue.pixels[far + place], blue.pixels[far + side])
                 let redness = Self.blend(red.pixels[near + place], red.pixels[near + side], red.pixels[far + place], red.pixels[far + side])
                 let light = (Int(luma.pixels[line + column]) &* 19077) >> 8
-                let index = row * width + column
                 GLTFWebP.store(Self.channel(light &+ (redness &* 26149) >> 8 &- 14234),
                                Self.channel(light &- (blueness &* 6419) >> 8 &- (redness &* 13320) >> 8 &+ 8708),
                                Self.channel(light &+ (blueness &* 33050) >> 8 &- 17685),
-                               opacity.isEmpty ? 255 : UInt32(opacity[index]), &result, index * 4)
+                               opacity.isEmpty ? 255 : UInt32(opacity[row * width + column]), &pixels, start + column * 4)
             }
         }
-        return result
     }
 
     @inline(__always)
