@@ -27,11 +27,11 @@ struct LoomOverlayOptions: Equatable {
     init(_ value: Value) {
         guard case let .record(fields) = value else { return }
         if let name = fields["then"]?.asString, !name.isEmpty { then = name }
-        elevation = CGFloat(fields["elevation"]?.asDouble ?? 50)
-        scale = fields["scale"]?.asDouble ?? 2
+        elevation = CGFloat(fields["elevation"]?.asFiniteDouble ?? 50)
+        scale = fields["scale"]?.asFiniteDouble ?? 2
         size = fields["size"]
         anchor = fields["anchor"]?.asString ?? "center"
-        inset = CGFloat(fields["inset"]?.asDouble ?? 0)
+        inset = CGFloat(fields["inset"]?.asFiniteDouble ?? 0)
         duration = fields["duration"]?.asDouble
     }
 
@@ -40,10 +40,10 @@ struct LoomOverlayOptions: Equatable {
     func size(fallback: CGSize) -> CGSize {
         guard let size else { return fallback }
         if case let .list(sides) = size {
-            let width = sides.first?.asDouble ?? Double(fallback.width), height = sides.dropFirst().first?.asDouble ?? width
+            let width = sides.first?.asFiniteDouble ?? Double(fallback.width), height = sides.dropFirst().first?.asFiniteDouble ?? width
             return CGSize(width: max(0, width), height: max(0, height))
         }
-        return size.asDouble.map { CGSize(width: max(0, $0), height: max(0, $0)) } ?? fallback
+        return size.asFiniteDouble.map { CGSize(width: max(0, $0), height: max(0, $0)) } ?? fallback
     }
 
     func center(in rect: CGRect, rightToLeft: Bool) -> CGPoint {
