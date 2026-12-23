@@ -368,6 +368,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)
     }
 
+    func segmentWidths(_ options: [LoomSegmentOption], _ element: Element) -> [CGFloat] {
+        let face = palette.face(element.effectiveFont)
+        return options.map { line($0.title, face, Ink(0, 0, 0)).size.width + $0.iconsWidth + 32 }
+    }
+
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
         let s = element.style
         switch element.kind {
@@ -379,11 +384,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 return maxWidth.isFinite ? CGSize(width: min(layout.controlSize.width, maxWidth), height: layout.controlSize.height) : layout.controlSize
             }
             let height: CGFloat = s.compact ? 30 : 40
-            let face = palette.face(element.effectiveFont)
-            let needed = titles.reduce(6.0) { $0 + Double(line($1.title, face, Ink(0, 0, 0)).size.width) + 32 }
-            let standard = Double(max(1, titles.count)) * 68 + 6
-            guard needed > standard || s.fit else { return nil }
-            return CGSize(width: maxWidth.isFinite ? min(CGFloat(needed), maxWidth) : CGFloat(needed), height: height)
+            let needed = segmentWidths(titles, element).reduce(6, +)
+            let standard = CGFloat(max(1, titles.count)) * 68 + 6
+            guard needed > standard || s.fit || titles.contains(where: { !$0.icons.isEmpty }) else { return nil }
+            return CGSize(width: maxWidth.isFinite ? min(needed, maxWidth) : needed, height: height)
         case .textField where s.lineLimit != 1 && s.lineLimit != 0:
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
             let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
@@ -393,4 +397,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             return nil
         }
     }
+}
+
+extension LoomSegmentOption {
+    var iconsWidth: CGFloat { icons.isEmpty ? 0 : CGFloat(icons.count) * 19 + 1 }
 }

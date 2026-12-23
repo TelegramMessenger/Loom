@@ -926,9 +926,8 @@ final class Painter {
     static func segmentFrames(_ e: Element, _ type: Typesetter) -> [CGRect] {
         let options = LoomSegmentOption.read(e.style.steps)
         guard !options.isEmpty else { return [] }
-        let face = type.palette.face(e.effectiveFont)
-        let widths = options.map { type.line($0.title, face, Ink(0, 0, 0)).size.width + 32 }
-        let room = e.frame.width - 6, total = widths.reduce(0, +)
+        let widths = type.segmentWidths(options, e)
+        let room = max(0, e.frame.width - 6), total = widths.reduce(0, +)
         let equal = widths.allSatisfy { $0 <= room / CGFloat(options.count) }
         var x: CGFloat = 3
         return widths.map { width in
@@ -945,13 +944,22 @@ final class Painter {
         c.fill(bounds, Radii(Double(bounds.height) / 2), palette.ink(s.background, clear ? "surface" : "card"))
         let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
         for (i, frame) in Self.segmentFrames(e, type).enumerated() {
-            let selected = i == picked
+            let option = options[i], selected = i == picked
             if selected {
                 c.shadow(frame, radius: Double(frame.height) / 2, dx: 0, dy: 1, blur: 3, Ink(0, 0, 0, 0.12))
                 c.fill(frame, Radii(Double(frame.height) / 2), palette.ink(.token("card"), "card"))
             }
-            let label = type.line(options[i].title, face, selected ? palette.ink(s.tint, "accent") : palette.ink(e.effectiveForeground, "text"), width: Double(frame.width))
-            c.text(label, x: Double(frame.minX), y: Double(frame.midY - label.size.height / 2), width: Double(frame.width), align: .center)
+            let ink = selected ? palette.ink(s.tint, "accent") : palette.ink(e.effectiveForeground, "text")
+            let room = max(0, frame.width - option.iconsWidth), left = e.rightToLeft ? frame.maxX - room : frame.minX
+            let label = type.line(option.title, face, ink, width: Double(room)), side = max(0, room - label.size.width) / 2
+            if room > 0 { c.text(label, x: Double(left), y: Double(frame.midY - label.size.height / 2), width: Double(room), align: .center) }
+            guard !option.icons.isEmpty else { continue }
+            c.clipping(frame, Radii()) { c in
+                for (k, name) in option.icons.enumerated() {
+                    let away = 2 + CGFloat(k) * 19, x = e.rightToLeft ? left + side - away - 18 : left + room - side + away
+                    draw(name, c, CGRect(x: x, y: frame.midY - 9, width: 18, height: 18), Radii(), mode: "", current: ink, tint: nil)
+                }
+            }
         }
     }
 
