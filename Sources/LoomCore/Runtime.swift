@@ -2783,7 +2783,11 @@ public final class LoomRuntime {
 
     public func publish(slot: Int, _ value: Value) {
         if Thread.isMainThread {
-            set(slot: slot, value)
+            if let successor, document.state.indices.contains(slot) {
+                successor.set(document.state[slot].name, value)
+            } else {
+                set(slot: slot, value)
+            }
         } else {
             publishOffMain(slot: slot, value, notifyChange: false)
         }
