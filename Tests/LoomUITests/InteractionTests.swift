@@ -292,6 +292,30 @@ final class InteractionTests: XCTestCase {
         XCTAssertNil((slider.renderObject as? BarLayer)?.linear?.scrubbing)
     }
 
+    func testScrubHoverEndsWhenTheHoveredSliderBecomesDisabled() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state locked = false
+        Slider(0.5, min: 0, max: 1, lineWidth: 5).frame(width: 200, height: 16).disabled(locked).id("bar")
+            .onScrub { emit("scrub", phase, value) }
+        """, window: window)
+        var values: [Value] = []
+        view.onEmit = { _, args in values.append(args.last ?? .null) }
+        let slider = try XCTUnwrap(view.element(id: "bar"))
+        let frame = view.renderedFrame(slider)
+        view.mouseMoved(with: try pointerEvent(.mouseMoved, in: view, at: CGPoint(x: frame.midX, y: frame.midY)))
+        view.updateNow()
+        XCTAssertEqual(values.count, 1)
+        XCTAssertNotEqual(values.first, .null)
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        view.mouseMoved(with: try pointerEvent(.mouseMoved, in: view, at: CGPoint(x: frame.midX + 4, y: frame.midY)))
+        view.updateNow()
+        XCTAssertEqual(values.count, 2)
+        XCTAssertEqual(values.last, .null)
+    }
+
     func testSelectingTallLiveTextKeepsGlyphsAndSearchResults() throws {
         let window = window()
         defer { window.close() }
