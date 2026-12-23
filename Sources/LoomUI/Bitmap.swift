@@ -35,9 +35,9 @@ public final class LoomBitmap {
     private var key: Key? { slot?.key }
     private var consumed = false
 
-    static func draw(width: Int, height: Int, space: CGColorSpace, shareStride: Bool = false, _ paint: (CGContext) -> Void) -> CGImage? {
+    static func draw(width: Int, height: Int, space: CGColorSpace, shareStride: Bool = false, reuses: Bool = false, _ paint: (CGContext) -> Void) -> CGImage? {
         let canvas = LoomBitmapPlan.canvasWidth(width, height: height, sharingStride: shareStride)
-        guard let bitmap = LoomBitmap(width: canvas, height: height, space: space) else { return nil }
+        guard let bitmap = LoomBitmap(width: canvas, height: height, space: space, reuses: reuses) else { return nil }
         if bitmap.key != nil { bitmap.context.saveGState() }
         paint(bitmap.context)
         let image = bitmap.makeImage(width: width)
@@ -45,10 +45,10 @@ public final class LoomBitmap {
         return image
     }
 
-    init?(width: Int, height: Int, space: CGColorSpace, bitsPerComponent: Int = 8, bitmapInfo: UInt32 = LoomBitmap.bgra) {
+    init?(width: Int, height: Int, space: CGColorSpace, bitsPerComponent: Int = 8, bitmapInfo: UInt32 = LoomBitmap.bgra, reuses: Bool = false) {
         guard let plan = LoomBitmapPlan(width: width, height: height, bitsPerComponent: bitsPerComponent) else { return nil }
         var cached: CGContext?
-        if plan.reusesSurface {
+        if reuses || plan.reusesSurface {
             let taken = Self.pool.take(Key(width: width, height: height, bits: bitsPerComponent, format: bitmapInfo, space: ObjectIdentifier(space)))
             cached = taken.surface
             slot = taken.slot

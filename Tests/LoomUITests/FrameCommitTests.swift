@@ -11,6 +11,45 @@ final class FrameCommitTests: XCTestCase {
         RunLoop.current.run(mode: .default, before: Date())
     }
 
+    private static func hasOpenTransaction() -> Bool {
+        let layer = CALayer(), mark = CABasicAnimation(keyPath: "opacity")
+        mark.duration = 1
+        CATransaction.begin()
+        layer.add(mark, forKey: "mark")
+        CATransaction.commit()
+        return layer.animation(forKey: "mark")?.beginTime == 0
+    }
+
+    static func commitsBetweenFrames(of view: LoomView, frames: Int, step: (Int) -> Void) -> Int {
+        let clock = LoomFrameClock(view: view), previous = view.frameClock
+        view.frameClock = clock
+        clock.drive(period: 1.0 / 120, from: CACurrentMediaTime())
+        view.window?.animationBehavior = .none
+        view.window?.orderFrontRegardless()
+        defer {
+            clock.visibilityOverride = false
+            view.frameClock = previous
+            view.window?.orderOut(nil)
+        }
+        var fewest = Int.max
+        for _ in 0 ..< 3 where fewest > 0 {
+            var commits = 0
+            let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+            let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 1_999_999) { _, _ in commits += hasOpenTransaction() ? 1 : 0 }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            for frame in 0 ..< frames {
+                step(frame)
+                clock.advanceManual(to: CACurrentMediaTime())
+                view.updateNow()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 120))
+            }
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+            fewest = min(fewest, commits)
+        }
+        return fewest
+    }
+
     func testOverflowLayerLivesUntilTheNextFrame() {
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }

@@ -119,6 +119,70 @@ final class ProgressTests: XCTestCase {
         XCTAssertNil(l.arc.contents)
     }
 
+    func testAMovingRadialRingNeedsNoCommitOfItsOwn() throws {
+        let v = try view("""
+        state p = 0.1
+        ZStack { RadialProgress("fetching", progress: p).frame(width: 40, height: 40).background("#00000099").id("r") }
+        """)
+        let window = RetinaTestWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        defer { window.close() }
+        let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
+        l.tick(at: l.horizon)
+        var shown: Set<RadialRaster.Part> = []
+        XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: v, frames: 140) { frame in
+            if frame < 30 { v.runtime.set("p", .double(0.1 + Double(frame) / 40)) }
+            if let part = l.arc.part { shown.insert(part) }
+        }, 0)
+        XCTAssertGreaterThan(shown.count, 10)
+    }
+
+    func testAMovingRadialRingShowsAnUprightPictureThatIsNotKept() throws {
+        let v = try view("""
+        state p = 0.0
+        ZStack { RadialProgress("fetching", progress: p).frame(width: 40, height: 40).color("#ffffff").id("r") }
+        """)
+        let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
+        v.runtime.set("p", .double(1))
+        v.updateNow()
+        let track = try XCTUnwrap(l.model.ring.progressTrack)
+        for step in 1 ... 3 {
+            l.draw(at: track.start + track.delay + track.duration * Double(step) / 10)
+            l.arc.displayIfNeeded()
+        }
+        let paint = try XCTUnwrap(l.paint), part = try XCTUnwrap(l.arc.part)
+        guard case let .ring(ring) = part else { return XCTFail("no ring") }
+        XCTAssertTrue((0.05 ... 0.45).contains(ring.progress), "\(ring.progress)")
+        XCTAssertFalse(RadialRaster.cache.keys.contains(.init(paint: paint, part: part)))
+        let contents = try XCTUnwrap(l.arc.contents as AnyObject?)
+        XCTAssertEqual(CFGetTypeID(contents), CGImage.typeID)
+        let picture = contents as! CGImage, side = 80
+        let canvas = try XCTUnwrap(LoomRasterSpace.context(width: side, height: side))
+        canvas.draw(picture, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let bytes = [UInt8](try XCTUnwrap(canvas.makeImage()?.dataProvider?.data) as Data)
+        let radius = RadialProgressGlyphGeometry.ringPathDiameter(diameter: 40, lineWidth: paint.lineWidth, twist: paint.twist) / 2
+        func alpha(at turn: CGFloat, upsideDown: Bool) -> UInt8 {
+            let angle = 2 * .pi * turn - .pi / 2, y = 20 + radius * sin(angle)
+            return bytes[Int((upsideDown ? 40 - y : y) * 2) * canvas.bytesPerRow + Int((20 + radius * cos(angle)) * 2) * 4 + 3]
+        }
+        XCTAssertGreaterThan(alpha(at: ring.progress / 2, upsideDown: false), 200)
+        XCTAssertEqual(alpha(at: ring.progress / 2, upsideDown: true), 0)
+    }
+
+    func testRadialPicturesOfOneSizeShareASurfaceAndKeepTheirPixels() throws {
+        let paint = RadialPaint(diameter: 48, scale: 2, foreground: LoomTheme.rgb(0xffffff), lineWidth: 2, twist: true, clockwise: true, cutout: false, iconOffset: .zero)
+        var surfaces: [CGContext] = [], pictures: [CGImage] = []
+        for step in 1 ... 3 {
+            pictures.append(try XCTUnwrap(RadialRaster.make(paint) {
+                surfaces.append($0)
+                RadialRaster.ring($0, paint, alpha: 1, progress: CGFloat(step) / 4)
+            }))
+        }
+        XCTAssertTrue(surfaces.allSatisfy { $0 === surfaces[0] })
+        XCTAssertEqual(Set(try pictures.map { try XCTUnwrap($0.dataProvider?.data) as Data }).count, 3)
+    }
+
     func testRadialProgressFirstStateIsNotAnimatedAndRestingImagesAreShared() throws {
         let v = try view("""
         ZStack { RadialProgress("play").frame(width: 40, height: 40).background("#00000099").id("r"); RadialProgress("play").frame(width: 40, height: 40).background("#00000099").id("q") }
