@@ -71,14 +71,23 @@ struct Prelude {
     }
 
     private static func expand(_ text: String) -> String {
-        guard text.contains("{{") else { return text }
+        let bytes = Array(text.utf8), brace = UInt8(ascii: "{")
+        let marks = bytes.indices.dropLast().filter { bytes[$0] == brace && bytes[$0 + 1] == brace }
+        guard !marks.isEmpty else { return text }
         let alphas = [0.6] + (0...32).map { i -> Double in
             let t = Double(i) / 32
             return 0.6 * (1 - t * t * t * (t * (t * 6 - 15) + 10))
         }
         let colors = "[" + alphas.map { "color(.background, opacity: \($0))" }.joined(separator: ", ") + "]"
         let stops = "[0.0, " + (0...32).map { String(0.4 + 0.6 * Double($0) / 32) }.joined(separator: ", ") + "]"
-        return text.replacingOccurrences(of: "{{barFadeColors}}", with: colors).replacingOccurrences(of: "{{barFadeStops}}", with: stops)
+        let values = [("{{barFadeColors}}", colors), ("{{barFadeStops}}", stops)]
+        var expanded = "", copied = 0
+        for mark in marks {
+            guard let (name, value) = values.first(where: { bytes[mark...].starts(with: $0.0.utf8) }) else { continue }
+            expanded += String(decoding: bytes[copied..<mark], as: UTF8.self) + value
+            copied = mark + name.utf8.count
+        }
+        return expanded + String(decoding: bytes[copied...], as: UTF8.self)
     }
 
     private struct Declaration: Decodable {
