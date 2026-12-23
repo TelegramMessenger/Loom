@@ -86,22 +86,24 @@ final class WallpaperMotion {
         let size = LoomWallpaperGradient.imageSize(frame), colors = wallpaper.colors
         guard size.width > 0, size.height > 0 else { return nil }
         if reducesMotion { steps = [] }
+        var progress = step(at: time)
         if colors != self.colors || size != self.size && steps.isEmpty {
             (self.colors, phase, steps, shown) = (colors, wallpaper.phase, [], nil)
+            progress = 1
         } else if wallpaper.phase != phase {
-            from = positions(at: step(at: time))
+            from = positions(at: progress)
             duration = min(wallpaper.duration, 60)
             steps = !reducesMotion && wallpaper.duration > 0.001 && wallpaper.duration.isFinite ? LoomWallpaperGradient.morphSteps(duration: duration) : []
             (phase, started, shown) = (wallpaper.phase, time, nil)
+            progress = steps.first ?? 1
         }
         if size != self.size {
             self.size = size
             shown = nil
         }
-        let step = step(at: time)
-        if let shown, shown.step == step { return (shown.picture, !steps.isEmpty) }
-        let picture = Self.picture(size, colors, positions(at: step))
-        shown = (step, picture)
+        if let shown, shown.step == progress { return (shown.picture, !steps.isEmpty) }
+        let picture = Self.picture(size, colors, positions(at: progress))
+        shown = (progress, picture)
         return (picture, !steps.isEmpty)
     }
 
@@ -140,21 +142,22 @@ extension Painter {
     func paint(_ wallpaper: Wallpaper, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
         let frame = CGRect(origin: bounds.origin, size: LoomWallpaperLayout.canvas(wallpaper.canvas, screen: screen) ?? bounds.size)
         let inks = wallpaper.inks
-        guard frame.width > 0, frame.height > 0 else { return }
-        defer { if let pattern = wallpaper.pattern { paint(pattern, c, bounds, frame, radii) } }
+        let visible = bounds.intersection(frame)
+        guard visible.width > 0, visible.height > 0 else { return }
+        defer { if let pattern = wallpaper.pattern { paint(pattern, c, visible, frame, radii) } }
         switch inks.count {
         case 0: return
-        case 1: c.fill(bounds.intersection(frame), radii, inks[0])
+        case 1: c.fill(visible, radii, inks[0])
         case 2:
             let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: CGFloat(wallpaper.rotation))
             func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * frame.width, y: p.y * frame.height) }
-            c.fill(bounds, radii, nil, gradient: Self.linear(point(from), point(to), [(0, inks[1]), (1, inks[0])], bounds.size))
+            c.fill(visible, radii, nil, gradient: Self.linear(point(from), point(to), [(0, inks[1]), (1, inks[0])], visible.size))
         default:
             let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
             wallpapers[ObjectIdentifier(e)] = motion
             motion.turn = turn
             guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time, reducesMotion: reducesMotion) else { return }
-            c.pixels(picture.bgra, width: picture.width, bounds, picture: picture.frame(over: frame), radii)
+            c.pixels(picture.bgra, width: picture.width, visible, picture: picture.frame(over: frame), radii)
             if moving { again(1.0 / 60) }
         }
     }
