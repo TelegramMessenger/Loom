@@ -1,0 +1,10 @@
+Opus decoder by Ethan Halsall, from npm, under the MIT license (LICENSE):
+  opus-decoder 0.7.7: src/OpusDecoder.js, src/EmscriptenWasm.js
+  @wasm-audio-decoders/common 9.0.5: src/WASMAudioDecoderCommon.js
+  simple-yenc 1.0.4: src/simple-yenc.js
+
+The files are unchanged except the first line of OpusDecoder.js and of WASMAudioDecoderCommon.js, which
+import the neighbouring file instead of the npm package.
+
+EmscriptenWasm.js contains libopus (BSD-3-Clause, COPYING.libopus). WASMAudioDecoderCommon.js contains
+puff by Mark Adler (zlib license, LICENSE.puff).
