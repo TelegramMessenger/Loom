@@ -287,7 +287,7 @@ enum Flattener {
         func color(_ c: CGColor) -> CGColor { alpha < 1 ? c.copy(alpha: c.alpha * alpha) ?? c : c }
         switch e.kind {
         case .circle:
-            if let c = theme.colorOrNil(s.background ?? s.foreground) { out.append(.fill(r, color(c), 0, ellipse: true)) }
+            if let c = theme.colorOrNil(s.background ?? s.foreground) { out.append(.fill(r, color(c), min(r.width, r.height) / 2, ellipse: r.width == r.height)) }
         case .rect:
             if let c = theme.colorOrNil(s.background ?? s.foreground) { out.append(.fill(r, color(c), s.cornerRadius, ellipse: false)) }
         case .divider:
