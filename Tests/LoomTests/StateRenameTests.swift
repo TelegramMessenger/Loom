@@ -27,6 +27,28 @@ final class StateRenameTests: XCTestCase {
                        "requires renamed\nstate renamed = 1\nText(str(renamed))")
     }
 
+    func testKeywordsStayWhenAStateHasTheirName() throws {
+        let documents = [
+            ("on", "state on = false\non show() { on = true }\nToggle(isOn: $on)",
+             "state renamed = false\non show() { renamed = true }\nToggle(isOn: $renamed)"),
+            ("title", "import time\ntitle \"Clock\"\nstate title = \"Noon\"\nText(title)",
+             "import time\ntitle \"Clock\"\nstate renamed = \"Noon\"\nText(renamed)"),
+            ("key", "state key = \"b\"\nVStack { for item in [\"a\", \"b\"] key item { Text(item == key ? \"on\" : \"off\") } }",
+             "state renamed = \"b\"\nVStack { for item in [\"a\", \"b\"] key item { Text(item == renamed ? \"on\" : \"off\") } }"),
+            ("content", "state content = \"Hi\"\ncomponent Card() { VStack { content }.padding(8) }\nCard { Text(content) }",
+             "state renamed = \"Hi\"\ncomponent Card() { VStack { content }.padding(8) }\nCard { Text(renamed) }"),
+            ("from", "import time\nstate from = 0 from time.now(1000)\nText(str(from))",
+             "import time\nstate renamed = 0 from time.now(1000)\nText(str(renamed))"),
+            ("animate", "state animate = 0\nfunc bump() { let step = 2 animate { animate += step } }\nText(str(animate)).onTap { bump() }",
+             "state renamed = 0\nfunc bump() { let step = 2 animate { renamed += step } }\nText(str(renamed)).onTap { bump() }"),
+            ("error", "state error = \"\"\non load() { try { await fetch() } catch error { emit(\"failed\", error) } }\nasync func fetch() { emit(\"start\") }\nText(error)",
+             "state renamed = \"\"\non load() { try { await fetch() } catch renamed { emit(\"failed\", renamed) } }\nasync func fetch() { emit(\"start\") }\nText(renamed)"),
+        ]
+        for (name, source, expected) in documents {
+            XCTAssertEqual(try rename(name, in: source), expected)
+        }
+    }
+
     func testEnumCasesKeepTheirName() throws {
         let source = "enum Tab { all, unread }\nstate unread = 3\nstate tab: Tab = .unread\nText(tab == Tab.unread ? str(unread) : \"\")"
         XCTAssertEqual(try rename("unread", in: source),

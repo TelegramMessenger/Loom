@@ -36,6 +36,7 @@ struct Parser {
     var p = 0
     let recordsViewSpans: Bool
     var spans: [Int: Int] = [:]
+    var nameOffsets: [Int] = []
     var imports: Set<String> = []
     var moduleAliases: Set<String> = []
     var enumNames: Set<String> = []
@@ -82,6 +83,11 @@ struct Parser {
 
     mutating func next() { if p < tokens.count - 1 { p += 1 } }
 
+    mutating func nextName() {
+        if recordsViewSpans { nameOffsets.append(loc.offset) }
+        next()
+    }
+
     mutating func expect(_ s: String) throws {
         guard isSymbol(s) else { throw error("expected '\(s)'") }
         next()
@@ -89,7 +95,7 @@ struct Parser {
 
     mutating func ident() throws -> String {
         guard case let .ident(s) = tok.kind else { throw error("expected identifier") }
-        next()
+        nextName()
         return s
     }
 
@@ -325,6 +331,7 @@ struct Parser {
             let savedP = p
             let savedDepth = depth
             let savedWarningCount = warnings.count
+            let savedNameCount = nameOffsets.count
             var pureFailure: CompileError? = nil
             var actionFailure: CompileError? = nil
             do {
@@ -342,6 +349,7 @@ struct Parser {
             p = savedP
             depth = savedDepth
             warnings.removeLast(warnings.count - savedWarningCount)
+            nameOffsets.removeLast(nameOffsets.count - savedNameCount)
             var actionBody: [StmtAST]? = nil
             do {
                 actionBody = try actionBlock()
@@ -365,6 +373,7 @@ struct Parser {
             p = savedP
             depth = savedDepth
             warnings.removeLast(warnings.count - savedWarningCount)
+            nameOffsets.removeLast(nameOffsets.count - savedNameCount)
             next()
             do {
                 let body = try expr()
@@ -678,7 +687,7 @@ struct Parser {
             guard isIdent("catch") else { throw error("expected 'catch' after try block") }
             next()
             var errName: String? = nil
-            if case let .ident(n) = tok.kind, !isSymbol("{") { errName = n; next() }
+            if case let .ident(n) = tok.kind, !isSymbol("{") { errName = n; nextName() }
             let catchBody = try actionBlock()
             return .tryCatch(body: body, error: errName, catchBody: catchBody, loc: l)
         }
@@ -1093,7 +1102,7 @@ struct Parser {
     }
 
     private mutating func singleParameterLambda(_ name: String, _ l: Location) throws -> ExprAST {
-        next(); next()
+        nextName(); next()
         return .lambda([name], try expr(), l)
     }
 
@@ -1109,7 +1118,7 @@ struct Parser {
     }
 
     private mutating func identifierExpression(_ name: String, _ l: Location) throws -> ExprAST {
-        next()
+        nextName()
         switch name {
         case "true": return .literal(.bool(true))
         case "false": return .literal(.bool(false))

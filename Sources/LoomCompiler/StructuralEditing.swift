@@ -256,7 +256,7 @@ extension LoomElementSource {
         var changes = [(Range<Int>, String)]()
         for (index, token) in tokens.enumerated() {
             if try interpolation(token, refersTo: old) { throw problem("Rename would leave an interpolation unresolved") }
-            guard index > 0, index + 1 < tokens.count, !declared.contains(token.loc.offset), refers(to: old, tokens, at: index) else { continue }
+            guard index > 0, index + 1 < tokens.count, nameOffsets.contains(token.loc.offset), !declared.contains(token.loc.offset), refers(to: old, tokens, at: index) else { continue }
             guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }
