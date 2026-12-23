@@ -154,3 +154,25 @@ public final class LoomModalMorph {
         transition.cancel()
     }
 }
+
+extension ModalMorphOrigin.Control where Image == CGImage, Corners == CACornerMask, Live == (layer: CALayer, host: NSView) {
+    init(view: NSView, isHeld: Bool, in target: NSView, shape: @escaping (NSView) -> (radius: CGFloat, corners: CACornerMask)) {
+        let source = view as? LoomMorphLiveLandingSource
+        self.init(isHeld: isHeld, landsLive: source != nil, live: {
+            guard let layer = source?.morphLandingLayer, let host = view.superview else { return nil }
+            return (layer, host)
+        }, shape: {
+            let rect = target.convert(view.bounds, from: view)
+            let outline = shape(view)
+            return .init(rect: rect, radius: outline.radius, corners: outline.corners)
+        })
+    }
+
+    init(region: LoomDocumentModal.Region, isHeld: Bool, in target: NSView) {
+        self.init(isHeld: isHeld, landsLive: region.landingLayer != nil, live: {
+            region.landingLayer?().map { ($0, region.view) }
+        }, shape: {
+            .init(rect: target.convert(region.rect, from: region.view), radius: region.cornerRadius, corners: LoomModalMorph.allCorners)
+        })
+    }
+}

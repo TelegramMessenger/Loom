@@ -183,12 +183,9 @@ public final class LoomModalView: LoomPresentationSlot {
     private var heldHidden = false
     private var heldOpacity: Float = 1
     private var heldViaOpacity = false
-    private var sourceImage: CGImage?
+    private var morphOrigin = ModalMorphOrigin<CGImage, CACornerMask, (layer: CALayer, host: NSView)>()
     private weak var preparedSource: NSView?
     private var preparedImage: CGImage?
-    private var closeMorphRect: NSRect?
-    private var closeMorphCorner: CGFloat = 0
-    private var closeMorphCorners: CACornerMask = LoomModalMorph.allCorners
     private var presentedAnimated = false
     private var morphSnapshot: (image: CGImage, screenRect: CGRect)?
     private(set) public var isClosing = false
@@ -492,13 +489,11 @@ public final class LoomModalView: LoomPresentationSlot {
     private func startOpenMorph(from source: NSView) {
         let sourceRect = self.view.convert(source.bounds, from: source)
         let displayed = self.view.convert(LoomModalMorph.displayedBounds(source), from: source)
-        sourceImage = source === preparedSource ? preparedImage : LoomModalMorph.controlImage(source)
+        let sourceImage = source === preparedSource ? preparedImage : LoomModalMorph.controlImage(source)
         preparedSource = nil
         preparedImage = nil
         let shape = LoomModalView.controlShape(source)
-        if !(source is LoomMorphLiveLandingSource) { closeMorphRect = sourceRect }
-        closeMorphCorner = shape.radius
-        closeMorphCorners = shape.corners
+        morphOrigin.opened(from: .init(rect: sourceRect, radius: shape.radius, corners: shape.corners), image: sourceImage, landsLive: source is LoomMorphLiveLandingSource)
         let border = morphBorder
         let clip = container.clip
         morph = LoomModalMorph.open(host: view, realView: containerView, liveContent: clip, restoreLiveContent: { [weak self] view in self?.reattach(view) }, controlImage: sourceImage, modalImage: nil, backgroundColor: style.background, borderWidth: border.0, borderColor: border.1, cornerRadius: style.cornerRadius, controlCornerRadius: shape.radius, controlCorners: shape.corners, from: displayed, to: containerView.frame, completion: { [weak self] in
@@ -787,28 +782,11 @@ public final class LoomModalView: LoomPresentationSlot {
     }
 
     private func closeMorph(finish: @escaping () -> Void) -> Bool {
-        var target: NSRect?
-        var corner: CGFloat = 0
-        var corners = LoomModalMorph.allCorners
-        var live: (layer: CALayer, host: NSView)?
-        if morphSource != nil {
-            if let source = morphCandidate() {
-                if let landing = source as? LoomMorphLiveLandingSource, source === heldSource, container.clip.frame.width >= 1, container.clip.frame.height >= 1, let layer = landing.morphLandingLayer, let host = source.superview {
-                    live = (layer, host)
-                }
-                if !(source is LoomMorphLiveLandingSource) || live != nil {
-                    target = self.view.convert(source.bounds, from: source)
-                    let shape = LoomModalView.controlShape(source)
-                    corner = shape.radius
-                    corners = shape.corners
-                }
-            } else if let stored = closeMorphRect, sourceImage != nil {
-                target = stored
-                corner = closeMorphCorner
-                corners = closeMorphCorners
-            }
+        let control = morphCandidate().map { source in
+            ModalMorphOrigin.Control(view: source, isHeld: source === heldSource, in: view, shape: LoomModalView.controlShape)
         }
-        guard let target, let layer else { return false }
+        guard let landing = morphOrigin.landing(on: control, container: container.clip.frame), let layer else { return false }
+        let live = landing.live
         if live == nil {
             let from = layer.backgroundColor
             layer.backgroundColor = CGColor(gray: 0, alpha: 0)
@@ -822,11 +800,10 @@ public final class LoomModalView: LoomPresentationSlot {
             layer.add(dim, forKey: "modalMorph.dim")
         }
         let border = morphBorder
-        let image = live == nil ? sourceImage : nil
         let starting = live != nil ? morph?.presentedOpeningFrame : nil
         morph?.cancel()
         let root = self.root
-        morph = LoomModalMorph.close(host: view, realView: containerView, liveContent: container.clip, restoreLiveContent: { [weak self] view in self?.reattach(view) }, controlImage: image, modalImage: nil, backgroundColor: style.background, borderWidth: border.0, borderColor: border.1, cornerRadius: style.cornerRadius, controlCornerRadius: corner, controlCorners: corners, to: target, from: containerView.frame, liveControl: live, startingFrame: starting, completion: { [weak self, weak root] in
+        morph = LoomModalMorph.close(host: view, realView: containerView, liveContent: container.clip, restoreLiveContent: { [weak self] view in self?.reattach(view) }, controlImage: landing.image, modalImage: nil, backgroundColor: style.background, borderWidth: border.0, borderColor: border.1, cornerRadius: style.cornerRadius, controlCornerRadius: landing.shape.radius, controlCorners: landing.shape.corners, to: landing.shape.rect, from: containerView.frame, liveControl: live, startingFrame: starting, completion: { [weak self, weak root] in
             if live != nil {
                 self?.morph?.cancel()
                 self?.morph = nil

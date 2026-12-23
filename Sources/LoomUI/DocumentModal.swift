@@ -176,10 +176,7 @@ public final class LoomDocumentModal: NSObject {
     private weak var heldSource: NSView?
     private var releaseHold: (() -> Void)?
     private var heldRegionLands = false
-    private var sourceImage: CGImage?
-    private var closeMorphRect: NSRect?
-    private var closeMorphCorner: CGFloat = 0
-    private var closeMorphCorners: CACornerMask = LoomModalMorph.allCorners
+    private var morphOrigin = ModalMorphOrigin<CGImage, CACornerMask, (layer: CALayer, host: NSView)>()
     private var contentSize: NSSize
     private var layerMotion: Double?
     private var cancelReady: (() -> Void)?
@@ -337,58 +334,24 @@ public final class LoomDocumentModal: NSObject {
         }
         before?()
         let background = rootView
-        var closeMorphSourceRect: NSRect? = nil
-        var closeMorphControlCorner: CGFloat = 0
-        var closeMorphControlCorners: CACornerMask = LoomModalMorph.allCorners
-        var liveControl: (layer: CALayer, host: NSView)?
         let traits = content?.modalTraits
-        let landing = Self.evaluate("modalLanding", [.bool(dismissal == .common), .bool(animated),
+        let plan = Self.evaluate("modalLanding", [.bool(dismissal == .common), .bool(animated),
             .bool(Self.host.reduceMotion()), .bool(traits?.fullScreen == true), .bool(traits?.contentBelow == true),
             layerMotion.map(Value.double) ?? .null, .bool(morphSource != nil), .bool(morphRegion != nil)])
-        if landing["stored"] == .bool(true) {
-            if landing["source"] == .bool(true), let morphSourceView = morphCandidate() {
-                if let liveSource = morphSourceView as? LoomMorphLiveLandingSource,
-                   morphSourceView === heldSource,
-                   rootView.containerHost.frame.width >= 1, rootView.containerHost.frame.height >= 1,
-                   let layer = liveSource.morphLandingLayer, let host = morphSourceView.superview {
-                    liveControl = (layer, host)
-                }
-                if !(morphSourceView is LoomMorphLiveLandingSource) || liveControl != nil {
-                    closeMorphSourceRect = rootView.loomView.convert(morphSourceView.bounds, from: morphSourceView)
-                    let shape = Self.host.controlShape(morphSourceView)
-                    closeMorphControlCorner = shape.radius
-                    closeMorphControlCorners = shape.corners
-                }
-            } else if landing["region"] == .bool(true), let region = morphRegionCandidate() {
-                if let landing = region.landingLayer, heldRegionLands,
-                   rootView.containerHost.frame.width >= 1, rootView.containerHost.frame.height >= 1,
-                   let layer = landing() {
-                    liveControl = (layer, region.view)
-                }
-                if region.landingLayer == nil || liveControl != nil {
-                    closeMorphSourceRect = rootView.loomView.convert(region.rect, from: region.view)
-                    closeMorphControlCorner = region.cornerRadius
-                }
-            } else if let stored = closeMorphRect, sourceImage != nil {
-                closeMorphSourceRect = stored
-                closeMorphControlCorner = closeMorphCorner
-                closeMorphControlCorners = closeMorphCorners
-            }
-        }
-        if let sourceRect = closeMorphSourceRect {
+        if plan["stored"] == .bool(true), let landing = morphOrigin.landing(on: landingControl(plan), container: rootView.containerHost.frame) {
+            let liveControl = landing.live
             if liveControl == nil {
                 rootView.play("dismiss", [.string("morph"), .null])
             }
             let border = morphBorder
-            let closeControlImage = liveControl == nil ? sourceImage : nil
             let startingFrame = liveControl != nil ? morph?.presentedOpeningFrame : nil
             morph?.cancel()
             rootView.isMorphing = true
             rootView.set(["morphing": .bool(true)])
             let request = MorphRequest(opening: false, host: rootView.loomView, liveContent: rootView.containerHost, restore: { [weak self] view in self?.restoreContainer(view) },
-                image: closeControlImage, background: content?.modalBackgroundColor, borderWidth: border.width, borderColor: border.color,
-                cornerRadius: content?.modalCornerRadius ?? Self.metrics.dimension("morphCorner"), controlCornerRadius: closeMorphControlCorner, controlCorners: closeMorphControlCorners,
-                control: sourceRect, modal: rootView.containerFrame, liveControl: liveControl, startingFrame: startingFrame, completion: { [weak self, weak background] in
+                image: landing.image, background: content?.modalBackgroundColor, borderWidth: border.width, borderColor: border.color,
+                cornerRadius: content?.modalCornerRadius ?? Self.metrics.dimension("morphCorner"), controlCornerRadius: landing.shape.radius, controlCorners: landing.shape.corners,
+                control: landing.shape.rect, modal: rootView.containerFrame, liveControl: liveControl, startingFrame: startingFrame, completion: { [weak self, weak background] in
                     guard let self else {
                         background?.view.removeFromSuperview()
                         return
@@ -502,6 +465,16 @@ public final class LoomDocumentModal: NSObject {
         return region
     }
 
+    private func landingControl(_ plan: LoomRecord) -> ModalMorphOrigin<CGImage, CACornerMask, (layer: CALayer, host: NSView)>.Control? {
+        if plan["source"] == .bool(true), let source = morphCandidate() {
+            return .init(view: source, isHeld: source === heldSource, in: rootView.loomView, shape: Self.host.controlShape)
+        }
+        if plan["region"] == .bool(true), let region = morphRegionCandidate() {
+            return .init(region: region, isHeld: heldRegionLands, in: rootView.loomView)
+        }
+        return nil
+    }
+
     private static func kindName(_ appear: LoomModalView.Appear) -> String {
         switch appear {
         case .bottomToCenter: return "bottom"
@@ -604,27 +577,19 @@ public final class LoomDocumentModal: NSObject {
         if let morphSourceView {
             let sourceRect = rootView.loomView.convert(morphSourceView.bounds, from: morphSourceView)
             let displayedRect = rootView.loomView.convert(Self.host.displayedBounds(morphSourceView), from: morphSourceView)
-            sourceImage = Self.host.controlImage(morphSourceView, nil)
+            let sourceImage = Self.host.controlImage(morphSourceView, nil)
             let shape = Self.host.controlShape(morphSourceView)
-            if !(morphSourceView is LoomMorphLiveLandingSource) {
-                closeMorphRect = sourceRect
-            }
-            closeMorphCorner = shape.radius
-            closeMorphCorners = shape.corners
+            morphOrigin.opened(from: .init(rect: sourceRect, radius: shape.radius, corners: shape.corners), image: sourceImage, landsLive: morphSourceView is LoomMorphLiveLandingSource)
             startMorph(from: displayedRect, image: sourceImage, cornerRadius: shape.radius, corners: shape.corners)
         } else if let sourceRegion {
             let sourceRect = rootView.loomView.convert(sourceRegion.rect, from: sourceRegion.view)
-            sourceImage = Self.host.controlImage(sourceRegion.view, sourceRegion.rect)
-            if sourceRegion.landingLayer == nil {
-                closeMorphRect = sourceRect
-            }
-            closeMorphCorner = sourceRegion.cornerRadius
+            let sourceImage = Self.host.controlImage(sourceRegion.view, sourceRegion.rect)
+            morphOrigin.opened(from: .init(rect: sourceRect, radius: sourceRegion.cornerRadius, corners: LoomModalMorph.allCorners), image: sourceImage, landsLive: sourceRegion.landingLayer != nil)
             startMorph(from: sourceRect, image: sourceImage, cornerRadius: sourceRegion.cornerRadius, corners: LoomModalMorph.allCorners)
         } else if let morphStaticSource {
             let windowRect = window.convertFromScreen(morphStaticSource.screenRect)
             let sourceRect = rootView.loomView.convert(windowRect, from: nil)
-            sourceImage = morphStaticSource.image
-            startMorph(from: sourceRect, image: sourceImage, cornerRadius: 0, corners: LoomModalMorph.allCorners)
+            startMorph(from: sourceRect, image: morphStaticSource.image, cornerRadius: 0, corners: LoomModalMorph.allCorners)
         }
         if plan["standalone"] == .string("above") {
             revealStandaloneContent()
