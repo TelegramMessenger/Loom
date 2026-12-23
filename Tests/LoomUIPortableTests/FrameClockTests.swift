@@ -181,6 +181,23 @@ final class FrameClockTests: XCTestCase {
         XCTAssertFalse(LoomFrameCommit.defers)
     }
 
+    func testWorkThatWaitsForAFrameRunsWhenItsClockGoesAway() throws {
+        let host = StubHost()
+        var clock: LoomFrameClock? = LoomFrameClock(view: host)
+        var runs = 0
+        XCTAssertTrue(LoomFrameCommit.inNextFrame { runs += 1 })
+        host.visible = false
+        try XCTUnwrap(host.changed)()
+        XCTAssertEqual(clock?.isRunning, false)
+        XCTAssertEqual(runs, 0)
+        clock = nil
+        let deadline = Date().addingTimeInterval(2)
+        while runs == 0, Date() < deadline { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
+        XCTAssertEqual(runs, 1)
+        LoomFrameCommit.drainInFrame()
+        XCTAssertEqual(runs, 1)
+    }
+
     func testWorkAfterAnimationsWaitsForTheLastTrack() {
         let layer = StubLayer(), now = LoomHostClock.now
         XCTAssertFalse(LoomFrameCommit.afterAnimations(on: layer, keys: ["fade"]) {})
