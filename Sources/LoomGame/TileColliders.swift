@@ -61,9 +61,10 @@ extension LoomTilemap {
         let count = regionWidth * regionHeight
         let table = codeTable ?? LoomTileCodeTable(self, cells: count)
         guard !table.isEmpty else { return result }
-        var collisions = [UInt32](repeating: 0, count: count)
+        var labels = [UInt32](repeating: 0, count: count)
         var winners = [UInt32](repeating: 0, count: count)
-        var triggers = [UInt32](repeating: 0, count: count)
+        let collisionBits = LoomTileCodeTable.collisionBits
+        let triggerBits = ~collisionBits
         var firstLayer = true
 
         for layer in layers {
@@ -75,21 +76,24 @@ extension LoomTilemap {
             let gids = layer.gids
             var y = top
             while y < rowEnd {
-                let source = y * layerWidth
-                let target = (y - top) * regionWidth - left
+                var source = y * layerWidth + left
+                let sourceRowEnd = y * layerWidth + columnEnd
+                var target = (y - top) * regionWidth
                 y += 1
-                var x = left
-                while x < columnEnd {
-                    let gid = gids[source + x]
-                    let cell = target + x
-                    x += 1
+                while source < sourceRowEnd {
+                    let gid = gids[source]
+                    let cell = target
+                    source += 1
+                    target += 1
                     let code = table.lookup(gid & LoomTilemap.gidMask)
-                    let trigger = code >> 8
                     let collision = code & collisionMask
-                    if firstLayer || triggers[cell] == 0 { triggers[cell] = trigger }
-                    if firstLayer || collision & LoomTileCodeTable.strengthBits > collisions[cell] & LoomTileCodeTable.strengthBits {
-                        collisions[cell] = collision
+                    let previous = firstLayer ? 0 : labels[cell]
+                    let trigger = previous & triggerBits == 0 ? code & triggerBits : previous & triggerBits
+                    if firstLayer || collision & LoomTileCodeTable.strengthBits > previous & LoomTileCodeTable.strengthBits {
+                        labels[cell] = trigger | collision
                         winners[cell] = gid
+                    } else {
+                        labels[cell] = trigger | (previous & collisionBits)
                     }
                 }
             }
@@ -107,13 +111,13 @@ extension LoomTilemap {
             let row = y * regionWidth
             var x = 0
             while x < regionWidth {
-                let value = collisions[row + x]
+                let value = labels[row + x] & collisionBits
                 if value == 0 {
                     x += 1
                     continue
                 }
                 if value == solid {
-                    let rect = Self.takeRect(&collisions, label: solid, width: regionWidth, height: regionHeight, x: x, y: y, left: left, top: top)
+                    let rect = Self.takeRect(&labels, label: solid, mask: collisionBits, width: regionWidth, height: regionHeight, x: x, y: y, left: left, top: top)
                     result.solids.append(rect)
                     tileCount += rect.width * rect.height
                     x += rect.width
@@ -121,7 +125,7 @@ extension LoomTilemap {
                 }
                 if value == oneWay {
                     var end = x + 1
-                    while end < regionWidth && collisions[row + end] == oneWay { end += 1 }
+                    while end < regionWidth && labels[row + end] & collisionBits == oneWay { end += 1 }
                     result.oneWays.append(LoomTileRect(x: left + x, y: top + y, width: end - x, height: 1))
                     tileCount += end - x
                     x = end
@@ -144,13 +148,14 @@ extension LoomTilemap {
 
         if !table.triggerNames.isEmpty {
             for y in 0..<regionHeight {
+                let row = y * regionWidth
                 var x = 0
                 while x < regionWidth {
-                    let label = triggers[y * regionWidth + x]
+                    let label = labels[row + x] & triggerBits
                     if label == 0 { x += 1; continue }
-                    let rect = Self.takeRect(&triggers, label: label, width: regionWidth, height: regionHeight, x: x, y: y, left: left, top: top)
+                    let rect = Self.takeRect(&labels, label: label, mask: triggerBits, width: regionWidth, height: regionHeight, x: x, y: y, left: left, top: top)
                     x += rect.width
-                    result.triggers.append((table.triggerNames[Int(label) - 1], rect))
+                    result.triggers.append((table.triggerNames[Int(label >> 8) - 1], rect))
                 }
             }
         }
@@ -189,25 +194,29 @@ extension LoomTilemap {
         return area * 0.5
     }
 
-    @inline(__always) private static func takeRect(_ labels: inout [UInt32], label: UInt32, width: Int, height: Int, x: Int, y: Int, left: Int, top: Int) -> LoomTileRect {
-        let row = y * width
-        var end = x + 1
-        while end < width && labels[row + end] == label { end += 1 }
+    @inline(__always) private static func takeRect(_ labels: inout [UInt32], label: UInt32, mask: UInt32, width: Int, height: Int, x: Int, y: Int, left: Int, top: Int) -> LoomTileRect {
+        let start = y * width + x
+        let rowEnd = (y + 1) * width
+        var end = start + 1
+        while end < rowEnd && labels[end] & mask == label { end += 1 }
+        let rectWidth = end - start
         var bottom = y + 1
+        var belowStart = start + width
         extend: while bottom < height {
-            let below = bottom * width
-            var i = x
-            while i < end {
-                if labels[below + i] != label { break extend }
+            let belowEnd = belowStart + rectWidth
+            var i = belowStart
+            while i < belowEnd {
+                if labels[i] & mask != label { break extend }
                 i += 1
             }
-            i = x
-            while i < end {
-                labels[below + i] = 0
+            i = belowStart
+            while i < belowEnd {
+                labels[i] &= ~mask
                 i += 1
             }
+            belowStart += width
             bottom += 1
         }
-        return LoomTileRect(x: left + x, y: top + y, width: end - x, height: bottom - y)
+        return LoomTileRect(x: left + x, y: top + y, width: rectWidth, height: bottom - y)
     }
 }
