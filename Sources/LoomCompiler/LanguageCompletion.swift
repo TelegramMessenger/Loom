@@ -305,9 +305,52 @@ struct DocumentSymbols {
             }
         }
 
+        func lambdaParameters(before arrow: Int) -> [Int] {
+            guard arrow > 0 else { return [] }
+            if case .ident = tokens[arrow - 1].kind { return [arrow - 1] }
+            guard tokens[arrow - 1].kind == .symbol(")") else { return [] }
+            var parameters: [Int] = []
+            var index = arrow - 2
+            while index >= 0, tokens[index].kind != .symbol("(") {
+                if case .ident = tokens[index].kind { parameters.append(index) } else if tokens[index].kind != .symbol(",") { return [] }
+                index -= 1
+            }
+            return index >= 0 ? parameters.reversed() : []
+        }
+
+        func lambdaEnd(after arrow: Int) -> Int {
+            var depth = 0
+            var index = arrow + 1
+            while index < tokens.count {
+                switch tokens[index].kind {
+                case .symbol("("), .symbol("["), .symbol("{"): depth += 1
+                case .symbol(")"), .symbol("]"), .symbol("}"):
+                    if depth == 0 { return tokens[index].loc.offset }
+                    depth -= 1
+                case .symbol(",") where depth == 0: return tokens[index].loc.offset
+                case .ident where depth == 0 && index > arrow + 1 && tokens[index].loc.line > tokens[index - 1].loc.line:
+                    if case .symbol(let previous) = tokens[index - 1].kind, ![")", "]", "}"].contains(previous) { break }
+                    return tokens[index].loc.offset
+                default: break
+                }
+                index += 1
+            }
+            return ns.length
+        }
+
         var i = 0
         while i < tokens.count {
             let tok = tokens[i]
+            if tok.kind == .symbol("=>") {
+                let end = lambdaEnd(after: i)
+                for parameter in lambdaParameters(before: i) {
+                    guard case let .ident(name) = tokens[parameter].kind else { continue }
+                    locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[parameter]), scopeStart: tok.end, scopeEnd: end))
+                }
+            }
+            if tok.kind == .ident("catch"), i + 2 < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[i + 2].kind == .symbol("{") {
+                locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: tokens[i + 2].loc.offset, scopeEnd: ns.length))
+            }
             if tok.kind == .symbol("{") {
                 let (scope, params) = classifyBrace(at: i)
                 openFrames.append(BraceFrame(scope: scope, startOffset: tok.loc.offset, endOffset: ns.length))
@@ -717,9 +760,7 @@ struct DocumentSymbols {
     }
 
     func variableType(named name: String, at offset: Int) -> String? {
-        if let local = localsInScope(at: offset).last(where: { $0.name == name }), let t = local.typeName {
-            return t
-        }
+        if let local = localsInScope(at: offset).last(where: { $0.name == name }) { return local.typeName }
         return states.first(where: { $0.name == name })?.typeName
     }
 
