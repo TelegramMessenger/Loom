@@ -1301,6 +1301,7 @@ open class LoomNavigationHost: LoomScreenHost {
     public func removeUntil(_ matches: (LoomScreenHost) -> Bool) {
         let keep = stack.firstIndex(where: matches).map { $0 + 1 } ?? 1
         for page in navigation.truncate(to: keep).reversed() { removeFromStack(page) }
+        if let top = stack.last, top !== controller { show(top, .none) }
     }
 
     public func removeAll() {
