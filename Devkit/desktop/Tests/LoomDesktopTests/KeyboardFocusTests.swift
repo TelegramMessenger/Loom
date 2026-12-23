@@ -227,8 +227,8 @@ final class KeyboardFocusTests: XCTestCase {
             XCTAssertEqual(events, event.map { [$0] } ?? [])
         }
         XCTAssertEqual(screen.runtime.value(of: "on"), .bool(false))
-        XCTAssertEqual(try heard(among: ["Anna", "Last"]).id, row.id)
         XCTAssertEqual(try heard(among: ["Anna", "Last"]).label, "Last")
+        XCTAssertEqual(try heard(among: ["Anna", "Last"]).id, row.id)
     }
 
     func testAScreenReaderHearsTheSelectedSegment() throws {

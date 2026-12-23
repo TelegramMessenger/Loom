@@ -101,6 +101,47 @@ final class FocusTraversalTests: XCTestCase {
         ])
     }
 
+    func testShiftTabVisitsTheRowsAndTheirControlsInReverse() throws {
+        let session = try session("""
+        VStack {
+            for i in range(2) key i {
+                HStack {
+                    Text("Name")
+                    Button("Accept") {}.id("accept\\(i)")
+                    Button("Dismiss") {}.id("dismiss\\(i)")
+                }.onTap {}.id("row\\(i)")
+            }
+            HStack { Text("Plain") }.onTap {}.id("plain")
+        }
+        """)
+        let items = order(session.runtime)
+        XCTAssertEqual(items.map { $0.style.id }, ["row0", "accept0", "dismiss0", "row1", "accept1", "dismiss1", "plain"])
+        var backward: [String] = []
+        var current: Element? = nil
+        for _ in items {
+            current = LoomFocusTraversal.next(in: items, after: current, forward: false)
+            backward.append(current?.style.id ?? "")
+        }
+        XCTAssertEqual(backward, items.reversed().map { $0.style.id })
+        XCTAssertEqual(Set(items.map { ObjectIdentifier($0) }).count, items.count)
+    }
+
+    func testViewsHiddenFromScreenReadersAreNotTabStops() throws {
+        let session = try session("""
+        ZStack {
+            Rect().onTap {}.accessibility(role: "none").id("dim")
+            VStack {
+                HStack {
+                    Button("Inner") {}.id("inner")
+                    TextField("Search").id("search")
+                }.accessibility(role: "none").id("decor")
+                Button("Close") {}.id("close")
+            }
+        }
+        """)
+        XCTAssertEqual(order(session.runtime).map { $0.style.id }, ["search", "close"])
+    }
+
     func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
         let session = try session("""
         ScrollView {

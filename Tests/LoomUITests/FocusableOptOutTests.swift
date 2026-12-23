@@ -172,9 +172,9 @@ final class FocusableOptOutTests: XCTestCase {
         }
         XCTAssertEqual(view.runtime.value(of: "log")?.asList?.compactMap(\.asString), ["accept", "decline", "image"])
         XCTAssertEqual(view.runtime.value(of: "on"), .bool(false))
-        XCTAssertTrue(try heard() === row)
-        XCTAssertNil(row.accessibilityChildren())
         XCTAssertEqual(try heard().accessibilityLabel(), "Last")
+        XCTAssertNil(row.accessibilityChildren())
+        XCTAssertTrue(try heard() === row)
         XCTAssertNil(row.accessibilityChildren())
     }
 
