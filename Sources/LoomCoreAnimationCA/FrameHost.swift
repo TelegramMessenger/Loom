@@ -80,6 +80,10 @@ public enum LoomPlatformScreens {
         observe([NSWindow.didBecomeKeyNotification, NSWindow.didChangeScreenNotification, NSApplication.didChangeScreenParametersNotification], on: nil, changed)
     }
 
+    public static func observeVisibility(of window: LoomHostWindow, _ changed: @escaping () -> Void) -> () -> Void {
+        observe([NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification], on: window, changed)
+    }
+
     static func observe(_ names: [Notification.Name], on object: Any?, _ changed: @escaping () -> Void) -> () -> Void {
         let center = NotificationCenter.default
         let observers = names.map { center.addObserver(forName: $0, object: object, queue: .main) { _ in changed() } }
@@ -198,6 +202,8 @@ public extension CGColor {
     package static func loomRGB(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
         loomSRGB(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
     }
+
+    static var loomSecondaryLabel: CGColor { NSColor.secondaryLabelColor.cgColor }
 
     static func loomSRGB(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> CGColor {
         if #available(macOS 10.15, *) { return CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
