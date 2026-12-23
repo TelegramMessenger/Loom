@@ -1,5 +1,6 @@
 import XCTest
 @testable import LoomCore
+@testable import LoomCompiler
 
 final class MotionParsingTests: XCTestCase {
     func testTimingParseNamedBezierStringsListsAndRejections() {
@@ -117,6 +118,31 @@ final class MotionParsingTests: XCTestCase {
         XCTAssertEqual(LoomCurve.parse(.bool(false)).0, 0)
         XCTAssertEqual(LoomCurve.parse(.null).0, 0)
         XCTAssertEqual(LoomCurve.parse(.double(0.75)).0, 0.75)
+    }
+
+    func testAnimationModifierLabelsAndFirstArgumentCompileIntoCurves() throws {
+        func animationValue(_ modifier: String) throws -> Value {
+            let document = try LoomCompiler.compile("Rect().\(modifier)")
+            let prop = try XCTUnwrap(document.nodes.flatMap(\.props).first { $0.key == .animation })
+            guard case let .constant(value) = prop.value else { throw XCTSkip("animation was not constant") }
+            return value
+        }
+        let spring = LoomCurve.spring(response: 0.5, bounce: 0)
+        let labeled = LoomCurve.parse(try animationValue("animation(duration: 0.4, curve: .spring)"))
+        XCTAssertEqual(labeled.0, 0.4)
+        XCTAssertEqual(labeled.1, LoomCurve(kind: spring.kind, duration: 0.4, delay: 0))
+
+        let unlabeledCurve = LoomCurve.parse(try animationValue("animation(.spring, delay: 0.1)"))
+        XCTAssertEqual(unlabeledCurve.0, spring.duration)
+        XCTAssertEqual(unlabeledCurve.1, LoomCurve(kind: spring.kind, duration: spring.duration, delay: 0.1))
+
+        let unlabeledDuration = LoomCurve.parse(try animationValue("animation(0.4, curve: \"easeOut\")"))
+        XCTAssertEqual(unlabeledDuration.0, 0.4)
+        XCTAssertEqual(unlabeledDuration.1, LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0))
+
+        let delayed = LoomCurve.parse(try animationValue("animation(0.4, delay: 0.1)"))
+        XCTAssertEqual(delayed.0, 0.4)
+        XCTAssertEqual(delayed.1, LoomCurve(kind: .timing("default"), duration: 0.4, delay: 0.1))
     }
 
     func testKeyframesParseTracksAliasesCurvesAndBounds() {

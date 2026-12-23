@@ -159,8 +159,26 @@ extension LoomCurve {
                 let d = settling(mass: mass, stiffness: k, damping: damping)
                 return (d, LoomCurve(kind: .spring(mass: mass, stiffness: k, damping: damping), duration: d, delay: delay))
             }
-            let duration = max(0, min(10, r["duration"]?.asDouble ?? 0.25))
-            return (duration, timed(LoomTiming.parse(r["curve"]) ?? .named("default"), duration: duration, delay: delay))
+            let first = r["value"]
+            let durationValue = r["duration"]?.asDouble ?? first?.asDouble
+            let duration = durationValue.map { max(0, min(10, $0)) }
+            let curveValue = r["curve"] ?? (first?.asDouble == nil ? first : nil)
+            if let name = curveValue?.asString {
+                let preset: LoomCurve?
+                switch name {
+                case "spring", "smooth": preset = spring(response: 0.5, bounce: 0, delay: delay)
+                case "bouncy": preset = spring(response: 0.5, bounce: 0.3, delay: delay)
+                case "snappy": preset = spring(response: 0.3, bounce: 0.15, delay: delay)
+                case "interactive": preset = spring(response: 0.15, bounce: 0, delay: delay)
+                default: preset = nil
+                }
+                if var preset {
+                    if let duration { preset.duration = duration }
+                    return (preset.duration, preset)
+                }
+            }
+            let timedDuration = duration ?? 0.25
+            return (timedDuration, timed(LoomTiming.parse(curveValue) ?? .named("default"), duration: timedDuration, delay: delay))
         default:
             return (v.asDouble ?? (v.isTruthy ? 0.25 : 0), nil)
         }
