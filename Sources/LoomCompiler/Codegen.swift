@@ -1658,6 +1658,9 @@ struct Codegen {
             case (.media, "state"):
                 props.append(Prop(.embedState, try propValue(e, scope)))
                 return
+            case (.pieChart, "items"):
+                props.append(Prop(.steps, try propValue(e, scope)))
+                return
             case (.waveform, "from"):
                 props.append(Prop(.minValue, try propValue(e, scope)))
                 return
@@ -1889,7 +1892,7 @@ struct Codegen {
             case "light": light = e
             case "dark": dark = e
             case "opacity", "alpha": opacity = e
-            case "color": color = e
+            case "color", "token": color = e
             case nil where i == 0: color = e
             default: rest.append(a)
             }
@@ -2326,11 +2329,16 @@ struct Codegen {
                 props.append(Prop(.shader, try shaderValue(m.args, fill: false, via: m.name, scope: scope, loc: m.loc)))
                 return
             }
-            if let key = Codegen.effectKey(m.name), m.args.contains(where: { $0.label != nil }) {
+            if let key = Codegen.effectKey(m.name), m.args.contains(where: { $0.label != nil }), m.name != "mask" || m.args.count > 1 || m.args[0].label != "shape" {
                 return try recordModifierProp(key, m, props: &props, scope: scope)
             }
             try modifierArguments(try Codegen.colorModifier(m) ?? m, props: &props, scope: scope)
         }
+    }
+
+    static func namesValue(_ label: String, of modifier: String, at index: Int) -> Bool {
+        guard index == 0, PropKey.named(modifier) != nil else { return false }
+        return label == LoomDocCatalog.valueLabels[modifier] || (label == "color" && colorModifiers.contains(modifier))
     }
 
     private mutating func modifierArguments(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
@@ -2364,7 +2372,7 @@ struct Codegen {
                 case "accessibility": key = Self.accessibilityLabels[label]
                 case "counter": key = Self.counterLabels[label]
                 case "onLongPress": key = label == "delay" ? .longPressDelay : nil
-                default: key = PropKey.named(label)
+                default: key = Codegen.namesValue(label, of: m.name, at: i) ? PropKey.named(m.name) : PropKey.named(label)
                 }
             } else if i == 0 {
                 switch m.name {
