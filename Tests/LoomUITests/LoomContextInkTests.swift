@@ -704,6 +704,20 @@ final class LoomContextInkTests: XCTestCase {
         XCTAssertEqual(try pixels(scale: 2) { context in XCTAssertTrue(ink.draw(in: context, dirtyRect: bounds)) }, wideExpected)
     }
 
+    func testAReplacedImageOfAnotherSizeIsMeasuredAgain() throws {
+        func frame(_ side: Int) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            return try XCTUnwrap(context.makeImage())
+        }
+        let ink = LoomContextInk(document: try LoomCompiler.compile("Image(\"frame\")"))
+        let unbounded = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
+        ink.prepare(state: [:], size: unbounded, theme: .light, images: ["frame": try frame(20)])
+        let small = ink.size
+        ink.prepare(state: [:], size: unbounded, theme: .light, images: ["frame": try frame(40)])
+        XCTAssertEqual(ink.size, CGSize(width: small.width * 2, height: small.height * 2))
+    }
+
     func testShadowsMatchCoreGraphicsAtEveryScale() throws {
         let box = "Rect().frame(width: 30, height: 16).background(\"#ffffff\").cornerRadius(4)"
         let dot = "ZStack { Circle().frame(width: 16, height: 16).fill(\"#ffffff\") }.frame(width: 30, height: 16)"
