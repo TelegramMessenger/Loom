@@ -1075,9 +1075,11 @@ struct SVGBuilder {
         defer { if clipsToBox { boxClipDepth -= 1 } }
         let parentViewport = viewport
         defer { viewport = parentViewport }
+        var visible: CGRect?
         if e.name == "svg", !isRoot {
-            guard let fit = nestedViewport(e, p) else { return }
-            local = fit.concatenating(local)
+            guard let nested = nestedViewport(e, p) else { return }
+            local = nested.fit.concatenating(local)
+            visible = nested.visible
         } else if e.name == "use", !outer.isEmpty {
             local = usePlacement(p).concatenating(local)
             (p["x"], p["y"]) = (nil, nil)
@@ -1097,6 +1099,7 @@ struct SVGBuilder {
         switch e.name {
         case "g", "svg", "a", "switch":
             if e.name == "a" { warn("links are not followed; <a> draws as a group") }
+            let start = c.nodes.count
             let children = e.name == "switch" ? SVGBuilder.switchChoice(e) : e.children
             if opacity < 1 || clip >= 0 {
                 try spend()
@@ -1113,6 +1116,7 @@ struct SVGBuilder {
                 let t = local.concatenating(pending)
                 for child in children { try element(child, style: style, pending: t) }
             }
+            if let visible { try clipContents(from: start, to: visible, local.concatenating(pending)) }
         case "use":
             try use(e, p, style: style, local: local, pending: pending, opacity: opacity, clip: clip)
         case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
@@ -1183,7 +1187,7 @@ struct SVGBuilder {
         return scale > 0 && longest * scale < 1e7 ? scale : 1
     }
 
-    mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform? {
+    mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> (fit: CGAffineTransform, visible: CGRect?)? {
         let x = p["x"].flatMap { length($0, axis: 0) } ?? 0
         let y = p["y"].flatMap { length($0, axis: 1) } ?? 0
         let box = SVGBuilder.numbers(e.attrs["viewBox"] ?? "")
@@ -1198,7 +1202,46 @@ struct SVGBuilder {
             t = fit.concatenating(t)
             viewport = CGSize(width: box[2], height: box[3])
         }
-        return t
+        let overflow = props(e)["overflow"]?.trimmingCharacters(in: .whitespaces).lowercased()
+        guard vw > 0, vh > 0, overflow != "visible", overflow != "auto" else { return (t, nil) }
+        return (t, CGRect(x: x, y: y, width: vw, height: vh).applying(t.inverted()))
+    }
+
+    func reachesOutside(_ visible: CGRect, from start: Int, _ toViewport: CGAffineTransform) -> Bool {
+        let slack = max(visible.width, visible.height) / 10_000
+        var groups: [(end: Int, transform: CGAffineTransform)] = []
+        for index in start..<c.nodes.count {
+            while let last = groups.last, last.end <= index { groups.removeLast() }
+            let n = c.nodes[index]
+            let t = c.transform(n.transform).concatenating(groups.last?.transform ?? toViewport)
+            if n.group {
+                groups.append((Int(n.end), t))
+                continue
+            }
+            let edge = n.stroke.isNone ? 0 : CGFloat(n.strokeWidth) / 2
+            var point = Int(n.pointStart)
+            for verb in c.verbs[Int(n.verbStart)..<Int(n.verbStart + n.verbCount)] {
+                for _ in 0..<(VectorVerb(rawValue: verb)?.pointCount ?? 0) {
+                    let box = CGRect(x: CGFloat(c.points[point]) - edge, y: CGFloat(c.points[point + 1]) - edge, width: edge * 2, height: edge * 2).applying(t)
+                    guard box.minX >= visible.minX - slack, box.minY >= visible.minY - slack,
+                          box.maxX <= visible.maxX + slack, box.maxY <= visible.maxY + slack else { return true }
+                    point += 2
+                }
+            }
+        }
+        return false
+    }
+
+    mutating func clipContents(from start: Int, to visible: CGRect, _ t: CGAffineTransform) throws {
+        guard reachesOutside(visible, from: start, t.inverted()) else { return }
+        try spend()
+        let clip = try rectangleClip(visible, transform: addTransform(t))
+        for index in start..<c.nodes.count { c.nodes[index].end += 1 }
+        var group = VectorNode()
+        group.group = true
+        group.end = Int32(c.nodes.count + 1)
+        group.clip = clip
+        c.nodes.insert(group, at: start)
     }
 
     public static func fit(viewBox v: CGRect, into size: CGSize, align: UInt8, slice: Bool) -> CGAffineTransform {
@@ -1227,6 +1270,8 @@ struct SVGBuilder {
         defer { expanding.remove(id); useDepth -= 1 }
         let placement = usePlacement(p).concatenating(local)
         var content = CGAffineTransform.identity
+        var visible: CGRect?
+        let start = c.nodes.count
         let g = XMLElement(name: "g", attrs: [:])
         let outer = viewport
         defer { viewport = outer }
@@ -1235,8 +1280,9 @@ struct SVGBuilder {
                 $0.key == "width" || $0.key == "height" || (target.name == "svg" && ($0.key == "x" || $0.key == "y"))
             }
             geometry.merge(p.filter { $0.key == "width" || $0.key == "height" }) { $1 }
-            guard let fit = nestedViewport(target, geometry) else { return }
-            content = fit
+            guard let nested = nestedViewport(target, geometry) else { return }
+            content = nested.fit
+            visible = nested.visible
             g.children = target.children
             var attrs = target.attrs
             attrs["transform"] = nil
@@ -1267,6 +1313,7 @@ struct SVGBuilder {
         } else {
             try element(shown, style: style, pending: pending, extra: content.concatenating(placement))
         }
+        if let visible { try clipContents(from: start, to: visible, content.concatenating(placement).concatenating(pending)) }
     }
 
     func usePlacement(_ p: [String: String]) -> CGAffineTransform {
