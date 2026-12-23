@@ -95,11 +95,25 @@ public enum LoomCounterText {
 
     package static func isNondecreasing(from old: [Segment], to new: [Segment]) -> Bool {
         let a = number(old), b = number(new)
-        if a.places == b.places { return b.value >= a.value }
-        func scaled(_ n: (value: Int, places: Int)) -> Decimal {
-            Decimal(sign: n.value < 0 ? .minus : .plus, exponent: -n.places, significand: Decimal(n.value.magnitude))
+        let thousandsA = thousands(old), thousandsB = thousands(new)
+        if a.places == b.places, thousandsA == thousandsB { return b.value >= a.value }
+        func scaled(_ n: (value: Int, places: Int), _ thousands: Int) -> Decimal {
+            Decimal(sign: n.value < 0 ? .minus : .plus, exponent: thousands * 3 - n.places, significand: Decimal(n.value.magnitude))
         }
-        return scaled(b) >= scaled(a)
+        return scaled(b, thousandsB) >= scaled(a, thousandsA)
+    }
+
+    private static func thousands(_ segments: [Segment]) -> Int {
+        guard let last = segments.lastIndex(where: \.numeric) else { return 0 }
+        var tail = segments[(last + 1)...].map(\.text).joined()[...]
+        guard let unit = tail.popFirst(), !(tail.first.map { $0.isLetter || $0.isNumber } ?? false) else { return 0 }
+        switch unit {
+        case "K": return 1
+        case "M": return 2
+        case "B": return 3
+        case "T": return 4
+        default: return 0
+        }
     }
 
     private static func number(_ segments: [Segment]) -> (value: Int, places: Int) {

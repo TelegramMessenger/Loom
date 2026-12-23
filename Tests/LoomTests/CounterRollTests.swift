@@ -62,6 +62,15 @@ final class CounterRollTests: XCTestCase {
         }
     }
 
+    func testDirectionFollowsTheUnitOfACompactCount() {
+        for (smaller, larger) in [("999", "1K"), ("999.9K", "1M"), ("999,9K", "1M"), ("9999", "10.0K"), ("999.9M", "1B"), ("999B", "1.1T"), ("1.5K", "1M"), ("\u{2212}1M", "\u{2212}999K"), ("2K", "3K")] {
+            XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
+            XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
+        }
+        XCTAssertTrue(LoomCounterText.isNondecreasing(from: LoomCounterText.segments("999 views", count: "999"), to: LoomCounterText.segments("1K views", count: "1K")))
+        XCTAssertFalse(LoomCounterText.isNondecreasing(from: LoomCounterText.segments("1K views", count: "1K"), to: LoomCounterText.segments("999 views", count: "999")))
+    }
+
     func testLocalizedCountsKeepTheirGlyphsAndRollLikeASCIIDigits() throws {
         for (high, low) in [("\u{661}\u{663}", "\u{661}\u{662}"), ("\u{6f1}\u{6f3}", "\u{6f1}\u{6f2}"), ("\u{ff11}\u{ff13}", "\u{ff11}\u{ff12}")] {
             let count = LoomCounterText.segments("Items: \(low)!", count: low)
