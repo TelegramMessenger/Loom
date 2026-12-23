@@ -51,8 +51,11 @@ final class Scenes {
     private let handlers: Set<String>
     private let handlesKeys: Bool
 
+    private let materials: [String: LoomShaderProgram]
+
     init(_ screen: Screen) {
         self.screen = screen
+        materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
         handlesKeys = handlers.contains("key")
     }
@@ -75,7 +78,7 @@ final class Scenes {
     }
 
     private func driver() -> SceneDriver3D {
-        SceneDriver3D(trust: screen.runtime.trust, handlers: handlers) { [weak screen] name, args in
+        SceneDriver3D(trust: screen.runtime.trust, materials: materials, handlers: handlers) { [weak screen] name, args in
             _ = screen?.runtime.handle(name, args)
         }
     }

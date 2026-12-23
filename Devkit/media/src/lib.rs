@@ -90,9 +90,16 @@ fn decode_opaque_rgb(decoder: impl ImageDecoder, size: Size) -> Option<Vec<u8>> 
 }
 
 fn premultiply(pixels: &mut [u8]) {
-    for pixel in pixels.chunks_exact_mut(4) {
-        let alpha = u16::from(pixel[3]);
-        if alpha < 255 {
+    let opaque = |pixels: &[[u8; 4]]| {
+        let all = |all, &pixel| all & u32::from_ne_bytes(pixel);
+        pixels.iter().fold(u32::MAX, all).to_ne_bytes()[3] == 255
+    };
+    for block in pixels.as_chunks_mut::<4>().0.chunks_mut(32) {
+        if opaque(block) {
+            continue;
+        }
+        for pixel in block {
+            let alpha = u16::from(pixel[3]);
             for c in &mut pixel[..3] {
                 *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
             }
@@ -274,6 +281,15 @@ impl Media {
             .checked_sub(1)
     }
 
+    fn take(&self, seconds: f64) -> Option<Vec<u8>> {
+        if let Source::Clip(clip) = &self.source {
+            return clip.take(self.index(seconds)?, &self.starts, self.size.bytes);
+        }
+        let mut pixels = vec![0; self.size.bytes];
+        self.render(seconds, &mut pixels)?;
+        Some(pixels)
+    }
+
     fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
         let index = self.index(seconds)?;
         let out = out.get_mut(..self.size.bytes)?;
@@ -389,6 +405,10 @@ pub fn loom_media_clock(id: u64, elapsed_seconds: f64, repeat: bool) -> f64 {
 pub fn loom_media_frame_at(id: u64, seconds: f64, mut rgba: slice::Mut<'_, u8>) -> bool {
     catch_unwind(AssertUnwindSafe(|| get(id)?.render(seconds, &mut rgba)))
         .is_ok_and(|result| result.is_some())
+}
+
+pub fn loom_media_take_frame(id: u64, seconds: f64) -> Option<Vec<u8>> {
+    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds))).ok()?
 }
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {

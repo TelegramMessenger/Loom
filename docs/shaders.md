@@ -18,13 +18,15 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 | Source | Who may use it | Compiled |
 |---|---|---|
 | Built-ins: `identity`, `grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `glow`, `aurora`, `gradient`, and the instanced `atlas` and `quad` | Every document, including untrusted ones | Shipped in LoomUI's metallib |
-| A top-level `shader name """ … """` block | App-trust documents only | Ahead of time by `loomc`, or at load from the source in the document |
+| A top-level `shader name """ … """` block in Loom shader, the portable subset of Metal | Every document | The compiler turns it into Metal (and WGSL) in `meta["shaders"][name]`, with the checked program in `program`; then as below |
+| A top-level `shader` block in full Metal | App-trust documents only | Ahead of time by `loomc`, or at load from the source in the document |
 | A `.metal` file in a Swift package, registered with `LoomShaders.register(bundle: .module)` | Documents rendered at app trust | By SwiftPM or Xcode into the package's `default.metallib` |
 
 A name is looked up in the document's own library, then in registered package libraries, then as `loom_<name>` among the built-ins. An unknown name, or no Metal device, shows the plain view.
 
 ## Shader blocks
 
+- The compiler first compiles the block as Loom shader (`Sources/LoomCompiler/ShaderLanguage`: lexer, parser, checker) into a `LoomShaderProgram` (`Sources/LoomCore/ShaderProgram`), whose validator re-checks every type, loop bound and call on decode and whose emitters write Metal and WGSL. A block outside the subset stays Metal source and needs app trust.
 - The compiler checks that the block defines `LOOM_COLOR_EFFECT(name)`, `LOOM_DISTORTION_EFFECT(name)`, `LOOM_LAYER_EFFECT(name)` or `LOOM_FILL(name)` with the block's own name; that each call's kind matches (`MetalView` needs `LOOM_FILL`, `.colorEffect` a colour effect, and so on; `.shader` takes any effect); that a call passes no more arguments than the body reads; and that literal colours and numbers go where the body reads `loom_color(u.args[i])` or a number. It stores the source in `meta["shaders"]`.
 - `loomc` compiles the blocks with `xcrun metal` and `metallib`, embeds the library in the `.loomb` (`meta["shaderLibrary"]`) and reports the first Metal error at its `.loom` line. A document shipped this way compiles nothing at run time.
 - A document that carries only source (an app-trusted development override) compiles it at load with Metal's out-of-process compiler (`makeLibrary(source:)`); its views stay plain until the library is ready.
@@ -62,14 +64,14 @@ GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws
 
 Animated built-in fills and moving content effects honor `clock:` (speed, named phase and media-time anchors). A phase clock at zero speed holds the current phase without requesting animation frames. Without a clock, animation runs at normal speed, including in Low Power Mode, and stands still with Reduce Motion. Fills ignore `passes:` and `animatesArgs:`. With `.mask(image:)` a fill is not drawn. LoomDesktop supports solid `quad` instances and glyph `atlas` instances with the [limits below](#instances). Custom Metal leaves the view plain.
 
-The built-in shaders over a view's content (`grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow`) also run on the CPU. The host draws the view into a bitmap at the window's scale and applies the shader's formula to it. The view's own shadow and `.blur` stay outside the effect, and a shadow with `path: false` has the shape of the effect's result.
+The built-in shaders over a view's content (`grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow`, `scatter`) also run on the CPU. The host draws the view into a bitmap at the window's scale and applies the shader's formula to it. The view's own shadow and `.blur` stay outside the effect, and a shadow with `path: false` has the shape of the effect's result.
 
 Blur passes run after the shader over a view's content, also after `identity`, with `edge`, `within` and `linear`. The bitmap has fewer pixels when the blur is wide, and `scale` is ignored. A changed radius jumps. A chain with a custom pass is not drawn: the view stays plain.
 
 - A still effect is computed once and kept while neither the content nor the arguments change. A moving one keeps the bitmap and computes only its pixels in each frame. Its bitmap has at most half a megapixel, so a larger moving view gets softer. One megapixel takes from 6 ms (`tint`) to 55 ms (`ripple`).
 - The effect is drawn only where the view is visible, with a margin for the pixels that it moves. In a turned view and under a shadow with `path: false` it is drawn whole.
 - `.alphaMorphology` is drawn by the same code and has the same limits. It is applied after the shader of the view, and computed again only when something in it changes.
-- With Reduce Motion a moving effect stands still, and `mosaic` shows the sharp view. `mosaic` asks for no more frames once every cell is sharp.
+- With Reduce Motion a moving effect stands still, and `mosaic` shows the sharp view. `mosaic` asks for no more frames once every cell is sharp, and `scatter` once the last block's life is over.
 - The view stays plain with `passes:`, and when it contains an emoji, an inner shadow, glass or a `.blend(...)`. Scroll views, text fields and media stay plain too. A rotated, mirrored or skewed view keeps its effect where the renderer can turn a bitmap, else it stays plain.
 
 ## Watchdog

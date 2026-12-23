@@ -35,14 +35,16 @@ public final class SceneDriver3D {
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
-    public init(trust: LoomTrust, tick: ((Double) -> Void)? = nil) {
+    public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], tick: ((Double) -> Void)? = nil) {
         self.tick = tick
         scene.trust = trust
+        scene.portableMaterials = materials
         scene.limits = SceneLimits.forTrust(trust)
     }
 
-    public convenience init(trust: LoomTrust, handlers: Set<String>, handle: @escaping (String, [Value]) -> Void) {
-        self.init(trust: trust, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
+    public convenience init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:],
+                            handlers: Set<String>, handle: @escaping (String, [Value]) -> Void) {
+        self.init(trust: trust, materials: materials, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
         self.handlers = handlers
         self.handle = handle
     }
@@ -76,6 +78,14 @@ public final class SceneDriver3D {
             }
         }
         return result
+    }
+
+    public static func materials(in document: Document) -> [String: LoomShaderProgram] {
+        var out: [String: LoomShaderProgram] = [:]
+        for info in LoomShaderCode.shaders(in: document.meta) {
+            if let program = LoomShaderCode.program(info), program.kind == .material { out[info.name] = program }
+        }
+        return out
     }
 
     public static func applies(to document: Document) -> Bool {

@@ -628,6 +628,8 @@ fn report_presence(window: &Window) {
     if let Some(changed) = PRESENCE.get() {
         changed(window.is_window_active(), window.is_visible());
     }
+    #[cfg(target_os = "windows")]
+    super::window_handle::report(window);
 }
 
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
@@ -729,6 +731,8 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::taskbar::watch(cx);
             #[cfg(target_os = "windows")]
+            super::window_handle::watch(cx);
+            #[cfg(target_os = "windows")]
             super::workspace::watch(cx);
             #[cfg(target_os = "linux")]
             super::monitors::watch(cx);
@@ -740,6 +744,8 @@ pub fn loom_host_run(
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
                 titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+                #[cfg(feature = "capture")]
+                is_resizable: TICK.get().is_none(),
                 ..Default::default()
             };
             let window = cx.open_window(options, screen);
@@ -748,6 +754,10 @@ pub fn loom_host_run(
                 let window = window.await?;
                 #[cfg(target_os = "linux")]
                 cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
+                #[cfg(feature = "capture")]
+                if TICK.get().is_some() {
+                    window.update(cx, |_, window, _| window.resize(extent))?;
+                }
                 while let Some(signalled) = ready.next().await {
                     if signalled {
                         attend();

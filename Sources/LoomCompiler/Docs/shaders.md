@@ -11,12 +11,14 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 
 | Document trust | Shaders it may use | Numeric arguments | GPU budget per frame |
 |---|---|---|---|
-| `app` (screens the host ships, or a folder the host runs at app trust) | The 16 built-ins, its own `shader` blocks, and shaders the host registers from a package | Not clamped | 8 ms |
-| `user` (overrides, agent documents) and `untrusted` (third-party widgets) | The 16 built-ins only | Clamped to ±64 | 2 ms |
+| `app` (screens the host ships, or a folder the host runs at app trust) | The 17 built-ins, its own `shader` blocks in Loom shader or full Metal, and shaders the host registers from a package | Not clamped | 8 ms |
+| `user` (overrides, agent documents) and `untrusted` (third-party widgets) | The 17 built-ins and its own `shader` blocks written in Loom shader | Clamped to ±64 | 2 ms |
 
-- Custom Metal needs `app` trust at compile time and at render time. Below it, a `shader` block is a compile error, and so is a call to a name that is not a built-in.
+- A `shader` block is written in **Loom shader**, a safe subset of Metal Shading Language (below), or in full Metal. The compiler tries Loom shader first. A block outside it needs `app` trust; below it the block is a compile error at the first construct outside the subset.
+- Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
 - With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
+- On LoomDesktop (Linux and Windows) a `MetalView` whose block is Loom shader is drawn on the CPU from the same program: at most 384 pixels on its longer side, or 128 while it animates, scaled up to the view. A `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry there. Effects (`.colorEffect`, `.layerEffect`, `.distortionEffect`) of your own are not drawn on LoomDesktop yet.
 
 ## Built-in shaders
 
@@ -32,6 +34,7 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 | `pixellate` | `.layerEffect` | cell size |
 | `mosaic` | `.layerEffect`, `animated: true` | `[columns, rows]`, stage seconds, `[coarse, fine]` divisors, `[x, y]` block offset (below) |
 | `glow` | `.layerEffect` | colour, radius, strength |
+| `scatter` | `.layerEffect`, `animated: true` | blocks that leave in a sweeping front and fly by a formula (below) |
 | `aurora` | `MetalView`, `animated: true` | three colours, speed |
 | `gradient` | `MetalView` | two colours, angle in degrees |
 | `meshGradient` | `MetalView`, `animated: true` | four colours, phase offset, `[brightness, saturation, white]`, `[x, y, w, h]` canvas (below) |
@@ -39,7 +42,7 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 | `atlas` | `MetalView(instances:)` | optional tint colour |
 | `quad` | `MetalView(instances:)` | colour |
 
-## Writing your own (app trust only)
+## Writing your own
 
 Put a `shader` block at the top level of the file, next to components. Write the function with one macro, named like the block:
 
@@ -66,13 +69,29 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 - Return premultiplied colours. A block may hold helper functions and several macros; only the one named like the block is callable from Loom.
 - A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust.
 
+## Loom shader
+
+Loom shader is the part of Metal Shading Language that also compiles to WGSL (GPUI on Linux) and can be checked to be safe, so a document of any trust may carry it and it draws the same on every renderer. The examples above are all Loom shader. The compiler checks it and generates the Metal and WGSL itself; it never passes the text through.
+
+| Allowed | Notes |
+|---|---|
+| `float`, `half`, `int`, `uint`, `bool`, their 2–4 vectors, `float2x2`/`float3x3`/`float4x4` | `half` types compute as `float` |
+| Local and `constant` arrays of up to 256 values: `const float stops[3] = {0, 0.5, 1};` | Indexes are clamped to the array |
+| Helper functions declared before use, taking values and returning one | No recursion, no `void`, no `&`/`thread`/`device` parameters; a parameter of type `LoomShaderInputs`, `LoomContent`, `LoomInstance`, `LoomSurface` or `constant LoomUniforms &` passes that value through |
+| `if`/`else`, `? :`, `for (int i = A; i < B; i++)` with constant `A`, `B` and step, `break`, `continue`, `return` | A loop runs at most 1,024 times and nested loops 65,536 in all; for a bound known only at run time loop to a constant maximum and `break` |
+| Arithmetic, comparisons, `&&` `\|\|` `!`, integer `%` `&` `\|` `^` `~` `<<` `>>`, swizzles (`.xyz`, `.rgba`, assigned as `c.rg = …`) | Integer division by zero gives the dividend, shifts use the low 5 bits |
+| `abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan atan2 sinh cosh tanh pow fmod mod min max clamp saturate mix step smoothstep fma length distance dot cross normalize reflect refract faceforward radians degrees transpose determinant fwidth dfdx dfdy select` | `mod` is floor-based like GLSL, `fmod` truncates like C |
+| `u.size`, `u.time`, `u.scale`, `u.targetSize`, `u.args[i]`, `loom_color(…)`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv[, lod])`, `inputs.source(p)`, `layer.sample(p)`, `instance.…`, `surface.…`, `M_PI_F` | As in the tables above |
+
+Anything else is outside the subset: `#include` and `#define`, pointers and references, `device` and `threadgroup` memory, structs, `while`, `switch`, `discard_fragment`, `as_type`, Metal library calls not in the list, and textures other than the bound inputs. Below `app` trust the compiler names the first one and its line.
+
 ## What the compiler checks
 
-- The block defines `LOOM_…(name)` for its own name.
+- The block defines `LOOM_…(name)` for its own name. A Loom shader block holds exactly that entry, plus helpers and constants.
 - The kind matches the call: `MetalView` needs `LOOM_FILL`, `.colorEffect` needs `LOOM_COLOR_EFFECT`, and so on. `.shader` takes any effect.
 - A call passes no more arguments than the body reads (`u.args[i]`, `loom_arg(u, i, …)`). A literal number can't go where the body reads `loom_color(u.args[i])`, and a colour can't go where it reads a number.
-- The Metal source compiles: `loom_check` and `loomc` report the first Metal error at its `.loom` line.
-- Below app trust, a `shader` block or a name that is not a built-in is an error.
+- Loom shader is type-checked like Metal, with the same implicit conversions; the error names the line in the `.loom` file.
+- Full Metal source compiles: `loom_check` and `loomc` report the first Metal error at its `.loom` line.
 
 ## How it ships
 
@@ -239,7 +258,7 @@ MetalView("atlas", "#007AFF", instances: map(split(amount, ""), (c, i) => ["key"
 
 ## Scene3D materials
 
-In app documents a `LOOM_MATERIAL` shader shades `Mesh` and `Voxels` nodes with depth, 4× MSAA and the scene's shadows:
+A `LOOM_MATERIAL` shader shades `Mesh` and `Voxels` nodes with depth, 4× MSAA and the scene's shadows. Documents below app trust may name a material block written in Loom shader:
 
 ```loom
 shader gem """
@@ -265,12 +284,16 @@ ZStack {
 | `surface.color` | The node's colour (vertex colour × `.color`) |
 | `surface.view` | Unit vector from the surface to the camera |
 | `surface.screen` | 0…1 across the scene view, top-left origin |
+| `surface.local`, `surface.localNormal` | Position and unit normal in the mesh's own coordinates, before the node's transform |
+| `surface.localView` | Unit vector from the surface to the camera in the mesh's coordinates |
+| `surface.model` | The node's transform without translation, as a `float3x3` from mesh to world coordinates |
 | `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: intensity) |
 | `u.time`, `u.scale`, `u.viewport` | Scene clock, backing scale, drawable pixels |
 | `u.args[i]`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv)` | As in other shaders |
 
 - `.shader(name, args: [...], textures: [...])`: up to 8 arguments and 2 texture inputs. Nodes with the same mesh, shader and arguments draw in one call.
 - `Model` nodes and `.ascii` scenes draw their built-in materials instead.
+- `Mesh(geometry: ["positions": [x, y, z, …], "normals": [...], "colors": [r, g, b, a, …], "indices": [...]])` draws your own triangles: up to 65,536 vertices and 196,608 indices, colours from 0 to 1 (the material reads them as `surface.color`, so they can carry per-vertex data), normals computed from the triangles when left out, and every three vertices a triangle when `indices` is left out. Equal geometry values share one mesh.
 
 ## Staged mosaic reveal
 
@@ -285,6 +308,31 @@ Image("avatar").frame(width: 60, height: 42).cornerRadius(21).clip()
 ```
 
 Swap the effect for the plain view when the last cell is sharp, so nothing ticks after the reveal.
+
+## Scattering blocks
+
+`layerEffect("scatter", …, animated: true)` splits the view into square blocks and moves each block on its own path: a front sweeps over the view, and each block it reaches leaves its place, flies with a push, a wind and drag, sways, shrinks or grows and fades. Before the front a block stays in place, so at 0 s the view looks plain. It draws only the blocks with content, and nothing outside the view's bounds: give the view room around the content for the blocks to fly into.
+
+Every argument is a list; a missing value or 0 takes the default.
+
+| # | Argument | Meaning |
+|---|---|---|
+| 1 | `[block, seed, most]` | Block side in points (2). The seed picks the random paths (0: one from the grid). At most `most` blocks (65,536, or 1,048,576 in app documents); past it the blocks get larger. |
+| 2 | `[sweep, ragged, jitter, sway]` | Seconds the front takes to cross the view (0: every block leaves at once). `ragged` bends the front with noise and `jitter` spreads single blocks, both as shares of the crossing. `sway` is a wobble in points that grows over a block's life. |
+| 3 | `[dx, dy]` or `[x, y, 1]` | The front's direction ([1, 0]: left to right), or its origin in points for a front that grows from that point. |
+| 4 | `[kick, floor, bx, by]` | The push in points per second in a random direction, at least `floor` (0…1) of it, plus `[bx, by]` times the push. From an origin, `bx` pushes outwards. |
+| 5 | `[wx, wy, spread, drag]` | Wind in points per second², varied by `spread` (0.8: 0.6…1.4 times). From an origin, `wx` blows outwards. With `drag` a block reaches the wind's speed divided by `drag` instead of speeding up for ever. |
+| 6 | `[shortest, longest, fade, ease]` | Life in seconds (0.5), random between the two. The block fades from `fade` (0…1) of its life to the end. With `ease` a block speeds up from rest over that many seconds. |
+| 7 | `[from, to, glow, until]` | The block's scale at the start and end of its life (1 and 1), and a brightening `glow` that fades by `until` of its life. |
+| 8 | `[specks, seconds]` | The share of blocks that only shrink and fade in place, within about `seconds`. |
+
+```loom
+state since = 0.0
+Image("card").frame(width: 280, height: 120).padding(60)
+    .layerEffect("scatter", [1], [0.8], [1, 0], [60, 0.5], [0, -240], [0.35, 0.75, 0.75, 0.35], animated: true, clock: ["since": since])
+```
+
+A block's path is a formula of the time, so a frame costs the same at any moment and a clock with `since` can start or skip anywhere. Swap the effect for nothing when the last block's life is over: the shader keeps asking for frames while it is shown.
 
 ## Shader clock and argument animation
 

@@ -149,7 +149,7 @@ pub(in crate::v2) struct Cache {
     path_key: Vec<u8>,
     outlines: Map<Vec<u8>, (Rc<slice::Outline>, bool)>,
     outline_key: Vec<u8>,
-    pub(super) retained_texts: Vec<Rc<[Glyph]>>,
+    pub(super) retained_texts: Vec<Text>,
 }
 
 // Pixels of new gradient bitmaps per frame, and the largest one cached.
@@ -1019,6 +1019,7 @@ pub(super) fn slices_key(path: &[u8], sigma: f32, area: Rect) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v2::list::Content;
 
     #[test]
     fn write_keys_match_owned_keys_and_reuse_buffer() {
@@ -1101,12 +1102,12 @@ mod tests {
         let opacity = 0.25f32.to_le_bytes();
         let mut quad = [0u8; 76];
         quad[72..].copy_from_slice(&1u32.to_le_bytes());
-        list.push(9, &[0; 12], None, None, None, None).unwrap();
+        list.push(9, &[0; 12], None, Content::Plain).unwrap();
         let mut alpha = [0u8; 12];
         alpha[8..].copy_from_slice(&opacity);
-        list.push(9, &alpha, None, None, None, None).unwrap();
-        list.push(3, &quad, Some(CornerCurve::Continuous), None, None, None).unwrap();
-        list.push(10, &[0; 8], None, None, None, None).unwrap();
+        list.push(9, &alpha, None, Content::Plain).unwrap();
+        list.push(3, &quad, Some(CornerCurve::Continuous), Content::Plain).unwrap();
+        list.push(10, &[0; 8], None, Content::Plain).unwrap();
         let items = Records::List(&list);
         let expected = [
             Record::leaf(9, &opacity),

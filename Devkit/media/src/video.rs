@@ -19,6 +19,7 @@ const MAX_CLIP_FRAMES: usize = 18_000;
 const MAX_TIMELINE: usize = 2 << 20;
 const MAX_SKIP: usize = 60;
 const MIN_SHOWN: usize = 16;
+const MAX_REORDERED: usize = 16;
 const DISCARDED: u32 = 4;
 const IDLE: Duration = Duration::from_secs(2);
 
@@ -170,13 +171,30 @@ pub(super) struct Clip {
 
 impl Clip {
     pub(super) fn render(&self, index: usize, starts: &[u64], out: &mut [u8]) -> Option<()> {
+        self.show(index, starts, out.len(), |pixels| {
+            out.copy_from_slice(pixels);
+        })
+    }
+
+    pub(super) fn take(&self, index: usize, starts: &[u64], bytes: usize) -> Option<Vec<u8>> {
+        self.show(index, starts, bytes, std::mem::take)
+    }
+
+    fn show<T>(
+        &self,
+        index: usize,
+        starts: &[u64],
+        bytes: usize,
+        hand: impl FnOnce(&mut Vec<u8>) -> T,
+    ) -> Option<T> {
         let mut seat = self.player.lock().ok()?;
-        let near = seat
-            .as_ref()
-            .is_some_and(|player| (player.next..=player.next + MAX_SKIP).contains(&(index + 1)));
+        let near = seat.as_ref().is_some_and(|player| {
+            let first = player.next + usize::from(player.pixels.is_empty());
+            (first..=player.next + MAX_SKIP).contains(&(index + 1))
+        });
         let mut player = match seat.take() {
             Some(player) if near => player,
-            _ => self.start(index, starts, out.len())?,
+            _ => self.start(index, starts, bytes)?,
         };
         while player.next <= index {
             player.pixels = player.frames.next()?;
@@ -185,10 +203,10 @@ impl Clip {
                 premultiply(&mut player.pixels);
             }
         }
-        out.copy_from_slice(&player.pixels);
+        let shown = hand(&mut player.pixels);
         player.used = Instant::now();
         *seat = Some(player);
-        Some(())
+        Some(shown)
     }
 
     fn start(&self, index: usize, starts: &[u64], bytes: usize) -> Option<Player> {
@@ -208,10 +226,14 @@ impl Clip {
         });
         seats.push(Arc::downgrade(&self.player));
         drop(seats);
-        let from = index
+        let seek = index
             .checked_sub(1)
-            .map(|before| self.first + starts[before].midpoint(starts[index]) as i64);
+            .map(|before| (starts[index.saturating_sub(MAX_REORDERED)], starts[before].midpoint(starts[index])));
+        let from = seek.map(|(from, _)| self.first + from as i64);
         let mut command = self.input.command(from, starts.len() - index);
+        if let Some((from, shown)) = seek {
+            command.args(["-ss", &format!("{}us", shown - from)]);
+        }
         command.args(["-f", "rawvideo", "pipe:1"]);
         Some(Player {
             frames: process::Frames::start(command, bytes)?,
@@ -603,6 +625,61 @@ mod tests {
         );
         assert_streams_like_whole("sample.mp4", "mov", "h264", &[3, 1, 4, 0]);
         assert_streams_like_whole("sample.webm", "matroska", "libvpx-vp9", &[3, 1, 4, 0]);
+    }
+
+    #[test]
+    fn a_taken_frame_is_the_rendered_one_and_can_be_shown_again() {
+        let open = || Media::open(include_bytes!("../fixtures/long.mp4")).unwrap();
+        let (taken, rendered) = (open(), open());
+        let mut out = vec![0; rendered.size.bytes];
+        for index in [0, 1, 2, 2, 40, 41, 300, 299, 659, 659, 0] {
+            let seconds = rendered.starts[index] as f64 / SECOND as f64;
+            rendered.render(seconds, &mut out).unwrap();
+            let pixels = taken.take(seconds).unwrap();
+            assert!(pixels == out, "{index}");
+            assert_eq!(pixels.capacity(), out.len());
+            let Source::Clip(clip) = &taken.source else {
+                unreachable!()
+            };
+            assert!(
+                clip.player
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .pixels
+                    .is_empty()
+            );
+            if index % 2 == 0 {
+                taken.render(seconds, &mut out).unwrap();
+                assert!(pixels == out, "{index}");
+            }
+        }
+        assert!(taken.take(f64::NAN).is_none());
+    }
+
+    #[test]
+    fn a_fragmented_clip_starts_before_a_key_frame_at_the_asked_frame() {
+        let mut command = process::command();
+        command
+            .args(["-i", "fixtures/long.mp4", "-c", "copy"])
+            .args(["-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"]);
+        let (data, _) = process::run(
+            command,
+            |output| read_bounded(output, MAX_OUTPUT),
+            |info| read_bounded(info, MAX_INFO),
+        )
+        .unwrap();
+        let whole = Media::open(include_bytes!("../fixtures/long.mp4")).unwrap();
+        let fragmented = Media::open(&data.unwrap()).unwrap();
+        assert_eq!(fragmented.starts, whole.starts);
+        let (mut expected, mut out) = (vec![0; whole.size.bytes], vec![0; whole.size.bytes]);
+        for index in [359, 119, 239, 118, 480, 121, 658] {
+            let seconds = whole.starts[index] as f64 / SECOND as f64;
+            whole.render(seconds, &mut expected).unwrap();
+            fragmented.render(seconds, &mut out).unwrap();
+            assert!(out == expected, "{index}");
+        }
     }
 
     #[test]
