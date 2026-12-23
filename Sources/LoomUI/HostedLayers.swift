@@ -219,7 +219,7 @@ extension Renderer {
         dataHostedLayers.remove(l)
     }
 
-    private func stopHosted(_ l: LoomLayer) {
+    func stopHosted(_ l: LoomLayer) {
         if let motion = l.hosted as? LoomHostedMotionLayer {
             motionHosts.remove(l)
             l.hostedSize = nil
