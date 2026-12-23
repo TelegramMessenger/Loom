@@ -60,6 +60,10 @@ struct LoomSwipeOption: Equatable {
         animationGroup = fields.animationGroup
     }
 
+    static func list(_ value: Value?, theme: LoomTheme) -> [LoomSwipeOption] {
+        LoomSwipeOptionFields.list(value).map { LoomSwipeOption($0, theme: theme) }
+    }
+
     var animationKey: String { animationGroup ?? id }
 }
 
