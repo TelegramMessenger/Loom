@@ -502,3 +502,33 @@ public extension CGRect {
         CGRect(x: floorToScreenPixels(origin.x), y: floorToScreenPixels(origin.y), width: floorToScreenPixels(width), height: floorToScreenPixels(height))
     }
 }
+
+struct LoomSwipeHeldEvent {
+    let event: NSEvent
+    let point: CGPoint
+}
+
+extension LoomSwipeButton {
+    static func dimmed(_ c: CGColor) -> CGColor {
+        let color = (NSColor(cgColor: c) ?? .black).usingColorSpace(.deviceRGB) ?? .black
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return NSColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
+    }
+}
+
+extension LoomView {
+    public func handleRevealScrollWheel(_ event: NSEvent, at point: CGPoint?) -> Bool {
+        revealScrollWheel(event, phase: LoomEventPhase(rawValue: event.phase.rawValue), momentum: LoomEventPhase(rawValue: event.momentumPhase.rawValue), at: point)
+    }
+
+    func revealScrollDelta(_ event: NSEvent) -> CGPoint { CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY) }
+
+    func heldRevealScroll(_ event: NSEvent, at point: CGPoint) -> LoomSwipeHeldEvent { LoomSwipeHeldEvent(event: event, point: point) }
+
+    func claimRevealScroll(_ event: NSEvent) { onClaimedRevealScroll?(event) }
+
+    func replayRevealScroll(_ held: LoomSwipeHeldEvent) { scrollWheelAfterReveal(held.event, at: held.point) }
+
+    func playRevealTurnHaptic() { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+}

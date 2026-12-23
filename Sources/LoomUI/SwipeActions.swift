@@ -1,5 +1,6 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 
 public struct LoomRevealIcon {
     let layer: CALayer
@@ -26,11 +27,6 @@ final class LoomSwipeDragSession {
         self.element = element
         self.width = width
     }
-}
-
-struct LoomSwipeHeldEvent {
-    let event: NSEvent
-    let point: CGPoint
 }
 
 extension LoomSwipeValue {
@@ -148,31 +144,6 @@ final class LoomSwipeButton {
         iconPlaying = playing
         animatedIcon.setPlaying(playing)
     }
-
-    static func dimmed(_ c: CGColor) -> CGColor {
-        let color = (NSColor(cgColor: c) ?? .black).usingColorSpace(.deviceRGB) ?? .black
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        return NSColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
-    }
-
-    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
-        let scale = max(1, scale)
-        let line = LoomCoreTextBackend.line(text, font: font, ink: color)
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let pw = max(1, Int(ceil(width * scale))), ph = max(1, Int(ceil((ascent + descent) * scale)))
-        let size = CGSize(width: CGFloat(pw) / scale, height: CGFloat(ph) / scale)
-        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(false)
-        ctx.setShouldSmoothFonts(false)
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.textPosition = CGPoint(x: 0, y: descent)
-        CTLineDraw(line, ctx)
-        return (ctx.makeImage(), size)
-    }
 }
 
 final class LoomSwipeSession {
@@ -214,7 +185,7 @@ final class LoomSwipeSession {
     var idlePending = false
     var idleDeadline: CFTimeInterval = 0
     private struct NativePlacement {
-        weak var view: NSView?
+        weak var view: LoomHost?
         var x: CGFloat
     }
     private var nativePlacements: [NativePlacement] = []
@@ -366,11 +337,11 @@ final class LoomSwipeSession {
         }
     }
 
-    func syncNativeViews(_ views: [NSView]) -> Bool {
+    func syncNativeViews(_ views: [LoomHost]) -> Bool {
         let changed = nativePlacements.count != views.count || zip(nativePlacements, views).contains { $0.view !== $1 }
         if changed {
             for placement in nativePlacements where !views.contains(where: { $0 === placement.view }) {
-                placement.view?.layer?.removeAnimation(forKey: Self.nativeAnimationKey)
+                placement.view?.appKitView?.layer?.removeAnimation(forKey: Self.nativeAnimationKey)
             }
         }
         let offset = row?.transform.m41 ?? 0
@@ -380,7 +351,7 @@ final class LoomSwipeSession {
 
     private func placeNativeViews(offset: CGFloat, animation: CAKeyframeAnimation? = nil) {
         for placement in nativePlacements {
-            guard let view = placement.view, view.superview != nil else { continue }
+            guard let view = placement.view?.appKitView, view.superview != nil else { continue }
             let origin = CGPoint(x: placement.x + offset, y: view.frame.minY)
             if view.frame.origin != origin { view.setFrameOrigin(origin) }
             if let animation, let layer = view.layer {
@@ -780,8 +751,8 @@ extension LoomView {
         }
         guard let s = revealSession, s.motion.state == .dragging else { return }
         let now = CACurrentMediaTime()
-        let turned = s.run.drag(to: translation, velocity: velocity, sampledAt: revealSampleClock(), now: now, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        if turned { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        let turned = s.run.drag(to: translation, velocity: velocity, sampledAt: revealSampleClock(), now: now, reduceMotion: LoomMotionPreferences.reduceMotion)
+        if turned { playRevealTurnHaptic() }
         settleReveal(s, now)
     }
 
@@ -793,7 +764,7 @@ extension LoomView {
         guard let s = revealSession, s.motion.state == .dragging else { return }
         let now = CACurrentMediaTime()
         s.tracking = false
-        let commit = s.run.lift(at: translation, velocity: velocity, sampledAt: revealSampleClock(), now: now, cancelled: cancelled, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let commit = s.run.lift(at: translation, velocity: velocity, sampledAt: revealSampleClock(), now: now, cancelled: cancelled, animated: !LoomMotionPreferences.reduceMotion)
         if commit, let option = s.primary, deliverReveal(s, option) { return }
         settleReveal(s, now)
     }
@@ -802,7 +773,7 @@ extension LoomView {
         closingReveals.append(s)
         guard s.motion.state != .filling else { return }
         s.pressed = nil
-        s.close(at: now, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        s.close(at: now, animated: !LoomMotionPreferences.reduceMotion)
         settleReveal(s, now)
     }
 
@@ -822,7 +793,7 @@ extension LoomView {
         if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
         guard let s = revealSession, s.motion.state != .filling else { return }
         let now = CACurrentMediaTime()
-        s.close(at: now, animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        s.close(at: now, animated: animated && !LoomMotionPreferences.reduceMotion)
         settleReveal(s, now)
     }
 
@@ -834,11 +805,11 @@ extension LoomView {
             DispatchQueue.main.asyncAfter(deadline: .now() + LoomSwipeRun.fillHold) {
                 guard let self = self, let s = s, self.isLiveReveal(s), s.motion.state == .filling else { return }
                 let now = CACurrentMediaTime()
-                s.close(at: now, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                s.close(at: now, animated: !LoomMotionPreferences.reduceMotion)
                 self.settleReveal(s, now)
             }
         }
-        s.run.fill(s.size.width, at: now, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        s.run.fill(s.size.width, at: now, animated: !LoomMotionPreferences.reduceMotion)
         settleReveal(s, now)
     }
 
@@ -916,7 +887,7 @@ extension LoomView {
         CATransaction.setDisableActions(true)
         b.highlight.removeAnimation(forKey: "opacity")
         b.highlight.opacity = on ? 1 : 0
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if !LoomMotionPreferences.reduceMotion {
             let a = CABasicAnimation(keyPath: "opacity")
             a.fromValue = from
             a.toValue = on ? 1 : 0
@@ -926,18 +897,6 @@ extension LoomView {
         }
         CATransaction.commit()
     }
-
-    public func handleRevealScrollWheel(_ event: NSEvent, at point: CGPoint?) -> Bool {
-        revealScrollWheel(event, phase: LoomEventPhase(rawValue: event.phase.rawValue), momentum: LoomEventPhase(rawValue: event.momentumPhase.rawValue), at: point)
-    }
-
-    func revealScrollDelta(_ event: NSEvent) -> CGPoint { CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY) }
-
-    func heldRevealScroll(_ event: NSEvent, at point: CGPoint) -> LoomSwipeHeldEvent { LoomSwipeHeldEvent(event: event, point: point) }
-
-    func claimRevealScroll(_ event: NSEvent) { onClaimedRevealScroll?(event) }
-
-    func replayRevealScroll(_ held: LoomSwipeHeldEvent) { scrollWheelAfterReveal(held.event, at: held.point) }
 
     func syncReveal() {
         if let s = revealSession { syncReveal(s) }
@@ -963,7 +922,7 @@ extension LoomView {
             if updated != s.options {
                 let now = CACurrentMediaTime()
                 s.catchUp(to: now)
-                s.replaceOptions(updated, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                s.replaceOptions(updated, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, animated: !LoomMotionPreferences.reduceMotion)
                 if s.closingAfterOptionsUpdate { closeReveal() } else { settleReveal(s, now) }
                 return
             }
@@ -982,8 +941,8 @@ extension LoomView {
         settleReveal(s, now)
     }
 
-    private func revealNativeViews(in element: Element) -> [NSView] {
-        var views: [NSView] = []
+    private func revealNativeViews(in element: Element) -> [LoomHost] {
+        var views: [LoomHost] = []
         func collect(_ element: Element) {
             if let view = nativeControl(for: element)?.view ?? textField(for: element), view.superview != nil {
                 view.wantsLayer = true
