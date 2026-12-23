@@ -1,31 +1,20 @@
-import AppKit
+import Foundation
+import LoomCoreAnimationCA
 
 enum LoomImageThumbnails {
     static let side = 24
     static let queue = DispatchQueue(label: "loom.image-thumbnails", qos: .utility)
 
     static func makeBatch(_ images: [CGImage]) -> [CGImage?] {
-        guard images.count > 1 else { return images.map(make) }
-        var thumbnails: [ObjectIdentifier: CGImage?] = [:]
-        return images.map { image in
-            let identity = ObjectIdentifier(image)
-            if let cached = thumbnails[identity] { return cached }
-            let thumbnail = make(image)
-            thumbnails[identity] = .some(thumbnail)
-            return thumbnail
-        }
+        LoomImageReleasePlan.reusingRepeats(images, make: make)
     }
 
     static func make(_ image: CGImage) -> CGImage? {
-        let width = image.width, height = image.height
-        guard width > 0, height > 0 else { return nil }
-        let factor = Swift.min(1, CGFloat(side) / CGFloat(Swift.max(width, height)))
-        let w = Swift.max(1, Int((CGFloat(width) * factor).rounded()))
-        let h = Swift.max(1, Int((CGFloat(height) * factor).rounded()))
-        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB,
+        guard let size = LoomImageReleasePlan.thumbnailSize(width: image.width, height: image.height, side: side) else { return nil }
+        guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
         return context.makeImage()
     }
 }
@@ -51,7 +40,7 @@ extension LoomView {
     }
 
     private func armImageRelease() {
-        guard imageReleaseTimer == nil, let delay = imageReleaseDelay, delay.isFinite, delay >= 0 else { return }
+        guard imageReleaseTimer == nil, let delay = LoomImageReleasePlan.validDelay(imageReleaseDelay) else { return }
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.imageReleaseTimerFired() }
         RunLoop.main.add(timer, forMode: .common)
         imageReleaseTimer = timer
@@ -60,8 +49,7 @@ extension LoomView {
     private func cancelImageRelease() {
         imageReleaseTimer?.invalidate()
         imageReleaseTimer = nil
-        imageReleaseGeneration &+= 1
-        pendingImageRelease = []
+        imageRelease.cancel()
     }
 
     private func imageReleaseTimerFired() {
@@ -72,12 +60,11 @@ extension LoomView {
 
     private func releaseImages() {
         var shown: [(layer: ImageLayer, image: CGImage)] = []
-        if let root = layer { collectReleasableImages(root, into: &shown) }
+        forEachImageLayer { layer in
+            if let contents = layer.releasableImage { shown.append((layer, contents)) }
+        }
         renderer.imagesReleased = true
-        imageReleaseGeneration &+= 1
-        pendingImageRelease = shown
-        guard !shown.isEmpty else { return }
-        let generation = imageReleaseGeneration
+        guard let generation = imageRelease.start(shown) else { return }
         let images = shown.map(\.image)
         let finish: ([CGImage?]) -> Void = { [weak self] thumbnails in self?.finishImageRelease(generation: generation, thumbnails: thumbnails) }
         LoomImageThumbnails.queue.async {
@@ -87,34 +74,26 @@ extension LoomView {
     }
 
     private func finishImageRelease(generation: Int, thumbnails: [CGImage?]) {
-        guard imageReleaseGeneration == generation, !showsImages else { return }
-        let shown = pendingImageRelease
-        pendingImageRelease = []
-        guard shown.count == thumbnails.count else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (entry, thumbnail) in zip(shown, thumbnails) { _ = entry.layer.releaseContents(showing: entry.image, thumbnail: thumbnail) }
-        CATransaction.commit()
+        guard let shown = imageRelease.finish(generation, thumbnails: thumbnails.count, showsImages: showsImages) else { return }
+        LoomLayerTransaction.still {
+            for (entry, thumbnail) in zip(shown, thumbnails) { _ = entry.layer.releaseContents(showing: entry.image, thumbnail: thumbnail) }
+        }
     }
 
     private func restoreImages() {
         renderer.imagesReleased = false
+        LoomLayerTransaction.still {
+            forEachImageLayer { $0.restoreContents() }
+        }
+    }
+
+    private func forEachImageLayer(_ body: (ImageLayer) -> Void) {
         guard let root = layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        restoreReleasedImages(root)
-        CATransaction.commit()
-    }
-
-    private func collectReleasableImages(_ layer: CALayer, into shown: inout [(layer: ImageLayer, image: CGImage)]) {
-        if let view = (layer.delegate as AnyObject?) as? LoomView, view !== self { return }
-        if let image = layer as? ImageLayer, image.imageRenderer === renderer, let contents = image.releasableImage { shown.append((image, contents)) }
-        layer.sublayers?.forEach { collectReleasableImages($0, into: &shown) }
-    }
-
-    private func restoreReleasedImages(_ layer: CALayer) {
-        if let view = (layer.delegate as AnyObject?) as? LoomView, view !== self { return }
-        if let image = layer as? ImageLayer, image.imageRenderer === renderer, image.released { image.restoreContents() }
-        layer.sublayers?.forEach { restoreReleasedImages($0) }
+        var remaining = [root]
+        while let next = remaining.popLast() {
+            if let view = (next.delegate as AnyObject?) as? LoomView, view !== self { continue }
+            if let image = next as? ImageLayer, image.imageRenderer === renderer { body(image) }
+            remaining.append(contentsOf: (next.sublayers ?? []).reversed())
+        }
     }
 }

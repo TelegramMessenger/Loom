@@ -156,8 +156,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         didSet { noteImageVisibility() }
     }
     var imageReleaseTimer: Timer?
-    var imageReleaseGeneration = 0
-    var pendingImageRelease: [(layer: ImageLayer, image: CGImage)] = []
+    var imageRelease = LoomImageReleaseCycle<(layer: ImageLayer, image: CGImage)>()
     public var passesThroughUnpainted = false
     public var hitTestRegions: [CGRect]?
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -7159,7 +7158,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let (e, local) = target { (e.renderObject as? ChartLayer)?.hover(at: local) }
         }
         if renderer.chartPreviews.count > 0, let p, let (e, local) = hit(runtime.root, p, { $0.kind == .chartPreview }), let l = e.renderObject as? ChartPreviewLayer, let cursor = l.cursor(at: local) {
-            cursor.set()
+            LoomView.cursor(named: cursor)?.set()
         }
     }
 }

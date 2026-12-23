@@ -1,5 +1,4 @@
 import Foundation
-import ImageIO
 import LoomAssetClient
 import LoomAssetWire
 import LoomCore
@@ -20,7 +19,7 @@ public final class LoomDemoCatalog {
     public static let shared = LoomDemoCatalog()
 
     public static var parsesInServices = false
-    public static var decodeImage: ((Data) -> CGImage?)?
+    public static var decodeImage: ((Data) -> LoomPixelImage?)?
 
     struct Manifest: Decodable {
         struct Page: Decodable {
@@ -328,7 +327,7 @@ public final class LoomDemoCatalog {
                 guard isSafe(path), let text = text(folder, path) else { return nil }
                 modules[module.import] = text
             }
-            var images: [String: CGImage] = [:]
+            var images: [String: LoomPixelImage] = [:]
             for (key, path) in entry.images ?? [:] {
                 guard isSafe(path), let data = bytes(folder, path, limit: maximumFileSize), let image = image(data) else { continue }
                 images[key] = image
@@ -337,12 +336,11 @@ public final class LoomDemoCatalog {
         }
     }
 
-    private static func image(_ data: Data) -> CGImage? {
+    private static func image(_ data: Data) -> LoomPixelImage? {
         if parsesInServices {
             return decodeImage?(data)
         }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        return LoomImageFile.decode(data)
     }
 
     private static func bytes(_ folder: URL, _ path: String, limit: Int) -> Data? {

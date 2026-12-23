@@ -5,8 +5,11 @@ import Foundation
 public typealias LoomShapedLine = CTLine
 public typealias LoomLineTruncation = CTLineTruncationType
 
-extension CTLine: LoomLineGeometry {
+extension CTLine: LoomLineGeometry, LoomFlowLine {
     private var runs: [CTRun] { CTLineGetGlyphRuns(self) as! [CTRun] }
+
+    public var flowWidth: CGFloat { LoomTypesetter.lineWidth(self) }
+    public var flowsRightToLeft: Bool { containsRightToLeft }
 
     package var characterRange: NSRange {
         let range = CTLineGetStringRange(self)
@@ -141,7 +144,10 @@ extension CTLine {
     }
 }
 
-extension LoomTypesetter.Breaker: LoomLineBreaking {
+extension LoomTypesetter.Breaker: LoomLineBreaking, LoomFlowBreaking {
+    public func line(at start: Int, count: Int) -> CTLine { line(at: start, count: count, offset: nil) }
+    public func rest(at start: Int) -> CTLine { rest(at: start, offset: nil) }
+
     public func truncated(_ line: CTLine, maxWidth: CGFloat, reserve: CGFloat, truncation: CTLineTruncationType,
                           token: () -> CTLine) -> (line: CTLine, truncated: Bool) {
         LoomTypesetter.truncate(line, maxWidth: maxWidth, reserve: reserve, truncation: truncation, token: token)

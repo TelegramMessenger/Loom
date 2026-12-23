@@ -97,6 +97,19 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(line.metrics.width, 104)
     }
 
+    func testReusedLineKeepsItsDirectionWhenWrappingResumes() {
+        let text = breaker("אבhello")
+        var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: 75)
+        flow.reuse([text.line(at: 0, count: 2)], next: 2)
+        flow.wrap(text, breakWidth: 75) { start, _, _ in
+            let line = text.rest(at: start)
+            return (line, line)
+        }
+        flow.align(.start, natural: true)
+        XCTAssertEqual(flow.lines.map(\.characterRange), [NSRange(location: 0, length: 2), NSRange(location: 2, length: 5)])
+        XCTAssertEqual(flow.origins, [CGPoint(x: 30, y: 13), CGPoint(x: 0, y: 29)])
+    }
+
     func testTheShaperCanChooseTheBreaks() {
         shaper.breaks = [3, 6]
         let breaker = breaker("abcdef")

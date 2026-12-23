@@ -247,21 +247,23 @@ public final class LoomLazyTextSearch {
         var count = 0
         func visit(_ element: Element) -> Bool {
             count += 1
-            guard count <= 2048 else { return false }
-            switch element.kind {
-            case .list, .hlist:
-                break
-            case .hscroll where !element.style.pager:
-                break
-            case .group, .bind, .conditional, .forEach, .vstack, .hstack, .zstack, .spacer, .rect, .circle, .divider, .text, .button, .svg, .slider, .radialProgress:
-                break
-            case .image, .media:
-                guard let width = element.style.width, let height = element.style.height, width.isFinite, height.isFinite else { return false }
-            default: return false
-            }
+            guard count <= LoomLazyTextFindSupport.maxSupportedNodes else { return false }
             let style = element.style
-            guard style.secretText.isEmpty, style.counter.isEmpty, style.roll == .null, !style.hasNonShapeEffects,
-                  style.keyframes == nil, !style.aboveNatives, !style.belowNatives else { return false }
+            guard LoomLazyTextFindSupport.supportsKind(
+                element.kind,
+                isPager: style.pager,
+                width: style.width.map { Double($0) },
+                height: style.height.map { Double($0) }
+            ) else { return false }
+            guard LoomLazyTextFindSupport.supportsStyle(
+                secretTextEmpty: style.secretText.isEmpty,
+                counterEmpty: style.counter.isEmpty,
+                rollIsNull: style.roll == .null,
+                hasNonShapeEffects: style.hasNonShapeEffects,
+                hasKeyframes: style.keyframes != nil,
+                aboveNatives: style.aboveNatives,
+                belowNatives: style.belowNatives
+            ) else { return false }
             if element.kind == .text, !style.spans.isNull {
                 let spans = LoomSpans.parse(style.spans)
                 guard spans.runs.allSatisfy({ $0.image == nil || projection.image?($0.image!) != nil }), LoomHostText.id(style.spans) == nil else { return false }

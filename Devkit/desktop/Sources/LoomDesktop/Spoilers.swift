@@ -52,7 +52,7 @@ final class Spoilers {
 }
 
 struct Dust {
-    private struct Random {
+    struct Random {
         private var state: UInt64
 
         init(_ seed: Int, _ number: Int) {
@@ -102,7 +102,7 @@ struct Dust {
         }
     }
 
-    private static func glow(_ age: Double) -> Double {
+    static func glow(_ age: Double) -> Double {
         age < 0.25 ? 0 : age < 0.5 ? (age - 0.25) * 4 : 1 - (age - 0.5) * 4
     }
 }

@@ -262,6 +262,44 @@ final class FloatingLayoutTests: XCTestCase {
         XCTAssertNil(mounted)
     }
 
+    func testMorphKeepsTheOriginalContainerUntilTheNextUpdate() throws {
+        let document = try LoomCompiler.compile("""
+        state shown = true
+        state boxWidth = 80
+        ZStack(alignment: .topLeading) {
+            if shown { Rect().fill(.accent).frame(width: boxWidth, height: 40).id("modal.container") }
+        }.fillWidth().fillHeight()
+        """)
+        let chrome = LoomDocumentModal.Chrome(document: document, state: [:], context: .init(theme: .light, localize: { $0 }))
+        let modal = LoomDocumentModalView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), chrome: chrome)
+        let host = modal.containerHost
+        let original = try XCTUnwrap(modal.containerElement)
+        XCTAssertTrue(host.superview === modal.loomView)
+        XCTAssertTrue(host.element === original)
+
+        modal.isMorphing = true
+        modal.set(["shown": .bool(false)])
+        XCTAssertNil(modal.containerElement)
+        XCTAssertTrue(host.superview === modal.loomView)
+        modal.set(["shown": .bool(true)])
+        let replacement = try XCTUnwrap(modal.containerElement)
+        XCTAssertFalse(replacement === original)
+        XCTAssertTrue(host.element === original)
+
+        modal.isMorphing = false
+        modal.set(["boxWidth": .int(120)])
+        XCTAssertTrue(host.element === replacement)
+        XCTAssertEqual(host.frame.width, 120)
+
+        modal.set(["shown": .bool(false)])
+        XCTAssertNil(host.superview)
+        XCTAssertTrue(modal.loomView.renderer.presentations.isEmpty)
+        modal.set(["shown": .bool(true)])
+        let restored = try XCTUnwrap(modal.containerElement)
+        XCTAssertTrue(host.superview === modal.loomView)
+        XCTAssertTrue(host.element === restored)
+    }
+
     func testPopoverExitIsIndependentOfOutsideClicks() throws {
         let source = try page(#"ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 20).id("target") }.fillWidth().fillHeight()"#)
         let window = host(source)
