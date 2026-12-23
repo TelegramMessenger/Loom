@@ -297,17 +297,18 @@ public enum LoomWallpaperGradient {
         if sameColors, sameSize, layer.phase == phase { return }
         if let previous = layer.phase, sameColors, sameSize, duration > 0.001 {
             let images = morph(size: size, colors: rgb, from: previous, to: phase, duration: duration)
-            layer.phase = phase
-            guard let last = images.last else { return }
-            layer.contents = last
-            let a = CAKeyframeAnimation(keyPath: "contents")
-            a.values = images
-            a.duration = duration
-            a.calculationMode = .linear
-            a.isRemovedOnCompletion = true
-            layer.removeAnimation(forKey: "contents")
-            layer.add(a, forKey: "contents")
-            return
+            if let last = images.last {
+                layer.phase = phase
+                layer.contents = last
+                let a = CAKeyframeAnimation(keyPath: "contents")
+                a.values = images
+                a.duration = duration
+                a.calculationMode = .linear
+                a.isRemovedOnCompletion = true
+                layer.removeAnimation(forKey: "contents")
+                layer.add(a, forKey: "contents")
+                return
+            }
         }
         layer.colors = rgb
         layer.pixelSize = size
