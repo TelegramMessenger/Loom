@@ -42,6 +42,7 @@ struct PageSwipe {
 
 extension Screen {
     func cancelScroll() {
+        endScrollGesture(.cancelled)
         scrollRouter.reset()
         endGlide()
         painter.swipes.lift(cancelled: true)
@@ -82,12 +83,44 @@ extension Screen {
         performScroll(action, on: e, at: local, dx: 0, dy: 0, precise: true, momentum: "ended")
     }
 
-    func performScroll(_ action: Int32, on e: Element, at local: CGPoint, dx: Double, dy: Double, precise: Bool, momentum: String = "") {
+    static var endsScrollAtRest: Bool = {
+        #if os(Linux)
+        return false
+        #else
+        return true
+        #endif
+    }()
+
+    func scrollView(_ found: Element?, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
+        if precise {
+            scrollPoint = p
+            cancelScrollEnd()
+            if Self.endsScrollAtRest {
+                cancelScrollEnd = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endScrollGesture(.ended) }
+            }
+        }
+        let wheelLineHeight = 40.0, unit = precise ? 1 : wheelLineHeight
+        return deliverScroll(precise ? scrollRoute.isResolved ? .changed : .began : [], to: found, at: p, dx: dx / unit, dy: dy / unit, precise: precise)
+    }
+
+    func endScrollGesture(_ phase: LoomEventPhase) {
+        for child in nested.values { child.endScrollGesture(phase) }
+        guard scrollRoute.isResolved else { return }
+        cancelScrollEnd()
+        _ = deliverScroll(phase, to: nil, at: scrollPoint, dx: 0, dy: 0, precise: true)
+    }
+
+    private func deliverScroll(_ phase: LoomEventPhase, to found: Element?, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
+        guard case let .delivers(delivery) = scrollRoute.route(phase: phase, momentum: [], find: { found }) else { return nil }
+        let e = delivery.element
+        guard fieldIsVisible(e), !e.style.disabled, let action = e.style.onScroll, let local = window(e).inverse?.apply(p) else { return nil }
+        performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: precise, phase: delivery.phase)
+        return e
+    }
+
+    func performScroll(_ action: Int32, on e: Element, at local: CGPoint, dx: Double, dy: Double, precise: Bool, phase: String = "", momentum: String = "") {
         painter.followsPointer = true
-        runtime.perform(action: action, on: e, arguments: [
-            .double(e.rightToLeft ? -dx : dx), .double(dy), .string(momentum.isEmpty && precise ? "changed" : ""), .bool(!momentum.isEmpty), .double(logicalX(local.x, in: e)), .double(Double(local.y)),
-            .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string(momentum),
-        ])
+        runtime.perform(action: action, on: e, arguments: LoomScrollRoute.arguments(for: e, dx: dx, dy: dy, at: CGPoint(x: logicalX(local.x, in: e), y: Double(local.y)), phase: phase, momentum: momentum, time: clock.now, precise: precise, modifiers: Self.modifiers(0)))
     }
 
     private func moveGlide(_ p: CGPoint, dx: Double, dy: Double) -> Bool {

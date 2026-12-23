@@ -71,6 +71,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private static var sessions: UInt32 = 0
     var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
+    var scrollRoute = LoomScrollRoute()
+    var scrollPoint = CGPoint.zero
+    var cancelScrollEnd: () -> Void = {}
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
     var slides: [ObjectIdentifier: Slide] = [:]
     var landed = false
@@ -681,6 +684,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func lift() -> Bool {
+        endScrollGesture(.ended)
         guard painter.swipes.tracks else { return liftScroll() }
         painter.swipes.lift()
         #if !os(macOS)
@@ -690,6 +694,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
+        if scrollRoute.isResolved, scrollPoint != p { endScrollGesture(.ended) }
         if !held {
             cancelReorder()
             releaseBar()
@@ -938,6 +943,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func exit(at point: CGPoint? = nil) {
         exitChild(at: point)
+        endScrollGesture(.cancelled)
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
@@ -1695,9 +1701,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if pointerChanged { hoverAfterScroll(p) }
             return true
         }
-        if let (e, local) = handler, let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
-            let wheelLineHeight = 40.0
-            performScroll(action, on: e, at: local, dx: precise ? dx : dx / wheelLineHeight, dy: precise ? dy : dy / wheelLineHeight, precise: precise)
+        let receiver = handler.flatMap { yieldsToScroll($0.element, at: p) ? nil : $0.element }
+        if let e = scrollView(receiver, at: p, dx: dx, dy: dy, precise: precise) {
             glideOwner = GlideOwner(e, .action)
             hoverAfterScroll(p)
             return true
