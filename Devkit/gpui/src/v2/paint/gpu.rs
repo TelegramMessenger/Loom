@@ -457,28 +457,21 @@ pub(super) fn backdrop(
     )
 }
 
-/// Paints opcode 4, 64 or 65 with a per-pixel shader. Returns false when the
-/// gradient has more stops than fit in the uniforms.
 pub(super) fn gradient(
     renderer: &mut MetalRenderer,
     scene: &mut Scene,
     state: State,
     item: &Record,
+    shape: Shape,
     uniforms: &mut Vec<f32>,
-) -> Result<bool> {
+) -> Result<()> {
     let p = item.p;
-    let count = word(p, 48) as usize;
-    if count > MAX_GPU_STOPS {
-        return Ok(false);
-    }
+    let stops = p[52..].as_chunks::<8>().0;
     let Shape {
         bounds,
         radii,
         curve,
-    } = state.shape(item);
-    if bounds.is_empty() || !bounds.intersects(&state.clip) || state.alpha <= 0. {
-        return Ok(true);
-    }
+    } = shape;
     uniforms.clear();
     uniforms.extend([
         item.op as f32,
@@ -492,19 +485,13 @@ pub(super) fn gradient(
         radii.top_right.0,
         radii.bottom_right.0,
         radii.bottom_left.0,
-        count as f32,
+        stops.len() as f32,
         curve as u32 as f32,
     ]);
-    for stop in p[52..].as_chunks::<8>().0 {
-        let [r, g, b, a] = word(stop, 4).to_be_bytes();
-        uniforms.extend([
-            scalar(stop, 0),
-            r as f32 / 255.,
-            g as f32 / 255.,
-            b as f32 / 255.,
-            a as f32 / 255.,
-        ]);
-    }
+    uniforms.extend(stops.iter().flat_map(|stop| {
+        let [r, g, b, a] = components(word(stop, 4));
+        [scalar(stop, 0), r, g, b, a]
+    }));
     renderer.paint_inputs(
         scene,
         CustomPass {
@@ -518,8 +505,7 @@ pub(super) fn gradient(
             vertex_count: 6,
         },
         [None, None],
-    )?;
-    Ok(true)
+    )
 }
 
 pub(super) fn ring(

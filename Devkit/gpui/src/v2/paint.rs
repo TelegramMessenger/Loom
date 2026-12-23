@@ -418,12 +418,13 @@ impl Painter<'_, '_> {
             state.sprite(scene, tile, shape, 1.);
             return Ok(());
         }
-        if !gpu::gradient(self.renderer, scene, state, item, &mut self.cache.uniforms)?
-            && item.op == 4
-        {
-            state.gradient(scene, item)?;
+        if force {
+            if item.op == 4 {
+                state.gradient(scene, item)?;
+            }
+            return Ok(());
         }
-        Ok(())
+        gpu::gradient(self.renderer, scene, state, item, shape, &mut self.cache.uniforms)
     }
 }
 
