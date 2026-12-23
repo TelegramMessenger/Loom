@@ -94,18 +94,23 @@ struct Budget {
 }
 
 impl Budget {
+    fn add_textures(&mut self, bytes: u64) -> Option<()> {
+        self.texture_bytes = self.texture_bytes.checked_add(bytes)?;
+        (self.texture_bytes <= MAX_TEXTURE_BYTES).then_some(())
+    }
+
     fn texture(&mut self, texture: &EffectTexture) -> Option<u64> {
         let [width, height] = texture.size.map(u64::from);
         let texels: u64 = (0..texture.mip_levels)
             .map(|mip| (width >> mip).max(1) * (height >> mip).max(1))
             .sum();
         let bytes = texels * u64::from(texture.format.bytes_per_texel());
-        self.texture_bytes += bytes;
-        (self.texture_bytes <= MAX_TEXTURE_BYTES).then_some(bytes)
+        self.add_textures(bytes)?;
+        Some(bytes)
     }
 
     fn steps(&mut self, count: usize) -> Option<()> {
-        self.steps += count;
+        self.steps = self.steps.checked_add(count)?;
         (self.steps <= MAX_TOTAL_STEPS).then_some(())
     }
 }
@@ -153,16 +158,21 @@ fn steps(
     count: usize,
     scope: &Scope,
     budget: &mut Budget,
+    mut used_slots: Option<&mut Vec<usize>>,
 ) -> Option<Vec<EffectStep>> {
     budget.steps(count)?;
     let mut steps = Vec::with_capacity(count);
     for _ in 0..count {
-        steps.push(step(reader, scope)?);
+        steps.push(step(reader, scope, used_slots.as_deref_mut())?);
     }
     Some(steps)
 }
 
-fn step(reader: &mut Reader, scope: &Scope) -> Option<EffectStep> {
+fn step(
+    reader: &mut Reader,
+    scope: &Scope,
+    used_slots: Option<&mut Vec<usize>>,
+) -> Option<EffectStep> {
     let kind = reader.word()?;
     let shader_number = reader.word()?;
     let entry = table::entry(shader_number, reader.word()?)?;
@@ -198,7 +208,7 @@ fn step(reader: &mut Reader, scope: &Scope) -> Option<EffectStep> {
             {
                 return None;
             }
-            let bindings = bindings(reader, scope, entry.slots, target, written)?;
+            let bindings = bindings(reader, scope, entry.slots, target, written, used_slots)?;
             Some(EffectStep::Compute {
                 shader,
                 entry: name,
@@ -233,7 +243,7 @@ fn step(reader: &mut Reader, scope: &Scope) -> Option<EffectStep> {
             {
                 return None;
             }
-            let bindings = bindings(reader, scope, entry.slots, target, written)?;
+            let bindings = bindings(reader, scope, entry.slots, target, written, used_slots)?;
             let vertices = first..first + count;
             Some(EffectStep::Draw {
                 shader,
@@ -269,13 +279,14 @@ fn bindings(
     slots: &[Slot],
     target: EffectTarget,
     written: Option<EffectFormat>,
+    mut used_slots: Option<&mut Vec<usize>>,
 ) -> Option<Vec<EffectBinding>> {
     if reader.count(MAX_BINDINGS, BINDING_BYTES)? != slots.len() {
         return None;
     }
     let mut bindings = Vec::with_capacity(slots.len());
     for &slot in slots {
-        let binding = binding(reader, scope, target)?;
+        let binding = binding(reader, scope, target, used_slots.as_deref_mut())?;
         let sampled = |format| slot == Slot::Loaded || format != EffectFormat::R32Float;
         let fits = match (slot, &binding) {
             (Slot::Sampled | Slot::Loaded, EffectBinding::Frame) => true,
@@ -300,7 +311,12 @@ fn bindings(
     Some(bindings)
 }
 
-fn binding(reader: &mut Reader, scope: &Scope, target: EffectTarget) -> Option<EffectBinding> {
+fn binding(
+    reader: &mut Reader,
+    scope: &Scope,
+    target: EffectTarget,
+    used_slots: Option<&mut Vec<usize>>,
+) -> Option<EffectBinding> {
     Some(match reader.word()? {
         0 if scope.image.is_none() => EffectBinding::Frame,
         1 => {
@@ -321,7 +337,16 @@ fn binding(reader: &mut Reader, scope: &Scope, target: EffectTarget) -> Option<E
             }
             EffectBinding::TextureMip(index, mip)
         }
-        3 => EffectBinding::Image(scope.images.get(reader.word()? as usize)?.clone()),
+        3 => {
+            let slot = reader.word()? as usize;
+            let image = scope.images.get(slot)?.clone();
+            if let Some(used_slots) = used_slots
+                && !used_slots.contains(&slot)
+            {
+                used_slots.push(slot);
+            }
+            EffectBinding::Image(image)
+        }
         4 => EffectBinding::LinearSampler,
         5 => {
             let values = reader.floats(MAX_UNIFORM)?;
@@ -366,9 +391,9 @@ fn blurs_within_limit(steps: &[EffectStep]) -> bool {
 
 struct Images<'a> {
     cache: &'a Cache,
-    decoded: Vec<Rc<EffectImage>>,
-    ids: Vec<u64>,
-    fresh: Vec<Fresh>,
+    decoded: &'a mut Vec<Rc<EffectImage>>,
+    ids: &'a mut Vec<u64>,
+    fresh: &'a mut Vec<Fresh>,
 }
 
 impl Images<'_> {
@@ -378,9 +403,21 @@ impl Images<'_> {
             return None;
         }
         let start = reader.at;
+        if let Some(cached) = self
+            .cache
+            .find_cached_steps(id, &reader.bytes[start..], self.decoded)
+        {
+            budget.add_textures(cached.texture_bytes)?;
+            budget.steps(cached.step_count)?;
+            reader.at = start + cached.definition_len;
+            self.ids.push(id);
+            self.decoded.push(cached.image);
+            return Some(());
+        }
+        let textures_before = budget.texture_bytes;
         let (description, texture_bytes) = texture(reader, budget)?;
-        let mut dependencies: Vec<Rc<EffectImage>> = Vec::new();
-        let (contents, definition) = match reader.word()? {
+        let mut dependency_slots = Vec::new();
+        let (contents, definition, total_texture_bytes, step_count) = match reader.word()? {
             0 => {
                 let length = reader.word()? as usize;
                 let expected = u64::from(description.size[0])
@@ -391,7 +428,7 @@ impl Images<'_> {
                 }
                 let pixels = reader.take(length)?;
                 let padding = reader.take(length.next_multiple_of(4) - length)?;
-                (Err(pixels), padding)
+                (Err(pixels), padding, 0, 0)
             }
             1 => {
                 let count = reader.count(MAX_TEXTURES, TEXTURE_BYTES)?;
@@ -399,29 +436,33 @@ impl Images<'_> {
                 let count = reader.count(MAX_STEPS, STEP_BYTES)?;
                 let scope = Scope {
                     textures: &textures,
-                    images: &self.decoded,
+                    images: self.decoded,
                     image: Some(description.format),
                 };
-                let steps = steps(reader, count, &scope, budget)?;
-                if !blurs_within_limit(&steps) {
+                let step_list = steps(reader, count, &scope, budget, Some(&mut dependency_slots))?;
+                if !blurs_within_limit(&step_list) {
                     return None;
                 }
-                for binding in steps.iter().flat_map(EffectStep::bindings) {
-                    if let EffectBinding::Image(image) = binding
-                        && !dependencies.iter().any(|known| Rc::ptr_eq(known, image))
-                    {
-                        dependencies.push(image.clone());
-                    }
-                }
-                (Ok((textures, steps)), &reader.bytes[start..reader.at])
+                let total_texture_bytes = budget.texture_bytes - textures_before;
+                let step_count = step_list.len();
+                (
+                    Ok((textures, step_list)),
+                    &reader.bytes[start..reader.at],
+                    total_texture_bytes,
+                    step_count,
+                )
             }
             _ => return None,
         };
         let cached = match &contents {
             Err(pixels) => self.cache.find_pixels(id, description, pixels, definition),
-            Ok(_) => self.cache.find_steps(id, definition, &dependencies),
+            Ok(_) => None,
         };
         let image = cached.unwrap_or_else(|| {
+            let dependencies = dependency_slots
+                .iter()
+                .map(|&slot| self.decoded[slot].clone())
+                .collect();
             let contents = match contents {
                 Err(pixels) => EffectContents::Pixels(pixels.to_vec()),
                 Ok((textures, steps)) => EffectContents::Steps { textures, steps },
@@ -434,6 +475,9 @@ impl Images<'_> {
                 id,
                 definition: definition.into(),
                 dependencies,
+                dependency_slots,
+                texture_bytes: total_texture_bytes,
+                step_count,
                 cost: (reader.at - start) as u64 + texture_bytes,
                 image: image.clone(),
             });
@@ -445,10 +489,13 @@ impl Images<'_> {
     }
 }
 
-pub fn decode(bytes: &[u8], cache: &mut Cache) -> Option<BackdropEffect> {
-    if bytes.len() > MAX_BYTES {
-        return None;
-    }
+fn decode_with(
+    bytes: &[u8],
+    cache: &Cache,
+    decoded: &mut Vec<Rc<EffectImage>>,
+    ids: &mut Vec<u64>,
+    fresh: &mut Vec<Fresh>,
+) -> Option<BackdropEffect> {
     let mut reader = Reader { bytes, at: 0 };
     if reader.word()? != MAGIC {
         return None;
@@ -467,34 +514,243 @@ pub fn decode(bytes: &[u8], cache: &mut Cache) -> Option<BackdropEffect> {
     let step_count = reader.fits(step_count as usize, MAX_STEPS, STEP_BYTES)?;
     let mut budget = Budget::default();
     let textures = textures(&mut reader, texture_count, &mut budget)?;
+    decoded.reserve(image_count.saturating_sub(decoded.len()));
+    ids.reserve(image_count.saturating_sub(ids.len()));
     let mut images = Images {
         cache,
-        decoded: Vec::with_capacity(image_count),
-        ids: Vec::with_capacity(image_count),
-        fresh: Vec::new(),
+        decoded,
+        ids,
+        fresh,
     };
     for _ in 0..image_count {
         images.read(&mut reader, &mut budget)?;
     }
-    let Images {
-        decoded,
-        ids,
-        fresh,
-        ..
-    } = images;
     let scope = Scope {
         textures: &textures,
-        images: &decoded,
+        images: decoded,
         image: None,
     };
-    let steps = steps(&mut reader, step_count, &scope, &mut budget)?;
+    let steps = steps(&mut reader, step_count, &scope, &mut budget, None)?;
     if reader.at != bytes.len() || !blurs_within_limit(&steps) {
         return None;
     }
-    cache.commit(&ids, fresh);
     Some(BackdropEffect {
         bounds: area,
         textures,
         steps,
     })
+}
+
+pub fn decode(bytes: &[u8], cache: &mut Cache) -> Option<BackdropEffect> {
+    if bytes.len() > MAX_BYTES {
+        return None;
+    }
+    let (mut decoded, mut ids, mut fresh) = cache.take_scratch();
+    let result = decode_with(bytes, cache, &mut decoded, &mut ids, &mut fresh);
+    if result.is_some() {
+        cache.commit(&ids, &mut fresh);
+    }
+    cache.restore_scratch(decoded, ids, fresh, MAX_IMAGES);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_words(out: &mut Vec<u8>, words: &[u32]) {
+        for &w in words {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+    }
+
+    fn push_floats(out: &mut Vec<u8>, values: &[f32]) {
+        for &v in values {
+            out.extend_from_slice(&v.to_bits().to_le_bytes());
+        }
+    }
+
+    fn push_uniform(out: &mut Vec<u8>, count: u32) {
+        push_words(out, &[5, count]);
+        out.resize(out.len() + count as usize * 4, 0);
+    }
+
+    fn push_compute(
+        out: &mut Vec<u8>,
+        entry: [u32; 2],
+        target: [u32; 3],
+        wg: [u32; 2],
+        bindings: &[Vec<u8>],
+    ) {
+        push_words(
+            out,
+            &[
+                0,
+                entry[0],
+                entry[1],
+                target[0],
+                target[1],
+                target[2],
+                wg[0],
+                wg[1],
+                bindings.len() as u32,
+            ],
+        );
+        for b in bindings {
+            out.extend_from_slice(b);
+        }
+    }
+
+    fn push_clear_image(out: &mut Vec<u8>, id: u32, side: u32, step_count: u32) {
+        push_words(out, &[id, 0, side, side, 1, 1, 1, 0, step_count]);
+        for _ in 0..step_count {
+            let mut u = Vec::new();
+            push_uniform(&mut u, 16);
+            push_compute(
+                out,
+                [6, 18],
+                [2, 0, 0],
+                [1, 1],
+                &[u, 7u32.to_le_bytes().to_vec()],
+            );
+        }
+    }
+
+    fn push_border_image(out: &mut Vec<u8>, id: u32, dep_slot: u32) {
+        push_words(out, &[id, 0, 8, 8, 1, 1, 1, 0, 1]);
+        let mut u = Vec::new();
+        push_uniform(&mut u, 16);
+        let mut dep = Vec::new();
+        push_words(&mut dep, &[3, dep_slot]);
+        push_compute(
+            out,
+            [6, 20],
+            [2, 0, 0],
+            [1, 1],
+            &[u, 7u32.to_le_bytes().to_vec(), dep],
+        );
+    }
+
+    fn push_draw_image(out: &mut Vec<u8>, slot: u32) {
+        push_words(out, &[1, 7, 22, 0, 0, 0, 1, 0, 3, 1]);
+        push_floats(out, &[0., 0., 8., 8.]);
+        push_words(out, &[3, 0, 3, slot]);
+        push_uniform(out, 4);
+    }
+
+    fn dependency_program(pixel_value: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_words(&mut out, &[MAGIC]);
+        push_floats(&mut out, &[0., 0., 64., 64.]);
+        push_words(&mut out, &[0, 4, 3]);
+        push_words(&mut out, &[10, 0, 2, 3, 3, 1, 0, 6]);
+        out.extend_from_slice(&[pixel_value, 2, 3, 4, 5, 6, 0, 0]);
+        push_clear_image(&mut out, 20, 8, 2);
+        push_border_image(&mut out, 30, 0);
+        push_border_image(&mut out, 40, 2);
+        push_draw_image(&mut out, 1);
+        push_draw_image(&mut out, 2);
+        push_draw_image(&mut out, 3);
+        out
+    }
+
+    fn step_image(effect: &BackdropEffect, index: usize) -> Rc<EffectImage> {
+        match &effect.steps[index].bindings()[1] {
+            EffectBinding::Image(image) => image.clone(),
+            _ => panic!("expected image binding"),
+        }
+    }
+
+    #[test]
+    fn cached_steps_fast_path_reuses_images_scratch_and_invalidates_on_dependency_change() {
+        let mut cache = Cache::default();
+        let first_bytes = dependency_program(1);
+        let first = decode(&first_bytes, &mut cache).unwrap();
+        let caps_after_first = cache.scratch_capacities();
+        assert!(caps_after_first.0 >= 4 && caps_after_first.1 >= 4 && caps_after_first.2 >= 4);
+        assert!(caps_after_first.0 <= MAX_IMAGES && caps_after_first.1 <= MAX_IMAGES);
+
+        let second = decode(&first_bytes, &mut cache).unwrap();
+        assert_eq!(cache.scratch_capacities(), caps_after_first);
+        assert!(Rc::ptr_eq(&step_image(&first, 0), &step_image(&second, 0)));
+        assert!(Rc::ptr_eq(&step_image(&first, 1), &step_image(&second, 1)));
+        assert!(Rc::ptr_eq(&step_image(&first, 2), &step_image(&second, 2)));
+
+        let mut trailing = first_bytes.clone();
+        trailing.push(0);
+        assert!(decode(&trailing, &mut cache).is_none());
+        assert_eq!(cache.scratch_capacities(), caps_after_first);
+
+        let changed = decode(&dependency_program(9), &mut cache).unwrap();
+        assert!(Rc::ptr_eq(&step_image(&first, 0), &step_image(&changed, 0)));
+        assert!(!Rc::ptr_eq(&step_image(&first, 1), &step_image(&changed, 1)));
+        assert!(!Rc::ptr_eq(&step_image(&first, 2), &step_image(&changed, 2)));
+
+        let rebuilt = decode(&dependency_program(9), &mut cache).unwrap();
+        assert!(Rc::ptr_eq(&step_image(&changed, 1), &step_image(&rebuilt, 1)));
+        assert!(Rc::ptr_eq(&step_image(&changed, 2), &step_image(&rebuilt, 2)));
+    }
+
+    #[test]
+    fn cached_steps_fast_path_enforces_texture_and_step_budgets() {
+        let mut cache = Cache::default();
+        let mut many_steps = Vec::new();
+        push_words(&mut many_steps, &[MAGIC]);
+        push_floats(&mut many_steps, &[0., 0., 64., 64.]);
+        push_words(&mut many_steps, &[0, 4, 0]);
+        for id in 1..=4 {
+            push_clear_image(&mut many_steps, id, 8, MAX_STEPS as u32);
+        }
+        assert!(decode(&many_steps, &mut cache).is_some());
+        assert!(decode(&many_steps, &mut cache).is_some());
+
+        let mut over_steps = Vec::new();
+        push_words(&mut over_steps, &[MAGIC]);
+        push_floats(&mut over_steps, &[0., 0., 64., 64.]);
+        push_words(&mut over_steps, &[0, 4, 1]);
+        for id in 1..=4 {
+            push_clear_image(&mut over_steps, id, 8, MAX_STEPS as u32);
+        }
+        push_draw_image(&mut over_steps, 0);
+        assert!(decode(&over_steps, &mut cache).is_none());
+
+        let mut tex_cache = Cache::default();
+        let mut big_image = Vec::new();
+        push_words(&mut big_image, &[MAGIC]);
+        push_floats(&mut big_image, &[0., 0., 64., 64.]);
+        push_words(&mut big_image, &[0, 1, 0]);
+        push_words(&mut big_image, &[50, 0, 8192, 8192, 1, 1, 1, 2]);
+        push_words(&mut big_image, &[8192, 8192, 1, 1, 8192, 8192, 1, 1, 0]);
+        assert!(decode(&big_image, &mut tex_cache).is_none());
+
+        let mut medium_image = Vec::new();
+        push_words(&mut medium_image, &[MAGIC]);
+        push_floats(&mut medium_image, &[0., 0., 64., 64.]);
+        push_words(&mut medium_image, &[0, 1, 0]);
+        push_words(&mut medium_image, &[51, 0, 4096, 4096, 1, 1, 1, 1]);
+        push_words(&mut medium_image, &[4096, 4096, 1, 1, 0]);
+        assert!(decode(&medium_image, &mut tex_cache).is_some());
+
+        let mut exact_textures = Vec::new();
+        push_words(&mut exact_textures, &[MAGIC]);
+        push_floats(&mut exact_textures, &[0., 0., 64., 64.]);
+        push_words(&mut exact_textures, &[6, 1, 0]);
+        for _ in 0..6 {
+            push_words(&mut exact_textures, &[4096, 4096, 1, 1]);
+        }
+        push_words(&mut exact_textures, &[51, 0, 4096, 4096, 1, 1, 1, 1]);
+        push_words(&mut exact_textures, &[4096, 4096, 1, 1, 0]);
+        assert!(decode(&exact_textures, &mut tex_cache).is_some());
+
+        let mut over_textures = Vec::new();
+        push_words(&mut over_textures, &[MAGIC]);
+        push_floats(&mut over_textures, &[0., 0., 64., 64.]);
+        push_words(&mut over_textures, &[7, 1, 0]);
+        for _ in 0..7 {
+            push_words(&mut over_textures, &[4096, 4096, 1, 1]);
+        }
+        push_words(&mut over_textures, &[51, 0, 4096, 4096, 1, 1, 1, 1]);
+        push_words(&mut over_textures, &[4096, 4096, 1, 1, 0]);
+        assert!(decode(&over_textures, &mut tex_cache).is_none());
+    }
 }

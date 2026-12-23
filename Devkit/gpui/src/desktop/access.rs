@@ -412,7 +412,11 @@ fn perform((id, part): (u64, u32), code: u32, value: f64, text: &str) {
     let Some(perform) = PERFORM.get() else {
         return;
     };
-    let Ok(text) = char_p::Box::try_from(text.replace('\0', "")) else {
+    if text.is_empty() {
+        perform(id, part, code, value, char_p::Ref::from(c"").into());
+        return;
+    }
+    let Some(text) = super::field::sanitized_c_box(text) else {
         return;
     };
     perform(id, part, code, value, text.as_ref().into());
@@ -848,5 +852,22 @@ mod tests {
         });
         assert!(changed());
         surface::recycle();
+    }
+
+    #[test]
+    fn perform_handles_empty_clean_and_nul_text() {
+        thread_local! {
+            static CALLS: RefCell<Vec<(u64, u32, u32)>> = RefCell::default();
+        }
+        extern "C" fn capture(id: u64, part: u32, code: u32, _: f64, _: char_p::Raw) {
+            CALLS.with_borrow_mut(|calls| calls.push((id, part, code)));
+        }
+        let previous = PERFORM.replace(Some(capture));
+        CALLS.with_borrow_mut(Vec::clear);
+        perform((1, 2), 3, 0., "");
+        perform((4, 5), 6, 0., "plain");
+        perform((7, 8), 9, 0., "a\0b");
+        PERFORM.set(previous);
+        assert_eq!(CALLS.take(), vec![(1, 2, 3), (4, 5, 6), (7, 8, 9)]);
     }
 }

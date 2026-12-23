@@ -8,8 +8,18 @@ pub struct Fresh {
     pub id: u64,
     pub definition: Box<[u8]>,
     pub dependencies: Vec<Rc<EffectImage>>,
+    pub dependency_slots: Vec<usize>,
+    pub texture_bytes: u64,
+    pub step_count: usize,
     pub cost: u64,
     pub image: Rc<EffectImage>,
+}
+
+pub struct CachedSteps {
+    pub image: Rc<EffectImage>,
+    pub definition_len: usize,
+    pub texture_bytes: u64,
+    pub step_count: usize,
 }
 
 struct Kept {
@@ -22,6 +32,9 @@ pub struct Cache {
     entries: HashMap<u64, Kept>,
     cost: u64,
     tick: u64,
+    decoded: Vec<Rc<EffectImage>>,
+    ids: Vec<u64>,
+    fresh: Vec<Fresh>,
 }
 
 impl Cache {
@@ -40,26 +53,71 @@ impl Cache {
             .then(|| kept.image.clone())
     }
 
-    pub fn find_steps(
+    pub fn find_cached_steps(
         &self,
         id: u64,
-        definition: &[u8],
-        dependencies: &[Rc<EffectImage>],
-    ) -> Option<Rc<EffectImage>> {
+        remaining: &[u8],
+        decoded: &[Rc<EffectImage>],
+    ) -> Option<CachedSteps> {
         let kept = &self.entries.get(&id)?.fresh;
-        let same = *kept.definition == *definition
-            && kept.dependencies.len() == dependencies.len()
-            && kept
-                .dependencies
-                .iter()
-                .zip(dependencies)
-                .all(|(a, b)| Rc::ptr_eq(a, b));
-        same.then(|| kept.image.clone())
+        if !matches!(kept.image.contents, EffectContents::Steps { .. }) {
+            return None;
+        }
+        if !remaining.starts_with(&kept.definition) {
+            return None;
+        }
+        let same_deps = kept
+            .dependency_slots
+            .iter()
+            .zip(&kept.dependencies)
+            .all(|(&slot, expected)| {
+                decoded
+                    .get(slot)
+                    .is_some_and(|actual| Rc::ptr_eq(actual, expected))
+            });
+        same_deps.then(|| CachedSteps {
+            image: kept.image.clone(),
+            definition_len: kept.definition.len(),
+            texture_bytes: kept.texture_bytes,
+            step_count: kept.step_count,
+        })
     }
 
-    pub fn commit(&mut self, used: &[u64], fresh: Vec<Fresh>) {
+    pub fn take_scratch(&mut self) -> (Vec<Rc<EffectImage>>, Vec<u64>, Vec<Fresh>) {
+        (
+            std::mem::take(&mut self.decoded),
+            std::mem::take(&mut self.ids),
+            std::mem::take(&mut self.fresh),
+        )
+    }
+
+    pub fn restore_scratch(
+        &mut self,
+        mut decoded: Vec<Rc<EffectImage>>,
+        mut ids: Vec<u64>,
+        mut fresh: Vec<Fresh>,
+        max_len: usize,
+    ) {
+        decoded.clear();
+        if decoded.capacity() > max_len {
+            decoded.shrink_to(max_len);
+        }
+        ids.clear();
+        if ids.capacity() > max_len {
+            ids.shrink_to(max_len);
+        }
+        fresh.clear();
+        if fresh.capacity() > max_len {
+            fresh.shrink_to(max_len);
+        }
+        self.decoded = decoded;
+        self.ids = ids;
+        self.fresh = fresh;
+    }
+
+    pub fn commit(&mut self, used: &[u64], fresh: &mut Vec<Fresh>) {
         self.tick += 1;
-        for entry in fresh {
+        for entry in fresh.drain(..) {
             self.remove(entry.id);
             if entry.cost <= MAX_COST {
                 self.cost += entry.cost;
@@ -94,6 +152,15 @@ impl Cache {
         if let Some(kept) = self.entries.remove(&id) {
             self.cost -= kept.fresh.cost;
         }
+    }
+
+    #[cfg(test)]
+    pub fn scratch_capacities(&self) -> (usize, usize, usize) {
+        (
+            self.decoded.capacity(),
+            self.ids.capacity(),
+            self.fresh.capacity(),
+        )
     }
 
     #[cfg(test)]
