@@ -2072,13 +2072,18 @@ final class Screen: LoomRuntimeDelegate {
             focus(e)
             if let field = painter.field { edited(field) { $0.select(0..<$0.length); $0.replace(with: value.isFinite ? String(value) : text) } }
         case .named:
-            let names = Access.names(e), swipes = Access.swipes(e)
-            guard let index = Int(exactly: value), node.names.indices.contains(index), names + swipes.map(\.title) == node.names else { return }
+            let names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
+            guard let index = Int(exactly: value), node.names.indices.contains(index), names + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
             if names.indices.contains(index) {
                 guard let named = s.onAccessibilityAction else { return }
                 runtime.perform(action: named, on: e, arguments: [.int(index)], directInput: true)
-            } else if let action = s.onReveal {
+            } else if swipes.indices.contains(index - names.count) {
+                guard let action = s.onReveal else { return }
                 runtime.perform(action: action, on: e, arguments: [.string(swipes[index - names.count].id)], directInput: true)
+            } else {
+                let step = charts[index - names.count - swipes.count].step
+                if case let .series(series) = step { return toggleSeries(e, series, alone: false) }
+                if let range = ChartState.of(e).range(after: step) { choose(range, in: e) }
             }
         case .reveal: break
         }
