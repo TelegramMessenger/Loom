@@ -4833,7 +4833,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let name = LoomPlugins.keyName(event)
         if down {
             if focusTakesKey(name) { keyDown(with: event) }
-            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)]) }
+            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifierFlags), .bool(event.isARepeat)]) }
         } else {
             _ = handle("keyUp", [.string(name)])
         }
