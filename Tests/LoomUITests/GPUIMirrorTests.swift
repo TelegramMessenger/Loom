@@ -370,6 +370,26 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.quads.map(\.shadow), Array(repeating: GPUIShadow(x: 0, y: 4, blur: 0, color: blue), count: 2))
     }
 
+    func testDelayedReplicasKeepTheirZPosition() {
+        mirror.hook = GPUIMirror().hook
+        let group = CAReplicatorLayer()
+        group.delegate = LoomActionlessDelegate.shared
+        group.frame = rect(0, 0, 100, 40)
+        group.instanceCount = 3
+        group.instanceDelay = 0.1
+        root.addSublayer(group)
+        let raised = box(10, 10, 20, 20, blue, in: group)
+        raised.zPosition = 1
+        let pulse = basic("opacity", 1, 1)
+        pulse.duration = 1000
+        raised.add(pulse, forKey: "pulse")
+        box(20, 10, 20, 20, red, in: group)
+        for _ in 0 ..< 2 {
+            record()
+            XCTAssertEqual(sink.quads.map(\.fill), [red, blue, red, blue, red, blue])
+        }
+    }
+
     func testShadow() {
         let layer = box(10, 10, 40, 40, red)
         layer.shadowOpacity = 0.5
