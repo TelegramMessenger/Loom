@@ -54,7 +54,7 @@ final class TextKerningTests: XCTestCase {
         }
         let plain = width(["text": .string("code"), "color": .string("accent")])
         let marked = width(["text": .string("code"), "color": .string("accent"), "background": .string("accent")])
-        XCTAssertEqual(marked - plain, TextBox.codePad)
+        XCTAssertEqual(marked - plain, LoomBackgroundFigure.plainPadding)
     }
 
     func testKerningTruncatesWithAKernedEllipsisAndChangesTheKey() throws {

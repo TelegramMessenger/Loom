@@ -83,7 +83,7 @@ final class StreamingLineTests: XCTestCase {
         let line = try XCTUnwrap(box.lines.first)
         var names: [String] = []
         for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-            let font = try XCTUnwrap(loomRunFont(run))
+            let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont
             let name = "\(CTFontCopyPostScriptName(font)) \(CTFontGetSize(font))"
             let range = CTRunGetStringRange(run)
             for i in range.location..<range.location + range.length where box.string.character(at: i) == 32 {
