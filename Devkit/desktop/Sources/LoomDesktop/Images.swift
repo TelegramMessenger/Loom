@@ -70,6 +70,8 @@ final class Images {
         return made
     }
 
+    static func isSymbol(_ name: String) -> Bool { !name.isEmpty && name.utf8.allSatisfy { 97...122 ~= $0 || 48...57 ~= $0 || $0 == 46 } }
+
     private func load(_ name: String) -> Art? {
         if let file = lookup(name) { return .bitmap(open(file), scale: 1) }
         guard let folder else { return nil }

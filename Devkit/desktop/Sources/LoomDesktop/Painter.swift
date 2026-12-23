@@ -748,6 +748,10 @@ final class Painter {
                 tint = palette.ink(s.hoverTint) ?? tint
             }
         }
+        if case let .record(symbol) = s.symbol, Images.isSymbol(name), images.art(name) == nil {
+            name = symbol["fallback"]?.asString ?? ""
+            tint = tint ?? palette.ink(e.effectiveForeground, "accent")
+        }
         return ShownContent.Face(name: name, tint: tint)
     }
 
