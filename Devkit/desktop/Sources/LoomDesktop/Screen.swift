@@ -2516,6 +2516,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
     var openMenu: EditMenu? { painter.menu }
+    var closingMenu: EditMenu? { painter.closingMenu }
     var enclosing: Screen? { parent }
     var viewport: CGSize { size }
     var nestedScreens: [Screen] { Array(nested.values) }

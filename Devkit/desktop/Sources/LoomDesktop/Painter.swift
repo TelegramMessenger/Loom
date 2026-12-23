@@ -40,7 +40,12 @@ final class Painter {
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
-    var menu: EditMenu?
+    var menu: EditMenu? {
+        didSet {
+            if menu == nil, oldValue != nil { closingMenu = oldValue }
+        }
+    }
+    var closingMenu: EditMenu?
     weak var leftPress: Element?
     var fades = PressFades()
     var hostMenu: HostMenu?
@@ -115,7 +120,7 @@ final class Painter {
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
-        if let menu { paint(menu, on: canvas) }
+        editMenus(on: canvas)
         if let hostMenu { paint(hostMenu, over: root, on: canvas) }
         glass.end()
         return wake
