@@ -2,6 +2,8 @@ use crate::gpu::{DrawTiming, Gpu, InstanceData, SIDE};
 use std::cell::RefCell;
 use tiny_skia::{FillRule, LineCap, LineJoin, Mask, PathBuilder, Stroke, StrokeDash, Transform};
 
+const TILE: usize = 64;
+
 type Rect = [f32; 4];
 
 #[derive(Default)]
@@ -133,12 +135,42 @@ impl Stage {
         let y = (b.top() * k).max(t).floor();
         let w = ((b.right() * k).min(r).ceil() - x) as u32;
         let h = ((b.bottom() * k).min(bottom).ceil() - y) as u32;
-        if w > SIDE as u32 || h > SIDE as u32 {
-            return;
-        }
         if let Some(mut mask) = Mask::new(w, h) {
             mask.fill_path(&path, rule, true, Transform::from_row(k, 0., 0., k, -x, -y));
-            self.mask([x, y, w as f32, h as f32], ink, mask.data());
+            if w <= SIDE as u32 && h <= SIDE as u32 {
+                self.mask([x, y, w as f32, h as f32], ink, mask.data());
+            } else {
+                self.tiles([x, y], [w as usize, h as usize], ink, mask.data());
+            }
+        }
+    }
+    fn tiles(&mut self, origin: [f32; 2], size: [usize; 2], ink: Rect, data: &[u8]) {
+        for top in (0..size[1]).step_by(TILE) {
+            for left in (0..size[0]).step_by(TILE) {
+                let w = TILE.min(size[0] - left);
+                let h = TILE.min(size[1] - top);
+                let tile: Vec<u8> = data
+                    .chunks_exact(size[0])
+                    .skip(top)
+                    .take(h)
+                    .flat_map(|row| row[left..left + w].iter().copied())
+                    .collect();
+                let rect = [origin[0] + left as f32, origin[1] + top as f32, w as f32, h as f32];
+                if tile.iter().all(|&coverage| coverage == 255) {
+                    self.items.push([
+                        rect,
+                        self.clip(),
+                        ink,
+                        ink,
+                        [0.; 4],
+                        [0.; 4],
+                        [0.; 4],
+                        self.screen(-1., 0.),
+                    ]);
+                } else if tile.iter().any(|&coverage| coverage > 0) {
+                    self.mask(rect, ink, &tile);
+                }
+            }
         }
     }
 }
