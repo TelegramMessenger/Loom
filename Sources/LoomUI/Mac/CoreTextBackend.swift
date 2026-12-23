@@ -1047,8 +1047,8 @@ extension LoomCoreTextBackend {
         CFAttributedStringGetAttributes(NSAttributedString(string: " ", attributes: fields), 0, nil)
     }
 
-    static func richLabel(_ rich: LoomRichText, _ k: TextKey, _ style: Style, _ baseFont: LoomFont, theme: LoomTheme, scale: CGFloat) -> (label: Label, backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat, pill: Bool)], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
-        var backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat, pill: Bool)] = []
+    static func richLabel(_ rich: LoomRichText, _ k: TextKey, _ style: Style, _ baseFont: LoomFont, theme: LoomTheme, scale: CGFloat) -> (label: Label, backgrounds: [LoomSpanBackground<CGColor>], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
+        var backgrounds: [LoomSpanBackground<CGColor>] = []
         var backgroundInks: [ColorRef] = []
         var inks: [TextInk] = []
         var hiddenBackground = false
@@ -1115,10 +1115,11 @@ extension LoomCoreTextBackend {
             if run.underline { out.addAttribute(LoomCoreTextBackend.underlineKey, value: true, range: run.range) }
             if let bg = run.background, !bg.isLiteral, (theme.colorOrNil(bg)?.alpha ?? 0) == 0 { hiddenBackground = true }
             if let bg = run.background, let color = theme.colorOrNil(bg), color.alpha > 0 {
-                let pad = run.backgroundPadding.map { CGFloat($0) } ?? (run.pill ? TextBox.pillPad : TextBox.codePad)
-                backgrounds.append((run.range, color, CTFontGetAscent(font), CTFontGetDescent(font), run.badge, run.block, pad, run.pill))
+                let background = LoomSpanBackground(run, range: run.range, color: color, ascent: CTFontGetAscent(font), descent: CTFontGetDescent(font))
+                let pad = background.textGap
+                backgrounds.append(background)
                 backgroundInks.append(bg)
-                if run.badge || run.block || run.pill || pad == 0 { continue }
+                if pad == 0 { continue }
                 let last = out.mutableString.rangeOfComposedCharacterSequence(at: NSMaxRange(run.range) - 1)
                 out.addAttribute(.kern, value: CGFloat(run.kern ?? 0) + pad, range: last)
                 if run.location > 0 {
