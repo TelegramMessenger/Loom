@@ -37,7 +37,7 @@ struct GLTFInstances {
         scale = J.index(attributes["SCALE"])
     }
 
-    func transforms(store: GLTFStore, world: GLTFBakeTransform) throws -> [GLTFBakeTransform] {
+    func transforms(store: GLTFStore, world: GM4) throws -> [GM4] {
         let translations = try translation.map { try store.floats($0, [.vec3], what: "instance TRANSLATION") }
         let rotations = try rotation.map { try store.floats($0, [.vec4], what: "instance ROTATION") }
         let scales = try scale.map { try store.floats($0, [.vec3], what: "instance SCALE") }
@@ -52,9 +52,9 @@ struct GLTFInstances {
                 guard abs(length - 1) <= 0.01 else { throw GLTFError.malformed("instance \(i) rotation is not a unit quaternion") }
                 r /= length
             }
-            let transform = world.matrix * GLTFMath.tqs(t, r, s)
+            let transform = world * GLTFMath.tqs(t, r, s)
             guard GLTFMath.isFinite(transform) else { throw GLTFError.malformed("instance \(i) transform is not finite") }
-            return (transform, world.orientation * GLTFMath.orientation(s))
+            return transform
         }
     }
 }
