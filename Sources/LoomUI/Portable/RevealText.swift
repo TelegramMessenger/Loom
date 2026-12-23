@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 struct RevealTextLine {
     let range: NSRange
@@ -7,9 +8,23 @@ struct RevealTextLine {
     let leading: CGFloat
 }
 
-enum RevealTextWidth {
+enum RevealTextWidth: Equatable {
     case advance(CGFloat)
     case spans([ClosedRange<CGFloat>])
+}
+
+extension LoomLineGeometry {
+    func revealLine(origin: CGPoint) -> RevealTextLine {
+        let metrics = self.metrics
+        return RevealTextLine(range: characterRange, origin: origin, descent: metrics.descent, leading: metrics.leading)
+    }
+
+    func revealWidth(shown: NSRange, skipsTokens: Bool) -> RevealTextWidth {
+        if containsRightToLeft {
+            return .spans(runSpans(shown, skipsTokens: skipsTokens))
+        }
+        return .advance(caret(at: NSMaxRange(shown)).primary)
+    }
 }
 
 protocol RevealTextBackend {

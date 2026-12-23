@@ -81,6 +81,34 @@ final class TextLineGeometryTests: XCTestCase {
         XCTAssertFalse(content("abc").breaker().line(at: 0, count: 3).mixesDirections)
     }
 
+    func testRevealMeasuresTheLineAndUsesTheAbsoluteEndOfTheShownRange() {
+        let line = content("ab\ncdef").breaker().line(at: 3, count: 4)
+        let origin = CGPoint(x: 8, y: 24)
+        let info = line.revealLine(origin: origin)
+        XCTAssertEqual(info.range, NSRange(location: 3, length: 4))
+        XCTAssertEqual(info.origin, origin)
+        XCTAssertEqual(info.descent, -font.descender)
+        XCTAssertEqual(info.leading, font.leading)
+        XCTAssertEqual(line.revealWidth(shown: NSRange(location: 3, length: 2), skipsTokens: false), .advance(20))
+    }
+
+    func testRevealUsesVisualSpansForRightToLeftAndMixedLines() {
+        let rtl = content("\u{05D0}\u{05D1}\u{05D2}").breaker().rest(at: 0)
+        XCTAssertEqual(rtl.revealWidth(shown: NSRange(location: 0, length: 1), skipsTokens: false), .spans([20 ... 30]))
+        let mixed = content("ab\u{05D0}\u{05D1}\u{05D2}").breaker().rest(at: 0)
+        XCTAssertEqual(mixed.revealWidth(shown: NSRange(location: 0, length: 3), skipsTokens: false), .spans([0 ... 20, 40 ... 50]))
+    }
+
+    func testRightToLeftRevealCanExcludeTheTruncationToken() {
+        let content = content("\u{05D0}\u{05D1}\u{05D2}\u{05D3}")
+        let line = content.breaker().rest(at: 0).truncated(maxWidth: 30, reserve: 0, truncation: .end) {
+            content.mark("\u{2026}", font: font, color: LoomColor.fallbackInk)
+        }.line
+        let shown = NSRange(location: 0, length: 2)
+        XCTAssertEqual(line.revealWidth(shown: shown, skipsTokens: true), .spans([10 ... 30]))
+        XCTAssertEqual(line.revealWidth(shown: shown, skipsTokens: false), .spans([0 ... 30]))
+    }
+
     func testAnEllipsisIsLeftOutOfTheSpans() {
         let content = content("abcdefg")
         let line = content.breaker().line(at: 0, count: 7).truncated(maxWidth: 30, reserve: 0, truncation: .end) {
