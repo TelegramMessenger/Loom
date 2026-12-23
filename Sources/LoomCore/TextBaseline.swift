@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(AppKit) && canImport(CoreText)
-import AppKit
-import CoreText
 
 public enum LoomTextBaseline {
     private struct Key: Hashable {
@@ -19,10 +16,10 @@ public enum LoomTextBaseline {
     }
 
     public static func lineHeight(_ font: LoomFont) -> CGFloat {
-        floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+        font.baselineLineHeight
     }
 
-    public static func capHeight(_ font: LoomFont) -> CGFloat { CTFontGetCapHeight(font) }
+    public static func capHeight(_ font: LoomFont) -> CGFloat { font.baselineCapHeight }
 
     public static func first(_ font: LoomFont) -> CGFloat {
         let height = lineHeight(font)
@@ -31,34 +28,35 @@ public enum LoomTextBaseline {
     }
 
     public static func keepsSystemPlacement(_ font: LoomFont) -> Bool {
-        font.fontName.hasPrefix(".") || CTFontGetSymbolicTraits(font).contains(.traitMonoSpace) || CTFontGetCapHeight(font) <= 0
+        font.fontName.hasPrefix(".") || font.isMonospaced || font.baselineCapHeight <= 0
     }
 
     public static func lift(_ font: LoomFont, lineHeight: CGFloat, spacing: CGFloat) -> CGFloat {
-        if keepsSystemPlacement(font) { return 0 }
+        guard LoomFont.hasNativeBaselineReference, !keepsSystemPlacement(font) else { return 0 }
         let key = Key(name: font.fontName, size: font.pointSize, lineHeight: lineHeight, spacing: spacing)
         lock.lock()
         let known = lifts[key]
         lock.unlock()
         if let known { return known }
-        let system = LoomFont.systemFont(ofSize: font.pointSize)
-        let systemHeight = LoomTextBaseline.lineHeight(system)
-        let systemSpacing = spacing == LoomTextBaseline.spacing(lineHeight: lineHeight) ? LoomTextBaseline.spacing(lineHeight: systemHeight) : spacing
-        let systemCapCentre = systemHeight - systemSpacing * 2 - CTFontGetCapHeight(system) / 2 - (systemHeight + systemSpacing) / 2
-        let baseline = ((lineHeight + spacing) / 2 + systemCapCentre + CTFontGetCapHeight(font) / 2).rounded()
-        let value = baseline - (lineHeight - spacing * 2)
+        guard let system = font.baselineReferenceFont else { return 0 }
+        let value = alignedLift(font, lineHeight: lineHeight, spacing: spacing, matching: system)
         lock.lock()
         if lifts.count > 256 { lifts.removeAll(keepingCapacity: true) }
         lifts[key] = value
         lock.unlock()
         return value
     }
+
+    public static func lift(_ font: LoomFont, lineHeight: CGFloat, spacing: CGFloat, matching reference: LoomFont) -> CGFloat {
+        if keepsSystemPlacement(font) { return 0 }
+        return alignedLift(font, lineHeight: lineHeight, spacing: spacing, matching: reference)
+    }
+
+    private static func alignedLift(_ font: LoomFont, lineHeight: CGFloat, spacing: CGFloat, matching reference: LoomFont) -> CGFloat {
+        let systemHeight = LoomTextBaseline.lineHeight(reference)
+        let systemSpacing = spacing == LoomTextBaseline.spacing(lineHeight: lineHeight) ? LoomTextBaseline.spacing(lineHeight: systemHeight) : spacing
+        let systemCapCentre = systemHeight - systemSpacing * 2 - capHeight(reference) / 2 - (systemHeight + systemSpacing) / 2
+        let baseline = ((lineHeight + spacing) / 2 + systemCapCentre + capHeight(font) / 2).rounded()
+        return baseline - (lineHeight - spacing * 2)
+    }
 }
-#else
-public enum LoomTextBaseline {
-    public static func spacing(lineHeight: CGFloat) -> CGFloat { floor(lineHeight * 0.12) }
-    public static func lineHeight(_ font: LoomFont) -> CGFloat { floor(font.ascender - font.descender) }
-    public static func capHeight(_ font: LoomFont) -> CGFloat { font.capHeight }
-    public static func lift(_ font: LoomFont, lineHeight: CGFloat, spacing: CGFloat) -> CGFloat { 0 }
-}
-#endif
