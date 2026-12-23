@@ -16,23 +16,31 @@ fn pack(frame: &[Word], before: Option<&[Word]>, limit: usize) -> Option<Box<[Wo
     while at < frame.len() && packed.len() + at - copied < limit {
         let rest = &frame[at..];
         let kept = match before {
-            Some(before) => rest
-                .iter()
-                .zip(&before[at..])
-                .take_while(|(a, b)| a == b)
-                .count(),
-            None => rest.iter().take_while(|&&word| word == [0; 4]).count(),
+            Some(before)
+                if rest.len() >= 2 && rest[0] == before[at] && rest[1] == before[at + 1] =>
+            {
+                2 + rest[2..]
+                    .iter()
+                    .zip(&before[at + 2..])
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            }
+            None if rest.len() >= 2 && rest[0] == [0; 4] && rest[1] == [0; 4] => {
+                2 + rest[2..].iter().take_while(|&&word| word == [0; 4]).count()
+            }
+            _ => 0,
         };
-        let equal = || rest.iter().take_while(|&&word| word == rest[0]).count();
         let (kind, count) = if kept > 1 {
             (KEEP, kept)
+        } else if rest.len() >= 3 && rest[0] == rest[1] && rest[0] == rest[2] {
+            (
+                FILL,
+                3 + rest[3..].iter().take_while(|&&word| word == rest[0]).count(),
+            )
         } else {
-            (FILL, equal())
-        };
-        if count < 3 && kind == FILL {
             at += 1;
             continue;
-        }
+        };
         if copied < at {
             packed.push(head(COPY, at - copied));
             packed.extend_from_slice(&frame[copied..at]);
