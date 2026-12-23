@@ -117,6 +117,20 @@ public enum LoomFieldCommand: Equatable {
 }
 
 extension LoomView {
+    func moveActions(for e: Element) -> [NSAccessibilityCustomAction] {
+        guard let (group, actions) = reorderActions(for: e) else { return [] }
+        return actions.map { action in
+            NSAccessibilityCustomAction(name: action.name, handler: { [weak self, weak group] in
+                guard let self, let group else { return false }
+                return self.accessibilityMove(group, by: action.offset)
+            })
+        }
+    }
+
+    func postReorderLayoutChange() {
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
     func makeChildDocumentHost(drawsOutsideFrame: Bool) -> LoomHost {
         let view = NSView()
         frame = view.bounds
