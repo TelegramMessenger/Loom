@@ -3148,6 +3148,7 @@ dependencies = [
  "unicode-bidi",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "windows 0.62.2",
  "windows-collections",
  "windows-future",
