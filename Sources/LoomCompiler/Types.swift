@@ -350,6 +350,7 @@ extension Codegen {
         case (.named("int"), .named("double")), (.named("int"), .named("number")), (.named("double"), .named("number")): return true
         case let (.list(a), .list(b)), let (.optional(a), .optional(b)): return compatible(a, with: b)
         case let (.dictionary(ak, av), .dictionary(bk, bv)): return compatible(ak, with: bk) && compatible(av, with: bv)
+        case let (a, .optional(b)): return a == .null || compatible(a, with: b)
         default: return false
         }
     }
