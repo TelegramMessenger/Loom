@@ -4610,12 +4610,6 @@ public final class LoomRuntime {
         }
     }
 
-    private func isInTree(_ element: Element) -> Bool {
-        var top = element
-        while let parent = top.parent { top = parent }
-        return top === root
-    }
-
     public func flush() -> UpdateResult {
         guard !isPreparingLazyRowResource else { return UpdateResult() }
         stats.flushes += 1
