@@ -391,7 +391,7 @@ final class PieChartLayer: LoomLayer {
             current.text.bounds = CGRect(origin: .zero, size: line.labelSize)
             current.text.contents = PieChartText.image(line, size: line.labelSize, color: CGColor(gray: 0, alpha: 1), scale: scale, space: rasterSpace)
             if let material = LoomMaterialTemplates.material("window") {
-                current.material.configure(key: LoomMaterialKey(material: material.rawValue, dark: model.dark), tint: tint)
+                current.material.configure(key: LoomMaterialKey(material: material, dark: model.dark), tint: tint)
             }
         }
         current.bounds.size = metrics.size
