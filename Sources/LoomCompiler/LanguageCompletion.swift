@@ -178,6 +178,10 @@ struct DocumentSymbols {
                 case .ident:
                     endOff = tokens[idx].end
                     idx += 1
+                    if idx + 1 < tokens.count, tokens[idx].kind == .symbol("."), case .ident = tokens[idx + 1].kind {
+                        endOff = tokens[idx + 1].end
+                        idx += 2
+                    }
                     if bracketDepth == 0 {
                         if idx < tokens.count, tokens[idx].kind == .symbol("?") {
                             endOff = tokens[idx].end
@@ -192,11 +196,11 @@ struct DocumentSymbols {
             return (LoomTokenScan.trimmedSlice(in: ns, start: startOff, end: endOff) ?? "", idx)
         }
 
-        var asyncFunctionBodies = Set<Int>()
+        var functionBodies = Set<Int>()
 
         func classifyBrace(at braceIndex: Int) -> (CursorScope, [(String, String?, NSRange)]) {
             let parentScope = openFrames.last?.scope ?? .topLevel
-            if parentScope == .action || asyncFunctionBodies.contains(braceIndex) { return (.action, []) }
+            if parentScope == .action || functionBodies.contains(braceIndex) { return (.action, []) }
             var j = braceIndex - 1
             var pendingParams: [(String, String?, NSRange)] = []
             if j >= 0 && tokens[j].kind == .symbol(")") {
@@ -268,7 +272,7 @@ struct DocumentSymbols {
                             }
                             k += 1
                         }
-                        return (.view, pendingParams)
+                        return (.action, pendingParams)
                     }
                 }
                 return (.view, [])
@@ -439,8 +443,8 @@ struct DocumentSymbols {
                     j = nextJ
                 }
                 functions.append(FunctionInfo(name: name, params: params, returnType: retType, isAsync: isAsync, range: nameRange))
-                if isAsync, j < tokens.count, tokens[j].kind == .symbol("{") {
-                    asyncFunctionBodies.insert(j)
+                if j < tokens.count, tokens[j].kind == .symbol("{") {
+                    functionBodies.insert(j)
                     let bodyStart = tokens[j].loc.offset
                     for (name, type, range) in parameterLocals {
                         locals.append(LocalInfo(name: name, typeName: type, range: range, scopeStart: bodyStart, scopeEnd: ns.length))

@@ -327,6 +327,67 @@ final class CompilerSymbolScanTests: XCTestCase {
         XCTAssertEqual(nestedSymbols.scope(at: nestedNS.range(of: "Box").location), .scene3D)
     }
 
+    func testFunctionBodiesCompleteLikeEventHandlers() {
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        func labels(in declaration: String, typing text: String) -> [String] {
+            let start = "import scroll\nimport time\nstate unread = 3\n\(declaration) {\n    unread = 0\n    \(text)"
+            let source = start + "\n}\nVStack { Text(str(unread)) }"
+            return LoomCompletion.complete(source, cursor: start.utf16.count, data: data).items.map(\.label).filter { $0 != "jumpToBottom" }
+        }
+        let handler = "on jumpToBottom()"
+        XCTAssertEqual(labels(in: handler, typing: "scroll.to"), ["to", "toOffset"])
+        XCTAssertEqual(labels(in: handler, typing: "await time."), ["sleep"])
+        let statements = Set(labels(in: handler, typing: ""))
+        XCTAssertTrue(statements.isSuperset(of: ["unread", "scroll", "after", "emit", "withAnimation", "return", "if", "for"]))
+        XCTAssertTrue(statements.isDisjoint(with: ["VStack", "component", "state", "import"]))
+        for declaration in ["func jumpToBottom()", "func jumpToBottom() -> bool", "async func jumpToBottom()"] {
+            for text in ["", "e", "scroll.", "scroll.to", "unread.", "await ", "await time.", "if unread > 0 { scroll."] {
+                XCTAssertEqual(labels(in: declaration, typing: text), labels(in: handler, typing: text), "\(declaration) { \(text)")
+            }
+        }
+    }
+
+    func testFunctionBelowAnUnclosedBlockKeepsParametersAndActions() {
+        let start = "VStack {\n    Text(\"Chat\")\nfunc open(chat) {\n    "
+        let labels = LoomCompletion.complete(start + "\n}", cursor: start.utf16.count, data: LoomCompletionData()).items.map(\.label)
+        XCTAssertEqual(labels.first, "chat")
+        XCTAssertTrue(labels.contains("emit"))
+        XCTAssertFalse(labels.contains("VStack"))
+    }
+
+    func testHoverFindsParametersOfFunctionsWithReturnTypes() throws {
+        let source = """
+        import kit from "./kit.loom"
+        func join(first: string, last: kit.Name?) -> kit.Name {
+            return kit.name(first + " ", last)
+        }
+        """
+        let text = source as NSString
+        for (reference, declaration, signature) in [("first +", "first:", "let first: string"), ("last)", "last:", "let last: kit.Name?")] {
+            let use = text.range(of: reference).location
+            let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: use, data: LoomCompletionData()))
+            XCTAssertEqual(hover.doc.signature, signature)
+            XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: text.range(of: declaration).location, length: hover.range.length)))
+        }
+    }
+
+    func testActionsSuggestFunctionsAndConstantsOfModules() {
+        let modules: LoomModuleResolver = { path, _ in
+            LoomModuleSource(id: path, text: "component Tile { Text(1) }\nlet longest = 3\nfunc shorten(text) = slice(text, 0, longest)")
+        }
+        var data = LoomCompletionData()
+        data.moduleResolver = modules
+        for declaration in ["on rename(text)", "func rename(text)"] {
+            let start = "import kit from \"./kit.loom\"\nimport \"./parts.loom\"\nstate title = \"\"\n\(declaration) {\n    title = "
+            let source = start + "shorten(text) + kit.shorten(text) + str(longest)\n}\nText(title)"
+            XCTAssertNoThrow(try LoomCompiler.compile(source, modules: modules), declaration)
+            let labels = Set(LoomCompletion.complete(source, cursor: start.utf16.count, data: data).items.map(\.label))
+            XCTAssertTrue(labels.isSuperset(of: ["kit", "shorten", "longest"]), declaration)
+            XCTAssertFalse(labels.contains("Tile"), declaration)
+        }
+    }
+
     func testIncrementalCompletionTokensMatchFreshLexingThroughEdits() throws {
         let editedTails = [
             "    Text(val)\n}",
