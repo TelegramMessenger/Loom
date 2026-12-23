@@ -6,10 +6,8 @@ final class VectorPrepared {
     let clipPaths: [CGPath?]
     let clipEvenOdd: [Bool]
     let gradients: [CGGradient?]
-    let layerable: Bool
-    let cost: Int
+    let layering: VectorLayerPolicy
     let bytes: Int
-    let gradientPaint: Bool
 
     init(_ c: VectorContent) {
         var paths: [CGPath?] = []
@@ -21,10 +19,9 @@ final class VectorPrepared {
         }
         var clipPaths: [CGPath?] = []
         var clipEvenOdd: [Bool] = []
-        var layerable = true
+        var layering = VectorLayerPolicy(c)
         for k in c.clips {
             let shapes = c.clipNodes[Int(k.start)..<Int(k.end)]
-            if !k.userSpace { layerable = false }
             if shapes.count == 1, let n = shapes.first {
                 var t = c.transform(n.transform)
                 clipPaths.append(LoomVectorRender.path(c, n).copy(using: &t))
@@ -42,42 +39,20 @@ final class VectorPrepared {
                     let m = (union?.mutableCopy()) ?? CGMutablePath()
                     m.addPath(p)
                     union = m
-                    layerable = false
+                    layering.layerable = false
                 }
             }
             clipPaths.append(union ?? CGMutablePath())
             clipEvenOdd.append(false)
         }
         var gradients: [CGGradient?] = []
-        for g in c.gradients {
-            gradients.append(LoomVectorRender.gradient(g.offsets, g.colors))
-            if g.spread != 0 { layerable = false }
-            if g.radial, g.coords[0] != g.coords[3] || g.coords[1] != g.coords[4] || g.coords[5] != 0 { layerable = false }
-        }
-        var cost = 0
-        var gradientPaint = false
-        for n in c.nodes {
-            if n.group {
-                cost += (n.opacity < 1 || n.clip >= 0 ? 1 : 0) + (n.clip >= 0 ? 1 : 0)
-                continue
-            }
-            for p in [n.fill, n.stroke] {
-                switch p {
-                case .none: break
-                case .gradient: cost += 3; gradientPaint = true
-                default: cost += 1
-                }
-            }
-            if n.clip >= 0 { cost += 2 }
-        }
+        for g in c.gradients { gradients.append(LoomVectorRender.gradient(g.offsets, g.colors)) }
         self.paths = paths
         self.clipPaths = clipPaths
         self.clipEvenOdd = clipEvenOdd
         self.gradients = gradients
-        self.layerable = layerable
-        self.cost = cost
+        self.layering = layering
         self.bytes = bytes
-        self.gradientPaint = gradientPaint
     }
 }
 
@@ -92,7 +67,6 @@ struct VectorRasterKey: Hashable {
 enum LoomVectorRender {
     static let cache = LoomImageCache<VectorRasterKey>(byteLimit: 32 << 20, countLimit: 512)
     static let srgb = LoomRasterSpace.sRGB
-    static let layerBudget = 24
 
     static func prepared(_ v: LoomVector) -> VectorPrepared {
         if let p = v.renderCache as? VectorPrepared { return p }
@@ -379,8 +353,7 @@ enum LoomVectorRender {
 }
 
 final class LoomVectorLayer: CALayer {
-    var builtKey: VectorRasterKey?
-    var builtStyle = ""
+    var drawn = VectorDrawnState<VectorRasterKey>()
     var builtLayers = false
     var strokeLayers: [CAShapeLayer] = []
     var layerCount = 0
@@ -616,13 +589,11 @@ extension Renderer {
         let prepared = LoomVectorRender.prepared(v)
         let current = theme.color(e.effectiveForeground, default: "text")
         let tint = theme.colorOrNil(s.tint)
-        let animated = s.stroke != .null || s.dash != .null || !s.lineCap.isEmpty || !s.lineJoin.isEmpty
-        let forced: Bool? = s.rasterize == .null ? nil : s.rasterize.isTruthy
-        var layers = prepared.layerable && (forced == false || (forced == nil && (animated || (prepared.cost <= LoomVectorRender.layerBudget && !prepared.gradientPaint))))
+        var layers = prepared.layering.usesLayers(s)
         let key = VectorRasterKey(digest: v.digest, width: Int((l.bounds.width * scale).rounded(.up)), height: Int((l.bounds.height * scale).rounded(.up)), current: LoomVectorRender.rgba(current), tint: tint.map(LoomVectorRender.rgba) ?? 1)
-        let style = animated ? "\(s.lineCap)|\(s.lineJoin)|\(s.dash)" : ""
         if layers {
-            if sizeChanged || host.builtKey != key || !host.builtLayers || host.builtStyle != style {
+            let style = VectorLayerPolicy.strokeStyle(s)
+            if host.drawn.rebuildsLayers(for: key, strokeStyle: style, shown: host.builtLayers, resized: sizeChanged) {
                 host.clear()
                 host.contents = nil
                 var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)
@@ -631,8 +602,7 @@ extension Renderer {
                     host.masksToBounds = !host.bounds.insetBy(dx: -0.01, dy: -0.01).contains(b.ink)
                     host.strokeLayers = b.strokes
                     host.layerCount = b.count
-                    host.builtKey = key
-                    host.builtStyle = style
+                    host.drawn.showLayers(for: key, strokeStyle: style)
                 } else {
                     host.clear()
                     layers = false
@@ -642,11 +612,11 @@ extension Renderer {
         }
         if !layers {
             if host.builtLayers { host.clear() }
-            if host.builtKey != key || host.contents == nil {
+            if host.drawn.redrawsBitmap(for: key, shown: host.contents != nil) {
                 host.contentsScale = scale
                 host.contentsGravity = .resize
                 host.contents = LoomVectorRender.raster(v, size: host.bounds.size, scale: scale, current: current, tint: tint)
-                host.builtKey = key
+                host.drawn.showBitmap(for: key)
             }
         }
     }
