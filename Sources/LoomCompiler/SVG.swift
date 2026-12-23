@@ -41,6 +41,7 @@ final class XMLElement {
     let name: String
     var attrs: [String: String]
     var children: [XMLElement] = []
+    weak var parent: XMLElement?
     var text = ""
 
     init(name: String, attrs: [String: String]) {
@@ -169,7 +170,10 @@ struct XMLReader {
                 elements += 1
                 guard elements <= maxElements else { throw SVGError(message: "more than \(maxElements) elements") }
                 let e = XMLElement(name: n, attrs: attrs)
-                if let parent = stack.last { parent.children.append(e) }
+                if let parent = stack.last {
+                    e.parent = parent
+                    parent.children.append(e)
+                }
                 if !closed {
                     stack.append(e)
                     guard stack.count <= maxDepth else { throw SVGError(message: "elements nested deeper than \(maxDepth)") }
@@ -497,6 +501,11 @@ struct SVGBuilder {
         if p["mask"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
         if p["marker-start"] != nil || p["marker-mid"] != nil || p["marker-end"] != nil || p["marker"] != nil { warn("markers are not supported and are ignored") }
         return s
+    }
+
+    mutating func inheritedStyle(_ e: XMLElement) -> SVGStyle {
+        let parentStyle = e.parent.map { inheritedStyle($0) } ?? SVGStyle()
+        return inherit(parentStyle, props(e))
     }
 
     mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint {
@@ -1213,7 +1222,7 @@ struct SVGBuilder {
         k.userSpace = userSpace
         k.transform = addTransform(SVGBuilder.transform(target.attrs["transform"]))
         k.start = Int32(c.clipNodes.count)
-        let base = inherit(SVGStyle(), props(target))
+        let base = inheritedStyle(target)
         let outer = viewport
         defer { viewport = outer }
         if !userSpace { viewport = CGSize(width: 1, height: 1) }

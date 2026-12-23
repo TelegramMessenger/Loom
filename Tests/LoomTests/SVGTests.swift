@@ -152,6 +152,21 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.clipNodes.map(\.evenOdd), [true])
     }
 
+    func testClipPathInheritsTheFillRuleOfItsAncestors() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 90 90" style="fill-rule:evenodd;clip-rule:evenodd">
+          <defs>
+            <clipPath id="ring"><path d="M0 0h90v90H0zM30 30h30v30H30z"/></clipPath>
+            <g clip-rule="nonzero"><clipPath id="solid"><path d="M0 0h90v90H0zM30 30h30v30H30z"/></clipPath></g>
+          </defs>
+          <rect width="90" height="90" clip-path="url(#ring)"/>
+          <g clip-rule="evenodd"><rect width="90" height="90" clip-path="url(#solid)"/></g>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.clip), [0, 1])
+        XCTAssertEqual(c.clipNodes.map(\.evenOdd), [true, false])
+    }
+
     func testBoundingBoxClipPercentagesAreFractionsOfTheBox() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">
