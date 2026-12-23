@@ -70,6 +70,7 @@ final class Painter {
     var timeEntry: TimeEntry?
     var stepChoice: StepChoice?
     var toggleDrag: ToggleDrag?
+    var toggleChoices: [ObjectIdentifier: LoomToggleChoice] = [:]
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -1199,9 +1200,18 @@ final class Painter {
         }
     }
 
+    func toggleChoice(_ e: Element) -> Bool? {
+        guard let choice = toggleChoices[ObjectIdentifier(e)], choice.toggle === e else { return nil }
+        return choice.side
+    }
+
+    func settleToggles() {
+        for key in toggleChoices.keys where toggleChoices[key]?.outlivesRender() != true { toggleChoices[key] = nil }
+    }
+
     private func toggle(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let drag = toggleDrag.flatMap { $0.element === e && $0.motion.isDragged ? $0.motion : nil }
-        let on = drag?.side ?? (e.style.value != 0)
+        let on = drag?.side ?? toggleChoice(e) ?? (e.style.value != 0)
         let k = max(0, min(bounds.width / 44, bounds.height / 24))
         let disabled = e.style.disabled
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)
