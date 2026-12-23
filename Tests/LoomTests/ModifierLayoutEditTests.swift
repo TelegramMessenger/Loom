@@ -190,6 +190,29 @@ final class ModifierLayoutEditTests: XCTestCase {
         }
     }
 
+    func testSettingAnActionReplacesItsBlock() throws {
+        let block = "{ if ready { emit(\"old\") } }", action = "{ emit(\"new\") }"
+        for (view, parameter, modifier) in [
+            ("Text(\"a\").onTap BLOCK.id(\"t\")", "0", "onTap"),
+            ("Text(\"a\").id(\"t\").onTap(exclusive: true) BLOCK", "1", "onTap"),
+            ("Text(\"a\").id(\"t\").onChange(of: ready) BLOCK", "1", "onChange"),
+            ("Button(\"Go\") BLOCK.id(\"t\")", "1", nil),
+        ] as [(String, String, String?)] {
+            var fields = ["op": "set", "element": "t", "parameter": parameter, "value": action]
+            fields["modifier"] = modifier
+            let header = "state ready = true\n"
+            let result = try LoomElementSource.edit(header + view.replacingOccurrences(of: "BLOCK", with: block), fields)
+            XCTAssertEqual(result, header + view.replacingOccurrences(of: "BLOCK", with: action))
+            _ = try LoomCompiler.compile(result)
+        }
+        XCTAssertEqual(try LoomElementSource.edit("Button { Text(\"Go\") }.id(\"t\")", ["op": "set", "element": "t", "parameter": "exclusive", "value": "true"]),
+                       "Button(exclusive: true) { Text(\"Go\") }.id(\"t\")")
+        XCTAssertEqual(try LoomElementSource.edit("VStack() { Text(\"a\") }.id(\"t\")", ["op": "set", "element": "t", "parameter": "0", "value": "4"]),
+                       "VStack(4) { Text(\"a\") }.id(\"t\")")
+        XCTAssertEqual(try LoomElementSource.edit("Text(\"a\").id(\"t\").onTap { emit(\"tap\") }", ["op": "set", "element": "t", "modifier": "onTap", "parameter": "0", "value": "max(3, 4)"]),
+                       "Text(\"a\").id(\"t\").onTap(max(3, 4)) { emit(\"tap\") }")
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))

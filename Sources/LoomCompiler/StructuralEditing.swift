@@ -221,8 +221,10 @@ extension LoomElementSource {
         let positional = Int(label)
         let addition = try positional == nil ? identifier(label) + ": " + (value ?? "") : value ?? ""
         let open = index + 1
+        let isAction = value.map { LoomSyntax.lexed($0).tokens.first?.kind == .symbol("{") } ?? false
         if tokens[open].kind != .symbol("(") {
             guard value != nil, positional == nil || positional == 0 else { throw problem("No arguments") }
+            if isAction, positional == 0, modifier != nil, let block = actionBlock(at: open) { return try replace([(block, addition)]) }
             let point = tokens[index].end
             return try replace([(point..<point, "(" + addition + ")")])
         }
@@ -249,6 +251,10 @@ extension LoomElementSource {
                     return try replace([(offset..<tokens[i].loc.offset, "")])
                 }
                 guard value != nil, positional == nil || positional == arguments.count else { throw problem("Parameter is absent") }
+                let hasTitle = arguments.contains { $0.count < 2 || tokens[$0.lowerBound + 1].kind != .symbol(":") }
+                if isAction, positional != nil, modifier != nil || target.name == "Button" && hasTitle, let block = actionBlock(at: i + 1) {
+                    return try replace([(block, addition)])
+                }
                 let point = arguments.last.map { tokens[$0.upperBound - 1].end } ?? tokens[open].end
                 let divider = arguments.isEmpty ? "" : ", "
                 return try replace([(point..<point, divider + addition)])
@@ -260,6 +266,17 @@ extension LoomElementSource {
             }
         }
         throw problem("Unclosed argument list")
+    }
+
+    private func actionBlock(at brace: Int) -> Range<Int>? {
+        guard tokens[brace].kind == .symbol("{") else { return nil }
+        var depth = 0
+        let end = tokens[brace...].first {
+            if $0.kind == .symbol("{") { depth += 1 }
+            if $0.kind == .symbol("}") { depth -= 1 }
+            return depth == 0
+        }
+        return end.map { tokens[brace].loc.offset..<$0.end }
     }
 
     private func rename(_ old: String, _ new: String) throws -> String {
