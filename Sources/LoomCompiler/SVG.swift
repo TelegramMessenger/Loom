@@ -907,6 +907,28 @@ struct SVGBuilder {
         return result
     }
 
+    mutating func transform(_ p: [String: String]) -> CGAffineTransform {
+        let t = SVGBuilder.transform(p["transform"])
+        guard !t.isIdentity, let raw = p["transform-origin"], let origin = transformOrigin(raw) else { return t }
+        if let box = p["transform-box"]?.trimmingCharacters(in: .whitespaces).lowercased(), box != "view-box" {
+            warn("transform-origin is ignored with transform-box \(box.prefix(32))")
+            return t
+        }
+        return CGAffineTransform(translationX: -origin.x, y: -origin.y).concatenating(t).concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
+    }
+
+    func transformOrigin(_ raw: String) -> CGPoint? {
+        var parts = raw.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard (1...3).contains(parts.count) else { return nil }
+        if parts.count == 1 { parts.append("center") }
+        if ["top", "bottom"].contains(parts[0]) || ["left", "right"].contains(parts[1]) { parts.swapAt(0, 1) }
+        func position(_ part: String, _ axis: Int, _ low: String, _ high: String) -> Double? {
+            length([low: "0%", "center": "50%", high: "100%"][part] ?? part, axis: axis)
+        }
+        guard let x = position(parts[0], 0, "left", "right"), let y = position(parts[1], 1, "top", "bottom") else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
     mutating func addTransform(_ t: CGAffineTransform) -> Int32 {
         guard !t.isIdentity else { return -1 }
         let values = [t.a, t.b, t.c, t.d, t.tx, t.ty].map { Float($0) }
@@ -959,7 +981,7 @@ struct SVGBuilder {
         scanUnsafe(e.attrs)
         if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { return }
         let style = inherit(parentStyle, p)
-        let local = SVGBuilder.transform(p["transform"]).concatenating(extra)
+        let local = transform(p).concatenating(extra)
         let opacity = SVGBuilder.fraction(p["opacity"] ?? "1") ?? 1
         let clip = try clipReference(p["clip-path"])
         switch e.name {
@@ -1235,7 +1257,7 @@ struct SVGBuilder {
         guard c.clips.count < limits.maxClips else { throw SVGError(message: "more than \(limits.maxClips) clip paths") }
         var k = VectorClip()
         k.userSpace = userSpace
-        k.transform = addTransform(SVGBuilder.transform(target.attrs["transform"]))
+        k.transform = addTransform(transform(target.attrs))
         k.start = Int32(c.clipNodes.count)
         let base = inheritedStyle(target)
         let outer = viewport
@@ -1256,7 +1278,7 @@ struct SVGBuilder {
             let p = props(e)
             if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { continue }
             let s = inherit(style, p)
-            let t = SVGBuilder.transform(p["transform"]).concatenating(pending)
+            let t = transform(p).concatenating(pending)
             switch e.name {
             case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
                 guard s.visible else { continue }

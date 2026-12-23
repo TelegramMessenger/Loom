@@ -656,6 +656,28 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("translate(10-20),scale(2),rotate(90,.5,.5)"), spaced)
     }
 
+    func testTransformOriginMovesTheFixedPoint() throws {
+        func placed(_ attributes: String) throws -> (CGPoint, [String]) {
+            let (c, warnings) = try vector("<svg viewBox='0 0 24 48'><path d='M12 0h9v9z' \(attributes)/></svg>")
+            return (CGPoint(x: 12, y: 0).applying(c.transform(c.nodes[0].transform)), warnings)
+        }
+        let cases: [(String, CGPoint)] = [
+            ("transform='rotate(90)' transform-origin='12 12'", CGPoint(x: 24, y: 12)),
+            ("style='transform:rotate(90deg);transform-origin:12px 12px'", CGPoint(x: 24, y: 12)),
+            ("transform='rotate(90)' transform-origin='center'", CGPoint(x: 36, y: 24)),
+            ("transform='rotate(90)' transform-origin='50% 25%'", CGPoint(x: 24, y: 12)),
+            ("transform='scale(2)' transform-origin='bottom right'", CGPoint(x: 0, y: -48)),
+            ("transform='rotate(90)' transform-origin='nowhere'", CGPoint(x: 0, y: 12)),
+        ]
+        for (attributes, expected) in cases {
+            let (point, warnings) = try placed(attributes)
+            XCTAssertEqual(point.x, expected.x, accuracy: 0.001, attributes)
+            XCTAssertEqual(point.y, expected.y, accuracy: 0.001, attributes)
+            XCTAssertEqual(warnings, [], attributes)
+        }
+        XCTAssertEqual(try placed("transform='scale(2)' style='transform-box:fill-box;transform-origin:center'").1, ["transform-origin is ignored with transform-box fill-box"])
+    }
+
     func testStyleTransformsReadUnits() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 90 90">
