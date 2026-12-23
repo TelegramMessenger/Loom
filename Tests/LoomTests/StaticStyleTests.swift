@@ -230,6 +230,21 @@ final class StaticStyleTests: XCTestCase {
         }
     }
 
+    func testNullMonospacedKeepsTheParentSetting() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state plain = false
+        VStack { Text("a").monospaced(plain ? false : null) }.monospaced()
+        """))
+        let text = runtime.root.children[0]
+        XCTAssertEqual(text.style.font.merged(with: runtime.root.style.font).monospaced, true)
+        runtime.set("plain", .bool(true))
+        _ = runtime.flush()
+        XCTAssertEqual(text.style.font.merged(with: runtime.root.style.font).monospaced, false)
+        runtime.set("plain", .bool(false))
+        _ = runtime.flush()
+        XCTAssertEqual(text.style.font.merged(with: runtime.root.style.font).monospaced, true)
+    }
+
     func testDynamicTextKeepsTextAndSpanOverridesInOrder() {
         for override in [Prop(.text, .constant(.string("fixed"))), Prop(.spans, .constant(.list([.record(["text": .string("span")])])))] {
             let node = Node(kind: .text, props: [Prop(.text, .expr(0)), Prop(.lineLimit, .constant(.int(1))), override])
