@@ -2903,7 +2903,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let input = n as? LoomNativeTextInput {
             let takesCommand: (Selector) -> Bool = { [weak self, weak e] selector in
                 guard let self, let e else { return false }
-                return self.movesFocus(selector, from: e)
+                return self.takesFieldKey(selector, e, event: self.ownKeyEvent(NSApp.currentEvent)) || self.movesFocus(selector, from: e)
             }
             (n as? LoomTokenFieldControl)?.field.onCommand = takesCommand
             (n as? LoomSearchFieldControl)?.onCommand = takesCommand
@@ -3442,14 +3442,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
         let event = ownKeyEvent(NSApp.currentEvent)
-        if routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
-           let name = LoomView.fieldKeyName(selector, event: event),
-           refreshingEditor(id, e, control, textView, {
-               handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.eventModifiers ?? [])],
-                            directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
-           }) {
-            return true
-        }
+        if refreshingEditor(id, e, control, textView, { takesFieldKey(selector, e, event: event) }) { return true }
         if selector == #selector(NSResponder.deleteBackward(_:)), let remove = e.style.onRemove, textView.string.isEmpty {
             refreshingEditor(id, e, control, textView) { runtime.perform(action: remove, on: e, arguments: [.null]) }
             return true
@@ -3475,6 +3468,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         focused = e
         moveFocus(forward: forward)
         return true
+    }
+
+    private func takesFieldKey(_ selector: Selector, _ e: Element, event: NSEvent?) -> Bool {
+        guard routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
+              let name = LoomView.fieldKeyName(selector, event: event) else { return false }
+        return handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.eventModifiers ?? [])],
+                            directInput: event.map { !$0.isARepeat } == true)
     }
 
     private func refreshingEditor<T>(_ id: ObjectIdentifier, _ e: Element, _ control: NSControl, _ textView: NSTextView, _ edit: () -> T) -> T {
