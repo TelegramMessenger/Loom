@@ -90,7 +90,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
             input.isEditable = isEnabled
             input.isSelectable = isEnabled
             if !isEnabled {
-                pressed = nil
+                press.cancel()
                 selectedIndex = nil
                 if let window = input.window, window.firstResponder === input { window.makeFirstResponder(nil) }
             }
@@ -105,8 +105,9 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public let layer = CALayer()
     public weak var host: NSView?
     var layerFollowsFrame = false
-    private var size = NSSize.zero
-    private var scrollY: CGFloat = 0
+    private var scrolling: LoomTokenScroll
+    private var size: NSSize { scrolling.size }
+    private var scrollY: CGFloat { scrolling.offset }
     private var toolTipTags: [NSView.ToolTipTag] = []
     private var inputClip: CALayer?
 
@@ -118,7 +119,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         }
     }
 
-    public var bounds: NSRect { NSRect(x: 0, y: scrollY, width: size.width, height: size.height) }
+    public var bounds: NSRect { scrolling.bounds }
 
     let container = CALayer()
     let placeholder = CALayer()
@@ -128,7 +129,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     private let editor = LoomSingleLineEditor()
     private var tokenLayers: [TokenLayer] = []
     private var failed: Set<Int64> = []
-    private var contentHeight = LoomTokenFlow.minimumHeight
+    private var contentHeight: CGFloat { scrolling.content }
     private var clearSize = NSSize.zero
     struct TitleRaster {
         let image: CGImage?
@@ -145,7 +146,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public init(frame: NSRect, style: Style) {
         self.style = style
         self.frame = frame
-        size = frame.size
+        scrolling = LoomTokenScroll(size: frame.size)
         super.init()
         layer.actions = LoomTokenizedView.noActions
         layer.anchorPoint = .zero
@@ -448,7 +449,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     public func setTokens(_ list: [LoomInputToken], animated: Bool) {
-        let previousScrollLimit = max(0, contentHeight - bounds.height)
+        let previousScrollLimit = scrolling.limit
         let removed = LoomTokenChange.removed(from: tokens, to: list)
         if !removed.isEmpty { removeTokens(removed.map(\.id), animated: animated) }
         let change = LoomTokenChange(from: tokens, to: list)
@@ -565,8 +566,10 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     func hostRect(_ rect: NSRect) -> NSRect {
-        rect.offsetBy(dx: frame.minX, dy: frame.minY - scrollY)
+        scrolling.hostRect(rect, in: frame)
     }
+
+    func visibleRect(_ rect: NSRect) -> NSRect? { scrolling.visibleRect(rect, in: frame) }
 
     private func removeToolTips() {
         for tag in toolTipTags { host?.removeToolTip(tag) }
@@ -622,7 +625,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         placeInput()
         move(placeholder, to: placed.placeholder, animated: animated)
         fade(placeholder, to: tokens.isEmpty ? 1 : 0, animated: animated)
-        contentHeight = laid.contentHeight
+        scrolling.content = laid.contentHeight
         resize(container, to: NSSize(width: mainw, height: contentHeight), animated: animated)
         let height = min(contentHeight, LoomTokenFlow.maximumHeight)
         CATransaction.commit()
@@ -670,7 +673,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
 
     private func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != size.width
-        size = newSize
+        scrolling.size = newSize
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.bounds = bounds
@@ -695,9 +698,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     private func scroll(to y: CGFloat) {
-        let target = min(max(0, y), max(0, contentHeight - bounds.height))
-        guard scrollY != target else { return }
-        scrollY = target
+        guard scrolling.move(to: y) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.bounds = bounds
@@ -708,7 +709,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     private func flashKnob() {
-        guard let frame = LoomTokenFlow.knob(content: contentHeight, visible: size, offset: scrollY) else {
+        guard let frame = scrolling.knob else {
             knob?.removeFromSuperlayer()
             knob = nil
             return
@@ -739,13 +740,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         CATransaction.commit()
     }
 
-    public var scrolls: Bool { contentHeight > bounds.height }
+    public var scrolls: Bool { scrolling.overflows }
 
     @discardableResult
     public func scrollWheel(with event: NSEvent) -> Bool {
         guard isEnabled, scrolls else { return false }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 10
-        scroll(to: bounds.minY - delta)
+        scroll(to: scrolling.wheelTarget(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas))
         return true
     }
 
@@ -829,32 +829,24 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         input.window?.makeFirstResponder(input)
     }
 
-    private var pressed: (token: TokenLayer, onClear: Bool)?
+    private var press = LoomTokenPress<TokenLayer>()
 
-    private func hit(_ p: NSPoint) -> (token: TokenLayer, onClear: Bool)? {
-        for t in tokenLayers.reversed() where t.frame.contains(p) {
-            let local = NSPoint(x: p.x - t.frame.minX, y: p.y - t.frame.minY)
-            return (t, t.clear.frame.contains(local))
-        }
-        return nil
+    private func hit(_ p: NSPoint) -> LoomTokenHit<TokenLayer>? {
+        LoomTokenHit(at: p, in: tokenLayers, frame: \.frame, clear: \.clear.frame)
     }
 
     public func mouseDown(at p: NSPoint) {
-        guard isEnabled else { return }
-        pressed = hit(p)
-        if pressed == nil, placeholder.opacity > 0, !placeholder.isHidden, placeholder.frame.contains(p) {
-            focus()
-        }
+        let onPlaceholder = placeholder.opacity > 0 && !placeholder.isHidden && placeholder.frame.contains(p)
+        if press.press(hit(p), enabled: isEnabled, placeholder: onPlaceholder) { focus() }
     }
 
     public func mouseUp(at p: NSPoint) {
-        defer { pressed = nil }
-        guard isEnabled, let pressed, let now = hit(p), now.token === pressed.token else { return }
-        if pressed.onClear, now.onClear {
-            removeTokens([pressed.token.token.id], animated: true)
-        } else {
+        switch press.release(hit(p), enabled: isEnabled) {
+        case let .remove(layer): removeTokens([layer.token.id], animated: true)
+        case let .select(layer):
             focus()
-            selectedIndex = tokens.firstIndex(of: pressed.token.token)
+            selectedIndex = tokens.firstIndex(of: layer.token)
+        case nil: break
         }
     }
 
@@ -881,9 +873,8 @@ final class LoomTokenAccessibility: NSAccessibilityElement {
 
     override func accessibilityFrame() -> NSRect {
         guard let field, let host = field.host, let token, token.superlayer != nil, token.opacity > 0 else { return .zero }
-        let visible = token.frame.intersection(field.bounds)
-        guard !visible.isEmpty else { return .zero }
-        return NSAccessibility.screenRect(fromView: host, rect: field.hostRect(visible))
+        guard let visible = field.visibleRect(token.frame) else { return .zero }
+        return NSAccessibility.screenRect(fromView: host, rect: visible)
     }
 }
 
