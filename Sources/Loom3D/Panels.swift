@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomSIMD
 import LoomCore
 import LoomUI
@@ -94,13 +94,13 @@ extension LoomScenePlugin {
 final class ScenePluginHostStorage {
     var fallback: CATextLayer?
     var backdrop: CALayer?
-    var visibilityObservers: [NSObjectProtocol] = []
+    var stopVisibilityObservation: (() -> Void)?
     var panelContentsObserver: NSObjectProtocol?
-    weak var observedWindow: NSWindow?
-    var pendingRelease: DispatchWorkItem?
+    weak var observedWindow: LoomHostWindow?
+    let offscreenRelease = SceneOffscreenRelease<SceneRenderer>()
 
     deinit {
-        visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        stopVisibilityObservation?()
         if let panelContentsObserver {
             NotificationCenter.default.removeObserver(panelContentsObserver)
             LoomPanelContents.unwatch()
@@ -112,11 +112,11 @@ extension LoomScenePlugin {
     func mediaTime() -> Double { CACurrentMediaTime() }
 
     func windowScale(_ view: LoomView?) -> CGFloat {
-        ScenePluginPolicy.backingScale(windowScale: view?.window.map { Double($0.backingScaleFactor) }, screenScale: nil)
+        ScenePluginPolicy.backingScale(windowScale: view?.frameWindow.map { Double($0.backingScaleFactor) }, screenScale: nil)
     }
 
     private func backingScale(_ view: LoomView) -> CGFloat {
-        ScenePluginPolicy.backingScale(windowScale: view.window.map { Double($0.backingScaleFactor) }, screenScale: NSScreen.main.map { Double($0.backingScaleFactor) })
+        ScenePluginPolicy.backingScale(windowScale: view.frameWindow.map { Double($0.backingScaleFactor) }, screenScale: LoomMainScreen.scale.map(Double.init))
     }
 
     func focusIfNeeded(_ view: LoomView) {
@@ -131,8 +131,7 @@ extension LoomScenePlugin {
     }
 
     func stopObservingWindow() {
-        hostStorage.pendingRelease?.cancel()
-        hostStorage.pendingRelease = nil
+        hostStorage.offscreenRelease.cancel()
         observeVisibility(nil)
     }
 
@@ -143,38 +142,34 @@ extension LoomScenePlugin {
     }
 
     public func windowChanged(_ view: LoomView) {
-        observeVisibility(view.window)
+        observeVisibility(view.frameWindow)
         visibilityChanged()
         for extra in extras { extra.windowChanged(view) }
     }
 
-    private func observeVisibility(_ window: NSWindow?) {
-        guard window !== hostStorage.observedWindow || (window == nil && !hostStorage.visibilityObservers.isEmpty) else { return }
-        hostStorage.visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
-        hostStorage.visibilityObservers = []
+    private func observeVisibility(_ window: LoomHostWindow?) {
+        guard window !== hostStorage.observedWindow || (window == nil && hostStorage.stopVisibilityObservation != nil) else { return }
+        hostStorage.stopVisibilityObservation?()
         hostStorage.observedWindow = window
-        guard let window else { return }
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
-            hostStorage.visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.visibilityChanged() })
+        hostStorage.stopVisibilityObservation = window.flatMap { window in
+            view?.observeFrameWindow(window) { [weak self] in self?.visibilityChanged() }
         }
     }
 
     func visibilityChanged() {
-        let shown = view?.window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
-        hostStorage.pendingRelease?.cancel()
-        hostStorage.pendingRelease = nil
-        if shown {
-            if renderer?.releasedOffscreen == true {
-                needsDraw = true
-                schedule()
-            }
-        } else if renderer != nil {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.view?.window.map({ $0.occlusionState.contains(.visible) && !$0.isMiniaturized }) != true else { return }
-                self.renderer?.releaseOffscreenMemory()
-            }
-            hostStorage.pendingRelease = work
+        let visible = view?.frameWindowShowsFrames() == true
+        let target = renderer
+        hostStorage.offscreenRelease.update(visible: visible, resources: target.flatMap { $0.releasedOffscreen ? nil : $0 }, schedule: { release in
+            let work = DispatchWorkItem(block: release)
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseHiddenAfter, execute: work)
+            return { work.cancel() }
+        }, release: { [weak self] target in
+            guard let self, self.renderer === target, self.view?.frameWindowShowsFrames() != true else { return }
+            target.releaseOffscreenMemory()
+        })
+        if visible, target?.releasedOffscreen == true {
+            needsDraw = true
+            schedule()
         }
     }
 
@@ -202,7 +197,7 @@ extension LoomScenePlugin {
                 t.string = "3D needs Metal"
                 t.fontSize = 13
                 t.alignmentMode = .center
-                t.foregroundColor = NSColor.secondaryLabelColor.cgColor
+                t.foregroundColor = System.secondaryLabelColor
                 t.contentsScale = windowScale(view)
                 hostStorage.fallback = t
             }
