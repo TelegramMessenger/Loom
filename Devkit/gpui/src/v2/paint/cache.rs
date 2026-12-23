@@ -76,34 +76,16 @@ pub(super) const GUTTER: u32 = crate::budget::GUTTER;
 pub(super) struct Page {
     pub level: u32,
     pub height: u32,
-    needed: u32,
     owner: Option<usize>,
     pub texture: GpuTexture,
     owns_texture: bool,
     pub scene: Scene,
-    x: u32,
-    y: u32,
-    shelf: u32,
+    shelf: crate::budget::ScratchShelf,
 }
 
 impl Page {
     fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
-        let (w, h) = (w + 2 * GUTTER, h + 2 * GUTTER);
-        let wrap = self.x + w > PAGE;
-        let y = if wrap { self.y + self.shelf } else { self.y };
-        if w > PAGE || y + h > self.height {
-            return None;
-        }
-        if wrap {
-            self.y = y;
-            self.x = 0;
-            self.shelf = 0;
-        }
-        let at = (self.x + GUTTER, self.y + GUTTER);
-        self.x += w;
-        self.shelf = self.shelf.max(h);
-        self.needed = self.needed.max(self.y + self.shelf);
-        Some(at)
+        self.shelf.alloc(self.height, w, h)
     }
 }
 
@@ -264,14 +246,14 @@ impl Cache {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
             if page.owns_texture {
-                let fit = crate::budget::scratch_page_height(page.needed);
+                let fit = crate::budget::scratch_page_height(page.shelf.needed);
                 scratch_needed = scratch_needed.max(fit);
                 if page.height > fit {
                     continue;
                 }
                 self.give((PAGE, page.height), page.texture);
             } else {
-                scratch_needed = scratch_needed.max(crate::budget::scratch_page_height(page.needed));
+                scratch_needed = scratch_needed.max(crate::budget::scratch_page_height(page.shelf.needed));
             }
         }
         self.scratch_needed = scratch_needed;
@@ -348,8 +330,8 @@ impl Cache {
         w: u32,
         h: u32,
     ) -> Result<Option<(usize, u32, u32)>> {
-        let padded_height = h + 2 * GUTTER;
-        if w + 2 * GUTTER > PAGE || padded_height > PAGE {
+        let padded_height = crate::budget::padded(h);
+        if crate::budget::padded(w) > PAGE || padded_height > PAGE {
             return Ok(None);
         }
         let last = self.pages.iter().rposition(|page| page.level == level);
@@ -362,8 +344,8 @@ impl Cache {
                     continue;
                 };
                 if let Some(owner) = self.pages[index].owner {
-                    let needed = self.pages[index].needed;
-                    self.pages[owner].needed = self.pages[owner].needed.max(needed);
+                    let needed = self.pages[index].shelf.needed;
+                    self.pages[owner].shelf.needed = self.pages[owner].shelf.needed.max(needed);
                 }
                 return Ok(Some((index, x, y)));
             }
@@ -392,18 +374,15 @@ impl Cache {
         let mut page = Page {
             level,
             height,
-            needed: 0,
             owner: shared,
             texture,
             owns_texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
-            x: 0,
-            y: 0,
-            shelf: 0,
+            shelf: Default::default(),
         };
         let (x, y) = page.alloc(w, h).context("scratch page overflow")?;
         if let Some(owner) = page.owner {
-            self.pages[owner].needed = self.pages[owner].needed.max(page.needed);
+            self.pages[owner].shelf.needed = self.pages[owner].shelf.needed.max(page.shelf.needed);
         }
         self.pages.push(page);
         Ok(Some((self.pages.len() - 1, x, y)))
