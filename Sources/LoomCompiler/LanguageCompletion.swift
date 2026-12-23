@@ -719,7 +719,7 @@ struct DocumentSymbols {
         let ns = source as NSString
         let line = LoomCompletion.lineBefore(ns, dotPos)
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("state ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") {
+        if !isComparison(beforeDotAt: dotPos), trimmed.hasPrefix("state ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") {
             if let colon = trimmed.firstIndex(of: ":"), let eq = trimmed.firstIndex(of: "="), colon < eq {
                 let candidate = trimmed[trimmed.index(after: colon)..<eq].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "?"))
                 if enums[candidate] != nil { return candidate }
@@ -736,17 +736,20 @@ struct DocumentSymbols {
                 }
             }
         }
-        for op in ["==", "!="] {
-            if let range = trimmed.range(of: op, options: .backwards) {
-                let lhs = trimmed[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-                let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
-                if let type = variableType(named: ident, at: dotPos) {
-                    let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
-                    if enums[clean] != nil { return clean }
-                }
+        for op in ["==", "!="] where trimmed.hasSuffix(op) {
+            let lhs = trimmed.dropLast(op.count).trimmingCharacters(in: .whitespaces)
+            let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
+            if let type = variableType(named: ident, at: dotPos) {
+                let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
+                if enums[clean] != nil { return clean }
             }
         }
         return nil
+    }
+
+    func isComparison(beforeDotAt dotPos: Int) -> Bool {
+        let line = LoomCompletion.lineBefore(source as NSString, dotPos).trimmingCharacters(in: .whitespaces)
+        return line.hasSuffix("==") || line.hasSuffix("!=")
     }
 
     func stateDoc(_ s: StateInfo) -> LoomDocEntry {
