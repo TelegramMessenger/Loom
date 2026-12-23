@@ -30,7 +30,7 @@ pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
         |output| read_samples(output, MAX_FRAMES),
         |info| read_bounded(info, MAX_INFO),
     )?;
-    Some(samples)
+    samples
 }
 
 fn read_samples(mut output: impl Read, max_frames: usize) -> Option<Vec<f32>> {

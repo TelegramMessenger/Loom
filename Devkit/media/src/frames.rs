@@ -110,7 +110,11 @@ impl Frames {
     }
 
     pub(super) fn full(&self) -> bool {
-        self.len() >= MAX_FRAMES || (self.len() + 1) * self.size.bytes > MAX_OUTPUT
+        !self.fits(self.len() + 1)
+    }
+
+    pub(super) fn fits(&self, count: usize) -> bool {
+        count <= MAX_FRAMES && count * self.size.bytes <= MAX_OUTPUT
     }
 
     pub(super) fn push(&mut self, frame: Vec<u8>) -> Option<Vec<u8>> {
