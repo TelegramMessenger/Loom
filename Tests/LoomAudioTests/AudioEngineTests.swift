@@ -608,6 +608,18 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(session.voices.first { $0.active }!.player.volume, 0, accuracy: 0.001)
     }
 
+    func testZeroRolloffKeepsFullVolumeInsideTheRange() {
+        var s = session.settings
+        s.range = 400
+        s.rolloff = 0
+        session.update(settings: s)
+        session.setListener2D(SIMD3(200, 200, 0))
+        session.play(tone(1), at: SIMD3(400, 200, 0))
+        session.play(tone(1, freq: 300), at: SIMD3(900, 200, 0))
+        XCTAssertEqual(session.voices[0].player.volume, 1, accuracy: 0.001)
+        XCTAssertEqual(session.voices[1].player.volume, 0, accuracy: 0.001)
+    }
+
     func testPositionalFollowsElementEveryUpdate() {
         final class Box {}
         let box = Box()
