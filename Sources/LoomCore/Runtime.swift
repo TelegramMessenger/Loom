@@ -1327,20 +1327,23 @@ public final class LoomRuntime {
         if runsChange, slot < document.state.count { handle("change", [.string(document.state[slot].name)]) }
     }
 
-    private func refreshSources(_ changed: SlotSet) {
+    private func refreshSources(_ changed: SlotSet) -> Bool {
         let generation = sourceGeneration
+        var restarted = false
         for (i, source) in document.sources.enumerated() where i < subscriptions.count {
             guard source.args.contains(where: { Int($0) < exprs.count && exprs[Int($0)].deps.intersects(changed) }) else { continue }
             let args = source.args.map { eval($0, []) }
-            guard generation == sourceGeneration else { return }
+            guard generation == sourceGeneration else { return true }
             let old = subscriptions[i]
             guard args != old.args else { continue }
             subscriptions[i].cancel = nil
             old.token?.live = false
             old.cancel?()
-            guard generation == sourceGeneration else { return }
+            guard generation == sourceGeneration else { return true }
             subscribe(i, args: args, previous: old.args, generation: generation)
+            restarted = true
         }
+        return restarted
     }
 
     private var suspendedSourceArguments: [[Value]] = []
@@ -4427,12 +4430,7 @@ public final class LoomRuntime {
     private func applyChangedSlots() {
         if sourcesStarted && !changedSlots.isEmpty && sourceDeps.intersects(changedSlots) {
             var pass = 0
-            var before = SlotSet()
-            while pass < 8 && changedSlots != before && sourceDeps.intersects(changedSlots) {
-                before = changedSlots
-                refreshSources(changedSlots)
-                pass += 1
-            }
+            while pass < 8 && refreshSources(changedSlots) { pass += 1 }
         }
         if !changedSlots.isEmpty {
             var changed = SlotSet()
