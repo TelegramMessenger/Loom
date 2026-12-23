@@ -146,6 +146,22 @@ final class ParagraphTests: XCTestCase {
     }
 
     #if !(canImport(AppKit) && canImport(CoreText))
+    func testPortableParagraphMatchesReferenceFontCapCentres() {
+        let text = content("one two three")
+        let paragraph = LoomParagraph(text, shaped: text)
+        let defaultShape = paragraph.shape(width: 75)
+        let reference = LoomFont(name: "Reference", size: 13, ascender: 16, descender: -4, capHeight: 14)
+        var options = LoomParagraphOptions()
+        options.baselineReferenceFont = reference
+        let aligned = paragraph.shape(width: 75, options: options)
+        XCTAssertEqual(defaultShape.lines.count, 2)
+        XCTAssertEqual(aligned.lines.count, 2)
+        XCTAssertEqual(defaultShape.lines.map(\.frame.minY), [13, 29])
+        XCTAssertEqual(aligned.lines.map(\.frame.minY), [11, 27])
+        XCTAssertEqual(aligned.lines.map(\.range), defaultShape.lines.map(\.range))
+        XCTAssertEqual(aligned.size, defaultShape.size)
+    }
+
     func testParagraphsWrapLimitAndDecorateWithoutCoreText() {
         var struck = LoomClusterStyle(font: font)
         struck.strikethrough = true
