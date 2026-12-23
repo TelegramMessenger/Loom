@@ -19,10 +19,8 @@ final class LoomTokenFieldControl: LoomHostProvider, LoomFocusProvider, LoomHost
 
     let field: LoomTokenizedView
     private let changed: (Value) -> Void
-    private var reported = ""
+    private var state = LoomTokenFieldState()
     private var key: Key?
-    private var tokens: [LoomInputToken] = []
-    private var failed: [Int64] = []
     private var applying = false
     var onSubmit: ((String) -> Void)?
 
@@ -41,17 +39,13 @@ final class LoomTokenFieldControl: LoomHostProvider, LoomFocusProvider, LoomHost
     }
 
     private func report(_ text: String) {
-        guard !applying, text != reported else { return }
-        reported = text
+        guard !applying, state.typed(text) else { return }
         changed(.string(text))
     }
 
     private func removed(_ list: [LoomInputToken]) {
         guard !applying else { return }
-        let kept = Set(list.map(\.id))
-        let gone = tokens.filter { !kept.contains($0.id) }
-        tokens = list
-        for t in gone { changed(.record(["removed": .int(Int(t.id))])) }
+        for t in state.removed(leaving: list) { changed(.record(["removed": .int(Int(t.id))])) }
     }
 
     func frame(for rect: CGRect) -> CGRect {
@@ -71,21 +65,14 @@ final class LoomTokenFieldControl: LoomHostProvider, LoomFocusProvider, LoomHost
         if field.isBare != element.style.stripWheel { field.isBare = element.style.stripWheel }
         applying = true
         defer { applying = false }
-        let list = LoomTokenFieldControl.tokens(element.style.steps)
-        if list != tokens {
-            tokens = list
-            field.setTokens(list, animated: animated)
-        }
-        let failed = (element.style.markers.asList ?? []).compactMap { $0.asInt.map(Int64.init) }
-        if failed != self.failed {
-            self.failed = failed
+        if let list = state.update(tokens: element.style.steps) { field.setTokens(list, animated: animated) }
+        if let failed = state.update(failed: element.style.markers) {
             if failed.isEmpty { field.removeAllFailed(animated: animated) } else { field.markAsFailed(failed, animated: animated) }
         }
-        let text = element.style.text
-        if text != reported {
-            reported = text
-            if field.query != text { field.setString(text) }
-        } else if field.query != text {
+        switch state.update(text: element.style.text, shown: field.query) {
+        case .none: break
+        case .show: field.setString(element.style.text)
+        case .report:
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.report(self.field.query)
@@ -97,18 +84,9 @@ final class LoomTokenFieldControl: LoomHostProvider, LoomFocusProvider, LoomHost
 
     func shake() {}
 
-    static func tokens(_ value: Value) -> [LoomInputToken] {
-        (value.asList ?? []).enumerated().map { index, item in
-            if case let .record(r) = item {
-                return LoomInputToken(id: Int64(r["id"]?.asInt ?? index), title: r["title"]?.text ?? r["name"]?.text ?? "")
-            }
-            return LoomInputToken(id: Int64(index), title: item.text)
-        }
-    }
-
     static func measure(_ element: Element, maxWidth: CGFloat, theme: LoomTheme) -> CGSize {
         let width = maxWidth.isFinite ? maxWidth : 200
-        return CGSize(width: width, height: LoomTokenizedView.height(titles: tokens(element.style.steps).map(\.title), width: width, font: titleFont(theme)))
+        return CGSize(width: width, height: LoomTokenizedView.height(titles: LoomInputToken.list(element.style.steps).map(\.title), width: width, font: titleFont(theme)))
     }
 
     private static func titleFont(_ theme: LoomTheme) -> LoomFont {

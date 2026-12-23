@@ -285,6 +285,14 @@ public final class LoomCoreTextBackend: LoomTextBackend {
                                   paragraph: shaped.paragraph)
     }
 
+    static func truncation(_ key: UInt8) -> CTLineTruncationType {
+        key == 1 ? .middle : key == 2 ? .start : .end
+    }
+
+    static func truncated(_ line: LoomShapedLine, width: CGFloat, _ key: UInt8, token: LoomShapedLine) -> LoomShapedLine? {
+        CTLineCreateTruncatedLine(line, Double(width), truncation(key), token)
+    }
+
     static func truncation(_ truncation: LoomTextTruncation) -> CTLineTruncationType {
         switch truncation {
         case .end: return .end
@@ -539,7 +547,9 @@ extension LoomCoreTextBackend {
             return !CFStringFindCharacterFromSet(text, Self.directionChanges as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
         }
 
-        func tailTypesetter(at start: Int) -> CTTypesetter? {
+        var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
+
+        func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? {
             let text = CFAttributedStringGetString(storage)!
             func latin(_ i: Int) -> Bool {
                 let code = CFStringGetCharacterAtIndex(text, i)
@@ -553,7 +563,7 @@ extension LoomCoreTextBackend {
             guard boundary > 0 else { return nil }
             let tail = NSMutableAttributedString(string: String(repeating: " ", count: boundary - 1) + "\n")
             tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
-            return CTTypesetterCreateWithAttributedString(tail)
+            return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }
 
         func matchesPrefix(of previous: Self, through end: Int) -> Bool {

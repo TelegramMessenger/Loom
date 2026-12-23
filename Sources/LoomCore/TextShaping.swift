@@ -81,6 +81,7 @@ package protocol LoomLineGeometry: AnyObject {
     func character(at point: CGPoint) -> Int
     func pen(flush: CGFloat, width: CGFloat) -> CGFloat
     func glyphExtent(of range: NSRange) -> LoomLineExtent?
+    func glyphExtents(of ranges: [NSRange]) -> [LoomLineExtent?]
     func clusters(in text: NSString) -> [LoomLineCluster]
 }
 

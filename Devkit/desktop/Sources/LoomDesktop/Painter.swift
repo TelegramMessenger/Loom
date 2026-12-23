@@ -34,7 +34,7 @@ final class Painter {
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     let swipes: RowSwipes
-    var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
+    var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     private(set) var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
@@ -316,6 +316,7 @@ final class Painter {
 
     private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine) {
         let s = e.style
+        if e.kind == .searchField, s.stripWheel { return }
         var radii = radii
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
@@ -734,7 +735,7 @@ final class Painter {
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
-        if embed?(name, c, rect, radii) == true || art?(name, c, rect) == true { return }
+        if embed?(name, e, c, rect, radii) == true || art?(name, c, rect) == true { return }
         guard let id = images.picture(name) else {
             if name.hasPrefix("chat-reaction-emoji:") {
                 let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
@@ -895,10 +896,14 @@ final class Painter {
     private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
         let arc = Self.spinnerArc(e, side: Double(min(rect.width, rect.height)))
         guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
         let color = e.kind == .spinner ? e.style.tint ?? e.effectiveForeground : e.style.foreground ?? e.style.tint
-        c.arc(CGPoint(x: rect.midX, y: rect.midY), arc.radius, from, from + arc.sweep, width: arc.width, palette.ink(color, "accent"))
-        if arc.sweep < 2 * .pi { again(1.0 / 60) }
+        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(color, "accent"))
+    }
+
+    func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
+        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
+        c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
+        if sweep < 2 * .pi { again(1.0 / 60) }
     }
 
     private func ring(_ e: Element, _ c: Canvas, _ rect: CGRect) {
@@ -1010,20 +1015,16 @@ final class Painter {
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let active = field?.element === e ? field : nil
         let layout = FieldLayout(e, type, field: active, texts: texts)
-        if e.kind == .searchField {
-            let ink = palette.ink(.token("secondary"), "secondary"), x = e.rightToLeft ? Double(bounds.width) - 32 : 0
-            c.arc(CGPoint(x: x + 15, y: bounds.midY - 1), 4.5, 0, 2 * .pi, width: 1.5, ink)
-            loom_path_begin()
-            c.move(x + 18.3, Double(bounds.midY) + 2.3)
-            c.line(x + 21.3, Double(bounds.midY) + 5.3)
-            loom_path_stroke(ink.faded(c.alpha).packed, Float(1.5 * c.t.magnitude), 1, 1)
-            if let clear = layout.clear, !e.style.stripWheel { cross(c, clear, ink) }
+        var c = c
+        if let search = layout.search {
+            let shift = self.search(e, search, layout.block, c)
+            c.t = Affine.translation(shift, 0).then(c.t)
         }
         c.clipping(layout.area, Radii()) { inner in
             if let edit = active?.edit {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
-            inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align)
+            if layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             guard let active else { return }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {
@@ -1033,23 +1034,6 @@ final class Painter {
             if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }
-    }
-
-    private func cross(_ c: Canvas, _ rect: CGRect, _ ink: Ink) {
-        var c = c
-        c.t = Affine.rotation(.pi / 4).then(.translation(Double(rect.midX), Double(rect.midY))).then(c.t)
-        let radius = 7.0, k = radius * 0.5522847498, arm = 4.3, half = 0.75
-        loom_path_begin()
-        c.move(radius, 0)
-        c.cubic(radius, k, k, radius, 0, radius)
-        c.cubic(-k, radius, -radius, k, -radius, 0)
-        c.cubic(-radius, -k, -k, -radius, 0, -radius)
-        c.cubic(k, -radius, radius, -k, radius, 0)
-        loom_path_close()
-        c.move(half, half)
-        for (x, y) in [(half, arm), (-half, arm), (-half, half), (-arm, half), (-arm, -half), (-half, -half), (-half, -arm), (half, -arm), (half, -half), (arm, -half), (arm, half)] { c.line(x, y) }
-        loom_path_close()
-        loom_path_fill(ink.faded(c.alpha).packed, true)
     }
 
     private func code(_ e: Element, _ c: Canvas) {

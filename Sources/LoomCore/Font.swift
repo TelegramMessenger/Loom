@@ -57,6 +57,8 @@ public extension LoomFont {
     var fontName: String { native.fontName }
     var familyName: String? { native.familyName }
     var ascender: CGFloat { native.ascender }
+    var lineAscent: CGFloat { CTFontGetAscent(self) }
+    var lineDescent: CGFloat { CTFontGetDescent(self) }
     var descender: CGFloat { native.descender }
     var leading: CGFloat { native.leading }
     var capHeight: CGFloat { native.capHeight }
@@ -69,7 +71,7 @@ public extension LoomFont {
     var isMonospaced: Bool { CTFontGetSymbolicTraits(self).contains(.traitMonoSpace) }
 
     internal static var hasNativeBaselineReference: Bool { true }
-    internal var baselineLineHeight: CGFloat { floor(CTFontGetAscent(self) + CTFontGetDescent(self)) }
+    internal var baselineLineHeight: CGFloat { floor(lineAscent + lineDescent) }
     internal var baselineCapHeight: CGFloat { CTFontGetCapHeight(self) }
     internal var baselineReferenceFont: LoomFont? { LoomFont.systemFont(ofSize: pointSize) }
     var weight: LoomFontWeight { LoomFontWeight(rawValue: (CTFontCopyTraits(self) as? [CFString: Any])?[kCTFontWeightTrait] as? CGFloat ?? 0) }
@@ -177,6 +179,8 @@ public final class LoomFont: Hashable {
     }
 
     static var hasNativeBaselineReference: Bool { false }
+    public var lineAscent: CGFloat { ascender }
+    public var lineDescent: CGFloat { -descender }
     var baselineLineHeight: CGFloat { floor(ascender - descender) }
     var baselineCapHeight: CGFloat { capHeight }
     var baselineReferenceFont: LoomFont? { nil }

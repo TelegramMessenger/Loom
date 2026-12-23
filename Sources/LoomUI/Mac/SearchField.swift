@@ -98,8 +98,8 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
         let iconColor = key.icon ?? key.placeholder
         let imageScale = theme.resolvedImageScale(fallback: 2)
         let themeImage = theme.images?("icon.searchField")
-        let searchImage = key.tint.map { tint in themeImage.flatMap { recolor($0, tint) } ?? glyph(clear: false, color: tint, scale: imageScale) } ?? themeImage ?? glyph(clear: false, color: iconColor, scale: imageScale)
-        let clearImage = theme.images?("icon.searchClear") ?? glyph(clear: true, color: iconColor, scale: imageScale)
+        let searchImage = key.tint.map { tint in themeImage.flatMap { recolor($0, tint) } ?? glyph(.magnifier, color: tint, scale: imageScale) } ?? themeImage ?? glyph(.magnifier, color: iconColor, scale: imageScale)
+        let clearImage = theme.images?("icon.searchClear") ?? glyph(.clear, color: iconColor, scale: imageScale)
         return LoomSearchField.Style(background: key.background, searchImage: searchImage, clearImage: clearImage, placeholder: key.title,
                                     textColor: key.text, placeholderColor: key.tint ?? key.placeholder, imageScale: imageScale)
     }
@@ -114,30 +114,27 @@ final class LoomSearchFieldControl: LoomHostProvider, LoomFocusProvider, LoomHos
         return ctx.makeImage()
     }
 
-    private static func glyph(clear: Bool, color: CGColor, scale: CGFloat) -> CGImage {
-        let metrics = LoomSearchFieldGeometry.glyphMetrics(clear: clear, scale: scale)
-        let factor = metrics.factor
-        let pixelSide = metrics.pixelSide
-        guard let ctx = LoomRasterSpace.context(width: pixelSide, height: pixelSide) else {
+    private static func glyph(_ icon: LoomSearchFieldIcon, color: CGColor, scale: CGFloat) -> CGImage {
+        let metrics = LoomSearchFieldGeometry.glyphMetrics(icon, scale: scale), shape = icon.flipped
+        guard let ctx = LoomRasterSpace.context(width: metrics.pixelSide, height: metrics.pixelSide) else {
             preconditionFailure("failed to allocate bitmap context for search glyph")
         }
-        ctx.scaleBy(x: factor, y: factor)
+        ctx.scaleBy(x: metrics.factor, y: metrics.factor)
         ctx.setStrokeColor(color)
         ctx.setFillColor(color)
         ctx.setLineCap(.round)
-        if clear {
-            ctx.fillEllipse(in: CGRect(x: 1, y: 1, width: 14, height: 14))
+        ctx.setLineWidth(LoomSearchFieldIcon.lineWidth)
+        if shape.isSolid {
+            ctx.fillEllipse(in: shape.circle)
             ctx.setBlendMode(.clear)
-            ctx.setLineWidth(metrics.lineWidth)
-            ctx.move(to: CGPoint(x: 5.5, y: 5.5)); ctx.addLine(to: CGPoint(x: 10.5, y: 10.5))
-            ctx.move(to: CGPoint(x: 10.5, y: 5.5)); ctx.addLine(to: CGPoint(x: 5.5, y: 10.5))
-            ctx.strokePath()
         } else {
-            ctx.setLineWidth(metrics.lineWidth)
-            ctx.strokeEllipse(in: CGRect(x: 4, y: 7, width: 9, height: 9))
-            ctx.move(to: CGPoint(x: 11.5, y: 8.5)); ctx.addLine(to: CGPoint(x: 15.5, y: 4.5))
-            ctx.strokePath()
+            ctx.strokeEllipse(in: shape.circle)
         }
+        for line in shape.lines {
+            ctx.move(to: line.start)
+            ctx.addLine(to: line.end)
+        }
+        ctx.strokePath()
         guard let rendered = ctx.makeImage() else {
             preconditionFailure("failed to render search glyph")
         }

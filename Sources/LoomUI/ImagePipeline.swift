@@ -1,5 +1,4 @@
 import AppKit
-import Accelerate
 import LoomCore
 
 public final class LoomImagePipeline: LoomImageSource {
@@ -431,20 +430,21 @@ extension LoomImageTransform {
     }
 
     private static func blur(_ bitmap: LoomBitmap, radius: CGFloat) -> LoomBitmap {
-        let ctx = bitmap.context
-        guard let k = UInt32(exactly: max(3, (radius * 3 * sqrt(2 * .pi) / 4).rounded())),
-              let output = LoomBitmap(width: ctx.width, height: ctx.height, space: LoomRasterSpace.sRGB),
-              let data = ctx.data, let tmpData = output.context.data else { return bitmap }
-        var src = vImage_Buffer(data: data, height: vImagePixelCount(ctx.height), width: vImagePixelCount(ctx.width), rowBytes: ctx.bytesPerRow)
-        var tmp = vImage_Buffer(data: tmpData, height: src.height, width: src.width, rowBytes: output.bytesPerRow)
-        let kernel = k | 1
-        let flags = vImage_Flags(kvImageEdgeExtend)
-        return withExtendedLifetime((bitmap, output)) {
-            guard vImageBoxConvolve_ARGB8888(&src, &tmp, nil, 0, 0, kernel, kernel, nil, flags) == kvImageNoError,
-                  vImageBoxConvolve_ARGB8888(&tmp, &src, nil, 0, 0, kernel, kernel, nil, flags) == kvImageNoError,
-                  vImageBoxConvolve_ARGB8888(&src, &tmp, nil, 0, 0, kernel, kernel, nil, flags) == kvImageNoError else { return bitmap }
-            return output
+        guard let kernel = LoomImageBlur.kernelSize(radius: Double(radius)),
+              let output = LoomBitmap(width: bitmap.width, height: bitmap.height, space: LoomRasterSpace.sRGB) else { return bitmap }
+        guard let snapshot = bitmap.makeImage() else { return bitmap }
+        let destRect = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
+        output.context.setBlendMode(.copy)
+        if let data = snapshot.dataProvider?.data as Data? {
+            var pixels = [UInt8](data)
+            LoomImageBlur.boxBlurARGB8888(&pixels, width: snapshot.width, height: snapshot.height, bytesPerRow: snapshot.bytesPerRow, kernel: kernel, passes: 3)
+            if let blurred = LoomBitmap.image(pixels, width: snapshot.width, height: snapshot.height, bytesPerRow: snapshot.bytesPerRow, space: LoomRasterSpace.sRGB) {
+                output.context.draw(blurred, in: destRect)
+                return output
+            }
         }
+        output.context.draw(snapshot, in: destRect)
+        return output
     }
 
     private struct MaskKey: Hashable { let kind: Int; let radius: Int }

@@ -2,6 +2,23 @@ import AppKit
 import LoomCore
 
 extension LoomView {
+    private func overflowingChildHit(_ point: NSPoint) -> NSView? {
+        guard !childDocuments.isEmpty else { return nil }
+        for control in natives.values {
+            guard let control = control as? LoomChildDocumentControl, control.drawsOutsideFrame, control.hitPolicy != .none else { continue }
+            let child = control.child
+            guard let host = child.superview, !child.isHiddenOrHasHiddenAncestor else { continue }
+            let inHost = host.convert(point, from: superview)
+            guard !child.frame.contains(inHost) else { continue }
+            let local = child.convert(inHost, from: host)
+            for sub in child.subviews.reversed() where !sub.isHidden {
+                if let hit = sub.hitTest(local) { return hit }
+            }
+            if control.hitPolicy == .view, child.interactiveElement(at: local) != nil { return child }
+        }
+        return nil
+    }
+
     public override func hitTest(_ point: NSPoint) -> NSView? {
         if let hostHitTest { return hostHitTest(point) { defaultHitTest(point) } }
         return defaultHitTest(point)

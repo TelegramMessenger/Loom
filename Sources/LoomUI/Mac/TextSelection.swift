@@ -58,7 +58,7 @@ extension TextBox {
 
 final class LoomTextSelection {
     weak var element: Element?
-    var range = NSRange(location: NSNotFound, length: 0)
+    var range = LoomTextSelectionRules.none
     var string: NSString = ""
     weak var anchorElement: Element?
     var anchor: CGPoint?
@@ -66,18 +66,6 @@ final class LoomTextSelection {
     weak var observedWindow: NSWindow?
 
     var hasSelection: Bool { element != nil && range.location != NSNotFound }
-}
-
-public struct LoomHostedTextSelection {
-    public let hasSelection: () -> Bool
-    public let copy: () -> Void
-    public let clear: () -> Void
-
-    public init(hasSelection: @escaping () -> Bool, copy: @escaping () -> Void, clear: @escaping () -> Void) {
-        self.hasSelection = hasSelection
-        self.copy = copy
-        self.clear = clear
-    }
 }
 
 extension LoomView {
@@ -90,14 +78,8 @@ extension LoomView {
         let local = drawnPoint(p, in: e) ?? CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude)
         let inset = e.style.padding
         let content = CGRect(x: inset.leading, y: inset.top, width: e.frame.width - inset.horizontal, height: e.frame.height - inset.vertical)
-        let dx: CGFloat
-        switch e.style.textAlign {
-        case .center: dx = ((content.width - box.size.width) / 2).rounded()
-        case .end: dx = content.width - box.size.width
-        default: dx = 0
-        }
-        let dy = max(0, ((content.height - box.size.height) / 2).rounded())
-        return CGPoint(x: local.x - content.minX - max(0, dx), y: local.y - content.minY - dy)
+        let origin = LoomTextSelectionRules.origin(of: box.size, in: content, align: e.style.textAlign)
+        return CGPoint(x: local.x - origin.x, y: local.y - origin.y)
     }
 
     func selectableText(at p: CGPoint) -> (Element, TextBox, CGPoint)? {
@@ -131,12 +113,11 @@ extension LoomView {
     public func setTextSelection(_ e: Element?, _ range: NSRange) {
         guard e == nil || textSelectionPermitted else { return }
         if let e, range.location != NSNotFound {
-            guard let box = textBox(e), range.location >= 0, range.location <= box.string.length,
-                  range.length >= 0, range.length <= box.string.length - range.location else { return }
+            guard let box = textBox(e), LoomTextSelectionRules.holds(range, length: box.string.length) else { return }
         }
         let previous = textSelection.element
         textSelection.element = range.location == NSNotFound ? nil : e
-        textSelection.range = textSelection.element == nil ? NSRange(location: NSNotFound, length: 0) : range
+        textSelection.range = textSelection.element == nil ? LoomTextSelectionRules.none : range
         textSelection.string = textSelection.element.flatMap { textBox($0)?.string } ?? ""
         renderer.selectionHolder = textSelection.element
         CATransaction.begin()
@@ -152,7 +133,7 @@ extension LoomView {
 
     func dropStaleTextSelection() {
         guard let box = textSelection.element?.textLayout as? TextBox, !box.string.isEqual(textSelection.string) else { return }
-        setTextSelection(nil, NSRange(location: NSNotFound, length: 0))
+        setTextSelection(nil, LoomTextSelectionRules.none)
     }
 
     func preservesSelection(on target: Element) -> Bool {
@@ -174,7 +155,7 @@ extension LoomView {
         textSelection.anchor = nil
         textSelection.anchorElement = nil
         guard textSelection.element != nil else { return }
-        setTextSelection(nil, NSRange(location: NSNotFound, length: 0))
+        setTextSelection(nil, LoomTextSelectionRules.none)
     }
 
     func refreshSelectionColor() {
@@ -228,9 +209,7 @@ extension LoomView {
         }
         guard let e = textSelection.anchorElement, let anchor = textSelection.anchor, let box = textBox(e) else { return false }
         if let down = textSelection.downLocation {
-            let old = (ceil(down.x), ceil(down.y))
-            let new = (ceil(event.locationInWindow.x), round(event.locationInWindow.y))
-            if abs(old.0 - new.0) <= 1 && abs(old.1 - new.1) <= 1 { return true }
+            if LoomTextSelectionRules.isStillPressed(from: down, to: event.locationInWindow) { return true }
             textSelection.downLocation = nil
         }
         let current = textPoint(e, box, root: convert(event.locationInWindow, from: nil))
@@ -270,15 +249,8 @@ extension LoomView {
             if anchored == nil, isTextInteractionOccluded(at: p, matching: { $0 === e }) {
                 return false
             }
-            var range = textSelection.range
             let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction, allowsEnd: true)
-            if index >= 0, index < range.location {
-                range.length += range.location - index
-                range.location = index
-            } else if index > range.location + range.length {
-                range.length = index - range.location
-            }
-            setTextSelection(e, range)
+            setTextSelection(e, LoomTextSelectionRules.extended(textSelection.range, to: index))
             return true
         }
         return textSelection.hasSelection || anchored != nil

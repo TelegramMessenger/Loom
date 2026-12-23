@@ -1,6 +1,11 @@
 import Foundation
 
 public enum LoomWireBytes {
+    public static func text(_ data: Data) -> String? {
+        let text = String(decoding: data, as: UTF8.self)
+        return text.utf8.elementsEqual(data) ? text : nil
+    }
+
     @inlinable
     @inline(__always)
     public static func word<Word: FixedWidthInteger & UnsignedInteger>(_ data: Data, at index: Int, as: Word.Type) -> Word {

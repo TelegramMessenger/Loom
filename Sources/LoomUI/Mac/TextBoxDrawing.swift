@@ -1,0 +1,373 @@
+import AppKit
+import CoreText
+import LoomCore
+
+final class RegisteredHostTextIdentity: HostTextIdentity {
+    var raster: (key: TextRasterizer.Key, image: CGImage)?
+}
+
+extension TextBox {
+    func runInk(_ attributes: NSDictionary) -> CGColor? {
+        if let colors = inkColors, let i = attributes[LoomCoreTextBackend.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
+        return LoomCoreTextBackend.foregroundColor(attributes)
+    }
+
+    static func inkBounds(lines: [CTLine], origins: [CGPoint]) -> CGRect {
+        var out = CGRect.null
+        for (line, origin) in zip(lines, origins) {
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                let bounds = CTRunGetImageBounds(run, nil, CFRange(location: 0, length: 0))
+                if !bounds.isEmpty {
+                    out = out.union(CGRect(x: origin.x + bounds.minX, y: origin.y - bounds.maxY, width: bounds.width, height: bounds.height))
+                }
+            }
+        }
+        return out
+    }
+
+    func emojiRun() -> PickerEmojiRaster.Run? {
+        if let cached = Self.inkLock.withLock({ pickerRun }) { return cached }
+        guard let line = lines.first, let run = PickerEmojiRaster.Run(line) else { return nil }
+        Self.inkLock.withLock { pickerRun = run }
+        return run
+    }
+
+    func ink() -> CGRect? {
+        guard key.host != nil || (backgrounds.isEmpty && images.isEmpty && spoilers.isEmpty && quotes.isEmpty) else { return nil }
+        if let cached = Self.inkLock.withLock({ cachedInk }) { return cached }
+        guard let ink = measureInk() else { return nil }
+        Self.inkLock.withLock { cachedInk = ink }
+        return ink
+    }
+
+    private func measureInk() -> CGRect? {
+        if let piece { return pieceInk(piece) }
+        if key.host != nil {
+            var out = hostGlyphInk ?? TextBox.inkBounds(lines: lines, origins: origins)
+            for fill in backgroundFills where !fill.rect.isEmpty { out = out.union(fill.rect) }
+            for fill in fills where !fill.rect.isEmpty { out = out.union(fill.rect) }
+            for line in hostLineFills {
+                for fill in line where !fill.rect.isEmpty { out = out.union(fill.rect) }
+            }
+            if let bounds = hostDecoration?.bounds, !bounds.isEmpty { out = out.union(bounds) }
+            return out.isNull ? .zero : out
+        }
+        let decorated = key.underline || key.strike || !key.spans.isNull || key.markdown == LoomRichMarkdown.mode
+        var out = CGRect.null
+        for (line, o) in zip(lines, origins) {
+            var b = (minX: CGFloat.infinity, minY: CGFloat.infinity, maxX: -CGFloat.infinity, maxY: -CGFloat.infinity)
+            guard LoomGlyphInk.shared.bounds(line, into: &b) else { return nil }
+            if decorated {
+                let t = CTLineGetBoundsWithOptions(line, [])
+                b = (min(b.minX, t.minX), min(b.minY, t.minY), max(b.maxX, t.maxX), max(b.maxY, t.maxY))
+            }
+            guard b.maxX > b.minX, b.maxY > b.minY else { continue }
+            out = out.union(CGRect(x: o.x + b.minX, y: o.y - b.maxY, width: b.maxX - b.minX, height: b.maxY - b.minY))
+        }
+        return out.isNull ? .zero : out
+    }
+
+    var singleInk: CGColor?? {
+        if inkResolved { return glyphInk }
+        inkResolved = true
+        glyphInk = singleInk(lines)
+        return glyphInk
+    }
+
+    private func singleInk(_ lines: [CTLine]) -> CGColor?? {
+        let fontKey = kCTFontAttributeName as NSString
+        var first: CGColor?
+        var seen = false
+        for line in lines {
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                let color = runInk(attributes)
+                if let color, color.alpha == 0 { continue }
+                if let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID(), CTFontGetSymbolicTraits(font as! CTFont).contains(.traitColorGlyphs) { return .none }
+                if !seen {
+                    first = color
+                    seen = true
+                } else if first != color {
+                    return .none
+                }
+            }
+        }
+        return .some(first)
+    }
+
+    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, within visible: ClosedRange<CGFloat>? = nil) {
+        if key.host != nil {
+            drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
+            return
+        }
+        drawSelection(selection, in: ctx)
+        if !quotes.isEmpty || !backgrounds.isEmpty {
+            let fills = LoomTextFills(onEmptyCanvas: onEmptyCanvas && selection == nil)
+            drawQuotes(in: ctx, fills: fills)
+            drawBackgrounds(in: ctx, fills: fills)
+        }
+        let restore = !isolated || !images.isEmpty
+        if restore { ctx.saveGState() }
+        if !spoilers.isEmpty, spoiler != .shown {
+            let rects = spoilerRects()
+            if spoiler == .only {
+                ctx.clip(to: rects)
+            } else {
+                ctx.addRects(rects)
+                ctx.addRect(ctx.boundingBoxOfClipPath)
+                ctx.clip(using: .evenOdd)
+            }
+        }
+        Self.configureGlyphDrawing(in: ctx, smooth: smoothFonts(at: backingScale))
+        ctx.setFillColor(color)
+        ctx.setStrokeColor(color)
+        let recolored = inkColors != nil
+        if let piece {
+            drawPiece(piece, recolored: recolored, color: color, in: ctx)
+            if underlined { drawUnderlines(height: height, color: color, in: ctx) }
+            if restore { ctx.restoreGState() }
+            return
+        }
+        let spans = visible != nil ? inkSpans() : []
+        for (i, (line, o)) in zip(lines, origins).enumerated() {
+            if let visible, i < spans.count, spans[i].bottom < visible.lowerBound || spans[i].top > visible.upperBound { continue }
+            ctx.textPosition = o
+            if recolored {
+                drawRuns(line, at: o, color: color, in: ctx)
+            } else if usesNativeFont && !inks.isEmpty || TextBox.drifts(line) {
+                for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                    ctx.textPosition = o
+                    CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
+                }
+            } else {
+                CTLineDraw(line, ctx)
+            }
+        }
+        if !legacyStrikes.isEmpty { drawLegacyStrikes(color: color, in: ctx) }
+        if underlined { drawUnderlines(height: height, color: color, in: ctx) }
+        if restore { ctx.restoreGState() }
+        if !images.isEmpty { drawImages(in: ctx, spoiler: spoiler) }
+    }
+
+    func inkSpan(_ line: CTLine, at origin: CGPoint) -> (top: CGFloat, bottom: CGFloat) {
+        var ink = (minX: CGFloat.infinity, minY: CGFloat.infinity, maxX: -CGFloat.infinity, maxY: -CGFloat.infinity)
+        guard LoomGlyphInk.shared.bounds(line, into: &ink) else {
+            let bounds = TextBox.inkBounds(lines: [line], origins: [origin])
+            return bounds.isNull ? (origin.y, origin.y) : (bounds.minY - CGFloat(TextBox.inkPad), bounds.maxY + CGFloat(TextBox.inkPad))
+        }
+        let typographic = CTLineGetBoundsWithOptions(line, [])
+        return (origin.y - max(ink.maxY, typographic.maxY) - CGFloat(TextBox.inkPad), origin.y - min(ink.minY, typographic.minY) + CGFloat(TextBox.inkPad))
+    }
+
+    private func drawHost(in ctx: CGContext, color: CGColor, backingScale: CGFloat, selection: (range: NSRange, color: CGColor)?, spoiler: SpoilerMode) {
+        ctx.saveGState()
+        Self.configureGlyphDrawing(in: ctx, smooth: smoothFonts(at: backingScale))
+        drawSelection(selection, in: ctx)
+        if !quotes.isEmpty, spoiler != .only { drawQuotes(in: ctx) }
+        if let decoration = hostDecoration {
+            decoration.draw(ctx, spoiler == .only ? .glyphsOnly : .full) {
+                if decoration.clipsGlyphsToSelection {
+                    guard let selection else { return }
+                    let clip = self.selectionRects(selection.range)
+                    guard !clip.isEmpty else { return }
+                    ctx.saveGState()
+                    ctx.clip(to: clip)
+                }
+                self.drawHostGlyphs(in: ctx, color: color, spoiler: spoiler)
+                if decoration.clipsGlyphsToSelection { ctx.restoreGState() }
+            }
+        } else {
+            drawHostGlyphs(in: ctx, color: color, spoiler: spoiler)
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawHostGlyphs(in ctx: CGContext, color: CGColor, spoiler: SpoilerMode) {
+        ctx.saveGState()
+        if !spoilers.isEmpty, spoiler != .shown {
+            let rects = spoilerRects()
+            if spoiler == .only {
+                ctx.clip(to: rects)
+            } else {
+                ctx.addRects(rects)
+                ctx.addRect(hostSpoilerMaskBounds ?? ctx.boundingBoxOfClipPath)
+                ctx.clip(using: .evenOdd)
+            }
+        }
+        drawFills(backgroundFills, in: ctx)
+        ctx.setFillColor(color)
+        ctx.setStrokeColor(color)
+        for (index, (line, origin)) in zip(lines, origins).enumerated() {
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                drawHostRun(run, at: origin, range: CFRange(location: 0, length: CTRunGetGlyphCount(run)), in: ctx)
+            }
+            if hostLineFills.indices.contains(index), !hostLineFills[index].isEmpty {
+                drawFills(hostLineFills[index], in: ctx)
+                ctx.setFillColor(color)
+            }
+        }
+        drawFills(fills, in: ctx)
+        ctx.restoreGState()
+    }
+
+    static func drifts(_ line: CTLine) -> Bool {
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] where CTRunGetStatus(run).contains(.rightToLeft) {
+            var advances = [CGSize](repeating: .zero, count: CTRunGetGlyphCount(run))
+            guard !advances.isEmpty else { continue }
+            CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
+            if abs(advances.reduce(0) { $0 + $1.height }) > 0.001 { return true }
+        }
+        return false
+    }
+
+    static func configureGlyphDrawing(in ctx: CGContext, smooth: Bool) {
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSmoothing(smooth)
+        ctx.setShouldSmoothFonts(smooth)
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+    }
+
+    private func drawSelection(_ selection: (range: NSRange, color: CGColor)?, in ctx: CGContext) {
+        guard let selection else { return }
+        let rects = selectionRects(selection.range)
+        guard let height = rects.map(\.height).min() else { return }
+        ctx.setFillColor(selection.color)
+        if usesRectangularSelection {
+            ctx.addRects(rects.map(\.standardized))
+        } else {
+            ctx.addPath(LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height)))
+        }
+        ctx.fillPath()
+    }
+
+    func drawHostRun(_ run: CTRun, at origin: CGPoint, range: CFRange, in ctx: CGContext) {
+        ctx.textPosition = origin
+        if let filter = hostContentFilter {
+            filter.draw(run, in: ctx, range: range)
+        } else {
+            CTRunDraw(run, ctx, range)
+        }
+    }
+
+    private func drawFills(_ fills: [(rect: CGRect, color: CGColor)], in ctx: CGContext) {
+        for fill in fills {
+            ctx.setFillColor(fill.color)
+            ctx.fill(fill.rect)
+        }
+    }
+
+    private func drawRuns(_ line: CTLine, at origin: CGPoint, color: CGColor, in ctx: CGContext) {
+        let fontKey = kCTFontAttributeName as NSString
+        var glyphs: [CGGlyph] = []
+        var positions: [CGPoint] = []
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else {
+                CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
+                continue
+            }
+            let fill = runInk(attributes) ?? color
+            if fill.alpha == 0 { continue }
+            if glyphs.count < count {
+                glyphs = [CGGlyph](repeating: 0, count: count)
+                positions = [CGPoint](repeating: .zero, count: count)
+            }
+            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            ctx.textPosition = origin
+            ctx.setFillColor(fill)
+            CTFontDrawGlyphs(font as! CTFont, glyphs, positions, count, ctx)
+        }
+        ctx.setFillColor(color)
+    }
+
+    func underlines(_ line: CTLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [(minX: CGFloat, maxX: CGFloat)]?)] {
+        (CTLineGetGlyphRuns(line) as! [CTRun]).compactMap { run in
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { return nil }
+            let range = CTRunGetStringRange(run)
+            let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
+            let upper = ceil(CTLineGetOffsetForStringIndex(line, range.location + range.length, nil))
+            let slabs = piece.map { piece in
+                if attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil {
+                    return piece.from <= -1 && -1 < piece.to ? [(minX: -TextBox.pieceEdge, maxX: TextBox.pieceEdge)] : []
+                }
+                return pieceSlabs(run, piece, anyDirection: true) ?? []
+            }
+            return (min(lower, upper), max(lower, upper), attributes, slabs)
+        }
+    }
+
+    private func drawUnderlines(height: CGFloat, color: CGColor, in ctx: CGContext) {
+        ctx.translateBy(x: 0, y: height)
+        ctx.scaleBy(x: 1, y: -1)
+        for (line, o) in zip(lines, origins) {
+            for underline in underlines(line) {
+                ctx.setFillColor(runInk(underline.attributes) ?? color)
+                let rect = CGRect(x: o.x + underline.minX, y: height - o.y - 2, width: underline.maxX - underline.minX, height: 1)
+                guard let slabs = underline.slabs else {
+                    ctx.fill(rect)
+                    continue
+                }
+                for slab in slabs {
+                    let minX = pieceDevice(o.x + slab.minX, x: slab.minX, in: ctx), maxX = pieceDevice(o.x + slab.maxX, x: slab.maxX, in: ctx)
+                    guard maxX > minX else { continue }
+                    ctx.saveGState()
+                    ctx.clip(to: CGRect(x: minX, y: rect.minY, width: maxX - minX, height: rect.height))
+                    ctx.fill(rect)
+                    ctx.restoreGState()
+                }
+            }
+        }
+        ctx.setFillColor(color)
+    }
+
+    private func drawImages(in ctx: CGContext, spoiler: SpoilerMode) {
+        let scale = max(1, abs(ctx.ctm.a))
+        let rects = embeddedRects(images.map { $0.range })
+        for (item, rect) in zip(images, rects) {
+            guard let rect = rect else { continue }
+            if spoiler != .shown, isSpoiler(item.range) != (spoiler == .only) { continue }
+            let image = item.image
+            let w = CGFloat(image.width) / imageScale, h = CGFloat(image.height) / imageScale
+            let x = floor((rect.midX - w / 2) * scale) / scale
+            let y = floor((rect.midY - h / 2 + 1) * scale) / scale
+            ctx.saveGState()
+            ctx.translateBy(x: x, y: y + h)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.restoreGState()
+        }
+    }
+
+    func drawBackgrounds(in ctx: CGContext, fills: LoomTextFills = LoomTextFills()) {
+        for (figure, color) in backgroundFigures() { figure.fill(color, fills: fills, in: ctx) }
+    }
+
+    static func fillBlock(_ rects: [CGRect], color: CGColor, in ctx: CGContext) {
+        guard !rects.isEmpty else { return }
+        let outer = rects.count == 1 ? rects[0].height / 2 : 10
+        LoomSelectionShape.fillBlock(rects, color: color, outerRadius: outer, innerRadius: blockInnerRadius, in: ctx)
+    }
+}
+
+extension TextBox.BackgroundFigure {
+    func fill(_ color: CGColor, fills: LoomTextFills, in ctx: CGContext) {
+        switch self {
+        case let .rounded(rect, radius):
+            ctx.setFillColor(color)
+            fills.roundedRect(rect, radius: radius, in: ctx)
+        case let .pill(rect):
+            fills.note(rect)
+            TextBox.fillBlock([rect], color: color, in: ctx)
+        case let .block(rects):
+            TextBox.fillBlock(rects, color: color, in: ctx)
+        }
+    }
+}

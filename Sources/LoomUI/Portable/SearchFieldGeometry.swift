@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public enum LoomSearchFieldGeometry {
     public struct BareInsets: Equatable {
@@ -16,16 +17,12 @@ public enum LoomSearchFieldGeometry {
     }
 
     public struct GlyphMetrics: Equatable {
-        public let side: CGFloat
         public let factor: CGFloat
         public let pixelSide: Int
-        public let lineWidth: CGFloat
 
-        public init(side: CGFloat, factor: CGFloat, pixelSide: Int, lineWidth: CGFloat) {
-            self.side = side
+        public init(factor: CGFloat, pixelSide: Int) {
             self.factor = factor
             self.pixelSide = pixelSide
-            self.lineWidth = lineWidth
         }
     }
 
@@ -38,10 +35,8 @@ public enum LoomSearchFieldGeometry {
         isBare ? 0 : width
     }
 
-    public static func glyphMetrics(clear: Bool, scale: CGFloat) -> GlyphMetrics {
-        let side: CGFloat = clear ? 16 : 20
+    public static func glyphMetrics(_ icon: LoomSearchFieldIcon, scale: CGFloat) -> GlyphMetrics {
         let factor = max(1, scale)
-        let pixelSide = max(1, Int((side * factor).rounded()))
-        return GlyphMetrics(side: side, factor: factor, pixelSide: pixelSide, lineWidth: 1.5)
+        return GlyphMetrics(factor: factor, pixelSide: max(1, Int((icon.side * factor).rounded())))
     }
 }

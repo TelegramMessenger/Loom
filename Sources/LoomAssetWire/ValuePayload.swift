@@ -93,7 +93,7 @@ public enum LoomAssetValuePayload {
         let poolStart = edgeStart + edgeCount * edgeBytes
         func string(_ offset: Int, _ length: Int) throws -> String {
             guard offset <= poolCount, length <= poolCount - offset,
-                  let text = String(data: bytes[(poolStart + offset)..<(poolStart + offset + length)], encoding: .utf8) else {
+                  let text = LoomWireBytes.text(bytes[(poolStart + offset)..<(poolStart + offset + length)]) else {
                 throw Failure.malformed
             }
             return text

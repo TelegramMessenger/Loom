@@ -4,10 +4,18 @@ public enum LoomCounterText {
     public struct Segment: Equatable {
         public let text: String
         public let numeric: Bool
+        fileprivate let decimalSeparator: Bool
 
         public init(text: String, numeric: Bool) {
             self.text = text
             self.numeric = numeric
+            decimalSeparator = !numeric && text == "\u{066B}"
+        }
+
+        fileprivate init(literal: String) {
+            text = literal
+            numeric = false
+            decimalSeparator = false
         }
     }
 
@@ -64,38 +72,57 @@ public enum LoomCounterText {
             return out
         }
         if !count.isEmpty, let r = text.range(of: count) {
-            out.append(Segment(text: String(text[..<r.lowerBound]), numeric: false))
+            out.append(Segment(literal: String(text[..<r.lowerBound])))
             for ch in text[r] {
                 let t = String(ch)
                 out.append(Segment(text: t, numeric: decimal(ch) != nil))
             }
-            out.append(Segment(text: String(text[r.upperBound...]), numeric: false))
+            out.append(Segment(literal: String(text[r.upperBound...])))
         } else {
-            out.append(Segment(text: text, numeric: false))
+            out.append(Segment(literal: text))
         }
         return out.filter { !$0.text.isEmpty }
     }
 
-    public static func numericValue(_ segments: [Segment]) -> Decimal {
+    public static func numericValue(_ segments: [Segment]) -> Int {
+        number(segments).value
+    }
+
+    package static func isNondecreasing(from old: [Segment], to new: [Segment]) -> Bool {
+        let a = number(old), b = number(new)
+        if a.places == b.places { return b.value >= a.value }
+        func scaled(_ n: (value: Int, places: Int)) -> Decimal {
+            Decimal(sign: n.value < 0 ? .minus : .plus, exponent: -n.places, significand: Decimal(n.value.magnitude))
+        }
+        return scaled(b) >= scaled(a)
+    }
+
+    private static func number(_ segments: [Segment]) -> (value: Int, places: Int) {
+        var magnitude: Int64 = 0
+        var remaining = 18
+        var fractional = false, places = 0
         let point = decimalPoint(segments)
-        var digits = ""
-        for (index, segment) in segments.enumerated() {
-            if segment.numeric {
-                for ch in segment.text {
-                    guard let digit = decimal(ch) else { return 0 }
-                    digits += String(digit)
-                }
-            } else if index == point {
-                digits += "."
+        digits: for (index, segment) in segments.enumerated() {
+            guard segment.numeric else {
+                if segment.decimalSeparator || index == point { fractional = true }
+                continue
+            }
+            for ch in segment.text {
+                guard let digit = decimal(ch) else { return (0, 0) }
+                magnitude = magnitude * 10 + Int64(digit)
+                if fractional { places += 1 }
+                remaining -= 1
+                if remaining == 0 { break digits }
             }
         }
-        let value = Decimal(string: String(digits.prefix(18))) ?? 0
+        guard let value = Int(exactly: magnitude) else { return (0, 0) }
         let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
-        let prefix = segments[..<first].map(\.text).joined()
+        var prefix = segments[..<first].map(\.text).joined()
+        if segments[..<first].last?.decimalSeparator == true { prefix.removeLast() }
         let signed = prefix.reversed().drop(while: \.isCurrencySymbol)
-        guard let sign = signed.first, sign == "-" || sign == "\u{2212}" else { return value }
-        if let before = signed.dropFirst().first, before.isLetter || before.isNumber { return value }
-        return -value
+        guard let sign = signed.first, sign == "-" || sign == "\u{2212}" else { return (value, places) }
+        if let before = signed.dropFirst().first, before.isLetter || before.isNumber { return (value, places) }
+        return (-value, places)
     }
 
     private static func decimalPoint(_ segments: [Segment]) -> Int? {

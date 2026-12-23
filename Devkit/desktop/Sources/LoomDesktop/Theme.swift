@@ -167,6 +167,14 @@ struct Palette {
         }
     }
 
+    var identity: Int {
+        var hasher = Hasher()
+        hasher.combine(isDark)
+        hasher.combine(colors)
+        hasher.combine(fonts.mapValues { "\($0.0) \($0.1)" })
+        return hasher.finalize()
+    }
+
     static let system = ".SystemUIFont"
 
     #if os(macOS) || os(Linux)

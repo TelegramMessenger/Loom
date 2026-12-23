@@ -1,0 +1,67 @@
+import XCTest
+@testable import LoomUI
+
+final class ModalInputTests: XCTestCase {
+    private struct Handlers: ModalInputHandlers {
+        var any: (() -> LoomDocumentModal.KeyResult)?
+        var escape: (() -> LoomDocumentModal.KeyResult)?
+        var enter: (() -> LoomDocumentModal.KeyResult)?
+        var pointer: (() -> LoomDocumentModal.KeyResult)?
+        var closingPress: (() -> Void)?
+    }
+
+    private func response(_ code: UInt16, receives: Bool = true, dismisses: Bool = false, composing: Bool = false, popover: Bool = false) -> ModalKeyResponse {
+        ModalKeyResponse(code, receives: receives, dismissesOnAnyKey: dismisses, composing: composing, handledByPopover: popover)
+    }
+
+    func testOnlyEscapeAndPopoverKeysStayWithTheSheet() {
+        XCTAssertEqual(response(53), .escape)
+        XCTAssertEqual(response(36), .pass)
+        XCTAssertEqual(response(125, popover: true), .handled)
+        XCTAssertEqual(response(53, popover: true), .handled)
+        XCTAssertEqual(response(53, composing: true, popover: true), .pass)
+        XCTAssertEqual(response(0, dismisses: true, composing: true, popover: true), .dismiss)
+        XCTAssertEqual(response(53, receives: false, dismisses: true, popover: true), .pass)
+        XCTAssertEqual([ModalKeyResponse.pass, .dismiss, .handled, .escape].map(\.consumesKey), [false, false, true, true])
+    }
+
+    func testThePopoverHandlerRunsOnlyWhenTheKeyReachesIt() {
+        var asked: [String] = []
+        func composing(_ value: Bool) -> Bool { asked.append("composing"); return value }
+        func popover() -> Bool { asked.append("popover"); return false }
+        _ = ModalKeyResponse(53, receives: false, dismissesOnAnyKey: false, composing: composing(false), handledByPopover: popover())
+        _ = ModalKeyResponse(53, receives: true, dismissesOnAnyKey: true, composing: composing(false), handledByPopover: popover())
+        XCTAssertEqual(asked, [])
+        _ = ModalKeyResponse(53, receives: true, dismissesOnAnyKey: false, composing: composing(true), handledByPopover: popover())
+        XCTAssertEqual(asked, ["composing"])
+        XCTAssertEqual(ModalKeyResponse(53, receives: true, dismissesOnAnyKey: false, composing: composing(false), handledByPopover: popover()), .escape)
+        XCTAssertEqual(asked, ["composing", "composing", "popover"])
+    }
+
+    func testPassivePreviewsReceiveOnlyEscape() {
+        XCTAssertEqual([nil, 53, 36, 76, 48].map(LoomDocumentModal.Input.init(keyCode:)), [.press, .escape, .enter, .enter, .key])
+        for input in [LoomDocumentModal.Input.press, .escape, .enter, .key] {
+            XCTAssertTrue(input.reaches(passivePreview: false))
+            XCTAssertEqual(input.reaches(passivePreview: true), input == .escape)
+        }
+    }
+
+    func testEachInputRunsItsOwnHandlerAndOnlyInvokedConsumesIt() {
+        var calls: [String] = []
+        func handler(_ name: String, _ result: LoomDocumentModal.KeyResult = .invoked) -> () -> LoomDocumentModal.KeyResult {
+            { calls.append(name); return result }
+        }
+        let handlers = Handlers(any: handler("any", .invokeNext), escape: handler("escape"), enter: handler("enter", .rejected),
+                                pointer: handler("pointer"), closingPress: { calls.append("closing") })
+        XCTAssertTrue(handlers.consumes(.press, composing: true))
+        XCTAssertEqual(calls, ["closing", "pointer"])
+        calls = []
+        XCTAssertFalse(handlers.consumes(.key, composing: false))
+        XCTAssertTrue(handlers.consumes(.escape, composing: false))
+        XCTAssertFalse(handlers.consumes(.enter, composing: false))
+        XCTAssertEqual(calls, ["any", "escape", "enter"])
+        for input in [LoomDocumentModal.Input.escape, .enter, .key] { XCTAssertFalse(handlers.consumes(input, composing: true)) }
+        XCTAssertEqual(calls.count, 3)
+        for input in [LoomDocumentModal.Input.press, .escape, .enter, .key] { XCTAssertFalse(Handlers().consumes(input, composing: false)) }
+    }
+}

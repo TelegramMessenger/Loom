@@ -83,12 +83,15 @@ extension CTLine: LoomLineGeometry {
         CGFloat(CTLineGetPenOffsetForFlush(self, flush, Double(width)))
     }
 
-    package func glyphExtent(of range: NSRange) -> LoomLineExtent? {
-        var extent: LoomLineExtent?
+    package func glyphExtent(of range: NSRange) -> LoomLineExtent? { glyphExtents(of: [range])[0] }
+
+    package func glyphExtents(of ranges: [NSRange]) -> [LoomLineExtent?] {
+        var extents = [LoomLineExtent?](repeating: nil, count: ranges.count)
         for run in runs {
             let runRange = CTRunGetStringRange(run)
             let count = CTRunGetGlyphCount(run)
-            guard count > 0, runRange.location < NSMaxRange(range), runRange.location + runRange.length > range.location else { continue }
+            let touched = ranges.indices.filter { runRange.location < NSMaxRange(ranges[$0]) && runRange.location + runRange.length > ranges[$0].location }
+            guard count > 0, !touched.isEmpty else { continue }
             let glyphs = CFRange(location: 0, length: count)
             var indices = [CFIndex](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
@@ -96,13 +99,15 @@ extension CTLine: LoomLineGeometry {
             CTRunGetStringIndices(run, glyphs, &indices)
             CTRunGetPositions(run, glyphs, &positions)
             CTRunGetAdvances(run, glyphs, &advances)
-            for glyph in 0 ..< count where NSLocationInRange(indices[glyph], range) {
-                let left = positions[glyph].x
-                let part = LoomLineExtent(minX: left, maxX: left + advances[glyph].width)
-                extent = extent.map { $0.union(part) } ?? part
+            for index in touched {
+                for glyph in 0 ..< count where NSLocationInRange(indices[glyph], ranges[index]) {
+                    let left = positions[glyph].x
+                    let part = LoomLineExtent(minX: left, maxX: left + advances[glyph].width)
+                    extents[index] = extents[index].map { $0.union(part) } ?? part
+                }
             }
         }
-        return extent
+        return extents
     }
 }
 

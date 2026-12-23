@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import LoomCore
 import LoomNavigation
 
@@ -1533,7 +1532,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         imageReleaseTimer?.invalidate()
-        for observer in visibleRectObservers { NotificationCenter.default.removeObserver(observer) }
+        visibleRects.removeObservers()
         DispatchQueue.main.async { TextRasterizer.shared.removeOrphans() }
         if let placed = pendingReveal?.takePlacementCompletion() {
             if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
@@ -1607,8 +1606,31 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var onVisibleRectChange: ((CGRect) -> Void)? {
         didSet { observeVisibleRect() }
     }
-    var visibleRectObservers: [NSObjectProtocol] = []
-    var reportedVisibleRect: CGRect?
+    private var visibleRects = LoomVisibleRectObservation()
+
+    private func observeVisibleRect() {
+        let center = NotificationCenter.default
+        guard visibleRects.restart(attached: window != nil, hasCallback: onVisibleRectChange != nil) else { return }
+        let report: (Notification) -> Void = { [weak self] _ in self?.reportVisibleRect() }
+        visibleRects.observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: self, queue: nil, using: report))
+        var ancestor = superview
+        while let view = ancestor {
+            visibleRects.observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: nil, using: report))
+            if let clip = view as? NSClipView {
+                clip.postsBoundsChangedNotifications = true
+                visibleRects.observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil, using: report))
+            }
+            ancestor = view.superview
+        }
+        reportVisibleRect()
+    }
+
+    private func reportVisibleRect() {
+        guard let callback = onVisibleRectChange, window != nil else { return }
+        let rect = visibleRect
+        if visibleRects.update(rect) { callback(rect) }
+    }
+
     public var usesAppKitAccessibility = false
     public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?
     public var hostAccessibilityParent: ((() -> Any?) -> Any?)?

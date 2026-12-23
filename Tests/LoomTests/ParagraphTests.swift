@@ -4,13 +4,13 @@ import XCTest
 
 final class ParagraphTests: XCTestCase {
     private final class FixedShaper: LoomTextShaper {
-        func clusters(of text: String, font: LoomFont, kern: CGFloat) -> [LoomGlyphCluster] {
+        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             var location = 0
             return text.map { character in
                 let length = character.utf16.count
                 defer { location += length }
                 let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10 + kern, rightToLeft: isRightToLeft)
+                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10 + style.kern, rightToLeft: isRightToLeft)
             }
         }
     }
@@ -238,7 +238,7 @@ final class ParagraphTests: XCTestCase {
         let plain = LoomClusterStyle(font: font, color: .black)
         XCTAssertEqual(rules([.init("שלום", style: struck)], width: 200), [CGRect(x: 0, y: 0, width: 40, height: 9)])
         XCTAssertEqual(rules([.init("שלום ", style: plain), .init("עולם", style: struck)], width: 200), [CGRect(x: 0, y: 0, width: 40, height: 9)])
-        XCTAssertEqual(rules([.init("שלום עולם", style: struck)], width: 60), [CGRect(x: 0, y: 0, width: 60, height: 9)])
+        XCTAssertEqual(rules([.init("שלום עולם", style: struck)], width: 60), [CGRect(x: 0, y: 0, width: 50, height: 9)])
         XCTAssertEqual(rules([.init("one ", style: plain), .init("two three", style: struck)], width: 80), [CGRect(x: 40, y: 0, width: 40, height: 9)])
     }
     #endif

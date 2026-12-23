@@ -19,7 +19,7 @@ struct LoomMinimalRevealAlignment {
 
     let row: Element
     let scroll: Element
-    let edge: Edge
+    let edge: LoomRevealEdge
     let previous: Element?
     let presentedOffset: CGFloat?
 
@@ -139,9 +139,7 @@ extension LoomView {
             return true
         }
         let current = scroll.scrollOffset.y + layer.residualOffsetY()
-        let viewport = scroll.frame.height
-        let near = abs(current - target) <= viewport
-        let from = near ? current : min(max(0, current < target ? target - viewport : target + viewport), scroll.maxScrollOffset)
+        guard let (from, near) = LoomMinimalRevealMath.animationStart(presentedOffset: current, target: target, viewportHeight: scroll.frame.height, maxScrollOffset: scroll.maxScrollOffset) else { return false }
         if !near { layer.dropResiduals() }
         let p0 = near ? layer.content.position.y : -from
         layer.revealFrom = CGPoint(x: scroll.scrollOffset.x, y: from)
@@ -170,15 +168,13 @@ extension LoomView {
         scroll.scrollOffset.y = min(max(0, (offset * scale).rounded() / scale), scroll.maxScrollOffset)
     }
 
-    private func revealMinimally(id: String, edge: LoomMinimalRevealAlignment.Edge, previous: String?) {
+    private func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
         updateForMinimalReveal()
         guard let row = element(id: id), !row.style.hidden, let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else { return }
         let frame = absoluteFrame(row)
         let viewport = absoluteFrame(scroll)
-        let rowY = frame.minY - viewport.minY + scroll.scrollOffset.y - scroll.contentInsetTop
-        let roundedBottom = rowY.rounded() + frame.height + scroll.contentInsetTop - scroll.scrollOffset.y
-        if frame.minY >= viewport.minY, frame.maxY <= viewport.maxY,
-           scroll.contentInsetBottom == 0 || roundedBottom <= viewport.height - scroll.contentInsetBottom { return }
+        let geometry = LoomRevealGeometry(viewport: viewport.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: 1)
+        if geometry.shows(rowY: frame.minY - viewport.minY, rowHeight: frame.height, offset: scroll.scrollOffset.y) { return }
 
         if let previous, element(id: previous) == nil, runtime.realizeRow(withId: previous) != nil { updateNow() }
         let previousRow = previous.flatMap { element(id: $0) }
@@ -237,7 +233,7 @@ extension LoomView {
 
     public func revealMinimalWhenReady(id: String, edge: String, previous: String? = nil, placementCompletion: (() -> Void)?) {
         cancelPendingMinimalReveal()
-        guard let edge = LoomMinimalRevealAlignment.Edge(rawValue: edge) else {
+        guard let edge = LoomRevealEdge(rawValue: edge) else {
             placementCompletion?()
             return
         }

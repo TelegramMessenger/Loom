@@ -72,9 +72,7 @@ final class LoomMediaScrollContainer: NSView {
             guard !placingMedia, !restacking, overlay != nil || raised != nil, subview !== raised, !(subview is LoomRaisedView) else { return }
             restacking = true
             defer { restacking = false }
-            for plane in [LoomScrollPlane.overlay, .raised] {
-                let planes = subviews.map(self.plane)
-                guard let index = planes.firstIndex(of: plane), let move = LoomScrollPlane.move(plane, in: planes) else { continue }
+            for (index, move) in LoomScrollPlane.restack(subviews.map(plane)) {
                 switch move {
                 case let .below(ceiling): addSubview(subviews[index], positioned: .below, relativeTo: subviews[ceiling])
                 case .top: addSubview(subviews[index], positioned: .above, relativeTo: nil)
