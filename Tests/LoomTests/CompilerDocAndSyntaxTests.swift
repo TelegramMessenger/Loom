@@ -344,6 +344,42 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         }
     }
 
+    func testTiledMapsOutsideTheRuntimeLimitsDoNotCompile() throws {
+        func source(grid: (Int, Int) = (1024, 1024), image: String = "tiles.png", tile: (Int, Int) = (1024, 1024), margin: Int = 1024, spacing: Int = 1024, columns: Int = 4096, type: String = "", shapes: Int = 8) -> String {
+            let boxes = Array(repeating: #"{"width":8,"height":8}"#, count: shapes).joined(separator: ",")
+            return #"""
+            tilemap m(tiled: """
+            {"width":1,"height":1,"tilewidth":\#(grid.0),"tileheight":\#(grid.1),"layers":[{"type":"tilelayer","data":[5]}],
+             "tilesets":[{"firstgid":5,"image":"\#(image)","tilewidth":\#(tile.0),"tileheight":\#(tile.1),"margin":\#(margin),"spacing":\#(spacing),"columns":\#(columns),
+               "tiles":[{"id":0,"type":"\#(type)","objectgroup":{"objects":[\#(boxes)]}}]}]}
+            """)
+            Tilemap("m")
+            """#
+        }
+        let prop = try XCTUnwrap(LoomCompiler.compile(source()).nodes.flatMap(\.props).first { $0.key == .game })
+        guard case let .constant(.record(game)) = prop.value else { return XCTFail("expected tilemap") }
+        let map = try XCTUnwrap(LoomGameValues.tilemap(game["map"])).map
+        let tileset = try XCTUnwrap(map.tilesets.first)
+        XCTAssertEqual([map.tileWidth, map.tileHeight, tileset.tileWidth, tileset.tileHeight], [1024, 1024, 1024, 1024])
+        XCTAssertEqual([tileset.margin, tileset.spacing, tileset.columns], [1024, 1024, 4096])
+        XCTAssertEqual(map.colliders().polygons.count, 8)
+
+        for (oversized, message) in [
+            (source(grid: (1025, 16)), "tilewidth is 1025, limit 1024"),
+            (source(grid: (16, 1025)), "tileheight is 1025, limit 1024"),
+            (source(tile: (1025, 16)), "tileset at firstgid 5: tilewidth is 1025, limit 1024"),
+            (source(tile: (16, 1025)), "tileset at firstgid 5: tileheight is 1025, limit 1024"),
+            (source(margin: 1025), "tileset at firstgid 5: margin is 1025, limit 1024"),
+            (source(spacing: 1025), "tileset at firstgid 5: spacing is 1025, limit 1024"),
+            (source(columns: 4097), "tileset at firstgid 5: columns is 4097, limit 4096"),
+            (source(shapes: 9), "tileset at firstgid 5: tile 0 has 9 collision shapes, limit 8"),
+        ] {
+            XCTAssertThrowsError(try LoomCompiler.compile(oversized), message) { XCTAssertTrue("\($0)".contains("tilemap m: \(message)"), "\($0)") }
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(source(image: "", tile: (4096, 4096))))
+        XCTAssertNoThrow(try LoomCompiler.compile(source(type: "solid", shapes: 9)))
+    }
+
     func testBuiltInModuleMembersInEditorToolsWithoutFileResolver() throws {
         let source = #"""
         import vectors from "loom:vec2"
