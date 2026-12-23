@@ -16,6 +16,14 @@ Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows pack
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device, with the built-in sounds only. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
+## Modals and popovers
+
+A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.
+
+`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back.
+
+Cards appear and disappear without an animation, and the edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
+
 ## Liquid Glass
 
 `.glass(...)`, `glassGroup`, `Segments(glassSize:)` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws the flat panel. `--verbose` prints the choice. The demo is `demo/glass.loom`.
@@ -61,7 +69,7 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 
 ## Shaders
 
-`MetalView` draws `gradient`, `aurora`, `meshGradient` and `blob`. `.colorEffect`, `.distortionEffect`, `.layerEffect` and `.shader` draw the built-in effects over a view: `grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic` and `glow`. `.alphaMorphology` draws the silhouette of a view the same way. The limits are in [docs/shaders.md](../../docs/shaders.md#loomdesktop). Custom Metal is not drawn.
+`MetalView` draws `gradient`, `aurora`, `meshGradient` and `blob`. `.colorEffect`, `.distortionEffect`, `.layerEffect` and `.shader` draw the built-in effects over a view: `grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic` and `glow`. `identity` and all of these take blur passes, `passes: [["blur": 8]]`. `.alphaMorphology` draws the silhouette of a view the same way. The limits are in [docs/shaders.md](../../docs/shaders.md#loomdesktop). Custom Metal is not drawn.
 
 ## Bent edge
 
@@ -115,6 +123,15 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 
 ## Check
 
+On Linux and Windows, a capture-enabled build can run [document tests](../../Sources/LoomCompiler/Docs/testing.md) without a window. Pass a screen, its test file or a directory. Each test starts with fresh state, a virtual clock and its own screen. The runner reports failures by file, line and test name. A failed test or an empty selection sets exit status 1.
+
+```sh
+./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
+./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom
+```
+
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 
 ```sh
@@ -153,6 +170,14 @@ python3 Tests/selection/check.py dist/LoomDesktop
 
 ```sh
 ./LoomDesktop --bench chat-fling-live --frames 240 --json out.json
+```
+
+On Linux, check that the grid paints a resized photo. The command exits with status 0 at the first image paint or 1 if the scene finishes without one. Run it from the packaged directory. Leave out the debugger for timing.
+
+```sh
+xvfb-run -a -s '-screen 0 1920x1440x24' gdb -nx -batch \
+    -ex 'set breakpoint pending on' -ex 'set $_hit_bpnum = 0' -ex 'break loom_image_paint' \
+    -ex run -ex 'quit $_hit_bpnum != 1' --args ./LoomDesktop --bench media-grid-fling --frames 12 --json /dev/null
 ```
 
 Surface lifetime is covered without a desktop session. Resize updates the surface and keeps coverage. A minimized window skips redraws until it is restored at the same size. Losing the surface, closing, and opening again resets text and image counts, and the last close leaves zero live surfaces:
@@ -236,6 +261,12 @@ LoomDesktop installs the native open and save dialogs as `Platform.current.fileP
 
 Set `LOOM_DIALOG_SMOKE=1` to run `FileDialogTests` against real dialogs. They open and close by themselves on an unlocked desktop, so leave it alone until the tests finish.
 
+## Windows share window
+
+`Platform.current.sharing` opens the share window of Windows over the program's window with the text, the first web link and the files. Other links are added to the text. The title is the name of the first file, the first line of the text or the link. The window has to be in front, because Windows ignores the request otherwise. The completion gets true when the chosen app reports that it is done, and false when the share window or the program's window closes after Windows has taken the content, when another share starts, or when a file can't be read. A share that starts while Windows is still opening the previous one gets false at once.
+
+`LOOM_SHARE_SMOKE=1` lets `ShareTests` open the share window four times and close it again on an unlocked desktop. Nothing is shared.
+
 ## Windows media keys
 
 LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. There is no artwork. If Windows can't open the controls, the panel stays empty until the next start.
@@ -278,6 +309,12 @@ A click and the Enter or Space key activate the icon, the middle button is the s
 
 `cargo test --features capture -- --ignored a_sound_ends` in `Devkit/gpui` plays a silent sound on the default audio device.
 
+## Linux battery level
+
+With PlatformServices, `Platform.current.power` follows UPower's display device on the system bus. The first subscriber starts the watch. Cancelling the last subscription stops it. A window with `--verbose` prints the level at startup and when it changes, or `battery: absent` when there is no battery. If UPower is missing or restarts, subscribers wait for the next valid reading. If the system bus is unavailable, the host retries in the background with a delay that doubles from 250 ms to a maximum of 30 seconds.
+
+Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in this folder for a private bus and a simulated UPower service. It needs `dbus-run-session`, `gdbus`, `python3-dbus` and `python3-gi`. Set `LOOM_PLATFORM_SERVICES` to the package path for a separate checkout and `LOOM_HOST_LIBRARY` to the folder containing `libloom_gpui.so` if built outside `../gpui/target/release`.
+
 ## Linux sounds
 
 `Platform.current.sounds` plays files, data and named sounds through the default output device, each up to 16 MiB and three minutes. The host reads plain WAV itself and needs `ffmpeg` for Ogg, Opus, MP3, AAC, FLAC, CAF and AIFF. Up to 32 sounds play at once, and a sound plays to its end even if the caller releases it. Names and the beep come from the `freedesktop` sound theme in the XDG data folders, other themes are not read. Without the theme the beep is silent. The Mac name `Glass` maps to `complete`. `isAudible` is false when there is no output device. A muted device counts as audible.
@@ -316,6 +353,38 @@ System dialogs that don't name a window belong to the app window: file panels, o
 
 Notifications go through `org.freedesktop.Notifications` in the same way. The host accepts signals only from the owner of that name, with at most 64 KiB of text each. `LOOM_NOTIFICATION_SMOKE` names a program that clicks, counts and replies to alerts for the native test.
 
+## GNOME Shell search
+
+Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path.
+
+```swift
+LinuxPlatform.install(searchProvider: (busName: "org.example.Contacts.Search", objectPath: "/org/example/Contacts/Search"))
+let index = Platform.current.searchIndex
+let publisher = PlatformSearchPublisher(index: index)
+```
+
+Keep the publisher, call `hide` with the current set of hidden IDs (even when empty) and feed entries with `show`. Set `index.onRequest` to handle opening a result and launching a search on the main queue. The two activation methods accept the Shell timestamp, but `PlatformSearchRequest` has no timestamp field. The host does not raise a window itself.
+
+The package supplies its own desktop file and a matching [search provider](https://developer.gnome.org/documentation/tutorials/search-provider.html) in `$datadir/gnome-shell/search-providers/org.example.Contacts.ini`.
+
+```ini
+[Shell Search Provider]
+DesktopId=org.example.Contacts.desktop
+BusName=org.example.Contacts.Search
+ObjectPath=/org/example/Contacts/Search
+Version=2
+```
+
+Registration runs off the main thread. A missing bus or an occupied name leaves the index local. LoomDesktop installs no files and supplies no D-Bus activation service, so the app must be running. Calling `LinuxPlatform.install()` again withdraws the provider.
+
+The host checks the current owner of `org.gnome.Shell` on every call. Only enable this on a trusted session bus. Ownership of a bus name does not verify the executable. Search accepts up to 32 terms totaling 1,024 UTF-8 bytes and 100 identifiers of up to 1,024 bytes each. Each result can include a name and description of up to 4,096 Unicode scalars each and a 64 × 64 RGBA thumbnail. The host keeps no copy of previous results.
+
+Run the round trip with synthetic entries on a private bus using `dbus-run-session` and `python3-dbus`.
+
+```sh
+python3 -B Tests/search/check.py swift test --filter SearchTests
+```
+
 ## Linux media controls
 
 LoomDesktop also shows the current track to the desktop and receives media keys over MPRIS. The Rust host owns the bus name `org.mpris.MediaPlayer2.telegram.instance<pid>` while something is playing or paused, and `MprisMediaControls` decides which commands reach the player.
@@ -328,7 +397,6 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 `Platform.current.capturePermissions` asks for the camera through the Camera portal over the same connection. Until the portal answers, the status is undetermined. Desktop apps on Linux need no permission for the microphone. The host only asks for access and doesn't open the camera.
 
-<<<<<<< HEAD
 ## Linux application window
 
 `LinuxPlatform.run` runs the window inside `LinuxApplication`, so `Platform.current.application` on Linux knows whether the app is active, hidden or on screen and posts its events. `activate`, `hide`, `terminate` and `requestUserAttention` reach the window also while it is minimized and draws no frames.
@@ -338,11 +406,10 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 `hide` minimizes the window, which a tiling compositor can ignore. `activate` asks the desktop for focus. On Wayland without a recent click in the app, the desktop can mark the window as asking for attention instead. Both kinds of attention requests look the same.
 
 `LOOM_WINDOW_SMOKE` names a program for the native test, which hides, covers and raises a real window. The program covers the window with another one at the step `cover` and checks that the window asks for attention at `attention` and no longer does at `calm`.
-=======
+
 ## Linux memory
 
 `Platform.current.memoryPressure` reports a shortage of memory, so the app can empty its caches. The warnings come from the MemoryMonitor portal over the connection of the file panels, and `LinuxMemoryPressure` also reads the kernel's stall times every 10 seconds, so it works without a portal too. An observer on the main queue wakes the window. `LOOM_MEMORY_SMOKE=1` runs the native test, which waits 30 seconds for a warning of level 255.
->>>>>>> origin/main
 
 ## Linux appearance
 
@@ -364,7 +431,7 @@ An open window follows them as described for [Windows](#windows-appearance), and
 
 ## Linux launcher count
 
-`Platform.current.application.dockBadgeLabel` sends an unread count to the launcher with `com.canonical.Unity.LauncherEntry`, which Ubuntu Dock, Dash to Dock and KDE Plasma read. A label that is not a number hides the count, and the count is sent again when the launcher restarts. The launcher finds the app by its desktop file: the one of the Flatpak, the one the process was started from, or `telegram.desktop`.
+`Platform.current.application.dockBadgeLabel` sends an unread count to the launcher with `com.canonical.Unity.LauncherEntry`, which Ubuntu Dock, Dash to Dock and KDE Plasma read. A label that is not a number hides the count, and the count is sent again when the launcher restarts. The launcher finds the app by its desktop file: the one of the Flatpak, the one the process was started from, or `telegram.desktop`. The window has the same name as its `WM_CLASS` or `app_id`, so its icon and the count belong together.
 
 `LOOM_LAUNCHER_SMOKE=1` makes `swift test --filter LauncherTests` send a few counts on the session bus.
 
@@ -391,6 +458,14 @@ python3 -B Tests/files/check.py swift test --filter FilesTests
 `Platform.current.workspace.runningApplication` reads the name, the desktop file and the state of a program from `/proc`. In an X11 session `frontmostApplication` is the program that owns the active window, and `activate()` asks the window manager to bring its topmost window forward. A Wayland session does not tell a program about the others, so there `frontmostApplication` is nil and nothing can be activated. The same goes for the Flatpak, which has its own process numbers. The lookup needs the connection of the file panels.
 
 For the native test, set `LOOM_PROGRAMS_SMOKE` to the process number of a program with a window behind the active one.
+
+## Linux clipboard
+
+`Platform.current.pasteboard` on Linux shares text, HTML, files, links and pictures with other programs through `DesktopPasteboard`. On Wayland the Rust host uses `ext_data_control_v1` or `wlr_data_control_v1`, so it needs neither focus nor a click. GNOME offers neither, and there the host goes through Xwayland. An X11 session uses the `CLIPBOARD` selection, with `INCR` for large data. Copy and Paste in LoomDesktop take the same way. Without any of these the installed pasteboard stays and GPUI keeps copying text.
+
+An owner that doesn't answer for 2 seconds is given up. What was copied is gone when the program quits, unless the desktop has a clipboard manager. Pasting by middle click still goes through GPUI.
+
+For the native test, set `LOOM_CLIPBOARD_SMOKE` to an empty folder and run a program beside it that waits for the files `1` to `5`. Each names a format. The program reads the clipboard in that format and copies the result back, with `wl-paste` and `wl-copy` or with `xclip`. For `empty` it copies the text `empty`.
 
 ## Linux displays
 

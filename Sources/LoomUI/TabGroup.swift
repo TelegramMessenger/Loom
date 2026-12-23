@@ -525,7 +525,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         guard group != nil else { return }
         pill.isHidden = items.isEmpty
         let press = elasticLayer?.pressTransform.map { LoomGlassStretch(scaleX: $0.m11, scaleY: $0.m22, tx: $0.m41, ty: $0.m42) }
-        let look = state.pill(in: layout, nativeLens: lens != nil, reduceMotion: reduceMotion, origin: hostOrigin(), press: press) { index in
+        let look = state.pill(in: layout, nativeLens: lens != nil, reachesEdges: lens?.metal != nil, reduceMotion: reduceMotion, origin: hostOrigin(), press: press) { index in
             (restFrame(items[index]), poses[ObjectIdentifier(items[index])].offset)
         }
         let frame = look.isLifted ? fitted(look.frame) : look.frame

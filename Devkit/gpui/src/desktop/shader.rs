@@ -1,6 +1,6 @@
 use super::{
     media::{self, Draw},
-    stage::{self, corners, rect},
+    stage::{self, corners, rect, soft::round_channel},
     text::finite,
 };
 use gpui::{BgraImage, ImageFrame, RenderImage};
@@ -100,7 +100,35 @@ fn raster(side: u32, opacity: f32, color: impl Fn(f32, f32) -> Color) -> Vec<u8>
     for y in 0..side {
         for x in 0..side {
             let [r, g, b, a] = color(at(x), at(y));
-            pixels.extend([b, g, r, a].map(|channel| (channel * opacity * 255.).round() as u8));
+            pixels.extend([b, g, r, a].map(|channel| round_channel(channel * opacity * 255.)));
+        }
+    }
+    pixels
+}
+
+#[inline(never)]
+fn raster_aurora(side: u32, opacity: f32, arguments: &Arguments, time: f32) -> Vec<u8> {
+    let first = premultiplied(arguments[0], INDIGO);
+    let second = premultiplied(arguments[1], MAGENTA);
+    let third = premultiplied(arguments[2], SKY);
+    let time = time * number(arguments[3][0], 0.4);
+    let at = |i: u32| (i as f32 + 0.5) / side as f32;
+    let mut phases = [[0.; 2]; SHARP_SIDE as usize];
+    let phases = &mut phases[..side as usize];
+    for (x, phase) in phases.iter_mut().enumerate() {
+        let x = at(x as u32);
+        *phase = [x * 3.1 + time * 1.3, (x * 1.9 - time * 1.1).sin()];
+    }
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        let y = at(y);
+        let row_sin = (y * 2.3 + time).sin();
+        let row_phase = y * 3.7 - time * 0.9;
+        for &[column_phase, column_sin] in phases.iter() {
+            let across = 0.5 + 0.5 * (column_phase + row_sin).sin();
+            let down = 0.5 + 0.5 * (row_phase + column_sin).sin();
+            let [r, g, b, a] = mix(mix(first, second, across), third, down * 0.6);
+            pixels.extend([b, g, r, a].map(|channel| round_channel(channel * opacity * 255.)));
         }
     }
     pixels
@@ -120,7 +148,11 @@ impl Key {
         let arguments = self.arguments.map(|argument| argument.map(f32::from_bits));
         match self.kind {
             0 => Some(raster(side, opacity, gradient(&arguments))),
-            1 => Some(raster(side, opacity, aurora(&arguments, time))),
+            1 => Some(if matches!(side, COARSE_SIDE | SHARP_SIDE) {
+                raster_aurora(side, opacity, &arguments, time)
+            } else {
+                raster(side, opacity, aurora(&arguments, time))
+            }),
             2 => Some(raster(side, opacity, mesh(&arguments, time))),
             _ => None,
         }
@@ -278,6 +310,52 @@ mod tests {
         arguments[4..7].copy_from_slice(&[[-3.5, 0., 0., 0.], [0.9, 1.1, 0.2, 0.], CLEAR]);
         let adjusted = key(2, 2., arguments).pixels(SHARP_SIDE).unwrap();
         check(&adjusted, [[162, 132, 246, 255], [132, 157, 245, 255], [171, 140, 243, 255], [127, 150, 243, 255]]);
+    }
+
+    #[test]
+    fn shader_rasters_match_per_pixel_sampling() {
+        fn reference(side: u32, opacity: f32, color: impl Fn(f32, f32) -> Color) -> Vec<u8> {
+            let at = |i: u32| (i as f32 + 0.5) / side as f32;
+            let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+            for y in 0..side {
+                for x in 0..side {
+                    let [r, g, b, a] = color(at(x), at(y));
+                    pixels.extend([b, g, r, a].map(|channel| (channel * opacity * 255.).round() as u8));
+                }
+            }
+            pixels
+        }
+        let mut rng = 43u32;
+        for side in [0, 1, 7, COARSE_SIDE, 31, SHARP_SIDE, 129] {
+            for opacity in [0, 1, 17, 128, 254, 255] {
+                for time in [-1e6, -3.3, 0., 0.1, 2.75, 37., 1e6, f32::INFINITY, f32::NAN] {
+                    for mode in 0..4 {
+                        let mut arguments = [CLEAR; 8];
+                        for row in arguments.iter_mut().take(4) {
+                            for value in row {
+                                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                                *value = match mode {
+                                    0 => 0.,
+                                    1 => rng as f32 / u32::MAX as f32,
+                                    2 => rng as i32 as f32 / 1e9,
+                                    _ => f32::from_bits(rng),
+                                };
+                            }
+                        }
+                        let alpha = f32::from(opacity) / 255.;
+                        let expected = [
+                            reference(side, alpha, gradient(&arguments)),
+                            reference(side, alpha, aurora(&arguments, time)),
+                            reference(side, alpha, mesh(&arguments, time)),
+                        ];
+                        for (kind, expected) in expected.into_iter().enumerate() {
+                            let key = Key { opacity, ..key(kind as u32, time, arguments) };
+                            assert_eq!(key.pixels(side).unwrap(), expected);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

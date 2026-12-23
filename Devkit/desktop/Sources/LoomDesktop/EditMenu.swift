@@ -29,6 +29,7 @@ struct EditMenu {
     static let gap = 9.0
     static let corner = 8.0
 
+    let panel = HostMenu.Panel()
     let enabled: Set<Command>
     let frame: CGRect
     let anchor: CGPoint
@@ -80,6 +81,15 @@ struct EditMenu {
 
     mutating func type(_ text: String, at time: Double) {
         if case let .search(row?) = keyboard.type(text, at: time, entries: entries, selected: selectedRow) { selected = rows[row].command }
+    }
+
+    func accessNodes(for screen: Screen) -> [Access.Node] {
+        rows.enumerated().map { index, row in
+            Access.Node(element: screen.runtime.root, screen: screen, part: UInt32(index), role: .menuItem, frame: screen.placement.bounds(row.frame), label: row.command.title,
+                        enabled: enabled.contains(row.command), focused: selected == row.command, allowed: .press, panel: panel) { [weak screen] action, _ in
+                if action == .press { screen?.choose(row.command) }
+            }
+        }
     }
 }
 

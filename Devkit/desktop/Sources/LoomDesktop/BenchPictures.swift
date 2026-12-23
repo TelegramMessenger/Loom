@@ -117,15 +117,29 @@ final class BenchPictures {
         return id
     }
 
+    #if os(Linux)
+    private var delivered = 0
+
+    func deliverPhotos() {
+        if delivered < ready.count { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+    }
+    #endif
+
     private func photo(_ number: Int, width: Int) -> UInt32 {
         let key = "\(number):\(width)"
         if let id = ready[key] { return id }
         let id = loom_image_create(), originals = originals
         ready[key] = id
+        #if os(Linux)
+        let didDeliver = { [weak self] in self?.delivered += 1 }
+        #endif
         queue.async {
             let made = originals[number % Self.photos].resized(to: width)
             DispatchQueue.main.async {
                 _ = Self.show(made, as: id)
+                #if os(Linux)
+                didDeliver()
+                #endif
                 loom_host_redraw()
             }
         }

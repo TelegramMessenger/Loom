@@ -569,6 +569,7 @@ final class PressTests: XCTestCase {
                 screen.down(point, button: 0, clicks: clicks, modifiers: 0)
                 screen.up(point, button: 0, clicks: clicks, modifiers: 0)
             }
+            screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
             return events
         }
         XCTAssertEqual(doubleClick(20), ["tap", "double 100 20", "tap"])

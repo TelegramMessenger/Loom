@@ -745,6 +745,7 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(programs.count, 1)
         screen.move(CGPoint(x: 30, y: 12), held: true)
         screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
+        draw(screen, size)
         time = 5
         draw(screen, size)
         draw(screen, size)
@@ -760,12 +761,77 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(seen, "false")
     }
 
+    func testTheLensOfASwitchSlidesAndEscapePutsItBackAtOnce() throws {
+        let size = CGSize(width: 144, height: 84)
+        let screen = try screen("state on = false\nHStack { Toggle(isOn: $on).frame(width: 44, height: 24) }.padding(h: 50, v: 30)", size: size)
+        let toggle = try XCTUnwrap(screen.hit(CGPoint(x: 72, y: 42)) { $0.kind == .toggle }?.element)
+        func place() throws -> Double { try XCTUnwrap(screen.painter.look(toggle).slide).place }
+        func lens(at moment: Double) throws -> Double {
+            time = moment
+            draw(screen, size)
+            return Double(bounds(try XCTUnwrap(programs.last)).midX)
+        }
+        screen.down(CGPoint(x: 60, y: 42), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(try lens(at: 0.5), 65, accuracy: 1)
+        screen.move(CGPoint(x: 80, y: 42), held: true)
+        XCTAssertEqual(try lens(at: 0.5), 67, accuracy: 1)
+        XCTAssertEqual(try lens(at: 0.6), try 67 + 14 * place(), accuracy: 1)
+        XCTAssertEqual(try place(), 0.5, accuracy: 0.3)
+        XCTAssertEqual(try lens(at: 2), 81, accuracy: 1)
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+        draw(screen, size)
+        XCTAssertTrue(screen.painter.lenses.isEmpty)
+        XCTAssertEqual(try place(), 0)
+        XCTAssertNil(screen.painter.wake)
+        screen.up(CGPoint(x: 80, y: 42), button: 0, clicks: 1, modifiers: 0)
+        for key in ["tab", "space"] {
+            if !screen.takes(key, modifiers: 0) { screen.key(key, modifiers: 0) }
+        }
+        draw(screen, size)
+        XCTAssertEqual(try place(), 0)
+        time = 2.1
+        draw(screen, size)
+        XCTAssertEqual(try place(), 0.5, accuracy: 0.3)
+        XCTAssertTrue(screen.painter.lenses.isEmpty)
+    }
+
+    func testTheThumbOfASwitchFadesInUnderItsLens() throws {
+        defer { Desktop.draw = nil }
+        let size = CGSize(width: 44, height: 24)
+        let screen = try screen("Toggle(value: false).onChange { emit(\"on\", newValue) }", size: size)
+        func shot(at moment: Double) throws -> Data {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            time = moment
+            Desktop.draw = { _ in
+                PressFades.areInstant = false
+                screen.frame(size, scale: 1, time: moment)
+            }
+            XCTAssertTrue(try Desktop.run(screen, Options(["toggle.loom", "--shot", file.path])))
+            return try Data(contentsOf: file)
+        }
+        let rest = try shot(at: 0)
+        screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 15, y: 12), held: true)
+        _ = try shot(at: 1)
+        let held = try shot(at: 2)
+        XCTAssertNotEqual(held, rest)
+        screen.up(CGPoint(x: 15, y: 12), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(try shot(at: 2), held)
+        let middle = try shot(at: 2.1)
+        XCTAssertNotEqual(middle, held)
+        XCTAssertNotEqual(middle, rest)
+        XCTAssertEqual(try shot(at: 5), rest)
+    }
+
     func testAHeldStepSliderMovesItsLensWithThePointer() throws {
         let size = CGSize(width: 400, height: 70)
         let screen = try screen("""
         state step = 0
         StepSlider(value: step, steps: ["1h", "1d", "1w", "Never"]).padding(h: 14, v: 12).fillWidth().onChange { step = newValue }
         """, size: size)
+        screen.clock.uptime = { 0 }
+        draw(screen, size)
         func lens() throws -> CGRect { bounds(try XCTUnwrap(programs.last)) }
         XCTAssertTrue(programs.isEmpty)
         screen.down(CGPoint(x: 200, y: 47), button: 0, clicks: 1, modifiers: 0)
@@ -798,5 +864,29 @@ final class GlassTests: XCTestCase {
         screen.move(CGPoint(x: 30, y: 12), held: true)
         screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true", "press false", "on true"])
+    }
+
+    func testGlassInAScrolledRowSlidesWithItAndStaysUnderTheAnchor() throws {
+        for (container, group) in [("List", ""), ("List", ".glassGroup()"), ("VStack", ".glassGroup(spacing: 4)"), ("VStack", ".glassGroup()")] {
+            for (anchor, row, offset, items, slides) in [("(anchor: .bottom)", 28, nil, Array(1...31), true), ("(anchor: .bottom)", 28, nil, Array(-200...30), false), ("", 8, 100, [91, 92] + Array(1...30), false)] as [(String, Int, CGFloat?, [Int], Bool)] where container == "List" || offset == nil {
+                let screen = try screen("""
+                meta structuralAnimation = 1
+                state items = \(Array(1...30))
+                ZStack(alignment: .topLeading) { ScrollView\(anchor) { \(container)(spacing: 0) { for item in items key item { ZStack(alignment: .topLeading) { if item == \(row) { ZStack {}.frame(width: 40, height: 16).glass(radius: 4) } }.frame(height: 20).fillWidth() } } }.fillWidth().frame(height: 100).margin(top: 100)\(group) }.frame(width: 400, height: 300)
+                """)
+                if let offset { screen.runtime.root.children[0].scrollOffset.y = offset }
+                func place(_ now: Double) throws -> CGFloat {
+                    (time, programs) = (now, [])
+                    draw(screen)
+                    XCTAssertEqual(programs.count, 1, "\(anchor)\(group)")
+                    return bounds(try XCTUnwrap(programs.first)).minY
+                }
+                let y = try place(0.5), message = "\(container)\(anchor)\(group) \(items.count)"
+                screen.runtime.set("items", .list(items.map { .int($0) }))
+                XCTAssertEqual(try place(1), y, accuracy: 0.1, message)
+                XCTAssertEqual(try place(1.5), slides ? y - 20 * LoomCurve(kind: .timing("easeOut"), duration: 1, delay: 0).progress(at: 0.5) : y, accuracy: 1, message)
+                XCTAssertEqual(try place(2), slides ? y - 20 : y, accuracy: 0.1, message)
+            }
+        }
     }
 }

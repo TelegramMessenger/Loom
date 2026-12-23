@@ -15,6 +15,8 @@ const FRAME_IMAGES: usize = 128;
 pub struct LoomConic {
     cx: f32,
     cy: f32,
+    rx: f32,
+    ry: f32,
     a: f32,
     b: f32,
     c: f32,
@@ -44,7 +46,7 @@ fn dimensions(w: f32, h: f32) -> Option<[u32; 2]> {
     Some([w, h].map(|side| (side * scale).floor().max(1.) as u32))
 }
 
-fn hash_conic(size: [u32; 2], geometry: [u32; 15], transformed: bool, stops: &[Stop]) -> u64 {
+fn hash_conic(size: [u32; 2], geometry: [u32; 17], transformed: bool, stops: &[Stop]) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut h = ((u64::from(size[0]) << 32) | u64::from(size[1])).wrapping_mul(K);
     h = (h.rotate_left(5) ^ u64::from(transformed)).wrapping_mul(K);
@@ -64,13 +66,13 @@ fn hash_conic(size: [u32; 2], geometry: [u32; 15], transformed: bool, stops: &[S
 #[derive(Eq, PartialEq)]
 struct Key {
     size: [u32; 2],
-    geometry: [u32; 15],
+    geometry: [u32; 17],
     transformed: bool,
     stops: Vec<(u32, u32)>,
 }
 
 impl Key {
-    fn matches(&self, size: [u32; 2], geometry: [u32; 15], transformed: bool, stops: &[Stop]) -> bool {
+    fn matches(&self, size: [u32; 2], geometry: [u32; 17], transformed: bool, stops: &[Stop]) -> bool {
         if self.size != size || self.geometry != geometry || self.transformed != transformed || self.stops.len() != stops.len() {
             return false;
         }
@@ -83,10 +85,12 @@ impl Key {
 }
 
 impl LoomConic {
-    fn geometry(self, angle: f32) -> [u32; 15] {
+    fn geometry(self, angle: f32) -> [u32; 17] {
         [
             self.cx,
             self.cy,
+            self.rx,
+            self.ry,
             angle,
             self.a,
             self.b,
@@ -182,7 +186,24 @@ impl LoomConic {
         Some(Arc::new(RenderImage::from_frames([frame])))
     }
 
-    fn raster_pixels(self, size: [u32; 2], angle: f32, mut colors: impl FnMut(f32) -> [f32; 4]) -> Vec<u8> {
+    fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl FnMut(f32) -> [f32; 4]) -> Vec<u8> {
+        if self.rx > 0. && self.ry > 0. {
+            return self.fill_pixels(size, colors, |u, v| {
+                ((u - self.cx) / self.rx).hypot((v - self.cy) / self.ry).min(1.)
+            });
+        }
+        self.fill_pixels(size, colors, |u, v| {
+            let direction = f64::from(v - self.cy).atan2(f64::from(u - self.cx)) as f32;
+            (direction - angle).rem_euclid(TAU) / TAU
+        })
+    }
+
+    fn fill_pixels(
+        self,
+        size: [u32; 2],
+        mut colors: impl FnMut(f32) -> [f32; 4],
+        place: impl Fn(f32, f32) -> f32,
+    ) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
         let dx = (self.a / w).hypot(self.c / h) * self.width;
@@ -194,9 +215,7 @@ impl LoomConic {
                 let sx = (x as f32 + 0.5) / w;
                 let u = self.a * sx + self.c * sy + self.tx;
                 let v = self.b * sx + self.d * sy + self.ty;
-                let direction = f64::from(v - self.cy).atan2(f64::from(u - self.cx)) as f32;
-                let t = (direction - angle).rem_euclid(TAU) / TAU;
-                let [r, g, b, a] = colors(t);
+                let [r, g, b, a] = colors(place(u, v));
                 let cover = if self.transformed {
                     self.coverage(u, v, dx, dy)
                 } else {
@@ -422,6 +441,24 @@ mod tests {
         assert!(pixels.iter().all(|p| p[3] == 128));
         let turned = cache.get(centered(), [5, 3], FRAC_PI_2, &stops()).unwrap();
         assert_eq!(&turned.as_bytes(0).unwrap()[48..52], &pixels[9]);
+    }
+
+    #[test]
+    fn a_radial_fill_grows_from_its_center_and_ends_at_its_radii() {
+        let mut cache = Cache::default();
+        let mut fill = centered();
+        (fill.rx, fill.ry) = (0.5, 1. / 3.);
+        let image = cache.get(fill, [5, 3], 0., &stops()).unwrap();
+        let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+        assert_eq!(pixels[7], [0, 0, 255, 128]);
+        assert_eq!(pixels[6], [102, 0, 153, 128]);
+        assert_eq!(pixels[8], pixels[6]);
+        for edge in [0, 2, 4, 10, 12, 14] {
+            assert_eq!(pixels[edge], [255, 0, 0, 128]);
+        }
+        assert_eq!(cache.current_len, 1);
+        cache.get(centered(), [5, 3], 0., &stops()).unwrap();
+        assert_eq!(cache.current_len, 2);
     }
 
     #[test]

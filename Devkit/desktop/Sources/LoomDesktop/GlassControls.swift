@@ -76,8 +76,7 @@ final class SegmentedGlass {
     let model: MetalGlassSegmentedLens
     private var labels: [String]
     private var size: MetalGlassSegmentSize
-    private var applied: Int?
-    private var released: Int?
+    private var selection: GlassSegmentedSelection
     var origin = CGPoint.zero
 
     init(_ element: Element, layout: MetalGlassSegmentedLayout, selected: Int?) {
@@ -85,7 +84,7 @@ final class SegmentedGlass {
         labels = layout.labels
         size = layout.size
         model = MetalGlassSegmentedLens(layout: layout, selected: selected ?? 0)
-        applied = selected
+        selection = GlassSegmentedSelection(selected)
     }
 
     func configure(labels: [String], size: MetalGlassSegmentSize, selected: Int?, layout: () -> MetalGlassSegmentedLayout) {
@@ -93,13 +92,10 @@ final class SegmentedGlass {
             self.labels = labels
             self.size = size
             model.setLayout(layout(), selected: selected ?? model.selected)
-            applied = selected
-            released = nil
+            selection = GlassSegmentedSelection(selected)
         }
-        guard let selected, !model.pressing else { return }
-        if selected != (released ?? applied) { model.setSelected(selected, animated: applied != nil, time: GlassClock.now()) }
-        released = nil
-        applied = selected
+        guard let selected, let next = selection.follow(selected, isPressed: model.pressing) else { return }
+        model.setSelected(next.index, animated: next.animated, time: GlassClock.now())
     }
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
@@ -119,7 +115,7 @@ final class SegmentedGlass {
         let q = local(p)
         model.mouseUp(x: Double(q.x), y: Double(q.y), time: GlassClock.now())
         let index = model.releasedSelection ?? model.selected
-        released = index
+        selection.release(index)
         return index
     }
 
@@ -132,10 +128,7 @@ final class SegmentedGlass {
         if model.pressing { model.cancel(time: GlassClock.now()) }
     }
 
-    func index(at p: CGPoint) -> Int? {
-        let q = local(p)
-        return model.layout.pillFrames.firstIndex { q.x >= $0.minX - 2.5 && q.x < $0.maxX + 2.5 }
-    }
+    func index(at p: CGPoint) -> Int? { model.layout.pill(at: local(p).x) }
 }
 
 final class PressGlass {
@@ -160,28 +153,13 @@ final class PressGlass {
 }
 
 final class LensGlass {
-    static let slide = MetalGlassSpring(response: 0.47, dampingFraction: 0.7)
-
     weak var element: Element?
     private(set) var lifted = false
     private var width = MetalGlassSpringValue(0)
     private var height = MetalGlassSpringValue(0)
     private var progress = MetalGlassSpringValue(0)
-    private var position: MetalGlassSpringValue
-    private var on: Bool
-    var offset = 0.0
 
-    init(_ element: Element, on: Bool) {
-        self.element = element
-        self.on = on
-        position = MetalGlassSpringValue(on ? 1 : 0)
-    }
-
-    func select(_ value: Bool) {
-        guard value != on else { return }
-        on = value
-        position.retarget(value ? 1 : 0, spring: Self.slide, at: GlassClock.now())
-    }
+    init(_ element: Element) { self.element = element }
 
     func lift(_ value: Bool, rest: CGSize, lifted size: CGSize) {
         guard value != lifted else { return }
@@ -198,30 +176,16 @@ final class LensGlass {
         progress.retarget(value ? 1 : 0, spring: spring, at: t, quantum: q)
     }
 
-    func slid(at t: Double) -> Double { position.value(at: t) }
-
     func shown(at t: Double) -> (progress: Double, size: CGSize) {
         (min(1, max(0, progress.value(at: t))), CGSize(width: max(0, width.value(at: t)), height: max(0, height.value(at: t))))
     }
 
-    func moving(at t: Double) -> Bool { ![width, height, progress, position].allSatisfy { $0.isSettled(at: t) } }
-
-    func settle(by shift: Double) {
-        let t = GlassClock.now()
-        position = MetalGlassSpringValue(position.value(at: t) + shift)
-        position.retarget(on ? 1 : 0, spring: Self.slide, at: t)
-    }
+    func moving(at t: Double) -> Bool { ![width, height, progress].allSatisfy { $0.isSettled(at: t) } }
 
     func resting(at t: Double) -> Bool { !lifted && !moving(at: t) && progress.target == 0 }
 }
 
 extension GlassRenderer {
-    static func glow(_ state: MetalGlassPress.State) -> [Double] {
-        let little = state.glowOpacity > MetalGlassVibrant.visibleGlow
-        return [state.scale, state.bigGlowOpacity > MetalGlassVibrant.visibleGlow ? state.bigGlowOpacity : 0] +
-            (little ? [state.glowOpacity, state.glowSize, Double(state.glowCenter.x), Double(state.glowCenter.y)] : [0, 0, 0, 0])
-    }
-
     func lens(_ element: Element, rect: CGRect, progress: Double, dark: Bool) -> Bool {
         let key = GlassKey(numbers: [Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height), progress, dark ? 1 : 0], text: [])
         return draw(GlassCacheID(element: ObjectIdentifier(element), part: 2), key) {
@@ -232,11 +196,8 @@ extension GlassRenderer {
     }
 
     func segmented(_ element: Element, _ frame: GlassProgramSegmented, labels: GlassLabels) -> Bool {
-        let st = frame.state
-        let numbers: [Double] = [Double(frame.origin.x), Double(frame.origin.y), st.p, Double(st.rect.minX), Double(st.rect.minY), Double(st.rect.width), Double(st.rect.height),
-                                 Double(st.selected), st.lifted ? 1 : 0, st.clonesGrouped ? 1 : 0, Double(st.lensScale.width), Double(st.lensScale.height),
-                                 Double(st.pillLayers), st.labelScale, frame.dark ? 1 : 0, frame.key ? 1 : 0] + Self.glow(st.platter)
-        return draw(GlassCacheID(element: ObjectIdentifier(element), part: 3), GlassKey(numbers: numbers, text: [frame.layout.size.rawValue] + frame.layout.labels)) {
+        let picture = frame.picture
+        return draw(GlassCacheID(element: ObjectIdentifier(element), part: 3), GlassKey(numbers: picture.numbers, text: picture.text)) {
             let scale = GlassHost.scale
             guard let (plan, _) = frame.plan(canvas: Self.canvas, scale: scale, gamma: Self.gamma) else {
                 return CGRect(origin: frame.origin, size: frame.layout.controlSize).intersects(Self.visible) ? nil : []

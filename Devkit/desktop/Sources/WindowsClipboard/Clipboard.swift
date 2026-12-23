@@ -1,13 +1,14 @@
 import Foundation
 
 enum Format: UInt32 {
-    case text, url, files, png
+    case text, url, files, png, telegramText, concealed
 
     var limit: Int {
         switch self {
-        case .text, .files: return 4 << 20
+        case .text, .files, .telegramText: return 4 << 20
         case .url: return 128 << 10
         case .png: return 16 << 20
+        case .concealed: return 16
         }
     }
 }
@@ -95,7 +96,7 @@ final class Clipboard {
         published.removeAll()
         var payloads = offers
         if payloads[.text] == nil { payloads[.text] = offers[.url] }
-        for kind: Format in [.files, .png, .url, .text] {
+        for kind: Format in [.concealed, .files, .png, .telegramText, .url, .text] {
             guard let bytes = payloads[kind] else { continue }
             guard !cancelled(), owner.publish(kind, bytes: bytes) else {
                 _ = owner.empty()

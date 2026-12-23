@@ -18,39 +18,30 @@ extension Screen {
         let found = e.kind == .toggle ? e : hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element
         guard let toggle = found, !toggle.style.disabled, painter.below(e, toggle), let local = window(toggle).inverse?.apply(p) else { return false }
         painter.toggleDrag = ToggleDrag(element: toggle, motion: LoomToggleDrag(at: local, shown: isOn(toggle), value: currentValue(toggle.style) != 0))
-        if painter.glass.enabled {
-            let lens = lens(toggle)
-            lens.offset = 0
-            Self.lift(lens, true, Self.unit(toggle))
-        }
+        if painter.glass.enabled, !reducesMotion { Self.lift(lens(toggle), true, Self.unit(toggle)) }
         return true
     }
 
     func dragToggle(_ p: CGPoint) {
         guard let e = painter.toggleDrag?.element, let local = window(e).inverse?.apply(p) else { return }
-        painter.toggleDrag?.motion.move(to: local, unit: Self.unit(e))
-        guard let motion = painter.toggleDrag?.motion, motion.isDragged else { return }
-        painter.lenses[ObjectIdentifier(e)]?.offset = Double(motion.offset)
-        loom_host_redraw()
+        if painter.toggleDrag?.motion.move(to: local, unit: Self.unit(e)) == true { loom_host_redraw() }
     }
 
     @discardableResult
     func dropToggle() -> Bool {
         guard let e = painter.toggleDrag?.element else { return false }
         painter.toggleDrag = nil
-        if let lens = painter.lenses[ObjectIdentifier(e)] {
-            let k = Self.unit(e)
-            Self.lift(lens, false, k)
-            if lens.offset != 0 { lens.settle(by: lens.offset / Double(max(LoomToggleDrag.travel * k, 0.001))) }
-            lens.offset = 0
-        }
+        if let lens = painter.lenses[ObjectIdentifier(e)] { Self.lift(lens, false, Self.unit(e)) }
         return true
     }
 
     func cancelToggle() -> Bool {
         var cancelled = false
         for child in nested.values where child.cancelToggle() { cancelled = true }
-        guard dropToggle() else { return cancelled }
+        guard let held = painter.toggleDrag?.element else { return cancelled }
+        painter.toggleDrag = nil
+        painter.lenses[ObjectIdentifier(held)] = nil
+        painter.look(held).slide = nil
         painter.pressed = nil
         endPress()
         loom_host_redraw()

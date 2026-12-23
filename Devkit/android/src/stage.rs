@@ -1,10 +1,24 @@
-use crate::gpu::{DrawTiming, Gpu, InstanceData, SIDE};
-use std::cell::RefCell;
+#[cfg(not(target_os = "android"))]
+use crate::gpu::Renderer;
+#[cfg(target_os = "android")]
+use crate::gpu::{DrawTiming, Gpu};
+use crate::gpu::{FadeLayer, Frame, InstanceData, MAX_FADE_LAYERS, SIDE};
+use std::{cell::RefCell, ops::Range};
 use tiny_skia::{FillRule, LineCap, LineJoin, Mask, PathBuilder, Stroke, StrokeDash, Transform};
 
 const TILE: usize = 64;
+const MAX_FADE_DEPTH: usize = 8;
+const MAX_FADE_PIXELS: u64 = 8 * 1024 * 1024;
 
 type Rect = [f32; 4];
+
+struct FadeCapture {
+    start: usize,
+    cursor: [usize; 3],
+    count: usize,
+    pixels: u64,
+    children: Vec<FadeLayer>,
+}
 
 #[derive(Default)]
 pub struct Stage {
@@ -16,6 +30,10 @@ pub struct Stage {
     stops: Vec<u32>,
     angle: f32,
     items: Vec<InstanceData>,
+    fades: Vec<FadeLayer>,
+    capturing: Vec<FadeCapture>,
+    fade_count: usize,
+    fade_pixels: u64,
     atlas: Vec<u8>,
     cursor: [usize; 3],
 }
@@ -58,11 +76,152 @@ impl Stage {
         self.clips.clear();
         self.clips.push([0., 0., size[0] as f32, size[1] as f32]);
         self.items.clear();
+        self.fades.clear();
+        self.capturing.clear();
+        self.fade_count = 0;
+        self.fade_pixels = 0;
         self.cursor = [0; 3];
         self.stops.clear();
     }
+    #[cfg(target_os = "android")]
     pub fn draw(&self, gpu: &mut Gpu) -> Option<DrawTiming> {
-        gpu.draw(self.size, &self.items, &self.atlas[..self.cursor[2] * SIDE])
+        gpu.draw(self.frame())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn draw_to_view(
+        &self,
+        renderer: &mut Renderer,
+        view: &wgpu::TextureView,
+    ) -> std::time::Instant {
+        renderer.draw_to_view(view, self.frame())
+    }
+
+    fn frame(&self) -> Frame<'_> {
+        Frame {
+            size: self.size,
+            items: &self.items,
+            masks: &self.atlas[..self.cursor[2] * SIDE],
+            fades: &self.fades,
+            fade_count: self.fade_count,
+        }
+    }
+
+    fn begin_fade(&mut self) -> bool {
+        if self.clips.is_empty()
+            || self.capturing.len() == MAX_FADE_DEPTH
+            || self.fade_count + self.capturing.len() >= MAX_FADE_LAYERS
+        {
+            return false;
+        }
+        self.capturing.push(FadeCapture {
+            start: self.items.len(),
+            cursor: self.cursor,
+            count: self.fade_count,
+            pixels: self.fade_pixels,
+            children: Vec::new(),
+        });
+        true
+    }
+
+    fn discard_fade(&mut self, capture: FadeCapture) {
+        self.items.truncate(capture.start);
+        self.cursor = capture.cursor;
+        self.fade_count = capture.count;
+        self.fade_pixels = capture.pixels;
+    }
+
+    fn current_fades(&mut self) -> &mut Vec<FadeLayer> {
+        match self.capturing.last_mut() {
+            Some(capture) => &mut capture.children,
+            None => &mut self.fades,
+        }
+    }
+
+    fn fade_items(&mut self, items: Range<usize>, opacity: f32) {
+        for [_, _, fill, end, _, border, _, _] in &mut self.items[items] {
+            fill[3] *= opacity;
+            end[3] *= opacity;
+            border[3] *= opacity;
+        }
+    }
+
+    fn finish_fade_without_layer(&mut self, mut capture: FadeCapture, opacity: f32) {
+        let mut start = capture.start;
+        for child in &mut capture.children {
+            self.fade_items(start..child.items.start, opacity);
+            child.opacity *= opacity;
+            start = child.items.end;
+        }
+        self.fade_items(start..self.items.len(), opacity);
+        self.current_fades().extend(capture.children);
+    }
+
+    fn finish_fade(&mut self, opacity: f32) -> bool {
+        let Some(capture) = self.capturing.pop() else {
+            return false;
+        };
+        if !opacity.is_finite() {
+            self.discard_fade(capture);
+            return false;
+        }
+        if opacity <= 0.0 {
+            self.discard_fade(capture);
+            return true;
+        }
+        if opacity >= 1.0 {
+            self.current_fades().extend(capture.children);
+            return true;
+        }
+        let items = capture.start..self.items.len();
+        let Some(bounds) = self.fade_bounds(&items) else {
+            self.discard_fade(capture);
+            return true;
+        };
+        let area = u64::from(bounds[2]) * u64::from(bounds[3]);
+        let [width, height] = self.size.map(u64::from);
+        let budget = width
+            .saturating_mul(height)
+            .saturating_mul(2)
+            .min(MAX_FADE_PIXELS);
+        if self.fade_pixels + area > budget {
+            self.finish_fade_without_layer(capture, opacity);
+            return true;
+        }
+        self.fade_count += 1;
+        self.fade_pixels += area;
+        let target = self.fade_count - 1;
+        self.current_fades().push(FadeLayer {
+            target,
+            items,
+            bounds,
+            opacity,
+            children: capture.children,
+        });
+        true
+    }
+
+    fn fade_bounds(&self, items: &Range<usize>) -> Option<[u32; 4]> {
+        let [width, height] = self.size.map(|value| value as f32);
+        let [mut left, mut top, mut right, mut bottom] = [width, height, 0.0, 0.0];
+        for item in &self.items[items.clone()] {
+            let [x, y, w, h] = item[0];
+            let [clip_left, clip_top, clip_right, clip_bottom] = item[1];
+            let l = x.max(clip_left).max(0.0);
+            let t = y.max(clip_top).max(0.0);
+            let r = (x + w).min(clip_right).min(width);
+            let b = (y + h).min(clip_bottom).min(height);
+            if l < r && t < b {
+                left = left.min(l);
+                top = top.min(t);
+                right = right.max(r);
+                bottom = bottom.max(b);
+            }
+        }
+        (left < right && top < bottom).then(|| {
+            let (x, y) = (left.floor() as u32, top.floor() as u32);
+            [x, y, right.ceil() as u32 - x, bottom.ceil() as u32 - y]
+        })
     }
     fn clip(&self) -> Rect {
         *self.clips.last().unwrap()
@@ -155,7 +314,12 @@ impl Stage {
                     .take(h)
                     .flat_map(|row| row[left..left + w].iter().copied())
                     .collect();
-                let rect = [origin[0] + left as f32, origin[1] + top as f32, w as f32, h as f32];
+                let rect = [
+                    origin[0] + left as f32,
+                    origin[1] + top as f32,
+                    w as f32,
+                    h as f32,
+                ];
                 if tile.iter().all(|&coverage| coverage == 255) {
                     self.items.push([
                         rect,
@@ -173,6 +337,26 @@ impl Stage {
             }
         }
     }
+}
+
+#[safer_ffi::ffi_export]
+pub fn loom_fade_begin() -> bool {
+    stage(Stage::begin_fade)
+}
+
+#[safer_ffi::ffi_export]
+pub fn loom_fade_end(opacity: f32) -> bool {
+    stage(|stage| stage.finish_fade(opacity))
+}
+
+#[safer_ffi::ffi_export]
+pub fn loom_mix_end(_mode: u32, _linear: bool, _opacity: f32) -> bool {
+    stage(|stage| {
+        if let Some(capture) = stage.capturing.pop() {
+            stage.discard_fade(capture);
+        }
+    });
+    false
 }
 
 #[unsafe(no_mangle)]

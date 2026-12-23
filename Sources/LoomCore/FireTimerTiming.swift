@@ -147,15 +147,19 @@ public struct FireTimerState {
 public struct FireTimerBlend {
     public let components: [SIMD4<Double>?]
     public let perSecondStep: Double
+    public let redrawStep: Double
 
     public init(_ components: [SIMD4<Double>?]) {
         self.components = components
-        var delta = 0.0
+        var delta = 0.0, opacityDelta = 0.0
         for (from, to) in zip(components, components.dropFirst()) {
             guard let from, let to else { continue }
+            opacityDelta = max(opacityDelta, abs(from.w - to.w))
             delta = max(delta, abs(from.x - to.x), abs(from.y - to.y), abs(from.z - to.z))
         }
-        perSecondStep = delta * Double(max(1, components.count - 1))
+        let intervals = Double(max(1, components.count - 1))
+        perSecondStep = delta * intervals
+        redrawStep = max(delta, opacityDelta) * intervals
     }
 
     public static func progress(deadline: Double, timeout: Double, wall: Double) -> Double? {

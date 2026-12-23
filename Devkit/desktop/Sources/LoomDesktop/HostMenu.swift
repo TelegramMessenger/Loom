@@ -40,6 +40,8 @@ final class HostMenu {
             (Swift.min(max, Swift.max(min, v)) - min) / (max - min)
         }
 
+        func spoken(_ v: Double) -> String { isSpeed ? Self.formatTenths(v, suffix: "x") : Value.double((v * 100).rounded()).text + "%" }
+
         static func formatTenths(_ v: Double, suffix: String) -> String {
             let tenths = Int(Swift.max(-1e9, Swift.min(1e9, v * 10)).rounded()), sign = tenths < 0 ? "-" : "", mag = abs(tenths)
             return "\(sign)\(mag / 10).\(mag % 10)\(suffix)"
@@ -50,6 +52,7 @@ final class HostMenu {
         enum Kind: Equatable { case media, image, icon }
 
         let id: Value
+        let label: String
         let source: String
         let kind: Kind
         let size: Double
@@ -171,7 +174,7 @@ final class HostMenu {
                 }
                 guard id != .null || !source.isEmpty else { return nil }
                 let size = fields["size"]?.asFiniteDouble.flatMap { $0 > 0 ? $0 : nil } ?? 26
-                return Tile(id: id, source: source, kind: kind, size: size)
+                return Tile(id: id, label: fields["label"]?.text ?? "", source: source, kind: kind, size: size)
             }
         }
     }
@@ -609,8 +612,12 @@ final class HostMenu {
         guard let index = level(at: p) else { return }
         armHover(level: nil, row: nil)
         levels[index].scroll = max(0, min(levels[index].overflow, levels[index].scroll - dy))
-        if index + 1 < levels.count { levels.removeSubrange((index + 1)...) }
         levels[index].selected = levels[index].row(at: p).flatMap { levels[index].entries[$0].enabled ? $0 : nil }
+        scrolled(index)
+    }
+
+    private func scrolled(_ index: Int) {
+        if index + 1 < levels.count { levels.removeSubrange((index + 1)...) }
         if let onMore, levels[index].overflow > 0, levels[index].overflow - levels[index].scroll <= Self.loadMoreThreshold,
            levels[index].loadedMoreCount != levels[index].rows.count {
             levels[index].loadedMoreCount = levels[index].rows.count
@@ -705,6 +712,70 @@ final class HostMenu {
         let done = done
         self.done = nil
         done?(value)
+    }
+
+    func accessNodes(for screen: Screen) -> [Access.Node] {
+        levels.indices.flatMap { index in levels[index].rows.indices.flatMap { accessNodes(of: $0, in: index, for: screen) } }
+    }
+
+    private func accessNodes(of row: Int, in index: Int, for screen: Screen) -> [Access.Node] {
+        let level = levels[index], item = level.rows[row].item, entry = item.entry
+        guard !entry.separator else { return [] }
+        func node(_ role: Access.Role, _ label: String, _ allowed: Access.Allowed = [], tile: Int = 0, picking choice: Value? = nil) -> Access.Node {
+            Access.Node(element: screen.runtime.root, screen: screen, part: UInt32(truncatingIfNeeded: tile << 24 | index << 16 | row), role: role, frame: level.frame(of: row), label: label,
+                        allowed: allowed.union(.reveal), panel: self) { [weak self] action, value in
+                self?.perform(action, value, on: item.id, at: index, row, picking: choice)
+            }
+        }
+        if !item.strip.isEmpty {
+            return zip(item.strip, level.stripTileRects(of: row, rightToLeft: rightToLeft)).enumerated().compactMap { tile, place in
+                guard place.0.id != .null else { return nil }
+                let name = [place.0.label, place.0.id.text, place.0.source].first { !$0.isEmpty } ?? ""
+                var button = node(.button, name, .press, tile: tile, picking: place.0.id)
+                button.frame = place.1
+                return button
+            }
+        }
+        if let slider = item.slider {
+            var control = node(.slider, entry.title, [.adjust, .edit])
+            control.enabled = entry.enabled
+            let shown = sliderValue(for: item, slider: slider)
+            (control.value, control.range) = (slider.spoken(shown), (shown, slider.min, slider.max))
+            return [control]
+        }
+        if entry.inert {
+            let title = item.follow.flatMap { suffix in latestSlide.map { Slider.formatTenths($0, suffix: suffix) } } ?? entry.title
+            return [node(.text, [title, item.detail].filter { !$0.isEmpty }.joined(separator: ", "))]
+        }
+        var command = node(.menuItem, entry.title, entry.picksWithSubmenu ? [.press, .menu] : .press)
+        (command.value, command.help, command.enabled) = (item.detail, Self.shortcut(entry.key), entry.enabled)
+        command.on = isChecked(item) ? true : nil
+        command.focused = index == levels.count - 1 && level.selected == row
+        return [command]
+    }
+
+    private func perform(_ action: Access.Action, _ value: Double, on id: Value, at index: Int, _ row: Int, picking choice: Value?) {
+        guard levels.indices.contains(index), levels[index].rows.indices.contains(row), levels[index].rows[row].item.id == id else { return }
+        cancelTimers()
+        let item = levels[index].rows[row].item
+        switch action {
+        case .press:
+            if let choice { finish(choice) } else { activate(index, row, byPointer: item.entry.picksWithSubmenu) }
+        case .menu: if item.entry.picksWithSubmenu { activate(index, row, byPointer: false) }
+        case .reveal:
+            let before = levels[index].scroll
+            levels[index].reveal(row)
+            if levels[index].scroll != before { scrolled(index) }
+        case .increment, .decrement, .edit:
+            guard let slider = item.slider, item.entry.enabled, action != .edit || value.isFinite else { return }
+            let shown = sliderValue(for: item, slider: slider), step = (slider.max - slider.min) / 20
+            let next = min(slider.max, max(slider.min, action == .edit ? value : action == .increment ? shown + step : shown - step))
+            guard next != shown else { return }
+            sliderValues[id] = next
+            latestSlide = next
+            onSlide?(item, slider, next, true)
+        default: break
+        }
     }
 }
 
@@ -957,7 +1028,7 @@ extension Screen {
         menu.finish(nil)
     }
 
-    private func closeEditMenus() {
+    func closeEditMenus() {
         if painter.menu != nil {
             painter.menu = nil
             loom_host_redraw()

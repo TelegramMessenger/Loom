@@ -167,6 +167,7 @@ public struct MetalGlassPress: Sendable {
     public var bigGlowLevel: Double
     public var glowBaseSize: Double = 90
     public var glowLimit: Double = MetalGlassPress.glowClamp
+    public var glowIsWhite = false
     public var pressSpring: MetalGlassSpring
     public var releaseSpring: MetalGlassSpring
     public var pressLead: Double = 1.0 / 30
@@ -274,11 +275,18 @@ public struct MetalGlassPress: Sendable {
     public static let littleGlowMatrixDark: [Double] = [5.5748, -1.4308, -0.1440, 0, 0, -0.4252, 4.5696, -0.1444, 0, 0,
                                                         -0.4256, -1.4300, 5.8556, 0, 0, 0, 0, 0, 1, 0]
 
+    public static let whiteGlowMatrix: [Double] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+
     public static func littleGlowMatrix(dark: Bool) -> [Double] { dark ? littleGlowMatrixDark : littleGlowMatrix }
 
     public static func lensSourceSize(lens: CGRect, scale: Double) -> CGSize {
         func up64(_ v: Double) -> Double { max(64, (v / 64).rounded(.up) * 64) }
         return CGSize(width: up64(Double(lens.width) * scale + 17), height: up64(Double(lens.height) * scale + 25))
+    }
+
+    public static func tabLensSourceSize(lens: CGRect, canvas: [Double], scale: Double) -> CGSize {
+        let area = lens.insetBy(dx: -100, dy: -100).intersection(CGRect(x: 0, y: 0, width: canvas[0], height: canvas[1]))
+        return lensSourceSize(lens: area.isEmpty ? lens : area, scale: scale)
     }
 
     public static func littleGlowShadow(side: Double) -> (sigma: Double, amplitude: Double) { (0.9404 * side / 2, 0.7823) }
@@ -391,6 +399,7 @@ public struct MetalGlassPress: Sendable {
         public var glowSize: Double
         public var glowBaseSize: Double = 90
         public var glowLimit: Double = MetalGlassPress.glowClamp
+        public var glowIsWhite = false
         public var glowOpacity: Double
         public var bigGlowOpacity: Double
         public var active: Bool
@@ -430,6 +439,7 @@ public struct MetalGlassPress: Sendable {
         var st = State(scale: s, glowCenter: gc, glowSize: sz, glowOpacity: op, bigGlowOpacity: big, active: active)
         st.glowBaseSize = glowBaseSize
         st.glowLimit = glowLimit
+        st.glowIsWhite = glowIsWhite
         return st
     }
 }

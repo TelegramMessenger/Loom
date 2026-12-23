@@ -723,8 +723,8 @@ struct Codegen {
         case let .callAction(callee, _, _):
             return !function.params.contains(callee) && callsAction(callee, visited: visited.union([name]))
         case .emit, .append, .remove, .toggle, .cancelTimer:
-            guard case let .call(callee, _, _)? = pureDeclaration(name)?.body else { return true }
-            return pureDeclaration(modules?.symbol(callee, module: 0) ?? callee) == nil && enumConstructor(callee, Scope(parent: nil)) == nil
+            guard case let .call(callee, args, _)? = pureDeclaration(name)?.body else { return true }
+            return pureDeclaration(modules?.symbol(callee, module: 0) ?? callee) == nil && enumConstructor(callee, args, Scope(parent: nil)) == nil
         default:
             return false
         }
@@ -1206,9 +1206,6 @@ struct Codegen {
                     props.append(Prop(.physics, try propValue(.record(fields), scope)))
                     if !aligned { props.append(Prop(.align, .constant("topLeading"))) }
                 }
-            case .storyRing:
-                props.append(Prop(.storyRing, try propValue(.record(try storyRingFields(args, loc)), scope)))
-                plain = []
             case .glassWave:
                 let fields = try glassWaveFields(args, loc)
                 if let level = fields.first(where: { $0.0 == "level" }) { props.append(Prop(.value, try propValue(level.1, scope))) }
@@ -3052,7 +3049,7 @@ struct Codegen {
 
     private enum CallRoute {
         case cubicBezier
-        case enumConstructor(String, String)
+        case enumConstructor(String, String, [ExprAST])
         case match
         case closure(ExprAST, Scope)
         case higherOrder
@@ -3066,7 +3063,7 @@ struct Codegen {
     mutating func emitCall(_ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         switch callRoute(name, args, scope) {
         case .cubicBezier: try emitCubicBezier(args, scope, &code, loc: l)
-        case let .enumConstructor(enumeration, member): try emitEnumConstructor(enumeration, member, args, scope, &code, loc: l)
+        case let .enumConstructor(enumeration, member, values): try emitEnumConstructor(enumeration, member, values, scope, &code, loc: l)
         case .match: try emitMatch(args, scope, &code, loc: l)
         case let .closure(expression, origin): try emitClosureCall(name, expression, origin, args, scope, &code, loc: l)
         case .higherOrder: try emitHigherOrder(name, args, scope, &code, loc: l)
@@ -3080,7 +3077,7 @@ struct Codegen {
 
     private mutating func callRoute(_ name: String, _ args: [ExprAST], _ scope: Scope) -> CallRoute {
         if name == "cubicBezier" { return .cubicBezier }
-        if let (enumeration, member) = enumConstructor(name, scope) { return .enumConstructor(enumeration, member) }
+        if let (enumeration, member, values) = enumConstructor(name, args, scope) { return .enumConstructor(enumeration, member, values) }
         if name == "match" && userFunctions[name] == nil { return .match }
         if let target = closure(named: name, in: scope) { return .closure(target.expression, target.scope) }
         let resolvedName = modules?.symbol(name, module: scope.module) ?? name

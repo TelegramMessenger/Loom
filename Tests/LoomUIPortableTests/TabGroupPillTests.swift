@@ -54,6 +54,16 @@ final class TabGroupPillTests: XCTestCase {
         }
     }
 
+    func testALensThatReachesTheEdgesFollowsTheFingerInsteadOfTheStretch() {
+        let stretch = LoomGlassStretch(scaleX: 2, scaleY: 1, tx: 12, ty: 3), lifted = layout.itemFrames[3].insetBy(dx: -10, dy: -8)
+        for (elastic, offset) in [(true, 4.0), (false, 0)] {
+            var pressed = state(elastic: elastic)
+            press(&pressed, 3, dragTo: 500)
+            let shown = pressed.pill(in: layout, nativeLens: true, reachesEdges: true, reduceMotion: false, origin: .zero, press: stretch) { (self.layout.itemFrames[$0], 30) }
+            XCTAssertEqual(shown.frame, lifted.offsetBy(dx: offset, dy: 0))
+        }
+    }
+
     func testAReorderHidesThePillAndMovesItWithTheSelectedItem() {
         var dragged = state(selected: 1, reorder: true)
         press(&dragged, 0, dragTo: 200)

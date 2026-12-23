@@ -24,12 +24,22 @@ protocol GPUIRecordWriter {
 struct GPUIRepeats {
     private var spans: [(start: Int, range: Range<Int>)] = []
 
-    mutating func append(_ span: (start: Int, range: Range<Int>)) { spans.append(span) }
+    mutating func append(_ span: (start: Int, range: Range<Int>)) {
+        guard !span.range.isEmpty else { return }
+        if let last = spans.last, last.range.upperBound == span.range.lowerBound, last.start + last.range.count == span.start {
+            spans[spans.count - 1].range = last.range.lowerBound ..< span.range.upperBound
+        } else {
+            spans.append(span)
+        }
+    }
 
     mutating func removeAll(keepingCapacity: Bool) { spans.removeAll(keepingCapacity: keepingCapacity) }
 
     mutating func forget(from first: Int) {
         while let last = spans.last, last.start >= first { spans.removeLast() }
+        if let last = spans.last, last.range.count > first - last.start {
+            spans[spans.count - 1].range = last.range.prefix(first - last.start)
+        }
     }
 
     func write<Writer: GPUIRecordWriter>(_ records: [Writer.Record], over last: [Writer.Record], to writer: Writer) {
@@ -60,11 +70,11 @@ struct GPUIRepeats {
             return
         }
         let change = GPUIListChange(from: last, to: records)
-        writer.keep(last.startIndex ..< last.startIndex + change.head)
+        if change.head > 0 { writer.keep(last.startIndex ..< last.startIndex + change.head) }
         for index in records.startIndex + change.head ..< records.endIndex - change.tail {
             writer.draw(records[index])
         }
-        writer.keep(last.endIndex - change.tail ..< last.endIndex)
+        if change.tail > 0 { writer.keep(last.endIndex - change.tail ..< last.endIndex) }
     }
 }
 

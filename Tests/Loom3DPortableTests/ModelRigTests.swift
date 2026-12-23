@@ -209,6 +209,23 @@ final class ModelRigTests: XCTestCase {
         XCTAssertGreaterThan(mesh.triangles, 0)
     }
 
+    func testGeneratedNormalsFollowSmallTriangles() throws {
+        for edge: Float in [1, 0.0005, 0.000001] {
+            let mesh = ModelPreviewPayload.Mesh(positions: [0, 0, 0, 0, edge, 0, 0, 0, edge], normals: [], texcoords: [], indices: [0, 1, 2], material: -1)
+            let asset = try Model3DAsset(id: "small", payload: ModelPreviewPayload(meshes: [mesh], materials: [], textures: []))
+            for v in asset.submeshes[0].vertices {
+                XCTAssertEqual(simd_distance(F3(v.nx, v.ny, v.nz), F3(1, 0, 0)), 0, accuracy: 1e-5, "\(edge)")
+            }
+        }
+        for back: [UInt32] in [[0, 2, 1], [2, 1, 0], [1, 0, 2]] {
+            let mesh = ModelPreviewPayload.Mesh(positions: [0.1, 0.2, 0.3, 1.7, 0.4, 0.9, 0.3, 1.1, 0.6], normals: [], texcoords: [], indices: [0, 1, 2] + back, material: -1)
+            let asset = try Model3DAsset(id: "folded", payload: ModelPreviewPayload(meshes: [mesh], materials: [], textures: []))
+            for v in asset.submeshes[0].vertices {
+                XCTAssertEqual(F3(v.nx, v.ny, v.nz), F3(0, 1, 0), "\(back)")
+            }
+        }
+    }
+
     func testFeetStandOnTheGroundUnderEachOfThem() throws {
         var spec = RigSpec()
         spec.footIK = RigFootIK(feet: ["foot_L", "foot_R"])

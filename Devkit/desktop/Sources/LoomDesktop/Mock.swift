@@ -14,6 +14,8 @@ struct Scenario {
     var width: Double?
     var height: Double?
 
+    init() {}
+
     init(_ file: URL?, name: String?) throws {
         guard let file else {
             if let name { throw Failure("no mock file for scenario \(name)") }

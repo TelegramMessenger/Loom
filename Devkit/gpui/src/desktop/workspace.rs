@@ -16,7 +16,7 @@ thread_local! {
     static SLEEPING: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
 }
 
-fn lines(paths: &str) -> Vec<String> {
+pub(super) fn lines(paths: &str) -> Vec<String> {
     paths.split('\n').filter(|path| !path.is_empty()).map(str::to_owned).collect()
 }
 

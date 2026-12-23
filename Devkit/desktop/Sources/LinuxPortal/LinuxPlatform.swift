@@ -16,7 +16,12 @@ public final class LinuxPlatform: PlatformServicing {
     public let filePreviews: PlatformFilePreviews?
     public let input: PlatformInput
     public let mediaControls: PlatformMediaControls
+    private let fallbackSearchIndex: PlatformSearchIndex
+    private let searchLock = NSLock()
+    private var search: GnomeSearchProvider?
+    public var searchIndex: PlatformSearchIndex { searchLock.withLock { search ?? fallbackSearchIndex } }
     public let location: PlatformLocation
+    public let network: PlatformNetwork
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
     public let accessibility: PlatformAccessibility
@@ -24,7 +29,8 @@ public final class LinuxPlatform: PlatformServicing {
     public let secrets: PlatformSecrets
     public let processUsage: PlatformProcessUsage = LinuxProcessUsage()
     public let memoryPressure: PlatformMemoryPressure
-    public var pasteboard: PlatformPasteboard { base.pasteboard }
+    public let power: PlatformPower = LinuxPower(bus: HostPowerBus.shared)
+    public let pasteboard: PlatformPasteboard
     public let cursor: PlatformCursor
     public var haptics: PlatformHaptics { base.haptics }
     public var sharing: PlatformSharing { base.sharing }
@@ -38,18 +44,21 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, control: HostWindowControl = HostWindowControl()) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl()) {
         base = Platform.current
         cursor = HostCursor(over: base.cursor)
+        pasteboard = clipboard.map { DesktopPasteboard(bus: $0, encodePNG: HostClipboardBus.png, schedule: HostMainQueue.async) } ?? base.pasteboard
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace, processShell: HostPrograms(), deliver: HostMainQueue.async) } ?? base.workspace
         filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
+        network = portal.map { PortalNetwork(bus: $0) } ?? base.network
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil })
         mediaControls = media?.makeControls() ?? base.mediaControls
+        fallbackSearchIndex = (base as? LinuxPlatform)?.fallbackSearchIndex ?? base.searchIndex
         memoryPressure = HostMemoryPressure(LinuxMemoryPressure(bus: portal))
         let appearance = portal.map { PortalAppearance(bus: $0) }
         accessibility = appearance.map { LinuxAccessibility(source: PortalAccessibilitySource(appearance: $0), deliver: { $0() }) } ?? base.accessibility
@@ -68,6 +77,11 @@ public final class LinuxPlatform: PlatformServicing {
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
     public func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
 
+    public static func copyThroughPasteboard() -> ((String) -> Bool)? {
+        guard let board = Platform.current.pasteboard as? DesktopPasteboard else { return nil }
+        return { board.copy($0) }
+    }
+
     static func isWaylandSession(_ environment: [String: String]) -> Bool {
         environment["XDG_SESSION_TYPE"] == "wayland" || environment["WAYLAND_DISPLAY"]?.isEmpty == false
     }
@@ -76,7 +90,20 @@ public final class LinuxPlatform: PlatformServicing {
         LinuxIdleTime(isWaylandSession: isWaylandSession(environment), mutter: { UInt64(exactly: loom_idle_mutter()) }, screenSaver: { UInt32(exactly: loom_idle_screen_saver()) })
     }
 
-    @discardableResult public static func install() -> Bool {
+    private func reconfigureSearch(_ endpoint: (busName: String, objectPath: String)?) -> Bool {
+        var previous: GnomeSearchProvider?
+        let changed = searchLock.withLock {
+            guard endpoint != nil || search != nil else { return false }
+            previous = search
+            search = HostSearchBus.install(endpoint)
+            return true
+        }
+        withExtendedLifetime(previous) {}
+        return changed
+    }
+
+    @discardableResult public static func install(searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {
+        if let platform = Platform.current as? LinuxPlatform, platform.reconfigureSearch(searchProvider) { return true }
         let portal = HostPortalBus.connect()
         let notifications = HostNotificationBus.connect()
         let monitors = HostMonitors.connect()
@@ -86,10 +113,14 @@ public final class LinuxPlatform: PlatformServicing {
         let secrets = HostSecretBus.connect()
         let keyboard = HostKeyboard.connect()
         let previewer = HostPreviewer.connect()
+        let clipboard = HostClipboardBus.connect()
         let idle = systemIdleTime()
+        loom_host_identify(HostLauncher.applicationID())
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer))
-        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil
+        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard)
+        platform.search = HostSearchBus.install(searchProvider)
+        Platform.install(platform)
+        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil || clipboard != nil
     }
 }

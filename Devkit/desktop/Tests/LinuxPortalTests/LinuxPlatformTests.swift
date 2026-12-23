@@ -106,6 +106,29 @@ final class LinuxPlatformTests: XCTestCase {
         settle()
     }
 
+    func testNetworkPathFollowsThePortalUntilCancelled() {
+        let bus = DesktopPortal()
+        let platform: PlatformServicing = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle())
+        var paths: [PlatformNetworkPath] = []
+        let observation = platform.network.observePath(on: .main) { path in
+            XCTAssertTrue(Thread.isMainThread)
+            paths.append(path)
+        }
+        settle()
+        XCTAssertEqual(paths, [PlatformNetworkPath(isConnected: true, isMetered: false)])
+        bus.status = PortalNetworkStatus(isAvailable: true, isMetered: true, connectivity: PortalNetworkStatus.localOnly)
+        bus.networkChanged?()
+        settle()
+        XCTAssertEqual(paths.last, PlatformNetworkPath(isConnected: false, isMetered: true))
+        bus.status = nil
+        bus.networkChanged?()
+        settle()
+        XCTAssertEqual(paths.last, .unknown)
+        XCTAssertEqual(paths.count, 3)
+        observation.cancel()
+        XCTAssertNil(bus.networkChanged)
+    }
+
     func testAppearanceAndReducedMotionFollowThePortal() {
         let bus = DesktopPortal()
         bus.settings = PortalAppearanceSnapshot(colorScheme: 1, accentColor: PortalRGB(red: 0.25, green: 0.5, blue: 1), enableAnimations: false)
@@ -178,7 +201,16 @@ final class LinuxPlatformTests: XCTestCase {
         func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     }
 
-    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus {
+    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus {
+        var status: PortalNetworkStatus? = PortalNetworkStatus(isAvailable: true, isMetered: false, connectivity: 4)
+        var networkChanged: (() -> Void)?
+
+        func readNetworkStatus(_ reply: @escaping (PortalNetworkStatus?) -> Void) { reply(status) }
+        func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation {
+            networkChanged = handler
+            return PlatformBlockObservation { [weak self] in self?.networkChanged = nil }
+        }
+
         var warn: ((UInt8) -> Void)?
         var settings: PortalAppearanceSnapshot?
         private var observers: [Int: (PortalAppearanceSignal) -> Void] = [:]

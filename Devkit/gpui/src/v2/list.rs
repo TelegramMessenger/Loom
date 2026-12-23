@@ -40,12 +40,29 @@ pub(super) struct List {
     below_count: usize,
     bytes: Vec<u8>,
     stack: Vec<Open>,
+    indices: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
 struct Space {
     matrix: Transform,
-    clip: Option<Area>,
+    clip: Area,
+    clip_right: f32,
+    clip_bottom: f32,
+    aligned: bool,
+}
+
+impl Space {
+    #[inline]
+    fn new(matrix: Transform, clip: Area) -> Self {
+        Self {
+            matrix,
+            clip,
+            clip_right: clip[0] + clip[2],
+            clip_bottom: clip[1] + clip[3],
+            aligned: is_axis_aligned(matrix),
+        }
+    }
 }
 
 struct Open {
@@ -54,10 +71,30 @@ struct Open {
     bounds: Option<Area>,
 }
 
-pub(super) fn map(m: Transform, [x, y, w, h]: Area) -> Option<Area> {
-    if w <= 0. || h <= 0. {
-        return None;
-    }
+#[inline]
+fn is_axis_aligned(m: Transform) -> bool {
+    m.kx == 0.
+        && m.ky == 0.
+        && m.sx > 0.
+        && m.sy > 0.
+        && m.tx.to_bits() != (-0.0f32).to_bits()
+        && m.ty.to_bits() != (-0.0f32).to_bits()
+}
+
+#[inline(always)]
+fn map_aligned(m: Transform, [x, y, w, h]: Area) -> Option<Area> {
+    let left = m.sx * x + m.tx;
+    let right = m.sx * (x + w) + m.tx;
+    let top = m.sy * y + m.ty;
+    let bottom = m.sy * (y + h) + m.ty;
+    [left, top, right, bottom]
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some([left, top, right - left, bottom - top])
+}
+
+#[inline]
+fn map_general(m: Transform, [x, y, w, h]: Area) -> Option<Area> {
     let span = |a: f32, b: f32, origin: f32| {
         let (p, q) = (a * x, a * (x + w));
         let (r, s) = (b * y, b * (y + h));
@@ -71,47 +108,133 @@ pub(super) fn map(m: Transform, [x, y, w, h]: Area) -> Option<Area> {
         .then_some([left, top, right - left, bottom - top])
 }
 
-pub(super) fn intersection(a: Area, b: Area) -> Option<Area> {
-    let (left, top) = (a[0].max(b[0]), a[1].max(b[1]));
-    let right = (a[0] + a[2]).min(b[0] + b[2]);
-    let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+#[inline(always)]
+fn intersection_with(
+    a: Area,
+    b_left: f32,
+    b_top: f32,
+    b_right: f32,
+    b_bottom: f32,
+) -> Option<Area> {
+    let (left, top) = (a[0].max(b_left), a[1].max(b_top));
+    let right = (a[0] + a[2]).min(b_right);
+    let bottom = (a[1] + a[3]).min(b_bottom);
     (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
 }
 
-fn union(a: Option<Area>, b: Option<Area>) -> Option<Area> {
-    let (Some(a), Some(b)) = (a, b) else {
-        return a.or(b);
-    };
+#[inline(never)]
+fn map_clipped_general(space: &Space, area: Area) -> Option<Area> {
+    if area[2] <= 0. || area[3] <= 0. {
+        return None;
+    }
+    let mapped = map_general(space.matrix, area)?;
+    intersection_with(
+        mapped,
+        space.clip[0],
+        space.clip[1],
+        space.clip_right,
+        space.clip_bottom,
+    )
+}
+
+#[inline(always)]
+fn map_clipped(space: &Space, area: Area) -> Option<Area> {
+    if space.aligned && area[2] > 0. && area[3] > 0. {
+        let mapped = map_aligned(space.matrix, area)?;
+        intersection_with(
+            mapped,
+            space.clip[0],
+            space.clip[1],
+            space.clip_right,
+            space.clip_bottom,
+        )
+    } else {
+        map_clipped_general(space, area)
+    }
+}
+
+#[inline(always)]
+fn union_areas(a: Area, b: Area) -> Area {
     let (left, top) = (a[0].min(b[0]), a[1].min(b[1]));
     let right = (a[0] + a[2]).max(b[0] + b[2]);
     let bottom = (a[1] + a[3]).max(b[1] + b[3]);
-    Some([left, top, right - left, bottom - top])
+    [left, top, right - left, bottom - top]
 }
 
+#[inline]
+fn union(a: Option<Area>, b: Option<Area>) -> Option<Area> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(union_areas(a, b)),
+        (a, b) => a.or(b),
+    }
+}
+
+#[inline]
 pub(super) fn dilate([x, y, w, h]: Area, by: f32) -> Area {
     [x - by, y - by, w + 2. * by, h + 2. * by]
 }
 
+#[inline]
 fn stretch(m: Transform) -> f32 {
     (m.sx.abs() + m.kx.abs()).max(m.ky.abs() + m.sy.abs())
 }
 
 fn path_area(p: &[u8], commands: &[u8]) -> Option<Area> {
-    let mut edges: Option<[f32; 4]> = None;
-    for command in commands.as_chunks::<28>().0 {
-        let points = match word(command, 0) {
-            0 | 1 => 1,
-            2 => 2,
-            3 => 3,
-            _ => 0,
-        };
-        for j in 0..points {
-            let [x, y] = floats(command, 4 + 8 * j);
-            let e = edges.get_or_insert([x, y, x, y]);
-            *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+    let mut iter = commands.as_chunks::<28>().0.iter();
+    let (mut left, mut top, mut right, mut bottom);
+    loop {
+        let command = iter.next()?;
+        match word(command, 0) {
+            0 | 1 => {
+                let [x, y] = floats(command, 4);
+                (left, top, right, bottom) = (x.min(x), y.min(y), x.max(x), y.max(y));
+                break;
+            }
+            2 => {
+                let [x0, y0, x1, y1] = floats(command, 4);
+                left = x0.min(x0).min(x1);
+                top = y0.min(y0).min(y1);
+                right = x0.max(x0).max(x1);
+                bottom = y0.max(y0).max(y1);
+                break;
+            }
+            3 => {
+                let [x0, y0, x1, y1, x2, y2] = floats(command, 4);
+                left = x0.min(x0).min(x1).min(x2);
+                top = y0.min(y0).min(y1).min(y2);
+                right = x0.max(x0).max(x1).max(x2);
+                bottom = y0.max(y0).max(y1).max(y2);
+                break;
+            }
+            _ => {}
         }
     }
-    let [left, top, right, bottom] = edges?;
+    for command in iter {
+        match word(command, 0) {
+            0 | 1 => {
+                let [x, y] = floats(command, 4);
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x);
+                bottom = bottom.max(y);
+            }
+            2 => {
+                let [x0, y0, x1, y1] = floats(command, 4);
+                left = left.min(x0.min(x1));
+                top = top.min(y0.min(y1));
+                right = right.max(x0.max(x1));
+                bottom = bottom.max(y0.max(y1));
+            }
+            3 => {
+                let [x0, y0, x1, y1, x2, y2] = floats(command, 4);
+                left = left.min(x0.min(x1).min(x2));
+                top = top.min(y0.min(y1).min(y2));
+                right = right.max(x0.max(x1).max(x2));
+                bottom = bottom.max(y0.max(y1).max(y2));
+            }
+            _ => {}
+        }
+    }
     let margin = if word(p, 16) == 1 {
         scalar(p, 24).abs() * scalar(p, 40).max(1.)
     } else {
@@ -120,26 +243,72 @@ fn path_area(p: &[u8], commands: &[u8]) -> Option<Area> {
     Some(dilate([left, top, right - left, bottom - top], margin + 1.))
 }
 
-fn local_area(op: u32, p: &[u8]) -> Option<Area> {
-    match op {
-        3 => {
-            let area = floats::<4>(p, 0);
-            if word(p, 60) & 255 == 0 {
-                return Some(area);
-            }
-            let [dx, dy, blur, spread] = floats::<4>(p, 44);
-            let [x, y, w, h] = area;
-            let shadow = dilate([x + dx, y + dy, w, h], spread.max(0.) + 3. * blur.max(0.));
-            union(Some(area), Some(shadow))
+#[inline(never)]
+fn skip_clipped(
+    items: &mut [Item],
+    mut n: usize,
+    base_depth: usize,
+    casts: &mut bool,
+    inner: &mut Vec<usize>,
+) -> Result<usize> {
+    inner.clear();
+    while n < items.len() {
+        let op = items[n].op;
+        if op < 7 || op == 21 {
+            let item = &mut items[n];
+            item.end = n;
+            item.world = None;
+            n += 1;
+            continue;
         }
-        4 | 64 | 65 | 69 | 76 => Some(floats::<4>(p, 0)),
-        5 | 21 => Some(floats::<4>(p, 16)),
-        _ => None,
+        match op {
+            op @ (7 | 9 | 11 | 66 | 70 | 72 | 74) => {
+                ensure!(base_depth + inner.len() < DEPTH, "group nesting");
+                inner.push(n);
+                items[n].split = 0;
+                if op == 70 {
+                    *casts = true;
+                }
+            }
+            67 => {
+                let start = *inner.last().context("invalid mask")?;
+                let parent = &mut items[start];
+                ensure!(parent.op == 66 && parent.split == 0, "invalid mask");
+                parent.split = n;
+                items[n].end = n;
+            }
+            op @ (8 | 10 | 12 | 68 | 71 | 73 | 75) => {
+                let Some(start) = inner.pop() else {
+                    ensure!(op == 8, "unbalanced group");
+                    return Ok(n);
+                };
+                let parent = &mut items[start];
+                ensure!(
+                    if op == 68 {
+                        parent.op == 66 && parent.split != 0
+                    } else {
+                        parent.op + 1 == op
+                    },
+                    "unbalanced group"
+                );
+                let split = parent.split;
+                parent.end = n;
+                parent.world = None;
+                if op == 68 {
+                    items[split].world = None;
+                }
+                items[n].end = n;
+                items[n].world = None;
+            }
+            _ => {
+                let item = &mut items[n];
+                item.end = n;
+                item.world = None;
+            }
+        }
+        n += 1;
     }
-}
-
-pub(super) fn opens(op: u32) -> bool {
-    matches!(op, 7 | 9 | 11 | 66 | 70 | 72 | 74)
+    anyhow::bail!("missing pop")
 }
 
 pub(super) fn is_group(op: u32) -> bool {
@@ -210,161 +379,305 @@ impl List {
         self.bytes
             .extend_from_slice(&from.bytes[start..last.at + last.len]);
         let whole = old == 0 && count == from.items.len();
-        let scan_below = from.reads_below && !whole;
-        let mut below = if whole { from.below_count } else { 0 };
-        self.items.extend(kept.iter().map(|item| {
-            if scan_below && matches!(item.op, 69 | 72) {
-                below += 1;
+        let delta = base.wrapping_sub(start);
+        if from.reads_below && !whole {
+            let mut below = 0;
+            self.items.extend(kept.iter().map(|item| {
+                below += matches!(item.op, 69 | 72) as usize;
+                let mut next = item.clone();
+                next.at = next.at.wrapping_add(delta);
+                next
+            }));
+            if below != 0 {
+                self.below_count += below;
+                self.reads_below = true;
             }
-            Item {
-                at: item.at - start + base,
-                ..item.clone()
+        } else {
+            if delta == 0 {
+                self.items.extend_from_slice(kept);
+            } else {
+                self.items.extend(kept.iter().map(|item| {
+                    let mut next = item.clone();
+                    next.at = next.at.wrapping_add(delta);
+                    next
+                }));
             }
-        }));
-        if below != 0 {
-            self.below_count += below;
-            self.reads_below = true;
+            if whole && from.below_count != 0 {
+                self.below_count += from.below_count;
+                self.reads_below = true;
+            }
         }
         Ok(Run { old, new, count })
     }
 
     pub fn link(&mut self, viewport: Size<DevicePixels>, scale: f32) -> Result<()> {
+        if self.items.is_empty() {
+            self.casts = false;
+            return Ok(());
+        }
+        let mut indices = std::mem::take(&mut self.indices);
+        indices.clear();
+        if self.reads_below {
+            let result = self.link_without_bounds(&mut indices);
+            indices.clear();
+            self.indices = indices;
+            return result;
+        }
         let mut stack = std::mem::take(&mut self.stack);
         stack.clear();
-        let result = if self.reads_below {
-            self.link_with_stack::<false>(viewport, scale, &mut stack)
-        } else {
-            self.link_with_stack::<true>(viewport, scale, &mut stack)
-        };
+        let result = self.link_with_bounds(viewport, scale, &mut stack, &mut indices);
         stack.clear();
+        indices.clear();
         self.stack = stack;
+        self.indices = indices;
         result
     }
 
-    fn link_with_stack<const TRACK_BOUNDS: bool>(
+    #[inline(never)]
+    fn link_without_bounds(&mut self, stack: &mut Vec<usize>) -> Result<()> {
+        self.casts = false;
+        let items = self.items.as_mut_slice();
+        for n in 0..items.len() {
+            let op = items[n].op;
+            if op < 7 || op == 21 {
+                items[n].end = n;
+                continue;
+            }
+            match op {
+                7 | 9 | 11 | 66 | 70 | 72 | 74 => {
+                    ensure!(stack.len() < DEPTH, "group nesting");
+                    stack.push(n);
+                    items[n].split = 0;
+                }
+                67 => {
+                    let start = *stack.last().context("orphan mask content")?;
+                    let parent = &mut items[start];
+                    ensure!(parent.op == 66 && parent.split == 0, "invalid mask");
+                    parent.split = n;
+                    items[n].end = n;
+                }
+                op @ (8 | 10 | 12 | 68 | 71 | 73 | 75) => {
+                    let start = stack.pop().context("orphan pop")?;
+                    let parent = &mut items[start];
+                    ensure!(
+                        if op == 68 {
+                            parent.op == 66 && parent.split != 0
+                        } else {
+                            parent.op + 1 == op
+                        },
+                        "unbalanced group"
+                    );
+                    parent.end = n;
+                    items[n].end = n;
+                }
+                _ => {
+                    items[n].end = n;
+                }
+            }
+        }
+        ensure!(stack.is_empty(), "missing pop");
+        Ok(())
+    }
+
+    fn link_with_bounds(
         &mut self,
         viewport: Size<DevicePixels>,
         scale: f32,
         stack: &mut Vec<Open>,
+        skip_stack: &mut Vec<usize>,
     ) -> Result<()> {
-        let mut space = Space {
-            matrix: Transform::from_scale(scale, scale),
-            clip: Some([0., 0., viewport.width.0 as f32, viewport.height.0 as f32]),
-        };
+        let mut space = Space::new(
+            Transform::from_scale(scale, scale),
+            [0., 0., viewport.width.0 as f32, viewport.height.0 as f32],
+        );
         self.casts = false;
-        for n in 0..self.items.len() {
-            let op = self.items[n].op;
-            let m = space.matrix;
-            if opens(op) {
-                ensure!(stack.len() < DEPTH, "group nesting");
-                stack.push(Open {
-                    start: n,
-                    outer: space,
-                    bounds: None,
-                });
-                self.items[n].split = 0;
-                if !TRACK_BOUNDS {
+        let items = self.items.as_mut_slice();
+        let bytes = self.bytes.as_slice();
+        let mut bounds: Option<Area> = None;
+        let mut n = 0;
+        while n < items.len() {
+            let op = items[n].op;
+            let area = match op {
+                3 => {
+                    let item = &items[n];
+                    let p = &bytes[item.at + 8..item.at + item.len];
+                    let has_shadow = word(p, 60) & 255 != 0;
+                    let area = floats::<4>(p, 0);
+                    if !has_shadow {
+                        area
+                    } else {
+                        let [dx, dy, blur, spread] = floats::<4>(p, 44);
+                        let [x, y, w, h] = area;
+                        let shadow =
+                            dilate([x + dx, y + dy, w, h], spread.max(0.) + 3. * blur.max(0.));
+                        union_areas(area, shadow)
+                    }
+                }
+                4 | 64 | 65 | 69 | 76 => {
+                    let item = &items[n];
+                    floats::<4>(&bytes[item.at + 8..item.at + item.len], 0)
+                }
+                5 | 21 => {
+                    let item = &items[n];
+                    floats::<4>(&bytes[item.at + 8..item.at + item.len], 16)
+                }
+                6 => {
+                    let item = &mut items[n];
+                    let local = if let Some(area) = item.local {
+                        Some(area)
+                    } else {
+                        let p = &bytes[item.at + 8..item.at + item.len];
+                        let area = item
+                            .path
+                            .as_deref()
+                            .and_then(|commands| path_area(p, commands));
+                        item.local = area;
+                        area
+                    };
+                    if let Some(area) = local {
+                        area
+                    } else {
+                        item.end = n;
+                        item.world = None;
+                        n += 1;
+                        continue;
+                    }
+                }
+                7 => {
+                    ensure!(stack.len() < DEPTH, "group nesting");
+                    let item = &mut items[n];
+                    item.split = 0;
+                    let p = &bytes[item.at + 8..item.at + item.len];
+                    if let Some(next_clip) = map_clipped(&space, floats::<4>(p, 0)) {
+                        stack.push(Open {
+                            start: n,
+                            outer: space,
+                            bounds,
+                        });
+                        bounds = None;
+                        space.clip = next_clip;
+                        space.clip_right = next_clip[0] + next_clip[2];
+                        space.clip_bottom = next_clip[1] + next_clip[3];
+                        n += 1;
+                    } else {
+                        let close = skip_clipped(
+                            items,
+                            n + 1,
+                            stack.len() + 1,
+                            &mut self.casts,
+                            skip_stack,
+                        )?;
+                        items[n].end = close;
+                        items[n].world = None;
+                        items[close].end = close;
+                        items[close].world = None;
+                        n = close + 1;
+                    }
                     continue;
                 }
-                let p = self.payload(n);
-                match op {
-                    7 => {
-                        let area = map(m, floats(p, 0));
-                        space.clip = area.zip(space.clip).and_then(|(a, b)| intersection(a, b));
-                    }
-                    11 => {
-                        let [a, b, c, d, x, y] = floats(p, 0);
-                        space.matrix = m.pre_concat(Transform::from_row(a, b, c, d, x, y));
-                    }
-                    70 => {
-                        let [dx, dy, blur] = floats::<3>(p, 0);
-                        let reach = (3. * blur + dx.abs().max(dy.abs())) * stretch(m);
-                        space.clip = space.clip.map(|clip| dilate(clip, reach.ceil() + 4.));
+                9 | 11 | 66 | 70 | 72 | 74 => {
+                    ensure!(stack.len() < DEPTH, "group nesting");
+                    stack.push(Open {
+                        start: n,
+                        outer: space,
+                        bounds,
+                    });
+                    bounds = None;
+                    let item = &mut items[n];
+                    item.split = 0;
+                    if op == 11 {
+                        let [a, b, c, d, x, y] = floats(&bytes[item.at + 8..item.at + item.len], 0);
+                        space.matrix = space.matrix.pre_concat(Transform::from_row(a, b, c, d, x, y));
+                        space.aligned = is_axis_aligned(space.matrix);
+                    } else if op == 70 {
+                        let [dx, dy, blur] = floats::<3>(&bytes[item.at + 8..item.at + item.len], 0);
+                        let reach = (3. * blur + dx.abs().max(dy.abs())) * stretch(space.matrix);
+                        let next_clip = dilate(space.clip, reach.ceil() + 4.);
+                        space.clip = next_clip;
+                        space.clip_right = next_clip[0] + next_clip[2];
+                        space.clip_bottom = next_clip[1] + next_clip[3];
                         self.casts = true;
                     }
-                    _ => {}
-                }
-                continue;
-            }
-            if op == 67 {
-                let start = stack.last().context("orphan mask content")?.start;
-                let parent = &mut self.items[start];
-                ensure!(parent.op == 66 && parent.split == 0, "invalid mask");
-                parent.split = n;
-                self.items[n].end = n;
-                continue;
-            }
-            if is_group(op) {
-                let open = stack.pop().context("orphan pop")?;
-                let parent = &self.items[open.start];
-                ensure!(
-                    if op == 68 {
-                        parent.op == 66 && parent.split != 0
-                    } else {
-                        parent.op + 1 == op
-                    },
-                    "unbalanced group"
-                );
-                self.items[open.start].end = n;
-                self.items[n].end = n;
-                if !TRACK_BOUNDS {
+                    n += 1;
                     continue;
                 }
-                let mut bounds = open.bounds;
-                if op == 71
-                    && let Some(content) = bounds
-                {
-                    let [dx, dy, blur] = floats::<3>(self.payload(open.start), 0);
-                    let o = open.outer.matrix;
-                    let by = [o.sx * dx + o.kx * dy, o.ky * dx + o.sy * dy];
-                    let [x, y, w, h] = content;
-                    let shadow = dilate(
-                        [x + by[0], y + by[1], w, h],
-                        (3. * blur * stretch(o)).ceil() + 4.,
+                67 => {
+                    let start = stack.last().context("orphan mask content")?.start;
+                    let parent = &mut items[start];
+                    ensure!(parent.op == 66 && parent.split == 0, "invalid mask");
+                    parent.split = n;
+                    items[n].end = n;
+                    n += 1;
+                    continue;
+                }
+                8 | 10 | 12 | 68 | 71 | 73 | 75 => {
+                    let open = stack.pop().context("orphan pop")?;
+                    let parent = &items[open.start];
+                    ensure!(
+                        if op == 68 {
+                            parent.op == 66 && parent.split != 0
+                        } else {
+                            parent.op + 1 == op
+                        },
+                        "unbalanced group"
                     );
-                    bounds = union(bounds, Some(shadow))
-                        .zip(open.outer.clip)
-                        .and_then(|(a, b)| intersection(a, b));
+                    let mut group_bounds = bounds;
+                    if op == 71
+                        && let Some(content) = group_bounds
+                    {
+                        let start_item = &items[open.start];
+                        let p = &bytes[start_item.at + 8..start_item.at + start_item.len];
+                        let [dx, dy, blur] = floats::<3>(p, 0);
+                        let o = open.outer.matrix;
+                        let by = [o.sx * dx + o.kx * dy, o.ky * dx + o.sy * dy];
+                        let [x, y, w, h] = content;
+                        let shadow = dilate(
+                            [x + by[0], y + by[1], w, h],
+                            (3. * blur * stretch(o)).ceil() + 4.,
+                        );
+                        group_bounds = intersection_with(
+                            union_areas(content, shadow),
+                            open.outer.clip[0],
+                            open.outer.clip[1],
+                            open.outer.clip_right,
+                            open.outer.clip_bottom,
+                        );
+                    }
+                    let split = items[open.start].split;
+                    if op == 68 {
+                        items[split].world = group_bounds;
+                    }
+                    items[open.start].end = n;
+                    items[open.start].world = group_bounds;
+                    items[n].end = n;
+                    items[n].world = group_bounds;
+                    bounds = if stack.is_empty() {
+                        None
+                    } else {
+                        union(open.bounds, group_bounds)
+                    };
+                    space = open.outer;
+                    n += 1;
+                    continue;
                 }
-                let split = self.items[open.start].split;
-                if op == 68 {
-                    self.items[split].world = bounds;
+                _ => {
+                    let item = &mut items[n];
+                    item.end = n;
+                    item.world = None;
+                    n += 1;
+                    continue;
                 }
-                self.items[open.start].world = bounds;
-                self.items[n].world = bounds;
-                if let Some(parent) = stack.last_mut() {
-                    parent.bounds = union(parent.bounds, bounds);
-                }
-                space = open.outer;
-                continue;
-            }
-            let item = &mut self.items[n];
-            item.end = n;
-            if !TRACK_BOUNDS {
-                continue;
-            }
-            let p = &self.bytes[item.at + 8..item.at + item.len];
-            let local = if op == 6 {
-                if let Some(area) = item.local {
-                    Some(area)
-                } else {
-                    let area = item
-                        .path
-                        .as_deref()
-                        .and_then(|commands| path_area(p, commands));
-                    item.local = area;
-                    area
-                }
-            } else {
-                local_area(op, p)
             };
-            item.world = local
-                .and_then(|area| map(m, area))
-                .zip(space.clip)
-                .and_then(|(a, b)| intersection(a, b));
-            if let Some(parent) = stack.last_mut() {
-                parent.bounds = union(parent.bounds, item.world);
+            let world = map_clipped(&space, area);
+            let item = &mut items[n];
+            item.end = n;
+            item.world = world;
+            if let Some(w) = world
+                && !stack.is_empty()
+            {
+                bounds = Some(bounds.map_or(w, |a| union_areas(a, w)));
             }
+            n += 1;
         }
         ensure!(stack.is_empty(), "missing pop");
         Ok(())
@@ -588,5 +901,126 @@ mod tests {
         assert_eq!(without_backdrop.items[0].world, Some([4., 6., 20., 10.]));
         assert_eq!(without_backdrop.items[1].local, Some([7., 9., 26., 34.]));
         assert_eq!(without_backdrop.items[1].world, Some([7., 9., 26., 34.]));
+    }
+
+    #[test]
+    fn link_and_keep_preserve_clipped_paths_groups_and_reads_below() {
+        let viewport = size(DevicePixels(100), DevicePixels(100));
+        let mut cmds = Vec::new();
+        for (op, pts) in [
+            (4u32, [0f32; 6]),
+            (0, [10., 12., 0., 0., 0., 0.]),
+            (2, [20., 8., 30., 18., 0., 0.]),
+            (3, [15., 30., 40., 25., 5., 40.]),
+        ] {
+            cmds.extend_from_slice(&op.to_le_bytes());
+            for v in pts {
+                cmds.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let path: Rc<[u8]> = Rc::from(cmds);
+        let mut path_payload = [0u32; 15];
+        path_payload[4] = 1;
+        path_payload[6] = 2f32.to_bits();
+        path_payload[10] = 1.5f32.to_bits();
+        let quad = [
+            4f32.to_bits(),
+            6f32.to_bits(),
+            20f32.to_bits(),
+            10f32.to_bits(),
+            0,
+            0,
+            0,
+            0,
+            0xffffffff,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+        let mut list = List::default();
+        list.push(7, &raw(7, &[200f32.to_bits(), 200f32.to_bits(), 20f32.to_bits(), 20f32.to_bits(), 0, 0, 0, 0]), None, None, None, None).unwrap();
+        list.push(11, &raw(11, &[0f32.to_bits(), 1f32.to_bits(), (-1f32).to_bits(), 0f32.to_bits(), 5f32.to_bits(), 5f32.to_bits()]), None, None, None, None).unwrap();
+        list.push(70, &raw(70, &[2f32.to_bits(), 3f32.to_bits(), 4f32.to_bits(), 0xff, 0]), None, None, None, None).unwrap();
+        list.push(66, &raw(66, &[]), None, None, None, None).unwrap();
+        list.push(6, &raw(6, &path_payload), None, None, Some(path.clone()), None).unwrap();
+        list.push(67, &raw(67, &[]), None, None, None, None).unwrap();
+        list.push(3, &raw(3, &quad), None, None, None, None).unwrap();
+        list.push(68, &raw(68, &[]), None, None, None, None).unwrap();
+        list.push(71, &raw(71, &[]), None, None, None, None).unwrap();
+        list.push(12, &raw(12, &[]), None, None, None, None).unwrap();
+        list.push(8, &raw(8, &[]), None, None, None, None).unwrap();
+        list.push(3, &raw(3, &quad), None, None, None, None).unwrap();
+        list.link(viewport, 1.).unwrap();
+
+        assert!(list.casts);
+        assert_eq!(list.items[0].end, 10);
+        assert_eq!(list.items[3].split, 5);
+        assert_eq!(list.items[3].end, 7);
+        assert!(list.items[4].local.is_none());
+        assert!(list.items[4].world.is_none());
+        assert!(list.items[5].world.is_none());
+        assert_eq!(list.items[11].world, Some([4., 6., 20., 10.]));
+
+        list.link(size(DevicePixels(2), DevicePixels(2)), 1.).unwrap();
+        assert!(list.items[11].world.is_none());
+
+        let mut kept = List::default();
+        kept.push(3, &raw(3, &quad), None, None, None, None).unwrap();
+        kept.keep(&list, 4, 1).unwrap();
+        kept.link(viewport, 1.).unwrap();
+        assert_eq!(kept.items[1].local, Some([1., 4., 43., 40.]));
+        assert_eq!(kept.items[1].world, Some([1., 4., 43., 40.]));
+
+        let mut below = List::default();
+        below.push(69, &raw(69, &[0; 17]), None, None, None, None).unwrap();
+        below.push(70, &raw(70, &[0, 0, 2f32.to_bits(), 0xff, 0]), None, None, None, None).unwrap();
+        below.push(3, &raw(3, &quad), None, None, None, None).unwrap();
+        below.push(71, &raw(71, &[]), None, None, None, None).unwrap();
+        below.link(viewport, 1.).unwrap();
+        assert!(below.reads_below);
+        assert!(!below.casts);
+        assert_eq!(below.items[1].end, 3);
+
+        let mut slice_plain = List::default();
+        slice_plain.push(3, &raw(3, &quad), None, None, None, None).unwrap();
+        slice_plain.keep(&below, 1, 3).unwrap();
+        assert!(!slice_plain.reads_below);
+        assert_eq!(slice_plain.below_count, 0);
+        slice_plain.link(viewport, 1.).unwrap();
+        assert!(slice_plain.casts);
+        assert_eq!(slice_plain.items[2].world, Some([4., 6., 20., 10.]));
+
+        let mut slice_below = List::default();
+        slice_below.push(3, &raw(3, &quad), None, None, None, None).unwrap();
+        slice_below.keep(&below, 0, 1).unwrap();
+        assert!(slice_below.reads_below);
+        assert_eq!(slice_below.below_count, 1);
+
+        let neg_zero = Transform::from_row(1., 0., 0., 1., -0.0, 0.0);
+        let wide = [-100., -100., 200., 200.];
+        let mapped = map_clipped(&Space::new(neg_zero, wide), [-0.0, 1., 2., 3.]).unwrap();
+        assert_eq!(mapped[0].to_bits(), 0.0f32.to_bits());
+        assert_eq!(
+            map_general(Transform::from_scale(2., 2.), [1., 2., f32::NAN, 3.]),
+            Some([2., 4., 0., 6.])
+        );
+        assert!(
+            map_clipped(
+                &Space::new(Transform::from_scale(2., 2.), wide),
+                [1., 2., f32::NAN, 3.]
+            )
+            .is_none()
+        );
+        assert!(
+            map_clipped(
+                &Space::new(Transform::from_row(0., 1., -1., 0., 10., 20.), wide),
+                [1., 2., 3., 4.]
+            )
+            .is_some()
+        );
     }
 }

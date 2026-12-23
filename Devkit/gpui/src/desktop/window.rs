@@ -38,6 +38,7 @@ struct Pending {
     selection: Option<String>,
     url: Option<String>,
     shield: Option<bool>,
+    title: Option<String>,
     activate: bool,
     attention: bool,
     hide: bool,
@@ -61,9 +62,11 @@ enum GlideFrame {
 
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: Cell<Option<extern "C" fn(bool, bool)>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
     static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
     static STEP: Cell<Option<extern "C" fn(f32, f32, f32, f32) -> bool>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
@@ -300,6 +303,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(wanted) = pending.shield {
         shield::settle(window, cx, wanted);
     }
+    if let Some(title) = pending.title {
+        window.set_window_title(&title);
+    }
     if pending.hide {
         window.minimize_window();
     }
@@ -364,14 +370,18 @@ const NAMED: [&str; 50] = [
     "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu",
 ];
 
+fn letter_shortcut(modifiers: Modifiers) -> bool {
+    secondary(modifiers) && (cfg!(target_os = "macos") || !modifiers.alt)
+}
+
 fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     let at = NAMED.iter().position(|n| *n == key)?;
     let sent = match at {
         0..13 => true,
-        13..17 => secondary(modifiers),
+        13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
         49 => true,
-        _ => cfg!(not(target_os = "macos")) && secondary(modifiers) && !modifiers.alt,
+        _ => cfg!(not(target_os = "macos")) && letter_shortcut(modifiers),
     };
     sent.then_some(at as u32)
 }
@@ -406,7 +416,7 @@ impl Render for Screen {
                 if event.prefer_character_input {
                     return;
                 }
-                if secondary(modifiers) && key == "v" {
+                if key == "v" && letter_shortcut(modifiers) {
                     paste(cx);
                 } else if let Some(code) = code(key, modifiers) {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
@@ -553,6 +563,7 @@ fn listen(window: &mut Window) {
             }
             if !normalized.is_zero() {
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
+                SCROLL_MODIFIERS.set(mask(e.modifiers));
                 input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
                 settle(window, cx);
             }
@@ -612,6 +623,9 @@ fn report_presence(window: &Window) {
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     surface::opened();
     surface::set_visible(window.is_visible());
+    if let Some(id) = IDENTITY.take() {
+        window.set_app_id(&id);
+    }
     let focus = cx.focus_handle();
     field::start(&focus);
     window.focus(&focus, cx);
@@ -648,6 +662,16 @@ fn attend() {
     if let Some(work) = ATTEND.get() {
         work();
     }
+}
+
+#[ffi_export]
+pub fn loom_host_identify(id: char_p::Ref<'_>) {
+    IDENTITY.set(Some(id.to_str().to_owned()));
+}
+
+#[ffi_export]
+pub fn loom_host_title(text: char_p::Ref<'_>) {
+    PENDING.with_borrow_mut(|p| p.title = Some(text.to_str().to_owned()));
 }
 
 #[ffi_export]
@@ -1040,6 +1064,11 @@ pub fn loom_host_on_glide(step: extern "C" fn(f32, f32, f32, f32) -> bool) {
 #[ffi_export]
 pub fn loom_host_on_lift(lift: extern "C" fn() -> bool) {
     LIFT.set(Some(lift));
+}
+
+#[ffi_export]
+pub fn loom_host_scroll_modifiers() -> u32 {
+    SCROLL_MODIFIERS.get()
 }
 
 #[ffi_export]
@@ -1515,6 +1544,34 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
+    fn control_alt_letters_do_not_edit_the_focused_field() {
+        field::loom_host_field(
+            1,
+            c"abc".into(),
+            false,
+            0,
+            3,
+            u32::MAX,
+            u32::MAX,
+            0.,
+            0.,
+            1.,
+            16.,
+        );
+        let events = received(&[
+            "ctrl-alt-a",
+            "ctrl-alt-c",
+            "ctrl-alt-x",
+            "ctrl-alt-z",
+            "ctrl-alt-shift-z",
+            "ctrl-alt-v",
+        ]);
+        field::reset();
+        assert!(events.iter().all(Vec::is_empty), "{events:?}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
     fn alternate_editing_shortcuts_reach_the_screen_as_the_usual_ones() {
         let usual = received(&["ctrl-shift-z", "ctrl-c", "ctrl-v", "ctrl-x"]);
         assert_eq!(usual, [[Received::Key("z", 19)], [Received::Key("c", 18)], [Received::Paste], [Received::Key("x", 18)]]);
@@ -1794,6 +1851,33 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_reports_the_keys_held_with_it() {
+        thread_local! {
+            static HELD: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, _: f32, _: bool) {
+            HELD.with_borrow_mut(|held| held.push(loom_host_scroll_modifiers()));
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scrolled, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        let held = [Modifiers::alt(), Modifiers::shift(), Modifiers::alt() | Modifiers::shift(), Modifiers::none()];
+        for modifiers in held {
+            let event = ScrollEvent {
+                position: gpui::point(px(50.), px(50.)),
+                delta: ScrollDelta::Lines(gpui::point(0., -1.)),
+                modifiers,
+                ..Default::default()
+            };
+            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(event), cx)).unwrap();
+        }
+        assert_eq!(HELD.take(), [4, 1, 5, 0]);
+    }
+
+    #[test]
     fn a_held_key_is_marked_as_repeated() {
         assert_eq!(pressed(&["down", "shift-down"], true), [[Received::Key("down", 32)], [Received::Key("down", 33)]]);
     }
@@ -1872,6 +1956,18 @@ mod tests {
             received(&["delete", "insert", "ctrl-alt-y", "ctrl-shift-insert"]),
             [vec![Received::Key("delete", 0)], vec![], vec![], vec![]]
         );
+    }
+
+    #[test]
+    fn the_title_follows_the_screen() {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        loom_host_title(c"Settings".into());
+        cx.update_window(handle.into(), |_, window, cx| settle(window, cx)).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        assert_eq!(visual.window_title().as_deref(), Some("Settings"));
+        visual.update(settle);
+        assert_eq!(visual.window_title().as_deref(), Some("Settings"));
     }
 
     #[test]

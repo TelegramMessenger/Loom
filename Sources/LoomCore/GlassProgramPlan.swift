@@ -96,7 +96,7 @@ extension MetalGlassControlScenes {
         scene("\(size.rawValue)_\(dark ? "dark" : "light")_\(key ? "key" : "nonkey")")
     }
 
-    public static func lens(frame: CGRect, canvas: [Double], scale: Double) -> MetalGlassScene? {
+    public static func lens(frame: CGRect, canvas: [Double], scale: Double, followsTabs: Bool = false) -> MetalGlassScene? {
         guard var s = scene("lens") else { return nil }
         let h = Double(frame.height), r = h / 2
         s.canvas = canvas
@@ -105,8 +105,9 @@ extension MetalGlassControlScenes {
         s.inputs.numbers["InnerRefractionAmount"] = -0.15 * h
         s.inputs.numbers["InnerRefractionHeight"] = 0.10 * h
         s.inputs.numbers["ShadowAmount"] = 0.25 * h
+        if followsTabs { s.inputs.numbers["KeyFillHighlightEffectOffset"] = -2 / max(2, scale) }
         if var f = s.foreground {
-            f.aberrationAmount = -h / 19
+            f.aberrationAmount = (followsTabs ? 1 : -1) * h / 19
             f.aberrationOffset = r / 0.9
             f.edgeStart = -0.4 * r
             if f.aberrationHeight == 0 { f.aberrationHeight = 1e-3 }

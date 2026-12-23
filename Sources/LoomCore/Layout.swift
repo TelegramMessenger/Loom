@@ -63,6 +63,8 @@ public final class LayoutEngine {
     private var movesOverflowed = false
     private var movesShifted = false
     private var movedElements: [Element] = []
+    package var leftPlaces: [(element: Element, frame: CGRect)]?
+    package var leftOffsets: [(element: Element, offset: CGPoint)] = []
 
     public func recordMoves() {
         movesRecorded = true
@@ -80,6 +82,7 @@ public final class LayoutEngine {
 
     @inline(__always)
     private func noteMove(_ e: Element, to origin: CGPoint) {
+        if leftPlaces != nil, e.frame != .zero { leftPlaces?.append((e, e.frame)) }
         guard movesRecorded else { return }
         if e.frame.origin != origin { movesShifted = true }
         if movedElements.count < LayoutEngine.movedLimit { movedElements.append(e) } else { movesOverflowed = true }
@@ -950,6 +953,7 @@ public final class LayoutEngine {
             var y: CGFloat = e.contentInsetTop
             var w: CGFloat = 0
             let priorOffset = e.scrollOffset.y
+            if place, leftPlaces != nil { leftOffsets.append((e, e.scrollOffset)) }
             let bottom = place && inner.height.isFinite && e.anchorsBottom
             if bottom {
                 var total = e.contentInsetTop + e.contentInsetBottom
@@ -1002,6 +1006,7 @@ public final class LayoutEngine {
             var h: CGFloat = 0
             let mirrored = place && e.storedDirection & Element.directionRTL != 0
             let oldContentWidth = e.contentSize.width
+            if place, leftPlaces != nil { leftOffsets.append((e, e.scrollOffset)) }
             let keep = place && e.frame.width < previousWidth ? visibleReveal(in: e, width: previousWidth) : nil
             if mirrored {
                 var total: CGFloat = 0
@@ -1056,8 +1061,6 @@ public final class LayoutEngine {
         case .spinner:
             return CGSize(width: 20, height: 20)
         case .radialProgress, .infiniteProgress, .voiceBlob:
-            return CGSize(width: 40, height: 40)
-        case .storyRing:
             return CGSize(width: 40, height: 40)
         case .glassWave:
             let wave = LoomGlassWaveSpec(e.storedStyle.glassWave)

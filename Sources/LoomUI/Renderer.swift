@@ -499,7 +499,6 @@ final class Renderer {
         case .radialProgress: return RadialProgressLayer.self
         case .infiniteProgress: return InfiniteProgressLayer.self
         case .voiceBlob: return VoiceBlobLayer.self
-        case .storyRing: return StoryRingLayer.self
         case .glassWave: return GlassWaveLayer.self
         case .fireTimer: return FireTimerLayer.self
         case .pieChart: return PieChartLayer.self
@@ -627,12 +626,6 @@ final class Renderer {
         case ObjectIdentifier(RadialProgressLayer.self): l = RadialProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(VoiceBlobLayer.self): l = VoiceBlobLayer()
-        case ObjectIdentifier(StoryRingLayer.self):
-            let ring = StoryRingLayer()
-            #if (DEBUG || LOOM_BENCH) && os(macOS)
-            ring.gpuiView = hostView as? LoomView
-            #endif
-            l = ring
         case ObjectIdentifier(GlassWaveLayer.self):
             let wave = GlassWaveLayer()
             adopt(wave)
@@ -818,7 +811,6 @@ final class Renderer {
             case let r as RadialProgressLayer: r.reset()
             case let r as InfiniteProgressLayer: r.reset()
             case let v as VoiceBlobLayer: v.reset()
-            case let r as StoryRingLayer: r.reset()
             case let w as GlassWaveLayer:
                 w.reset()
                 glassWaves.remove(w)
@@ -3003,7 +2995,7 @@ final class Renderer {
             if !((s.foreground ?? s.background)?.isLiteral ?? false) { bits.insert(.base) }
         case .progress, .slider, .stepSlider, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .fireTimer, .chart, .chartPreview, .chartLegend:
             l.backgroundColor = nil
-        case .storyRing, .glassWave:
+        case .glassWave:
             l.backgroundColor = nil
         case .colorPicker:
             break

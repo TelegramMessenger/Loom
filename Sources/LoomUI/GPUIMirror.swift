@@ -1,5 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
+import Foundation
+import LoomCoreAnimation
 import LoomGeometry
 
 extension GPUIDisplayEncoder: GPUIRecordWriter {}
@@ -88,11 +89,6 @@ final class GPUIMirror {
     static var makeHook: () -> GPUIMirrorHook? = {
         (NSClassFromString("LoomGPUIMirrorShapes") as? NSObject.Type)?.init() as? GPUIMirrorHook
     }
-    static var nativeClasses: [AnyClass] = [
-        CAMetalLayer.self, NSText.self,
-    ] + ["AVPlayerLayer", "AVSampleBufferDisplayLayer", "AVCaptureVideoPreviewLayer", "CAOpenGLLayer", "CALayerHost", "WKWebView", "NSTextInsertionIndicator"].compactMap { NSClassFromString($0) }
-    static var materialClasses: [AnyClass] = [NSVisualEffectView.self, LoomGlassLayer.self]
-        + ["NSGlassEffectView"].compactMap { NSClassFromString($0) }
 
     private static let backdropClass: AnyClass? = NSClassFromString("CABackdropLayer")
 
@@ -165,6 +161,10 @@ final class GPUIMirror {
     }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double) -> GPUIMirrorFrame {
+        resources.edit.scope { encoded(root: root, size: size, scale: scale, time: time) }
+    }
+
+    private func encoded(root: CALayer, size: CGSize, scale: CGFloat, time: Double) -> GPUIMirrorFrame {
         guard needsWalk(root, size: size, scale: scale) else {
             statistics = Statistics()
             return GPUIMirrorFrame(parts: [], natives: shownNatives, animates: false, isUnchanged: true)
@@ -186,6 +186,7 @@ final class GPUIMirror {
     private func applyChanges() {
         guard let changes = GPUIMirrorChanges.shared.take(self) else { return forgetTree() }
         for change in changes { roster[change.id]?.expire(change.parts) }
+        for id in emitters.restarted() { roster[id]?.expire(.look) }
     }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double, sink: GPUIDisplaySink) -> (natives: [CGRect], animates: Bool) {
@@ -215,8 +216,10 @@ final class GPUIMirror {
         resources.beginFrame()
         videoFrames.beginFrame()
         emitters.beginFrame()
-        walkRoot(root, size: size)
-        checkRoster()
+        resources.edit.scope {
+            walkRoot(root, size: size)
+            checkRoster()
+        }
         let walked = CACurrentMediaTime()
         sink.begin(sequence: sequence, time: time)
         resources.register(in: sink)
@@ -366,14 +369,12 @@ final class GPUIMirror {
             let delegateType = type(of: delegate)
             let owner = classified(delegateType)
             if owner != .plain { return (owner, false) }
-            if let glassContainer = Self.glassContainer {
-                let key = ObjectIdentifier(delegateType)
-                if let cached = glassContainers[key] {
-                    isContainer = cached
-                } else {
-                    isContainer = (delegate as? NSView)?.isKind(of: glassContainer) == true
-                    glassContainers[key] = isContainer
-                }
+            let key = ObjectIdentifier(delegateType)
+            if let cached = glassContainers[key] {
+                isContainer = cached
+            } else {
+                isContainer = Self.isGlassContainer(delegate)
+                glassContainers[key] = isContainer
             }
         }
         return (layer.backgroundFilters?.isEmpty ?? true ? .plain : .material, isContainer)
@@ -405,6 +406,7 @@ final class GPUIMirror {
 
     func presented(_ layer: CALayer, delay: Double) -> CALayer {
         animates = true
+        resources.edit.open()
         if delay != 0 || layer is CAShapeLayer, let delayed = hook?.shown(layer, delay: delay, in: self) { return delayed }
         return layer.presentation() ?? layer
     }
@@ -887,22 +889,10 @@ final class GPUIMirror {
         return (clip.rect, clip.radii)
     }
 
-    private static let glassContainer: AnyClass? = NSClassFromString("NSGlassEffectContainerView")
-
     private func glass(_ node: GPUIMirrorNode) -> UInt32 {
-        guard #available(macOS 26.0, *), let view = node.layer.delegate as? NSView else { return 0 }
-        let content: NSView?
-        var tint: CGColor?
-        if let effect = view as? NSGlassEffectView {
-            content = effect.contentView
-            tint = effect.tintColor?.cgColor
-        } else if let container = view as? NSGlassEffectContainerView {
-            content = container.contentView
-        } else {
-            return 0
-        }
+        guard let (content, tint) = Self.glassContent(of: node.layer) else { return 0 }
         var path: [(CALayer, CALayer)] = []
-        var child = content?.layer
+        var child = content
         while let current = child, current !== node.layer, let parent = current.superlayer {
             path.append((parent, current))
             child = parent
@@ -924,7 +914,7 @@ final class GPUIMirror {
         include(cover.union(shaded))
         guard cover.union(shaded).intersects(node.space.clip) else {
             statistics.skipped += 1
-            markClean(sublayers)
+            markClean(sublayers, of: node.state)
             return
         }
         var inner = node
@@ -957,10 +947,10 @@ final class GPUIMirror {
         }
     }
 
-    private func markClean(_ states: [GPUILayerState]) {
-        for state in states {
+    private func markClean(_ states: [GPUILayerState], of parent: GPUILayerState) {
+        for state in states where state.parent === parent {
             state.isDirty = false
-            markClean(state.children)
+            markClean(state.children, of: state)
         }
     }
 
@@ -1139,14 +1129,6 @@ final class GPUIMirror {
         let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: node.bounds))
         if let text = drawing.value as? GPUIText {
             emit(text, in: target, node.space.clip)
-        } else if let drawn = drawing.value as? GPUIRingDrawing {
-            include(target)
-            guard target.intersects(node.space.clip) else { return }
-            var ring = drawn.ring
-            ring.rect = target
-            ring.radius *= Float(node.space.scale)
-            ring.width *= Float(node.space.scale)
-            items.append(.ring(ring))
         } else if let scene = drawing.value as? GPUIFlatScene {
             let clip = node.space.clip.intersection(target)
             guard !clip.isEmpty else { return include(target) }
@@ -1237,8 +1219,8 @@ final class GPUIMirror {
 
     private func particles(_ node: GPUIMirrorNode) {
         guard let emitter = node.layer as? CAEmitterLayer else { return }
-        let (source, particles) = emitters.particles(of: emitter, at: time)
-        if source.isEmitting || !particles.isEmpty {
+        let (images, particles, isLive) = emitters.particles(of: emitter, at: time)
+        if isLive {
             volatile += 1
             animates = true
         }
@@ -1246,7 +1228,7 @@ final class GPUIMirror {
         for particle in particles {
             let rect = node.space.rect(particle.rect)
             include(rect)
-            guard rect.intersects(node.space.clip), let image = source.cells[particle.cell].image else { continue }
+            guard rect.intersects(node.space.clip), let image = images[particle.cell] else { continue }
             let picture: GPUIMirrorResources.Shown
             if let known = shown[particle.cell]?[particle.tint] {
                 picture = known
@@ -1285,340 +1267,27 @@ final class GPUIMirror {
     }
 }
 
-final class LoomGPUISurfaceLayer: CAMetalLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomGPUILayerEdit {
+    private var depth = 0
+    private var isOpen = false
 
-    override func nextDrawable() -> CAMetalDrawable? {
-        let drawable = super.nextDrawable()
-        if #available(macOS 10.15.4, *), let onPresent = LoomBenchDriver.onPresent { drawable?.addPresentedHandler { onPresent($0.presentedTime) } }
-        return drawable
-    }
-}
-
-final class LoomGPUIPlainLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
-
-final class LoomGPUINativeMask {
-    private let layer = LoomGPUIPlainLayer()
-    private var shown: [CGRect]?
-
-    func apply(_ natives: [CGRect], to root: CALayer) {
-        if layer.frame != root.bounds {
-            layer.bounds = root.bounds
-            layer.position = CGPoint(x: root.bounds.midX, y: root.bounds.midY)
-        }
-        if shown != natives {
-            shown = natives
-            var holes = layer.sublayers ?? []
-            while holes.count > natives.count { holes.removeLast().removeFromSuperlayer() }
-            while holes.count < natives.count {
-                let hole = LoomGPUIPlainLayer()
-                hole.backgroundColor = CGColor(gray: 0, alpha: 1)
-                layer.addSublayer(hole)
-                holes.append(hole)
-            }
-            for (hole, frame) in zip(holes, natives) { hole.frame = frame }
-        }
-        if root.mask !== layer { root.mask = layer }
-    }
-
-    func remove() {
-        guard let superlayer = layer.superlayer, superlayer.mask === layer else { return }
-        superlayer.mask = nil
-    }
-}
-
-final class GPUIWindowMirror: GPUIWindowBackend {
-    struct Target {
-        let window: NSWindow
-        let root: CALayer
-        let frame: CALayer
-    }
-
-    private let surfaceLayer = GPUIWindowMirror.makeSurfaceLayer()
-    private let mask = LoomGPUINativeMask()
-    let mirror = GPUIMirror()
-    private weak var root: CALayer?
-    private var clock: LoomFrameClock?
-    private(set) var handle: NSNumber?
-    private var geometry: GPUIWindowGeometry?
-    private var isShown = false
-    private var log = GPUIFrameLog()
-    var submitSeconds = 0.0
-    var showsFrames: Bool { handle != nil }
-
-    static func visibleTarget(for window: NSWindow) -> Target? {
-        guard window.isVisible, !window.isMiniaturized, LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible),
-              let content = window.contentView, let root = content.layer else { return nil }
-        if root.superlayer == nil { content.superview?.wantsLayer = true }
-        guard let frame = root.superlayer else { return nil }
-        return Target(window: window, root: root, frame: frame)
-    }
-
-    private static func makeSurfaceLayer() -> LoomGPUISurfaceLayer {
-        let layer = LoomGPUISurfaceLayer()
-        layer.isOpaque = false
-        layer.anchorPoint = .zero
-        layer.colorspace = LoomRasterSpace.sRGB
-        return layer
-    }
-
-    func release() {
-        clock = nil
-        mask.remove()
-        surfaceLayer.removeFromSuperlayer()
-        if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
-        handle = nil
-        surfaceLayer.drawableSize = CGSize(width: 1, height: 1)
-    }
-
-    func startClock(_ tick: @escaping () -> Void) -> (() -> Void)? {
-        clock?.add(maxFps: 0) { _ in tick() }
-    }
-
-    func present(_ target: Target, at driven: Double?, ticking: Bool, stop: () -> Void) -> GPUIWindowFrame {
-        let root = target.root
-        let changedRoot = self.root !== root
-        if changedRoot {
-            guard let content = target.window.contentView else { return .unavailable }
-            mask.remove()
-            self.root = root
-            stop()
-            clock = LoomFrameClock(view: content)
-        }
+    func open() {
+        guard depth > 0, !isOpen else { return }
+        isOpen = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        if let status = place(target) { return status }
-        guard let handle, let geometry, LoomGPUIRenderer.isReady(handle) else { return .waiting }
-        let time = driven ?? (ticking && !changedRoot ? clock?.frameTarget ?? CACurrentMediaTime() : CACurrentMediaTime())
-        if !isShown { mirror.encodeAgain() }
-        let frame = mirror.frame(root: root, size: root.bounds.size, scale: geometry.scale, time: time)
-        let changed = !isShown || !frame.isUnchanged
-        if changed {
-            let started = CACurrentMediaTime()
-            let accepted = LoomGPUIRenderer.succeeds(["submit", handle, frame.parts])
-            submitSeconds = CACurrentMediaTime() - started
-            guard accepted else {
-                NSLog("Loom GPUI: the renderer refused a frame of %d bytes", frame.byteCount)
-                _ = LoomGPUIRenderer.call(["destroy", handle])
-                self.handle = nil
-                isShown = false
-                mirror.reset()
-                return .refused
+    }
+
+    func scope<Result>(_ body: () -> Result) -> Result {
+        depth += 1
+        defer {
+            depth -= 1
+            if depth == 0, isOpen {
+                isOpen = false
+                CATransaction.commit()
             }
-            isShown = true
         }
-        if GPUIFrameLog.enabled { log.add(mirror.statistics, mirror.resources, submit: submitSeconds, bytes: frame.byteCount, surface: handle) }
-        mask.apply(frame.natives, to: root)
-        return .presented(changed: changed, animates: frame.animates)
-    }
-
-    private func place(_ target: Target) -> GPUIWindowFrame? {
-        let root = target.root
-        let frameLayer = target.frame
-        let scale = target.window.backingScaleFactor
-        let siblings = frameLayer.sublayers ?? []
-        let index = siblings.firstIndex { $0 === root } ?? 0
-        if index == 0 || siblings[index - 1] !== surfaceLayer { frameLayer.insertSublayer(surfaceLayer, below: root) }
-        if surfaceLayer.frame != root.frame { surfaceLayer.frame = root.frame }
-        guard let next = GPUIWindowGeometry(size: root.bounds.size, scale: scale) else { return .unavailable }
-        if handle != nil, geometry == next { return nil }
-        surfaceLayer.contentsScale = scale
-        let arguments: [Any] = [next.width, next.height, Double(scale)]
-        if let handle {
-            guard LoomGPUIRenderer.succeeds(["resize", handle] + arguments) else { return .unavailable }
-        } else {
-            let made = LoomGPUIRenderer.call(["create", surfaceLayer] + arguments) as? NSNumber
-            guard let made, made.uint64Value != 0 else {
-                NSLog("Loom GPUI: no surface for a window, it stays on Core Animation")
-                if let content = target.window.contentView { DispatchQueue.main.async { LoomGPUIHost.returnToPictures(content) } }
-                return .failed
-            }
-            handle = made
-        }
-        geometry = next
-        isShown = false
-        return nil
-    }
-}
-
-extension LoomGPUIHost {
-    private static let afterCommit = 2_000_001
-    private static var observer: CFRunLoopObserver?
-    private static var closing: NSObjectProtocol?
-
-    static func attach(_ window: NSWindow) {
-        guard enabled, surfaces[ObjectIdentifier(window)]?.window !== window else { return }
-        guard LoomGPUIRenderer.shared != nil else {
-            if LoomGPUIOverlay.enabled, let content = window.contentView { DispatchQueue.main.async { returnToPictures(content) } }
-            return
-        }
-        surfaces[ObjectIdentifier(window)] = LoomGPUIWindowSurface(window: window)
-        guard observer == nil else { return }
-        observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, afterCommit) { _, _ in pass() }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-        closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: nil) { note in
-            guard let window = note.object as? NSWindow else { return }
-            surfaces[ObjectIdentifier(window)]?.release()
-        }
-    }
-
-    static func returnToPictures(_ content: NSView) {
-        GPUIText.enabled = false
-        GPUIFlatScene.enabled = false
-        LoomGPUIOverlay.enabled = false
-        func visit(_ view: NSView) {
-            if let view = view as? LoomView {
-                view.renderer.rescale(view.runtime.root)
-                view.update(force: true)
-            }
-            view.subviews.forEach(visit)
-        }
-        visit(content)
-    }
-
-    static func surface(for window: NSWindow) -> LoomGPUIWindowSurface? { surfaces[ObjectIdentifier(window)] }
-}
-
-public enum LoomHeadless {
-    public static let enabled = LoomGPUICaptureRuntimePlan.isHeadlessEnabled(ProcessInfo.processInfo.environment[LoomGPUICaptureRuntimePlan.headlessEnvKey])
-    public static let scale: CGFloat = LoomGPUICaptureRuntimePlan.defaultScale
-    public static let frame = LoomGPUICaptureRuntimePlan.defaultFrame
-    private static let device = MTLCreateSystemDefaultDevice()
-    private static let queue = device?.makeCommandQueue()
-
-    public static func start() {
-        guard enabled else { return }
-        LoomFrameClock.assumeVisible = true
-        LoomFrameClock.benchRate = LoomGPUICaptureRuntimePlan.defaultBenchRate
-    }
-
-    private static let dump = ProcessInfo.processInfo.environment[LoomGPUICaptureRuntimePlan.dumpEnvKey].map { URL(fileURLWithPath: $0) }
-
-    public static func image(of window: NSWindow) -> CGImage? {
-        guard let root = window.contentView?.layer else { return nil }
-        window.displayIfNeeded()
-        display(root)
-        CATransaction.flush()
-        let mirrored = LoomGPUIHost.surface(for: window)?.showsFrames == true ? mirrored(root) : nil
-        if LoomGPUIHost.enabled, mirrored == nil { return nil }
-        if mirrored != nil { record(window, root) }
-        return composed(window, below: mirrored, layers: layers(root, masked: true))
-    }
-
-    private static func display(_ layer: CALayer) {
-        layer.displayIfNeeded()
-        layer.sublayers?.forEach(display)
-    }
-
-    private static func composed(_ window: NSWindow, below: CGImage?, layers: CGImage?) -> CGImage? {
-        guard let content = window.contentView, let layers else { return nil }
-        let bounds = CGRect(origin: .zero, size: content.bounds.size)
-        let frame = GPUICapturePlan.compositionFrame(windowSize: window.frame.size, boundsSize: bounds.size)
-        return LoomRaster.image(in: frame, scale: scale, flipped: false, space: LoomRasterSpace.sRGB) { context in
-            context.setFillColor(window.backgroundColor.cgColor)
-            context.fill(frame)
-            if let below { context.draw(below, in: bounds) }
-            context.draw(layers, in: bounds)
-        }
-    }
-
-    private static func pixels(_ size: CGSize) -> (width: Int, height: Int) {
-        let sized = GPUICapturePlan.pixelSize(for: size, scale: scale)
-        return (sized.width, sized.height)
-    }
-
-    private static func layers(_ root: CALayer, masked: Bool) -> CGImage? {
-        guard #available(macOS 10.14, *) else { return nil }
-        let side = pixels(root.bounds.size)
-        guard side.width > 0, side.height > 0, let device, let queue, let copy = LoomLayerCopy(root, presentation: true)?.make() else { return nil }
-        guard let texture = LoomElementCapture.clearedTexture(width: side.width, height: side.height, mipmapped: false, device: device, queue: queue) else { return nil }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        copy.anchorPoint = .zero
-        copy.position = .zero
-        copy.transform = CATransform3DMakeScale(scale, scale, 1)
-        if !masked { copy.mask = nil }
-        let canvas = LoomGPUIPlainLayer()
-        canvas.bounds = CGRect(x: 0, y: 0, width: side.width, height: side.height)
-        canvas.anchorPoint = .zero
-        canvas.addSublayer(copy)
-        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB, kCARendererMetalCommandQueue: queue])
-        renderer.submitCapture(canvas, flushAfterDetach: false)
-        let stagingDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side.width, height: side.height, mipmapped: false)
-        stagingDescriptor.usage = .shaderRead
-        stagingDescriptor.storageMode = .managed
-        let rowBytes = LoomBitmap.rowBytes(side.width)
-        guard let staging = device.makeTexture(descriptor: stagingDescriptor),
-              let total = LoomTexturePixels.bufferSize(height: side.height, bytesPerRow: rowBytes),
-              let drained = queue.makeCommandBuffer(),
-              let blit = drained.makeBlitCommandEncoder() else { return nil }
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                  sourceSize: MTLSize(width: side.width, height: side.height, depth: 1),
-                  to: staging, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        blit.synchronize(resource: staging)
-        blit.endEncoding()
-        drained.commit()
-        drained.waitUntilCompleted()
-        guard drained.status == .completed else { return nil }
-        var pixels = [UInt8](repeating: 0, count: total)
-        staging.getBytes(&pixels, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, side.width, side.height), mipmapLevel: 0)
-        LoomTexturePixels.flipRowsVertically(&pixels, width: side.width, height: side.height, bytesPerRow: rowBytes)
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(width: side.width, height: side.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
-                       space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-
-    private static func mirrored(_ root: CALayer) -> CGImage? {
-        let side = pixels(root.bounds.size)
-        let mirror = GPUIMirror()
-        mirror.resources.asynchronousPixels = .max
-        let frame = mirror.frame(root: root, size: root.bounds.size, scale: scale, time: CACurrentMediaTime())
-        guard let data = LoomGPUIRenderer.call(["render", side.width, side.height, Double(scale), frame.data]) as? Data,
-              GPUICapturePlan.isValidMirrorPayload(byteCount: data.count, width: side.width, height: side.height),
-              let provider = CGDataProvider(data: data as CFData) else {
-            NSLog("Loom GPUI capture: the renderer refused %d bytes", frame.byteCount)
-            return nil
-        }
-        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        return CGImage(width: side.width, height: side.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side.width * 4,
-                       space: LoomRasterSpace.sRGB, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-
-    private static func record(_ window: NSWindow, _ root: CALayer) {
-        guard let dump else { return }
-        if let image = composed(window, below: nil, layers: layers(root, masked: false)) {
-            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: dump.appendingPathComponent("same.png"))
-        }
-        var lines: [String] = []
-        describe(root, depth: 0, kinds: GPUIMirror(), into: &lines)
-        try? lines.joined(separator: "\n").write(to: dump.appendingPathComponent("tree.txt"), atomically: true, encoding: .utf8)
-    }
-
-    private static func describe(_ layer: CALayer, depth: Int, kinds: GPUIMirror, into lines: inout [String]) {
-        guard GPUICapturePlan.shouldDescribe(isHidden: layer.isHidden, opacity: layer.opacity, depth: depth) else { return }
-        lines.append(GPUICapturePlan.formatDescriptionLine(.init(
-            depth: depth,
-            typeName: "\(type(of: layer))",
-            ownerName: layer.delegate.map { "\(type(of: $0))" },
-            frame: layer.frame,
-            kind: "\(kinds.classify(layer).kind)",
-            backgroundHex: layer.backgroundColor.map { kinds.color($0) },
-            contentsDescription: layer.contents.map { CFCopyTypeIDDescription(CFGetTypeID($0 as AnyObject)) as String? ?? "?" },
-            clips: layer.masksToBounds,
-            maskTypeName: layer.mask.map { "\(type(of: $0))" },
-            flipped: layer.isGeometryFlipped,
-            filtersText: layer.filters?.isEmpty == false ? "\(layer.filters ?? [])" : nil,
-            blendText: layer.compositingFilter.map { "\($0)" },
-            cornerRadius: layer.cornerRadius,
-            opacity: layer.opacity,
-            zPosition: layer.zPosition,
-            animationKeys: layer.animationKeys()
-        )))
-        for child in layer.sublayers ?? [] { describe(child, depth: depth + 1, kinds: kinds, into: &lines) }
+        return body()
     }
 }
 #endif

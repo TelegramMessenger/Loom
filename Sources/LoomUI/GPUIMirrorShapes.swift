@@ -224,7 +224,7 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
     }
 
     func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? {
-        guard mask.kind == .shape, mirror.isLeaf(mask), let shown = mask.shown as? CAShapeLayer, let path = shown.path,
+        guard mask.kind == .shape, mask.outline == nil, mirror.isLeaf(mask), let shown = mask.shown as? CAShapeLayer, let path = shown.path,
               case let rule = GPUIShapeClip(hasContents: mask.contents != nil, opacity: mask.opacity, shadowOpacity: mask.shadowOpacity, borderWidth: mask.borderWidth,
                                             background: mask.background, lineWidth: shown.lineWidth, masksToBounds: mask.masksToBounds,
                                             cornerRadius: mask.cornerRadius, bounds: mask.geometry.bounds),
@@ -283,16 +283,17 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
     }
 
     private func shape(_ layer: CAShapeLayer, node: GPUIMirrorNode, mirror: GPUIMirror) {
-        guard let path = layer.path, !path.isEmpty else { return }
+        let outline = node.state.outline, path = outline == nil ? layer.path : nil
+        guard let box = outline?.box ?? path?.boundingBox, !box.isNull else { return }
         let fill = mirror.color(layer.fillColor)
         let stroke = mirror.color(layer.strokeColor)
         let line = GPUIShapeStroke(color: stroke, width: layer.lineWidth, from: layer.strokeStart, to: layer.strokeEnd,
                                    miterLimit: layer.lineJoin == .miter ? layer.miterLimit : nil)
         guard fill != 0 || line.isShown else { return }
-        let drawn = node.space.rect(path.boundingBox.insetBy(dx: -line.reach, dy: -line.reach))
+        let drawn = node.space.rect(box.insetBy(dx: -line.reach, dy: -line.reach))
         mirror.include(drawn)
         guard drawn.intersects(node.space.clip) else { return }
-        let key = mirror.resources.path(path)
+        guard let key = outline.map(mirror.resources.path) ?? path.map(mirror.resources.path) else { return }
         func emit() {
             if fill != 0 {
                 mirror.emit(.path(GPUIPath(resource: key, color: fill, evenOdd: layer.fillRule == .evenOdd)))

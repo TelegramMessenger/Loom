@@ -72,8 +72,10 @@ struct Access {
         var allowed: Allowed = []
         var names: [String] = []
         var link: String?
+        var panel: AnyObject?
+        var act: ((Action, Double) -> Void)?
 
-        var id: UInt64 { UInt64(UInt(bitPattern: ObjectIdentifier(element))) }
+        var id: UInt64 { UInt64(UInt(bitPattern: ObjectIdentifier(panel ?? element))) }
 
         func waiting(_ loading: String) -> Node {
             var node = self
@@ -149,7 +151,7 @@ struct Access {
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
             if node.link == nil, text?.links.isEmpty == false { found.append(contentsOf: links(e)) }
-            guard LoomAccessibilityRole.exposesChildren(named: s.accessibilityRole) else { return }
+            guard Self.exposesChildren(e) else { return }
         }
         if e.isPager {
             let pages = e.layoutChildren
@@ -157,6 +159,11 @@ struct Access {
             return
         }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, &found) }
+    }
+
+    private static func exposesChildren(_ e: Element) -> Bool {
+        let name = e.style.accessibilityRole
+        return LoomAccessibilityRole.exposesChildren(named: name) || LoomAccessibilityRole(named: name) == .tabGroup
     }
 
     static func names(_ e: Element) -> [(index: Int, name: String)] {
@@ -217,6 +224,7 @@ struct Access {
             }
             if role.holdsState, s.accessibilityValue != .null { (node.on, node.value) = (s.accessibilityValue.isTruthy, "") }
         case .toggle:
+            if node.label.isEmpty { node.label = e.children.first.map { text(of: $0) } ?? "" }
             node.on = screen.painter.toggleChoice(e) ?? (s.value != 0)
         case .image where !s.checkmark.isEmpty:
             node.on = s.value != 0
@@ -249,7 +257,7 @@ struct Access {
     }
 
     private func gather(_ e: Element, _ node: inout Node) {
-        let content = LoomAccessibilityRole.exposesChildren(named: e.style.accessibilityRole) ? LoomSpokenContent() : LoomSpokenContent(of: e, readsSensitive: false) { text(of: $0) }
+        let content = Self.exposesChildren(e) ? LoomSpokenContent() : LoomSpokenContent(of: e, readsSensitive: false) { text(of: $0) }
         if Role(named: e.style.accessibilityRole) == nil, let state = content.state { node.role = Role(state.kind) }
         var details: [String]
         (node.label, details) = content.named(node.label)
@@ -268,10 +276,13 @@ struct Access {
     private func segments(_ e: Element) -> [Node] {
         let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), menu: Allowed = s.onMenu == nil ? [] : .menu
         let options = LoomSegmentOption.read(s.steps), picked = LoomSegmentSelection.exactIndex(of: s.value, count: options.count)
-        return zip(options, frames).enumerated().map { index, item in
+        let buttons = zip(options, frames).enumerated().map { index, item in
             Node(element: e, screen: screen, part: UInt32(index), role: .radioButton, frame: pose.bounds(item.1), label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled,
                  on: index == picked, allowed: s.disabled ? [.reveal] : [.press, menu, .reveal])
         }
+        guard !s.accessibilityLabel.isEmpty else { return buttons }
+        return [Node(element: e, screen: screen, part: UInt32(options.count), role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: s.accessibilityLabel,
+                     value: picked.map { options[$0].title } ?? "", help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)] + buttons
     }
 
     private func links(_ e: Element) -> [Node] {
@@ -319,7 +330,10 @@ extension Screen {
 
     func perform(_ id: UInt64, part: UInt32, action: UInt32, value: Double, text: String) {
         guard let action = Access.Action(rawValue: action), let node = described[Described(id: id, part: part)], let owner = node.screen else { return }
-        if action == .focus || action == .edit || action == .press && Field.takes(node.element) { release(except: owner) }
+        if node.panel == nil, action == .focus || action == .edit || action == .press && Field.takes(node.element) {
+            guard owner.hasKeyboard() else { return }
+            release(except: owner)
+        }
         owner.perform(node, action, value: value, text: text)
     }
 }

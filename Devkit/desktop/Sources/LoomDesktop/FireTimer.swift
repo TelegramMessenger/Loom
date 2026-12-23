@@ -40,7 +40,7 @@ final class FireTimer {
 
     func delay(_ geometry: FireTimerGeometry, scale: Double, wall: Double) -> Double? {
         guard state.counting, !state.paused else { return nil }
-        return FireTimerPace.delay(remaining: state.remaining(at: wall), timeout: state.timeout, radius: Double(geometry.radius), scale: scale, wall: wall, colorCount: inks.count, perSecondStep: blend.perSecondStep)
+        return FireTimerPace.delay(remaining: state.remaining(at: wall), timeout: state.timeout, radius: Double(geometry.radius), scale: scale, wall: wall, colorCount: inks.count, perSecondStep: blend.redrawStep)
     }
 
     func advance(_ geometry: FireTimerGeometry, share: CGFloat, at time: Double) {

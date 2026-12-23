@@ -41,7 +41,9 @@ public final class LayoutBench {
         }
         let runs = (0..<max(1, options.runs)).map { _ in autoreleasepool { run(scenario, document, probes: !options.warmsUp) } }
         let settled = options.warmsUp && options.paced ? runs.indices.compactMap { _ in autoreleasepool { run(scenario, document, settles: true) }.settled } : nil
-        return ScenarioResult(runs, counted: counted ?? runs[0], settled: settled)
+        let result = ScenarioResult(runs, counted: counted ?? runs[0], settled: settled)
+        if Self.usesMirror { try result.requireSubmissions(of: scenario.name) }
+        return result
     }
 
     public func loop(_ scenario: Scenario, seconds: Double) throws {

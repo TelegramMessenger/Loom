@@ -7,7 +7,7 @@ VStack(spacing: 0) {
             for c in chats key c.id {
                 HStack(spacing: 10) {
                     ZStack {
-                        StoryRing(count: 3, unseen: c.id % 4, loading: c.id % 5 == 0).frame(width: 60, height: 60)
+                        StoryRing(count: 3, unseen: c.id % 4, size: 60, loading: c.id % 5 == 0).frame(width: 60, height: 60)
                         Avatar(name: c.title, hue: c.hue, size: 50, online: c.online)
                     }.frame(width: 60, height: 60)
                     VStack(spacing: 3, alignment: .leading) {

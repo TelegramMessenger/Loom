@@ -70,7 +70,7 @@ extension LoomTabGroupState {
 
     func isLifted(reduceMotion: Bool) -> Bool { selectionGesture != nil && !reduceMotion }
 
-    func pill(in layout: LoomTabGroupLayout, nativeLens: Bool, reduceMotion: Bool, origin: CGPoint, press: LoomGlassStretch?, item: (Int) -> (rest: CGRect, offset: CGFloat)) -> TabGroupPill {
+    func pill(in layout: LoomTabGroupLayout, nativeLens: Bool, reachesEdges: Bool = false, reduceMotion: Bool, origin: CGPoint, press: LoomGlassStretch?, item: (Int) -> (rest: CGRect, offset: CGFloat)) -> TabGroupPill {
         let lifted = isLifted(reduceMotion: reduceMotion), shows: CGFloat = reorderGesture != nil && !reduceMotion ? 0 : 1
         var frame: CGRect
         if reorderGesture != nil, layout.itemFrames.indices.contains(selectedIndex) {
@@ -79,7 +79,9 @@ extension LoomTabGroupState {
         } else {
             frame = layout.selectionFrame(at: shownPosition, lifted: lifted, nativeLens: nativeLens).offsetBy(dx: -origin.x, dy: -origin.y)
         }
-        if stretches, lifted, let press { frame = LoomTabGroupLayout.stretched(frame, by: press) }
+        if stretches, lifted {
+            if reachesEdges { frame.origin.x += selectionGesture?.overshoot ?? 0 } else if let press { frame = LoomTabGroupLayout.stretched(frame, by: press) }
+        }
         return TabGroupPill(frame: frame, isLifted: lifted, lens: nativeLens ? shows : 0, pill: nativeLens ? 0 : shows, plate: !nativeLens && lifted ? 1 : 0)
     }
 

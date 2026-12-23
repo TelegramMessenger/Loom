@@ -88,6 +88,37 @@ final class GPUIFrameChangeTests: XCTestCase {
         XCTAssertEqual(screen.kept, [1 ..< 3, 4 ..< 7, 8 ..< 10])
     }
 
+    func testRepeatsJoinOnlyWhenBothFramesAreContiguous() {
+        let last = Array(0 ..< 10)
+        var repeats = GPUIRepeats()
+        repeats.append((0, 2 ..< 4))
+        repeats.append((2, 4 ..< 6))
+        repeats.append((4, 0 ..< 2))
+        repeats.append((7, 2 ..< 3))
+        repeats.append((8, 3 ..< 5))
+        let screen = Screen(last)
+        let records = [2, 3, 4, 5, 0, 1, 90, 2, 3, 4]
+        repeats.write(records, over: last, to: screen)
+        XCTAssertEqual(screen.shown, records)
+        XCTAssertEqual(screen.drawn, [90])
+        XCTAssertEqual(screen.kept, [2 ..< 6, 0 ..< 2, 2 ..< 5])
+    }
+
+    func testForgettingInsideARepeatKeepsOnlyTheUnchangedPrefix() {
+        let last = Array(0 ..< 12)
+        for cut in 0 ... 8 {
+            var repeats = GPUIRepeats()
+            repeats.append((0, 1 ..< 5))
+            repeats.append((4, 5 ..< 9))
+            repeats.forget(from: cut)
+            let screen = Screen(last)
+            let records = Array(1 ..< 1 + cut) + [42]
+            repeats.write(records, over: last, to: screen)
+            XCTAssertEqual(screen.shown, records)
+            XCTAssertEqual(screen.drawn, [42])
+        }
+    }
+
     func testRecordsThatChangedAfterARepeatAreCompared() {
         let last = [1, 2, 3, 4, 5, 6]
         var repeats = GPUIRepeats()

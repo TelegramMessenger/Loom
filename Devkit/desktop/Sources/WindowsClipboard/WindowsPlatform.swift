@@ -18,6 +18,7 @@ public final class WindowsPlatform: PlatformServicing {
     public let screens: PlatformScreens
     public let workspace: PlatformWorkspace
     public let filePanels: PlatformFilePanels
+    public let sharing: PlatformSharing
     public let mediaControls: PlatformMediaControls
     public let input: PlatformInput
     public let network: PlatformNetwork
@@ -28,7 +29,6 @@ public final class WindowsPlatform: PlatformServicing {
     public let secrets: PlatformSecrets
     public let cursor: PlatformCursor
     public var haptics: PlatformHaptics { base.haptics }
-    public var sharing: PlatformSharing { base.sharing }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public let capturePermissions: PlatformCapturePermissions
@@ -57,6 +57,7 @@ public final class WindowsPlatform: PlatformServicing {
                                      base: base.workspace, processShell: HostProcessShell(), deliver: Self.onMain)
         screens = WindowsScreens()
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
+        sharing = WindowsSharing(transport: HostShare())
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         network = WindowsNetwork(source: HostNetwork())
         capturePermissions = WindowsCapturePermissions(host: HostCapture(), deliver: Self.onMain)
@@ -69,6 +70,7 @@ public final class WindowsPlatform: PlatformServicing {
         workspace = base.workspace
         screens = base.screens
         filePanels = base.filePanels
+        sharing = base.sharing
         mediaControls = base.mediaControls
         network = base.network
         capturePermissions = base.capturePermissions

@@ -78,6 +78,7 @@ struct Entry {
     output: WlOutput,
     extra: Option<ZxdgOutputV1>,
     description: Description,
+    committed: Option<Named>,
 }
 
 struct State {
@@ -88,8 +89,14 @@ struct State {
 }
 
 impl State {
+    fn commit(&mut self, global: u32) {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.global == global) else { return };
+        entry.committed = entry.description.monitor();
+        self.publish();
+    }
+
     fn publish(&self) {
-        let next: Vec<Named> = self.entries.iter().filter_map(|e| e.description.monitor()).collect();
+        let next: Vec<Named> = self.entries.iter().filter_map(|entry| entry.committed.clone()).collect();
         let mut published = self.published.lock().unwrap_or_else(PoisonError::into_inner);
         if *published != next {
             *published = next;
@@ -117,7 +124,7 @@ impl Dispatch<WlRegistry, ()> for State {
             wl_registry::Event::Global { name, interface, version } => {
                 if interface == WlOutput::interface().name {
                     let output = registry.bind(name, version.min(4), queue, name);
-                    state.entries.push(Entry { global: name, output, extra: None, description: Description::default() });
+                    state.entries.push(Entry { global: name, output, extra: None, description: Description::default(), committed: None });
                 } else if interface == ZxdgOutputManagerV1::interface().name {
                     state.manager = Some(registry.bind(name, version.min(3), queue, ()));
                 }
@@ -158,7 +165,7 @@ impl Dispatch<WlOutput, u32> for State {
                     d.refresh = refresh;
                 });
             }
-            wl_output::Event::Done => state.publish(),
+            wl_output::Event::Done => state.commit(*global),
             _ => {}
         }
     }
@@ -178,7 +185,7 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
                     d.name = name;
                 }
             }),
-            zxdg_output_v1::Event::Done if extra.version() < 3 => state.publish(),
+            zxdg_output_v1::Event::Done if extra.version() < 3 => state.commit(*global),
             _ => {}
         }
     }
@@ -202,7 +209,78 @@ pub fn connect(changes: Changes) -> Option<Outputs> {
 
 #[cfg(test)]
 mod tests {
-    use super::Description;
+    use super::{
+        Connection, Description, Dispatch, State, WEnum, WlOutput, WlRegistry,
+        ZxdgOutputV1, wl_output, wl_registry, zxdg_output_v1,
+    };
+    use std::{os::unix::net::UnixStream, sync::Arc};
+
+    #[test]
+    fn a_done_event_commits_only_its_output() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue();
+        let handle = queue.handle();
+        let registry = connection.display().get_registry(&handle, ());
+        let published = Arc::default();
+        let (changes, mut updates) = futures::channel::mpsc::unbounded();
+        let mut state = State { manager: None, entries: Vec::new(), published: Arc::clone(&published), changes };
+        let registry_event = |state: &mut State, event| {
+            <State as Dispatch<WlRegistry, ()>>::event(state, &registry, event, &(), &connection, &handle);
+        };
+        let output_event = |state: &mut State, global, event| {
+            let output = state.entries.iter().find(|entry| entry.global == global).unwrap().output.clone();
+            <State as Dispatch<WlOutput, u32>>::event(state, &output, event, &global, &connection, &handle);
+        };
+        let xdg_event = |state: &mut State, global, event| {
+            let entry = state.entries.iter().find(|entry| entry.global == global).unwrap();
+            let extra = entry.extra.clone().expect("xdg output v3");
+            <State as Dispatch<ZxdgOutputV1, u32>>::event(state, &extra, event, &global, &connection, &handle);
+        };
+        let mode = |width, height| wl_output::Event::Mode {
+            flags: WEnum::Value(wl_output::Mode::Current),
+            width,
+            height,
+            refresh: 60000,
+        };
+
+        registry_event(&mut state, wl_registry::Event::Global { name: 1, interface: "zxdg_output_manager_v1".into(), version: 3 });
+        for global in [2, 3] {
+            let event = wl_registry::Event::Global { name: global, interface: "wl_output".into(), version: 4 };
+            registry_event(&mut state, event);
+            output_event(&mut state, global, mode(1920, 1080));
+            xdg_event(&mut state, global, zxdg_output_v1::Event::LogicalSize { width: 1536, height: 864 });
+            output_event(&mut state, global, wl_output::Event::Done);
+            assert!(updates.try_recv().is_ok());
+        }
+
+        output_event(&mut state, 2, mode(3840, 2160));
+        output_event(&mut state, 3, mode(2560, 1440));
+        xdg_event(&mut state, 3, zxdg_output_v1::Event::LogicalSize { width: 2048, height: 1152 });
+        output_event(&mut state, 3, wl_output::Event::Done);
+        assert!(updates.try_recv().is_ok());
+        {
+            let snapshot = published.lock().unwrap();
+            assert_eq!(snapshot[0].1.scale, 1.25);
+            assert_eq!(snapshot[1].1.bounds.width, 2048.);
+        }
+
+        xdg_event(&mut state, 2, zxdg_output_v1::Event::LogicalSize { width: 3072, height: 1728 });
+        xdg_event(&mut state, 2, zxdg_output_v1::Event::Done);
+        assert!(updates.try_recv().is_err());
+        output_event(&mut state, 2, wl_output::Event::Done);
+        {
+            let snapshot = published.lock().unwrap();
+            assert_eq!((snapshot[0].1.bounds.width, snapshot[0].1.scale), (3072., 1.25));
+        }
+        assert!(updates.try_recv().is_ok());
+
+        registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 2 });
+        let snapshot = published.lock().unwrap();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].1.bounds.width, 2048.);
+        assert!(updates.try_recv().is_ok());
+    }
 
     fn described(mode: (i32, i32), logical: Option<(i32, i32)>, scale: i32, sideways: bool) -> (f64, f64, f64) {
         let output = Description { name: "DP-1".into(), mode, logical_size: logical, scale, sideways, ..Description::default() };

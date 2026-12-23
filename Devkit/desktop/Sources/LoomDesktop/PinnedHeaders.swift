@@ -20,9 +20,9 @@ struct PinnedRow {
         (row, dy) = pin
     }
 
-    func canvas(_ canvas: Canvas) -> Canvas {
+    func canvas(_ canvas: Canvas, slid: CGFloat) -> Canvas {
         var shifted = canvas
-        shifted.t = canvas.t.moved(0, Double(dy))
+        shifted.t = canvas.t.moved(0, Double(dy + slid))
         return shifted
     }
 

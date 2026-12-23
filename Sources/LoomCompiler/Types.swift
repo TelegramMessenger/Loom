@@ -421,7 +421,7 @@ extension Codegen {
             default: return a == b ? a : .unknown
             }
         case let .call(name, arguments, _):
-            if let (enumeration, member) = enumConstructor(name, scope) {
+            if let (enumeration, member, _) = enumConstructor(name, arguments, scope) {
                 if member == "from" { return .optional(.named(enumeration)) }
                 if file.types[enumeration]?.payloads[member] != nil { return .named(enumeration) }
             }
@@ -581,7 +581,10 @@ extension Codegen {
         return nil
     }
 
-    func enumConstructor(_ name: String, _ scope: Scope) -> (String, String)? {
+    func enumConstructor(_ name: String, _ args: [ExprAST], _ scope: Scope) -> (String, String, [ExprAST])? {
+        if args.count == 2, Builtin.named(name) != nil || EachOp.named(name) != nil, let enumeration = enumReference(args[0], scope) {
+            return (enumeration, name, [args[1]])
+        }
         guard !file.types.isEmpty, name.utf8.contains(UInt8(ascii: ".")) else { return nil }
         let parts = name.split(separator: ".")
         guard (parts.count == 2 || parts.count == 3), let last = parts.last else { return nil }
@@ -593,7 +596,7 @@ extension Codegen {
             expr = .field(.ident(String(parts[0]), Location(line: 0, column: 0)), String(parts[1]))
         }
         guard let enumeration = enumReference(expr, scope) else { return nil }
-        return (enumeration, member)
+        return (enumeration, member, args)
     }
 
     func checkMember(_ base: ExprAST, _ field: String, scope: Scope, loc: Location?) throws -> String? {

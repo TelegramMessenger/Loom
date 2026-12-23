@@ -38,6 +38,7 @@ public final class Stage: SceneStage {
         images.stickers = stickers
         window = NSWindow(contentRect: bounds.offsetBy(dx: -12000, dy: -12000), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         window.acceptsMouseMovedEvents = true
         WindowColorSpace.apply(to: window)
         window.contentView = view

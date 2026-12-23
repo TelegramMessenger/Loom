@@ -363,6 +363,74 @@ final class HostMenuTests: HostMenuTestCase {
         XCTAssertEqual(screen.hostMenu?.levels.first?.frame.origin, CGPoint(x: 50, y: 30))
     }
 
+    func testAScreenReaderReadsAnOpenMenuInsteadOfThePage() throws {
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        on change() { ui.menuUpdate(["Reply", ["title": "Delete", "enabled": false], ["title": "More", "items": ["Mute"]]]) }
+        HStack { Text("Ann") }.onTap { emit("open") }.onMenu { ui.menu("picked", ["Reply", ["title": "Delete", "enabled": false], ["separator": true], ["title": "More", "detail": "One", "key": "⌘M", "checked": true, "items": ["Mute"]]]) }
+        """)
+        func labels() -> [String] { screen.accessNodes().map(\.label) }
+        func focused() -> [String] { screen.accessNodes().filter(\.focused).map(\.label) }
+        func node(_ label: String) throws -> Access.Node { try XCTUnwrap(screen.accessNodes().first { $0.label == label }) }
+        let row = try node("Ann")
+        screen.perform(row, .menu, value: .nan, text: "")
+        let nodes = screen.accessNodes(), level = try XCTUnwrap(screen.hostMenu?.levels.first)
+        XCTAssertEqual(nodes.map(\.label), ["Reply", "Delete", "More"])
+        XCTAssertEqual(nodes.map(\.role), [.menuItem, .menuItem, .menuItem])
+        XCTAssertEqual(nodes.map(\.enabled), [true, false, true])
+        XCTAssertEqual(nodes.map(\.on), [nil, nil, true])
+        XCTAssertEqual(nodes.map(\.value), ["", "", "One"])
+        XCTAssertEqual(nodes.map(\.help), ["", "", HostMenu.shortcut("⌘M")])
+        XCTAssertEqual(nodes.map(\.frame), [0, 1, 3].map { level.frame(of: $0) })
+        XCTAssertEqual(focused(), [])
+        XCTAssertTrue(screen.takes("down", modifiers: 0))
+        XCTAssertEqual(focused(), ["Reply"])
+        screen.perform(row, .press, value: .nan, text: "")
+        screen.perform(try node("Delete"), .press, value: .nan, text: "")
+        screen.perform(try node("More"), .press, value: .nan, text: "")
+        XCTAssertEqual(labels(), ["Reply", "Delete", "More", "Mute"])
+        XCTAssertEqual(focused(), ["Mute"])
+        let reply = try node("Reply"), more = try node("More"), mute = try node("Mute")
+        screen.send("change")
+        XCTAssertEqual(labels(), ["Reply", "Delete", "More"])
+        XCTAssertEqual(try node("Reply").id, reply.id)
+        XCTAssertEqual(try node("Reply").part, reply.part)
+        screen.perform(mute, .press, value: .nan, text: "")
+        screen.perform(more, .press, value: .nan, text: "")
+        XCTAssertEqual(delivered(), [])
+        screen.perform(reply, .press, value: .nan, text: "")
+        XCTAssertNil(screen.hostMenu)
+        XCTAssertEqual(delivered(), ["pick 0"])
+        XCTAssertEqual(labels(), ["Ann"])
+        screen.perform(reply, .press, value: .nan, text: "")
+        XCTAssertEqual(delivered(), ["pick 0"])
+        screen.perform(row, .press, value: .nan, text: "")
+        XCTAssertEqual(delivered(), ["pick 0", "open"])
+    }
+
+    func testAScreenReaderOpensOrPicksARowWithASubmenuAndRevealsOneOutsideTheMenu() throws {
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        on loadMore(target) { emit("more", target ?? "root") }
+        Rect().fillWidth().fillHeight().onMenu {
+            ui.menu("picked", map(range(40), i => ["title": "Row " + str(i), "id": i, "items": ["Inner"]]), "", ["more": "loadMore"])
+        }
+        """)
+        click(screen, CGPoint(x: 40, y: 30), button: 1)
+        let level = try XCTUnwrap(screen.hostMenu?.levels.first), first = try XCTUnwrap(screen.accessNodes().first)
+        func last() throws -> Access.Node { try XCTUnwrap(screen.accessNodes().last { $0.label != "Inner" }) }
+        XCTAssertTrue(first.allowed.contains(.menu))
+        screen.perform(first, .menu, value: .nan, text: "")
+        screen.perform(first, .reveal, value: .nan, text: "")
+        XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Inner"])
+        XCTAssertFalse(level.frame.intersects(try last().frame))
+        screen.perform(try last(), .reveal, value: .nan, text: "")
+        XCTAssertEqual(screen.hostMenu?.levels.count, 1)
+        XCTAssertTrue(level.frame.insetBy(dx: -1, dy: -1).contains(try last().frame))
+        screen.perform(try last(), .press, value: .nan, text: "")
+        XCTAssertEqual(delivered(), ["more root", "pick 39"])
+    }
+
     func testAnEmbeddedScreenShowsItsMenuOverTheWholeWindow() throws {
         let child = try open("""
         on picked(id) { emit("pick", id) }

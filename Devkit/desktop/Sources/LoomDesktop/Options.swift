@@ -14,6 +14,12 @@ struct Options {
         case click(Double, Double), tap(String), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), mouse(UInt32, Double, Double), wait(Double), handle(String, [Value]), fill(String, String), scrollFirst(Double)
     }
 
+    #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+    static let testUsage = "\n       LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom]"
+    #else
+    static let testUsage = ""
+    #endif
+
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
                        [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose] [--fixture]
@@ -22,9 +28,11 @@ struct Options {
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
-    """
+    """ + testUsage
 
     let screen: URL?
+    var tests: URL?
+    var filter: String?
     var mock: URL?
     var prelude: URL?
     var scenario: String?
@@ -83,6 +91,7 @@ struct Options {
 
     init(_ arguments: [String]) throws {
         var screen: String?
+        var otherOption: String?
         var rest = arguments[...]
         func numbers(_ text: String, _ count: Int, _ name: String) throws -> [Double] {
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == "x" })
@@ -105,11 +114,19 @@ struct Options {
                 continue
             }
             if argument == "--fixture" {
+                otherOption = argument
                 isFixture = true
                 continue
             }
             guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
+            if !["--test", "--filter", "--prelude", "--scenario"].contains(argument) { otherOption = argument }
             switch argument {
+            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            case "--test":
+                guard tests == nil else { throw Failure("--test takes one path") }
+                tests = URL(fileURLWithPath: value)
+            case "--filter": filter = value
+            #endif
             case "--mock": mock = URL(fileURLWithPath: value)
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
@@ -167,6 +184,14 @@ struct Options {
             default: throw Failure("unknown option \(argument)\n" + Self.usage)
             }
         }
+        if tests != nil {
+            if let otherOption { throw Failure("--test cannot be combined with \(otherOption)") }
+            guard screen == nil else { throw Failure("--test takes one path") }
+            home = false
+            self.screen = nil
+            return
+        }
+        guard filter == nil else { throw Failure("--filter requires --test") }
         if element != nil, shot == nil { throw Failure("--element needs --shot") }
         if tree != nil, shot == nil { throw Failure("--tree needs --shot") }
         home = screen == nil && bench == nil
@@ -206,6 +231,21 @@ struct Options {
         icons = icons ?? find("icons") ?? find("icons.lvt")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
+    }
+
+    func sibling(_ name: String) throws -> Options? {
+        guard let folder = screen?.deletingLastPathComponent(), Self.isScreenName(name) else { return nil }
+        let file = folder.appendingPathComponent(name + ".loom")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        var next = try Options([file.path])
+        (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
+        (next.icons, next.strings, next.media) = (icons, strings, media)
+        return next
+    }
+
+    private static func isScreenName(_ name: String) -> Bool {
+        (1...96).contains(name.count) && !name.contains("..") && !name.hasPrefix(".") && name != "components" && !name.hasSuffix(".default")
+            && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
     }
 
     private static func preedit(_ value: String) -> Step {

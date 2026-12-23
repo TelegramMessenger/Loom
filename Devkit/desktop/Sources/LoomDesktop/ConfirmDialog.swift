@@ -14,6 +14,7 @@ protocol HostPanel: AnyObject {
     func fit(in size: CGSize)
     func finish(_ value: Value?)
     func paint(with painter: Painter, over root: Element, on canvas: Canvas)
+    func accessNodes(for screen: Screen) -> [Access.Node]
 }
 
 extension HostMenu: HostPanel {
@@ -159,6 +160,17 @@ final class ConfirmDialog: HostPanel {
             canvas.text(button.title, x: Double(button.frame.minX), y: Double(button.frame.midY) - button.title.height / 2, width: Double(button.frame.width), align: .center)
         }
     }
+
+    func accessNodes(for screen: Screen) -> [Access.Node] {
+        let words = [wording.title, wording.text].filter { !$0.isEmpty }.joined(separator: ", ")
+        let question = Access.Node(element: screen.runtime.root, screen: screen, role: .text, frame: frame, label: words, panel: self)
+        return [question] + buttons.map { button in
+            Access.Node(element: screen.runtime.root, screen: screen, part: button.confirms ? 1 : 2, role: .button, frame: button.frame, label: button.confirms ? wording.ok : wording.cancel,
+                        focused: button.confirms, allowed: .press, panel: self) { [weak self] action, _ in
+                if action == .press { self?.finish(.bool(button.confirms)) }
+            }
+        }
+    }
 }
 
 extension Screen {
@@ -178,12 +190,16 @@ extension Screen {
     }
 
     func present(_ panel: HostPanel) {
+        makeWay()
+        painter.hostMenu = panel
+        loom_host_redraw()
+    }
+
+    func makeWay() {
         painter.hostMenu?.finish(nil)
         settlePress()
         hideTooltips()
-        painter.menu = nil
-        painter.hostMenu = panel
-        loom_host_redraw()
+        closeEditMenus()
     }
 
     static func implementConfirm(in registry: LoomLibraries) {

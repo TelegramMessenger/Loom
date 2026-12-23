@@ -168,13 +168,14 @@ extension Painter {
                 }
                 collect(child, resting, factor)
             }
-            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy)), factor) }
+            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy + animations.scrolled.slide.y)), factor) }
         }
         if container.kind.isScroll {
-            let carried = animations.carried
-            animations.carried = animations.scrolled(container)
-            collect(container, Affine.translation(-Double(container.scrollOffset.x), -Double(container.scrollOffset.y)).then(c.place), c.pressFactor)
-            animations.carried = carried
+            let outer = animations.scrolled
+            if animations.enter(container) { again(1.0 / 60) }
+            let slide = animations.scrolled.slide
+            collect(container, Affine.translation(-Double(container.scrollOffset.x + slide.x), -Double(container.scrollOffset.y + slide.y)).then(c.place), c.pressFactor)
+            animations.scrolled = outer
         } else {
             collect(container, c.place, c.pressFactor)
         }
@@ -208,8 +209,7 @@ extension Painter {
         let selected = LoomSegmentSelection.nearestIndex(of: e.style.value, count: titles.count)
         let control = glassControl(e) ?? SegmentedGlass(e, layout: layout(), selected: selected)
         control.configure(labels: titles, size: size, selected: selected, layout: layout)
-        let shape = control.model.layout.controlSize
-        control.origin = CGPoint(x: ((e.frame.width - shape.width) / 2).rounded(), y: ((e.frame.height - shape.height) / 2).rounded())
+        control.origin = control.model.layout.origin(in: CGRect(origin: .zero, size: e.frame.size))
         let state = control.model.state(at: GlassClock.now())
         let dark = GlassLook.appearance(e.style.backdrop, palette)
         let frame = GlassProgramSegmented(layout: control.model.layout, state: state, dark: dark, key: glass.keyWindow(),

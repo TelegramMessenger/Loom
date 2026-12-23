@@ -210,7 +210,7 @@ final class LoomMetalLens {
         let start = LoomHostClock.now
         let rect = host.convert(frame, to: root)
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
-        guard var lens = MetalGlassControlScenes.lens(frame: rect, canvas: canvas, scale: Double(scale)) else { return }
+        guard var lens = MetalGlassControlScenes.lens(frame: rect, canvas: canvas, scale: Double(scale), followsTabs: springs.followsTabs) else { return }
         let space = LoomMetalGlass.stills ? LoomMetalGlassSpace.sRGB : .shown(under: root)
         lens.renderOptions.targetGamma = space.gamma
         guard let plan = LoomMetalGlassGroup.plan(lens, pad: raises ? 28 : 4),

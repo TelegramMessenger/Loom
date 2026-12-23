@@ -156,6 +156,62 @@ public final class ModelSubmesh3D {
         didSet { if upload != nil { vertices = []; indices = [] } }
     }
 
+    private static func generatedNormals(_ mesh: ModelPreviewPayload.Mesh) -> [F3]? {
+        let count = mesh.vertexCount
+        var accum = [F3](repeating: .zero, count: count)
+        var magnitudes = [Float](repeating: 0, count: count)
+        var t = 0
+        while t + 2 < mesh.indices.count {
+            let ia = Int(mesh.indices[t]), ib = Int(mesh.indices[t + 1]), ic = Int(mesh.indices[t + 2])
+            t += 3
+            let pa = F3(mesh.positions[ia * 3], mesh.positions[ia * 3 + 1], mesh.positions[ia * 3 + 2])
+            let pb = F3(mesh.positions[ib * 3], mesh.positions[ib * 3 + 1], mesh.positions[ib * 3 + 2])
+            let pc = F3(mesh.positions[ic * 3], mesh.positions[ic * 3 + 1], mesh.positions[ic * 3 + 2])
+            let fn = simd_cross(pb - pa, pc - pa)
+            let magnitude = simd_length(fn)
+            guard magnitude.isFinite else { return nil }
+            if magnitude == 0 {
+                if fn != .zero { return nil }
+                if pa != pb, pa != pc, pb != pc {
+                    let origin = SIMD3<Double>(pa)
+                    if simd_cross(SIMD3<Double>(pb) - origin, SIMD3<Double>(pc) - origin) != .zero { return nil }
+                }
+            }
+            accum[ia] += fn
+            accum[ib] += fn
+            accum[ic] += fn
+            magnitudes[ia] += magnitude
+            magnitudes[ib] += magnitude
+            magnitudes[ic] += magnitude
+        }
+        for i in 0 ..< count {
+            let length = simd_length(accum[i])
+            guard length.isFinite, magnitudes[i].isFinite, length > 0 || accum[i] == .zero else { return nil }
+            accum[i] = length > 1e-6 * magnitudes[i] ? accum[i] / length : F3(0, 1, 0)
+        }
+        return accum
+    }
+
+    private static func preciseNormalSums(_ mesh: ModelPreviewPayload.Mesh) -> [SIMD4<Double>] {
+        var sums = [SIMD4<Double>](repeating: .zero, count: mesh.vertexCount)
+        func position(_ index: Int) -> SIMD3<Double> {
+            let offset = index * 3
+            return SIMD3(Double(mesh.positions[offset]), Double(mesh.positions[offset + 1]), Double(mesh.positions[offset + 2]))
+        }
+        var t = 0
+        while t + 2 < mesh.indices.count {
+            let ia = Int(mesh.indices[t]), ib = Int(mesh.indices[t + 1]), ic = Int(mesh.indices[t + 2])
+            t += 3
+            let p = position(ia)
+            let fn = simd_cross(position(ib) - p, position(ic) - p)
+            let areaAndMagnitude = SIMD4(fn.x, fn.y, fn.z, simd_length(fn))
+            sums[ia] += areaAndMagnitude
+            sums[ib] += areaAndMagnitude
+            sums[ic] += areaAndMagnitude
+        }
+        return sums
+    }
+
     init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
         name = mesh.name
         hasCards = mesh.cards.count == mesh.vertexCount * 2 && mesh.cards.contains { $0 != 0 }
@@ -167,26 +223,12 @@ public final class ModelSubmesh3D {
         verts.reserveCapacity(count)
         var lo = F3(repeating: .greatestFiniteMagnitude)
         var hi = F3(repeating: -.greatestFiniteMagnitude)
-        var normalSums: [Double] = []
+        var smoothNormals: [F3]? = nil
+        var preciseNormals: [SIMD4<Double>] = []
         if !hasNormals {
-            normalSums = [Double](repeating: 0, count: mesh.positions.count)
-            func position(_ offset: Int) -> SIMD3<Double> {
-                SIMD3<Double>(F3(mesh.positions[offset], mesh.positions[offset + 1], mesh.positions[offset + 2]))
-            }
-            func add(_ n: SIMD3<Double>, at offset: Int) {
-                normalSums[offset] += n.x
-                normalSums[offset + 1] += n.y
-                normalSums[offset + 2] += n.z
-            }
-            var t = 0
-            while t + 2 < mesh.indices.count {
-                let a = 3 * Int(mesh.indices[t]), b = 3 * Int(mesh.indices[t + 1]), c = 3 * Int(mesh.indices[t + 2])
-                t += 3
-                let origin = position(a)
-                let n = simd_cross(position(b) - origin, position(c) - origin)
-                add(n, at: a)
-                add(n, at: b)
-                add(n, at: c)
+            smoothNormals = Self.generatedNormals(mesh)
+            if smoothNormals == nil {
+                preciseNormals = Self.preciseNormalSums(mesh)
             }
         }
         for i in 0 ..< count {
@@ -198,10 +240,13 @@ public final class ModelSubmesh3D {
                 let raw = F3(mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2])
                 let l = simd_length(raw)
                 n = l > 1e-6 ? raw / l : F3(0, 1, 0)
+            } else if let smoothNormals {
+                n = smoothNormals[i]
             } else {
-                let sum = SIMD3<Double>(normalSums[i * 3], normalSums[i * 3 + 1], normalSums[i * 3 + 2])
-                let length = simd_length(sum)
-                n = length > 0 ? F3(sum / length) : F3(0, 1, 0)
+                let accumulated = preciseNormals[i]
+                let area = SIMD3(accumulated.x, accumulated.y, accumulated.z)
+                let length = simd_length(area)
+                n = length > 1e-6 * accumulated.w ? F3(area / length) : F3(0, 1, 0)
             }
             let uv = hasUV ? SIMD2<Float>(mesh.texcoords[i * 2], mesh.texcoords[i * 2 + 1]) : .zero
             let weights: F4

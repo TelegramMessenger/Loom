@@ -3,17 +3,18 @@
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::sync::LazyLock;
+use windows::ApplicationModel::DataTransfer::DataTransferManager;
 use windows::Win32::{
-    Foundation::E_INVALIDARG,
+    Foundation::{E_INVALIDARG, HWND},
     Media::Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender},
     System::Com::{CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUsage, CoTaskMemFree as free},
     UI::Shell::{
-        ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW, BHID_Transfer, FOLDERID_RecycleBinFolder, IShellItem, ITransferSource,
-        KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
+        ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW, BHID_Transfer, FOLDERID_RecycleBinFolder, IDataTransferManagerInterop, IShellItem,
+        ITransferSource, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
         SHGetKnownFolderItem, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
     },
 };
-use windows::core::{HSTRING, PWSTR, Result};
+use windows::core::{HSTRING, PWSTR, Result, factory};
 
 #[link(name = "shell32")]
 unsafe extern "system" {
@@ -137,4 +138,12 @@ pub fn program(scheme: &str) -> Option<String> {
     let mut length = text.len() as u32;
     let found = unsafe { AssocQueryStringW(ASSOCF_IS_PROTOCOL | ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID, &HSTRING::from(scheme), None, Some(PWSTR(text.as_mut_ptr())), &mut length) };
     (found.0 == 0).then(|| String::from_utf16_lossy(&text[..length as usize]).trim_end_matches('\0').to_owned())
+}
+
+pub fn share_manager(window: u64) -> Result<DataTransferManager> {
+    unsafe { factory::<DataTransferManager, IDataTransferManagerInterop>()?.GetForWindow(HWND(window as _)) }
+}
+
+pub fn show_share(window: u64) -> Result<()> {
+    unsafe { factory::<DataTransferManager, IDataTransferManagerInterop>()?.ShowShareUIForWindow(HWND(window as _)) }
 }

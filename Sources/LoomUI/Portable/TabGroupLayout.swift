@@ -50,6 +50,12 @@ struct LoomTabGroupLayout {
         return CGFloat(max(0, leadingFrames.count - 1))
     }
 
+    func overshoot(at x: CGFloat) -> CGFloat {
+        guard let first = itemFrames.min(by: { $0.midX < $1.midX }), let last = itemFrames.max(by: { $0.midX < $1.midX }) else { return 0 }
+        if x < first.midX { return max(x, min(first.midX, first.width / 2)) - first.midX }
+        return x > last.midX ? min(x, max(last.midX, size.width - last.width / 2)) - last.midX : 0
+    }
+
     func selectionFrame(at position: CGFloat, lifted: Bool, nativeLens: Bool) -> CGRect {
         guard !itemFrames.isEmpty else { return .zero }
         let position = min(CGFloat(itemFrames.count - 1), max(0, position))
@@ -101,6 +107,7 @@ struct LoomTabGroupGesture {
     let heldPosition: CGFloat?
     private(set) var reordersTabs = false
     private(set) var position: CGFloat
+    private(set) var overshoot: CGFloat = 0
     private(set) var destination: Int
     private(set) var isDragging = false
 
@@ -128,6 +135,7 @@ struct LoomTabGroupGesture {
         }
         let changed = position != next
         position = next
+        overshoot = layout.overshoot(at: x)
         isDragging = true
         return Drag(started: started, changed: changed)
     }

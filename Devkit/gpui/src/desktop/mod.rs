@@ -37,6 +37,9 @@ mod monitors;
 mod network;
 #[cfg(target_os = "linux")]
 mod parent;
+mod passes;
+#[cfg(target_os = "linux")]
+mod pasteboard;
 mod pinch;
 mod pointer;
 #[cfg(target_os = "linux")]
@@ -50,6 +53,8 @@ mod programs;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
+mod power;
+#[cfg(target_os = "linux")]
 mod previewer;
 #[cfg(target_os = "windows")]
 mod processes;
@@ -57,9 +62,13 @@ mod processes;
 mod protection;
 mod scroll;
 #[cfg(target_os = "linux")]
+mod search;
+#[cfg(target_os = "linux")]
 mod secrets;
 mod shade;
 mod shader;
+#[cfg(target_os = "windows")]
+mod share;
 mod shield;
 mod silhouette;
 #[cfg(target_os = "linux")]

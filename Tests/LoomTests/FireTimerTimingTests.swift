@@ -11,6 +11,21 @@ final class FireTimerTimingTests: XCTestCase {
         XCTAssertEqual(FireTimerBlend([a, b, a]).perSecondStep, 1)
     }
 
+    func testOpacityCanWakeTheTimerWhileTheArcIsHeld() throws {
+        let red = SIMD4<Double>(1, 0, 0, 1)
+        let fade = FireTimerBlend([red, SIMD4(1, 0, 0, 0)])
+        let solid = FireTimerBlend([red, red])
+        func delay(_ blend: FireTimerBlend) throws -> Double {
+            try XCTUnwrap(FireTimerPace.delay(remaining: 199.75, timeout: 200, radius: 20, scale: 2, wall: 1000.25,
+                                              colorCount: blend.components.count, perSecondStep: blend.redrawStep))
+        }
+        XCTAssertEqual(fade.perSecondStep, 0)
+        XCTAssertEqual(try delay(fade), 0.751, accuracy: 0.000001)
+        XCTAssertEqual(try delay(solid), 1.75, accuracy: 0.000001)
+        XCTAssertEqual(FireTimerBlend([red, nil, SIMD4(1, 0, 0, 0)]).redrawStep, 0)
+        XCTAssertEqual(FireTimerBlend([red, SIMD4(0, 0, 0, 0.9), red]).redrawStep, 2)
+    }
+
     func testSparksSurviveTimesThatNoIntegerHolds() {
         let geometry = FireTimerGeometry.make(CGSize(width: 40, height: 40), lineWidth: 2)
         for timeout in [1e17, 1e18, 1e30, 1e300, .greatestFiniteMagnitude, .infinity, .nan] {

@@ -282,9 +282,6 @@ final class CodegenDispatchTests: XCTestCase {
         """, of: .rect)
         XCTAssertTrue(sprite.props.contains(where: { $0.key == .game }))
 
-        let storyRing = try firstChild("StoryRing(count: 3, seen: 1)", of: .storyRing)
-        XCTAssertEqual(storyRing.kind, .storyRing)
-
         let glassWave = try firstChild("GlassWave(level: 0.5)", of: .glassWave)
         XCTAssertEqual(glassWave.kind, .glassWave)
     }

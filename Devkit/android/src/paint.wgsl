@@ -22,16 +22,17 @@ struct Output {
 }
 
 @group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(1) @binding(0) var<uniform> viewport: vec4f;
 
 @vertex fn vertex(v: Item, @builtin(vertex_index) id: u32) -> Output {
     var out = Output(v.rect,v.clip,v.fill,v.end,v.radii,v.border,v.style,v.screen,vec4f(0));
     let xy = v.rect.xy + v.rect.zw * vec2f(f32(id & 1u), f32(id >> 1u));
-    out.pos = vec4f(xy / v.screen.xy * vec2f(2,-2) + vec2f(-1,1), 0, 1);
+    out.pos = vec4f((xy - viewport.xy) / viewport.zw * vec2f(2,-2) + vec2f(-1,1), 0, 1);
     return out;
 }
 
 @fragment fn fragment(v: Output) -> @location(0) vec4f {
-    let p = v.pos.xy;
+    let p = v.pos.xy + viewport.xy;
     if any(p < v.clip.xy) || any(p >= v.clip.zw) { discard; }
     let local = p - v.rect.xy;
     if v.screen.z >= 0.0 {
@@ -48,4 +49,9 @@ struct Output {
     var color = mix(v.fill,v.end,t);
     if v.style.x > 0.0 { color = mix(color,v.border,clamp(dist + v.style.x + 0.5,0.0,1.0)); }
     return vec4f(color.rgb,color.a * clamp(0.5 - dist,0.0,1.0));
+}
+
+@fragment fn composite(v: Output) -> @location(0) vec4f {
+    let local = vec2i(v.pos.xy + viewport.xy - v.rect.xy);
+    return textureLoad(atlas, local, 0) * v.fill.a;
 }

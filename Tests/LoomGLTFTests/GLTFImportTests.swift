@@ -340,6 +340,28 @@ final class GLTFImportTests: XCTestCase {
         expectError(lines.glb(), isMalformed)
     }
 
+    func testMeshesFlattenedByZeroScaleKeepThePlaneNormal() throws {
+        for scale in [[1, 1, 0], [0.5, 2, 0], [0.00001, 0.00001, 0]] {
+            var w = triangleWriter()
+            let normal = w.floats([1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1], type: "VEC3")
+            w.meshes = [["primitives": [["attributes": ["POSITION": 0, "NORMAL": normal]]]]]
+            w.nodes = [["mesh": 0, "scale": scale]]
+            XCTAssertEqual(Array(try GLTFImporter.payload(from: w.glb()).meshes[0].normals[0 ..< 3]), [0, 0, 1], "\(scale)")
+        }
+    }
+
+    func testFlattenedMeshesFaceTheirNormals() {
+        for step in 1 ... 32 {
+            let outer = simd_quatf(angle: Float(step), axis: simd_normalize(SIMD3(1, 2, 3))).vector
+            let inner = simd_quatf(angle: Float(step) * 2, axis: simd_normalize(SIMD3(3, 1, 2))).vector
+            let flat = GLTFMath.tqs(.zero, outer, SIMD3(1, 1, 0)) * GLTFMath.tqs(.zero, inner, SIMD3(1, 1, 1))
+            var positions: [Float] = [0, 0, 0, 1, 0, 1, 0, 1, 1], normals: [Float] = [-1, -1, 1, -1, -1, 1, -1, -1, 1], indices: [UInt32] = [0, 1, 2]
+            GLTFMath.bake(flat, positions: &positions, normals: &normals, indices: &indices)
+            let p = indices.map { SIMD3(positions[Int($0) * 3], positions[Int($0) * 3 + 1], positions[Int($0) * 3 + 2]) }
+            XCTAssertGreaterThan(simd_dot(simd_cross(p[1] - p[0], p[2] - p[0]), SIMD3(normals[0], normals[1], normals[2])), 0, "\(step)")
+        }
+    }
+
     func testStaticNodeTransformsAreBakedAndMirroredWindingFlips() throws {
         var w = triangleWriter()
         w.nodes = [["children": [1], "translation": [0, 2, 0]], ["mesh": 0, "scale": [-1, 1, 1]]]

@@ -78,6 +78,151 @@ final class GPUIMirrorParticlesTests: XCTestCase {
         XCTAssertTrue(sink.images.isEmpty)
     }
 
+    private func flipped(_ emitter: CAEmitterLayer) -> CALayer {
+        let root = CALayer()
+        root.isGeometryFlipped = true
+        root.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        emitter.frame = root.bounds
+        emitter.emitterPosition = CGPoint(x: 100, y: 100)
+        root.addSublayer(emitter)
+        return root
+    }
+
+    func testTheMirrorRestsOnceAStoppedEmitterIsEmptyAndWakesWhenItStartsAgain() throws {
+        let emitter = LoomEmitterLayer()
+        let cell = CAEmitterCell()
+        cell.contents = try speckle()
+        cell.birthRate = 20
+        cell.lifetime = 1
+        emitter.emitterCells = [cell]
+        let root = flipped(emitter)
+        let mirror = GPUIMirror()
+        var time = 0.0
+        func frame() -> GPUIMirrorFrame {
+            time += 0.1
+            return mirror.frame(root: root, size: root.bounds.size, scale: 2, time: time)
+        }
+        func rests() -> Bool {
+            let rested = (0 ..< 200).contains { _ in !frame().animates }
+            return rested && frame().isUnchanged
+        }
+        func assertRestsAndWakes(line: UInt = #line, stop: () -> Void, start: () -> Void) {
+            XCTAssertTrue((0 ..< 30).allSatisfy { _ in frame().animates }, line: line)
+            stop()
+            XCTAssertTrue(frame().animates, line: line)
+            XCTAssertTrue(rests(), line: line)
+            start()
+            XCTAssertTrue(frame().animates, line: line)
+            XCTAssertTrue((0 ..< 5).contains { _ in !frame().isUnchanged }, line: line)
+        }
+        assertRestsAndWakes(stop: { emitter.birthRate = 0 }, start: { emitter.birthRate = 1 })
+        assertRestsAndWakes(stop: { emitter.lifetime = 0 }, start: { emitter.lifetime = 1 })
+        assertRestsAndWakes(stop: {
+            cell.birthRate = 0
+            emitter.emitterCells = [cell]
+        }, start: {
+            cell.birthRate = 20
+            emitter.emitterCells = [cell]
+        })
+        assertRestsAndWakes(stop: { cell.birthRate = 0 }, start: { cell.birthRate = 20 })
+        assertRestsAndWakes(stop: { cell.lifetime = 0 }, start: { cell.lifetime = 1 })
+        assertRestsAndWakes(stop: { cell.isEnabled = false }, start: { cell.isEnabled = true })
+    }
+
+    func testAnEmitterThatStartsWhileHiddenIsDrawnOnceItShows() throws {
+        let emitter = LoomEmitterLayer()
+        let cell = CAEmitterCell()
+        cell.contents = try speckle()
+        cell.birthRate = 20
+        cell.lifetime = 1
+        emitter.emitterCells = [cell]
+        let root = flipped(emitter)
+        let mirror = GPUIMirror()
+        var time = 0.0
+        func frame() -> GPUIMirrorFrame {
+            time += 0.1
+            return mirror.frame(root: root, size: root.bounds.size, scale: 2, time: time)
+        }
+        XCTAssertTrue(frame().animates)
+        cell.birthRate = 0
+        XCTAssertTrue((0 ..< 200).contains { _ in !frame().animates })
+        emitter.isHidden = true
+        _ = frame()
+        cell.birthRate = 20
+        _ = frame()
+        XCTAssertFalse(frame().animates)
+        XCTAssertEqual(mirror.statistics.visited, 0)
+        emitter.isHidden = false
+        XCTAssertTrue(frame().animates)
+        XCTAssertTrue((0 ..< 5).contains { _ in !frame().isUnchanged })
+    }
+
+    func testEveryBurstIsDrawnWhileTheBirthRateStaysAtZero() throws {
+        let emitter = LoomEmitterLayer()
+        let cell = CAEmitterCell()
+        cell.contents = try speckle()
+        cell.birthRate = 200
+        cell.lifetime = 0.2
+        emitter.birthRate = 0
+        emitter.emitterCells = [cell]
+        let root = flipped(emitter)
+        let window = NSWindow(contentRect: root.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = NSView(frame: root.bounds)
+        view.wantsLayer = true
+        window.contentView = view
+        try XCTUnwrap(view.layer).addSublayer(root)
+        defer { window.close() }
+        let mirror = GPUIMirror()
+        func frame() -> GPUIMirrorFrame { mirror.frame(root: root, size: root.bounds.size, scale: 2, time: CACurrentMediaTime()) }
+        func reaches(_ condition: (GPUIMirrorFrame) -> Bool) -> Bool {
+            let deadline = Date(timeIntervalSinceNow: 10)
+            while Date() < deadline {
+                CATransaction.flush()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.005))
+                if condition(frame()) { return true }
+            }
+            return false
+        }
+        for _ in 0 ..< 2 {
+            XCTAssertTrue(reaches { !$0.animates && $0.isUnchanged })
+            let burst = CABasicAnimation(keyPath: "birthRate")
+            burst.fromValue = 1
+            burst.toValue = 1
+            burst.duration = 60
+            emitter.add(burst, forKey: "burst")
+            XCTAssertTrue(frame().animates)
+            XCTAssertTrue(reaches { !$0.isUnchanged })
+            XCTAssertEqual(emitter.birthRate, 0)
+            emitter.removeAnimation(forKey: "burst")
+        }
+        XCTAssertTrue(reaches { !$0.animates && $0.isUnchanged })
+    }
+
+    func testColorsOverLifeReachTheParticles() throws {
+        let emitter = LoomEmitterLayer()
+        let cell = CAEmitterCell()
+        cell.birthRate = 10
+        cell.lifetime = 1
+        let frames = [
+            LoomParticleColorKeyframe(time: 0, red: 1, green: 0, blue: 0, alpha: 0),
+            LoomParticleColorKeyframe(time: 1, red: 1, green: 1, blue: 0, alpha: 1),
+        ]
+        LoomParticleColors.start(frames, on: [cell])
+        emitter.emitterCells = [cell]
+        XCTAssertTrue(LoomParticleColors.apply(frames, to: emitter))
+        let source = GPUIParticleSource(emitter)
+        XCTAssertEqual(source.cells.first?.curves.count, 4)
+        let particles = source.particles(from: 0, until: nil, at: 3.05)
+        XCTAssertEqual(particles.count, 10)
+        for (index, particle) in particles.enumerated() {
+            let age = 0.95 - Double(index) / 10
+            XCTAssertEqual(Double(particle.opacity), age, accuracy: 0.001)
+            XCTAssertEqual(Double(particle.tint >> 16 & 0xFF), age * 255, accuracy: 0.6)
+            XCTAssertEqual(particle.tint & 0xFF00_FFFF, 0xFF00_00FF)
+        }
+    }
+
     func testParticleRunsAreDeterministic() {
         let emitter = CAEmitterLayer()
         let cell = CAEmitterCell()

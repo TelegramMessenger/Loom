@@ -44,6 +44,20 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes()[1].on, false)
     }
 
+    func testASwitchIsNamedByItsTitle() throws {
+        let screen = try open("""
+        state on = true
+        VStack {
+            Toggle("Sounds", isOn: $on)
+            Toggle("Sounds", isOn: $on).accessibilityLabel("Chat sounds")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Sounds", "Chat sounds"])
+        XCTAssertEqual(nodes.map(\.role), [.toggle, .toggle])
+        XCTAssertEqual(nodes.map(\.on), [true, true])
+    }
+
     func testPlainLabelsAndFormattedLinks() throws {
         let screen = try open("""
         VStack {
@@ -272,6 +286,59 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(events, [])
         try perform(screen, "\(built - 1)", .named, value: 0)
         XCTAssertEqual(events, ["move \(built - 1) \(built - 2)"])
+    }
+
+    private let folders = """
+    state off = false
+    VStack {
+        Segments(titles: ["All", "Personal", "Work", "Channels", "Bots", "Unread"], selected: 0, fit: true).disabled(off).onChange { emit("tab", newValue) }.onTap { emit("tap") }
+    }.frame(width: 200).accessibility("Folders", role: "tabGroup")
+    """
+
+    func testATabGroupReadsItsTabsAndPicksOneOutsideTheStrip() throws {
+        prepareDesktopText()
+        let screen = try open(folders), nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Folders", "All", "Personal", "Work", "Channels", "Bots", "Unread"])
+        XCTAssertEqual(nodes.map(\.role), [.tabGroup] + Array(repeating: .radioButton, count: 6))
+        XCTAssertEqual(nodes.first?.value, "")
+        XCTAssertEqual(nodes.last?.frame.intersects(nodes[0].frame), false)
+        try perform(screen, "Unread", .press)
+        XCTAssertEqual(events, ["tab 5", "tap"])
+        try perform(screen, "All", .press)
+        XCTAssertEqual(events, ["tab 5", "tap", "tap"])
+        screen.change(0) { $0.set("off", .bool(true)) }
+        screen.frame(size, scale: 1, time: 0)
+        try perform(screen, "Unread", .press)
+        XCTAssertEqual(events, ["tab 5", "tap", "tap"])
+    }
+
+    func testRevealScrollsTheStripToTheTab() throws {
+        prepareDesktopText()
+        for rightToLeft in [false, true] {
+            let screen = try open(folders, rightToLeft: rightToLeft), strip = try XCTUnwrap(screen.accessNodes().first).frame
+            for label in ["Unread", "All"] {
+                try perform(screen, label, .reveal)
+                let tab = try XCTUnwrap(screen.accessNodes().first { $0.label == label }).frame
+                XCTAssertTrue(strip.insetBy(dx: -0.5, dy: -0.5).contains(tab), label)
+            }
+        }
+    }
+
+    func testNamedSegmentsAreARadioGroupWithTheSelectedTitle() throws {
+        let screen = try open("""
+        state tab = 1
+        Segments(titles: ["A", "B", "C"], binding: $tab).frame(width: 300, height: 40).accessibilityLabel("Tabs")
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.role), [.radioGroup, .radioButton, .radioButton, .radioButton])
+        XCTAssertEqual(nodes.map(\.label), ["Tabs", "A", "B", "C"])
+        XCTAssertEqual(nodes.first?.value, "B")
+        XCTAssertEqual(Set(nodes.map(\.part)).count, 4)
+        try perform(screen, "Tabs", .press)
+        XCTAssertEqual(screen.runtime.value(of: "tab"), .int(1))
+        try perform(screen, "C", .press)
+        XCTAssertEqual(screen.accessNodes().map(\.on), [nil, false, false, true])
+        XCTAssertEqual(screen.accessNodes().first?.value, "C")
     }
 
     func testShowMenuOnASegmentOpensTheMenuForThatSegment() throws {

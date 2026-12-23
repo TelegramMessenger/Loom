@@ -7,7 +7,7 @@ enum HostKeystroke {
         return (held.filter { chord.modifiers.contains($0.0) }.map(\.1) + [key(chord.key)]).joined(separator: "-")
     }
 
-    private static func key(_ name: String) -> String {
+    static func key(_ name: String) -> String {
         switch name {
         case "return": return "enter"
         case "delete": return "backspace"

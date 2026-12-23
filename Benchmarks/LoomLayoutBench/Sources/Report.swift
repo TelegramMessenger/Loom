@@ -95,6 +95,10 @@ public struct ScenarioResult: Codable {
         mirrorStages = LayoutBench.usesMirror ? MirrorStages(frames, runs: runs.count, encodingTimes: encodingTimes.isEmpty ? nil : encodingTimes.flatMap { $0 }) : nil
         stillMirrorStages = counted.still
     }
+
+    func requireSubmissions(of scenario: String) throws {
+        guard submissions > 0 else { throw LayoutBenchError.unavailable("GPUI drew no frame of \(scenario), its window stayed on Core Animation") }
+    }
 }
 
 public struct Machine: Codable {

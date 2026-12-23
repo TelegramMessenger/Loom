@@ -7,6 +7,8 @@ fn format(kind: u32) -> Option<u32> {
         1 => Some(raw::register_format("UniformResourceLocatorW")?.get()),
         2 => Some(formats::CF_HDROP),
         3 => Some(raw::register_format("PNG")?.get()),
+        4 => Some(raw::register_format("TelegramTextPboardType")?.get()),
+        5 => Some(raw::register_format("ExcludeClipboardContentFromMonitorProcessing")?.get()),
         _ => None,
     }
 }

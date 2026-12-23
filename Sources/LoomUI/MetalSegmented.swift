@@ -16,7 +16,7 @@ enum LoomGlassSegmentedText {
 final class LoomGlassLabelRaster {
     private var coverages: [String: GlassProgramMask] = [:]
 
-    func placements(_ f: LoomGlassSegmentedFrame, scale: Double) -> [LoomGlassLabelPlacement?] {
+    func placements(_ f: GlassProgramSegmented, scale: Double) -> [LoomGlassLabelPlacement?] {
         f.layout.labels.indices.map { i in
             let text = f.layout.labels[i], at = GlassProgramSegmented.labelBaseline(f.layout, index: i)
             return LoomGlassLabelPlacement(text, advance: LoomGlassSegmentedText.advance(text), origin: CGPoint(x: at.x + f.origin.x, y: at.y + f.origin.y),
@@ -59,18 +59,18 @@ final class LoomGlassSegmentedRenderer {
     let labels = LoomGlassLabelRaster()
     let textures = LoomGlassLabelTextures()
 
-    func plan(_ f: LoomGlassSegmentedFrame, canvas: [Double], scale: Double, gamma: Double) -> (LoomMetalGlassGroup.Plan, MetalGlassScene)? {
+    func plan(_ f: GlassProgramSegmented, canvas: [Double], scale: Double, gamma: Double) -> (LoomMetalGlassGroup.Plan, MetalGlassScene)? {
         guard let base = LoomGlassSegmentedScenes.platter(f.layout.size, dark: f.dark, key: f.key),
-              let made = f.core.plan(platter: base, canvas: canvas, scale: scale, gamma: gamma) else { return nil }
+              let made = f.plan(platter: base, canvas: canvas, scale: scale, gamma: gamma) else { return nil }
         return (LoomMetalGlassGroup.Plan(made.plan), made.platter)
     }
 
-    func program(_ builder: GlassProgramBuilder, frame f: LoomGlassSegmentedFrame, plan: LoomMetalGlassGroup.Plan) -> Bool {
+    func program(_ builder: GlassProgramBuilder, frame f: GlassProgramSegmented, plan: LoomMetalGlassGroup.Plan) -> Bool {
         let scale = plan.scene.scale
         let masks = zip(f.layout.labels, labels.placements(f, scale: scale)).map { text, place in
             place.flatMap { labels.coverage(text, at: $0, scale: scale, light: f.dark) }
         }
-        return builder.segmented(f.core, plan: plan.core, labels: masks)
+        return builder.segmented(f, plan: plan.core, labels: masks)
     }
 }
 

@@ -2,7 +2,7 @@
 
 A frame describes what to draw and when it moves. The engine owns identity, layout, paint, hit testing and animation time. Each host owns native resources, input, accessibility and presentation. A layer is a retained display item or one of its drawing parts. Backends may draw an item directly or retain a native subtree. A one-to-one CA binding means one native object per requested layer, with no second tree of Swift reference wrappers.
 
-The engine and its portable rendering module are Swift on macOS, iOS, Linux and Windows. Core Animation serves both Apple hosts. GPUI supplies rendering and text on Linux and Windows through a thin C interface. The first implementation covers the animated StoryRing overlay on CA and on GPUI Metal in macOS Debug builds. A native Linux or Windows host, general paths, spring sampling and the rest of the renderer remain to build.
+The engine and its portable rendering module are Swift on macOS, iOS, Linux and Windows. Core Animation serves both Apple hosts. GPUI supplies rendering and text on Linux and Windows through a thin C interface. The first proof was an animated story ring overlay on CA and on GPUI Metal in macOS Debug builds; it left with the StoryRing view (a story ring is now a host component of gradients and path masks). A native Linux or Windows host, general paths, spring sampling and the rest of the renderer remain to build.
 
 ## What Swift uses today
 
@@ -89,15 +89,14 @@ Resolve support once per device, scale, appearance and accessibility configurati
 
 ## Test both renderers on a Mac
 
-Every migrated primitive needs a Mac comparison before replacing its old implementation. Use the same Debug app, document, theme, scale, viewport, animation time and input trace for both backends. Select once at launch. With `LOOM_BACKEND` unset or set to `ca`, the app uses Core Animation. `LOOM_BACKEND=gpui` selects GPUI for the migrated overlay across all windows. The switch and loader compile only on macOS in Debug builds and in benchmark builds (`LOOM_BENCH=1`), which the [layout bench](../../Benchmarks/LoomLayoutBench/README.md) uses to time both. Any other Release build ignores both variables. iOS uses CA.
+Every migrated primitive needs a Mac comparison before replacing its old implementation. Use the same Debug app, document, theme, scale, viewport, animation time and input trace for both backends. Select once at launch. With `LOOM_BACKEND` unset or set to `ca`, the app uses Core Animation. `LOOM_BACKEND=gpui` selects GPUI for the mirrored window content. The switch and loader compile only on macOS in Debug builds and in benchmark builds (`LOOM_BENCH=1`), which the [layout bench](../../Benchmarks/LoomLayoutBench/README.md) uses to time both. Any other Release build ignores both variables. iOS uses CA.
 
-From the Loom root, with rustup and Xcode's Metal toolchain installed, build the optional development bundle and run both tests.
+From the Loom root, with rustup and Xcode's Metal toolchain installed, build the optional development bundle and run the mirror tests.
 
 ```sh
 bash Devkit/gpui/build.sh
 export LOOM_GPUI_BUNDLE="$PWD/Devkit/gpui/target/LoomGPUI.bundle"
-LOOM_BACKEND=ca swift test --filter 'StoryRingTests|GPUIOverlayTests'
-LOOM_BACKEND=gpui swift test --filter 'StoryRingTests|GPUIOverlayTests'
+LOOM_BACKEND=gpui swift test --filter 'GPUIMirrorTests'
 ```
 
 Launch the Debug Telegram executable directly or set the same variables in its scheme. Supply an absolute path to the locally built bundle. The app never discovers plug-ins in documents or skins.
@@ -107,52 +106,15 @@ export TG_ISOLATED_PROFILE=loom-ca
 LOOM_BACKEND=gpui "$TELEGRAM_DEBUG_APP/Contents/MacOS/Telegram"
 ```
 
-Use [the fixture](../../Devkit/gpui/StoryRing.loom) in a 400 × 600 Loom host. Create `LoomTestAnimationClock` before attaching a view initialized with `rendersInitially: false`. Hold at frame zero while the GPU result arrives. With Dev Inspector enabled, run `tools/tgdev/tgdev windows` and `tools/tgdev/tgdev shot --window "$ID" -o gpui.png` from Telegram. Relaunch with `LOOM_BACKEND=ca`, look up the new ID and capture `ca.png`. Compare each ring's crop as well as the whole window. Check alpha coverage, direction and endpoint placement. A blank or fallback frame fails even if most pixels match. Repeat with an interrupted upload and delayed copies. Compare preparation, CA boundaries, frame times and physical footprint for scroll and motion. Keep the Release before/after gate separate from this Debug backend comparison.
+Capture the same window from Telegram with each backend (`tools/tgdev/tgdev windows`, then `tools/tgdev/tgdev shot --window "$ID" -o gpui.png`, relaunch with `LOOM_BACKEND=ca` for `ca.png`) and compare crops as well as the whole window. A blank or fallback frame fails even if most pixels match. Keep the Release before/after gate separate from this Debug backend comparison.
 
-### What runs today
-
-`LoomUI/GPUI.swift` receives the same stroke, gradient and motion values as CA. Swift samples rotation, interrupted trim end and 30 delayed trim starts against the frame clock and keeps the result as a `GPUIRing`: the box, centerline radius, stroke width, two packed sRGB colors, and a start angle and sweep in radians for each arc. `GPUIMirror` scales the ring with its layer and adds it to the display list as one item, so it is drawn in the same pass as the rest of the window. Nothing is rendered off screen or read back.
-
-The optional bundle in `Devkit/gpui` reads the item as operation 76 and rejects nonfinite values and more than 128 arcs. Rust builds one GPUI path from the round-capped arcs and remaps the gradient stops from the circle's box to the path bounds. A snapshot that does not go through the display list draws the same `GPUIRing` with Core Graphics.
-
-When the bundle is missing or a window gets no GPUI surface, `LoomGPUIHost.returnToPictures` turns the overlay off and the ring goes back to its Core Animation gradient and mask. AppKit, cross-fades, the static ring and all unmigrated content stay on the Apple path. This does not switch the entire Telegram compositor.
-
-An unsupported gradient or unsupported geometry displays a two-point magenta border and logs `Loom GPUI unsupported` with the reason. Try three `loadingColors` stops. The adapter accepts centered circles up to 1024 device pixels, vertical two-stop paint and at most 128 arcs. The diagnostic applies to the migrated slice. A missing capability must never silently switch that slice back to CA in Debug.
-
-## GPUI on Linux and Windows
-
-[Zed at 424843ec](https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/Cargo.toml#L508-L515) pins [gpui and gpui_platform at ae352876](https://github.com/zed-industries/gpui/tree/ae352876787d0f3ec39592b7ba8fc6186eb4700e/crates). The [Mac adapter manifest](../../Devkit/gpui/Cargo.toml) pins gpui and gpui_renderer_metal to `ae352876787d0f3ec39592b7ba8fc6186eb4700e` with a committed Cargo.lock. Keep every platform crate on this same revision. Build the adapter separately from SwiftPM on Linux and Windows. Enable the image feature and the selected Linux window systems. Only the separately built Mac Debug bundle needs Cargo on Apple hosts. Update in a dedicated change with a reviewed lockfile diff, both builds, ABI checks, fixed-time image and text fixtures, frame and memory measurements and a rollback to the previous pin if any regress.
-
-Use the renderer, atlas and platform text system. A minimal host element provides the GPUI paint callback and frame wakeups. No GPUI view per Loom node, entity state for screens, style cascade, layout pass over Loom children or parallel event model. Swift owns all scene decisions. The mapping follows [Window painting](https://github.com/zed-industries/gpui/blob/ae352876787d0f3ec39592b7ba8fc6186eb4700e/crates/gpui/src/window.rs), [backgrounds](https://github.com/zed-industries/gpui/blob/ae352876787d0f3ec39592b7ba8fc6186eb4700e/crates/gpui/src/color.rs), [paths](https://github.com/zed-industries/gpui/blob/ae352876787d0f3ec39592b7ba8fc6186eb4700e/crates/gpui/src/path.rs) and [platform selection](https://github.com/zed-industries/gpui/blob/ae352876787d0f3ec39592b7ba8fc6186eb4700e/crates/gpui_platform/src/gpui_platform.rs).
-
-| Swift primitive | GPUI lowering |
-| --- | --- |
-| Rectangle, corners and edges | `paint_quad` with logical pixel bounds, four corner radii, background, border widths, style and color. Clamp radii to fit adjacent edges before drawing. Lower distinct edge colors to paths. |
-| Shadow | Build BoxShadow from offset, spread, blur and color. Call `paint_drop_shadows` before fill and `paint_inset_shadows` after. Prepare a mask for non-rectangular shadow paths. |
-| Gradient | Resolve endpoints against actual bounds and project onto the gradient axis. Convert direction to the GPUI angle convention and remap stop offsets. `linear_gradient` takes two stops. Prepare a cached surface for more stops, radial or angular paint, incompatible color spaces or a gradient whose reference bounds differ from the painted path. |
-| Shape, trim and replication | Expand arcs and trims in Swift before stroking. Feed PathBuilder fill or stroke options to `paint_path`. Expand replicas with the per-copy angle and delayed local sample. For the loading ring the gradient stays fixed across all the rotating dashes. Composite the combined mask once if individual path shading would restart the gradient. |
-| Text | Shape with `shape_line` or `shape_text`, retain shaped lines for painting and expose width, baseline, cluster offsets and caret positions to Swift. Map UTF-8 byte indices to document ranges. Exercise fallback, RTL, emoji and truncation with Cosmic Text on Linux and DirectWrite on Windows. |
-| Image | Resolve a resource ID to RenderImage and call `paint_image` with clip, fitted bounds, radii and frame index. Keep decoding out of paint. Split stretchable images into patches. Release atlas references when the last generation retires. |
-| Layer, mask and alpha | Traverse in paint order. `with_content_mask` intersects rectangular clips. `paint_layer` batches non-overlapping peers and puts nested batches above the enclosing batch. Preserve sibling overlap order with separate batches. Isolate overlapping children for group opacity, rounded clips and alpha masks in a bounded surface. |
-| Transform | Compose parent and anchor transforms in Swift. Translate axis-aligned bounds directly. Transform path points and use [TransformationMatrix](https://github.com/zed-industries/gpui/blob/ae352876787d0f3ec39592b7ba8fc6186eb4700e/crates/gpui/src/transformation.rs) only on supporting operations such as SVG. Convert translation to scaled pixels there. Rotated text, arbitrary transformed quads and perspective may need a prepared surface or projected geometry. Keep inverse hit tests in Swift. |
-
-### Boundary and lifetime
-
-The proposed versioned C ABI uses fixed-width scalar arguments, by-value records and integer handles. Import a C header in a Swift adapter. A small Rust library translates calls to GPUI. Exchange neither Swift object layouts nor Rust collections. Negotiate ABI major, supported features, scale and resource limits at creation. Reject unknown versions, stale generations, oversized paths, nonfinite values and invalid resource IDs before paint. Keep errors as status codes and contain failures on the adapter side.
-
-1. On the window thread create a surface. Register immutable palettes, paths, text and checked images by handle ahead of submission. Batch variable data in bounded chunks of value records, with explicit length and ordering. Obtain measurements before layout completes.
-2. On redraw, Swift samples its monotonic clock once. Begin a frame with surface, sequence, scale and viewport. Send changes in parent order and removals by generation. The bridge owns a staging set of drawing values. Abort on failure and keep the last complete scene visible.
-3. End once. Publish to the paint callback, replay the complete visible set in order and request another redraw only for outstanding work. Retire handles after the last dependent frame. Drop the surface and its resources together on close. Never call back into Swift for each glyph or primitive.
-
-### Gaps and first proof
-
-There is no general live backdrop or glass primitive in this paint path. Use the material fallbacks above. A box shadow blur cannot filter scene content. Swift explicitly samples motion on redraw, including delayed replicas, interrupted tracks and reduced motion. Never rely on implicit actions. Native editing, IME, focus, clipboard and accessibility require host bridges. Draw ordinary controls with Loom and route native input into the same state. Keep unsupported native content as a sized, accessible placeholder.
+When the bundle is missing or a window gets no GPUI surface, `LoomGPUIHost.returnToPictures` turns GPUI text and flat scenes off and the window goes back to Core Animation.
 
 First engine task is a Linux or Windows prototype. Submit a two-stop gradient and trimmed ellipse from Swift through the C surface, paint at two fixed phases and compare bounds, direction, coverage and close/reopen resource counts with CA. Use a real window or the pinned headless renderer on the target OS. The macOS lane has neither target runtime.
 
 ## Landing order and the iOS rebase
 
-1. Prove typed paint and explicit tracks on the animated StoryRing mask. Compare native layer counts, timing, animation keys, resets, geometry and memory. Keep the document language and host API stable.
+1. Prove typed paint and explicit tracks on an animated gradient mask (done on the story ring before it became a component). Compare native layer counts, timing, animation keys, resets, geometry and memory. Keep the document language and host API stable.
 2. Move shared time and transaction ownership to the existing frame driver. Convert basic transforms, paintMotion, masks and gradients, then keyframes, springs, retargeting and removal. Compare fixed-time traces against the original renderer and verify one submission on list, modal and multi-view frames.
 3. Emit stable IDs, order and change flags from the current traversal, first into a test recorder. Validate replay against full frames on reorder, clipping, recycle and scroll. Feed the CA adapter directly before extending the second renderer beyond the ring.
 4. Add resource, text, effect and hosted-surface capabilities. Migrate tools, Loom2D and Loom3D through the same surface contract. Compare pixels, input, accessibility and Release performance before deleting each native path.

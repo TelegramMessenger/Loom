@@ -218,6 +218,39 @@ fn jpeg_frame(orientation: Option<u8>) -> image::RgbaImage {
 }
 
 #[test]
+fn rgb_stills_keep_every_channel_and_add_opaque_alpha() {
+    use image::{
+        ExtendedColorType, ImageEncoder,
+        codecs::{png::PngEncoder, webp::WebPEncoder},
+    };
+
+    for (width, height) in [(1, 1), (2, 1), (3, 5), (35, 7)] {
+        let rgb = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([x as u8, (x * 3 + y) as u8, (255 - y) as u8])
+        });
+        let expected = image::DynamicImage::ImageRgb8(rgb.clone())
+            .into_rgba8()
+            .into_raw();
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut webp = Vec::new();
+        WebPEncoder::new_lossless(&mut webp)
+            .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
+            .unwrap();
+        for bytes in [png, webp] {
+            let id = loom_media_open_bytes(bytes.as_slice().into());
+            assert_ne!(id, 0);
+            assert_eq!(frame(id, 0.0), expected);
+            let (w, h, pixels) = loom_media_take_still(id).unwrap();
+            assert_eq!((w, h), (width, height));
+            assert_eq!(pixels, expected);
+        }
+    }
+}
+
+#[test]
 fn rotates_jpeg_frame_and_display_size() {
     let image = jpeg_frame(Some(6));
     assert_eq!(image.dimensions(), (48, 64));
@@ -313,4 +346,34 @@ fn a_video_with_wide_pixels_keeps_its_display_shape() {
         frame(id, 0.0);
         loom_media_close(id);
     }
+}
+
+#[test]
+fn gif_keeps_transparency_and_delays_when_seeking_backwards() {
+    use image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+
+    let mut data = Vec::new();
+    let red = [240, 10, 20, 255];
+    let clear = [73, 80, 255, 0];
+    {
+        let mut gif = GifEncoder::new(&mut data);
+        for (pixels, delay) in [([red, clear], 0), ([clear, red], 30), ([red, red], 20)] {
+            let image = RgbaImage::from_fn(2, 1, |x, _| image::Rgba(pixels[x as usize]));
+            gif.encode_frame(Frame::from_parts(
+                image,
+                0,
+                0,
+                Delay::from_numer_denom_ms(delay, 1),
+            ))
+            .unwrap();
+        }
+    }
+    let id = loom_media_open_bytes(data.as_slice().into());
+    assert_eq!(loom_media_frame_count(id), 3);
+    assert_eq!(loom_media_duration(id), 0.06);
+    assert_eq!(frame(id, 0.04), [red, red].concat());
+    assert_eq!(frame(id, 0.01), [[0; 4], red].concat());
+    assert_eq!(frame(id, 0.009999), [red, [0; 4]].concat());
+    assert_eq!(frame(id, 0.039999), [[0; 4], red].concat());
+    loom_media_close(id);
 }

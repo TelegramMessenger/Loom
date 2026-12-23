@@ -6,8 +6,13 @@ import LinuxPortal
 
 enum Desktop {
     static var screen: Screen? {
-        didSet { if oldValue !== screen { oldValue?.cancelPinch() } }
+        didSet {
+            guard let oldValue, oldValue !== screen else { return }
+            oldValue.cancelPinch()
+            if let screen { retitle(screen.title) }
+        }
     }
+    static var retitle: (String) -> Void = { loom_host_title($0) }
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?
@@ -65,12 +70,16 @@ enum Desktop {
 
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     if let draw = Desktop.draw { return draw(Double(scale)) }
-    Desktop.screen?.frame(CGSize(width: Double(width), height: Double(height)), scale: Double(scale), time: time + Desktop.ahead)
+    let size = CGSize(width: Double(width), height: Double(height))
+    Desktop.arrange(in: size, scale: Double(scale), time: time + Desktop.ahead)
+    Desktop.screen?.frame(size, scale: Double(scale), time: time + Desktop.ahead)
 }
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
-    guard let screen = Desktop.screen else { return }
     let p = CGPoint(x: Double(x), y: Double(y))
+    Desktop.card?.track(kind < 3 ? p : nil, held: kind == 0 && button == 1)
+    if kind == 1 { Desktop.leavePopovers(at: p) }
+    guard let screen = Desktop.screen else { return }
     switch kind {
     case 0: screen.move(p, held: button == 1, modifiers: modifiers)
     case 1: screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
@@ -80,7 +89,9 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
 }
 
 func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
-    Desktop.screen?.scroll(CGPoint(x: Double(x), y: Double(y)), dx: Double(dx), dy: Double(dy), precise: precise)
+    let p = CGPoint(x: Double(x), y: Double(y))
+    Desktop.leavePopovers(at: p)
+    Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
@@ -91,9 +102,11 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             return
         }
         if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true || Int(code) >= Screen.editKeys.count { return }
+        if name == "escape", Desktop.card?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
             if name == "escape", Desktop.back?() == true { return }
+            if name == "enter", Desktop.takesReturn() { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)
     }
@@ -136,12 +149,12 @@ private func deliverReplies() {
 }
 
 func saveTree() {
-    guard let file = Desktop.tree, let screen = Desktop.screen else { return }
+    guard let file = Desktop.tree, let screen = Desktop.layers.last?.document ?? Desktop.screen else { return }
     do { try screen.elementTree().write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
 }
 
 func cutPicture() {
-    guard let id = Desktop.element, let screen = Desktop.screen else { return }
+    guard let id = Desktop.element, let screen = Desktop.holder(of: id) else { return }
     do {
         let cut = try screen.elementCut(id, scale: GlassHost.scale)
         loom_host_cut(UInt32(cut.x), UInt32(cut.y), UInt32(cut.width), UInt32(cut.height))
@@ -159,7 +172,7 @@ func perform(_ step: Options.Step) {
     case let .click(x, y): press(x, y, false)
     case let .tap(id):
         do {
-            guard let p = try Desktop.screen?.tapPoint(id) else { return }
+            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return }
             press(Double(p.x), Double(p.y), false)
         } catch {
             Desktop.problem = Desktop.problem ?? error

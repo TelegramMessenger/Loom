@@ -33,6 +33,7 @@ final class SecretTextTests: XCTestCase {
     private func holds(_ screen: Screen, _ text: String) -> Bool {
         let paragraphs = screen.type.shaper.paragraphs
         return screen.type.blocks.keys.contains { $0.spans.contains { $0.text == text } }
+            || screen.type.layouts.keys.contains { $0.spans.contains { $0.text == text } }
             || paragraphs.known.keys.contains { $0.text == text }
             || paragraphs.kept.keys.contains { $0.text == text }
     }

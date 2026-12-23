@@ -51,14 +51,6 @@ struct GPUITextRun: Equatable {
     var opacity: Float = 1
 }
 
-struct GPUIPathCommand: Equatable {
-    enum Verb: UInt32 { case move, line, quadratic, cubic, close }
-    var verb: Verb
-    var first = CGPoint.zero
-    var second = CGPoint.zero
-    var third = CGPoint.zero
-}
-
 struct GPUIPath: Equatable {
     enum Paint: UInt32 { case fill, stroke }
     enum Cap: UInt32 { case butt, round, square }
@@ -188,6 +180,13 @@ extension GPUIDisplaySink {
 
 extension GPUIColor {
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+    private static let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? sRGB
+
+    static func channels(_ color: CGColor) -> SIMD4<Double>? {
+        guard color.pattern == nil, let channels = color.converted(to: extendedSRGB, intent: .defaultIntent, options: nil)?.components, channels.count == 4 else { return nil }
+        return SIMD4(Double(channels[0]), Double(channels[1]), Double(channels[2]), Double(channels[3]))
+    }
 
     static func packed(_ color: CGColor) -> UInt32 {
         guard color.pattern == nil, let channels = color.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components else { return 0 }

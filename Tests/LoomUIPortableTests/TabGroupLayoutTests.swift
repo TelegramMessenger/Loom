@@ -27,6 +27,23 @@ final class TabGroupLayoutTests: XCTestCase {
         XCTAssertEqual(layout.selectionFrame(at: 9, lifted: false, nativeLens: false), layout.itemFrames[3])
     }
 
+    func testADraggedLensStopsAtTheEdgeOfTheGroup() {
+        for layout in [layout, mirrored] {
+            XCTAssertEqual(layout.overshoot(at: 204), 0)
+            XCTAssertEqual(layout.overshoot(at: 52), -2)
+            XCTAssertEqual(layout.overshoot(at: -50), -4)
+            XCTAssertEqual(layout.overshoot(at: 356), 2)
+            XCTAssertEqual(layout.overshoot(at: 900), 4)
+        }
+        XCTAssertEqual(LoomTabGroupLayout(size: .zero, count: 0, scale: 2).overshoot(at: 10), 0)
+        var gesture = press(3)
+        for (x, past) in [(357.0, 3.0), (400, 4), (420, 4), (354, 0)] {
+            XCTAssertNotNil(gesture.drag(to: CGPoint(x: x, y: 20), timestamp: 10.1, layout: layout, canReorder: false))
+            XCTAssertEqual(gesture.position, 3)
+            XCTAssertEqual(gesture.overshoot, past)
+        }
+    }
+
     func testQuickDragMovesTheSelection() {
         var gesture = press(0)
         XCTAssertNil(gesture.drag(to: CGPoint(x: 56.5, y: 90), timestamp: 11, layout: layout, canReorder: true))

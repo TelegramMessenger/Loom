@@ -17,7 +17,7 @@ A layer-hosting native view (a Metal capture surface whose layer is the view's o
 give its control `hitPolicy = .none` to keep clicks for the tile.
 - **How it draws.** The subtree's layers move into one extra layer-backed view that the screen keeps above its native subviews, created only while such a view is shown. Native views inside the subtree move into that view too.
   The nearest `clip()` ancestor still clips it (with its corner radius), and the view goes away when the subtree is removed or hidden (an animated removal fades it out first). Ancestors' opacity, transforms and masks don't apply to it.
-- **Text fields.** Native fields inside the subtree move into the raised view with it. A sheet that holds its own fields does not need the modifier; a dialog that must cover a sheet's fields does.
+- **Text fields.** A sheet that holds its own fields does not need the modifier; a dialog that must cover a sheet's fields does.
 - **Clicks.** Clicks over the subtree's painted parts (anything with a background, border, shadow, effect or `onTap`, and every leaf view) go to the screen; clicks anywhere else, including the subtree's transparent stacks and spacers, reach the native views below.
 - **In scrolls.** Inside a `ScrollView` or `List` the modifier is ignored: scrolled content keeps drawing under natives, so put the panel outside the scroll: `ZStack(alignment: .bottom) { ScrollView { … }; SelectPanel().aboveNatives() }`.
   A host whose page scrolls natively (a view with `nativeScrolling` and responsive scrolling, or `mediaFollowsScroll`) can opt in with `LoomView.aboveNativesInScrolls = true`: then an `aboveNatives()` subtree inside one vertical `ScrollView` (not a `List`, a horizontal scroll or a scroll inside another scroll,
@@ -35,18 +35,18 @@ give its control `hitPolicy = .none` to keep clicks for the tile.
 ### belowNatives details
 
 `belowNatives()` (or `belowNatives(cond)`) is the mirror of `aboveNatives()`: the view and its subtree draw in a layer plane under every hosted native view, including natives the host sank below the document with a negative `zPosition`.
-Use it for a backdrop under native video or host-added subviews, which an ordinary first child cannot do because it draws over them.
+Use it for a backdrop under native video or host-added subviews; an ordinary first child draws over them.
 - **How it draws.** Each subtree has an anchor layer in a shared background host. The host exists only while it has anchors. Switching between `aboveNatives` and `belowNatives` releases the old anchor in the same render pass. `LoomView.belowPlaneZ` (-1000) puts the layer below the document and any higher host `zPosition`. Without the modifier nothing is created.
 - **Clipping and motion.** The nearest `clip()` ancestor clips it (with its corner radius), as for `aboveNatives()`. Ancestors' opacity, transforms and masks don't apply to it, and its frame follows the view's laid-out frame.
-- **Clicks.** The plane never takes a click: a click over it reaches the `LoomView`, so `onTap`, hover and menus of the subtree work as usual, and natives above it keep theirs.
+- **Clicks.** A click over the plane reaches the `LoomView`, so `onTap`, hover and menus of the subtree work as usual, and natives above it keep theirs.
 - **Where it is ignored.** Inside a `ScrollView`, `List`, `HList` or lazy container, and inside an `aboveNatives()` or `belowNatives()` ancestor, the view draws in place. A view with both modifiers keeps `aboveNatives()`. Hosted native views inside a `belowNatives()` subtree are not lowered: they stay in the screen's native stack above the plane.
 - **Glass.** A `.glass(...)` view in the plane draws its material there, under the natives.
 
 ### hitThrough details
 
 `hitThrough()` (or `hitThrough(cond)`) makes the view and everything under it event-less for the click routing of raised and pass-through views: a click over its painted parts reaches the native views below an `aboveNatives()` subtree, and a `passesThroughUnpainted` view lets it through (for example an edge fade drawn over a native list).
-Taps, hover and menus of Loom elements are not affected: give the view no handlers.
-It does not change hosted natives: a native view keeps taking the clicks over it.
+Taps, hover and menus of Loom elements are not affected, so give the view no handlers.
+Hosted natives keep taking the clicks over them.
 The host makes a native click-transparent per control with `LoomNativeControl.hitPolicy`. `LoomHostedControl(view)` wraps an existing view; `keepsSize:` keeps its size.
 Without AppKit, adopt `LoomHostProvider` (`nativeHost`) or `LoomLayerProvider` (`nativeContent`).
 `.view` (default) lets the whole view take clicks. `.none` makes it click-transparent: `ZStack { Media("video") }.onTap { … }` then delivers the click, hover, menu and wheel to the document under the video, whatever the native view's own `hitTest` does, inside scrolled containers and raised planes too.
@@ -54,17 +54,17 @@ A native or Loom view under a `.none` native still takes the click. `.subviews` 
 
 ### Text interaction overlays
 
-In an app-trusted document, `meta textInteractionOccluder = "overlay-id"` blocks pointer text selection, links, spoilers and implicit text menus when the element with that ID comes first in pointer hit order. Use it on an overlay with its own pointer action. Explicit `.onMenu` targets keep the same pointer ordering as without the occluder.
+In an app-trusted document, `meta textInteractionOccluder = "overlay-id"` blocks pointer text selection, links, spoilers and implicit text menus when the element with that ID comes first in pointer hit order. Use it on an overlay with its own pointer action. Explicit `.onMenu` targets keep their pointer order.
 A container whose pointer ordering must honour its children's z-index can use `meta hitTestDepthContainer`.
 
 ### Native paragraph clicks
 
-A host that sets `LoomView.nativeParagraphAttributedText` gets native-paragraph clicks: a click on a link opens it, a click on a spoiler reveals it, and a click on the text itself never takes focus.
+With `LoomView.nativeParagraphAttributedText` a click on a link opens it, a click on a spoiler reveals it, and a click on the text itself never takes focus.
 A plain click on such a text (no link, no spoiler, no selection) reaches the nearest tappable view under it, so `ZStack { Text(spans: section) }.onTap { … }` unfolds a caption section while its links keep opening; a click with no tappable view under it does nothing.
 
 ### Text menu
 
-**Text menu.** Right click or Control-click on a `Text` shows the host's text menu (`LoomUIContext.textMenu`).
+Right click or Control-click on a `Text` shows the host's text menu (`LoomUIContext.textMenu`).
 - **Which texts:** a text with its own `onLink` (headers, footers, linked texts) gets it anywhere in its text box. A `selectable()` text without one gets it only over a link or while it holds a selection; elsewhere its `onMenu` container's menu shows. Other texts never get it.
 - **What it acts on:** with no selection in the text, the word under the pointer (the whole link over a link) is what the menu copies. A selectable text also selects and draws it. Past the end of a line the whole text is used.
 - **Precedence:** a text's own `onMenu` wins over the text menu, and the text menu wins over its containers' `onMenu`.
@@ -76,17 +76,22 @@ A plain click on such a text (no link, no spoiler, no selection) reaches the nea
 
 Menu pointer tracking resolves `menu.<index>` rows from the current view tree once per movement. Hover uses the row bounds, and the highlight uses the inset bounds.
 
-For a native Return shortcut, set `LoomMenuEntry.key` with `LoomMenuNavigation.returnKeyEquivalent(key:modifiers:)`, passing the native `NSMenuItem.keyEquivalent` and modifier mask. It accepts Return (`"\r"`) and keypad Enter (`"\u{3}"`), formats the control/option/shift/command symbols in that order, and returns `nil` for other keys. Pass the same formatted string in the menu's display record.
+For a native Return shortcut, set `LoomMenuEntry.key` with `LoomMenuNavigation.returnKeyEquivalent(key:modifiers:)`, passing the native `NSMenuItem.keyEquivalent` and modifier mask. It accepts Return (`"\r"`) and keypad Enter (`"\u{3}"`), formats the control/option/shift/command symbols in that order, and returns `nil` for other keys. Pass the same string in the menu's display record.
 
-Return and keypad Enter match either Return label with exactly the specified control/option/shift/command modifiers; Caps Lock, numeric-pad and function flags do not change the match. The first enabled, selectable item without a submenu in the active menu level wins. A matching repeated key is consumed without invoking it again.
-Without a matching shortcut, unmodified Return retains selected-item activation and submenu navigation; a modified Return is consumed without activating an unrelated highlighted item. Hosts should omit hidden native items and refresh entries when native availability or shortcut metadata changes. Existing letter shortcuts are unchanged.
+Return and keypad Enter match either Return label with exactly those modifiers; Caps Lock, numeric-pad and function flags are ignored. The first enabled, selectable item without a submenu in the active level wins. A repeated match is consumed without invoking it again.
+Without a match, plain Return activates the selected item or opens its submenu, and a modified Return is consumed without activating anything. Hosts should omit hidden native items and refresh entries when availability or shortcuts change.
 
-The host can change the drag threshold with `LoomView.dragThreshold` (opt-in, default 3): `0` starts the drag on the first moved pixel, so a 1 pt press-move-release is a drag, not a tap. A document sets it for one view with `.dragThreshold(points)` (the input topic); the view-wide value stays the slop of every other tap.
+`LoomView.dragThreshold` (default 3) sets the drag threshold: `0` starts the drag on the first moved pixel, so a 1 pt press-move-release is a drag, not a tap. A document sets it for one view with `.dragThreshold(points)` (the input topic); the view-wide value stays the slop of every other tap.
+
+### Open animations from an element
+
+`LoomView.interactionView(id:)` hands the host a view of one element to start an open animation from: a Loom `Image`, or the host's own view such as an avatar. Start it from the picture, never from a ring or frame around it.
+`.morphRadius()` rounds that proxy with the element's `cornerRadius` or glass radius (`.morphRadius(12.5)`: that radius), at most half the shorter side; without it the proxy keeps the clipped layer's radius.
 
 ### Pointer lock and input capture
 
 A document with `onLook` locks the pointer by itself on a click (see `onLook` in input); the host only adds what the engine can't know:
-- **Notice.** Set `LoomView.inputCaptureHint` to the localized "Press Esc to exit" text. The engine shows it as a pill at the top of the view when the lock starts and fades it after 2.5 s; `showInputCaptureHint()` shows it again, for example when the host gives a game keyboard focus, and losing focus hides it. Without a text the pointer never locks, so a lock always comes with the notice.
+- **Notice.** Set `LoomView.inputCaptureHint` to the localized "Press Esc to exit" text. The engine shows it as a pill at the top of the view when the lock starts and fades it after 2.5 s; `showInputCaptureHint()` shows it again, for example when the host gives a game keyboard focus, and losing focus hides it. Without a text the pointer never locks.
 - **Window routing.** If the window routes events before the view (a chat list's swipe-to-reply or back navigation), offer the view mouse moves, drags, scrolls, magnify, rotate and swipe while it is first responder: `routeCapturedPointer(event)` takes them while the pointer is locked.
   Without a lock, `capturesGesture(event)` says whether the document has an `onScroll`, `onSwipe`, `onMagnify` or `onRotate` under the event; latch that answer at a gesture's first event and send the gesture with `deliverCapturedGesture(event)`, which reaches only those handlers and never scrolls anything.
 - **Release.** The engine releases on Esc, focus loss, key, occlusion, sheet, app and window changes, menus and modals, and when the view leaves the window or stops playback. `releasePointerLock()` and `LoomView.releaseActivePointerLock()` release it from the host; `pointerLocked` tells whether this view holds it. Only one view holds the lock at a time.

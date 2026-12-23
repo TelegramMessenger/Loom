@@ -32,9 +32,9 @@ private struct ClipExtent {
             let root = d.squareRoot()
             let k = b < 0 ? -b + root : -b - root
             guard k != 0 else { return }
-            for t in [k / a, c / k] where t > 0 && t < 1 {
-                include(value(t))
-            }
+            let t = k / a, u = c / k
+            if t > 0, t < 1 { include(value(t)) }
+            if u > 0, u < 1 { include(value(u)) }
         }
     }
 }
@@ -70,29 +70,33 @@ extension VectorContent {
     func pathBounds(_ n: VectorNode, at transform: Affine, moves: Bool = false) -> CGRect {
         var x = ClipExtent(), y = ClipExtent()
         var last = (x: 0.0, y: 0.0), start = last
-        steps(n) { verb, coordinates in
-            let points = coordinates.map { transform.apply($0.x, $0.y) }
+        steps(n) { verb, p in
+            func point(_ i: Int) -> (x: Double, y: Double) { transform.apply(p[i].x, p[i].y) }
+            let end: (x: Double, y: Double)
             switch verb {
             case .move:
-                start = points[0]
+                start = point(0)
                 last = start
                 if moves {
                     x.include(start.x)
                     y.include(start.y)
                 }
                 return
-            case .line: break
+            case .line: end = point(0)
             case .quad:
-                x.quad(last.x, points[0].x, points[1].x)
-                y.quad(last.y, points[0].y, points[1].y)
+                let a = point(0)
+                end = point(1)
+                x.quad(last.x, a.x, end.x)
+                y.quad(last.y, a.y, end.y)
             case .cubic:
-                x.cubic(last.x, points[0].x, points[1].x, points[2].x)
-                y.cubic(last.y, points[0].y, points[1].y, points[2].y)
+                let a = point(0), b = point(1)
+                end = point(2)
+                x.cubic(last.x, a.x, b.x, end.x)
+                y.cubic(last.y, a.y, b.y, end.y)
             case .close:
                 last = start
                 return
             }
-            guard let end = points.last else { return }
             x.include(last.x)
             y.include(last.y)
             x.include(end.x)

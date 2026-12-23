@@ -7,7 +7,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     sync::{
-        Arc, Condvar, LazyLock, Mutex,
+        Arc, Condvar, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
@@ -91,13 +91,19 @@ impl OpenInput {
 enum Job {
     Open(Request, OpenInput),
     Frame(Request, u64, i64, bool),
-    Reduce(Request, i64, Arc<RenderImage>, (u32, u32)),
+    Reduce(Request, Weak<RenderImage>, (u32, u32)),
+}
+
+impl Job {
+    fn reduce(request: Request, image: &Arc<RenderImage>, size: (u32, u32)) -> Self {
+        Self::Reduce(request, Arc::downgrade(image), size)
+    }
 }
 
 enum Done {
     Opened(Request, u64),
     Frame(Request, i64, Option<Decoded>),
-    Reduced(Request, i64, Option<Pixmap>),
+    Reduced(Request, Weak<RenderImage>, Option<Pixmap>),
 }
 
 struct Pool {
@@ -146,8 +152,14 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
             }
             Job::Frame(request, media, tick, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
                 .then(|| Done::Frame(request, tick, decoded(media, tick as f64 * TICK, softens))),
-            Job::Reduce(request, tick, image, size) => (request.generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Reduced(request, tick, reduced(&image, size))),
+            Job::Reduce(request, source, size)
+                if request.generation == GENERATION.load(Ordering::Acquire) =>
+            {
+                source
+                    .upgrade()
+                    .map(|image| Done::Reduced(request, source, reduced(&image, size)))
+            }
+            Job::Reduce(..) => None,
         };
         let mut stale_handle = 0;
         if let Ok(mut state) = POOL.done.lock() {
@@ -411,12 +423,13 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.frames = loom_media_frame_count(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
                 }
-                Done::Reduced(request, tick, reduced) => {
+                Done::Reduced(request, source, reduced) => {
                     if request.generation == s.generation
                         && let Some(media) = s.items.get_mut(request.id as usize)
                         && media.ticket == request.ticket
-                        && media.tick == tick
                         && media.reducing
+                        && let Some(pixels) = media.pixels.as_ref()
+                        && Weak::ptr_eq(&source, &Arc::downgrade(&pixels.image))
                     {
                         media.reduced = reduced;
                         media.reducing = false;
@@ -831,6 +844,47 @@ pub mod tests {
     }
 
     #[test]
+    fn queued_reductions_release_unowned_sources_and_finish_live_sources() {
+        let _guard = exclusive();
+        reset();
+        let request = STORE.with_borrow(|s| Request { generation: s.generation, id: 0, ticket: 0 });
+        let side = super::super::blur::SOURCE_SIDE;
+        let width = side + 1;
+        let (send, receive) = channel();
+        let dropped = dummy_image(width, 1);
+        let dropped_source = Arc::downgrade(&dropped);
+        send.send(Job::reduce(request, &dropped, (width, 1)))
+            .unwrap();
+        drop(dropped);
+        assert!(dropped_source.upgrade().is_none());
+
+        let live = dummy_image(width, 1);
+        send.send(Job::reduce(request, &live, (width, 1)))
+            .unwrap();
+        STORE.with_borrow_mut(|s| {
+            s.items.push(Media {
+                pixels: Some(Pixmap {
+                    width,
+                    height: 1,
+                    image: live,
+                }),
+                reducing: true,
+                ..Media::default()
+            });
+        });
+        drop(send);
+        for job in receive {
+            submit(job);
+        }
+        wait_until(|| STORE.with_borrow(|s| !s.items[0].reducing));
+        STORE.with_borrow(|s| {
+            let pixels = s.items[0].reduced.as_ref().unwrap();
+            assert_eq!((pixels.width, pixels.height), (side, 1));
+        });
+        reset();
+    }
+
+    #[test]
     fn closing_or_resetting_a_lottie_drops_queued_json_before_it_opens() {
         let _guard = exclusive();
         reset();
@@ -871,6 +925,57 @@ pub mod tests {
         assert_eq!(loom_image_width(sample), 0);
         assert_eq!(still::loom_image_lottie_sample(image, pixels.as_slice().into(), 1), 0);
         STORE.with_borrow(|s| assert_eq!(s.vacant, vec![sample - 1, image.id - 1]));
+        reset();
+    }
+
+    #[test]
+    fn reduction_for_retained_pixels_completes_after_a_frame_decode_fails() {
+        let _guard = exclusive();
+        reset();
+        let side = super::super::blur::SOURCE_SIDE;
+        let width = side + 1;
+        let image = dummy_image(width, 1);
+        let generation = STORE.with_borrow_mut(|s| {
+            s.items.push(Media {
+                tick: 4,
+                wanted: Some(5),
+                pixels: Some(Pixmap {
+                    width,
+                    height: 1,
+                    image: Arc::clone(&image),
+                }),
+                reducing: true,
+                ..Media::default()
+            });
+            s.generation
+        });
+
+        let request = Request { generation, id: 0, ticket: 0 };
+        apply(vec![Done::Frame(request, 5, None)]);
+        STORE.with_borrow(|s| {
+            let media = &s.items[0];
+            assert_eq!(media.tick, 5);
+            assert!(matches!(
+                media.pixels.as_ref(),
+                Some(pixels) if Arc::ptr_eq(&pixels.image, &image)
+            ));
+        });
+        apply(vec![Done::Reduced(
+            request,
+            Arc::downgrade(&image),
+            reduced(&image, (width, 1)),
+        )]);
+        STORE.with_borrow(|s| {
+            let media = &s.items[0];
+            assert!(!media.reducing);
+            assert_eq!(
+                media
+                    .reduced
+                    .as_ref()
+                    .map(|pixels| (pixels.width, pixels.height)),
+                Some((side, 1))
+            );
+        });
         reset();
     }
 

@@ -1,14 +1,7 @@
 import Foundation
 import LoomSIMD
 
-typealias GLTFBakeTransform = (matrix: GM4, orientation: Int)
-
 enum GLTFMath {
-    static func orientation(_ scale: GF3) -> Int {
-        guard scale.x != 0, scale.y != 0, scale.z != 0 else { return 0 }
-        return (scale.x < 0 ? -1 : 1) * (scale.y < 0 ? -1 : 1) * (scale.z < 0 ? -1 : 1)
-    }
-
     static func tqs(_ t: GF3, _ r: GF4, _ s: GF3) -> GM4 {
         let rot = simd_float3x3(simd_quatf(vector: r))
         return GM4(columns: (
@@ -63,6 +56,13 @@ enum GLTFMath {
     static func isInvertible(_ m: simd_float3x3) -> Bool {
         let volume = simd_length(m.columns.0) * simd_length(m.columns.1) * simd_length(m.columns.2)
         return abs(simd_determinant(m)) > 1e-7 * volume
+    }
+
+    static func cofactor(_ m: simd_float3x3) -> simd_float3x3 {
+        let largest = max(simd_length(m.columns.0), simd_length(m.columns.1), simd_length(m.columns.2))
+        guard largest > 0 else { return m }
+        let a = m.columns.0 / largest, b = m.columns.1 / largest, c = m.columns.2 / largest
+        return simd_float3x3(simd_cross(b, c), simd_cross(c, a), simd_cross(a, b))
     }
 
     static func finiteInverse(_ m: GM4) -> GM4? {
@@ -126,22 +126,38 @@ enum GLTFMath {
         }
     }
 
-    static func bake(_ transform: GLTFBakeTransform, positions: inout [Float], normals: inout [Float], indices: inout [UInt32]) {
-        let m = transform.matrix
-        let linear = linearPart(m)
-        let a = SIMD3<Double>(linear.columns.0), b = SIMD3<Double>(linear.columns.1), c = SIMD3<Double>(linear.columns.2)
+    private static func preciseInvertibleCofactor(_ m: simd_float3x3) -> (x: SIMD3<Double>, y: SIMD3<Double>, z: SIMD3<Double>, mirrored: Bool)? {
+        let a = SIMD3<Double>(m.columns.0), b = SIMD3<Double>(m.columns.1), c = SIMD3<Double>(m.columns.2)
         let x = simd_cross(b, c), y = simd_cross(c, a), z = simd_cross(a, b)
-        let mirrored = transform.orientation < 0
+        let determinant = simd_dot(a, x)
+        let volume = simd_length(a) * simd_length(b) * simd_length(c)
+        guard abs(determinant) > 1e-7 * volume else { return nil }
+        return (x, y, z, determinant < 0)
+    }
+
+    static func bake(_ m: GM4, positions: inout [Float], normals: inout [Float], indices: inout [UInt32]) {
+        let linear = linearPart(m)
+        let invertible = isInvertible(linear)
+        let normalMatrix = invertible ? linear.inverse.transpose : cofactor(linear)
+        let precise = invertible ? nil : preciseInvertibleCofactor(linear)
+        let mirrored = precise?.mirrored ?? (invertible && simd_determinant(linear) < 0)
         var i = 0
         while i + 2 < positions.count {
             let p = m * GF4(positions[i], positions[i + 1], positions[i + 2], 1)
             positions[i] = p.x; positions[i + 1] = p.y; positions[i + 2] = p.z
             if i + 2 < normals.count {
-                let n = SIMD3<Double>(Double(normals[i]), Double(normals[i + 1]), Double(normals[i + 2]))
-                var area = x * n.x + y * n.y + z * n.z
-                if area == .zero { area = a * n.x + b * n.y + c * n.z }
-                let length = simd_length(area)
-                let u = length > 0 && length.isFinite ? GF3(area / (mirrored ? -length : length)) : GF3(0, 1, 0)
+                let n = GF3(normals[i], normals[i + 1], normals[i + 2])
+                let u: GF3
+                if let precise {
+                    let normal = SIMD3<Double>(n)
+                    let area = precise.x * normal.x + precise.y * normal.y + precise.z * normal.z
+                    let length = simd_length(area)
+                    u = length > 0 && length.isFinite ? GF3(area / (mirrored ? -length : length)) : GF3(0, 1, 0)
+                } else {
+                    let transformed = normalMatrix * n
+                    let length = simd_length(transformed)
+                    u = length > 1e-8 && length.isFinite ? transformed / length : GF3(0, 1, 0)
+                }
                 normals[i] = u.x; normals[i + 1] = u.y; normals[i + 2] = u.z
             }
             i += 3

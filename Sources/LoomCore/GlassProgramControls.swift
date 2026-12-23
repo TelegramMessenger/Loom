@@ -147,7 +147,7 @@ public struct MetalGlassVibrant {
         if g.glowOpacity > visibleGlow {
             let gc = map(g.glowCenter)
             let side = g.glowSize * fs
-            out.append(MetalGlassVibrant(matrix: MetalGlassPress.littleGlowMatrix(dark: dark), clamp: g.glowLimit, opacity: g.glowOpacity,
+            out.append(MetalGlassVibrant(matrix: g.glowIsWhite ? MetalGlassPress.whiteGlowMatrix : MetalGlassPress.littleGlowMatrix(dark: dark), clamp: g.glowLimit, opacity: g.glowOpacity,
                                          clip: (pr, r), boxShadow: (gc, side), shadowBaseSide: g.glowBaseSize, glow: true, direct: fs == 1))
         }
         return out

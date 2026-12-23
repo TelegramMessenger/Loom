@@ -305,6 +305,50 @@ final class TilemapTests: XCTestCase {
         XCTAssertEqual(colliders, shape.colliders())
     }
 
+    func testCollidersMergeCollisionAndTriggerLabelsIndependently() {
+        let tiles: [UInt32: LoomTileInfo] = [
+            0: LoomTileInfo(collision: .solid, trigger: "solid"),
+            1: LoomTileInfo(collision: .slopeRight, trigger: "slope"),
+            2: LoomTileInfo(collision: .solid, trigger: "zone"),
+            3: LoomTileInfo(collision: .oneWay, trigger: "solid"),
+            4: LoomTileInfo(collision: .solid),
+        ]
+        let tileset = LoomTileset(image: "t.png", tileWidth: 8, tileHeight: 8, columns: 5, tileCount: 5, tiles: tiles)
+        let invalid = LoomTileLayer(name: "invalid", width: 4, height: 3, gids: [3])
+        let overlay = LoomTileLayer(name: "overlay", width: 3, height: 2, gids: [3, 3, 3, 3, 3, 3], collides: false)
+        let ground = LoomTileLayer(name: "ground", width: 4, height: 3, gids: [
+            1, 1, 2 | LoomTilemap.flipHorizontal, 4,
+            5, 1, 5, 4,
+            5, 5, 5, 0,
+        ])
+        let later = LoomTileLayer(name: "later", width: 4, height: 1, gids: [0, 0, 2, 0])
+        let map = LoomTilemap(width: 4, height: 3, tileWidth: 8, tileHeight: 8, tilesets: [tileset],
+                              layers: [invalid, overlay, ground, later])
+        let slope: [SIMD2<Float>] = [SIMD2(2, 1), SIMD2(2, 0), SIMD2(3, 1)]
+        let oneWays = [
+            LoomTileRect(x: 3, y: 0, width: 1, height: 1),
+            LoomTileRect(x: 3, y: 1, width: 1, height: 1),
+        ]
+        let full = LoomTileColliders(solids: [
+            LoomTileRect(x: 0, y: 0, width: 2, height: 3),
+            LoomTileRect(x: 2, y: 1, width: 1, height: 2),
+        ], oneWays: oneWays, polygons: [slope], triggers: [
+            ("zone", LoomTileRect(x: 0, y: 0, width: 3, height: 2)),
+            ("solid", LoomTileRect(x: 3, y: 0, width: 1, height: 2)),
+        ], tileCount: 11)
+        XCTAssertEqual(map.colliders(), full)
+
+        let region = LoomTileRect(x: 1, y: 0, width: 3, height: 2)
+        let clipped = LoomTileColliders(solids: [
+            LoomTileRect(x: 1, y: 0, width: 1, height: 2),
+            LoomTileRect(x: 2, y: 1, width: 1, height: 1),
+        ], oneWays: oneWays, polygons: [slope], triggers: [
+            ("zone", LoomTileRect(x: 1, y: 0, width: 2, height: 2)),
+            ("solid", LoomTileRect(x: 3, y: 0, width: 1, height: 2)),
+        ], tileCount: 6)
+        XCTAssertEqual(map.colliders(region: region), clipped)
+    }
+
     func testCollidersSlopesAndFlips() throws {
         let tiles: [UInt32: LoomTileInfo] = [0: LoomTileInfo(collision: .slopeRight), 1: LoomTileInfo(collision: .slopeLeft)]
         let tileset = LoomTileset(image: "t.png", tileWidth: 8, tileHeight: 8, columns: 2, tileCount: 2, tiles: tiles)

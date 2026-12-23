@@ -17,7 +17,7 @@ enum LoomLayerOrder {
         switch e.kind {
         case .text, .image, .button, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments,
              .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .colorPicker, .codeField, .keyEntry, .chart,
-             .chartPreview, .chartLegend, .storyRing, .glassWave:
+             .chartPreview, .chartLegend, .glassWave:
             return true
         case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:
             return e.mayPaint || e.style.needsLayer

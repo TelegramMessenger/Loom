@@ -30,6 +30,8 @@ final class SegmentStrip {
 
     func scroll(to offset: CGFloat) { _ = state.scroll(to: offset) }
 
+    func reveal(_ index: Int) { state.reveal(at: CGFloat(index)) }
+
     func press(at p: CGPoint, time: Double) {
         if state.press(at: p) { perform(state.lift(permitted: false), at: time) }
     }

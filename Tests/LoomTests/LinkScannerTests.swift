@@ -212,13 +212,40 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(scanned("mailto:#tag@example.com"), [])
     }
 
+    func testUnicodeDecimalDigitsStayInDomainsAndMailAddresses() {
+        assertLinksKeepTheirRanges([
+            "قسم١بريد.com", "مثال١٢.com", "नमस्ते२घर.com/docs", "例２.jp", "abc𝟙def.com", "bar٢\u{301}.com",
+            "user@مثال١٢.com", "mailto:user@مثال١٢.com?subject=x", "foo२bar@example.com",
+            "jet.li+२tag@example.org", "mailto:foo२bar@example.com",
+        ])
+    }
+
+    func testUnicodeDigitBoundaries() {
+        XCTAssertEqual(scanned("example.com:80١"), ["example.com"])
+        XCTAssertEqual(scanned("example.com:١٢"), ["example.com"])
+        XCTAssertEqual(scanned("http١://example.com"), [])
+        XCTAssertEqual(scanned("slack://مثال١٢.com"), [])
+        XCTAssertEqual(scanned("詳見١example.com"), ["example.com"])
+        XCTAssertEqual(scanned("١.٢.٣"), [])
+        XCTAssertEqual(scanned("example.com١"), [])
+        for number in ["²", "①"] {
+            XCTAssertEqual(scanned("foo" + number + "bar.com"), ["bar.com"])
+        }
+        for digit in ["２", "𝟙"] {
+            XCTAssertEqual(scanned("foo" + digit + "bar@example.com"), ["bar@example.com"])
+        }
+    }
+
     func testMailtoKeepsRecipientsAndHeadersInOneLink() {
-        let links = [
+        assertLinksKeepTheirRanges([
             "mailto:alice@example.com,bob@example.org",
             "mailto:alice@example.com,bob@example.org?subject=One,Two",
             "MAILTO:a@x.com,b+news@y.org,jose\u{301}%23tag@z.net?cc=c@x.com,d@y.org&subject=Hi%20all",
             "mailto:a@x.com,b@y.org?body=See(https%3A%2F%2Fexample.com)",
-        ]
+        ])
+    }
+
+    private func assertLinksKeepTheirRanges(_ links: [String]) {
         for link in links {
             let prefix = "👋 ("
             let text = prefix + link + ")."

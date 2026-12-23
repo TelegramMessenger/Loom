@@ -57,7 +57,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | A dialog in a shot or in the app sits under a text field | Native views paint above Loom's layers | `.aboveNatives()` on the overlay |
 | A short screen floats in the middle of the shot | A root view shorter than the viewport is centred | End the root `VStack` with `Spacer()` |
 | A view or a row appears at once despite `.transition(.fade)` | The change was not animated | Wrap the change in `withAnimation`, or give the view `.animation(…)` |
-| Rows insert at once although `meta structuralAnimation` is set | The engine does not read it; only the app's screen host does | `withAnimation` and a row `.transition` |
+| Rows insert at once although `meta structuralAnimation` is set | The engine does not read it; only the app's screen host and LoomDesktop do | `withAnimation` and a row `.transition` |
 | `Toggle(value:)` does not run `.onChange` | The plain-value toggle runs `.onTap` | Use `.onTap { … }` |
 | `Segments` titles are cut ("Chanr") | The default width is 68 pt per title plus 6 | `.fillWidth()` or a frame |
 | A count badge drawn with `cornerRadius(…, curve: "drawn")` on a `Text` has no fill | The drawn fill is not drawn on a `Text` leaf | Put the background and the corner on an `HStack` around the text |

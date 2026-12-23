@@ -137,6 +137,7 @@ impl Surface {
         }
         self.viewport = viewport;
         self.scale = scale;
+        self.cache.set_viewport(w, h);
         self.renderer.update_drawable_size(self.viewport);
         self.list.link(self.viewport, scale)?;
         self.painted = false;

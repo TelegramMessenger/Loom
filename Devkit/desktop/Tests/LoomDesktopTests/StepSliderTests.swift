@@ -14,6 +14,7 @@ final class StepSliderTests: XCTestCase {
         StepSlider(value: step, steps: \(steps))\(modifier).fillWidth().onChange { \(change)emit("pick", newValue) }
         """)
         let screen = try Screen(document: document, title: "", size: size, state: ["step": .double(value)], rightToLeft: rightToLeft)
+        screen.clock.uptime = { 0 }
         screen.emitted = { [unowned self] in picked.append($1.map(\.text).joined()); return true }
         return screen
     }
@@ -24,13 +25,19 @@ final class StepSliderTests: XCTestCase {
         return screen
     }
 
-    private func press(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) -> String? {
-        picked = []
+    private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) {
         screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
         screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.frame(size, scale: 1, time: 0)
+    }
+
+    private func press(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) -> String? {
+        picked = []
+        click(screen, x, y)
+        screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
         return picked.last
     }
+
+    private func thumb(_ screen: Screen, at time: Double) -> CGFloat? { screen.painter.stepThumbs.values.first?.state.position(at: time) }
 
     private func drag(_ screen: Screen, _ points: [CGFloat]) {
         screen.down(CGPoint(x: points[0], y: 47), button: 0, clicks: 1, modifiers: 0)
@@ -42,7 +49,7 @@ final class StepSliderTests: XCTestCase {
 
     private func release(_ screen: Screen, _ x: CGFloat) {
         screen.up(CGPoint(x: x, y: 10), button: 0, clicks: 1, modifiers: 0)
-        screen.frame(size, scale: 1, time: 0)
+        screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
     }
 
     private func shot(_ screen: Screen) throws -> Data {
@@ -94,24 +101,143 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual(try shot(screen), second)
     }
 
-    func testADisabledSliderDropsItsDrag() throws {
-        let screen = try open(#"["1h", "1d", "1w", "Never"]"#, modifier: ".padding(h: 14, v: 12).disabled(locked)", meta: "state locked = false")
-        drag(screen, [14, 201])
-        screen.show(["locked": .bool(true)])
-        screen.frame(size, scale: 1, time: 0)
-        release(screen, 201)
+    func testADisabledOrBusySliderDropsItsDrag() throws {
+        for modifier in ["disabled", "busy"] {
+            let screen = try open(#"["1h", "1d", "1w", "Never"]"#, modifier: ".padding(h: 14, v: 12).\(modifier)(locked)", meta: "state locked = false")
+            drag(screen, [14, 201])
+            screen.show(["locked": .bool(true)])
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertNil(thumb(screen, at: 0), modifier)
+            release(screen, 201)
+            XCTAssertEqual(picked, [], modifier)
+        }
+    }
+
+    func testAClickReportsItsStepOnceTheThumbHasSettled() throws {
+        let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
+        click(screen, 386)
         XCTAssertEqual(picked, [])
+        screen.frame(size, scale: 1, time: 0.1)
+        let moving = try XCTUnwrap(thumb(screen, at: 0.1))
+        XCTAssertGreaterThan(moving, 1)
+        XCTAssertLessThan(moving, 2.5)
+        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+        screen.frame(size, scale: 1, time: 0.36)
+        XCTAssertEqual(thumb(screen, at: 0.36), 3)
+        XCTAssertEqual(picked, [])
+        screen.frame(size, scale: 1, time: 0.42)
+        XCTAssertEqual(picked, ["3"])
+        XCTAssertNil(screen.painter.wake)
+    }
+
+    func testReducedMotionMovesTheThumbAtOnceAndReportsAsLate() throws {
+        let known = LoomStandardLibrary.reduceMotionOverride
+        defer { LoomStandardLibrary.reduceMotionOverride = known }
+        LoomStandardLibrary.reduceMotionOverride = true
+        let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
+        click(screen, 386)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(thumb(screen, at: 0), 3)
+        screen.frame(size, scale: 1, time: 0.41)
+        XCTAssertEqual(picked, [])
+        screen.frame(size, scale: 1, time: 0.42)
+        XCTAssertEqual(picked, ["3"])
+    }
+
+    func testOnlyAnEffectiveStepReplacesAPendingClick() throws {
+        for keyboard in [false, true] {
+            for up in [false, true] {
+                picked = []
+                let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
+                click(screen, 386)
+                screen.frame(size, scale: 1, time: 0.1)
+                if keyboard {
+                    screen.key("tab", modifiers: 0)
+                    XCTAssertTrue(screen.takes(up ? "right" : "left", modifiers: 0))
+                } else {
+                    screen.perform(try XCTUnwrap(screen.accessNodes().first), up ? .increment : .decrement, value: .nan, text: "")
+                }
+                XCTAssertEqual(picked, up ? [] : ["2"])
+                screen.frame(size, scale: 1, time: 1)
+                XCTAssertEqual(picked, [up ? "3" : "2"])
+            }
+        }
+    }
+
+    func testADisabledSliderDropsItsPendingClick() throws {
+        let screen = try open(#"["1h", "1d", "1w", "Never"]"#, modifier: ".padding(h: 14, v: 12).disabled(locked)", meta: "state locked = false")
+        click(screen, 386)
+        screen.show(["locked": .bool(true)])
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertNil(thumb(screen, at: 0.2))
+        screen.show(["locked": .bool(false)])
+        screen.frame(size, scale: 1, time: 0.3)
+        screen.frame(size, scale: 1, time: 0.5)
+        XCTAssertEqual(picked, [])
+    }
+
+    func testABusySliderReportsAnEarlierClickAndKeepsItsThumb() throws {
+        for busyAt in [0.2, 0.42] {
+            picked = []
+            let screen = try open(#"["1h", "1d", "1w", "Never"]"#, modifier: ".padding(h: 14, v: 12).busy(saving)", change: "saving = true; ", meta: "state saving = false")
+            click(screen, 386)
+            if busyAt < 0.42 { screen.show(["saving": .bool(true)]) }
+            for time in [busyAt, 0.42, 1] {
+                screen.frame(size, scale: 1, time: time)
+                XCTAssertEqual(screen.accessNodes().first?.value, "Never")
+                XCTAssertEqual(picked, time < 0.42 ? [] : ["3"])
+            }
+            screen.show(["step": .int(3), "saving": .bool(false)])
+            screen.frame(size, scale: 1, time: 1.1)
+            XCTAssertEqual(screen.accessNodes().first?.value, "Never")
+            screen.frame(size, scale: 1, time: 3)
+            XCTAssertEqual(picked, ["3"])
+        }
+    }
+
+    func testAClickTakenBackBeforeItsReportReportsNothing() throws {
+        let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
+        click(screen, 386)
+        XCTAssertNil(press(screen, 14))
+    }
+
+    func testEverySliderReportsItsOwnClickUnlessItIsGone() throws {
+        let document = try LoomCompiler.compile("""
+        state shown = true
+        VStack(spacing: 0) {
+            StepSlider(value: 0, steps: ["A", "B", "C"]).padding(h: 14, v: 12).fillWidth().onChange { emit("first", newValue) }
+            if shown { StepSlider(value: 0, steps: ["A", "B", "C"]).padding(h: 14, v: 12).fillWidth().onChange { emit("second", newValue) } }
+        }
+        """)
+        let size = CGSize(width: 400, height: 140), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        screen.emitted = { [unowned self] in picked.append("\($0) \($1.map(\.text).joined())"); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen, 386)
+        screen.frame(size, scale: 1, time: 0.1)
+        click(screen, 200, 117)
+        screen.frame(size, scale: 1, time: 0.45)
+        XCTAssertEqual(picked, ["first 2"])
+        screen.frame(size, scale: 1, time: 0.6)
+        XCTAssertEqual(picked, ["first 2", "second 1"])
+        click(screen, 386, 117)
+        screen.show(["shown": .bool(false)])
+        screen.frame(size, scale: 1, time: 0.8)
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(picked, ["first 2", "second 1"])
     }
 
     func testARefusedStepCanBePickedAgain() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#, change: "")
-        screen.clock.uptime = { 0 }
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(press(screen, 386), "3")
-        XCTAssertNil(press(screen, 386))
+        XCTAssertEqual(press(screen, 386), "3")
         XCTAssertEqual(press(screen, 14), "0")
         XCTAssertEqual(press(screen, 386), "3")
-        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.wake), 1, accuracy: 0.001)
+        XCTAssertEqual(screen.accessNodes().first?.value, "Never")
+        screen.frame(size, scale: 1, time: 3)
+        XCTAssertNil(screen.painter.wake)
+        XCTAssertEqual(screen.accessNodes().first?.value, "1h")
         XCTAssertEqual(press(screen, 386), "3")
     }
 
@@ -127,8 +253,6 @@ final class StepSliderTests: XCTestCase {
 
     func testScreenReadersHearTheStepUnderTheThumb() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#, change: "")
-        screen.clock.uptime = { 0 }
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(press(screen, 386), "3")
         screen.frame(size, scale: 1, time: 0.5)
         let node = try XCTUnwrap(screen.accessNodes().first)

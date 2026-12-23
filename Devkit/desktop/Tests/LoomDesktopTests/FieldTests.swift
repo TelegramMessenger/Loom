@@ -855,6 +855,39 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testAScreenReaderReadsTheEditMenuOfAnEmbeddedScreen() throws {
+        let (child, field) = try noteScreen("one two"), size = CGSize(width: 400, height: 460)
+        let window = try Screen(document: LoomCompiler.compile("ZStack(alignment: .topLeading) { Media(\"screen:child\").frame(width: 300, height: 400).margin(leading: 100, top: 50) }"),
+                                title: "", size: size, state: [:])
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        let page = try XCTUnwrap(window.accessNodes().first)
+        XCTAssertEqual(page.label, "Note")
+        field.edit.select(0..<3)
+        window.down(try point(child, field, on: 1), button: 1, clicks: 1, modifiers: 0)
+        let menu = try XCTUnwrap(child.openMenu), nodes = window.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), menu.rows.map { $0.command.title })
+        XCTAssertEqual(nodes.map(\.role), menu.rows.map { _ in .menuItem })
+        XCTAssertEqual(nodes.filter(\.enabled).map(\.label), ["Cut", "Copy", "Paste", "Delete", "Select All"])
+        XCTAssertEqual(nodes.first?.frame, menu.rows.first?.frame.offsetBy(dx: 100, dy: 50))
+        XCTAssertTrue(child.takes("down", modifiers: 0))
+        XCTAssertEqual(child.accessNodes().filter(\.focused).map(\.label), ["Cut"])
+        child.perform(page, .edit, value: .nan, text: "x")
+        XCTAssertEqual(field.edit.text, "one two")
+        for label in ["Undo", "Select All"] {
+            XCTAssertNotNil(child.openMenu)
+            let node = try XCTUnwrap(nodes.first { $0.label == label })
+            node.screen?.perform(node, .press, value: .nan, text: "")
+        }
+        XCTAssertNil(child.openMenu)
+        XCTAssertEqual(field.edit.selected, "one two")
+        XCTAssertEqual(window.accessNodes().map(\.label), ["Note"])
+        window.down(try point(child, field, on: 1), button: 1, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(child.openMenu)
+        window.confirm([.null, .string("Sure?")]) { _ in }
+        XCTAssertNil(child.openMenu)
+    }
+
     func testWrappedFieldEdgesUseOriginalTextOffsets() throws {
         try startTextSystem()
         let typesetter = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))

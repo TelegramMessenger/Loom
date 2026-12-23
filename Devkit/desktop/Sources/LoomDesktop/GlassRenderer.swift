@@ -93,7 +93,7 @@ final class GlassRenderer {
         var key = GlassKey(numbers: [spacing ?? -2, opacity], text: [])
         for m in members {
             key.numbers += [Double(m.rect.minX), Double(m.rect.minY), Double(m.rect.width), Double(m.rect.height)] + m.look.numbers
-            if let p = m.press { key.numbers += Self.glow(p) }
+            if let p = m.press { key.numbers += p.pictureNumbers }
             key.paths.append(m.path)
         }
         return draw(GlassCacheID(element: id, part: spacing == nil ? 0 : tier == 0 ? 1 : 3 + tier), key) {

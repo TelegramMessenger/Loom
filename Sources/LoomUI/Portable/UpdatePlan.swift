@@ -27,18 +27,6 @@ struct LoomUpdateScope {
     }
 }
 
-struct LoomUpdateChange: Equatable {
-    let isStructural: Bool
-    let grows: Bool
-    let duration: Double
-
-    init(_ result: UpdateResult, isForced: Bool, rowsChanged: Bool, fieldsChanged: Bool, holdsStill: Bool, requested: Double?, structuralDuration: Double) {
-        isStructural = !isForced && (!result.removed.isEmpty || rowsChanged || result.changed.contains { $0.dirty.contains(.children) })
-        grows = fieldsChanged && !isForced
-        duration = holdsStill ? 0 : requested ?? (result.animation > 0 ? result.animation : isStructural || grows ? structuralDuration : 0)
-    }
-}
-
 struct LoomUpdateDrawing {
     enum Reason: String, CaseIterable {
         case forced = "initial or forced"

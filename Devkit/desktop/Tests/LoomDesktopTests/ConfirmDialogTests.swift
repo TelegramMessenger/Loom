@@ -86,6 +86,20 @@ final class ConfirmDialogTests: XCTestCase {
         }
     }
 
+    func testAScreenReaderReadsTheQuestionAndAnswers() throws {
+        for (label, answer) in [("Cancel", "answer false"), ("OK", "answer true")] {
+            let screen = try open(question), dialog = try XCTUnwrap(screen.confirmation), nodes = screen.accessNodes()
+            XCTAssertEqual(nodes.map(\.role), [.text, .button, .button])
+            XCTAssertEqual(nodes.map(\.label), ["Delete, Delete 3 files?", "OK", "Cancel"])
+            XCTAssertEqual(nodes.map(\.focused), [false, true, false])
+            XCTAssertEqual(nodes.map(\.frame), [dialog.frame] + dialog.buttons.map(\.frame))
+            let button = try XCTUnwrap(nodes.first { $0.label == label })
+            for _ in 0..<2 { screen.perform(button, .press, value: .nan, text: "") }
+            XCTAssertNil(screen.confirmation)
+            XCTAssertEqual(delivered(), [answer])
+        }
+    }
+
     func testTheKeyboardAnswers() throws {
         for (key, answer) in [("enter", "answer true"), ("escape", "answer false")] {
             let screen = try open(question)

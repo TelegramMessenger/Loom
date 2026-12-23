@@ -126,6 +126,61 @@ mod tests {
     }
 
     #[test]
+    fn a_reused_host_id_ignores_the_previous_reduction() {
+        use super::super::{Done, apply, soft::reduced};
+        use crate::desktop::blur::SOURCE_SIDE;
+        use std::sync::Arc;
+
+        let _guard = exclusive();
+        reset();
+        let id = loom_image_create();
+        let index = id - 1;
+        let width = SOURCE_SIDE + 1;
+        let complete_reduction = || {
+            STORE.with_borrow_mut(|s| {
+                let media = &mut s.items[index as usize];
+                let image = Arc::clone(&media.pixels.as_ref().unwrap().image);
+                media.reducing = true;
+                let result = Done::Reduced(
+                    media.request(s.generation, index),
+                    Arc::downgrade(&image),
+                    reduced(&image, media.size),
+                );
+                (media.tick, image, result)
+            })
+        };
+        assert!(push(id, width, 1, &[10, 0, 0, 255].repeat(width as usize)));
+        let (previous_tick, previous_image, previous) = complete_reduction();
+        loom_image_close(id);
+        assert_eq!(loom_image_create(), id);
+        assert!(push(id, width, 1, &[20, 0, 0, 255].repeat(width as usize)));
+        let (current_tick, _, current) = complete_reduction();
+        assert_eq!(previous_tick, current_tick);
+
+        drop(apply(vec![previous]));
+        STORE.with_borrow(|s| {
+            let media = &s.items[index as usize];
+            assert!(
+                media.reducing,
+                "результат закрытого кадра снял флаг обработки нового кадра"
+            );
+            assert!(media.reduced.is_none());
+        });
+        drop(previous_image);
+
+        drop(apply(vec![current]));
+        STORE.with_borrow(|s| {
+            let media = &s.items[index as usize];
+            assert!(!media.reducing);
+            assert_eq!(
+                media.reduced.as_ref().unwrap().bytes().get(..4),
+                Some([0, 0, 20, 255].as_slice())
+            );
+        });
+        reset();
+    }
+
+    #[test]
     fn pixels_that_do_not_fill_the_size_are_refused() {
         let _guard = exclusive();
         reset();
