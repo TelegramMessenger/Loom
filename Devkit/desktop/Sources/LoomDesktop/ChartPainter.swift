@@ -66,8 +66,19 @@ extension Painter {
     }
 
     func chart(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let state = ChartState.of(e), options = state.options
+        let state = ChartState.of(e)
         guard bounds.width > 1, bounds.height > 1 else { return }
+        guard let fading = state.fading(at: time, still: reducesMotion || PressFades.areInstant) else { return chart(e, state, hovered: hovered, c, bounds) }
+        var old = c, new = c
+        old.alpha *= 1 - fading.progress
+        new.alpha *= fading.progress
+        chart(e, fading.picture, hovered: nil, old, bounds)
+        chart(e, state, hovered: hovered, new, bounds)
+        again(1.0 / 60)
+    }
+
+    private func chart(_ e: Element, _ state: ChartState, hovered: Element?, _ c: Canvas, _ bounds: CGRect) {
+        let options = state.options
         state.zoomOut = .zero
         state.tooltip = nil
         if !options.error.isEmpty {
@@ -225,8 +236,8 @@ extension Painter {
     }
 
     private func skeleton(_ options: ChartOptions, _ c: Canvas, _ bounds: CGRect) {
-        let base = tint(\.skeletonBase), shine = tint(\.skeletonShine)
-        let phase = options.animated ? time.truncatingRemainder(dividingBy: 1.35) / 1.35 * 2 - 0.5 : 0.5
+        let base = tint(\.skeletonBase), shine = tint(\.skeletonShine), animated = options.animated && !reducesMotion
+        let phase = animated ? time.truncatingRemainder(dividingBy: 1.35) / 1.35 * 2 - 0.5 : 0.5
         func bone(_ rect: CGRect, _ radius: Double) {
             func ink(_ x: CGFloat) -> Ink { base.mixed(shine, max(0, 1 - abs(Double(x / bounds.width) - phase) * 2)) }
             let from = rect.minX / bounds.width, to = rect.maxX / bounds.width
@@ -234,9 +245,9 @@ extension Painter {
             let stops = ([from] + bends + [to]).map { (at: Double(($0 - from) / (to - from)), ink: ink($0 * bounds.width)) }
             c.fill(rect, Radii(radius).clamped(rect.size), nil, gradient: Gradient(stops: stops, angle: 90))
         }
-        let layout = ChartSkeletonLayout(size: bounds.size, seriesCount: options.skeletonSeries, isDark: palette.isDark, animated: options.animated)
+        let layout = ChartSkeletonLayout(size: bounds.size, seriesCount: options.skeletonSeries, isDark: palette.isDark, animated: animated)
         layout.roundedRects(width: bounds.width, measureTextWidth: { type.line($0, Typesetter.chip, Ink(0, 0, 0)).size.width }) { bone($0, Double($1)) }
-        if options.animated { again(1.0 / 60) }
+        if animated { again(1.0 / 60) }
     }
 
     func chartPreview(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

@@ -1394,11 +1394,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case .none:
             return false
         case .closePie:
+            state.leave()
             state.show(nil)
             preview?.show(nil)
         case .zoomOut:
             runtime.performChartZoomOut(e)
         case let .openPie(zoom):
+            state.leave()
             state.show(zoom)
             preview?.show(zoom)
         case let .zoom(x, index):

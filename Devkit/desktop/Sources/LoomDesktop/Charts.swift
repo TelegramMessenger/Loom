@@ -135,6 +135,7 @@ final class ChartState {
     private var rendered = false
     private var jumps = false
     private var stepped = 0.0
+    private var leaving: (state: ChartState, fade: ChartFade)?
 
     static func of(_ e: Element) -> ChartState {
         let state = e.renderObject as? ChartState ?? ChartState()
@@ -164,6 +165,7 @@ final class ChartState {
         let previous = shownRange
         let change = ChartInteractiveModel(data: self.data, type: self.type, options: self.options, nextData: data, nextType: type, nextOptions: options,
                                            rendered: rendered, reduceMotion: reducesMotion, overrideIDs: &pickedSeries)
+        let previousPicture = change.reveal ? picture() : nil
         if change.changedData {
             pointer.clear()
             zoom = nil
@@ -175,6 +177,7 @@ final class ChartState {
         selection.configure(ChartRange.parse(s.chartRange, minRange: options.minRange), zoomed: options.zoomed, changedData: change.changedData)
         (self.data, self.type, self.options, givenRange, givenSeries) = (data, type, options, s.chartRange, s.chartVisible)
         mask = ChartInteractiveModel.visibility(givenSeries, overrideIDs: pickedSeries, series: data.series)
+        if let previousPicture { leaving = (previousPicture, ChartFade()) }
         change.configureMotion(&motion, previous: previous, target: range, pie: zoom != nil)
     }
 
@@ -195,6 +198,23 @@ final class ChartState {
         self.zoom = zoom
         drawn = nil
         smallKey = nil
+    }
+
+    private func picture() -> ChartState {
+        let picture = ChartState()
+        (picture.data, picture.type, picture.options, picture.mask, picture.zoom, picture.motion) = (data, type, options, mask, zoom, motion)
+        (picture.selection, picture.aim, picture.height, picture.drawn, picture.rendered) = (selection, aim, height, drawn, rendered)
+        return picture
+    }
+
+    func leave() { leaving = (picture(), ChartFade()) }
+
+    func fading(at time: Double, still: Bool) -> (picture: ChartState, progress: Double)? {
+        guard leaving != nil, ChartFade.runs(options, reduceMotion: still), let progress = leaving?.fade.progress(at: time), let picture = leaving?.state else {
+            leaving = nil
+            return nil
+        }
+        return (picture, progress)
     }
 
     func plot(_ size: CGSize) -> ChartPlot {
