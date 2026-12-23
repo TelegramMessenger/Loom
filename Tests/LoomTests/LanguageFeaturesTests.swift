@@ -70,6 +70,25 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testGenericFunctionsAcceptListLiteralsOfMixedTypes() throws {
+        let document = try compile("""
+        func ends<T>(items: [T]) -> [T] = [items[0], last(items)]
+        func total<T>(groups: [[T]]) -> int = sum(groups, group => count(group))
+        func names<T>(values: [string: T]) -> [string] = keys(values)
+        VStack {
+            Text(join(ends([1, 2, 2.5]), " to "))
+            Text(join(ends(["none", 3]), " to "))
+            Text(str(total([[1, 2.5], ["a"]])))
+            Text(join(names(["a": 1, "b": "two"]), " "))
+        }
+        """)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["1 to 2.5", "none to 3", "3", "a b"])
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        func add<T>(items: [T], item: T) -> [T] = items + [item]
+        Text(join(add([1, "two"], 3), " "))
+        """))
+    }
+
     func testDocumentFunctionsDoNotTakeTheTypeOfTheBuiltinTheyReplace() throws {
         let document = try compile("""
         func format(n) = n * 2

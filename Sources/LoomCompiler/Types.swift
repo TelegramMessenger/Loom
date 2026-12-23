@@ -323,7 +323,7 @@ extension Codegen {
     }
 
     func compatible(_ actual: LoomType, with expected: LoomType) -> Bool {
-        if actual == expected || canonical(actual) == canonical(expected) || actual == .unknown || [.named("value"), .named("any")].contains(expected) { return true }
+        if actual == expected || canonical(actual) == canonical(expected) || actual == .unknown || expected == .unknown || [.named("value"), .named("any")].contains(expected) { return true }
         switch (canonical(actual), canonical(expected)) {
         case (.named("int"), .named("double")), (.named("int"), .named("number")), (.named("double"), .named("number")): return true
         case let (.list(a), .list(b)), let (.optional(a), .optional(b)): return compatible(a, with: b)
