@@ -2,6 +2,7 @@
 import AppKit
 import AVFoundation
 import LoomCore
+import LoomCoreAnimation
 import XCTest
 @testable import LoomCore
 @testable import LoomUI
@@ -388,6 +389,22 @@ final class GPUIMirrorTests: XCTestCase {
         layer.masksToBounds = true
         record()
         XCTAssertEqual(sink.quads.map(\.shadow), [.init()])
+    }
+
+    func testAScrolledRingMovesWithItsRow() {
+        let row = box(0, 0, 100, 40)
+        let overlay = LoomGPUIOverlay()
+        row.addSublayer(overlay)
+        let bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
+        let model = LoomStrokeLayer(bounds: bounds, stroke: .init(rect: bounds.insetBy(dx: 2, dy: 2), width: 4), end: 1)
+        let paint = LoomLinearGradient(start: .zero, end: .init(x: 0, y: 1), colors: [color(red), color(blue)])
+        overlay.apply(model, paint: paint, scale: 2, rotation: .init(.rotation, .tween(0, 1), duration: 1), trim: nil, animated: false, view: nil)
+        var rings: [CGRect] { sink.items.compactMap { if case let .ring(ring) = $0 { return ring.rect } else { return nil } } }
+        record()
+        XCTAssertEqual(rings, [rect(0, 0, 40, 40)])
+        row.position.y += 30
+        record()
+        XCTAssertEqual(rings, [rect(0, 30, 40, 40)])
     }
 
     func testContentsGravity() throws {
