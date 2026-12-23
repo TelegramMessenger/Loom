@@ -80,6 +80,7 @@ void loom_path_close(void);
 void loom_path_dash(float length);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
+void loom_path_stroke_miter(uint32_t color, float width, uint32_t cap, uint32_t join, float miter);
 void loom_cursor(uint32_t kind);
 
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomGlassProgram;

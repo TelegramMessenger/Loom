@@ -254,9 +254,9 @@ impl Group {
                     let drawn = &drawn[*index];
                     let (kind, width) = match drawn.style {
                         PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0),
-                        PathStyleKey::Stroke { width, cap, join } => (2 + cap * 4 + join * 16, width),
+                        PathStyleKey::Stroke { width, cap, join, .. } => (2 + cap * 4 + join * 16, width),
                     };
-                    key.extend([3, kind, width, drawn.dash.len() as u32]);
+                    key.extend([3, kind, width, drawn.style.miter_bits(), drawn.dash.len() as u32]);
                     key.extend(drawn.dash.iter().map(|v| v.to_bits()));
                     place(bounds, &mut key);
                     key.push(drawn.steps.len() as u32);
@@ -348,11 +348,11 @@ impl Group {
                         PathStyleKey::Fill(even_odd) => {
                             map.fill_path(&path, &paint, if even_odd { FillRule::EvenOdd } else { FillRule::Winding }, view, mask);
                         }
-                        PathStyleKey::Stroke { width, cap, join } => {
+                        PathStyleKey::Stroke { width, cap, join, miter } => {
                             let dash = if drawn.dash.len() % 2 == 0 { drawn.dash.clone() } else { drawn.dash.repeat(2) };
                             let stroke = Stroke {
                                 width: f32::from_bits(width),
-                                miter_limit: super::MITER_LIMIT,
+                                miter_limit: f32::from_bits(miter),
                                 line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
                                 line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
                                 dash: StrokeDash::new(dash, 0.),

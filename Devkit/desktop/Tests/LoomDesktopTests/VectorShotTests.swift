@@ -45,6 +45,14 @@ final class VectorShotTests: XCTestCase {
         XCTAssertNotEqual(try shot("<rect x='10' y='10' width='80' height='80' fill='#0000ff'/>"), round)
     }
 
+    func testSvgMiterLimitChangesAnAcuteStrokeJoin() throws {
+        func angle(_ options: String) throws -> Data {
+            try shot("<path d='M10 85 L50 15 L90 85' fill='none' stroke='#000000' stroke-width='10' stroke-linejoin='miter' \(options)/>")
+        }
+        XCTAssertNotEqual(try angle("stroke-miterlimit='1'"), try angle("stroke-miterlimit='4'"))
+        XCTAssertEqual(try angle("stroke-miterlimit='1'"), try shot("<path d='M10 85 L50 15 L90 85' fill='none' stroke='#000000' stroke-width='10' stroke-linejoin='bevel'/>"))
+    }
+
     func testSvgDashOffsetRepeatsWithThePatternCycle() throws {
         func line(_ offset: Int) throws -> Data {
             try shot("<path d='M5 50 H95' fill='none' stroke='#000000' stroke-width='4' stroke-dasharray='12 6' stroke-dashoffset='\(offset)'/>")

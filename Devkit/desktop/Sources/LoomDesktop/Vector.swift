@@ -178,7 +178,7 @@ extension Canvas {
                 let pattern = (Int(n.dashStart)..<Int(n.dashStart + n.dashCount)).map { Double(c.dashes[$0]) }
                 for length in Canvas.dashes(pattern, phase: Double(n.dashOffset)) { loom_path_dash(Float(length * t.magnitude)) }
             }
-            if let stroke = paint(n.stroke, n.strokeOpacity) { loom_path_stroke(stroke.ink.packed, Float(Double(n.strokeWidth) * t.magnitude), UInt32(n.cap), UInt32(n.join)) }
+            if let stroke = paint(n.stroke, n.strokeOpacity) { loom_path_stroke_miter(stroke.ink.packed, Float(Double(n.strokeWidth) * t.magnitude), UInt32(n.cap), UInt32(n.join), n.miter) }
         }
     }
 

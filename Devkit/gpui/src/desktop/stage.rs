@@ -70,7 +70,13 @@ struct Outline {
 #[derive(Clone, Copy, PartialEq, Hash)]
 enum PathStyleKey {
     Fill(bool),
-    Stroke { width: u32, cap: u32, join: u32 },
+    Stroke { width: u32, cap: u32, join: u32, miter: u32 },
+}
+
+impl PathStyleKey {
+    fn miter_bits(self) -> u32 {
+        if let Self::Stroke { miter, .. } = self { miter } else { 0 }
+    }
 }
 
 struct CachedPath {
@@ -836,9 +842,9 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
         }
     }
     let path = open.then(|| path.build().ok()).flatten()?;
-    let width = if let PathStyleKey::Stroke { width, .. } = style { f32::from_bits(width) } else { 0. };
+    let (width, miter) = if let PathStyleKey::Stroke { width, miter, .. } = style { (f32::from_bits(width), f32::from_bits(miter)) } else { (0., 1.) };
     let bounds = extent(&s.steps, width / 2.);
-    let outline = Outline { path, bounds, area: bounds.dilate(px(MITER_LIMIT * width / 2. + 1.)), key };
+    let outline = Outline { path, bounds, area: bounds.dilate(px(miter.max(1.) * width / 2. + 1.)), key };
     if let Some(slot) = slot {
         if s.paths.is_empty() {
             s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
@@ -870,8 +876,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
     });
 }
 
-#[ffi_export]
-pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
+fn stroke(color: u32, width: f32, cap: u32, join: u32, miter: f32) {
     stage(|s| {
         if s.visible_clip(None).is_none() {
             s.clear_stops(s.stops.len());
@@ -881,9 +886,10 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
             line_width: finite(width).max(0.),
             line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
             line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
+            miter_limit: finite(miter).max(1.),
             ..Default::default()
         };
-        let style = PathStyleKey::Stroke { width: options.line_width.to_bits(), cap, join };
+        let style = PathStyleKey::Stroke { width: options.line_width.to_bits(), cap, join, miter: options.miter_limit.to_bits() };
         let path = (options.line_width > 0.).then(|| build(s, style, |dash| {
             let builder = PathBuilder::stroke(px(options.line_width)).with_style(PathStyle::Stroke(options));
             if dash.is_empty() { builder } else { builder.dash_array(dash) }
@@ -896,6 +902,16 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
             s.clear_stops(s.stops.len());
         }
     });
+}
+
+#[ffi_export]
+pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
+    stroke(color, width, cap, join, MITER_LIMIT);
+}
+
+#[ffi_export]
+pub fn loom_path_stroke_miter(color: u32, width: f32, cap: u32, join: u32, miter: f32) {
+    stroke(color, width, cap, join, miter);
 }
 
 #[ffi_export]
@@ -934,6 +950,11 @@ mod tests {
         stage.steps[1] = Step::Line(5., 0.);
         assert!(build(&mut stage, fill, &mut fill_builder).is_some());
         assert_eq!(rebuilt, 2);
+
+        let stroke = |miter: f32| PathStyleKey::Stroke { width: 1f32.to_bits(), cap: 0, join: 0, miter: miter.to_bits() };
+        assert!(build(&mut stage, stroke(4.), |_| PathBuilder::stroke(px(1.))).is_some());
+        assert!(build(&mut stage, stroke(4.), |_| panic!("identical stroke was built twice")).is_some());
+        assert!(build(&mut stage, stroke(1.), |_| PathBuilder::stroke(px(1.))).is_some());
     }
 
     #[test]
