@@ -439,7 +439,16 @@ extension LoomView {
                 return LoomAccessibilityInfo(role: role, label: explicitLabel, value: value, help: explicitHelp, enabled: enabled)
             }
             let t = explicitLabel.isEmpty ? text(of: e, parsed: parsedText) : explicitLabel
-            return LoomAccessibilityInfo(role: role, label: t, value: role == .staticText ? t : nil, help: explicitHelp, enabled: enabled)
+            let explicitValue = e.style.accessibilityValue
+            let value: Any?
+            if explicitValue == .null {
+                value = role == .staticText ? t : nil
+            } else if LoomView.isState(role) {
+                value = NSNumber(value: explicitValue.isTruthy ? 1 : 0)
+            } else {
+                value = explicitValue.text
+            }
+            return LoomAccessibilityInfo(role: role, label: t, value: value, help: explicitHelp, enabled: enabled)
         case .toggle:
             return LoomAccessibilityInfo(role: role, label: explicitLabel, value: NSNumber(value: e.style.value != 0 ? 1 : 0), help: explicitHelp, enabled: enabled)
         case .image where !e.style.checkmark.isEmpty:
@@ -451,7 +460,8 @@ extension LoomView {
             let options = LoomStepOption.read(e.style.steps).options
             let index = (e.renderObject as? StepSliderLayer)?.current ?? LoomStepSliderGeometry.index(of: e.style.value, count: options.count)
             let label = explicitLabel.isEmpty ? [options.first?.label, options.last?.label].compactMap { $0 }.joined(separator: " \u{2013} ") : explicitLabel
-            return LoomAccessibilityInfo(role: role, label: label, value: options.indices.contains(index) ? options[index].label : nil, help: explicitHelp, enabled: enabled)
+            let explicitValue = e.style.accessibilityValue
+            return LoomAccessibilityInfo(role: role, label: label, value: explicitValue != .null ? explicitValue.text : options.indices.contains(index) ? options[index].label : nil, help: explicitHelp, enabled: enabled)
         case .textField, .searchField:
             return LoomAccessibilityInfo(role: role, label: explicitLabel.isEmpty ? e.style.placeholder : explicitLabel, value: e.style.secure ? nil : e.style.text, help: explicitHelp, enabled: enabled)
         case .tokenField:
