@@ -223,6 +223,17 @@ final class ScrollTargetsTests: XCTestCase {
         XCTAssertEqual(b.scrollOffset.y, 0, accuracy: 0.5)
     }
 
+    func testScrollingAnotherScrollViewKeepsTheLegacyHold() throws {
+        let view = try twoScrollView()
+        let a = try XCTUnwrap(view.scrollElement(id: "a"))
+        let b = try XCTUnwrap(view.scrollElement(id: "b"))
+        view.setScrollPosition(try XCTUnwrap(view.scrollPosition()), updateImmediately: false)
+        view.scrollByUser(b, by: 5)
+        view.runtime.set("rowsA", rows(-9...30))
+        view.updateNow()
+        XCTAssertEqual(a.scrollOffset.y, 10 * 40, accuracy: 0.5)
+    }
+
     func testAHoldOnOneScrollViewLeavesTheFastPathsOfTheOtherOpen() throws {
         let view = try twoScrollView()
         let a = try XCTUnwrap(view.scrollElement(id: "a"))
