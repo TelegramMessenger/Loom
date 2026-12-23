@@ -64,6 +64,7 @@ public final class LayoutEngine {
     private var movesShifted = false
     private var movedElements: [Element] = []
     package var leftPlaces: [(element: Element, frame: CGRect)]?
+    package var leftOffsets: [(element: Element, offset: CGPoint)] = []
 
     public func recordMoves() {
         movesRecorded = true
@@ -952,6 +953,7 @@ public final class LayoutEngine {
             var y: CGFloat = e.contentInsetTop
             var w: CGFloat = 0
             let priorOffset = e.scrollOffset.y
+            if place, leftPlaces != nil { leftOffsets.append((e, e.scrollOffset)) }
             let bottom = place && inner.height.isFinite && e.anchorsBottom
             if bottom {
                 var total = e.contentInsetTop + e.contentInsetBottom
@@ -1004,6 +1006,7 @@ public final class LayoutEngine {
             var h: CGFloat = 0
             let mirrored = place && e.storedDirection & Element.directionRTL != 0
             let oldContentWidth = e.contentSize.width
+            if place, leftPlaces != nil { leftOffsets.append((e, e.scrollOffset)) }
             let keep = place && e.frame.width < previousWidth ? visibleReveal(in: e, width: previousWidth) : nil
             if mirrored {
                 var total: CGFloat = 0

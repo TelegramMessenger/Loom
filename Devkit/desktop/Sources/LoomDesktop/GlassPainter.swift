@@ -168,13 +168,14 @@ extension Painter {
                 }
                 collect(child, resting, factor)
             }
-            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy)), factor) }
+            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy + animations.scrolled.slide.y)), factor) }
         }
         if container.kind.isScroll {
-            let carried = animations.carried
-            animations.carried = animations.scrolled(container)
-            collect(container, Affine.translation(-Double(container.scrollOffset.x), -Double(container.scrollOffset.y)).then(c.place), c.pressFactor)
-            animations.carried = carried
+            let outer = animations.scrolled
+            if animations.enter(container) { again(1.0 / 60) }
+            let slide = animations.scrolled.slide
+            collect(container, Affine.translation(-Double(container.scrollOffset.x + slide.x), -Double(container.scrollOffset.y + slide.y)).then(c.place), c.pressFactor)
+            animations.scrolled = outer
         } else {
             collect(container, c.place, c.pressFactor)
         }

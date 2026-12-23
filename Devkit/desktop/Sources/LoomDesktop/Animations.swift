@@ -116,6 +116,8 @@ struct Tone: Blended {
 }
 
 private extension CGPoint {
+    static func + (a: CGPoint, b: CGPoint) -> CGPoint { CGPoint(x: a.x + b.x, y: a.y + b.y) }
+    static func - (a: CGPoint, b: CGPoint) -> CGPoint { CGPoint(x: a.x - b.x, y: a.y - b.y) }
     func isNear(_ p: CGPoint) -> Bool { abs(x - p.x) < 0.01 && abs(y - p.y) < 0.01 }
 }
 
@@ -397,6 +399,18 @@ private struct DesktopKeyframes {
 }
 
 final class Animations {
+    struct Scrolled {
+        var moved = false
+        var carry = CGPoint.zero
+        var slide = CGPoint.zero
+    }
+
+    private struct Slide {
+        weak var element: Element?
+        var track = Track(CGPoint.zero)
+        var paint = 0
+    }
+
     private final class Motion {
         weak var element: Element?
         let link: ElementLink
@@ -467,7 +481,10 @@ final class Animations {
     private var nextUpdate: (curve: LoomCurve, onlyMoves: Bool)?
     private var left: [ObjectIdentifier: (element: Element, frame: CGRect)] = [:]
     private var size = CGSize.zero
-    var carried = false
+    private var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
+    private var slides: [ObjectIdentifier: Slide] = [:]
+    private var carriers: Set<ObjectIdentifier> = []
+    var scrolled = Scrolled()
     weak var reordered: Element?
 
     init(_ document: Document) {
@@ -524,7 +541,13 @@ final class Animations {
         return timing.clock.time(at: outer)
     }
 
+    func shift(_ e: Element, carried: CGPoint, slid: CGPoint) {
+        let known = shifts[ObjectIdentifier(e)]
+        shifts[ObjectIdentifier(e)] = (e, carried + (known?.carried ?? .zero), slid + (known?.slid ?? .zero))
+    }
+
     func begin(at time: Double, size: CGSize, tracking: Bool) {
+        if !slides.isEmpty { slides = slides.filter { $0.value.element != nil } }
         if painted < motions.count { motions = motions.filter { $0.value.paint == paint } }
         if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
         painted = 0
@@ -535,21 +558,38 @@ final class Animations {
         self.size = size
         swap(&offsets, &lastOffsets)
         offsets.removeAll(keepingCapacity: true)
-        carried = false
+        scrolled = Scrolled()
         (update, nextUpdate) = (nextUpdate, nil)
         if lending { lending = !left.isEmpty || motions.values.contains { $0.lent } }
     }
 
     func end() {
-        (update, left) = (nil, [:])
+        (update, left, shifts, carriers) = (nil, [:], [:], [])
     }
 
     func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
 
-    func scrolled(_ e: Element) -> Bool {
+    func enter(_ e: Element) -> Bool {
         let id = ObjectIdentifier(e)
         offsets[id] = e.scrollOffset
-        return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
+        scrolled = Scrolled(moved: lastOffsets[id].map { $0 != e.scrollOffset } ?? false)
+        guard !shifts.isEmpty || !slides.isEmpty else { return false }
+        var slide = slides[id].flatMap { $0.element === e ? $0 : nil } ?? Slide(element: e)
+        let time = local(e, time)
+        if let shift = shifts[id] {
+            (scrolled.moved, scrolled.carry) = (false, shift.carried)
+            if slide.paint != paint {
+                slide.paint = paint
+                if shift.slid != .zero { slide.track = Track(slide.track.value(at: time) - shift.slid) }
+            }
+        }
+        scrolled.slide = slide.track.aim(.zero, still || tracking ? nil : update?.curve, at: time)
+        slides[id] = slide.track.running ? slide : nil
+        return slide.track.running
+    }
+
+    private func isCarried(_ e: Element) -> Bool {
+        sequence(first: e, next: \.parent).dropFirst().prefix { !$0.kind.isScroll }.contains { carriers.contains(ObjectIdentifier($0)) }
     }
 
     private func motion(of e: Element) -> Motion? {
@@ -628,9 +668,13 @@ final class Animations {
         let recolor = lands ? nil : s.colorCurve ?? dress
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
         let slides = reordered != nil && e.layoutParent === reordered
-        if slides || carried && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
-        let stays = motion.origin.isNear(look.frame.origin)
-        let hollow = motion.lent && stays && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
+        if slides || scrolled.moved && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
+        if scrolled.carry != .zero, !motion.origin.isNear(look.frame.origin), !isCarried(e) {
+            let carried = motion.center.target + scrolled.carry
+            motion.center.carry(to: carried.isNear(center) ? center : carried)
+            carriers.insert(ObjectIdentifier(e))
+        }
+        let hollow = motion.lent && motion.origin.isNear(look.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
         var out = look

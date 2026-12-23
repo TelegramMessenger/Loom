@@ -1043,6 +1043,189 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(stage.draw(2))
     }
 
+    private func scrolled(_ offset: CGFloat = 0, anchor: String = "", _ rows: String = "", foot: String = "", asked: Bool = false, in container: String = "List(spacing: 0)") throws -> (Stage, (Double, [Int]?) -> [String: CGFloat]) {
+        let stage = try Stage("""
+        \(asked ? "" : "meta structuralAnimation = 1")
+        state items = \(Array(1...30))
+        ZStack(alignment: .topLeading) { ScrollView\(anchor) { VStack(spacing: 0, alignment: .leading) {
+            \(container) { for item in items key item { Image("\\(item)").frame(width: 20, height: 20)\(rows) } }
+            \(foot)
+        } }.fillWidth().frame(height: 100).id("scroll") }.fillWidth().fillHeight()
+        """)
+        let draw = pictures(stage)
+        _ = draw(0, [:])
+        if offset > 0 { try XCTUnwrap(stage.find("scroll")).scrollOffset.y = offset }
+        XCTAssertNil(stage.draw(0.5))
+        return (stage, { time, items in
+            if asked, items != nil { stage.session.runtime.animateNextFlush(1) }
+            return draw(time, items.map { ["items": self.numbers($0)] } ?? [:]).mapValues(\.minY).filter { $0.value > -20 && $0.value < 100 }
+        })
+    }
+
+    private func check(_ drawn: [String: CGFloat], _ expected: [String: Double], _ message: String = "", line: UInt = #line) {
+        XCTAssertEqual(drawn.keys.sorted(), expected.keys.sorted(), message, line: line)
+        for (name, y) in expected { XCTAssertEqual(drawn[name] ?? .nan, y, accuracy: 0.02, "\(name) \(message)", line: line) }
+    }
+
+    func testRowsInViewStayWhenRowsAboveThemChange() throws {
+        let still = ["6": 0.0, "7": 20, "8": 40, "9": 60, "10": 80]
+        for (asked, rows, foot) in [(false, "", ""), (true, "", ""), (false, ".animation(duration: 2, curve: \"linear\")", ""), (false, "", "Rect().frame(height: 20)")] {
+            let (stage, draw) = try scrolled(100, rows, foot: foot, asked: asked)
+            for (time, items) in [(1.0, [91, 92] + Array(1...30)), (3, Array(3...30)), (5, Array(-200...30)), (7, Array(-200...5) + [93, 94] + Array(6...30))] {
+                check(draw(time, items), still, "\(time) \(rows)")
+                XCTAssertNil(stage.draw(time), "\(time) \(rows)")
+                check(draw(time + 0.5, nil), still, "\(time) \(rows)")
+            }
+        }
+    }
+
+    func testTilesInViewStayWhenAGridGetsRowsOrAViewAboveThem() throws {
+        let still = Dictionary(uniqueKeysWithValues: (10...24).map { ("\($0)", Double(($0 - 10) / 3 * 20)) })
+        for (head, items) in [("", [91, 92, 93] + Array(1...30)), ("if count(items) > 30 { Rect().frame(width: 20, height: 40) }; ", Array(1...33))] {
+            for asked in [false, true] {
+                let (stage, draw) = try scrolled(60, asked: asked, in: head + "LazyGrid(columns: 3, spacing: 0, rowSpacing: 0)")
+                check(draw(1, items), still, "\(head) \(asked)")
+                XCTAssertNotEqual(stage.find("scroll")?.scrollOffset.y, 60, "\(head) \(asked)")
+                XCTAssertNil(stage.draw(1), "\(head) \(asked)")
+                check(draw(1.5, nil), still, "\(head) \(asked)")
+            }
+        }
+    }
+
+    func testOnlyTheRowsBelowANewOneSlideWhenTheListAlsoGrowsAboveTheWindow() throws {
+        let (_, draw) = try scrolled(100), half = eased(0.5)
+        let items = [91, 92] + Array(1...7) + [93] + Array(8...30)
+        check(draw(1, items).filter { $0.key != "93" }, ["6": 0, "7": 20, "8": 40, "9": 60, "10": 80])
+        check(draw(1.5, nil).filter { $0.key != "93" }, ["6": 0, "7": 20, "8": 40 + 20 * half, "9": 60 + 20 * half, "10": 80 + 20 * half])
+        check(draw(2, nil), ["6": 0, "7": 20, "93": 40, "8": 60, "9": 80])
+    }
+
+    func testAListAtItsEndSlidesUpForANewRow() throws {
+        let half = eased(0.5)
+        for (asked, container) in [(false, "List(spacing: 0)"), (true, "List(spacing: 0)"), (false, "VStack(spacing: 0, alignment: .leading)")] {
+            let (stage, draw) = try scrolled(anchor: "(anchor: .bottom)", asked: asked, in: container)
+            check(draw(1, Array(1...31)), ["26": 0, "27": 20, "28": 40, "29": 60, "30": 80])
+            XCTAssertEqual(stage.find("scroll")?.scrollOffset.y, 520)
+            XCTAssertNotNil(stage.draw(1.25))
+            check(draw(1.5, nil), ["26": -20 * half, "27": 20 - 20 * half, "28": 40 - 20 * half, "29": 60 - 20 * half, "30": 80 - 20 * half, "31": 100 - 20 * half])
+            let shown = 20 * (1 - half)
+            check(draw(1.5, Array(1...32)), ["26": shown - 20, "27": shown, "28": shown + 20, "29": shown + 40, "30": shown + 60, "31": shown + 80])
+            check(draw(2.5, nil), ["28": 0, "29": 20, "30": 40, "31": 60, "32": 80])
+            XCTAssertNil(stage.draw(2.5))
+        }
+    }
+
+    func testTwoRowsBetweenTwoFramesSlideTheListByBoth() throws {
+        let (stage, draw) = try scrolled(anchor: "(anchor: .bottom)")
+        for last in [31, 32] {
+            stage.session.runtime.set("items", numbers(Array(1...last)))
+            _ = stage.session.layout(in: stage.size)
+        }
+        check(draw(1, nil), ["26": 0, "27": 20, "28": 40, "29": 60, "30": 80])
+        check(draw(2, nil), ["28": 0, "29": 20, "30": 40, "31": 60, "32": 80])
+    }
+
+    func testRowsThatComeInFollowTheOnesThatMoveUp() throws {
+        let (_, draw) = try scrolled(100), left = 40 * (1 - eased(0.5))
+        check(draw(1, [91, 92] + Array(1...7) + Array(10...30)), ["6": 0, "7": 20, "10": 80])
+        check(draw(1.5, nil), ["6": 0, "7": 20, "10": 40 + left, "11": 60 + left, "12": 80 + left].filter { $0.value < 100 })
+    }
+
+    func testAViewInAHeldRowMovesOnlyInsideIt() throws {
+        let stage = try listStage(1, """
+        state items = \(Array(1...30))
+        state low = false
+        ScrollView { List(spacing: 0) { for item in items key item { ZStack(alignment: .topLeading) { Image("\\(item)").frame(width: 20, height: 20).margin(top: low ? 4 : 0) }.frame(height: 24).fillWidth() } } }.fillWidth().fillHeight().id("scroll")
+        """), draw = pictures(stage)
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 120
+        XCTAssertEqual(draw(0.5, [:])["6"]?.minY, 0)
+        for (time, change, y) in [(1.0, ["items": numbers([91, 92] + Array(1...30)), "low": .bool(true)], 0.0), (1.5, [:], 4 * eased(0.5)), (2, [:], 4)] as [(Double, [String: Value], Double)] {
+            XCTAssertEqual(try XCTUnwrap(draw(time, change)["6"]).minY, y, accuracy: 0.02, "\(time)")
+        }
+    }
+
+    func testAListInAHeldRowKeepsItsOwnPlace() throws {
+        let stage = try listStage(1, """
+        state items = \(Array(1...30))
+        state inner = \(Array(1...10))
+        ScrollView { List(spacing: 0) { for item in items key item {
+            if item == 7 { ScrollView { List(spacing: 0) { for item in inner key item { Image("s\\(item)").frame(width: 20, height: 20) } } }.fillWidth().frame(height: 40).id("inner") } else { Image("\\(item)").frame(width: 20, height: 20) }
+        } } }.fillWidth().fillHeight().id("scroll")
+        """), draw = pictures(stage)
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 100
+        _ = draw(0.5, [:])
+        try XCTUnwrap(stage.find("inner")).scrollOffset.y = 160
+        XCTAssertEqual(draw(0.5, [:])["s9"]?.minY, 20)
+        for (time, change) in [(1.0, ["items": numbers([91, 92] + Array(1...30)), "inner": numbers(Array(3...10))]), (1.5, [:]), (2, [:])] as [(Double, [String: Value])] {
+            let drawn = draw(time, change)
+            XCTAssertEqual(try XCTUnwrap(drawn["s9"]).minY, 20, accuracy: 0.02, "\(time)")
+            XCTAssertEqual(try XCTUnwrap(drawn["s10"]).minY, 40, accuracy: 0.02, "\(time)")
+        }
+    }
+
+    func testAListAtItsEndStaysWhenAPageLandsAboveIt() throws {
+        let (stage, draw) = try scrolled(anchor: "(anchor: .bottom)")
+        let still = ["26": 0.0, "27": 20, "28": 40, "29": 60, "30": 80]
+        check(draw(1, Array(-200...30)), still)
+        XCTAssertNil(stage.draw(1))
+        for step in 1...9 { check(draw(1 + Double(step) / 10, nil), still) }
+    }
+
+    func testAListAtItsEndMakesRoomInTheMiddle() throws {
+        let (_, draw) = try scrolled(anchor: "(anchor: .bottom)"), half = eased(0.5)
+        check(draw(1, Array(1...28) + [91, 29, 30]).filter { $0.key != "91" }, ["26": 0, "27": 20, "28": 40, "29": 60, "30": 80])
+        check(draw(1.5, nil).filter { $0.key != "91" }, ["26": -20 * half, "27": 20 - 20 * half, "28": 40 - 20 * half, "29": 60, "30": 80])
+        check(draw(2, nil), ["27": 0, "28": 20, "91": 40, "29": 60, "30": 80])
+    }
+
+    func testAListThatLosesItsLastRowSlidesDown() throws {
+        let (_, draw) = try scrolled(500), half = eased(0.5)
+        check(draw(1, Array(1...29)).filter { $0.key != "25" }, ["26": 0, "27": 20, "28": 40, "29": 60])
+        check(draw(1.5, nil), ["25": -20 + 20 * half, "26": 20 * half, "27": 20 + 20 * half, "28": 40 + 20 * half, "29": 60 + 20 * half])
+        check(draw(2, nil), ["25": 0, "26": 20, "27": 40, "28": 60, "29": 80])
+    }
+
+    func testWhatFollowsAListStaysWithItsRows() throws {
+        let (stage, draw) = try scrolled(520, foot: "Image(\"foot\").frame(width: 20, height: 20)")
+        let still = ["27": 0.0, "28": 20, "29": 40, "30": 60, "foot": 80]
+        check(draw(1, [91, 92] + Array(1...30)), still)
+        XCTAssertNil(stage.draw(1))
+        check(draw(1.5, nil), still)
+    }
+
+    func testScrollingDuringASlideMovesTheRowsAlong() throws {
+        let (stage, draw) = try scrolled(anchor: "(anchor: .bottom)")
+        _ = draw(1, Array(1...31))
+        let scroll = try XCTUnwrap(stage.find("scroll")), left = 20 * (1 - eased(0.5))
+        scroll.scrollOffset.y -= 30
+        scroll.sticksToBottom = false
+        let drawn = draw(1.5, nil)
+        XCTAssertEqual(try XCTUnwrap(drawn["30"]), 60 + 30 + left, accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(drawn["26"]), -20 + 30 + left, accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(draw(2, nil)["26"]), 10, accuracy: 0.02)
+    }
+
+    func testAPinnedHeaderStaysDuringTheSlide() throws {
+        let (_, draw) = try scrolled(anchor: "(anchor: .bottom)", ".sticky(item == 1)")
+        for (time, items) in [(1.0, Array(1...31)), (1.5, nil), (2, nil)] as [(Double, [Int]?)] {
+            XCTAssertEqual(try XCTUnwrap(draw(time, items)["1"]), 0, accuracy: 0.02, "\(time)")
+        }
+    }
+
+    func testViewsOfAHorizontalListSlide() throws {
+        let stage = try Stage("""
+        meta structuralAnimation = 1
+        state items = \(Array(1...30))
+        ZStack(alignment: .topLeading) { ScrollView(.horizontal) { List(axis: .horizontal, spacing: 0) { for item in items key item { Image("\\(item)").frame(width: 20, height: 20) } } }.fillWidth().frame(height: 20).id("scroll") }.fillWidth().fillHeight()
+        """), draw = pictures(stage)
+        _ = draw(0, [:])
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.x = 200
+        XCTAssertEqual(draw(0.5, [:])["12"]?.minX, 20)
+        XCTAssertEqual(draw(1, ["items": numbers([91, 92] + Array(1...30))])["12"]?.minX, 20)
+        XCTAssertEqual(try XCTUnwrap(draw(1.5, [:])["12"]).minX, 20 + 40 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(draw(2, [:])["12"]?.minX, 60)
+    }
+
     private func shot(_ modifiers: String, _ steps: [String]) throws -> Data {
         let source = "state on = false\nRect().fill(on ? \"#0000ff\" : \"#ff0000\").frame(width: on ? 80 : 40, height: 40).opacity(on ? 0.5 : 1)\(modifiers).onTap { on = true }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])

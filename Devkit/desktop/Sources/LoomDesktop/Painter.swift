@@ -318,7 +318,7 @@ final class Painter {
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
         }
         defer {
-            for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas), visible) }
+            for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas, slid: animations.scrolled.slide.y), visible) }
         }
         guard usesBlend, e.children.contains(where: { look($0).cuts }) else {
             for (child, look) in shownChildren(e) { draw(child, look, canvas, visible) }
@@ -561,11 +561,14 @@ final class Painter {
                 let area = c.t.area(bounds)
                 func descend(_ clipped: Canvas, _ area: Area, source: Bool = false) {
                     var inner = clipped
-                    if scrolls { (inner.t, inner.viewport) = (clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native), c.place) }
-                    let carried = animations.carried
-                    if scrolls { animations.carried = animations.scrolled(e) }
+                    let outer = animations.scrolled
+                    if scrolls {
+                        if animations.enter(e) { again(1.0 / 60) }
+                        let slide = animations.scrolled.slide
+                        (inner.t, inner.viewport) = (clipped.t.moved(-(e.scrollOffset.x + slide.x).native, -(e.scrollOffset.y + slide.y).native), c.place)
+                    }
                     drawChildren(e, look, inner, bounds, radii, source ? area : visible.shared(area))
-                    animations.carried = carried
+                    animations.scrolled = outer
                 }
                 if e.kind == .scroll, look.bendsBottom, !e.isPager, blurDepth == 0,
                    let bend = ScrollBend(bounds.size, c, look.clips ? c.rounding(bounds, radii) : c.clips) {
@@ -749,6 +752,7 @@ final class Painter {
         session.onAnimatedUpdate = { [weak self] update in
             guard let self else { return }
             for place in update.places where wasShown(place.element) { animations.leave(place.element, place.frame) }
+            for scroll in update.scrolls { animations.shift(scroll.element, carried: scroll.carried, slid: scroll.slid) }
             animations.lend(update.curve, onlyMoves: update.onlyMoves)
         }
     }

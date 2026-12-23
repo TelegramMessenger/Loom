@@ -799,4 +799,28 @@ final class GlassTests: XCTestCase {
         screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true", "press false", "on true"])
     }
+
+    func testGlassInAScrolledRowSlidesWithItAndStaysUnderTheAnchor() throws {
+        for (container, group) in [("List", ""), ("List", ".glassGroup()"), ("VStack", ".glassGroup(spacing: 4)"), ("VStack", ".glassGroup()")] {
+            for (anchor, row, offset, items, slides) in [("(anchor: .bottom)", 28, nil, Array(1...31), true), ("(anchor: .bottom)", 28, nil, Array(-200...30), false), ("", 8, 100, [91, 92] + Array(1...30), false)] as [(String, Int, CGFloat?, [Int], Bool)] where container == "List" || offset == nil {
+                let screen = try screen("""
+                meta structuralAnimation = 1
+                state items = \(Array(1...30))
+                ZStack(alignment: .topLeading) { ScrollView\(anchor) { \(container)(spacing: 0) { for item in items key item { ZStack(alignment: .topLeading) { if item == \(row) { ZStack {}.frame(width: 40, height: 16).glass(radius: 4) } }.frame(height: 20).fillWidth() } } }.fillWidth().frame(height: 100).margin(top: 100)\(group) }.frame(width: 400, height: 300)
+                """)
+                if let offset { screen.runtime.root.children[0].scrollOffset.y = offset }
+                func place(_ now: Double) throws -> CGFloat {
+                    (time, programs) = (now, [])
+                    draw(screen)
+                    XCTAssertEqual(programs.count, 1, "\(anchor)\(group)")
+                    return bounds(try XCTUnwrap(programs.first)).minY
+                }
+                let y = try place(0.5), message = "\(container)\(anchor)\(group) \(items.count)"
+                screen.runtime.set("items", .list(items.map { .int($0) }))
+                XCTAssertEqual(try place(1), y, accuracy: 0.1, message)
+                XCTAssertEqual(try place(1.5), slides ? y - 20 * LoomCurve(kind: .timing("easeOut"), duration: 1, delay: 0).progress(at: 0.5) : y, accuracy: 1, message)
+                XCTAssertEqual(try place(2), slides ? y - 20 : y, accuracy: 0.1, message)
+            }
+        }
+    }
 }
