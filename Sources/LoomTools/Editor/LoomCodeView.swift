@@ -820,7 +820,7 @@ final class LoomCodeTextView: NSTextView {
 
     func insertLibraryImport(_ library: String, preserving selection: NSRange) -> NSRange {
         let edit = typing.libraryImport(library, preserving: selection)
-        apply(edit)
+        if let text = edit.text { insertText(text, replacementRange: edit.range ?? selection) }
         return edit.selection ?? selection
     }
 
