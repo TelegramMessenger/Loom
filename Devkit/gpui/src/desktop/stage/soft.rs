@@ -2531,6 +2531,24 @@ mod shots {
     }
 
     #[test]
+    fn a_faded_emoji_in_a_blur_fades_once() {
+        fn blurred(opacity: f32) {
+            quad(0., 0., 60., PAGE);
+            loom_blur_begin();
+            written(c"👋", opacity);
+            assert!(loom_blur_end(2.));
+        }
+        let [full, half] = [("emoji-full", (|| blurred(1.)) as fn()), ("emoji-half", || blurred(0.5))].map(|(name, scene)| shot(name, 60., scene));
+        assert!(gap(&full, &page()) > 40);
+        for ((full, half), page) in full.pixels().zip(half.pixels()).zip(page().pixels()) {
+            for ((full, half), page) in full.0.into_iter().zip(half.0).zip(page.0) {
+                let middle = (f32::from(full) + f32::from(page)) / 2.;
+                assert!((f32::from(half) - middle).abs() <= 3., "{half} {middle}");
+            }
+        }
+    }
+
+    #[test]
     fn an_emoji_casts_a_shadow_of_one_color() {
         fn lit() {
             quad(0., 0., 60., 0xffffffff);
