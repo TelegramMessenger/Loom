@@ -895,68 +895,34 @@ final class ChartLayer: LoomLayer {
     }
 
     private func renderPlot(plotRect pr: CGRect, offMain: Bool = false) {
-        let type = effectiveType
-        let series = data.series
-        guard !data.isEmpty, pr.width > 1, pr.height > 1 else {
+        let scale = max(1, contentsScale)
+        switch ChartPlotStep(replacing: &lastPlotKey, data: data, type: effectiveType, options: options, plotRect: pr, scale: scale,
+                             viewport: viewport, motion: motion, hoveredIndex: hoveredIndex, themeIdentity: theme.identity) {
+        case .keep:
+            return
+        case .clear:
             for s in seriesShapes { s.isHidden = true }
             for gradient in areaGradients { gradient.isHidden = true }
             for highlight in highlights { highlight.isHidden = true }
             invalidatePlot()
-            lastPlotKey = nil
             for l in pieLabelLayers { l.isHidden = true }
-            return
-        }
-
-        let scale = max(1, contentsScale)
-        let key = ChartPlotKey(
-            size: pr.size,
-            scale: scale,
-            type: type,
-            dualAxis: options.dualAxis,
-            style: options.style,
-            range: effectiveRange,
-            left: motion.left,
-            right: motion.right,
-            weights: motion.weights,
-            piePopStamp: ChartPlotKey.quantizedStamp(motion.piePop),
-            hoveredIndex: hoveredIndex,
-            themeIdentity: theme.identity,
-            dataCount: data.count,
-            seriesCount: series.count
-        )
-        guard key != lastPlotKey else { return }
-        lastPlotKey = key
-
-        if type == .pie {
+        case .pie:
             invalidatePlot()
             for gradient in areaGradients { gradient.isHidden = true }
             for highlight in highlights { highlight.isHidden = true }
             renderPiePlot(plotRect: pr, scale: scale)
             plotRedraws += 1
-            return
-        }
-
-        for label in pieLabelLayers { label.isHidden = true }
-        cachedPieSlices = []
-
-        let viewport = viewport
-        let plan = ChartPlotPresentationPlan(
-            data: data,
-            type: type,
-            size: pr.size,
-            scale: scale,
-            viewport: viewport,
-            weights: motion.weights,
-            hoveredIndex: hoveredIndex
-        )
-        let request = ChartPlotRequest(plan: plan, rect: pr, viewport: viewport)
-        if offMain {
-            plotState.queue(request)
-            drawPendingPlot()
-        } else {
-            invalidatePlot()
-            let geometry = plotState.isRendering ? ChartPlotGeometry() : plotGeometry
-            presentPlot(geometry.makePaths(plan.drawing), request: request)
+        case let .series(request):
+            for label in pieLabelLayers { label.isHidden = true }
+            cachedPieSlices = []
+            if offMain {
+                plotState.queue(request)
+                drawPendingPlot()
+            } else {
+                invalidatePlot()
+                let geometry = plotState.isRendering ? ChartPlotGeometry() : plotGeometry
+                presentPlot(geometry.makePaths(request.drawing), request: request)
+            }
         }
     }
 
