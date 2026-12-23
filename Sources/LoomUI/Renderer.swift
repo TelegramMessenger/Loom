@@ -41,6 +41,10 @@ struct LoomListRowCrossfade {
     let scrollShift: CGFloat
 }
 
+extension ImageLayer: LoomPostponableImage {
+    var showsPicture: Bool { contents != nil }
+}
+
 final class Renderer {
     var theme: LoomTheme {
         didSet {
@@ -330,41 +334,21 @@ final class Renderer {
     }
 
     static let imageResizePause = 0.25
-    private var postponedImages: [ImageLayer] = []
+    private let postponedImages = LoomPostponedImages<ImageLayer>(pause: Renderer.imageResizePause)
     private(set) var postponesImages = false
-    private var lastDistantResize = -CFTimeInterval.infinity
-    private var postponedImagesTimer: Timer?
 
     var imageResizeClock: () -> CFTimeInterval = CACurrentMediaTime
 
-    var distantImagesResize: Bool { imageResizeClock() - lastDistantResize < Renderer.imageResizePause }
+    var distantImagesResize: Bool { postponedImages.resizes(at: imageResizeClock()) }
 
     func postpone(_ image: ImageLayer) {
-        postponedImages.append(image)
+        postponedImages.add(image)
     }
 
     func loadPostponedImages() {
         guard !postponedImages.isEmpty else { return }
-        var images: [ImageLayer] = []
-        swap(&images, &postponedImages)
-        var distant: [(image: ImageLayer, key: ImageLayer.SourceKey)] = []
-        for image in images {
-            guard let postponed = image.postponed else { continue }
-            image.postponed = nil
-            if nearsViewport(image, margin: image.contents == nil ? createMargin : 0) {
-                loadPostponed(image)
-            } else {
-                if postponed.resized { lastDistantResize = imageResizeClock() }
-                distant.append((image, postponed.key))
-            }
-        }
-        guard !distant.isEmpty else { return }
-        guard distantImagesResize else { return distant.forEach { loadPostponed($0.image) } }
-        for (image, key) in distant {
-            image.postponed = (key, resized: false)
-            postponedImages.append(image)
-        }
-        schedulePostponedImages()
+        let wait = postponedImages.load(margin: createMargin, clock: imageResizeClock, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
+        if let wait { schedulePostponedImages(after: wait) }
     }
 
     func updatePostponedImages() {
@@ -378,48 +362,30 @@ final class Renderer {
         image.configure(e, theme: theme)
     }
 
-    private func schedulePostponedImages() {
-        guard postponedImagesTimer == nil else { return }
-        let wait = max(0.01, lastDistantResize + Renderer.imageResizePause - imageResizeClock())
+    private func schedulePostponedImages(after wait: Double) {
         let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
             guard let self else { return }
-            self.postponedImagesTimer = nil
-            if self.distantImagesResize { return self.schedulePostponedImages() }
+            if let wait = self.postponedImages.wake(clock: self.imageResizeClock) { return self.schedulePostponedImages(after: wait) }
             LoomFrameCommit.deliver { [weak self] in self?.updatePostponedImages() }
         }
         RunLoop.main.add(timer, forMode: .common)
-        postponedImagesTimer = timer
     }
 
-    private func nearsViewport(_ image: ImageLayer, margin: CGFloat) -> Bool {
-        var inner: CALayer = image
-        var outer = image.superlayer
-        while let layer = outer, layer !== root {
-            if let scroll = layer as? ScrollLayer, let e = scroll.owner {
-                let presented = scroll.presentedRect(offset: e.scrollOffset, size: scroll.bounds.size)
-                guard inner.convert(inner.bounds, to: scroll.content).intersects(presented.insetBy(dx: -margin, dy: -margin)) else { return false }
-                inner = scroll
-            }
-            outer = layer.superlayer
-        }
-        return outer == nil || inner.convert(inner.bounds, to: root).intersects(root.bounds.insetBy(dx: -margin, dy: -margin))
+    private func nearsViewport(_ image: CALayer, margin: CGFloat) -> Bool {
+        LoomImageVisibility.isNear(image, root: root, margin: margin, parent: { $0.superlayer }, placement: { inner, outer in
+            if outer === root { return (root.bounds, inner.convert(inner.bounds, to: root)) }
+            guard let scroll = outer as? ScrollLayer, let e = scroll.owner else { return nil }
+            return (scroll.presentedRect(offset: e.scrollOffset, size: scroll.bounds.size), inner.convert(inner.bounds, to: scroll.content))
+        })
     }
 
     private func updateImagePriorities() {
         for image in pendingImages.allObjects {
-            guard let owner = image.owner, let frame = layerFrameInRoot(owner) else {
+            guard let owner = image.owner, let frame = layerFrameInRoot(owner),
+                  image.updateViewportPriority(LoomImageVisibility.isVisible(frame, of: owner, in: root.bounds, clip: layerFrameInRoot)) else {
                 pendingImages.remove(image)
                 continue
             }
-            var viewport = root.bounds
-            var parent = owner.layoutParent
-            while frame.intersects(viewport), let ancestor = parent {
-                if ancestor.kind == .scroll || ancestor.kind == .hscroll, let clip = layerFrameInRoot(ancestor) {
-                    viewport = viewport.intersection(clip)
-                }
-                parent = ancestor.layoutParent
-            }
-            if !image.updateViewportPriority(frame.intersects(viewport)) { pendingImages.remove(image) }
         }
         hasPendingImagePriorities = pendingImages.count > 0
     }
