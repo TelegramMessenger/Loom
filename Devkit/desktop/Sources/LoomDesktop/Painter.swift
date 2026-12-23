@@ -1133,7 +1133,7 @@ final class Painter {
         let face = Face(family: Palette.monospaced, size: 24, weight: Palette.weight("medium"))
         let ink = palette.ink(.token(e.style.disabled ? "secondary" : "text"), "text")
         for (index, cell) in FieldLayout(e, type, field: active, texts: texts).cells.enumerated() {
-            let current = active != nil && !e.style.disabled && index == min(digits.count, max(1, e.style.columns) - 1)
+            let current = !e.style.disabled && index == active.map { min($0.edit.caret, Field.limit(e) - 1) }
             c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: current ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             guard digits.indices.contains(index) else { continue }
             let block = type.line(String(digits[index]), face, ink)

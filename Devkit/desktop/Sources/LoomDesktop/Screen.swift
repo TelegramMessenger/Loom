@@ -952,8 +952,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let field = painter.field {
                 settle(field)
                 pressedWord = clicks == 2 ? field.edit.word(at: character(e, field, under: p)) : nil
-                selecting = clicks < 3
-                if let pressedWord {
+                selecting = clicks < 3 && e.kind != .codeField
+                if e.kind == .codeField {
+                    field.place(spot(e, field, p))
+                } else if let pressedWord {
                     field.edit.select(pressedWord)
                 } else if clicks > 2 {
                     field.edit.select(0..<field.edit.length)
@@ -1852,9 +1854,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func save(_ field: Field) {
-        let before = field.element.map { painter.texts.text($0).count } ?? 0
+        let before = field.synced.count
         guard let e = field.element, let text = field.unsaved() else { return }
-        if e.kind == .codeField || !e.style.secretField.isEmpty { return keep(e, text, kind: text.count < before ? "delete" : "type") }
+        if e.kind == .codeField || !e.style.secretField.isEmpty {
+            keep(e, text, kind: text.count < before ? "delete" : "type")
+            if e.kind == .codeField, text.count >= before { submit(e, text) }
+            return
+        }
         if let key = FieldTexts.key(e) {
             painter.texts[key] = text
             typed?(key, text, field.edit.caret)
@@ -1879,7 +1885,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let change: [String: Value] = e.style.secretField.isEmpty ? ["code": .string(text), "kind": .string(kind)] : ["kind": .string(kind), "length": .int(text.utf16.count)]
             runtime.perform(action: action, on: e, arguments: [.record(LoomRecord(change))])
         }
-        if e.kind == .codeField, kind != "delete", text.count >= Field.limit(e) { submit(e, text) }
     }
 
     private func submit(_ e: Element, _ text: String) {
@@ -2092,6 +2097,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if kind == 4, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
         takeBoundText(field)
+        if kind == 0, e.kind == .codeField, range == nil, field.edit.marked == nil, !text.isEmpty { return typeCode(text, into: field, element: e) }
         edited(field) { edit in
             switch kind {
             case 0, 4:
@@ -2145,8 +2151,37 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         field.edit.replace(0..<field.edit.length, with: code)
         _ = field.unsaved()
         keep(e, code, kind: "paste")
+        submit(e, code)
         refresh(field)
         onFieldSync?(field, false)
+    }
+
+    private func typeCode(_ text: String, into field: Field, element e: Element) {
+        guard !e.style.disabled, !isBusy(e) else { return }
+        for digit in text.compactMap(\.wholeNumberValue) where (0...9).contains(digit) {
+            let filled = field.edit.selection, cell = min(filled.lowerBound, Field.limit(e) - 1)
+            field.edit.replace(cell..<max(filled.upperBound, min(cell + 1, field.edit.length)), with: String(digit))
+            _ = field.unsaved()
+            keep(e, field.edit.text, kind: "type")
+            if cell == Field.limit(e) - 1 { submit(e, field.edit.text) }
+        }
+        refresh(field)
+        onFieldSync?(field, false)
+    }
+
+    private func moveInCode(_ name: String, _ field: Field, _ e: Element) -> Bool {
+        let edit = field.edit, cell = min(edit.caret, Field.limit(e) - 1)
+        switch name {
+        case "left": edited(field) { $0.place(edit.before(cell)) }
+        case "right": edited(field) { $0.place(edit.after(cell)) }
+        case "backspace" where edit.selection.isEmpty && cell < edit.length:
+            edited(field) {
+                $0.replace(cell..<cell + 1, with: "")
+                if cell < $0.length { $0.place($0.before(cell)) }
+            }
+        default: return false
+        }
+        return true
     }
 
     static var copy: (String) -> Bool = { text in
@@ -2227,6 +2262,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             edited(field) { if ["backspace", "escape"].contains(name) { $0.cancel() } else { $0.unmark() } }
             if ["backspace", "escape"].contains(name) { return }
         }
+        if e.kind == .codeField, moveInCode(name, field, e) { return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
         func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }

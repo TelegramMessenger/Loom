@@ -572,6 +572,67 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["changed"])
     }
 
+    func testAnInputMethodCommitReplacesTheMarkedDigitOfACode() throws {
+        for text in ["1", ""] {
+            let screen = try open("""
+            state code = ""
+            VStack { CodeField(count: 4, code: $code).id("input") }
+            """)
+            let session = UInt32(try focus(screen))
+            screen.edit(1, session: session, range: nil, text: "1", selected: nil)
+            XCTAssertNotNil(screen.painter.field?.edit.marked)
+            screen.edit(0, session: session, range: nil, text: text, selected: nil)
+            XCTAssertEqual(screen.painter.field?.edit.text, text)
+            XCTAssertNil(screen.painter.field?.edit.marked)
+        }
+    }
+
+    func testDigitsFillTheFocusedCellOfACode() throws {
+        let screen = try open("""
+        state code = ""
+        VStack {
+            CodeField(count: 4, code: $code).id("input")
+                .onChange { emit("changed", newValue.code, newValue.kind) }.onTap { emit("submit", code) }
+        }
+        """)
+        var events: [[String]] = []
+        screen.emitted = { events.append([$0] + $1.map(\.text)); return true }
+        let session = UInt32(try focus(screen))
+        func after(_ keys: () -> Void) -> [[String]] {
+            events = []
+            keys()
+            return events
+        }
+        func type(_ text: String) { screen.edit(0, session: session, range: nil, text: text, selected: nil) }
+        XCTAssertEqual(after { type("1"); type("٢") }, [["changed", "1", "type"], ["changed", "12", "type"]])
+        XCTAssertEqual(after { screen.key("left", modifiers: 0); type("3") }, [["changed", "13", "type"]])
+        XCTAssertEqual(after { type("4"); type("5") }, [["changed", "134", "type"], ["changed", "1345", "type"], ["submit", "1345"]])
+        XCTAssertEqual(after { screen.key("left", modifiers: 0); type("6") }, [["changed", "1365", "type"]])
+        XCTAssertEqual(after { type("7") }, [["changed", "1367", "type"], ["submit", "1367"]])
+        let second = try XCTUnwrap(screen.caret(session, 1..<1))
+        for clicks in 1...2 { screen.down(CGPoint(x: second.midX, y: second.midY), button: 0, clicks: clicks, modifiers: 0) }
+        screen.move(CGPoint(x: second.midX + 96, y: second.midY), held: true)
+        XCTAssertEqual(after { type("8") }, [["changed", "1867", "type"]])
+        XCTAssertEqual(after { screen.key("backspace", modifiers: 0); type("9") }, [["changed", "187", "delete"], ["changed", "197", "type"]])
+        screen.key("a", modifiers: 16)
+        XCTAssertEqual(after { type("x") }, [])
+        XCTAssertEqual(after { type("2") }, [["changed", "2", "type"]])
+    }
+
+    func testTheFocusedCellOfACodeIsFramed() throws {
+        func shot(_ steps: String...) throws -> Data {
+            let document = try LoomCompiler.compile("state code = \"123\"\nVStack { CodeField(count: 4, code: $code) }")
+            let screen = try Screen(document: document, title: "", size: CGSize(width: 220, height: 40), state: [:])
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            XCTAssertTrue(try Desktop.run(screen, Options(["code.loom"] + steps + ["--shot", file.path])))
+            return try Data(contentsOf: file)
+        }
+        let cells = try [35, 85, 135, 185].map { try shot("--click", "\($0),20") }
+        XCTAssertEqual(Set(cells).count, 4)
+        XCTAssertEqual(try shot("--click", "185,20", "--key", "left"), cells[2])
+    }
+
     func testSecretCodePasteKeepsDigitsOutOfTheChangeRecord() throws {
         let screen = try open("""
         VStack {
