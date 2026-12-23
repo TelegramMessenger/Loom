@@ -184,10 +184,12 @@ final class ChartRendererTests: XCTestCase {
             XCTAssertTrue(hovered.allSatisfy { $0.highlight != nil })
             XCTAssertEqual(hovered.map(\.highlight), builtFromScratch.map(\.highlight))
 
-            let missingIndex = try XCTUnwrap(data.x.indices.first { index in !buckets.contains { $0.index == index } })
-            let missing = geometry.makePaths(input(missingIndex))
-            XCTAssertTrue(missing.allSatisfy { $0.highlight == nil })
-            XCTAssertTrue(zip(original, missing).allSatisfy { $0.path === $1.path })
+            let mergedIndex = try XCTUnwrap(data.x.indices.first { index in !buckets.contains { $0.index == index } })
+            let bucket = try XCTUnwrap(buckets.first { data.x[mergedIndex] <= $0.x })
+            let merged = geometry.makePaths(input(mergedIndex))
+            XCTAssertTrue(merged.allSatisfy { $0.highlight != nil })
+            XCTAssertEqual(merged.map(\.highlight), geometry.makePaths(input(bucket.index)).map(\.highlight))
+            XCTAssertTrue(zip(original, merged).allSatisfy { $0.path === $1.path })
 
             let zoomed = geometry.makePaths(input(nil, range: 0.25...0.75))
             XCTAssertFalse(try XCTUnwrap(zoomed.first?.path) === XCTUnwrap(original.first?.path))
@@ -223,7 +225,8 @@ final class ChartRendererTests: XCTestCase {
                                                  maxBuckets: columns, stepInterval: data.stepInterval)
             let active = data.series.indices.filter { input.weights[$0] > 0.005 }
             var rects: [Int: CGRect] = [:]
-            for bucket in buckets where bucket.index == input.hoveredIndex {
+            let hovered = input.hoveredIndex.map { data.x[$0] }
+            for bucket in buckets where hovered.map({ $0 > bucket.x - bucket.width && $0 <= bucket.x }) == true {
                 let left = mapX(bucket.x - bucket.width)
                 let width = max(1, mapX(bucket.x) - left)
                 let gap: CGFloat = width > 4 ? 1 : 0
