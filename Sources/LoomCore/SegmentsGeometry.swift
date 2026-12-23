@@ -87,6 +87,8 @@ public enum LoomSegmentsGeometry {
         return tint != .null
     }
 
+    static func isDark(_ backdrop: Value) -> Bool { recordField(backdrop, "appearance")?.text == "dark" }
+
     public static func glass(_ v: Value) -> Value {
         var fields: [String: Value] = [:]
         if case let .record(r) = v { fields = r.dictionary }

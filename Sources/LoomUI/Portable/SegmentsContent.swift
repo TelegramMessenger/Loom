@@ -27,10 +27,6 @@ struct LoomSegmentsContent<Ink: Equatable> {
         names.contains { !$0.isEmpty } ? names : []
     }
 
-    static func tintAlpha(tinted: Bool, dark: Bool) -> CGFloat {
-        tinted ? 0.15 : dark ? 0.1 : 0.075
-    }
-
     mutating func forgetDecorations() {
         icons = []
         options = .null

@@ -342,6 +342,42 @@ final class SegmentsTests: XCTestCase {
         XCTAssertEqual(taps, 1)
     }
 
+    private func pill(_ modifiers: String, _ color: String) throws {
+        let blank = "Segments(titles: [\" \", \" \"], selected: "
+        let drawn = "Rect().fill(\(color)).frame(width: 68, height: 34).cornerRadius(17).offset(x: 3, y: 3)"
+        let expected = try shot("ZStack(alignment: .topLeading) { \(blank)-1)\(modifiers) \(drawn) }")
+        XCTAssertEqual(try shot("ZStack(alignment: .topLeading) { \(blank)0)\(modifiers) }"), expected, modifiers)
+        XCTAssertNotEqual(try shot("ZStack(alignment: .topLeading) { \(blank)-1)\(modifiers) }"), expected, modifiers)
+    }
+
+    func testThePillIsATranslucentLayerOfTheTitleColor() throws {
+        GlassSetting.requested = .flat
+        defer { GlassSetting.requested = nil }
+        try pill("", "\"text@0.075\"")
+        try pill(".glass()", "\"text@0.075\"")
+        try pill(".glass(appearance: \"dark\")", "\"white@0.1\"")
+        try pill(".glass(tint: .accent)", "\"white@0.15\"")
+    }
+
+    func testTitlesOnTintedGlassAreWhite() throws {
+        GlassSetting.requested = .flat
+        defer { GlassSetting.requested = nil }
+        func shown(_ titles: String, _ modifiers: String) throws -> Data {
+            try shot("ZStack(alignment: .topLeading) { Segments(titles: [\"\(titles)\", \" \"], selected: -1)\(modifiers) }")
+        }
+        let blank = try shown(" ", ".glass(tint: .white, tintAlpha: 1, appearance: \"light\")")
+        XCTAssertEqual(try shown(" ", ".glass(tint: [1, 1, 1], tintAlpha: 1, appearance: \"light\")"), blank)
+        XCTAssertNotEqual(try shown("One", ".glass(appearance: \"dark\")"), try shown(" ", ".glass(appearance: \"dark\")"))
+        XCTAssertEqual(try shown("One", ".glass(tint: .accent).color(.red)"), try shown("One", ".glass(tint: .accent)"))
+    }
+
+    func testAGlassControlIsACapsule() throws {
+        let (screen, segments) = try open("ZStack { Segments(titles: [\"One\", \"Two\"], selected: 0).glass(appearance: \"dark\") }")
+        XCTAssertEqual(try XCTUnwrap(GlassLook.of(segments, screen.type.palette, keyWindow: true, pressed: false)).radius, 999)
+        XCTAssertEqual(segments.glassBackdrop.fields?["appearance"]?.text, "dark")
+        XCTAssertEqual(try open("ZStack { Segments(titles: [\"One\"], selected: 0) }").segments.glassBackdrop, .null)
+    }
+
     func testADisabledControlIsDimmed() throws {
         let segments = "ZStack { Segments(titles: [\"Off\", \"On\"], selected: 1)"
         let dimmed = try shot(segments + ".disabled(true) }")

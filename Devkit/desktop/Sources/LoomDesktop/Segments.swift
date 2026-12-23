@@ -124,6 +124,10 @@ struct SegmentsLayout {
     }
 }
 
+extension Element {
+    var glassBackdrop: Value { kind == .segments && style.backdrop != .null ? LoomSegmentsGeometry.glass(style.backdrop) : style.backdrop }
+}
+
 extension Painter {
     func strip(_ e: Element) -> SegmentStrip {
         let id = ObjectIdentifier(e)
@@ -178,8 +182,7 @@ extension Painter {
 
     func segments(_ e: Element, _ c: Canvas) {
         let s = e.style, layout = segmentsLayout(e)
-        let clear = s.background == nil && s.desktopBackdrop == .null
-        c.fill(layout.rect, Radii(Double(layout.rect.height) / 2), palette.ink(s.background, clear ? "surface" : "card"))
+        if s.background != nil || s.backdrop == .null { c.fill(layout.rect, Radii(Double(layout.rect.height) / 2), palette.ink(s.background, "surface")) }
         guard layout.limit > 0 else { return titles(e, layout, c) }
         c.clipping(layout.rect, Radii(Double(layout.rect.height) / 2)) { titles(e, layout, $0) }
     }
@@ -187,12 +190,10 @@ extension Painter {
     private func titles(_ e: Element, _ layout: SegmentsLayout, _ c: Canvas) {
         let s = e.style, scale = CGFloat(tilts.scale), shown = layout.slots.isEmpty ? nil : strip(e).pill(at: clock.now)
         if shown?.moves == true { again(1.0 / 60) }
-        if let pill = shown.map({ layout.pill(at: $0.place) }) {
-            c.shadow(pill, radius: Double(pill.height) / 2, dx: 0, dy: 1, blur: 3, Ink(0, 0, 0, 0.12))
-            c.fill(pill, Radii(Double(pill.height) / 2), palette.ink(.token("card"), "card"))
-        }
+        let inks = LoomSegmentsInks(backdrop: s.backdrop, darkTheme: palette.isDark)
+        let ink = inks.isWhite ? Ink(1, 1, 1) : palette.ink(.token("text"), "text")
+        if let pill = shown.map({ layout.pill(at: $0.place) }) { c.fill(pill, Radii(Double(pill.height) / 2), ink.opaque(Double(inks.pillAlpha))) }
         for (index, (label, slot)) in zip(layout.labels, layout.slots).enumerated() {
-            let ink = index == shown.map({ Int($0.place.rounded()) }) ? palette.ink(s.tint, "accent") : palette.ink(e.effectiveForeground, "text")
             let icons = layout.icons[index], shape = layout.shape, size = shape.labelSizes[index]
             let frame = shape.labelFrame(size: size, slot: slot, scale: scale), text = shape.textFrame(size: label.size, label: size, scale: scale)
             let top = layout.rect.minY + frame.minY

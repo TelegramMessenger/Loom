@@ -50,12 +50,9 @@ final class SegmentsContentTests: XCTestCase {
         XCTAssertEqual(tabs.update(to: same, index: 0, selected: 0, isTracking: true).tracking, .continues)
     }
 
-    func testIconsAndTint() {
+    func testControlsWithoutIconsKeepNone() {
         XCTAssertEqual(Content.icons([[], []]), [])
         XCTAssertEqual(Content.icons([[], ["star"]]), [[], ["star"]])
-        XCTAssertEqual(Content.tintAlpha(tinted: true, dark: true), 0.15)
-        XCTAssertEqual(Content.tintAlpha(tinted: false, dark: true), 0.1)
-        XCTAssertEqual(Content.tintAlpha(tinted: false, dark: false), 0.075)
     }
 
     func testAnIconLoadsOncePerScaleAndDropsLateImages() throws {
