@@ -2451,7 +2451,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return copy(text)
     }
 
-    static let keys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
+    static let editKeys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
+    static let keys = editKeys + "bdefghijklmnopqrstuwy0123456789".map(String.init)
     private static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
@@ -2497,11 +2498,38 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         handles(handler) && [.textField, .searchField].contains(e.kind) ? LoomFocusTraversal.fieldId(e) : nil
     }
 
+    private func offersKey(_ name: String, in field: Element?, send: Bool = false, modifiers: UInt32) -> Bool {
+        if let id = field.flatMap({ documentID($0, "fieldKey") }),
+           offers("fieldKey", [.string(name), .string(id), .bool(send), Self.modifiers(modifiers)]) { return true }
+        return handles("key") && offers("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)])
+    }
+
     private func documentTakes(_ name: String, typedInto e: Element, modifiers: UInt32) -> Bool? {
-        guard name != "space", let key = name == "tab" ? name : Self.documented[name], let id = documentID(e, "fieldKey") else { return nil }
-        let send = name == "enter" && modifiers & 5 == 0
-        return offers("fieldKey", [.string(key), .string(id), .bool(send), Self.modifiers(modifiers)])
-            || handles("key") && offers("key", [.string(key), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)])
+        guard name != "space", let key = name == "tab" ? name : Self.documented[name], documentID(e, "fieldKey") != nil else { return nil }
+        return offersKey(key, in: e, send: name == "enter" && modifiers & 5 == 0, modifiers: modifiers)
+    }
+
+    private var keyboardChild: Screen? {
+        painter.field == nil && painter.timeEntry == nil && focused == nil ? nested.values.first(where: \.holdsKeyboard) ?? hoveredChild : nil
+    }
+
+    private var keepsShortcuts: Bool {
+        painter.menu != nil || painter.hostMenu != nil || painter.field?.edit.marked != nil || nested.values.contains(where: \.keepsShortcuts)
+    }
+
+    func takesShortcut(_ name: String, modifiers: UInt32) -> Bool {
+        guard modifiers & 30 == 18, LoomKeyNames.shortcut(0, characters: name, modifiers: .control) != nil, !keepsShortcuts else { return false }
+        if editing ? ["a", "c", "x", "z"].contains(name) : name == "c" && selectedText != nil { return false }
+        if let child = keyboardChild, child.takesShortcut(name, modifiers: modifiers) { return true }
+        var names = [name]
+        if modifiers & 1 == 0 {
+            if name == "f" { names = ["search", name] }
+            if "rt0123456789".contains(name) { names = ["cmd" + name.uppercased(), name] }
+        }
+        guard names.contains(where: { offersKey($0, in: painter.field?.element, modifiers: modifiers) }) else { return false }
+        hideTooltips()
+        loom_host_redraw()
+        return true
     }
 
     private func documentTakes(_ text: String, pastedInto e: Element) -> Bool? {
@@ -2558,8 +2586,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if name == "escape", cancelReorder() { return true }
         if name == "escape", painter.menu == nil, closeSwipes() { return true }
         if operate(name) { return true }
-        if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
-        guard let name = Self.documented[name] else { return false }
+        if let child = keyboardChild, child.takes(name, modifiers: modifiers) { return true }
+        guard let name = name == "tab" && document.functions.contains("ui.pass") ? name : Self.documented[name] else { return false }
         hideTooltips()
         loom_host_redraw()
         passed = false
@@ -2589,7 +2617,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if name == "escape" { focus(nil) } else if name == "tab" || entry.element.map(isBusy) != true { entry.key(name, back: extending) }
             return
         }
-        if painter.field == nil, focused == nil, let child = nested.values.first(where: \.holdsKeyboard) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
+        if let child = keyboardChild { return child.key(name, modifiers: modifiers) }
         let addsLine = name == "enter" && modifiers & 5 != 0 && painter.field?.element.map { Field.multiline($0) && !$0.style.secure } == true
         if !addsLine, let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let taken = documentTakes(name, typedInto: e, modifiers: modifiers) {
