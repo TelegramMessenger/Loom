@@ -41,6 +41,17 @@ final class AnimationTests: XCTestCase {
         try Stage("\(state)\nZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers).id(\"box\") }.fillWidth().fillHeight()")
     }
 
+    #if !os(Android)
+    func testOnlyConicGradientsScheduleAngleKeyframes() throws {
+        let frames = ".keyframes(startAngle: [0, 3], duration: 1)"
+        let stage = try box(##".gradient(type: "conic", colors: ["#ffffff", "#000000"])"## + frames)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        XCTAssertNil(try stage.paint(3.1).wake)
+        XCTAssertNil(try box(##".gradient(colors: ["#ffffff", "#000000"])"## + frames).paint(2).wake)
+        XCTAssertNil(try box(frames).paint(2).wake)
+    }
+    #endif
+
     func testSingleColorGradientFramesWakeAndReturnToModel() throws {
         let stage = try box(##".gradient(colors: ["#ffffff"]).keyframes(gradientColors: [["#ff0000"], ["#0000ff"]], duration: 1, curve: "linear")"##)
         let first = try stage.paint(2)

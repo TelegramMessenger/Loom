@@ -133,6 +133,7 @@ struct Shown {
     var dividerInk: Ink?
     var gradientColors: [Ink]?
     var gradientStops: [Double]?
+    var gradientAngle: Double?
 }
 
 private struct KeyframeFill {
@@ -184,6 +185,7 @@ private struct DesktopKeyframes {
     let fill: KeyframeFill?
     let gradientColors: GradientTrack<ColorRef?>?
     let gradientStops: GradientTrack<Double>?
+    let gradientAngle: LoomKeyframeTrack?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double) {
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
@@ -191,6 +193,9 @@ private struct DesktopKeyframes {
             return colors.count == 1 ? colors + colors : colors
         }
         gradientStops = GradientTrack<Double>(k, name: "gradientStops") { list in list.map { $0.asDouble ?? 0 } }
+        gradientAngle = k.values["startAngle"].flatMap { values in
+            values.count >= 2 ? LoomKeyframeTrack(values, in: k, named: "startAngle") : nil
+        }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
         var start = (k.since ?? now) + k.delay
@@ -211,14 +216,19 @@ private struct DesktopKeyframes {
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }
         guard let u = scrub ?? clock.progress(at: now) else { return false }
-        if gradientColors != nil || gradientStops != nil,
-           let count = e.style.gradient.fields?["colors"]?.asList?.count, count > 0 {
+        if gradientColors != nil || gradientStops != nil || gradientAngle != nil,
+           let gradient = e.style.gradient.fields, let count = gradient["colors"]?.asList?.count, count > 0 {
+            #if !os(Android)
+            if let angle = gradientAngle?.value(at: u), angle.isFinite, gradient["type"]?.asString == "conic" {
+                look.gradientAngle = angle
+            }
+            #endif
             look.gradientColors = gradientColors?.sample(u, count: max(2, count)) { a, b, t in
                 palette.ink(a, "clear").mixedPremultiplied(palette.ink(b, "clear"), t)
             }
             look.gradientStops = gradientStops?.sample(u, count: max(2, count)) { a, b, t in a + (b - a) * t }
         }
-        guard fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil else { return false }
+        guard fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value

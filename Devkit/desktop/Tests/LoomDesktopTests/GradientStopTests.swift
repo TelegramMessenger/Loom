@@ -100,6 +100,17 @@ final class GradientStopTests: XCTestCase {
         }
     }
 
+    func testConicKeyframesPreserveTurnsAndOverrideEndPoint() throws {
+        let base = ##"gradient(type: "conic", colors: ["#ff0000", "#00ff00", "#0000ff"], center: [0.25, 0.5]"##
+        let animated = base + ##", end: [0.75, 0.5]).keyframes(startAngle: [0, 6.283185307179586, 0], times: [0, 0.25, 1], duration: 1, curve: "linear")"##
+        let quarter = try shot(base + ", startAngle: 1.5707963267948966)")
+        let reverse = try shot(base + ", startAngle: 4.71238898038469)")
+        XCTAssertNotEqual(quarter, reverse)
+        XCTAssertEqual(try shot(animated + ".scrub(by: 0.0625)"), quarter)
+        XCTAssertEqual(try shot(animated + ".scrub(by: 0.4375)"), reverse)
+        XCTAssertEqual(try shot(animated + ".scrub(by: 0.25)"), try shot(base + ")"))
+    }
+
     func testConicStartsAtTheGivenAngleAroundItsCenter() throws {
         let colors = "colors: [\"#ff0000\", \"#00ff00\", \"#0000ff\"], locations: [0, 0.25, 1]"
         let conic = "gradient(type: \"conic\", \(colors)"

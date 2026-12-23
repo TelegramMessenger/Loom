@@ -638,10 +638,10 @@ final class Painter {
             }
             let center = unit("center") ?? unit("start") ?? CGPoint(x: 0.5, y: 0.5)
             let angle: Double
-            if g["startAngle"] == nil, let end = unit("end") {
+            if shown?.gradientAngle == nil, g["startAngle"] == nil, let end = unit("end") {
                 angle = atan2(Double(end.y - center.y), Double(end.x - center.x))
             } else {
-                let a = g["startAngle"]?.asDouble ?? 0
+                let a = shown?.gradientAngle ?? g["startAngle"]?.asDouble ?? 0
                 angle = a.isFinite && a.truncatingRemainder(dividingBy: 2 * .pi) != 0 ? atan2(sin(a), cos(a)) : 0
             }
             return Gradient(stops: zip(places, inks).map { ($0, $1) }, angle: angle, conic: center)
