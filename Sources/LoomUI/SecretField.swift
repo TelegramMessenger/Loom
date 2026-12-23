@@ -23,19 +23,22 @@ extension LoomSecretField {
 
 extension LoomView {
     public func bindSecretField(_ name: String, _ field: LoomSecretField) {
-        secretFields[name] = field
+        let previous = secretFields.updateValue(field, forKey: name)
         for (id, control) in natives {
             guard let input = control as? LoomSecretInput, let e = renderer.controls[id], e.style.secretField == name else { continue }
+            previous?.detach(input)
             field.attach(input, in: self)
         }
         for (id, input) in fallbackSecrets {
             guard let e = renderer.controls[id], e.style.secretField == name else { continue }
+            previous?.detach(input)
             field.attach(input, in: self)
         }
         for (_, e) in renderer.controls where e.kind == .codeField && e.style.secretField == name {
             guard let cells = e.renderObject as? CodeFieldLayer else { continue }
             cells.view = self
-            field.attach(cells)
+            previous?.detach(cells)
+            cells.configure(e, theme: renderer.theme)
         }
     }
 
