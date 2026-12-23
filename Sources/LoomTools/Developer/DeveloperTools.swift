@@ -476,8 +476,8 @@ final class LoomDeveloperSession {
             let element = try existing(id, "tap")
             if element.kind == .segments { throw LoomToolError("cannot tap #\(id): it is a Segments control, and a tap does not say which segment; use select(\"\(id)\", index)") }
             if let problem = view.automationTapProblem(element) { throw LoomToolError("cannot tap #\(id): \(problem)\(duplicates(id))") }
-            let point = args.named["x"].flatMap { x in args.named["y"].map { CGPoint(x: x.asDouble ?? 0, y: $0.asDouble ?? 0) } }
-            guard view.automationTap(element, at: point) else { throw LoomToolError("cannot tap #\(id)") }
+            let location = try coordinates(args)
+            guard view.automationTap(element, at: location) else { throw LoomToolError("cannot tap #\(id)") }
         case "type":
             try args.validate(2)
             let id = try args.string(0)
@@ -493,8 +493,8 @@ final class LoomDeveloperSession {
             let id = try args.string(0)
             let element = try existing(id, "open the menu of")
             if let hidden = view.automationHiddenReason(element) { throw LoomToolError("cannot open the menu of #\(id): \(hidden)") }
-            let point = args.named["x"].flatMap { x in args.named["y"].map { CGPoint(x: x.asDouble ?? 0, y: $0.asDouble ?? 0) } }
-            guard view.automationMenu(element, at: point) else { throw LoomToolError("cannot open the menu of #\(id): neither it nor a view around it has .onMenu { … }") }
+            let location = try coordinates(args)
+            guard view.automationMenu(element, at: location) else { throw LoomToolError("cannot open the menu of #\(id): neither it nor a view around it has .onMenu { … }") }
         case "focus":
             try args.validate(1)
             let id = try args.string(0)
@@ -605,6 +605,14 @@ final class LoomDeveloperSession {
         guard let value else { return nil }
         guard let list = value.asList else { throw LoomToolError("args must be a list") }
         return list
+    }
+
+    private func coordinates(_ args: FixtureArgs) throws -> CGPoint? {
+        guard args.named["x"] != nil || args.named["y"] != nil else { return nil }
+        guard let x = args.named["x"]?.asDouble, let y = args.named["y"]?.asDouble, x.isFinite, y.isFinite else {
+            throw LoomToolError("\(args.name) takes x and y together, as numbers: \(args.name)(\"id\", x: 30, y: 10)")
+        }
+        return CGPoint(x: x, y: y)
     }
 
     private func existing(_ id: String, _ verb: String) throws -> Element {
