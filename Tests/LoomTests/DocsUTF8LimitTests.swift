@@ -68,6 +68,14 @@ final class DocsUTF8LimitTests: XCTestCase {
         }
     }
 
+    func testDocsSearchKeepsSynonymsOfWordsThatAreStemmed() {
+        for (query, synonym) in [("spacing", "padding"), ("morning", "every"), ("texted", "message")] {
+            let terms = LoomDocText.queryTerms(query).map(\.text)
+            XCTAssertTrue(terms.contains(LoomDocText.stem(synonym)), query)
+        }
+        XCTAssertFalse(LoomDocText.queryTerms("text").map(\.text).contains("message"))
+    }
+
     func testEmbeddedGrepResultsFitTheAdvertisedByteLimit() throws {
         let output = try XCTUnwrap(LoomDocs.lookup("grep to"))
         XCTAssertLessThanOrEqual(output.utf8.count, 4000)
