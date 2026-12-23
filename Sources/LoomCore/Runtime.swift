@@ -5036,9 +5036,9 @@ public final class LoomRuntime {
         return exprs[Int(x)]
     }
 
-    private func eager(_ items: [Value], _ node: Node) -> [Value] {
+    private func eager(_ items: [Value], _ node: Node, holding rows: Int = 0) -> [Value] {
         guard trust < .app else { return items }
-        let room = max(0, maximumElements - liveElements) / (1 + node.children.count)
+        let room = rows + max(0, maximumElements - liveElements) / (1 + node.children.count)
         guard items.count > room else { return items }
         if exceeded == nil { exceeded = "more than \(maximumElements) elements" }
         return Array(items.prefix(room))
@@ -6743,7 +6743,7 @@ public final class LoomRuntime {
         guard !e.isLazy, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node) else { return false }
         guard e.children.count == batch.oldCount, maximumElements == LoomRuntimeLimits.elements || !batch.structural else { return false }
         guard case let .list(items) = structuralValue(e, node, .items) else { return false }
-        if trust < .app && items.count > eager(items, node).count { return false }
+        if trust < .app && items.count > eager(items, node, holding: e.children.count).count { return false }
 
         let base = Int(node.locals)
         let itemSlot = base
@@ -7926,7 +7926,7 @@ public final class LoomRuntime {
     private func reconcile(_ e: Element, node: Node, changed: SlotSet, localsChanged: Bool,
                            updatedItems: [Value]? = nil, previous: [Value]? = nil, edit: LazyEdit? = nil) {
         let updated = updatedItems ?? forEachItems(e, node: node)
-        let items = e.isLazy ? updated : eager(updated, node)
+        let items = e.isLazy ? updated : eager(updated, node, holding: e.children.count)
         if e.isLazy {
             if let previous = previous, reconcileLazyEdit(e, node: node, items: items, previous: previous, changed: changed, localsChanged: localsChanged, precomputed: edit) { return }
             let refreshHints = updatedItems != nil && rowHeightInputsChanged(e, node: node, changed: changed, localsChanged: localsChanged)
