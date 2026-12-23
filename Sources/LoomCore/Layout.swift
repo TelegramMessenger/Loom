@@ -2197,21 +2197,22 @@ public final class LayoutEngine {
         let scale = -0.5 * estimate
         let bias = 0.5 * estimate + Double(spacing)
         let heights = st.rowHeights
-        var running = 0.0
+        var firstCollapsed: Int?
+        var running = Double(st.listBase)
         for index in 0..<n {
-            let height = Double(heights[index])
+            let rawHeight = heights[index]
+            let height = Double(rawHeight)
             extent = (height >= 0.25 ? 1.0 : -1.0) * scale + bias + height
             offsets[index] = CGFloat(running)
             running += extent
-        }
-        let base = st.listBase
-        if base != 0 {
-            for index in 0..<n { offsets[index] += base }
+            if firstCollapsed == nil && rawHeight < 0.25 && LayoutEngine.measured(rawHeight) {
+                firstCollapsed = index
+            }
         }
         let total = offsets[n - 1] + CGFloat(extent) - spacing
         swap(&offsets, &st.rowOffsets)
         c.totalHeight = total
-        if let first = st.rowHeights.firstIndex(where: { $0 < 0.25 && LayoutEngine.measured($0) }) {
+        if let first = firstCollapsed {
             reflow(c, from: first, startY: st.rowOffsets[first], through: n - 1, spacing: spacing)
         }
     }

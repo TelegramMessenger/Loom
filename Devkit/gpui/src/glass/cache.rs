@@ -2,7 +2,7 @@ use gpui::{EffectContents, EffectImage, EffectTexture};
 use std::{collections::HashMap, rc::Rc};
 
 pub const MAX_ENTRIES: usize = 128;
-pub const MAX_COST: u64 = 256 << 20;
+pub const MAX_COST: u64 = 64 << 20;
 
 pub struct Fresh {
     pub id: u64,

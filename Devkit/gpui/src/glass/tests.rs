@@ -633,3 +633,45 @@ fn programs_from_swift_decode() {
     }
     assert!(seen > 0);
 }
+
+#[test]
+fn commit_evicts_oldest_entries_above_max_cost() {
+    use super::cache::{Fresh, MAX_COST};
+    use gpui::{EffectFormat, EffectTexture};
+
+    assert_eq!(MAX_COST, 64 << 20);
+    let make_fresh = |id: u64, cost: u64| Fresh {
+        id,
+        definition: Box::new([id as u8]),
+        dependencies: Vec::new(),
+        dependency_slots: Vec::new(),
+        texture_bytes: 0,
+        step_count: 0,
+        cost,
+        image: Rc::new(EffectImage {
+            texture: EffectTexture {
+                size: [1, 1],
+                format: EffectFormat::Rgba8Unorm,
+                mip_levels: 1,
+            },
+            contents: EffectContents::Pixels(vec![id as u8]),
+        }),
+    };
+    let texture = EffectTexture {
+        size: [1, 1],
+        format: EffectFormat::Rgba8Unorm,
+        mip_levels: 1,
+    };
+    let mut cache = Cache::default();
+    let mut fresh = vec![make_fresh(1, 24 << 20)];
+    cache.commit(&[], &mut fresh);
+    fresh.push(make_fresh(2, 24 << 20));
+    cache.commit(&[], &mut fresh);
+    fresh.push(make_fresh(3, 24 << 20));
+    cache.commit(&[], &mut fresh);
+
+    assert_eq!(cache.totals(), (2, 48 << 20));
+    assert!(cache.find_pixels(1, texture, &[1], &[1]).is_none());
+    assert!(cache.find_pixels(2, texture, &[2], &[2]).is_some());
+    assert!(cache.find_pixels(3, texture, &[3], &[3]).is_some());
+}

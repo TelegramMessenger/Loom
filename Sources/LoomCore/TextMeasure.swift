@@ -80,6 +80,31 @@ public enum LoomTextMeasure {
                         width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
     }
 
+    package struct MeasureCache<Key: Hashable, Measurement> {
+        private var values: [Key: Measurement] = [:]
+        private var ring: [Key] = []
+        private var next = 0
+        let limit: Int
+
+        package init(limit: Int) {
+            precondition(limit > 0)
+            self.limit = limit
+        }
+
+        package subscript(key: Key) -> Measurement? { values[key] }
+
+        package mutating func insert(_ value: Measurement, for key: Key) {
+            guard values.updateValue(value, forKey: key) == nil else { return }
+            if ring.count < limit {
+                ring.append(key)
+            } else {
+                values.removeValue(forKey: ring[next])
+                ring[next] = key
+                next = (next + 1) % limit
+            }
+        }
+    }
+
     #if canImport(AppKit) && canImport(CoreText)
     public struct FontKey: Hashable {
         public var size: CGFloat
@@ -126,34 +151,11 @@ public enum LoomTextMeasure {
 
     public typealias HostFont = (_ size: CGFloat, _ weight: LoomFontWeight) -> LoomFont
     static let lock = NSLock()
-    static var fonts: [FontKey: LoomFont] = [:]
-    static var frames: [MeasureKey: Value] = [:]
-    static var containers: [MeasureKey: Value] = [:]
-    package struct MeasureCache<Key: Hashable, Measurement> {
-        private var values: [Key: Measurement] = [:]
-        private var ring: [Key] = []
-        private var next = 0
-        let limit: Int
-
-        package init(limit: Int) {
-            precondition(limit > 0)
-            self.limit = limit
-        }
-
-        package subscript(key: Key) -> Measurement? { values[key] }
-
-        package mutating func insert(_ value: Measurement, for key: Key) {
-            guard values.updateValue(value, forKey: key) == nil else { return }
-            if ring.count < limit {
-                ring.append(key)
-            } else {
-                values.removeValue(forKey: ring[next])
-                ring[next] = key
-                next = (next + 1) % limit
-            }
-        }
-    }
-
+    static let cacheLimit = 512
+    static let fontCacheLimit = 128
+    static var fonts = MeasureCache<FontKey, LoomFont>(limit: fontCacheLimit)
+    static var frames = MeasureCache<MeasureKey, Value>(limit: cacheLimit)
+    static var containers = MeasureCache<MeasureKey, Value>(limit: cacheLimit)
     static var sizes = MeasureCache<MeasureKey, [Double]>(limit: cacheLimit)
     static var hostFont: HostFont?
     static var hostDigitFont: HostFont?
@@ -164,13 +166,12 @@ public enum LoomTextMeasure {
         hostFont = provider
         hostDigitFont = digits
         revision += 1
-        fonts.removeAll()
-        frames.removeAll(keepingCapacity: true)
-        containers.removeAll(keepingCapacity: true)
+        fonts = MeasureCache(limit: fontCacheLimit)
+        frames = MeasureCache(limit: cacheLimit)
+        containers = MeasureCache(limit: cacheLimit)
         sizes = MeasureCache(limit: cacheLimit)
         lock.unlock()
     }
-    static let cacheLimit = 512
 
     public static func fontKey(_ value: Value) -> FontKey {
         var key = FontKey(size: 13, weight: "regular", design: "", monospaced: false, digits: false)
@@ -240,8 +241,7 @@ public enum LoomTextMeasure {
         if !key.features.isEmpty { made = made.featured(key.features, size: key.size) }
         lock.lock()
         if revision == resolvedRevision {
-            if fonts.count > 64 { fonts.removeAll() }
-            fonts[key] = made
+            fonts.insert(made, for: key)
         }
         lock.unlock()
         return made
@@ -279,8 +279,7 @@ public enum LoomTextMeasure {
         let value: Value = .list([.double(size.width), .double(size.height)])
         lock.lock()
         if version == revision, text.utf8.count <= 1024 {
-            if containers.count >= cacheLimit { containers.removeAll(keepingCapacity: true) }
-            containers[key] = value
+            containers.insert(value, for: key)
         }
         lock.unlock()
         return value
@@ -320,8 +319,7 @@ public enum LoomTextMeasure {
         })
         lock.lock()
         if cacheable, version == revision, shaped.lines.count <= 8 {
-            if frames.count >= cacheLimit { frames.removeAll(keepingCapacity: true) }
-            frames[key] = result
+            frames.insert(result, for: key)
         }
         lock.unlock()
         return result

@@ -16,7 +16,7 @@ final class LoomSlantedFaces {
     static let limit = 64
 
     private let lock = NSLock()
-    private var faces: [ObjectIdentifier: (upright: LoomFont, slanted: LoomFont)] = [:]
+    private var faces = LoomTextMeasure.MeasureCache<ObjectIdentifier, (upright: LoomFont, slanted: LoomFont)>(limit: LoomSlantedFaces.limit)
 
     func slanted(_ font: LoomFont, make: () -> LoomFont) -> LoomFont {
         let key = ObjectIdentifier(font)
@@ -27,8 +27,7 @@ final class LoomSlantedFaces {
         let made = make()
         lock.lock()
         defer { lock.unlock() }
-        if faces.count >= Self.limit { faces.removeAll() }
-        faces[key] = (font, made)
+        faces.insert((font, made), for: key)
         return made
     }
 }
@@ -40,7 +39,7 @@ final class LoomKeptFaces {
     static let attempts = 10
 
     private let lock = NSLock()
-    private var fonts: [String: LoomFont] = [:]
+    private var fonts = LoomTextMeasure.MeasureCache<String, LoomFont>(limit: LoomKeptFaces.limit)
 
     func resolve(_ make: () -> LoomFont?) -> LoomFont? {
         for attempt in 0..<Self.attempts {
@@ -50,8 +49,7 @@ final class LoomKeptFaces {
             lock.lock()
             defer { lock.unlock() }
             if attempt > 0 || fonts[face] == nil {
-                if fonts.count >= Self.limit { fonts.removeAll() }
-                fonts[face] = font
+                fonts.insert(font, for: face)
             }
             return font
         }
