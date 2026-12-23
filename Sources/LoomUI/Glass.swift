@@ -339,43 +339,24 @@ final class LoomHostedGlassSlot {
 
 extension Renderer {
     static func glassSpec(_ v: Value, _ e: Element, theme: LoomTheme) -> LoomGlassSpec {
-        let radius = LoomSurfaceValues.number(v, "radius", "cornerRadius", default: e.style.cornerRadius > 0 ? e.style.cornerRadius : 16)
-        var spec = LoomGlassSpec(radius: radius)
-        let alpha = LoomSurfaceValues.field(v, "tintAlpha")?.asDouble
-        if LoomSurfaceValues.field(v, "customTint")?.isTruthy == true, let t = LoomSurfaceValues.field(v, "tint"), t != .null {
-            spec.tint = glassTint(t, theme: theme)
-            spec.tintAlpha = CGFloat(alpha ?? 0.3)
-            spec.customTint = true
-        } else if let t = LoomSurfaceValues.field(v, "tint"), t != .null {
-            var tint = glassTint(t, theme: theme)
-            if let a = alpha { tint = tint.copy(alpha: CGFloat(a)) ?? tint }
-            spec.tint = tint
-        } else {
-            spec.tintAlpha = CGFloat(alpha ?? 0.3)
-        }
-        switch LoomSurfaceValues.field(v, "appearance")?.text {
-        case "dark": spec.appearance = "dark"
-        case "light": spec.appearance = "light"
-        case "chrome": spec.appearance = Renderer.lightness(theme.color(.token("background"), default: "background")) < 0.5 ? "dark" : "light"
-        default: spec.appearance = nil
-        }
-        if let shadow = LoomSurfaceValues.field(v, "shadow"), shadow != .null { spec.shadow = shadow.isTruthy }
-        if let border = LoomSurfaceValues.field(v, "border"), border != .null { spec.border = border.isTruthy }
-        if LoomSurfaceValues.field(v, "forceBlur")?.isTruthy == true { spec.forceBlur = true }
-        return spec
+        let spec = LoomGlassSpecPolicy(v, cornerRadius: e.style.cornerRadius,
+                                       backgroundLightness: lightness(theme.color(.token("background"), default: "background")))
+        var tint = spec.tint.map { glassTint($0, theme: theme) }
+        if let alpha = spec.colorAlpha { tint = tint?.copy(alpha: alpha) ?? tint }
+        return LoomGlassSpec(radius: spec.radius, tint: tint, tintAlpha: spec.tintAlpha, appearance: spec.appearance,
+                             shadow: spec.shadow, border: spec.border, forceBlur: spec.forceBlur, customTint: spec.customTint)
     }
 
     static func glassTint(_ t: Value, theme: LoomTheme) -> CGColor {
-        if let list = t.asList, list.count == 3 || list.count == 4 {
-            let c = list.map { CGFloat(max(0, min(1, $0.asDouble ?? 0))) }
-            return CGColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c.count == 4 ? c[3] : 1)
+        switch LoomGlassSpecPolicy.glassTint(t) {
+        case let .srgb(r, g, b, a): return CGColor.loomSRGB(red: r, green: g, blue: b, alpha: a)
+        case let .themed(ref, token): return theme.color(ref, default: token)
         }
-        return theme.color(ColorRef(t), default: "card")
     }
 
     static func lightness(_ c: CGColor) -> CGFloat {
         guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
-        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        return LoomGlassSpecPolicy.lightness(rgb)
     }
 
     static func glassTransition(_ curve: LoomCurve) -> LoomGlassTransition {
@@ -661,12 +642,12 @@ extension Renderer {
 
     var tracksHostedGlass: Bool { parkedHostedGlass.count > 0 || liveHostedGlass.count > 0 }
 
-    private var hostedGlassParkable: Bool { Renderer.lazyHostedGlass && blendingGlassGroupCount == 0 }
+    private var hostedGlassParkable: Bool { LoomHostedGlassParkingPolicy.hostedGlassParkable(lazy: Renderer.lazyHostedGlass, blendingGlassGroupCount: blendingGlassGroupCount) }
 
     private func parksHostedGlass(_ l: LoomLayer, _ e: Element) -> Bool {
         guard let v = glassVisible, hostedGlassParkable else { return false }
-        let margin = l.surface?.hostedGlass != nil ? Renderer.hostedGlassKeep : Renderer.hostedGlassAttach
-        guard !e.frame.intersects(v.insetBy(dx: -margin, dy: -margin)) else { return false }
+        guard LoomHostedGlassParkingPolicy.parksHostedGlass(frame: e.frame, visible: v, hosted: l.surface?.hostedGlass != nil,
+                                                           keep: Renderer.hostedGlassKeep, attach: Renderer.hostedGlassAttach) else { return false }
         parkHostedGlass(l, e)
         return true
     }
@@ -681,35 +662,18 @@ extension Renderer {
     }
 
     private func hostedGlassNear(_ l: LoomLayer, _ e: Element, _ visible: CGRect, margin: CGFloat) -> Bool {
-        var rect = CGRect(origin: .zero, size: e.frame.size)
-        var x = e
-        while let p = x.layoutParent {
-            rect.origin.x += x.frame.minX
-            rect.origin.y += x.frame.minY
-            if p.kind == .scroll {
-                let viewport = CGRect(origin: p.scrollOffset, size: p.frame.size)
-                return rect.intersects(viewport.insetBy(dx: -margin, dy: -margin))
-            }
-            x = p
-        }
+        if let near = LoomHostedGlassParkingPolicy.hostedGlassNear(e, margin: margin) { return near }
         return l.convert(l.bounds, to: root).intersects(visible.insetBy(dx: -margin, dy: -margin))
     }
 
     func noteHostedGlassScroll(_ e: Element) {
-        let id = ObjectIdentifier(e)
-        let o = e.scrollOffset
-        if let last = hostedGlassScrolls[id] {
-            hostedGlassTravel += abs(o.x - last.x) + abs(o.y - last.y)
-        } else {
-            hostedGlassTravel = .greatestFiniteMagnitude
-            if hostedGlassScrolls.count >= 32 { hostedGlassScrolls.removeAll() }
-        }
-        hostedGlassScrolls[id] = o
+        LoomHostedGlassParkingPolicy.noteHostedGlassScroll(e, scrolls: &hostedGlassScrolls, travel: &hostedGlassTravel)
     }
 
     func updateHostedGlass(visible: CGRect) {
         guard hostedGlassParkable else { return }
-        if let last = hostedGlassChecked, last.size == visible.size, hostedGlassTravel < Renderer.hostedGlassStep, abs(last.minY - visible.minY) < Renderer.hostedGlassStep, abs(last.minX - visible.minX) < Renderer.hostedGlassStep { return }
+        guard LoomHostedGlassParkingPolicy.shouldUpdate(visible: visible, lastChecked: hostedGlassChecked,
+                                                       travel: hostedGlassTravel, step: Renderer.hostedGlassStep) else { return }
         hostedGlassChecked = visible
         hostedGlassTravel = 0
         if liveHostedGlass.count > 0, let live = liveHostedGlass.keyEnumerator().allObjects as? [LoomLayer] {
@@ -742,7 +706,7 @@ extension Renderer {
 
     func recycleGlass(_ g: LoomGlass) {
         g.reset()
-        guard let key = g.key, (glassPool[key]?.count ?? 0) < 16 else { return }
+        guard let key = g.key, LoomHostedGlassParkingPolicy.shouldRecycle(poolCount: glassPool[key]?.count ?? 0) else { return }
         glassPool[key, default: []].append(g)
     }
 }
