@@ -238,8 +238,14 @@ impl Shaper<'_> {
     }
 
     fn letter_before(&self, index: usize) -> &str {
-        let mut letters = self.text[..index].char_indices().rev().take(8);
-        let start = letters.find(|(_, c)| !is_mark(*c)).filter(|_| self.cuts_word(index)).map_or(index, |(i, _)| i);
+        let mut start = index;
+        let letters = self.text[..index].char_indices().rev().take(8).filter(|(_, c)| !is_mark(*c));
+        for (i, c) in letters.take(2) {
+            if !joins(c) || !self.cuts_word(start) {
+                break;
+            }
+            start = i;
+        }
         &self.text[start..index]
     }
 
@@ -1277,6 +1283,24 @@ mod tests {
             assert_eq!(spaced.index(left + (right - left) * 0.25), i);
             assert_eq!(spaced.index(left + (right - left) * 0.75), i + 1);
         }
+    }
+
+    #[test]
+    fn lam_alef_keeps_the_preceding_join_but_not_a_different_font() {
+        let system = system();
+        let text = "السلام";
+        let cut = "السل".len();
+        let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+        let shaper = Shaper { system: &system, text, spans: &spans };
+        assert_eq!(shaper.letter_before(cut), "سل");
+        let split = "الس".len();
+        let spans = [
+            Span { range: 0..split, style: style(700., 0.) },
+            Span { range: split..text.len(), style: style(400., 0.) },
+        ];
+        let shaper = Shaper { system: &system, text, spans: &spans };
+        assert_eq!(shaper.letter_before(cut), "ل");
+        assert_eq!(shaper.letter_before(split), "");
     }
 
     #[test]
