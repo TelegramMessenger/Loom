@@ -1,6 +1,7 @@
 import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
+import QuartzCore
 
 public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
     private var completion: ((Bool) -> Void)?
