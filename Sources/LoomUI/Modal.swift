@@ -159,7 +159,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     let container: Container
     private let effect: NSVisualEffectView?
     private var contentSize: NSSize
-    private var pressedOutside = false
+    private var outsidePress = ModalOutsidePress()
     private var monitor: Any?
     private var removeWindowEscapeHandler: (() -> Void)?
     private var windowCloseObserver: NSObjectProtocol?
@@ -729,18 +729,14 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         return true
     }
 
-    private func outside(_ event: NSEvent) -> Bool {
-        let point = self.view.convert(event.locationInWindow, from: nil)
-        return bounds.contains(point) && !containerView.frame.contains(point)
-    }
+    private func point(of event: NSEvent) -> CGPoint { view.convert(event.locationInWindow, from: nil) }
 
     public func mouseDown(with event: NSEvent) {
-        pressedOutside = !isClosing && style.anchor?.transient != false && outside(event)
+        outsidePress.begin(!isClosing && style.anchor?.transient != false, at: point(of: event), bounds: bounds, container: containerView.frame)
     }
 
     public func mouseUp(with event: NSEvent) {
-        defer { pressedOutside = false }
-        guard pressedOutside, outside(event) else { return }
+        guard outsidePress.end(at: point(of: event), bounds: bounds, container: containerView.frame) else { return }
         if let onBackgroundClick {
             onBackgroundClick()
         } else if style.closable {
