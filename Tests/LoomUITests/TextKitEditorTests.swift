@@ -314,6 +314,39 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "hi")
     }
 
+    func testDeletingToTheEndOfAParagraphCommitsTheCompositionFirst() {
+        let (editor, view, _) = makeEditor()
+        editor.setAttributedText(NSAttributedString(string: "abc xyz\nnext"))
+        editor.select(NSRange(location: 3, length: 0))
+        view.setMarkedText("文", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+        view.doCommand(by: #selector(NSResponder.deleteToEndOfParagraph(_:)))
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(editor.string, "abc文\nnext")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "abc文 xyz\nnext")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "abc xyz\nnext")
+    }
+
+    func testRejectingACompositionDoesNotDeleteTheRestoredSelection() {
+        let (editor, view, _) = makeEditor()
+        editor.pasteboard = NSPasteboard.withUniqueName()
+        defer { editor.pasteboard.releaseGlobally() }
+        editor.shouldChangeText = { _, text in text.length == 0 }
+        let selection = NSRange(location: 1, length: 2)
+        for command in ["deleteBackward:", "deleteForward:", "delete:", "cut:"] {
+            editor.setAttributedText(NSAttributedString(string: "abcd"))
+            editor.select(selection)
+            view.setMarkedText("文", selectedRange: NSRange(location: 0, length: 1), replacementRange: notFound)
+            view.doCommand(by: NSSelectorFromString(command))
+            XCTAssertFalse(view.hasMarkedText(), command)
+            XCTAssertEqual(editor.string, "abcd", command)
+            XCTAssertEqual(editor.selection, selection, command)
+            XCTAssertFalse(editor.undoManager?.canUndo ?? true, command)
+            XCTAssertNil(editor.pasteboard.string(forType: .string), command)
+        }
+    }
+
     func testTypingCoalescesUntilTheSelectionMoves() {
         let (editor, view, _) = makeEditor()
         for letter in ["a", "b", "c"] { view.insertText(letter, replacementRange: notFound) }

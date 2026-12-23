@@ -33,6 +33,14 @@ extension LoomTextKitEditor {
         setScrollOffset(min(max(0, scrollOffset), maximumScrollOffset))
     }
 
+    public func revealCaret() {
+        guard let view else { return }
+        let rect = caretRect(at: head)
+        if let revealHandler, revealHandler(rect) { return }
+        if scrollsWithinBounds { return revealWithinBounds(rect) }
+        if view.enclosingScrollView != nil { view.scrollToVisible(rect) }
+    }
+
     func revealWithinBounds(_ rect: CGRect) {
         guard let view else { return }
         if rect.minY < 0 {

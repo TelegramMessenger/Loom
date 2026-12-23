@@ -1,29 +1,8 @@
-import AppKit
+import Foundation
 
 extension LoomTextKitEditor {
-    public func acceptsFirstMouse(_ event: NSEvent?) -> Bool? {
-        guard let event, let view else { return false }
-        let point = view.convert(event.locationInWindow, from: nil)
-        if firstMouseHandler?(event, point) == true { return true }
-        return pointInSelection(point)
-    }
-
     public func breakUndoCoalescing() {
         closeUndoGroup()
-    }
-
-    public func revealCaret() {
-        guard let view else { return }
-        let rect = caretRect(at: head)
-        if let revealHandler, revealHandler(rect) { return }
-        if scrollsWithinBounds { return revealWithinBounds(rect) }
-        if view.enclosingScrollView != nil { view.scrollToVisible(rect) }
-    }
-
-    func applyBackground() {
-        guard let view else { return }
-        if backgroundColor != nil { view.wantsLayer = true }
-        view.layer?.backgroundColor = backgroundColor?.cgColor
     }
 
     func reportContentSize() {
@@ -40,16 +19,21 @@ extension LoomTextKitEditor {
         ownedStorageEdits -= 1
     }
 
-    private func discardReplacedComposition() {
-        guard compositionWasReplaced else { return }
-        compositionWasReplaced = false
-        guard composition == nil else { return }
-        clearMarkedPresentation()
-        view?.inputContext?.discardMarkedText()
+    var editState: (revision: Int, selection: NSRange) {
+        (characterRevision, selection)
     }
 
-    func followExternalEdit(_ mask: NSTextStorageEditActions, _ range: NSRange, _ delta: Int) {
-        if mask.contains(.editedCharacters) {
+    func deleteText(in range: NSRange, kind: EditKind, copying: Bool = false) -> Bool {
+        let before = editState
+        let empty = NSAttributedString()
+        guard shouldChangeText?(range, empty) != false, isEditable, editState == before else { return true }
+        if copying, !copySelection() { return false }
+        _ = edit(kind, replacing: range, with: empty, checks: false)
+        return true
+    }
+
+    func followExternalEdit(in textStorage: NSAttributedString, range: NSRange, delta: Int, charactersChanged: Bool) {
+        if charactersChanged {
             closeUndoGroup()
             history.removeAllActions(withTarget: self)
             let replacedEnd = NSMaxRange(range) - delta

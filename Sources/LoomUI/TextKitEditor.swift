@@ -129,6 +129,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     var pendingCheckRange: NSRange?
     var skippedCheckRange: NSRange?
     var ownedStorageEdits = 0
+    var characterRevision = 0
     var externalRefreshPending = false
     var compositionWasReplaced = false
     var reportedContentSize: CGSize?
@@ -173,6 +174,12 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         layout()
     }
 
+    func applyBackground() {
+        guard let view else { return }
+        if backgroundColor != nil { view.wantsLayer = true }
+        view.layer?.backgroundColor = backgroundColor?.cgColor
+    }
+
     public func detach() {
         guard let view else { return }
         unmark()
@@ -205,7 +212,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     }
 
     public func setAttributedText(_ text: NSAttributedString, undoable: Bool = false) {
-        dropComposition()
+        unmark()
         if undoable {
             _ = edit(.other, replacing: NSRange(location: 0, length: textStorage.length), with: text, checks: false)
             return
@@ -220,7 +227,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
 
     @discardableResult
     public func replace(_ range: NSRange, with text: NSAttributedString) -> Bool {
-        dropComposition()
+        unmark()
         return edit(.other, replacing: clamp(range), with: text, checks: true)
     }
 
@@ -263,7 +270,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             let range = replacementRange.location == NSNotFound ? markedRange : clamp(replacementRange)
             mutateStorage { textStorage.replaceCharacters(in: range, with: typed) }
             setSelection(NSRange(location: range.location + typed.length, length: 0), user: false)
-            finishComposition(committed: range == markedRange ? NSRange(location: range.location, length: typed.length) : nil)
+            _ = finishComposition(committed: range == markedRange ? NSRange(location: range.location, length: typed.length) : nil)
             return
         }
         let range = replacementRange.location == NSNotFound ? selection : clamp(replacementRange)
@@ -306,8 +313,25 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     }
 
     public func unmark() {
-        guard composition != nil, allowsInputChanges?() != false else { return }
-        finishComposition(committed: markedRange)
+        _ = commitMarkedText(forDeletion: false)
+    }
+
+    func commitMarkedText(forDeletion: Bool) -> Bool {
+        guard composition != nil else { return true }
+        let before = editState
+        guard allowsInputChanges?() != false else { return false }
+        if forDeletion, !isEditable || editState != before { return false }
+        let accepted = finishComposition(committed: markedRange, forDeletion: forDeletion)
+        guard composition == nil else { return false }
+        view?.inputContext?.discardMarkedText()
+        return accepted && (!forDeletion || isEditable)
+    }
+
+    func discardReplacedComposition() {
+        guard compositionWasReplaced else { return }
+        compositionWasReplaced = false
+        guard composition == nil else { return }
+        clearMarkedPresentation()
         view?.inputContext?.discardMarkedText()
     }
 
@@ -421,14 +445,12 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             select(NSRange(location: 0, length: textStorage.length))
         case "copy:":
             return copySelection()
-        case "cut:":
-            unmark()
-            guard isEditable, copySelection() else { return false }
-            _ = edit(.other, replacing: selection, with: NSAttributedString(), checks: true)
-        case "delete:":
-            unmark()
-            guard isEditable, selection.length > 0 else { return false }
-            _ = edit(.other, replacing: selection, with: NSAttributedString(), checks: true)
+        case "cut:", "delete:":
+            guard isEditable else { return false }
+            let wasMarked = composition != nil
+            guard commitMarkedText(forDeletion: true) else { return true }
+            guard selection.length > 0 else { return wasMarked }
+            return deleteText(in: selection, kind: .other, copying: name == "cut:")
         case "paste:":
             return paste(rich: allowsRichPaste)
         case "pasteAsPlainText:":
@@ -450,29 +472,36 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         case "insertTab:", "insertTabIgnoringFieldEditor:":
             insert("\t", replacing: NSRange(location: NSNotFound, length: 0))
         case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
-            deleteBackward { index in
+            delete(forward: false) { index in
                 index == 0 ? nil : (self.textStorage.string as NSString).rangeOfComposedCharacterSequence(at: index - 1).location
             }
         case "deleteForward:":
-            deleteForward { index in
+            delete(forward: true) { index in
                 index >= self.textStorage.length ? nil : NSMaxRange((self.textStorage.string as NSString).rangeOfComposedCharacterSequence(at: index))
             }
         case "deleteWordBackward:":
-            deleteBackward { index in index == 0 ? nil : self.textStorage.nextWord(from: index, forward: false) }
+            delete(forward: false) { index in index == 0 ? nil : self.textStorage.nextWord(from: index, forward: false) }
         case "deleteWordForward:":
-            deleteForward { index in index >= self.textStorage.length ? nil : self.textStorage.nextWord(from: index, forward: true) }
+            delete(forward: true) { index in index >= self.textStorage.length ? nil : self.textStorage.nextWord(from: index, forward: true) }
         case "deleteToBeginningOfLine:":
-            deleteBackward { index in self.lineRange(at: index, upstream: self.isUpstream(at: index)).location }
+            delete(forward: false) { index in self.lineRange(at: index, upstream: self.isUpstream(at: index)).location }
         case "deleteToEndOfLine:":
-            deleteForward { index in self.lineEnd(at: index) }
+            delete(forward: true) { index in self.lineEnd(at: index) }
         case "deleteToBeginningOfParagraph:":
-            deleteBackward { index in self.paragraphRange(at: index).location }
+            delete(forward: false) { index in self.paragraphRange(at: index).location }
         case "deleteToEndOfParagraph:":
-            deleteForward { index in self.paragraphEnd(at: index) }
+            delete(forward: true) { index in self.paragraphEnd(at: index) }
         default:
             return performTextCheckingCommand(name, sender: sender)
         }
         return true
+    }
+
+    public func acceptsFirstMouse(_ event: NSEvent?) -> Bool? {
+        guard let event, let view else { return false }
+        let point = view.convert(event.locationInWindow, from: nil)
+        if firstMouseHandler?(event, point) == true { return true }
+        return pointInSelection(point)
     }
 
     func routePointer(_ event: NSEvent, at point: CGPoint) -> Bool {
@@ -727,24 +756,15 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         typingAttributes = attributes
     }
 
-    func deleteBackward(_ boundary: (Int) -> Int?) {
-        let range = selection
-        if range.length > 0 {
-            _ = edit(.deleting, replacing: range, with: NSAttributedString(), checks: true)
-            return
+    func delete(forward: Bool, to boundary: (Int) -> Int?) {
+        guard isEditable, commitMarkedText(forDeletion: true) else { return }
+        var range = selection
+        if range.length == 0 {
+            let caret = range.location
+            guard let edge = boundary(caret), forward ? edge > caret : edge < caret else { return }
+            range = NSRange(location: min(edge, caret), length: abs(edge - caret))
         }
-        guard let start = boundary(range.location), start < range.location else { return }
-        _ = edit(.deleting, replacing: NSRange(location: start, length: range.location - start), with: NSAttributedString(), checks: true)
-    }
-
-    func deleteForward(_ boundary: (Int) -> Int?) {
-        let range = selection
-        if range.length > 0 {
-            _ = edit(.deleting, replacing: range, with: NSAttributedString(), checks: true)
-            return
-        }
-        guard let end = boundary(range.location), end > range.location else { return }
-        _ = edit(.deleting, replacing: NSRange(location: range.location, length: end - range.location), with: NSAttributedString(), checks: true)
+        _ = deleteText(in: range, kind: .deleting)
     }
 
     func edit(_ kind: EditKind, replacing range: NSRange, with text: NSAttributedString, checks: Bool) -> Bool {
@@ -806,8 +826,8 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         if wasOpen, history.groupingLevel > 0 { history.endUndoGrouping() }
     }
 
-    func finishComposition(committed: NSRange?) {
-        guard let original = composition else { return }
+    func finishComposition(committed: NSRange?, forDeletion: Bool = false) -> Bool {
+        guard let original = composition else { return false }
         composition = nil
         markedRange = NSRange(location: NSNotFound, length: 0)
         clearMarkedPresentation()
@@ -824,22 +844,28 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         let changed = NSRange(location: prefix, length: final.length - prefix - suffix)
         let replaced = original.text.attributedSubstring(from: NSRange(location: prefix, length: initial.length - prefix - suffix))
         let replacement = textStorage.attributedSubstring(from: changed)
-        if !replaced.isEqual(to: replacement) {
-            if let shouldChangeText {
-                let removed = NSRange(location: prefix, length: replaced.length)
-                let composed = (anchor, head)
-                mutateStorage { textStorage.replaceCharacters(in: changed, with: replaced) }
-                anchor = original.selection.location
-                head = NSMaxRange(original.selection)
-                guard shouldChangeText(removed, replacement) else {
-                    if mark == nil { mutateStorage { textStorage.setAttributedString(original.text) } }
-                    textDidChange()
-                    selectionDidChange()
-                    return
-                }
-                mutateStorage { textStorage.replaceCharacters(in: removed, with: replacement) }
-                (anchor, head) = composed
+        let hasChanges = !replaced.isEqual(to: replacement)
+        if hasChanges, let shouldChangeText {
+            let removed = NSRange(location: prefix, length: replaced.length)
+            let composed = (anchor, head)
+            mutateStorage { textStorage.replaceCharacters(in: changed, with: replaced) }
+            anchor = original.selection.location
+            head = NSMaxRange(original.selection)
+            let before = editState
+            let accepted = shouldChangeText(removed, replacement)
+            if forDeletion, composition != nil { return false }
+            let hostEdited = forDeletion && characterRevision != before.revision
+            guard accepted, !hostEdited, !forDeletion || selection == before.selection else {
+                if mark == nil && !hostEdited { mutateStorage { textStorage.setAttributedString(original.text) } }
+                textDidChange()
+                selectionDidChange()
+                return false
             }
+            mutateStorage { textStorage.replaceCharacters(in: removed, with: replacement) }
+            (anchor, head) = composed
+        }
+        let committedState = editState
+        if hasChanges {
             closeUndoGroup()
             history.beginUndoGrouping()
             registerUndo(range: changed, text: replaced, selection: original.selection)
@@ -847,6 +873,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         }
         textDidChange()
         selectionDidChange()
+        return editState == committedState
     }
 
     func cancelComposition() {
@@ -859,11 +886,6 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         head = NSMaxRange(original.selection)
         textDidChange()
         selectionDidChange()
-    }
-
-    func dropComposition() {
-        guard composition != nil else { return }
-        unmark()
     }
 
     func applyMarkedPresentation(clause: NSRange) {
