@@ -2079,12 +2079,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let held = heldUpdate {
             heldUpdate = nil
             var merged = held
-            merged.changed += result.changed
-            merged.removed += result.removed
-            merged.lazyRowMoves += result.lazyRowMoves
-            merged.needsLayout = merged.needsLayout || result.needsLayout
-            merged.animation = max(merged.animation, result.animation)
-            merged.animationCurve = result.animationCurve ?? merged.animationCurve
+            merged.merge(result)
             result = merged
         }
         if runtime.mergeLazyRowRemovals(into: &result.removed) { result.needsLayout = true }
@@ -2092,8 +2087,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             revealsHeldLayouts = false
             result.needsLayout = true
         }
-        let textsAlone = result.needsLayout && !force && !offMainShaping && pendingHostTextLayout.isEmpty && result.removed.isEmpty
-            && result.changed.contains { $0.textPaint && $0.dirty.contains(.paint) }
+        let textsAlone = !force && !offMainShaping && pendingHostTextLayout.isEmpty && result.repaintsText
         if !pendingHostTextLayout.isEmpty {
             for e in pendingHostTextLayout.values {
                 e.invalidateLayout()
@@ -2116,11 +2110,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let movedRows = Set(result.lazyRowMoves.compactMap { $0.row.map(ObjectIdentifier.init) })
         let listMoves = captureListMoves(result.lazyRowMoves)
         layoutEngine.rowsResized = false
-        let resizesRootAlone = contentResized && committed && !requestedForce && !renderer.rescaling && !result.needsLayout && result.changed.isEmpty && removed.isEmpty && result.lazyRowMoves.isEmpty
-            && !insetsChanged && pins.isEmpty && motion.isEmpty && reorderAnimation == nil && curve == nil && !runtime.hasGeometryBindings
+        let scope = LoomUpdateScope(isForced: force, isResized: contentResized, insetsChanged: insetsChanged)
+        let resizesRootAlone = scope.onlyResizes && committed && !requestedForce && !renderer.rescaling && result.isEmpty
+            && pins.isEmpty && motion.isEmpty && reorderAnimation == nil && curve == nil && !runtime.hasGeometryBindings
             && !layoutEngine.hasDeferredResize && renderer.presentations.isEmpty && renderer.screenWallpapers.count == 0
             && natives.values.allSatisfy { $0.view.autoresizingMask.isEmpty || $0.view.superview?.autoresizesSubviews == false }
-        if result.needsLayout || force || insetsChanged || contentResized {
+        if scope.laysOut(result) {
             if textsAlone || resizesRootAlone { layoutEngine.recordMoves() }
             realizeRevealedRows()
             if committed, !force, !contentResized, reorderAnimation == nil, result.animation == 0, motion.isEmpty { removed += releaseOutdatedRows() }
@@ -2141,13 +2136,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 passes += 1
                 let again = flushRuntime()
                 scheduled = runtime.hasPendingChanges
-                result.changed += again.changed
-                result.removed += again.removed
+                result.merge(again)
                 removed += again.removed
-                result.lazyRowMoves += again.lazyRowMoves
-                result.needsLayout = result.needsLayout || again.needsLayout
-                result.animation = max(result.animation, again.animation)
-                result.animationCurve = again.animationCurve ?? result.animationCurve
                 if again.needsLayout {
                     layoutShapingInParallel(CGSize(width: size.width, height: size.height))
                     applyPins(pins, keep: true, excluding: movedRows)
@@ -2178,10 +2168,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             renderer.contentResiduals.removeAll(keepingCapacity: true)
         }
         let t2 = CACurrentMediaTime()
-        let recounted = counts.contains { $0.0.rowCount != $0.1 }
-        let structural = !force && (!result.removed.isEmpty || layoutEngine.rowsResized || recounted || result.changed.contains { $0.dirty.contains(.children) })
-        let grew = fieldHeightsChanged() && !force
-        let animation = renderer.suppressesLayoutAnimations ? 0 : reorderAnimation ?? (result.animation > 0 ? result.animation : (structural || grew ? structuralAnimation : 0))
+        let change = LoomUpdateChange(result, isForced: force, rowsChanged: layoutEngine.rowsResized || counts.contains { $0.0.rowCount != $0.1 }, fieldsChanged: fieldHeightsChanged(),
+                                      holdsStill: renderer.suppressesLayoutAnimations, requested: reorderAnimation, structuralDuration: structuralAnimation)
+        let structural = change.isStructural, animation = change.duration
         let crossfades = animation > 0 && tracksListMoveRows && reorder == nil ? listMoveCrossfades(listMoves) : []
         retireListMoveNatives(crossfades)
         let liftsMoves = animation > 0 && !crossfadesListMoves && listMoveBackdrop != nil && !result.lazyRowMoves.isEmpty
@@ -2191,20 +2180,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.slideCurve = renderer.suppressesLayoutAnimations ? nil : curve
         for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), resumeTarget(r)) }
         let textsPlaced = moved != nil && !insetsChanged && !contentResized && !layoutEngine.hasDeferredResize
+        let drawing = LoomUpdateDrawing(scope: scope, change: change, needsLayout: result.needsLayout, removesRows: !removed.isEmpty, hasCurve: curve != nil)
         if let resizedContainers {
             renderer.resizeRoot(contentFrame)
             settleMotionMarks(resizedContainers)
             for e in resizedContainers { e.touched = false }
-        } else if force || contentResized || (result.needsLayout && !textsPlaced) || insetsChanged || !removed.isEmpty || structural || grew || animation > 0 || curve != nil
-            || !renderer.renderMotion(result.changed, root: runtime.root, moved: textsPlaced ? moved : nil) {
+        } else if drawing.walksTree(textsPlaced: textsPlaced) || !renderer.renderMotion(result.changed, root: runtime.root, moved: textsPlaced ? moved : nil) {
             #if DEBUG || LOOM_DIAGNOSTICS
             if let trace = runtime.diagnostics?.onRender {
-                if force { trace("initial or forced") }
-                if contentResized || insetsChanged { trace("viewport") }
-                if result.needsLayout { trace("layout invalidation") }
-                if structural || !removed.isEmpty || grew { trace("structure") }
-                if animation > 0 || curve != nil { trace("animation") }
-                if !result.changed.isEmpty { trace("element changes") }
+                for reason in drawing.reasons(changesElements: !result.changed.isEmpty) { trace(reason.rawValue) }
             }
             #endif
             renderer.holdsRowPlacement = (heldPositionMoved && !heldScrollsMoveRows) || suppressesRowMotion
