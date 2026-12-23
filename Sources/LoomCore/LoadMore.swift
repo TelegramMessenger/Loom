@@ -185,7 +185,7 @@ public final class LoomLoadMoreTracker {
             let vertical = e.kind == .scroll ? e : vertical
             let nearest = e.kind.isScroll && !e.isPager ? e : nearest
             let runsAlongX = e.kind == .hscroll || e.kind == .hlist || e.kind == .hstack
-            if let scroll = runsAlongX ? nearest : vertical, e.style.loadMore != .null {
+            if let scroll = runsAlongX ? nearest : vertical ?? nearest, e.style.loadMore != .null {
                 found.append((e, scroll))
                 if !used.contains(where: { $0 === scroll }) { used.append(scroll) }
             }
