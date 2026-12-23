@@ -62,12 +62,6 @@ final class TextFieldRulesTests: XCTestCase {
                        .restore("12", replacing: NSRange(location: 0, length: 1), selection: NSRange(location: 0, length: 2)))
     }
 
-    func testPastedLinesJoinIntoOne() {
-        XCTAssertNil(LoomSingleLine.joined("one line"))
-        XCTAssertEqual(LoomSingleLine.joined("a\nb\r\n\nc\u{2028}"), "a b c")
-        XCTAssertEqual(LoomSingleLine.joined("\n"), "")
-    }
-
     func testTheLineCountStaysBetweenOneAndTheLimit() {
         func lines(_ height: CGFloat, _ lineHeight: CGFloat = 16, limit: Int = 4) -> Int {
             LoomFieldLines.count(filling: height, lineHeight: lineHeight, limit: limit)

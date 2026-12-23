@@ -2587,7 +2587,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard !refuses(text, in: field) else { return }
         if let e = field.element, KeyEntry.holds(e) { return enter(e, KeyEntry.text("paste", text)) }
         if let e = field.element, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
-        edited(field) { $0.replace(with: text) }
+        edited(field) { $0.replace(with: $0.multiline ? text : LoomSingleLine.joined(text) ?? text) }
     }
 
     private func pasteCode(_ text: String, into field: Field, element e: Element) {

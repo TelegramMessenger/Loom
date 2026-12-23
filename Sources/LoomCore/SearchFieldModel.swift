@@ -71,6 +71,16 @@ public struct LoomSearchFieldCaretMove: Equatable {
     public let anchor: Int?
     public let head: Int
 
+    package static func step(of command: String) -> (right: Bool, extending: Bool)? {
+        switch command {
+        case "moveLeft:": return (false, false)
+        case "moveRight:": return (true, false)
+        case "moveLeftAndModifySelection:": return (false, true)
+        case "moveRightAndModifySelection:": return (true, true)
+        default: return nil
+        }
+    }
+
     public init(from selection: NSRange, anchor: Int?, forward: Bool, extending: Bool, neighbor: (Int) -> Int?) {
         let start = selection.location, end = selection.location + selection.length
         let fixed = anchor ?? (forward ? start : end)
