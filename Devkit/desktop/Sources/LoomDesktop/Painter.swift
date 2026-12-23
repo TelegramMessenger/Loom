@@ -635,7 +635,8 @@ final class Painter {
         case .particles: particles(e, c, bounds, Particles.of(e))
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
         case .timePicker: if look.clips { c.clipping(bounds, Radii()) { timePicker(e, $0) } } else { timePicker(e, c) }
-        case .glassWave, .scene3D:
+        case .glassWave: if glassWave(e, c, bounds) { again(1.0 / 60) }
+        case .scene3D:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
