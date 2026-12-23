@@ -1,7 +1,35 @@
 import Foundation
 import LoomCompiler
+import LoomUI
 
-enum LoomScaffold {
+package enum LoomScaffold {
+    package static func create(kind: String, path: String?, in directory: URL) throws -> [URL] {
+        let target = URL(fileURLWithPath: path ?? "example.\(kind)", relativeTo: directory).standardizedFileURL
+        let name = target.lastPathComponent
+        guard ["screen", "component", "plugin"].contains(kind) else { throw LoomToolError("choose screen, component or plugin") }
+        guard LoomScreenID.isValid(name), !["test", "mock", "default"].contains(name.split(separator: ".").last.map(String.init) ?? "") else {
+            throw LoomToolError("use a file name with letters, digits, dots, underscores or hyphens")
+        }
+        let files = try files(kind: kind, name: name)
+        let folder = target.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let paths = files.map { folder.appendingPathComponent($0.0) }
+        if let existing = paths.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            throw LoomToolError("already exists: \(existing.path)")
+        }
+        var created: [URL] = []
+        do {
+            for (path, file) in zip(paths, files) {
+                try Data(file.1.utf8).write(to: path, options: .withoutOverwriting)
+                created.append(path)
+            }
+        } catch {
+            for path in created { try? FileManager.default.removeItem(at: path) }
+            throw error
+        }
+        return paths
+    }
+
     static func files(kind: String, name: String) throws -> [(String, String)] {
         let type = name.split(whereSeparator: { ".-_".contains($0) }).map { $0.prefix(1).uppercased() + String($0.dropFirst()) }.joined()
         guard !type.isEmpty else { throw LoomToolError("include a letter or digit in the name") }

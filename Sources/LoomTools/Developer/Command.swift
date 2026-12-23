@@ -133,15 +133,8 @@ public struct LoomDeveloperCommand {
         switch command {
         case "new":
             try require(1...2)
-            let target = local(positionals.count == 2 ? positionals[1] : "example.\(positionals[0])")
-            var isDirectory: ObjCBool = false
-            let folder = target.deletingLastPathComponent()
-            if !FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                isDirectory = true
-            }
-            guard isDirectory.boolValue else { throw LoomToolError("not a folder: \(folder.path)") }
-            let paths = try scaffold(positionals[0], name: target.lastPathComponent, in: folder)
+            let paths = try LoomScaffold.create(kind: positionals[0], path: positionals.count == 2 ? positionals[1] : nil, in: currentDirectory)
+            let folder = paths[0].deletingLastPathComponent()
             let shown = folder.standardizedFileURL.path == currentDirectory.path ? paths.map(\.lastPathComponent) : paths.map(\.path)
             return result("Created \(shown.joined(separator: ", "))", ["files": paths.map(\.path)])
         case "check":
@@ -371,29 +364,6 @@ public struct LoomDeveloperCommand {
             if matching(url) { urls.append(url) }
         }
         return urls.sorted { $0.path < $1.path }
-    }
-
-    private func scaffold(_ kind: String, name: String, in folder: URL) throws -> [URL] {
-        guard ["screen", "component", "plugin"].contains(kind) else { throw LoomToolError("choose screen, component or plugin") }
-        guard LoomAgentTools.isValidScreenId(name), !["test", "mock", "default"].contains(name.split(separator: ".").last.map(String.init) ?? "") else {
-            throw LoomToolError("use a file name with letters, digits, dots, underscores or hyphens")
-        }
-        let files = try LoomScaffold.files(kind: kind, name: name)
-        let paths = files.map { folder.appendingPathComponent($0.0) }
-        if let existing = paths.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-            throw LoomToolError("already exists: \(existing.path)")
-        }
-        var created: [URL] = []
-        do {
-            for (path, file) in zip(paths, files) {
-                try Data(file.1.utf8).write(to: path, options: .withoutOverwriting)
-                created.append(path)
-            }
-        } catch {
-            for path in created { try? FileManager.default.removeItem(at: path) }
-            throw error
-        }
-        return paths
     }
 
     private struct CheckIssue {
