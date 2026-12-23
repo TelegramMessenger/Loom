@@ -286,7 +286,7 @@ public enum LoomTextMeasure {
         let version = revision
         lock.unlock()
         if let cached { return cached }
-        let size = containerSize(text, font: self.font(spec, fonts: fonts), width: key.width)
+        let size = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).containerSize(width: key.width)
         let value: Value = .list([.double(size.width), .double(size.height)])
         lock.lock()
         if version == revision, text.utf8.count <= 1024 {
