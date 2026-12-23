@@ -3460,11 +3460,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     var pointerCensus: PointerCensus { runtime.pointerCensus }
 
-    private func pressTarget(_ e: Element) -> (CALayer, Float)? {
-        if let l = e.renderObject as? CALayer { return (l, Float(e.style.opacity)) }
-        return nil
-    }
-
     struct ToggleDrag {
         weak var element: Element?
         let start: CGPoint
@@ -3645,36 +3640,30 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func setPressed(_ e: Element?, _ on: Bool) {
         if !on { endRipple() }
-        guard let e = e, e.kind != .toggle, e.kind != .slider else { return }
+        guard let e, LoomPressFeedback.applies(to: e) else { return }
         if (renderer.pressTarget === e) != on {
             renderer.pressTarget = on ? e : nil
             if renderer.statefulTargets.contains(e) { renderer.applyStateContent(e) }
         }
-        let colored = e.style.pressColor != nil || e.style.hoverColor != nil || e.defaultHoverFeedback
-        if colored { applyStateBackground(e, pressed: on) }
-        if LoomGlassTouch.target(e) != nil { return }
-        if e.style.pressScale != 1 {
-            if on && !Self.allowsPressScaling { return }
-            if scalesHostLayerOnPress, let layer {
-                LoomView.pressScale(layer, e.style.pressScale, on, hostBackingScale: renderer.scale)
-                return
-            }
-            if let l = e.renderObject as? CALayer {
-                if LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
-                if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
-                return
+        let recolors = LoomPressFeedback.recolors(e, byDefault: e.defaultHoverFeedback)
+        if recolors { applyStateBackground(e, pressed: on) }
+        switch LoomPressFeedback.answer(to: e, pressed: on, recolored: recolors, hasDefaultFeedback: e.defaultFeedback,
+                                        allowsScaling: Self.allowsPressScaling, host: scalesHostLayerOnPress ? layer : nil) {
+        case .none:
+            break
+        case let .scaleHost(host):
+            LoomView.pressScale(host, e.style.pressScale, on, hostBackingScale: renderer.scale)
+        case let .scale(l):
+            pressScale(e, on: on)
+            if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
+        case .dim:
+            LoomPressFeedback.dim(e, pressed: on) { (l: CALayer, opacity: Float, duration: Double) in
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(duration)
+                l.opacity = opacity
+                CATransaction.commit()
             }
         }
-        if colored || e.defaultFeedback || e.style.ripple != nil || e.style.pressOpacity >= 1 { return }
-        let dim = Float(e.style.pressOpacity)
-        guard let (l, base) = pressTarget(e) else {
-            for c in e.children { setPressedChildren(c, on) }
-            return
-        }
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(on ? 0.05 : 0.2)
-        l.opacity = on ? base * dim : base
-        CATransaction.commit()
     }
 
     private func beginGlassPress(_ e: Element, _ p: CGPoint) {
@@ -3762,42 +3751,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     @discardableResult
     static func pressScale(_ l: CALayer, _ scale: CGFloat, _ on: Bool, hostBackingScale: CGFloat? = nil) -> Bool {
-        let current = l.animation(forKey: pressScaleKey)
-        let down = current.map { !$0.isRemovedOnCompletion } ?? false
-        if on == down || (!on && current == nil) { return false }
+        let isDown = l.animation(forKey: pressScaleKey)?.isRemovedOnCompletion == false
+        guard let change = LoomPressScale(scale, pressed: on, isDown: isDown) else { return false }
         if l.edgeAntialiasingMask != [] { l.edgeAntialiasingMask = [] }
         let a = pressSpring(keyPath: hostBackingScale == nil ? "transform.scale" : "transform", on: on)
-        let from = on ? 1 : scale
-        let to = on ? scale : 1
         if let hostBackingScale {
-            let center = CGPoint(
-                x: floor(l.bounds.width * hostBackingScale / 2) / hostBackingScale - l.bounds.width * l.anchorPoint.x,
-                y: floor(l.bounds.height * hostBackingScale / 2) / hostBackingScale - l.bounds.height * l.anchorPoint.y
-            )
-            func transform(_ scale: CGFloat) -> NSValue {
-                NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(
-                    a: scale, b: 0, c: 0, d: scale, tx: center.x * (1 - scale), ty: center.y * (1 - scale)
-                )))
-            }
-            a.fromValue = transform(from)
-            a.toValue = transform(to)
+            let transforms = change.transforms(size: l.bounds.size, anchor: l.anchorPoint, backingScale: hostBackingScale)
+            a.fromValue = NSValue(caTransform3D: CATransform3D(transforms.from))
+            a.toValue = NSValue(caTransform3D: CATransform3D(transforms.to))
         } else {
-            a.fromValue = from
-            a.toValue = to
+            a.fromValue = change.from
+            a.toValue = change.to
         }
         l.add(a, forKey: pressScaleKey)
         return true
-    }
-
-    private func setPressedChildren(_ e: Element, _ on: Bool) {
-        if let l = e.renderObject as? CALayer {
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(on ? 0.05 : 0.2)
-            l.opacity = on ? Float(e.style.opacity) * 0.6 : Float(e.style.opacity)
-            CATransaction.commit()
-            return
-        }
-        for c in e.children { setPressedChildren(c, on) }
     }
 
     public internal(set) var menuEvent: NSEvent?
