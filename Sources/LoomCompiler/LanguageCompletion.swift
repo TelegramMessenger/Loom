@@ -117,11 +117,7 @@ struct DocumentSymbols {
     let locals: [LocalInfo]
     let frames: [BraceFrame]
 
-    private static let actionModifiers: Set<String> = [
-        "onTap", "onChange", "onMenu", "onLink", "onTextAction", "onHover", "onDrag", "onLongPress", "onAppear", "onDisappear", "onFlight",
-        "onSwipe", "onMove", "onPage", "onScrub", "onDrop", "onDropHover",
-        "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onFocus", "onRemove", "onReveal", "accessibilityAction", "action"
-    ]
+    private static let actionModifiers = Set(Codegen.actionModifierNames).union(["onMove", "action"])
 
     static func scan(_ source: String, tokens cachedTokens: [Token]? = nil) -> DocumentSymbols {
         let tokens: [Token]
@@ -202,6 +198,10 @@ struct DocumentSymbols {
             let parentScope = openFrames.last?.scope ?? .topLevel
             if parentScope == .action || functionBodies.contains(braceIndex) { return (.action, []) }
             var j = braceIndex - 1
+            if j >= 0, [.symbol("("), .symbol(","), .symbol(":")].contains(tokens[j].kind) {
+                let spreadsRecord = braceIndex + 1 < tokens.count && tokens[braceIndex + 1].kind == .symbol("...")
+                return (spreadsRecord ? parentScope : .action, [])
+            }
             var pendingParams: [(String, String?, NSRange)] = []
             if j >= 0 && tokens[j].kind == .symbol(")") {
                 var depth = 1
