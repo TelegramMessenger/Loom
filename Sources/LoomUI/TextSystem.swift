@@ -189,6 +189,12 @@ public final class TextSystem: TextMeasurer {
         return layoutCount
     }
 
+    var typesetterMisses: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return typesetters.misses
+    }
+
     public init(theme: LoomTheme) {
         self.current = theme
         self.hostTextRegistry = nil
@@ -1183,11 +1189,10 @@ public final class TextSystem: TextMeasurer {
         }
         let prepared = prepareLabel(k, theme: theme, base: base, attrs: attrs, usesNativeFont: usesNativeFont, nativeTruncationInk: nativeTruncationInk)
         var borrowed: TypesetterCache.Entry?
-        let cacheable = !k.secret && prepared.string.length <= 1_024
         defer {
-            if cacheable, let borrowed {
+            if prepared.sharesTypesetter, let borrowed {
                 lock.lock()
-                typesetters.put(borrowed, for: k)
+                typesetters.put(borrowed)
                 lock.unlock()
             }
         }
@@ -1233,28 +1238,54 @@ public final class TextSystem: TextMeasurer {
         struct Entry {
             let label: LoomCoreTextBackend.Label
             let breaker: LoomTypesetter.Breaker
+            let start: Int
+
+            init(_ label: LoomCoreTextBackend.Label, from start: Int) {
+                self.label = label
+                if start > 0, let tail = label.tailBreaker(at: start) {
+                    (breaker, self.start) = (tail, start)
+                } else {
+                    (breaker, self.start) = (label.breaker, 0)
+                }
+            }
         }
 
-        private var recent: [TextKey: Entry] = [:]
-        private var older: [TextKey: Entry] = [:]
+        static let longest = 32_768
+        private static let short = 1_024
+        private var recent: [LoomCoreTextBackend.Label: Entry] = [:]
+        private var older: [LoomCoreTextBackend.Label: Entry] = [:]
         private var recentUnits = 0
+        private var long: Entry?
+        private(set) var misses = 0
 
-        mutating func take(_ key: TextKey) -> Entry? {
-            if let entry = recent.removeValue(forKey: key) {
+        mutating func take(_ label: LoomCoreTextBackend.Label, from start: Int) -> Entry? {
+            if label.length > Self.short {
+                if let entry = long, entry.start <= start, entry.label == label {
+                    long = nil
+                    return entry
+                }
+            } else if let entry = recent.removeValue(forKey: label) {
                 recentUnits -= entry.label.length
                 return entry
+            } else if let entry = older.removeValue(forKey: label) {
+                return entry
             }
-            return older.removeValue(forKey: key)
+            misses += 1
+            return nil
         }
 
-        mutating func put(_ entry: Entry, for key: TextKey) {
+        mutating func put(_ entry: Entry) {
             let units = entry.label.length
+            guard units <= Self.short else {
+                long = entry
+                return
+            }
             if recent.count >= 256 || recentUnits + units > 32_768 {
                 older = recent
                 recent = [:]
                 recentUnits = 0
             }
-            if let previous = recent.updateValue(entry, forKey: key) { recentUnits -= previous.label.length }
+            if let previous = recent.updateValue(entry, forKey: entry.label) { recentUnits -= previous.label.length }
             recentUnits += units
         }
     }
@@ -1281,6 +1312,8 @@ public final class TextSystem: TextMeasurer {
         let legacyStrikes: [LoomLegacyStrike]
         let grid: LoomLineGrid
         let limit: Int
+
+        var sharesTypesetter: Bool { !key.secret && string.length <= TypesetterCache.longest }
     }
 
     private static func grid(_ k: TextKey, _ base: (LoomFont, LoomCoreTextBackend.Style, CGFloat, CGFloat)) -> LoomLineGrid {
@@ -1435,26 +1468,25 @@ public final class TextSystem: TextMeasurer {
         let string = prepared.string
         let firstLineIndent = min(k.firstLineIndent, max(0, width - 1))
         let exceedsWidth = natural.map { !$0.wrapped && k.firstLineIndent == 0 && k.spans.isNull && k.markdown.isEmpty && $0.size.width > ceil(width) } ?? false
-        let cacheable = !k.secret && string.length <= 1_024
-        func sharedBreaker() -> LoomTypesetter.Breaker {
-            if let existing = borrowed { return existing.breaker }
-            if cacheable {
+        func sharedBreaker(from start: Int = 0) -> LoomTypesetter.Breaker {
+            if let borrowed, borrowed.start <= start { return borrowed.breaker }
+            if prepared.sharesTypesetter {
                 lock.lock()
-                let entry = typesetters.take(k)
+                let entry = typesetters.take(string, from: start)
                 lock.unlock()
-                if let entry, entry.label == string {
+                if let entry {
                     borrowed = entry
                     return entry.breaker
                 }
             }
-            let entry = TypesetterCache.Entry(label: string, breaker: string.breaker)
+            let entry = TypesetterCache.Entry(string, from: start)
             borrowed = entry
             return entry.breaker
         }
         var measuredLine: LoomShapedLine?
         if !exceedsWidth, prepared.quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.containsNewline {
             let line: LoomShapedLine
-            let reusable = cacheable && width == .greatestFiniteMagnitude
+            let reusable = prepared.sharesTypesetter && width == .greatestFiniteMagnitude
             let isLabel = string.length < 32 && k.spans.isNull
             let isHighlighted = !prepared.backgrounds.isEmpty && k.spans.isNull
             if preferTypesetter || CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent || (reusable && prepared.limit > 1 && !isLabel && !isHighlighted) {
@@ -1503,7 +1535,7 @@ public final class TextSystem: TextMeasurer {
                 flow.reuse(previous.lines[..<count], next: previous.lines[count].characterRange.location)
             }
         }
-        let breaker = (flow.start > 0 ? string.tailBreaker(at: flow.start) : nil) ?? sharedBreaker()
+        let breaker = sharedBreaker(from: flow.start)
         let mode = LoomCoreTextBackend.truncation(k.truncation)
         let lines: [LoomShapedLine], origins: [CGPoint], size: CGSize, truncated: Bool, truncationSource: LoomShapedLine?
         var quoteBoxes: [TextQuote] = []
@@ -1612,11 +1644,10 @@ public final class TextSystem: TextMeasurer {
         }
         let prepared = prepareLabel(k, theme: theme, base: base, attrs: attrs, usesNativeFont: usesNativeFont, nativeTruncationInk: nativeTruncationInk)
         var borrowed: TypesetterCache.Entry?
-        let cacheable = !k.secret && prepared.string.length <= 1_024
         defer {
-            if cacheable, let borrowed {
+            if prepared.sharesTypesetter, let borrowed {
                 lock.lock()
-                typesetters.put(borrowed, for: k)
+                typesetters.put(borrowed)
                 lock.unlock()
             }
         }
