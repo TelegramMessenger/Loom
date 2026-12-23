@@ -218,6 +218,12 @@ final class TextBlock {
         return (Double(extent.left), Double(extent.right), Double(extent.gap))
     }
 
+    func covers(_ line: Int, _ bytes: Range<Int>, _ x: Double) -> Bool {
+        guard runsRightToLeft else { return x >= self.x(line, bytes.lowerBound) && x < self.x(line, bytes.upperBound) }
+        let edges = extent(line, bytes)
+        return x >= edges.left && x < edges.right
+    }
+
     private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
         let edges = runsRightToLeft ? extent(line, bytes) : nil
         let left = edges?.left ?? x(line, bytes.lowerBound), right = min(widths[line], edges?.right ?? (bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)))

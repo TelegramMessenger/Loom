@@ -81,8 +81,9 @@ extension Typesetter {
             guard block.lines > 0 else { return 0 }
             let line = line(p), x = Double(p.x - origin.x) - block.lead(line, width: width, align: align)
             let nearest = max(block.start(line), min(block.end(line), block.byte(line, x)))
-            guard under, nearest > block.start(line), block.x(line, nearest) > x || nearest == block.end(line) else { return nearest }
-            return nearest - 1
+            guard under, nearest > block.start(line) else { return nearest }
+            let bytes = text.utf8, before = bytes.distance(from: bytes.startIndex, to: text.index(before: bytes.index(bytes.startIndex, offsetBy: nearest)))
+            return nearest == block.end(line) || block.covers(line, before..<nearest, x) ? before : nearest
         }
 
         var backgrounds: [(figure: LoomBackgroundFigure, color: Ink)] {

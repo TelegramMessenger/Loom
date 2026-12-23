@@ -218,8 +218,7 @@ struct FieldLayout {
         let before = edit.before(offset), start = byte(before), end = byte(offset)
         guard start >= block.start(line) else { return offset }
         if line + 1 < block.lines, end >= block.start(line + 1) { return before }
-        let from = block.x(line, start), to = block.x(line, end), x = Double(p.x) - lead(line)
-        return x >= min(from, to) && x < max(from, to) ? before : offset
+        return block.covers(line, start..<end, Double(p.x) - lead(line)) ? before : offset
     }
 
     func isRightToLeft(at offset: Int) -> Bool { !edit.text.isEmpty && !secure && block.isRightToLeft(line(offset, byte(offset))) }

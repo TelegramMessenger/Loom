@@ -635,6 +635,27 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testADoubleClickSelectsTheWordUnderThePointerInBothDirections() throws {
+        for words in [["one", "two"], ["שלום", "עולם"], ["שלום", "abc", "עולם"], ["one", "שלום", "two"]] {
+            let (screen, field) = try noteScreen(words.joined(separator: " "))
+            let e = try XCTUnwrap(field.element), origin = screen.window(e).bounds(CGRect(origin: .zero, size: e.frame.size)).origin
+            var letter = 0
+            for word in words {
+                for _ in word {
+                    let rect = try XCTUnwrap(FieldLayout(e, screen.type, field: field, texts: screen.painter.texts).rects(letter..<letter + 1).first)
+                    for part in [0.1, 0.4, 0.6, 0.9] {
+                        let p = CGPoint(x: origin.x + rect.minX + rect.width * part, y: origin.y + rect.midY)
+                        screen.down(p, button: 0, clicks: 2, modifiers: 0)
+                        screen.up(p, button: 0, clicks: 2, modifiers: 0)
+                        XCTAssertEqual(field.edit.selected, word, "letter \(letter) at \(part)")
+                    }
+                    letter += 1
+                }
+                letter += 1
+            }
+        }
+    }
+
     func testATripleClickSelectsTheParagraph() throws {
         let (screen, field) = try noteScreen("one two\\nthree four\\nfive six", ".lineLimit(5)")
         let start = try point(screen, field, on: 10)
