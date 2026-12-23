@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import LoomGeometry
 import LoomCore
 
 extension LoomView: ElementInspectionHost {

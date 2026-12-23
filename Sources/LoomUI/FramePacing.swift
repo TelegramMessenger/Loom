@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCoreAnimation
 
 public enum LoomFrameRateMode: Equatable {
@@ -27,10 +27,10 @@ public enum LoomFrameRateMode: Equatable {
 }
 
 public struct LoomFrameSample {
-    public let timestamp: CFTimeInterval
-    public let target: CFTimeInterval
-    public let start: CFTimeInterval
-    public let end: CFTimeInterval
+    public let timestamp: Double
+    public let target: Double
+    public let start: Double
+    public let end: Double
     public let nativeRate: Double
     public let divisor: Int
     public var reason = "none"

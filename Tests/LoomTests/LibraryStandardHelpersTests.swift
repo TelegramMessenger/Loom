@@ -166,6 +166,19 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("format.number", [.double(.nan)]), .null)
     }
 
+    func testSpringSettleIsZeroWhenTheDistanceStaysWithinTolerance() {
+        func settle(_ distance: Double, _ tolerance: Double, rate: Double, limit: Double) -> Value {
+            libs.callPure("motion.springSettle", [.double(distance), .double(tolerance), .double(21), .double(0.84), .double(rate), .double(limit)])
+        }
+        for (rate, limit) in [(120.0, 2.0), (100.0, 2.0), (60.0, 1.0), (30.0, 1.0), (120.0, 0.5)] {
+            for distance in [0, 0.1, -0.1, 0.2] {
+                XCTAssertEqual(settle(distance, 0.2, rate: rate, limit: limit), .double(0), "\(distance) \(rate) \(limit)")
+            }
+            let moving = settle(300, 0.2, rate: rate, limit: limit).asDouble ?? 0
+            XCTAssertGreaterThan(moving, 0.3, "\(rate) \(limit)")
+        }
+    }
+
     func testFormatLanguageRegionAndScriptNamesFollowTheSystem() {
         let english = Locale(identifier: "en")
         let french = Locale(identifier: "fr")

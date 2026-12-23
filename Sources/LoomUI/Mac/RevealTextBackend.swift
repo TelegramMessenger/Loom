@@ -26,7 +26,7 @@ extension TextBox: RevealTextBackend {
 
     func revealWidth(_ i: Int, shown: NSRange) -> (x: CGFloat, width: RevealTextWidth) {
         if TextSystem.attributedLineContainsRightToLeftRuns(lines[i]) {
-            return (origins[i].x, .spans(runSpans(shown, in: lines[i], runs: CTLineGetGlyphRuns(lines[i]) as! [CTRun])))
+            return (origins[i].x, .spans(runSpans(shown, in: lines[i])))
         }
         return (origins[i].x, .advance(CTLineGetOffsetForStringIndex(lines[i], NSMaxRange(shown), nil)))
     }

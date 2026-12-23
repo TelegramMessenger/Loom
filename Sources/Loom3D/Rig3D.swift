@@ -241,6 +241,7 @@ final class CharacterRig3D {
         var previous: [F3] = []
         var rootWorld = F3.zero
         var spec: RigSpring
+        var source: Int
     }
 
     struct GroundHit {
@@ -310,7 +311,7 @@ final class CharacterRig3D {
             || next.locomotion?.run != spec.locomotion?.run || next.locomotion?.idle != spec.locomotion?.idle || next.locomotion?.leanJoint != spec.locomotion?.leanJoint
         spec = next
         if rebind { boundAsset = nil }
-        for i in chains.indices where i < spec.springs.count { chains[i].spec = spec.springs[i] }
+        for i in chains.indices where chains[i].source < spec.springs.count { chains[i].spec = spec.springs[chains[i].source] }
     }
 
     func bind(_ asset: Model3DAsset) {
@@ -377,7 +378,7 @@ final class CharacterRig3D {
                 eyeForward.append(bindRotation(j).inverse.act(F3(0, 0, 1)))
             }
         }
-        for s in spec.springs {
+        for (source, s) in spec.springs.enumerated() {
             var list: [Int] = []
             for name in s.joints {
                 guard let j = named(name) else { break }
@@ -395,7 +396,7 @@ final class CharacterRig3D {
                 lengths.append(length)
             }
             guard !axes.isEmpty else { continue }
-            chains.append(Chain(joints: Array(list.prefix(axes.count + 1)), axes: axes, lengths: lengths, spec: s))
+            chains.append(Chain(joints: Array(list.prefix(axes.count + 1)), axes: axes, lengths: lengths, spec: s, source: source))
         }
         pelvisOffset = 0
         feetReady = false
@@ -408,9 +409,20 @@ final class CharacterRig3D {
         instance = node.instance
         inverse = node.instance.inverse
         pendingDt += dt
-        if let loco = spec.locomotion { stepLocomotion(loco, node: node, player: player, dt: dt, docClip: docClip) }
+        if let loco = spec.locomotion {
+            stepLocomotion(loco, node: node, player: player, dt: dt, docClip: docClip)
+        } else {
+            releaseLocomotion(node: node, player: player)
+        }
         player.markPoseDirty()
         player.evaluatePose()
+    }
+
+    func releaseLocomotion(node: Node3D, player: AnimationPlayer3D) {
+        guard managing else { return }
+        managing = false
+        player.setLocomotionBlend(clip: -1, weight: 0)
+        player.setSpeed(node.speedSpec ?? 1)
     }
 
     private func nodeYaw() -> Float {
@@ -470,10 +482,8 @@ final class CharacterRig3D {
                     player.setSpeed(0)
                 }
             }
-        } else if managing {
-            managing = false
-            player.setLocomotionBlend(clip: -1, weight: 0)
-            player.setSpeed(node.speedSpec ?? 1)
+        } else {
+            releaseLocomotion(node: node, player: player)
         }
         if !headingReady {
             heading = yaw

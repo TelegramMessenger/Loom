@@ -293,8 +293,12 @@ struct LoomTiledParser {
             (origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale
         }
         if preserveConcavity || isEllipse { return try TiledCollision.polygons(points, transform: transform) }
-        let clamped = points.map { simd_clamp(SIMD2<Float>(transform($0)), .zero, SIMD2(repeating: 1)) }
-        let hull = convexHull(clamped, maxVertices: LoomTiled.maxShapeVertices)
+        var normalized = points.map { SIMD2<Float>(transform($0)) }
+        if normalized.contains(where: { $0.x < 0 || $0.y < 0 || $0.x > 1 || $0.y > 1 }) {
+            let outline = convexHull(normalized, maxVertices: normalized.count)
+            normalized = TiledCollision.clip(outline.map { SIMD2<Double>($0) }).map { SIMD2<Float>($0) }
+        }
+        let hull = convexHull(normalized, maxVertices: LoomTiled.maxShapeVertices)
         return hull.count >= 3 ? [LoomTilePolygon(hull)] : []
     }
 

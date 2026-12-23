@@ -1,16 +1,16 @@
 import AppKit
-import CoreText
+import LoomCore
 
 extension LoomTextKitEditor {
     struct BidiLine {
         let range: NSRange
         let full: NSRange
-        let line: CTLine
+        let line: LoomShapedLine
         let origin: CGFloat
         let rightToLeftBase: Bool
 
         func visualX(_ index: Int) -> CGFloat {
-            origin + CTLineGetOffsetForStringIndex(line, index - range.location, nil)
+            origin + line.caret(at: index - range.location).primary
         }
 
         func neighbor(of head: Int, right: Bool, text: NSString) -> Int? {
@@ -44,10 +44,8 @@ extension LoomTextKitEditor {
     func bidiIndex(at point: CGPoint, character: Int) -> Int? {
         guard let line = bidiLine(at: character, upstream: false) else { return nil }
         let text = textStorage.string as NSString
-        let rightToLeftRuns = (CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []).compactMap { run -> NSRange? in
-            guard CTRunGetStatus(run).contains(.rightToLeft) else { return nil }
-            let range = CTRunGetStringRange(run)
-            return NSRange(location: line.range.location + range.location, length: range.length)
+        let rightToLeftRuns = line.line.directionRuns.filter(\.isRightToLeft).map {
+            NSRange(location: line.range.location + $0.range.location, length: $0.range.length)
         }
         let used = layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: line.range.location), effectiveRange: nil)
         if point.x >= used.maxX { return line.rightToLeftBase ? line.range.location : NSMaxRange(line.range) }
@@ -90,7 +88,7 @@ extension LoomTextKitEditor {
         let style = NSMutableParagraphStyle()
         style.baseWritingDirection = rightToLeft ? .rightToLeft : .leftToRight
         content.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: content.length))
-        let line = CTLineCreateWithAttributedString(content)
+        let line = LoomTypesetter.line(content)
         return BidiLine(range: range, full: full, line: line, origin: origin(), rightToLeftBase: rightToLeft)
     }
 

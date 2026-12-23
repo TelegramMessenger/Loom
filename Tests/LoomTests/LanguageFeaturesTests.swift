@@ -499,6 +499,32 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testActionFunctionArgumentsAreTypeChecked() throws {
+        func source(body: String = "title = item.title", argument: String = #"["title": "Two"]"#) -> String {
+            """
+            type Item { title: string }
+            state title = ""
+            func open(item: Item) { \(body) }
+            async func load(item: Item) { \(body) }
+            on go() { open(["title": "One"]); await load(\(argument)) }
+            Text(title)
+            """
+        }
+        let runtime = LoomRuntime(document: try compile(source()))
+        XCTAssertTrue(runtime.handle("go"))
+        XCTAssertEqual(runtime.value(of: "title"), .string("Two"))
+        for (invalid, message) in [
+            (source(argument: #"["name": "Two"]"#), "unknown field name on Item"),
+            (source(argument: "2"), "expected Item, got int"),
+            (source(body: "title = item.name"), "unknown field name on Item"),
+            (source().replacingOccurrences(of: "open(item: Item)", with: "open(item: Itme)"), "unknown type Itme"),
+        ] {
+            XCTAssertThrowsError(try compile(invalid), invalid) { error in
+                XCTAssertEqual((error as? CompileError)?.message, message)
+            }
+        }
+    }
+
     func testModuleCyclesAndConflictingExportsAreDiagnosed() throws {
         XCTAssertThrowsError(try LoomCompiler.compile("""
         import "./a.loom"
@@ -971,6 +997,33 @@ final class LanguageFeaturesTests: XCTestCase {
         let invalid = source.replacingOccurrences(of: #"["active": true]"#, with: #"["label": "Wrong"]"#)
         XCTAssertThrowsError(try LoomCompiler.compile(invalid, modules: resolver)) { error in
             XCTAssertTrue(String(describing: error).contains("unknown field label"))
+        }
+    }
+
+    func testATypeParameterTakesTheElementTypeBesideAnEmptyList() throws {
+        let source = #"""
+        type Note { text: string }
+        func orElse<T>(value: T?, fallback: T) -> T = value ?? fallback
+        func second<T>(a: T, b: T) -> T = b
+        state names: [string]? = nil
+        state groups: [string: [int]] = ["a": [1]]
+        state notes: [Note] = [["text": "One"]]
+        VStack {
+            Text("\(orElse(names, []))")
+            Text("\(orElse([], ["b"]))")
+            Text("\(orElse(groups.a, []))")
+            Text(second([], notes)[0].text)
+        }
+        """#
+        XCTAssertEqual(text(LoomRuntime(document: try compile(source))), ["[]", "[]", "[1]", "One"])
+        for (view, message) in [
+            ("Text(str(second([1], [\"b\"])))", "type parameter T is both [int] and [string]"),
+            ("Text(str(second([1], [1, \"b\"])))", "expected int, got string"),
+            ("Text(second([], notes)[0].title)", "unknown field title on Note"),
+        ] {
+            XCTAssertThrowsError(try compile(source + "\n" + view), view) { error in
+                XCTAssertEqual((error as? CompileError)?.message, message)
+            }
         }
     }
 }

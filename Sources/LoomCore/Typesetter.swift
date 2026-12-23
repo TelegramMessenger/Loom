@@ -129,6 +129,8 @@ public enum LoomTypesetter {
         Text(string, font: font, kern: kern).line
     }
 
+    public static func line(_ text: NSAttributedString) -> CTLine { CTLineCreateWithAttributedString(text) }
+
     public static func containerSize(_ text: NSAttributedString, width: CGFloat) -> CGSize {
         containerSize(text, in: NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude)))
     }

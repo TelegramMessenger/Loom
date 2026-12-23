@@ -1136,7 +1136,7 @@ extension LoomCoreTextBackend {
     static let inkKey = NSAttributedString.Key("LoomInk")
     static let underlineKey = NSAttributedString.Key("LoomUnderline")
     static let legacyStrikeKey = NSAttributedString.Key("LoomLegacyStrike")
-    static let truncationTokenKey = NSAttributedString.Key("LoomTruncationToken")
+    static let truncationTokenKey = CTLine.tokenKey
 
     static func foreground(_ attributes: NSDictionary) -> Any? {
         attributes[NSAttributedString.Key.foregroundColor.rawValue as NSString] ?? attributes[kCTForegroundColorAttributeName as NSString]

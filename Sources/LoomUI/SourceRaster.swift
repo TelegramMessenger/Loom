@@ -1,4 +1,4 @@
-import AppKit
+import LoomGeometry
 import LoomCore
 
 extension ImageLayer {

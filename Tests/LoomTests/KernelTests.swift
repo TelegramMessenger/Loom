@@ -194,6 +194,34 @@ final class KernelTests: XCTestCase {
         XCTAssertEqual(kernel.run(slots, .empty, nil, program, &steps), expected)
     }
 
+    func testKernelKeepsTheRecursionDepthOfTheInterpreter() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = 0
+        func sumTo(n) = n <= 0 ? 0 : n + sumTo(n - 1)
+        func countdown(n, seen) = n <= 0 ? seen : countdown(n - 1, seen + 1)
+        on direct(n) { out = sumTo(n) }
+        on mapped(n) { out = map([n], x => sumTo(x)) }
+        on nested(n) { out = map([n], x => map([x], y => sumTo(y) + 1)) }
+        on tail(n) { out = map([n], x => countdown(x, 0)) }
+        VStack { Text("depth") }
+        """)
+        var ran = 0
+        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
+            for speculate in [true, false] {
+                guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
+                for n in Array(25...36) + Array(90...100) {
+                    let locals: [Value] = [.int(n), .int(0)]
+                    let expected = VM.eval(doc.exprs[index], slots: [], locals: locals, env: nil, program: doc.exprs)
+                    var steps = 0
+                    guard let result = kernel.run([], ValueBuffer(locals), nil, doc.exprs, &steps) else { continue }
+                    ran += 1
+                    XCTAssertEqual(result, expected, "expr \(index) n \(n)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(ran, 100)
+    }
+
     func testScalarMathLocalsAndBoxingStayInTheFastLoop() throws {
         let doc = try LoomCompiler.compile("""
         state out = 0
@@ -226,6 +254,23 @@ final class KernelTests: XCTestCase {
         XCTAssertEqual(VM.eval(doc.exprs[i], slots: [], locals: [.int(90_000)], env: nil, program: doc.exprs), .null)
     }
 
+    func testRecursiveResultDoesNotChangeWhenTheExpressionGetsHot() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = nil
+        func sumTo(n) = n <= 0 ? 0 : n + sumTo(n - 1)
+        on total(n) { out = map([n], x => sumTo(x)) }
+        VStack { Text("depth") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        for round in 0..<20 {
+            rt.handle("total", [.int(0)])
+            rt.handle("total", [.int(31)])
+            XCTAssertEqual(rt.value(of: "out"), .list([.int(496)]), "round \(round)")
+        }
+        XCTAssertGreaterThan(rt.compiledKernelCount, 0)
+    }
+
     func testRuntimeUsesKernelForHotHandlers() throws {
         let doc = try LoomCompiler.compile("""
         state ents = map(range(50), i => ["x": i, "v": i % 3])
@@ -246,5 +291,59 @@ final class KernelTests: XCTestCase {
             total + Double(index) + Double(index % 3) * 20
         }
         XCTAssertEqual(rt.value(of: "total")?.asDouble, expected)
+    }
+
+    func testKernelChargesLoopResultsLikeTheInterpreter() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = 0
+        state rows = map(range(600), i => ["tags": range(200), "name": "a name that is longer than thirty-two bytes"])
+        func with(list, x) = list + [x]
+        on r1(n) { out = count(reduce(range(n), [], (s, i) => s + [i])) }
+        on r2(n) { out = count(reduce(range(n), "", (s, i) => s + "0123456789abcdef0123456789abcdef")) }
+        on r3(n) { out = count(reduce(range(n), [], (s, i) => with(s, i))) }
+        on r4(n) { out = count(map(slice(rows, 0, n), r => r.tags)) }
+        on r5(n) { out = count(slice(rows, 0, n), r => r.tags) }
+        on r6(n) { out = count(sum(range(n), i => rows[i % 600].name)) }
+        on r7(n) { out = count(map(range(n), i => [i, i, i, i, i, i, i, i])) }
+        on r8(n) { out = count(minBy(slice(rows, 0, n), r => r.tags)) }
+        VStack { Text("steps") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        var compared = 0
+        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
+            for speculate in [true, false] {
+                guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
+                for n in [10, 100, 300, 420, 440, 460, 520, 600, 1500, 3000, 6000, 9000, 12_000] {
+                    let expected = VM.eval(doc.exprs[index], slots: rt.slots, locals: [.int(n)], env: nil, program: doc.exprs)
+                    var steps = 0
+                    guard let result = kernel.run(rt.slots, ValueBuffer([.int(n)]), nil, doc.exprs, &steps) else { continue }
+                    compared += 1
+                    XCTAssertEqual(result, expected, "expr \(index) n \(n)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(compared, 30)
+    }
+
+    func testAccumulatedListStaysOverTheStepLimitWhenTheExpressionGetsHot() throws {
+        let doc = try LoomCompiler.compile("""
+        state n = 0
+        state out = 0
+        on collect(n) { out = reduce(range(n), [], (list, i) => list + [i]) }
+        VStack { Text("steps") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .user)
+        _ = rt.flush()
+        func overTheLimit(_ step: String) {
+            rt.handle("collect", [.int(600)])
+            XCTAssertEqual(rt.value(of: "out"), .list([.int(0)]), step)
+            XCTAssertEqual(rt.lastActionError, "expression instruction limit", step)
+        }
+        rt.handle("collect", [.int(1)])
+        overTheLimit("cold")
+        for _ in 0..<20 { rt.handle("collect", [.int(1)]) }
+        XCTAssertGreaterThan(rt.compiledKernelCount, 0)
+        overTheLimit("hot")
     }
 }

@@ -186,7 +186,7 @@ extension Codegen {
                 var events: [LoomSpriteEvent] = []
                 if case let .record(ev)? = clip["events"] {
                     for k in ev.keys {
-                        guard let f = Int32(k), let n = ev[k]?.asString else { throw error("clip \(name) events: maps a frame position \"0\", \"1\", … to an event name", loc) }
+                        guard let f = Int32(k), f >= 0, f < frames.count, let n = ev[k]?.asString else { throw error("clip \(name) events: maps a frame position \"0\"…\"\(frames.count - 1)\" to an event name", loc) }
                         events.append(LoomSpriteEvent(frame: f, name: n))
                     }
                 } else if let ev = clip["events"] {
@@ -280,7 +280,14 @@ extension Codegen {
             throw error("tilemap needs data: \"\"\"rows\"\"\" or layers: [\"name\": \"\"\"rows\"\"\", …]", loc)
         }
         guard !sources.isEmpty, sources.count <= LoomTilemap.maxLayers else { throw error("tilemap has 1…\(LoomTilemap.maxLayers) layers", loc) }
-        let collides: Set<String>? = values["collides"]?.asList.map { Set($0.compactMap { $0.asString }) }
+        var collides: Set<String>?
+        if let value = values["collides"] {
+            let names = value.asList?.compactMap { $0.asString } ?? []
+            guard let list = value.asList, list.count == names.count, names.allSatisfy({ name in sources.contains { $0.0 == name } }) else {
+                throw error("tilemap collides: is a list of layer names: \(sources.map { "\"" + $0.0 + "\"" }.joined(separator: ", "))", loc)
+            }
+            collides = Set(names)
+        }
         var built: [(name: String, width: Int, height: Int, gids: [UInt32])] = []
         var objects: [LoomMapObject] = []
         for (name, text) in sources {

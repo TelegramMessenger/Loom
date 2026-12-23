@@ -80,7 +80,12 @@ public struct ScrollRouter: Equatable, Sendable {
         }
 
         let captured = withinGesture ? ownerID : nil
-        let strip = chain.first { $0.axis == .horizontal && $0.maxOffset > 0 && (captured == nil || $0.id == captured) }
+        let strip: ScrollTarget?
+        if let captured, let owner = chain.first(where: { $0.id == captured }) {
+            strip = owner.axis == .horizontal && owner.maxOffset > 0 ? owner : nil
+        } else {
+            strip = chain.first { $0.axis == .horizontal && $0.maxOffset > 0 }
+        }
         let redirect = strip?.mapsVerticalWheel == true && !(withinGesture && lockedAxis == .vertical)
         let axis: ScrollAxis
         if withinGesture, let locked = lockedAxis {

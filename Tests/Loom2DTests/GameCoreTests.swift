@@ -863,6 +863,59 @@ final class GameCoreTests: XCTestCase {
         }
         XCTAssertGreaterThan(p.game.tilemaps[0].chunks.count, 0)
     }
+
+    func testTilemapCollidersFollowAChangedPhysicsScale() throws {
+        let (v, p) = try view(GameCoreTests.art + """
+
+        import p2d
+        state unit = 50.0
+        tilemap floor(tileset: "tiles", tile: 16, legend: ["#": 0], collision: ["#": .solid], data: \"\"\"
+        ..........
+        ..........
+        ..........
+        ..........
+        ##########
+        \"\"\")
+        Physics(gravity: [0, 900], bounds: false, scale: unit) {
+            Tilemap("floor")
+            Rect().frame(width: 16, height: 16).offset(x: 40, y: 8).body(.dynamic).id("box")
+        }.frame(width: 160, height: 80)
+        """, size: CGSize(width: 160, height: 80))
+        v.runtime.set("unit", .double(100))
+        v.updateNow()
+        run(p, frames: 180, hz: 60)
+        XCTAssertEqual(Double(position(p, "box").y), 56, accuracy: 2)
+    }
+
+    func testTilemapCollidesMustNameItsLayers() {
+        func source(_ collides: String) -> String {
+            GameCoreTests.art + """
+
+            tilemap floor(tileset: "tiles", tile: 8, legend: ["#": 0], layers: ["back": "#", "ground": "#"], collides: \(collides))
+            import p2d
+            Physics { Tilemap("floor") }
+            """
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(source("[\"ground\"]")))
+        for wrong in ["\"ground\"", "[\"grund\"]", "[1]"] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source(wrong)), wrong)
+        }
+    }
+
+    func testSpriteEventsOutsideTheClipAreRejected() {
+        func source(_ position: String) -> String {
+            GameCoreTests.art + """
+
+            spritesheet runner(image: "heroArt", frame: 8, clips: ["run": ["frames": [0, 1], "events": ["\(position)": "step"]]])
+            import p2d
+            Physics { Sprite("runner") }
+            """
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(source("1")))
+        for wrong in ["2", "-1"] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source(wrong)), wrong)
+        }
+    }
 }
 
 private extension Value {

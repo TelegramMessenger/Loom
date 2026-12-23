@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import LoomCore
 
 extension TextBox {
@@ -11,271 +10,53 @@ extension TextBox {
         return rich.slice(range)
     }
 
-    func lineFrame(_ i: Int) -> CGRect {
-        let line = lines[i]
-        let w = LoomTypesetter.lineWidth(line)
-        return CGRect(x: origins[i].x, y: origins[i].y, width: ceil(w), height: lineHeight)
+    private var geometry: TextLineGeometry<CTLine> {
+        TextLineGeometry(lines: lines, origins: origins, lineHeight: lineHeight, string: string, skipsTokens: truncationSource != nil)
     }
 
-    func lineRange(_ i: Int) -> NSRange {
-        let r = CTLineGetStringRange(lines[i])
-        return NSRange(location: r.location, length: r.length)
+    private func constrainsLeadingEdge(_ line: Int) -> Bool {
+        selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center)
     }
 
-    func findIndex(_ location: CGPoint) -> Int {
-        guard !lines.isEmpty else { return -1 }
-        if location.y == .greatestFiniteMagnitude { return lines.count - 1 }
-        if location.y == 0 { return 0 }
-        var closest = 0
-        var closestDistance = CGFloat.greatestFiniteMagnitude
-        let point = CGPoint(x: location.x, y: location.y + 5)
-        for i in 0..<lines.count {
-            let band = CGRect(origin: origins[i], size: CGSize(width: 0, height: lineHeight))
-            let p = CGPoint(x: point.x, y: point.y + band.height / 2)
-            if p.y >= band.minY, p.y <= band.maxY, lineFrame(i).contains(p) { return i }
-            let d = abs(p.y - band.midY)
-            if d < closestDistance {
-                closestDistance = d
-                closest = i
-            }
-        }
-        return closest
-    }
+    func lineFrame(_ i: Int) -> CGRect { geometry.frame(ofLine: i) }
+    func lineRange(_ i: Int) -> NSRange { lines[i].characterRange }
+    func findIndex(_ location: CGPoint) -> Int { geometry.line(near: location) }
 
     func isOutsideText(_ point: CGPoint, line i: Int, nativeParagraph: Bool = false) -> Bool {
-        point.x > origins[i].x + lineFrame(i).width || isBeforeNativeParagraphLeadingEdge(point, line: i, enabled: nativeParagraph)
-    }
-
-    private func isBeforeNativeParagraphLeadingEdge(_ point: CGPoint, line: Int, enabled: Bool) -> Bool {
-        enabled && point.x < floor(origins[line].x) && (selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center))
+        geometry.isOutsideText(point, line: i, constrainsLeadingEdge: nativeParagraph ? constrainsLeadingEdge : nil)
     }
 
     func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
-        let i = findIndex(point)
-        guard i != -1 else { return -1 }
-        let line = lines[i]
-        let x = point.x - origins[i].x
-        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        guard width > x, !isBeforeNativeParagraphLeadingEdge(point, line: i, enabled: nativeParagraph) else { return -1 }
-        let index = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
-        if underPoint, index > 0, index <= string.length {
-            let previous = string.rangeOfComposedCharacterSequence(at: index - 1).location
-            let start = CTLineGetOffsetForStringIndex(line, previous, nil)
-            let end = CTLineGetOffsetForStringIndex(line, index, nil)
-            if x >= min(start, end), x < max(start, end) { return previous }
-        }
-        return index == string.length && !allowsEnd ? index - 1 : index
+        geometry.character(at: point, constrainsLeadingEdge: nativeParagraph ? constrainsLeadingEdge : nil, underPoint: underPoint, allowsEnd: allowsEnd)
     }
 
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
-        var selected = NSRange(location: NSNotFound, length: 0)
-        guard !lines.isEmpty else { return selected }
-        let anchor = (line: findIndex(start), point: start)
-        let cursor = (line: findIndex(current), point: current)
-        let reversed = cursor.line < anchor.line
-        let first = reversed ? cursor : anchor
-        let last = reversed ? anchor : cursor
-        for i in stride(from: anchor.line, through: cursor.line, by: reversed ? -1 : 1) {
-            let line = lines[i]
-            let r = lineRange(i)
-            let dx = selectionGeometry?.dragX(i) ?? origins[i].x
-            var startIndex = r.location
-            var endIndex = NSMaxRange(r)
-            if i == first.line {
-                startIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: first.point.x - dx, y: first.point.y))
-            }
-            if i == last.line {
-                endIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: last.point.x - dx, y: last.point.y))
-            }
-            if startIndex > endIndex { swap(&startIndex, &endIndex) }
-            if endIndex - startIndex > 0 && (selected.location == NSNotFound || selected.location > startIndex) {
-                selected.location = startIndex
-            }
-            selected.length += endIndex - startIndex
-        }
-        if selected.location != NSNotFound, selected.length > 0 {
-            let lo = map(selected.location, byWord: byWord, forward: false)
-            let hi = map(selected.location + selected.length, byWord: byWord, forward: true)
-            selected = NSRange(location: lo, length: hi - lo)
-        }
-        return selected
-    }
-
-    private func map(_ index: Int, byWord: Bool, forward: Bool) -> Int {
-        guard byWord, string.length > 0 else { return index }
-        let r = LoomCoreTextBackend.wordRange(string as String, at: min(max(0, index), string.length - 1))
-        return forward ? r.location + r.length : r.location
+        geometry.selectedRange(start: start, current: current, dragX: selectionGeometry?.dragX,
+                               word: byWord ? { LoomCoreTextBackend.wordRange(self.string as String, at: $0) } : nil)
     }
 
     func wordRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
-        let startIndex = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
-        guard startIndex != -1, startIndex < string.length else { return nil }
-        if let link = links.first(where: { NSLocationInRange(startIndex, $0.range) }) { return link.range }
-        func valid(_ c: String) -> Bool {
-            let tidy = c.trimmingCharacters(in: .alphanumerics)
-            return tidy == "" || tidy == "_" || tidy == "\u{FFFD}"
-        }
-        var prev = startIndex
-        var next = startIndex
-        var range = NSRange(location: startIndex, length: 1)
-        let char = string.substring(with: range)
-        if char == "" { return nil }
-        while valid(char) {
-            var prevValid = valid(string.substring(with: NSRange(location: prev, length: 1)))
-            var nextValid = valid(string.substring(with: NSRange(location: next, length: 1)))
-            if prevValid && prev > 0 { prev -= 1 }
-            if nextValid && next < string.length - 1 { next += 1 }
-            range.location = prevValid ? prev : prev + 1
-            range.length = next - range.location
-            if prev == 0 {
-                prevValid = false
-                if range.location == 0, !valid(string.substring(with: NSRange(location: 0, length: 1))) {
-                    range.location = 1
-                    range.length -= 1
-                }
-            }
-            if next == string.length - 1 {
-                nextValid = false
-                if valid(string.substring(with: NSRange(location: next, length: 1))) { range.length += 1 }
-            }
-            if !prevValid && !nextValid { break }
-            if prev == 0 && !nextValid { break }
-        }
-        return NSRange(location: max(range.location, 0), length: min(max(range.length, 0), string.length))
+        let index = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
+        guard index != -1, index < string.length else { return nil }
+        return links.first(where: { NSLocationInRange(index, $0.range) })?.range ?? TextUnits.word(in: string, at: index)
     }
 
     func paragraphRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
-        let startIndex = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
-        guard startIndex != -1, string.length > 0 else { return nil }
-        var first = startIndex
-        var last = startIndex
-        var firstFound = false
-        var lastFound = false
-        while (first > 0 && !firstFound) || (last < string.length - 1 && !lastFound) {
-            firstFound = string.substring(with: NSRange(location: first, length: 1)) == "\n"
-            lastFound = string.substring(with: NSRange(location: last, length: 1)) == "\n"
-            if first > 0, !firstFound { first -= 1 }
-            if last < string.length - 1, !lastFound { last += 1 }
-        }
-        if lastFound { last = max(min(last, string.length - 1) - 1, 0) }
-        if firstFound { first = min(first + 1, string.length - 1) }
-        let location = max(0, min(first, string.length))
-        let length = max(0, min(last + 1 - first, string.length - location))
-        return NSRange(location: location, length: length)
-    }
-
-    private func splitSelection(_ selection: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
-        guard let runs = mixedDirectionRuns(line) else { return [] }
-        let spans = runSpans(selection, in: line, runs: runs)
-        guard spans.count == 1 else { return spans }
-        let start = CTLineGetOffsetForStringIndex(line, selection.location, nil)
-        let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(selection), nil)
-        return end != 0 && spans[0].upperBound - spans[0].lowerBound > abs(end - start) + 0.5 ? spans : []
-    }
-
-    private func mixedDirectionRuns(_ line: CTLine) -> [CTRun]? {
-        let raw = CTLineGetGlyphRuns(line)
-        guard CFArrayGetCount(raw) > 1, let runs = raw as? [CTRun], let first = runs.first else { return nil }
-        let rtl: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
-        let firstDirection = rtl(first)
-        return runs.dropFirst().contains(where: { rtl($0) != firstDirection }) ? runs : nil
+        let index = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
+        guard index != -1, string.length > 0 else { return nil }
+        return TextUnits.paragraph(in: string, at: index)
     }
 
     func visualSpans(_ range: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
-        if let runs = mixedDirectionRuns(line) {
-            let spans = runSpans(range, in: line, runs: runs)
-            if !spans.isEmpty { return spans }
-        }
-        let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
-        let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
-        return [min(start, end)...max(start, end)]
+        line.visualSpans(range, skipsTokens: truncationSource != nil)
     }
 
-    func runSpans(_ selection: NSRange, in line: CTLine, runs: [CTRun]) -> [ClosedRange<CGFloat>] {
-        var spans: [ClosedRange<CGFloat>] = []
-        for run in runs {
-            let range = CTRunGetStringRange(run)
-            let part = NSIntersectionRange(selection, NSRange(location: range.location, length: range.length))
-            guard part.length > 0, CTRunGetGlyphCount(run) > 0 else { continue }
-            if truncationSource != nil, (CTRunGetAttributes(run) as NSDictionary)[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil { continue }
-            var origin = CGPoint.zero
-            CTRunGetPositions(run, CFRange(location: 0, length: 1), &origin)
-            let right = origin.x + CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
-            let reversed = CTRunGetStatus(run).contains(.rightToLeft)
-            let start = part.location == range.location ? (reversed ? right : origin.x) : CTLineGetOffsetForStringIndex(line, part.location, nil)
-            let end = NSMaxRange(part) == range.location + range.length ? (reversed ? origin.x : right) : CTLineGetOffsetForStringIndex(line, NSMaxRange(part), nil)
-            if start != end { spans.append(min(start, end)...max(start, end)) }
-        }
-        guard spans.count > 1 else { return spans }
-        spans.sort { $0.lowerBound < $1.lowerBound }
-        var last = 0
-        for i in 1..<spans.count {
-            let span = spans[i], previous = spans[last]
-            if span.lowerBound <= previous.upperBound + 0.5 {
-                spans[last] = previous.lowerBound...max(previous.upperBound, span.upperBound)
-            } else {
-                last += 1
-                spans[last] = span
-            }
-        }
-        spans.removeLast(spans.count - last - 1)
-        return spans
+    func runSpans(_ selection: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
+        line.runSpans(selection, skipsTokens: truncationSource != nil)
     }
 
     func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false) -> [CGRect] {
-        guard selection.location != NSNotFound, selection.length > 0 else { return [] }
-        var rects: [CGRect] = []
-        for i in lines.indices {
-            let line = lines[i]
-            let r = lineRange(i)
-            if key.host == nil, r.location >= NSMaxRange(selection) { break }
-            let part = NSIntersectionRange(r, selection)
-            guard part.length > 0 else { continue }
-            if let maxY, origins[i].y - lineHeight >= maxY { continue }
-            let begin = part.location, end = NSMaxRange(part)
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-            func append(_ start: CGFloat, _ end: CGFloat) {
-                let y = origins[i].y - lineHeight + (overTiles ? 2 : lineHeight * 0.12)
-                var rect = CGRect(x: origins[i].x + start, y: y, width: end - start, height: lineHeight + ceil(descent - leading))
-                if overTiles {
-                    rect = rect.standardized
-                } else if let selectionX = selectionGeometry?.paintX {
-                    rect.origin.x = selectionX(i, rect.origin)
-                }
-                rects.append(rect)
-            }
-            let spans = splitSelection(part, in: line)
-            if !spans.isEmpty {
-                for span in spans { append(span.lowerBound, span.upperBound) }
-                continue
-            }
-            let startOffset = CTLineGetOffsetForStringIndex(line, begin, nil)
-            var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
-            if !overTiles, begin < end, endOffset == 0, !reachesRightToLeftEnd(line, range: r, end: end) {
-                var index = end - 1
-                let lower = max(1, r.location)
-                while endOffset == 0 && index >= lower {
-                    endOffset = CTLineGetOffsetForStringIndex(line, index, nil)
-                    index -= 1
-                }
-            }
-            append(startOffset, endOffset)
-        }
-        return rects
-    }
-
-    private func reachesRightToLeftEnd(_ line: CTLine, range: NSRange, end: Int) -> Bool {
-        var last = min(NSMaxRange(range), string.length) - 1
-        while last >= range.location, let scalar = Unicode.Scalar(string.character(at: last)), CharacterSet.whitespacesAndNewlines.contains(scalar) {
-            last -= 1
-        }
-        guard last >= range.location, last < end else { return false }
-        return (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
-            let runRange = CTRunGetStringRange(run)
-            return CTRunGetStatus(run).contains(.rightToLeft)
-                && NSLocationInRange(last, NSRange(location: runRange.location, length: runRange.length))
-        }
+        geometry.selectionRects(selection, maxY: maxY, overTiles: overTiles, stopsAfterSelection: key.host == nil, paintX: selectionGeometry?.paintX)
     }
 }
 

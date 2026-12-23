@@ -784,7 +784,8 @@ public final class Scene3DModel {
         if n.kind == .model, let rigSpec = RigSpec.parse(r) {
             if let rig = n.rig { rig.update(spec: rigSpec) } else { n.rig = CharacterRig3D(spec: rigSpec) }
             hasRigs = true
-        } else if n.rig != nil {
+        } else if let rig = n.rig {
+            if let player = n.animPlayer { rig.releaseLocomotion(node: n, player: player) }
             n.rig = nil
             n.animPlayer?.rig = nil
             n.animPlayer?.markPoseDirty()

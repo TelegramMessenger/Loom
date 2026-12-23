@@ -236,8 +236,15 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     @discardableResult
     public func click(at point: CGPoint) -> Bool {
         guard let (e, local) = LoomLayerHost.hit(runtime.root, point, { e, _ in LoomLayerHost.isClickable(e) }) else { return false }
-        if e.kind == .toggle, e.style.binding != nil {
-            runtime.writeBinding(e, .bool(e.style.value == 0))
+        if e.kind == .toggle {
+            let flipped = Value.bool(e.style.value == 0)
+            if e.style.binding != nil {
+                runtime.writeBinding(e, flipped)
+            } else if let change = e.style.onChange {
+                runtime.perform(action: change, on: e, arguments: [flipped], directInput: true)
+                return true
+            }
+            if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [], directInput: true) }
             return true
         }
         guard let action = e.style.onTap else { return false }
@@ -252,7 +259,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     static func isClickable(_ e: Element) -> Bool {
         if e.style.disabled { return false }
-        if e.kind == .toggle { return e.style.binding != nil || e.style.onTap != nil }
+        if e.kind == .toggle { return e.style.binding != nil || e.style.onChange != nil || e.style.onTap != nil }
         return e.style.onTap != nil
     }
 

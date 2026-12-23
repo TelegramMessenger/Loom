@@ -1,0 +1,130 @@
+#if canImport(CoreText)
+import CoreText
+#endif
+import Foundation
+@testable import LoomCore
+@testable import LoomUI
+import XCTest
+
+final class TextLineGeometryTests: XCTestCase {
+    private final class FixedShaper: LoomTextShaper {
+        func clusters(of text: String, font: LoomFont, kern: CGFloat) -> [LoomGlyphCluster] {
+            (0 ..< text.utf16.count).map { index in
+                let unit = (text as NSString).character(at: index)
+                return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: 10, rightToLeft: (0x0590 ... 0x08FF).contains(unit))
+            }
+        }
+    }
+
+    private let shaper = FixedShaper()
+
+    #if canImport(AppKit) && canImport(CoreText)
+    private let font = LoomFont.systemFont(ofSize: 13)
+    private func breaker(_ text: String) -> LoomLineBreaking {
+        LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])), length: text.utf16.count)
+    }
+    #else
+    private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
+    private func breaker(_ text: String) -> LoomLineBreaking { content(text).breaker() }
+    #endif
+
+    private func content(_ text: String) -> LoomClusterText {
+        LoomClusterText([.init(text, style: LoomClusterStyle(font: font))], shaper: shaper)
+    }
+
+    private func geometry(_ text: String, breaks: [Int]) -> TextLineGeometry<LoomClusterLine> {
+        let breaker = content(text).breaker()
+        var start = 0
+        let lines = breaks.map { count in
+            defer { start += count }
+            return breaker.line(at: start, count: count)
+        }
+        return TextLineGeometry(lines: lines, origins: lines.indices.map { CGPoint(x: 0, y: 15 + CGFloat($0) * 20) }, lineHeight: 15, string: text as NSString)
+    }
+
+    func testDraggingAcrossLinesSelectsBetweenThePoints() {
+        let geometry = geometry("abcdefg", breaks: [4, 3])
+        let range = geometry.selectedRange(start: CGPoint(x: 11, y: 15), current: CGPoint(x: 21, y: 35))
+        XCTAssertEqual(range, NSRange(location: 1, length: 5))
+        XCTAssertEqual(geometry.selectedRange(start: CGPoint(x: 21, y: 35), current: CGPoint(x: 11, y: 15)), range)
+        let words = geometry.selectedRange(start: CGPoint(x: 11, y: 15), current: CGPoint(x: 21, y: 35), word: { _ in NSRange(location: 0, length: 7) })
+        XCTAssertEqual(words, NSRange(location: 0, length: 7))
+        let rects = geometry.selectionRects(range)
+        XCTAssertEqual(rects.map(\.minX), [10, 0])
+        XCTAssertEqual(rects.map(\.width), [30, 20])
+        XCTAssertEqual(geometry.selectionRects(range, paintX: { CGFloat($0) + 3 + $1.x }).map(\.minX), [13, 4])
+        XCTAssertEqual(geometry.selectionRects(range, maxY: 10).count, 1)
+    }
+
+    func testHitTestingFindsTheCharacterUnderThePoint() {
+        let geometry = geometry("abcdefg", breaks: [4, 3])
+        XCTAssertEqual(geometry.character(at: CGPoint(x: 18, y: 15)), 2)
+        XCTAssertEqual(geometry.character(at: CGPoint(x: 18, y: 15), underPoint: true), 1)
+        XCTAssertEqual(geometry.character(at: CGPoint(x: 29, y: 35)), 6)
+        XCTAssertEqual(geometry.character(at: CGPoint(x: 29, y: 35), allowsEnd: true), 7)
+        XCTAssertEqual(geometry.character(at: CGPoint(x: 90, y: 15)), -1)
+        XCTAssertEqual(geometry.character(at: CGPoint(x: -4, y: 15), constrainsLeadingEdge: { _ in true }), -1)
+        XCTAssertTrue(geometry.isOutsideText(CGPoint(x: 31, y: 35), line: 1))
+        XCTAssertFalse(geometry.isOutsideText(CGPoint(x: 29, y: 35), line: 1))
+        XCTAssertEqual(TextLineGeometry<LoomClusterLine>(lines: [], origins: [], lineHeight: 15, string: "").character(at: .zero), -1)
+    }
+
+    func testMixedDirectionsSplitASelection() {
+        let line = content("ab\u{05D0}\u{05D1}\u{05D2}").breaker().line(at: 0, count: 5)
+        XCTAssertTrue(line.mixesDirections)
+        XCTAssertEqual(line.directionRuns, [
+            LoomLineRun(range: NSRange(location: 0, length: 2), extent: LoomLineExtent(minX: 0, maxX: 20), isRightToLeft: false),
+            LoomLineRun(range: NSRange(location: 2, length: 3), extent: LoomLineExtent(minX: 20, maxX: 50), isRightToLeft: true)
+        ])
+        XCTAssertEqual(line.visualSpans(NSRange(location: 1, length: 2)), [10 ... 20, 40 ... 50])
+        XCTAssertEqual(line.visualSpans(NSRange(location: 0, length: 5)), [0 ... 50])
+        XCTAssertFalse(content("abc").breaker().line(at: 0, count: 3).mixesDirections)
+    }
+
+    func testAnEllipsisIsLeftOutOfTheSpans() {
+        let content = content("abcdefg")
+        let line = content.breaker().line(at: 0, count: 7).truncated(maxWidth: 30, reserve: 0, truncation: .end) {
+            content.mark("\u{2026}", font: font, color: LoomColor.fallbackInk)
+        }.line
+        XCTAssertEqual(line.runSpans(NSRange(location: 0, length: 7), skipsTokens: true), [0 ... 20])
+        XCTAssertEqual(line.directionRuns.filter(\.isToken).count, 1)
+    }
+
+    func testWordsAndParagraphsAroundACharacter() {
+        XCTAssertEqual(TextUnits.word(in: "hello big world", at: 7), NSRange(location: 6, length: 3))
+        XCTAssertEqual(TextUnits.word(in: "hello", at: 4), NSRange(location: 0, length: 5))
+        XCTAssertEqual(TextUnits.paragraph(in: "one\ntwo\nthree", at: 5), NSRange(location: 4, length: 3))
+        XCTAssertEqual(TextUnits.paragraph(in: "one\ntwo\nthree", at: 9), NSRange(location: 8, length: 5))
+    }
+
+    func testAQuoteHeaderAddsItsSpaceAndLinesOfAQuoteShareABox() {
+        let text = "one two three four"
+        func layout(header: String?) -> TextQuoteLayout {
+            var quote = LoomQuote(id: "q", color: .token("accent"))
+            quote.header = header
+            let breaker = breaker(text)
+            return TextQuoteLayout(breaker, length: text.utf16.count, width: 100, limit: .max, quotes: [(NSRange(location: 0, length: text.utf16.count), quote)],
+                                   headerWidths: [header == nil ? nil : 30], lineHeight: 15, spacing: 1, lift: 0, clips: false) { ($1, false) }
+        }
+        let bare = layout(header: nil), headed = layout(header: "Name")
+        XCTAssertGreaterThan(bare.lines.count, 1)
+        XCTAssertEqual(bare.boxes.count, 1)
+        XCTAssertTrue(bare.origins.allSatisfy { $0.x == 8 })
+        XCTAssertEqual(headed.height, bare.height + TextQuoteLayout.headerSpace)
+        XCTAssertEqual(headed.lines.count, bare.lines.count)
+        XCTAssertFalse(bare.truncated)
+    }
+
+    func testPackedGlyphsStayInsideAndApart() {
+        let sizes = (0 ..< 60).map { (w: 5 + $0 * 7 % 23, h: 6 + $0 * 5 % 17) }
+        let packing = GlyphPacking(count: sizes.count, limit: 4096) { sizes[$0] }
+        let rects = sizes.indices.map { CGRect(x: packing.cells[$0].x, y: packing.cells[$0].y, width: sizes[$0].w, height: sizes[$0].h) }
+        for (i, rect) in rects.enumerated() {
+            XCTAssertLessThanOrEqual(rect.maxX, CGFloat(packing.width))
+            XCTAssertLessThanOrEqual(rect.maxY, CGFloat(packing.height))
+            XCTAssertFalse(rects.dropFirst(i + 1).contains { $0.insetBy(dx: -0.5, dy: -0.5).intersects(rect) })
+        }
+        let empty = GlyphPacking(count: 0, limit: 4096) { _ in (0, 0) }
+        XCTAssertEqual([empty.width, empty.height], [0, 0])
+    }
+}

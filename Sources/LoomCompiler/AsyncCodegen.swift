@@ -503,7 +503,13 @@ extension Codegen {
                     ops += try compileLowered(pre + [.ifElse(pc, thenStmts, elseStmts)], scope, tail, ctx)
                     return ops
                 }
-                if !needsCPS(thenStmts) && !needsCPS(elseStmts) {
+                if let folded = try foldedBranch(cond, thenStmts, elseStmts, scope) {
+                    var branchCtx = ctx
+                    let leaves = needsCPS(folded)
+                    branchCtx.nextAction = leaves ? try compileTail(tail, scope, ctx) : -1
+                    ops += try compileCPSRaw(folded[...], Scope(parent: scope), branchCtx)
+                    if leaves { return ops }
+                } else if !needsCPS(thenStmts) && !needsCPS(elseStmts) {
                     var inlineCtx = ctx
                     inlineCtx.nextAction = -1
                     let tOps = try compileCPSRaw(thenStmts[...], Scope(parent: scope), inlineCtx)
@@ -628,7 +634,10 @@ extension Codegen {
             ops.append(.setLocal(index: resultSlot, expr: try exprRef(.literal(.null), callerScope)))
         }
         guard calleeScope.localCount + Int32(af.params.count) <= Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
+        let types = file.functionTypes[name]?.parameters ?? [:]
+        calleeScope.localTypes = types
         for (param, arg) in zip(af.params, args) {
+            if let type = types[param] { try requireType(arg, type, scope: callerScope, loc: loc) }
             let pSlot = calleeScope.localCount
             ops.append(.setLocal(index: pSlot, expr: try exprRef(arg, callerScope)))
             calleeScope.bindLocal(param, mutable: false)

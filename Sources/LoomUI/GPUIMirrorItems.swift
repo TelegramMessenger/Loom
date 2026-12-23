@@ -1,5 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
+import Foundation
+import LoomGeometry
 import LoomWireBytes
 
 struct GPUIResource: Hashable {

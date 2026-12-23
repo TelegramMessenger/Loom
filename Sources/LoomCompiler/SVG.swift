@@ -41,6 +41,7 @@ final class XMLElement {
     let name: String
     var attrs: [String: String]
     var children: [XMLElement] = []
+    weak var parent: XMLElement?
     var text = ""
 
     init(name: String, attrs: [String: String]) {
@@ -163,13 +164,16 @@ struct XMLReader {
                     while i < bytes.count, bytes[i] != quote { i += 1 }
                     guard i < bytes.count else { throw SVGError(message: "unterminated attribute \(key)") }
                     guard attrs.count < 256 else { throw SVGError(message: "too many attributes") }
-                    attrs[key] = XMLReader.decodeEntities(bytes[start..<i])
+                    attrs[key] = XMLReader.decodeEntities(XMLReader.normalizeSpace(bytes[start..<i]))
                     i += 1
                 }
                 elements += 1
                 guard elements <= maxElements else { throw SVGError(message: "more than \(maxElements) elements") }
                 let e = XMLElement(name: n, attrs: attrs)
-                if let parent = stack.last { parent.children.append(e) }
+                if let parent = stack.last {
+                    e.parent = parent
+                    parent.children.append(e)
+                }
                 if !closed {
                     stack.append(e)
                     guard stack.count <= maxDepth else { throw SVGError(message: "elements nested deeper than \(maxDepth)") }
@@ -186,6 +190,11 @@ struct XMLReader {
     static func local(_ name: String) -> String {
         if name.hasPrefix("svg:") { return String(name.dropFirst(4)) }
         return name
+    }
+
+    static func normalizeSpace(_ raw: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        guard raw.contains(where: { $0 != 0x20 && isSpace($0) }) else { return raw }
+        return raw.map { isSpace($0) ? 0x20 : $0 }[...]
     }
 
     static func decodeEntities(_ raw: ArraySlice<UInt8>) -> String {
@@ -284,6 +293,14 @@ struct NumberScanner {
         }
         guard let v = Double(String(decoding: b[start..<k], as: UTF8.self)), v.isFinite else { return nil }
         return v
+    }
+
+    mutating func unit(in units: [(String, Double)]) -> Double {
+        for (name, scale) in units where b[i...].starts(with: name.utf8) {
+            i += name.utf8.count
+            return scale
+        }
+        return 1
     }
 
     mutating func flag() -> Bool? {
@@ -386,8 +403,8 @@ struct SVGBuilder {
         collectIds(root)
         try applyStyleSheets(root)
         let box = SVGBuilder.numbers(root.attrs["viewBox"] ?? "")
-        let w = root.attrs["width"].flatMap { SVGBuilder.absoluteLength($0) }
-        let h = root.attrs["height"].flatMap { SVGBuilder.absoluteLength($0) }
+        let w = rootLength(root, "width")
+        let h = rootLength(root, "height")
         var vb: [Double]
         if box.count == 4, box[2] > 0, box[3] > 0 {
             vb = box
@@ -404,6 +421,11 @@ struct SVGBuilder {
         (c.align, c.slice) = SVGBuilder.aspect(root.attrs["preserveAspectRatio"])
         viewport = CGSize(width: vb[2], height: vb[3])
         try element(root, isRoot: true, style: SVGStyle(), pending: .identity)
+    }
+
+    func rootLength(_ root: XMLElement, _ name: String) -> Double? {
+        let styled = props(root)[name].flatMap { SVGBuilder.absoluteLength($0) }
+        return styled ?? root.attrs[name].flatMap { SVGBuilder.absoluteLength($0) }
     }
 
     mutating func scanUnsafe(_ attrs: [String: String]) {
@@ -490,8 +512,14 @@ struct SVGBuilder {
         }
         if p["filter"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
         if p["mask"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
-        if p["marker-start"] != nil || p["marker-mid"] != nil || p["marker-end"] != nil || p["marker"] != nil { warn("markers are not supported and are ignored") }
+        let drawsMarkers = ["marker", "marker-start", "marker-mid", "marker-end"].contains { p[$0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" } == true }
+        if drawsMarkers { warn("markers are not supported and are ignored") }
         return s
+    }
+
+    mutating func inheritedStyle(_ e: XMLElement) -> SVGStyle {
+        let parentStyle = e.parent.map { inheritedStyle($0) } ?? SVGStyle()
+        return inherit(parentStyle, props(e))
     }
 
     mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint {
@@ -799,6 +827,8 @@ struct SVGBuilder {
         return out
     }()
 
+    private static let transformUnits: [(String, Double)] = lengthUnits + [("deg", 1), ("grad", 0.9), ("rad", 180 / .pi), ("turn", 360)]
+
     static func transform(_ raw: String?) -> CGAffineTransform {
         guard let raw = raw, !raw.isEmpty else { return .identity }
         var scanner = NumberScanner(raw)
@@ -833,7 +863,7 @@ struct SVGBuilder {
             if consume(UInt8(ascii: ")")) { return values }
             while true {
                 guard let value = scanner.numberHere() else { return nil }
-                values.append(CGFloat(value))
+                values.append(CGFloat(value * scanner.unit(in: transformUnits)))
                 let whitespace = spaces()
                 if consume(UInt8(ascii: ")")) { return values }
                 var separated = whitespace > 0
@@ -1070,6 +1100,7 @@ struct SVGBuilder {
             var attrs = target.attrs
             attrs["transform"] = nil
             attrs["viewBox"] = nil
+            if target.name == "symbol" { attrs["style", default: ""] += ";display:inline !important" }
             g.attrs = attrs
         } else {
             g.children = [target]
@@ -1208,7 +1239,7 @@ struct SVGBuilder {
         k.userSpace = userSpace
         k.transform = addTransform(SVGBuilder.transform(target.attrs["transform"]))
         k.start = Int32(c.clipNodes.count)
-        let base = inherit(SVGStyle(), props(target))
+        let base = inheritedStyle(target)
         let outer = viewport
         defer { viewport = outer }
         if !userSpace { viewport = CGSize(width: 1, height: 1) }

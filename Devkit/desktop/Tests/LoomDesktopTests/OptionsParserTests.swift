@@ -60,6 +60,16 @@ final class OptionsParserTests: XCTestCase {
         XCTAssertEqual([x, y, scale], [15, 20, 1.25])
     }
 
+    func testDragAndDropRejectPathsWithNewlines() {
+        for option in ["--drag", "--drop"] {
+            for separator in ["\n", "\r\n"] {
+                XCTAssertThrowsError(try parse(option, "12,34,first\(separator)second.txt")) { error in
+                    XCTAssertEqual((error as? Failure)?.description, "\(option) paths cannot contain newlines")
+                }
+            }
+        }
+    }
+
     func testDragAndDropKeepPathsAndReleaseState() throws {
         for option in ["--drag", "--drop"] {
             let options = try parse(option, "-12.5,+34,first x file.txt,second.txt")

@@ -1327,20 +1327,23 @@ public final class LoomRuntime {
         if runsChange, slot < document.state.count { handle("change", [.string(document.state[slot].name)]) }
     }
 
-    private func refreshSources(_ changed: SlotSet) {
+    private func refreshSources(_ changed: SlotSet) -> Bool {
         let generation = sourceGeneration
+        var restarted = false
         for (i, source) in document.sources.enumerated() where i < subscriptions.count {
             guard source.args.contains(where: { Int($0) < exprs.count && exprs[Int($0)].deps.intersects(changed) }) else { continue }
             let args = source.args.map { eval($0, []) }
-            guard generation == sourceGeneration else { return }
+            guard generation == sourceGeneration else { return true }
             let old = subscriptions[i]
             guard args != old.args else { continue }
             subscriptions[i].cancel = nil
             old.token?.live = false
             old.cancel?()
-            guard generation == sourceGeneration else { return }
+            guard generation == sourceGeneration else { return true }
             subscribe(i, args: args, previous: old.args, generation: generation)
+            restarted = true
         }
+        return restarted
     }
 
     private var suspendedSourceArguments: [[Value]] = []
@@ -1391,6 +1394,7 @@ public final class LoomRuntime {
         refreshing = true
         let saved = beginMarks()
         update(root, changed: SlotSet(), localsChanged: false)
+        parkedLazyRows.removeAll()
         markEpoch = saved
         if !boundaries.isEmpty { handOffBoundaries() }
         refreshing = false
@@ -1904,6 +1908,8 @@ public final class LoomRuntime {
     private func parkLazyRow(_ row: Element, list: Element) {
         remove(row)
         dropGeometryTargets(in: row)
+        guard !document.hasAppearanceHandlers || !handlesAppearance(row) else { return }
+        guard !runsExclusiveAction(row) else { return }
         let id = ObjectIdentifier(list)
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(row)
@@ -1915,6 +1921,19 @@ public final class LoomRuntime {
         }
         parkedLazyRows[id] = pool
         if list.rowCount == 0 { discardParkedLazyRows(list) }
+    }
+
+    private func handlesAppearance(_ e: Element) -> Bool {
+        e.style.onAppear != nil || e.style.onDisappear != nil || e.children.contains(where: handlesAppearance)
+    }
+
+    private func runsExclusiveAction(_ row: Element) -> Bool {
+        guard let running = asyncState?.activeExclusive, !running.isEmpty else { return false }
+        return running.contains { key in
+            var element = key.element?.element
+            while let current = element, current !== row { element = current.parent }
+            return element != nil
+        }
     }
 
     private func noteLazyRowWindow(_ list: Element) {
@@ -1936,6 +1955,13 @@ public final class LoomRuntime {
     private func discardNestedParkedLazyRows(_ row: Element) {
         if row.isLazy { discardParkedLazyRows(row) }
         Element.withEach(row.children) { discardNestedParkedLazyRows($0) }
+    }
+
+    private func discardParkedLazyRows(reading changed: SlotSet) {
+        for (list, pool) in parkedLazyRows {
+            let current = pool.filter { !$0.subtreeDeps.intersects(changed) }
+            if current.count < pool.count { parkedLazyRows[list] = current.isEmpty ? nil : current }
+        }
     }
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
@@ -1968,9 +1994,11 @@ public final class LoomRuntime {
         prepareLazyRowResources(row, list: list, item: item)
         restoreParkedTooltips(row)
         restoreParkedPointerCensus(row)
+        let earlierValueChanges = valueChanges.count
         Element.withEach(row.children) { child in
             update(child, changed: SlotSet(), localsChanged: true)
         }
+        valueChanges.removeSubrange(earlierValueChanges...)
         recomputeSubtree(row)
         refreshReboundLazyRow(row)
         row.invalidateSubtreeLayout()
@@ -2277,6 +2305,14 @@ public final class LoomRuntime {
         trees[i] = t
         setTreeState(i, LoomRuntime.treeReady)
         return t
+    }
+
+    private func runTree(_ tree: FastTree, _ locals: ValueBuffer) -> Value {
+        let start = VM.stepLimit - Swift.max(VM.stepLimit, LoomRuntimeLimits.appExpressionSteps)
+        var steps = start
+        let value = tree.eval(slots, locals, tree.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
+        work += steps - start
+        return value
     }
 
     private static let treeWarm = 256
@@ -3735,21 +3771,11 @@ public final class LoomRuntime {
         if stats.evaluations > LoomRuntime.treeWarm {
             if treeState.isEmpty { treeState = [UInt8](repeating: 0, count: exprs.count) }
             let state = treeState[i]
-            if state == LoomRuntime.treeReady, let t = trees[i] {
-                var steps = 0
-                let r = t.eval(slots, locals, t.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
-                work += steps
-                return r
-            }
+            if state == LoomRuntime.treeReady, let t = trees[i] { return runTree(t, locals) }
             if state < LoomRuntime.treeAfter {
                 setTreeState(i, state + 1)
             } else if state == LoomRuntime.treeAfter {
-                if let t = buildTree(i) {
-                    var steps = 0
-                    let r = t.eval(slots, locals, t.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
-                    work += steps
-                    return r
-                }
+                if let t = buildTree(i) { return runTree(t, locals) }
                 fuse(from: i)
             }
         }
@@ -4078,7 +4104,7 @@ public final class LoomRuntime {
         let act = document.actions[Int(action)]
         let key: LoomExclusiveKey?
         if act.exclusive {
-            let k = LoomExclusiveKey(action: action, element: element.map(ObjectIdentifier.init))
+            let k = LoomExclusiveKey(action: action, element: element?.link)
             let state = ensureAsyncState()
             if state.activeExclusive.contains(k) { return }
             state.activeExclusive.insert(k)
@@ -4402,12 +4428,7 @@ public final class LoomRuntime {
     private func applyChangedSlots() {
         if sourcesStarted && !changedSlots.isEmpty && sourceDeps.intersects(changedSlots) {
             var pass = 0
-            var before = SlotSet()
-            while pass < 8 && changedSlots != before && sourceDeps.intersects(changedSlots) {
-                before = changedSlots
-                refreshSources(changedSlots)
-                pass += 1
-            }
+            while pass < 8 && refreshSources(changedSlots) { pass += 1 }
         }
         if !changedSlots.isEmpty {
             var changed = SlotSet()
@@ -4425,6 +4446,7 @@ public final class LoomRuntime {
             let saved = beginMarks()
             runSelectors(changed)
             update(root, changed: changed, localsChanged: false)
+            discardParkedLazyRows(reading: changed)
             if hasFlushListOps {
                 hasFlushListOps = false
                 flushListOps.removeAll(keepingCapacity: true)

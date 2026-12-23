@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -371,7 +371,7 @@ final class LoomDeveloperSession {
     init(_ document: Document, context: LoomUIContext, registry: LoomLibraries, scenario: LoomScenario,
          diagnostics: LoomDiagnostics?, recordCalls: Bool, trust: LoomTrust = .app, frame overrideFrame: CGRect? = nil,
          profiler: LoomProfiler? = nil, trace: LoomRecording? = nil, willOpen: () -> Void = {}) throws {
-        let start = CACurrentMediaTime()
+        let start = ProcessInfo.processInfo.systemUptime
         self.scenario = scenario
         mocks = LoomMockSession(recordCalls: recordCalls)
         var context = context
@@ -405,7 +405,7 @@ final class LoomDeveloperSession {
         }
         try trace?.attach(view)
         view.runtime.activateSources()
-        prepareMs = (CACurrentMediaTime() - start) * 1000
+        prepareMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
         view.updateNow()
     }
 
@@ -549,7 +549,7 @@ final class LoomDeveloperSession {
             guard index == index.rounded(), index >= 0, titles == 0 || Int(index) < titles else {
                 throw LoomToolError("cannot select in #\(id): index \(args.positional[1].text) is out of range\(titles > 0 ? "; it has \(titles) segments, from 0" : "")")
             }
-            guard view.automationSelect(element, index: Int(index)) else { throw LoomToolError("cannot select in #\(id): it is disabled") }
+            guard view.automationSelect(element, index: Int(index)) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
         case "move":
             let target = args.named["to"] ?? (args.positional.count == 2 ? args.positional[1] : nil)
             guard args.positional.count == (args.named["to"] == nil ? 2 : 1), Set(args.named.keys).isSubset(of: ["to"]),

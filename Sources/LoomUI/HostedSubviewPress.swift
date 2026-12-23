@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import QuartzCore
 
 public struct LoomHostedSubviewPressRegion {

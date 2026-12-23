@@ -120,4 +120,9 @@ final class DocsUTF8LimitTests: XCTestCase {
         XCTAssertEqual(LoomDocs.clip("ééééé", 9), "éééé")
         XCTAssertEqual(LoomDocs.clip("é", 0), "")
     }
+
+    func testSymbolsIgnoreATrailingPeriod() {
+        XCTAssertEqual(LoomDocText.symbols("How do I use Slider. Or format.bytes."), LoomDocText.symbols("How do I use Slider Or format.bytes"))
+        XCTAssertTrue(LoomDocText.symbols("Open the Drawer.").contains("drawer"))
+    }
 }

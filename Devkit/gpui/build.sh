@@ -1,4 +1,5 @@
 set -eu
+unset CDPATH
 cd "$(dirname "$0")"
 flags="-D DEBUG"
 if [ "${1:-}" = release ]; then

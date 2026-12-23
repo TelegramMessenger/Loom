@@ -53,11 +53,29 @@ public struct LoomLineCluster: Equatable {
     }
 }
 
+public struct LoomLineRun: Equatable {
+    public let range: NSRange
+    public let extent: LoomLineExtent?
+    public let isRightToLeft: Bool
+    public let isToken: Bool
+
+    public init(range: NSRange, extent: LoomLineExtent?, isRightToLeft: Bool, isToken: Bool = false) {
+        self.range = range
+        self.extent = extent
+        self.isRightToLeft = isRightToLeft
+        self.isToken = isToken
+    }
+}
+
 package protocol LoomLineGeometry: AnyObject {
     var characterRange: NSRange { get }
     var metrics: LoomLineMetrics { get }
     var startsRightToLeft: Bool { get }
     var containsRightToLeft: Bool { get }
+    var mixesDirections: Bool { get }
+    var runsLeftToRight: Bool { get }
+    var glyphCount: Int { get }
+    var directionRuns: [LoomLineRun] { get }
     var contextColorStart: Int? { get }
     func caret(at index: Int) -> LoomLineCaret
     func character(at point: CGPoint) -> Int

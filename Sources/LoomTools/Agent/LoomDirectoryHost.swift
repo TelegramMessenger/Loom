@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomAssetClient
 import LoomAssetWire
 import LoomCompiler

@@ -879,6 +879,28 @@ final class AsyncRuntimeTests: XCTestCase {
         userRate.cancelPendingAwaits()
     }
 
+    func testExclusiveActionOfAScrolledAwayRowDoesNotBlockTheRowThatReplacesIt() throws {
+        var fetched: [Value] = []
+        let libs = makeLibraries(onFetch: { args, _ in fetched.append(args[0]) })
+        let doc = try LoomCompiler.compile("""
+        import api
+        state items = [1, 2, 3]
+        List { for item in items key item { Button("Open", exclusive: true) { await api.fetch(item) }.id("open-\\(item)") } }
+        """, libraries: libs, trust: .app)
+        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        defer { rt.cancelPendingAwaits() }
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        XCTAssertNotNil(rt.realize(list, row: 0))
+        try tap(rt, id: "open-1")
+        try tap(rt, id: "open-1")
+        XCTAssertEqual(fetched, [.int(1)])
+        rt.unrealize(list, row: 0)
+        XCTAssertNotNil(rt.realize(list, row: 2))
+        try tap(rt, id: "open-3")
+        try tap(rt, id: "open-3")
+        XCTAssertEqual(fetched, [.int(1), .int(3)])
+    }
+
     func testExclusiveReentrancyGuardAndReleaseOnAllExitPaths() throws {
         var calls: [LoomCall] = []
         let libs = makeLibraries(onFetch: { _, call in calls.append(call) })

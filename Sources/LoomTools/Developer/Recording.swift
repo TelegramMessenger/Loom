@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
 
@@ -34,7 +34,7 @@ final class LoomRecording {
     var allowed: ((LoomView) -> Bool)?
 
     init(document: Document, context: LoomUIContext, registry: LoomLibraries, trust: LoomTrust,
-         scenario: LoomScenario, seconds: Int, live: Bool, clock: @escaping () -> Double = CACurrentMediaTime) throws {
+         scenario: LoomScenario, seconds: Int, live: Bool, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) throws {
         guard (1...60).contains(seconds), document.meta["sensitive"]?.isTruthy != true, document.secretSlots.isEmpty else {
             throw LoomToolError("Recording requires a non-sensitive screen and a duration of 1 to 60 seconds")
         }

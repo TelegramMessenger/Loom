@@ -92,6 +92,29 @@ public final class LoomClusterLine: LoomLineGeometry {
 
     public var startsRightToLeft: Bool { glyphs.first?.isRightToLeft ?? false }
     public var containsRightToLeft: Bool { glyphs.contains(where: \.isRightToLeft) }
+    public var mixesDirections: Bool {
+        guard let first = glyphs.first?.isRightToLeft else { return false }
+        return glyphs.contains { $0.isRightToLeft != first }
+    }
+
+    public var runsLeftToRight: Bool { !containsRightToLeft }
+    public var glyphCount: Int { glyphs.count }
+
+    public var directionRuns: [LoomLineRun] {
+        var result: [LoomLineRun] = []
+        for glyph in glyphs {
+            let extent = LoomLineExtent(minX: glyph.x, maxX: glyph.x + glyph.advance)
+            if let last = result.last, last.isRightToLeft == glyph.isRightToLeft, last.isToken == glyph.isToken,
+               NSMaxRange(last.range) == glyph.range.location || NSMaxRange(glyph.range) == last.range.location {
+                result[result.count - 1] = LoomLineRun(range: NSUnionRange(last.range, glyph.range), extent: last.extent?.union(extent) ?? extent,
+                                                       isRightToLeft: last.isRightToLeft, isToken: last.isToken)
+            } else {
+                result.append(LoomLineRun(range: glyph.range, extent: extent, isRightToLeft: glyph.isRightToLeft, isToken: glyph.isToken))
+            }
+        }
+        return result
+    }
+
     public var contextColorStart: Int? { glyphs.first { $0.style.color == nil }?.range.location }
 
     public func caret(at index: Int) -> LoomLineCaret {

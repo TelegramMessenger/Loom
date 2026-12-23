@@ -104,6 +104,26 @@ private func checkDefaultStripWheel() -> CaseResult {
     return r
 }
 
+private func checkRemovedWheelStripHandoff() -> CaseResult {
+    var r = CaseResult(name: "removed_wheel_strip_handoff")
+    var router = ScrollRouter()
+    var child = ScrollTarget(id: "child", axis: .horizontal, offset: 0, maxOffset: 100)
+    child.mapsVerticalWheel = true
+    var parent = ScrollTarget(id: "parent", axis: .horizontal, offset: 10, maxOffset: 200)
+    parent.mapsVerticalWheel = true
+    let list = ScrollTarget(id: "list", axis: .vertical, offset: 0, maxOffset: 500)
+
+    let initial = router.route(chain: [child, parent, list], dx: 0, dy: -20, precise: true, time: 0)
+    r.check(initial.steps.first?.targetID == "child" && router.ownerID == "child", "child should capture the wheel")
+    let next = router.route(chain: [parent, list], dx: 0, dy: -30, precise: true, time: 0.016)
+    r.check(next.lockedAxis == .horizontal, "the gesture stays horizontal")
+    r.check(next.steps.count == 1 && next.steps.first?.targetID == "parent", "parent should receive the first wheel event after removal")
+    r.checkApprox(next.steps.first?.newOffset ?? -1, 40, "parent offset")
+    r.checkApprox(next.steps.first?.consumed ?? -1, 30, "parent consumption")
+    r.check(router.ownerID == "parent", "capture should transfer to parent")
+    return r
+}
+
 private func checkParentHandoffNoDoubling() -> CaseResult {
     var r = CaseResult(name: "parent_handoff_no_doubling")
     var router = ScrollRouter()
@@ -210,6 +230,7 @@ private let results = [
     checkAxisLockAndDiagonal(),
     checkGestureStartsWithoutOverflow(),
     checkDefaultStripWheel(),
+    checkRemovedWheelStripHandoff(),
     checkParentHandoffNoDoubling(),
     checkShrunkTargetHandoff(),
     checkRemovedChildAndReset(),

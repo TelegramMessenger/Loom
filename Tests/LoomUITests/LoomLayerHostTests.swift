@@ -286,4 +286,25 @@ final class LoomLayerHostTests: XCTestCase {
         let backAgain = try XCTUnwrap(back.element(id: "gift")?.renderObject as? CALayer)
         XCTAssertTrue(shared.layer.superlayer === backAgain)
     }
+
+    func testClickingAToggleRunsItsHandlers() throws {
+        let host = LoomLayerHost(document: try document("""
+        state on = false
+        state seen = false
+        state taps = 0
+        VStack(spacing: 0) {
+            Toggle(value: on).onChange { seen = newValue }.id("plain")
+            Toggle(isOn: $on).onTap { taps += 1 }.id("bound")
+        }
+        """), size: CGSize(width: 100, height: 100))
+        func click(_ id: String) throws -> Bool {
+            let frame = host.frame(of: try XCTUnwrap(host.element(id: id)))
+            return host.click(at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        XCTAssertTrue(try click("plain"))
+        XCTAssertEqual(host.value(of: "seen"), .bool(true))
+        XCTAssertTrue(try click("bound"))
+        XCTAssertEqual(host.value(of: "on"), .bool(true))
+        XCTAssertEqual(host.value(of: "taps")?.asDouble, 1)
+    }
 }

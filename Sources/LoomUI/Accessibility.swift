@@ -314,7 +314,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         case #selector(accessibilityPerformShowMenu):
             return isActionlessGroupRowProxy || (link == nil && view.menuTarget(element) != nil)
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
-            return link == nil && ((element.kind == .slider && (element.style.binding != nil || element.style.onChange != nil)) || (element.kind == .stepSlider && view.isInteractive(element)) || view.isAdjustable(element))
+            return link == nil && ((element.kind == .slider && !element.style.disabled && (element.style.binding != nil || element.style.onChange != nil)) || (element.kind == .stepSlider && view.isInteractive(element)) || view.isAdjustable(element))
         case #selector(accessibilityPerformPress):
             guard isCurrentLink(element) else { return false }
             if link != nil || isActionlessGroupRowProxy { return true }

@@ -106,25 +106,8 @@ struct LoomGlyphAtlas {
             }
         }
         guard !clusters.isEmpty else { return .empty }
-        let gap = 1
-        let widest = clusters.reduce(0) { max($0, $1.pixels.w) }
-        let total = clusters.reduce(0) { $0 + ($1.pixels.w + gap) * ($1.pixels.h + gap) }
-        let side = min(LoomGlyphAtlas.side, max(widest + gap, Int(Double(total).squareRoot() * 1.15) + widest))
-        var cells: [(x: Int, y: Int)] = []
-        cells.reserveCapacity(clusters.count)
-        var cx = 0, cy = 0, row = 0
-        for c in clusters {
-            if cx > 0, cx + c.pixels.w > side {
-                cx = 0
-                cy += row + gap
-                row = 0
-            }
-            cells.append((cx, cy))
-            cx += c.pixels.w + gap
-            row = max(row, c.pixels.h)
-        }
-        let width = clusters.indices.reduce(0) { max($0, cells[$1].x + clusters[$1].pixels.w) }
-        let height = cy + row
+        let packing = GlyphPacking(count: clusters.count, limit: Self.side) { (clusters[$0].pixels.w, clusters[$0].pixels.h) }
+        let cells = packing.cells, width = packing.width, height = packing.height
         guard width > 0, height > 0, width <= LoomGlyphAtlas.side, height <= LoomGlyphAtlas.side, let bitmap = LoomBitmap(width: width, height: height, space: space) else { return .failed }
         let ctx = bitmap.context
         ctx.translateBy(x: 0, y: CGFloat(height))

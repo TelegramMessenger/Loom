@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")"
 
 features=capture

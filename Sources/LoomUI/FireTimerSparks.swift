@@ -1,4 +1,6 @@
 import AppKit
+import LoomCoreAnimation
+import LoomGeometry
 import LoomCore
 
 final class FireTimerSparks {
@@ -8,6 +10,13 @@ final class FireTimerSparks {
         let birth: CFTimeInterval
         let lifetime: CFTimeInterval
 
+        init(_ spark: LoomFireTimerSpark) {
+            position = CGPoint(x: spark.position.x, y: spark.position.y)
+            velocity = CGVector(dx: spark.velocity.x, dy: spark.velocity.y)
+            birth = spark.birth
+            lifetime = spark.lifetime
+        }
+
         func opacity(at time: CFTimeInterval) -> CGFloat {
             let remaining = max(0, 1 - (time - birth) / lifetime)
             return remaining * remaining
@@ -15,9 +24,8 @@ final class FireTimerSparks {
     }
 
     let layer = CALayer()
-    private(set) var particles: [Particle] = []
-    private var previousTime: CFTimeInterval?
-    private var birthRemainder: Double = 0
+    private var simulation = LoomFireTimerSparksSimulation()
+    var particles: [Particle] { simulation.particles.map(Particle.init) }
     private var atStartupClamp = false
 
     init() {
@@ -25,26 +33,7 @@ final class FireTimerSparks {
     }
 
     func advance(time: CFTimeInterval, head: CGPoint, angle: CGFloat, random: (UInt32) -> UInt32 = arc4random_uniform, speedRandom: () -> UInt32 = arc4random) {
-        let elapsed = previousTime.map { time - $0 } ?? 1 / 60
-        let step = min(1 / 20, max(0, elapsed))
-        previousTime = time
-        particles.removeAll { time - $0.birth > $0.lifetime }
-        for index in particles.indices {
-            let velocity = particles[index].velocity
-            particles[index].position.x += velocity.dx * step
-            particles[index].position.y += velocity.dy * step
-        }
-
-        birthRemainder += step * 60
-        let births = Int(birthRemainder)
-        birthRemainder -= Double(births)
-        for _ in 0..<births {
-            let offset = (CGFloat(random(140)) - 40) * .pi / 180
-            let direction = angle - .pi / 2 + offset
-            let speed = (20 + CGFloat(speedRandom()) / CGFloat(UInt32.max) * 4) * 0.3
-            let lifetime = 0.4 + Double(random(100)) * 0.01
-            particles.append(Particle(position: head, velocity: CGVector(dx: cos(direction) * speed, dy: sin(direction) * speed), birth: time, lifetime: lifetime))
-        }
+        simulation.advance(time: time, head: LoomPoint(x: head.x, y: head.y), angle: Double(angle), random: random, speedRandom: speedRandom)
     }
 
     func draw(time: CFTimeInterval, head: CGPoint, angle: CGFloat, lineWidth: CGFloat, color: CGColor, space: CGColorSpace, atStartupClamp: Bool) {

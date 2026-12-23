@@ -56,4 +56,22 @@ final class HostModuleTests: XCTestCase {
         XCTAssertFalse(LoomHostModules.isHostPath("probehost:"))
         XCTAssertTrue(LoomHostModules.isHostPath("telegram:dates"))
     }
+
+    func testReplacingToolingKeepsTheRestOfTheProfile() {
+        var profile = LoomHostProfile(name: "host", prelude: { nil }, libraries: { LoomLibraries.standard })
+        profile.referencePrelude = { "component Reference() { Text(\"r\") }" }
+        profile.previewSkins = ["night": { LoomHostProfile.engine }]
+        let changed = profile.with(tooling: LoomHostTooling(stringsPath: "Strings.plist", hostSourceDirectories: ["App"]))
+        XCTAssertEqual(changed.tooling.stringsPath, "Strings.plist")
+        XCTAssertEqual(changed.referencePrelude?(), "component Reference() { Text(\"r\") }")
+        XCTAssertEqual(changed.previewSkins.keys.sorted(), ["night"])
+    }
+
+    func testGrantedLibrariesKeepRefusingSensitiveFunctions() {
+        let function = LoomFunction("signOut", [], kind: .action, sensitive: .sessions, summary: "Signs out.")
+        let host = LoomLibraries([LoomLibrary(name: "account", summary: "Account", functions: [function])]).refusingSensitive()
+        let granted = host.granted(["account.signOut"])
+        XCTAssertTrue(granted.refusesSensitive)
+        XCTAssertNotNil(granted.refusal("account.signOut", function))
+    }
 }

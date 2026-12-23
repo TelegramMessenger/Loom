@@ -8,13 +8,18 @@ unset CDPATH
 ENGINE="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -ge 1 ] || { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 FOLDER="$1"; shift
+[[ "$FOLDER" != -* ]] || FOLDER="./$FOLDER"
 [ -d "$FOLDER" ] || { echo "loom-check: $FOLDER is not a folder" >&2; exit 2; }
 ARGS=()
 TRUST=user
 while [ $# -gt 0 ]; do
     case "$1" in
         --trust) TRUST="${2:?--trust takes untrusted, user or app}"; shift 2 ;;
-        --profile|--library) ARGS+=("$1" "$(cd "$(dirname "${2:?$1 takes a path}")" && pwd)/$(basename "$2")"); shift 2 ;;
+        --profile|--library)
+            path="${2:?$1 takes a path}"
+            [[ "$path" != -* ]] || path="./$path"
+            ARGS+=("$1" "$(cd "$(dirname "$path")" && pwd)/$(basename "$path")")
+            shift 2 ;;
         --json) ARGS+=("--json"); shift ;;
         *) echo "loom-check: unknown option $1" >&2; exit 2 ;;
     esac

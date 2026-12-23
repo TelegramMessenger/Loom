@@ -31,6 +31,7 @@ enum LoomLinkScanner {
     private static func scan(_ units: [UInt16], _ word: Range<Int>, into found: inout [NSRange]) {
         var cursor = word.lowerBound
         var free = word.lowerBound
+        var mailNameEnd = word.lowerBound
         while cursor < word.upperBound {
             guard hostScalar(in: units, at: cursor, before: word.upperBound) != nil else {
                 cursor += 1
@@ -63,7 +64,15 @@ enum LoomLinkScanner {
             } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 64 {
                 link = mailLink(units, at: atom.upperBound, from: free, before: word.upperBound)
             } else {
-                link = hostLink(units, atom, word)
+                var mail: Range<Int>?
+                if atom.upperBound >= mailNameEnd, atom.upperBound < word.upperBound, units[atom.upperBound] != 35 {
+                    mailNameEnd = atom.upperBound
+                    while mailNameEnd < word.upperBound, isMailUnit(units[mailNameEnd]) { mailNameEnd += 1 }
+                    if mailNameEnd < word.upperBound, units[mailNameEnd] == 64 {
+                        mail = mailLink(units, at: mailNameEnd, from: free, before: word.upperBound)
+                    }
+                }
+                link = mail ?? hostLink(units, atom, word)
             }
             if let link {
                 found.append(NSRange(location: link.lowerBound, length: link.count))

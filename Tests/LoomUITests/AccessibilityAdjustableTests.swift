@@ -115,4 +115,13 @@ final class AccessibilityAdjustableTests: XCTestCase {
             XCTAssertThrowsError(try LoomCompiler.compile("state size = 0.5\nRect()\(bad)"), bad)
         }
     }
+
+    func testDisabledSliderOffersNoIncrementOrDecrement() throws {
+        let view = try makeView("", extra: """
+        Slider(value: $size).frame(width: 200).margin(leading: 80, top: 20).accessibility("Volume").disabled(true)
+        """)
+        let ax = try element(view, "Volume")
+        XCTAssertFalse(ax.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformIncrement)))
+        XCTAssertFalse(ax.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformDecrement)))
+    }
 }

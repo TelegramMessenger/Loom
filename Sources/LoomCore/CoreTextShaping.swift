@@ -27,6 +27,37 @@ extension CTLine: LoomLineGeometry {
         runs.contains { CTRunGetStatus($0).contains(.rightToLeft) }
     }
 
+    package static let tokenKey = NSAttributedString.Key("LoomTruncationToken")
+
+    package var mixesDirections: Bool {
+        let runs = CTLineGetGlyphRuns(self)
+        guard CFArrayGetCount(runs) > 1, let runs = runs as? [CTRun], let first = runs.first else { return false }
+        let direction = CTRunGetStatus(first).contains(.rightToLeft)
+        return runs.dropFirst().contains { CTRunGetStatus($0).contains(.rightToLeft) != direction }
+    }
+
+    package var runsLeftToRight: Bool {
+        !runs.contains { !CTRunGetStatus($0).isDisjoint(with: [.rightToLeft, .nonMonotonic]) }
+    }
+
+    package var glyphCount: Int { CTLineGetGlyphCount(self) }
+
+    package var directionRuns: [LoomLineRun] {
+        runs.map { run in
+            let range = CTRunGetStringRange(run)
+            var extent: LoomLineExtent?
+            if CTRunGetGlyphCount(run) > 0 {
+                var origin = CGPoint.zero
+                CTRunGetPositions(run, CFRange(location: 0, length: 1), &origin)
+                let width = CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
+                extent = LoomLineExtent(minX: origin.x, maxX: origin.x + width)
+            }
+            return LoomLineRun(range: NSRange(location: range.location, length: range.length), extent: extent,
+                               isRightToLeft: CTRunGetStatus(run).contains(.rightToLeft),
+                               isToken: (CTRunGetAttributes(run) as NSDictionary)[Self.tokenKey.rawValue as NSString] != nil)
+        }
+    }
+
     package var contextColorStart: Int? {
         for run in runs {
             let attributes = CTRunGetAttributes(run) as NSDictionary

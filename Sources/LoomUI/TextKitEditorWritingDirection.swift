@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import LoomCore
 
 public enum LoomWritingDirection {
@@ -25,15 +24,7 @@ public enum LoomWritingDirection {
     private static func trailingSpaceIsRightToLeft(_ text: String) -> Bool {
         let probe = text + " "
         let trailingSpaceIndex = (probe as NSString).length - 1
-        let line = LoomTypesetter.line(probe)
-        guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return false }
-        for run in runs {
-            let range = CTRunGetStringRange(run)
-            if trailingSpaceIndex >= range.location && trailingSpaceIndex < range.location + range.length {
-                return CTRunGetStatus(run).contains(.rightToLeft)
-            }
-        }
-        return false
+        return LoomTypesetter.line(probe).directionRuns.first { NSLocationInRange(trailingSpaceIndex, $0.range) }?.isRightToLeft ?? false
     }
 
     public static func paragraphIsRightToLeft(_ textStorage: NSTextStorage, at index: Int) -> Bool? {

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomGeometry
 import QuartzCore
 

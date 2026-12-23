@@ -1,14 +1,14 @@
-import AppKit
+import Foundation
 import Metal
 import LoomCore
 
 struct LoomShaderInstance: Equatable {
-    static let numericFields = ["x", "y", "width", "height", "scale", "rotation", "opacity"]
-    static let fieldCount = 11
-    static let floatsPerInstance = 20
-    static let defaults: [Float] = [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0]
-    static let limit: Float = 1_000_000
-    static let argumentLimit: Float = 16_777_216
+    static let numericFields = LoomShaderInstanceSpec.numericFields
+    static let fieldCount = LoomShaderInstanceSpec.fieldCount
+    static let floatsPerInstance = LoomShaderInstanceSpec.floatsPerInstance
+    static let defaults = LoomShaderInstanceSpec.defaults
+    static let limit = LoomShaderInstanceSpec.limit
+    static let argumentLimit = LoomShaderInstanceSpec.argumentLimit
 
     var key: String?
     var values: [Float]
@@ -23,38 +23,8 @@ struct LoomShaderInstance: Equatable {
     }
 
     init?(_ value: Value) {
-        guard case let .record(r) = value else { return nil }
-        var v = LoomShaderInstance.defaults
-        for (i, name) in LoomShaderInstance.numericFields.enumerated() {
-            guard let field = r[name] else { continue }
-            guard let d = field.asDouble, d.isFinite else { return nil }
-            v[i] = Float(max(-Double(LoomShaderInstance.limit), min(Double(LoomShaderInstance.limit), d)))
-        }
-        v[6] = max(0, min(1, v[6]))
-        if let args = r["args"] {
-            guard let list = args.asList, list.count <= 4 else { return nil }
-            for (j, a) in list.enumerated() {
-                guard let d = a.asDouble, d.isFinite else { return nil }
-                v[7 + j] = Float(max(-Double(LoomShaderInstance.argumentLimit), min(Double(LoomShaderInstance.argumentLimit), d)))
-            }
-        }
-        values = v
-        if let c = r["cell"] {
-            guard let d = c.asDouble, d.isFinite else { return nil }
-            cell = Int(max(0, min(65535, d)))
-        } else {
-            cell = 0
-        }
-        if let g = r["glyph"] {
-            guard case let .string(text) = g, text.utf8.count <= 32 else { return nil }
-            glyph = text
-        } else {
-            glyph = nil
-        }
-        switch r["key"] {
-        case nil, .null?: key = nil
-        case let k?: key = k.text
-        }
+        guard let spec = LoomShaderInstanceSpec(value) else { return nil }
+        self.init(values: spec.values, cell: spec.cell, glyph: spec.glyph, key: spec.key)
     }
 
     static func list(_ value: Value, limit: Int) -> [LoomShaderInstance]? {

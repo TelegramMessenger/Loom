@@ -170,6 +170,7 @@ public enum LoomDocText {
         query.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" }).compactMap { piece in
             var name = piece.trimmingCharacters(in: CharacterSet(charactersIn: "`'\"()[]{}:;?!"))
             if name.hasPrefix(".") { name.removeFirst() }
+            while name.hasSuffix(".") { name.removeLast() }
             if let paren = name.firstIndex(of: "(") { name = String(name[..<paren]) }
             return name.count >= 2 ? name.lowercased() : nil
         }

@@ -1,5 +1,5 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
+import Foundation
 
 @_spi(LoomBench) public struct LoomBenchMirrorPass {
     public let walk: Double

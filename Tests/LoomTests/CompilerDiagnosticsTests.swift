@@ -372,6 +372,34 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertTrue(found.allSatisfy(\.strict))
     }
 
+    func testErrorsNameImportedTypesAsTheyAreDeclared() {
+        let module = """
+        type Item { label: string }
+        enum Tab { all, open(int) }
+        func show(item: Item) -> string = item.label
+        func draft() -> Item = ["label": "a"]
+        component Row(item: Item) { Text(item.label) }
+        component Broken(item: Item) { Text(item.title) }
+        """
+        for (view, message) in [
+            ("Text(show([\"title\": \"a\"]))", "unknown field title on Item"),
+            ("Text(show(1))", "expected Item, got int"),
+            ("VStack { Row(item: [:]) }", "missing field label on Item"),
+            ("VStack { Broken(item: [\"label\": \"a\"]) }", "unknown field title on Item"),
+            ("Text(Tab.closed)", "unknown case closed on Tab"),
+            ("Text(Tab.open)", "Tab.open requires a payload"),
+            ("Text(Tab.from(1, 2))", "Tab.from takes one string argument"),
+            ("Text(other.show(draft()))", "expected Item, got a different Item"),
+        ] {
+            let imports = "import \"./kit.loom\"\nimport other from \"./other.loom\"\n"
+            XCTAssertThrowsError(try LoomCompiler.compile(imports + view, modules: { path, _ in
+                LoomModuleSource(id: path, text: module)
+            }), view) { error in
+                XCTAssertEqual((error as? CompileError)?.message, message)
+            }
+        }
+    }
+
     func testThemeWarningsKeepDistinctModuleSites() throws {
         let source = #"""
         import left from "./left.loom"
@@ -701,5 +729,11 @@ final class CompilerDiagnosticsTests: XCTestCase {
         }
         let short = (0..<200).map { "  if x == \($0) { return \($0) }\n" }.joined()
         XCTAssertNoThrow(try LoomCompiler.compile("func f(x) {\n" + short + "  return 0\n}\nText(str(f(1)))"))
+    }
+
+    func testNavGridShapesMustBeAListOfShapes() {
+        let error = compileError("Scene3D { NavGrid(size: [10, 10], blocked: [1, 2, 0.5]) }")
+        XCTAssertTrue(error?.message.contains("list of shapes") == true, "\(String(describing: error))")
+        XCTAssertNil(compileError("Scene3D { NavGrid(size: [10, 10], blocked: [[1, 2, 0.5]]) }"))
     }
 }

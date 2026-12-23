@@ -914,31 +914,46 @@ struct KCompiler {
         return merged(p)
     }
 
-    private mutating func apply(_ f: Int32, _ args: [KV]) throws -> KV {
+    private mutating func apply(_ f: Int32, _ args: [KV], tail: Bool) throws -> KV {
         cost += 1
         guard f >= 0, Int(f) < program.count else { return .c(.null) }
+        guard tail ? depth / VM.tailDepthUnit < VM.tailDepthLimit : depth % VM.tailDepthUnit < VM.callDepthLimit else { throw KFail() }
+        let calleeDepth = depth + (tail ? VM.tailDepthUnit : 1)
         if inline.count < KCompiler.inlineDepth, !inline.contains(f), code.count < Kernel.codeLimit / 2 {
             let callee = program[Int(f)]
             var size = args.count
             if case let .frame(s)? = callee.code.first { size = Swift.max(size, Int(s)) }
             var env = KEnv(vals: args.map { Optional($0) }, root: false, size: size)
+            let callerDepth = depth
             inline.append(f)
-            depth += 1
+            depth = calleeDepth
             defer {
                 inline.removeLast()
-                depth -= 1
+                depth = callerDepth
             }
-            return try run(callee.code, 0, callee.code.count, &env)
+            let result = try run(callee.code, 0, callee.code.count, &env)
+            try charge(result)
+            return result
         }
         let start = try operandList(args)
         let d = try newV()
-        try emit(KI(op: .applyV, d: d, a: start, b: Int32(args.count), c: f, e: Int32(depth + 1)))
+        try emit(KI(op: .applyV, d: d, a: start, b: Int32(args.count), c: f, e: Int32(calleeDepth)))
         return .v(d)
+    }
+
+    private mutating func charge(_ result: KV) throws {
+        switch result {
+        case let .c(v): cost += VM.cost(v)
+        case let .tuple(items): cost += items.count
+        case let .rec(lit, _): cost += literals[Int(lit)].source.count
+        case let .v(r): try emit(KI(op: .charge, a: r))
+        default: break
+        }
     }
 
     private mutating func each(_ op: EachOp, _ f: Int32, _ base: Int, _ source: KV, _ initial: KV?, _ env: KEnv) throws -> KV {
         guard f >= 0, Int(f) < program.count, op != .groupBy else { throw KFail() }
-        guard depth + 1 < VM.callDepthLimit else { throw KFail() }
+        guard depth % VM.tailDepthUnit + 1 < VM.callDepthLimit else { throw KFail() }
         // sortBy collects the keys like map, then sorts the loaded source list by them (`sortList`), so it needs that list.
         if op == .sortBy, case .range = source { throw KFail() }
         let i = try newS()
@@ -1010,7 +1025,17 @@ struct KCompiler {
         nest += 1
         if lo >= 0 { try emit(KI(op: .rangeItem, d: itemReg, a: lo, b: i)) }
         let callee = program[Int(f)]
-        let r = try run(callee.code, 0, callee.code.count, &bodyEnv)
+        var r = try run(callee.code, 0, callee.code.count, &bodyEnv)
+        let scalarResult = scalarish(r) || (speculate && (accScalar || op == .sum) && !aggregate(r) && !stringy(r))
+        if !scalarResult {
+            switch r {
+            case .c, .tuple, .rec: break
+            default:
+                let loaded = try operand(r)
+                r = loaded < 0 ? .s(-1 - loaded) : .v(loaded)
+            }
+            try charge(r)
+        }
         var exits: [Int] = []
         var out: Int32 = -1
         var result: KV = .c(.null)
@@ -1091,7 +1116,7 @@ struct KCompiler {
             try emit(KI(op: .jmp, a: 0))
             code[skip].a = Int32(code.count)
         case .sum:
-            if scalarish(r) || (speculate && !aggregate(r) && !stringy(r)) {
+            if scalarResult || scalarish(r) {
                 let accS = try newS()
                 setup.append(KI(op: .smov, d: accS, a: try constS(.int(0))))
                 let x = try toScalar(r)
@@ -1114,7 +1139,7 @@ struct KCompiler {
             result = .v(accV)
         case .reduce:
             if accScalar {
-                guard scalarish(r) || (speculate && !aggregate(r) && !stringy(r)) else { throw KFail() }
+                guard scalarResult || scalarish(r) else { throw KFail() }
                 try emit(KI(op: .smov, d: acc, a: try toScalar(r)))
                 result = .s(acc)
             } else {
@@ -1241,7 +1266,7 @@ struct KCompiler {
                 stack.append(.v(d))
             case let .apply(f, argc):
                 let args = try popN(Int(argc))
-                stack.append(try apply(f, args))
+                stack.append(try apply(f, args, tail: pc == code0.count - 1))
             case let .each(op, f, base):
                 let initial = op == .reduce ? try pop() : nil
                 let source = try pop()

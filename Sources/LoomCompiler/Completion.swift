@@ -793,6 +793,13 @@ public enum LoomCompletion {
         case rawString
         case lineComment
         case blockComment
+
+        var endsAtLineBreak: Bool {
+            switch self {
+            case .rawString, .blockComment: return false
+            case .code, .interpolation, .quotedString, .lineComment: return true
+            }
+        }
     }
 
     private enum CursorContext {
@@ -808,6 +815,11 @@ public enum LoomCompletion {
         while i < limit {
             let c = ns.character(at: i)
             let next: unichar = i + 1 < limit ? ns.character(at: i + 1) : 0
+            if c == 10, stack[stack.count - 1].endsAtLineBreak {
+                stack = [.code]
+                i += 1
+                continue
+            }
             switch stack[stack.count - 1] {
             case .code:
                 if c == 47 && next == 47 {
@@ -859,7 +871,7 @@ public enum LoomCompletion {
                 if c == 92 {
                     if i + 1 < limit {
                         if next == 40 { stack.append(.interpolation(1)) }
-                        i += 2
+                        i += next == 10 ? 1 : 2
                         continue
                     }
                 } else if c == 34 {
@@ -872,9 +884,7 @@ public enum LoomCompletion {
                     continue
                 }
             case .lineComment:
-                if c == 10 {
-                    stack.removeLast()
-                }
+                break
             case .blockComment:
                 if c == 42 && next == 47 {
                     stack.removeLast()

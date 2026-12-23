@@ -107,7 +107,7 @@ enum KOp: UInt8 {
     case elemColS, cltF, cleF, cgtF, cgeF
     case mulAddL, mulAddR, mulSubL, mulSubR, subMulL, subMulR, addMulL, addMulR, mulMulL, mulMulR, smov2, smovJ
     case takeList, putList, recInto, elemSet, stRec
-    case deopt, ret
+    case charge, deopt, ret
 }
 
 struct KI {
@@ -451,6 +451,7 @@ final class Kernel {
             case .recInto: ok = L(i.d) && OL(i.a, i.b) && H(i.c, i.b) && S(i.e)
             case .elemSet: ok = L(i.d) && O(i.a) && S(i.e)
             case .stRec: ok = OL(i.d, i.e) && O(i.b) && H(i.c, i.e)
+            case .charge: ok = V(i.a)
             case .deopt, .ret: ok = true
             }
             if !ok { return false }
@@ -851,6 +852,9 @@ final class Kernel {
                     f.log.exhausted = true
                     pc = Int(i.a)
                 }
+            case .charge:
+                st += VM.cost(v[Int(i.a)])
+                if st > VM.stepLimit { return false }
             case .ret:
                 return true
             case .vclear: v[d] = .null
