@@ -128,6 +128,22 @@ final class AssetValueTests: XCTestCase {
                        .list(numbers.map(LoomAssetValue.double)))
     }
 
+    func testStoreBlobHoldsSeveralLongLists() throws {
+        let list = Data([6, 0xe0, 0xd4, 3]) + Data(count: 60_000)
+        let blob = Data("LST1".utf8) + Data([2, 1, 97]) + list + Data([1, 98]) + list
+        let nulls = LoomAssetValue.list(Array(repeating: .null, count: 60_000))
+        let value = try LoomAssetLegacyStoreParser.parse(blob, blob: true, limits: .storeBlob)
+        XCTAssertEqual(value, .record(["a": nulls, "b": nulls]))
+        let reply = try LoomAssetValuePayload.encode(value, limits: .storeBlob)
+        XCTAssertEqual(try LoomAssetValuePayload.decode(reply, limits: .storeBlob), value)
+        let operation = LoomAssetServiceInterface.Operation.storeBlob
+        XCTAssertLessThanOrEqual(reply.count, operation.replyBytes(forInput: blob.count))
+        XCTAssertEqual(operation.replyBytes(forInput: operation.maxInputBytes), operation.maxReplyBytes)
+        let ordinary = 200_000
+        XCTAssertLessThanOrEqual(LoomAssetServiceInterface.maxRequests * (ordinary + operation.replyBytes(forInput: ordinary)),
+                                 LoomAssetServiceInterface.maxPendingBytes)
+    }
+
     private func mutate(_ source: Data, seed: UInt64, mode: Int) -> Data {
         var bytes = Data([7, 8, 9]) + source
         let position = 3 + Int(seed % UInt64(source.count))
