@@ -1049,6 +1049,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pressRow(at: p)
         }
         guard let (e, local) = hit(p, Self.interactive) else {
+            if !keep, !selectingText, pressedLink == nil, let field = inputNear(p) {
+                if painter.field?.element !== field { focus(field) }
+                return press(at: p)
+            }
             startPress()
             return
         }
@@ -1296,6 +1300,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectedText: String? {
         if let selection = painter.selection, !selection.range.isEmpty { return selection.selected }
         return nested.values.lazy.compactMap(\.selectedText).first
+    }
+
+    private func inputNear(_ p: CGPoint) -> Element? {
+        guard let e = hit(p, { _ in true })?.element, e !== runtime.root else { return nil }
+        return LoomInputLookup.near(e) { Field.takes($0) && !$0.style.disabled && !isBusy($0) ? $0 : nil }
     }
 
     private func press(at p: CGPoint) {

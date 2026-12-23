@@ -3089,11 +3089,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func textInputElement(id: String) -> Element? {
-        guard let e = element(id: id) else { return nil }
-        if e.kind == .textField || e.kind.isFieldInput { return e }
-        var found: Element?
-        e.forEachDescendant { d in if found == nil, d.kind == .textField || d.kind == .searchField { found = d } }
-        return found
+        element(id: id).flatMap(LoomInputLookup.input)
     }
 
     @discardableResult
@@ -3172,17 +3168,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func firstTextInputResponder() -> NSResponder? {
         guard !isPassivePreview, hasTextInput else { return nil }
-        var found: NSResponder?
-        func visit(_ e: Element) {
-            if found != nil { return }
-            if !e.style.disabled, e.kind == .textField || e.kind.isFieldInput {
-                found = keyFieldResponder(e) ?? materializedInput(e)?.responder ?? textField(for: e)
-                if found != nil { return }
-            }
-            e.children.forEach(visit)
-        }
-        visit(runtime.root)
-        return found
+        return LoomInputLookup.first(in: runtime.root) { (e: Element) -> NSResponder? in keyFieldResponder(e) ?? materializedInput(e)?.responder ?? textField(for: e) }
     }
 
     static var beep: () -> Void = { NSSound.beep() }
@@ -3260,22 +3246,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func focusTextInput(near e: Element) -> Bool {
-        func find(_ x: Element, depth: Int) -> Element? {
-            if x.kind == .textField || (x.kind.isFieldInput && x.kind != .timePicker && x.kind != .codeField) { return x }
-            guard depth > 0 else { return nil }
-            for c in x.children { if let f = find(c, depth: depth - 1) { return f } }
-            return nil
-        }
-        var candidate: Element? = e
-        for _ in 0..<2 {
-            guard let x = candidate else { break }
-            if let f = find(x, depth: 2), let responder = keyFieldResponder(f) ?? materializedInput(f)?.responder {
-                if window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
-                return true
-            }
-            candidate = x.parent
-        }
-        return false
+        guard let responder = LoomInputLookup.near(e, open: { (field: Element) -> NSResponder? in keyFieldResponder(field) ?? materializedInput(field)?.responder }) else { return false }
+        if window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
+        return true
     }
 
     public static func renderLayerWithoutMask(_ layer: CALayer, in context: CGContext) {
