@@ -340,7 +340,7 @@ fn resource_lifetime_and_atomic_validation() {
     first.upload(1);
     first.image(1, 0., 0.);
     s.prepare(&[&first.finish()]).unwrap();
-    let old = Rc::downgrade(&s.resources.images[&1].1);
+    let old = Rc::downgrade(s.resources.images[&1].1.as_ref().unwrap());
     let mut failed = List::new();
     failed.upload(2);
     failed.push(8, &[]);
@@ -357,7 +357,7 @@ fn resource_lifetime_and_atomic_validation() {
     assert!(s.prepare(&[&stale.finish()]).is_err());
     let mut release = List::new();
     release.push(14, &[1, 0, 2, 0]);
-    let current = Rc::downgrade(&s.resources.images[&1].1);
+    let current = Rc::downgrade(s.resources.images[&1].1.as_ref().unwrap());
     s.prepare(&[&release.finish()]).unwrap();
     assert!(s.resources.images.is_empty() && current.upgrade().is_none());
     let mut invalid = List::new();
@@ -420,7 +420,7 @@ fn only_the_visible_part_of_a_picture_is_kept() {
         upload_picture(&mut list, w as u32, h as u32, &bytes);
         let mut s = surface(8, 8);
         s.prepare(&[&list.finish()]).unwrap();
-        let image = &s.resources.images[&1].1;
+        let image = s.resources.images[&1].1.as_ref().unwrap();
         let size = image.tile.bounds.size;
         (
             image.kept.as_ref().map(|k| (k.x.clone(), k.y.clone())),
@@ -431,8 +431,59 @@ fn only_the_visible_part_of_a_picture_is_kept() {
     assert_eq!(kept(40, 30, &[(0, 0), (20, 4)]), (Some((0..22, 0..6)), (22, 6)));
     assert_eq!(kept(37, 30, &[(36, 29)]), (Some((35..37, 28..30)), (2, 2)));
     assert_eq!(kept(37, 30, &[(15, 3), (16, 20)]), (Some((14..18, 2..22)), (4, 20)));
+    let edges = [(47, 3), (7, 14), (88, 26), (48, 35)];
+    assert_eq!(kept(96, 40, &edges), (Some((6..90, 2..37)), (84, 35)));
+    assert_eq!(kept(32, 8, &[(0, 0), (31, 5)]), (Some((0..32, 0..7)), (32, 7)));
     assert_eq!(kept(40, 30, &[(0, 0), (39, 29)]), (None, (40, 30)));
-    assert_eq!(kept(40, 30, &[]), (None, (40, 30)));
+}
+
+#[test]
+fn empty_pictures_keep_their_generation_without_an_atlas_tile() -> Result<()> {
+    let mut s = surface(32, 32);
+    let mut empty = List::new();
+    empty.push(13, &[1, 0, 1, 0, 2, 2, 12, 0, 0, 0xdeadbeef, 0, 0, 0xdeadbeef]);
+    empty.quad([0., 0., 32., 32.], RED);
+    empty.image(1, 0., 0.);
+    let pixels = s.read(&empty.finish())?;
+    check(&pixels, 32, 8, 8, [255, 0, 0, 255]);
+    assert!(s.resources.images[&1].1.is_none());
+    assert_eq!(s.resources.atlas_bytes(&s.renderer), 0);
+    assert!(s.scene.polychrome_sprites.is_empty());
+
+    let mut next = List::new();
+    next.upload(2);
+    next.push(frame::KEEP, &[1, 0, 1, 1]);
+    next.image(2, 16., 16.);
+    let pixels = s.read(&next.finish())?;
+    check(&pixels, 32, 8, 8, [0; 4]);
+    check(&pixels, 32, 24, 24, [0, 255, 0, 128]);
+    let mut stale = List::new();
+    stale.image(1, 0., 0.);
+    assert!(s.prepare(&[&stale.finish()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn an_empty_mask_hides_its_content_until_the_picture_is_released() -> Result<()> {
+    let mut s = surface(32, 32);
+    let mut mask = List::new();
+    upload_picture(&mut mask, 40, 30, &[0; 40 * 30 * 4]);
+    mask.quad([0., 0., 32., 32.], BLUE);
+    mask.push(66, &[]);
+    mask.image(1, 0., 0.);
+    mask.push(67, &[]);
+    mask.quad([0., 0., 16., 16.], RED);
+    mask.push(68, &[]);
+    let pixels = s.read(&mask.finish())?;
+    check(&pixels, 32, 8, 8, [0, 0, 255, 255]);
+    assert_eq!(s.resources.uploaded(), (1, 40 * 30 * 4));
+    assert_eq!(s.resources.atlas_bytes(&s.renderer), 0);
+
+    let mut release = List::new();
+    release.push(14, &[1, 0, 1, 0]);
+    s.stage(&[&release.finish()])?;
+    assert!(s.resources.images.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -466,7 +517,7 @@ fn a_trimmed_picture_draws_like_the_whole_one() {
             list.push(5, &words);
             let mut s = surface(72, 64);
             let pixels = s.read(&list.finish()).unwrap();
-            (pixels, s.resources.images[&1].1.kept.is_some())
+            (pixels, s.resources.images[&1].1.as_ref().unwrap().kept.is_some())
         };
         let (trimmed, whole) = (draw(0), draw(1));
         assert!(trimmed.1 && !whole.1);
@@ -741,7 +792,7 @@ fn a_skipped_frame_releases_only_the_pictures_it_drops() -> Result<()> {
     upload_picture(&mut first, 1024, 4, &[255; 1024 * 4 * 4]);
     first.image(1, 0., 0.);
     s.read(&first.finish())?;
-    let old = Rc::downgrade(&s.resources.images[&1].1);
+    let old = Rc::downgrade(s.resources.images[&1].1.as_ref().unwrap());
 
     let mut both = List::new();
     both.upload(2);

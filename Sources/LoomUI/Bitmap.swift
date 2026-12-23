@@ -134,11 +134,6 @@ public let deviceColorSpace: CGColorSpace = {
     WindowColorSpace.usesSRGB ? WindowColorSpace.sRGB : CGColorSpaceCreateDeviceRGB()
 }()
 
-public enum DisplayColorTarget {
-    case window
-    case viewer
-}
-
 private let displayColorSpaceLock = NSLock()
 private var storedWindowColorSpace: CGColorSpace?
 private var storedViewerColorSpace: CGColorSpace?
@@ -368,13 +363,6 @@ public extension CGContext {
         guard let space = currentDisplayColorSpace(target), let image = makeImage() else { return makeImage() }
         return convertedBitmap(image, to: space)?.makeImage() ?? image
     }
-}
-
-public extension CGImage {
-    var backingSize: NSSize { systemSize }
-    var size: NSSize { NSMakeSize(CGFloat(width), CGFloat(height)) }
-    var systemSize: NSSize { NSMakeSize(CGFloat(width) / scale, CGFloat(height) / scale) }
-    var scale: CGFloat { System.backingScale }
 }
 
 public extension CGContext {

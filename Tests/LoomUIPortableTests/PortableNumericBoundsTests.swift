@@ -1,7 +1,7 @@
 import Foundation
-import LoomCore
 import LoomGeometry
 import XCTest
+@testable import LoomCore
 @testable import LoomUI
 
 final class PortableNumericBoundsTests: XCTestCase {

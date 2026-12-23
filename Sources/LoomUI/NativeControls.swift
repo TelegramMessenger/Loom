@@ -82,7 +82,6 @@ public extension LoomNativeTextInput {
 }
 
 public typealias LoomNativeControlFactory = (_ element: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl?
-public typealias LoomNativeControlMeasure = (_ element: Element, _ maxWidth: CGFloat) -> CGSize?
 
 public struct LoomNativePreview {
     public var frame: CGRect

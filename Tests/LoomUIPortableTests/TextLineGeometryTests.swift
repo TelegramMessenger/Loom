@@ -149,7 +149,7 @@ final class TextLineGeometryTests: XCTestCase {
             quote.header = header
             let breaker = breaker(text)
             return TextQuoteLayout(breaker, length: text.utf16.count, width: 100, limit: .max, quotes: [(NSRange(location: 0, length: text.utf16.count), quote)],
-                                   headerWidths: [header == nil ? nil : 30], lineHeight: 15, spacing: 1, lift: 0, clips: false) { ($1, false) }
+                                   headerWidths: [header == nil ? nil : 30], lineHeight: 15, spacing: 1, lift: 0, clips: false) { _, line, _ in (line, false) }
         }
         let bare = layout(header: nil), headed = layout(header: "Name")
         XCTAssertGreaterThan(bare.lines.count, 1)
@@ -158,6 +158,22 @@ final class TextLineGeometryTests: XCTestCase {
         XCTAssertEqual(headed.height, bare.height + TextQuoteMetrics.headerSpace)
         XCTAssertEqual(headed.lines.count, bare.lines.count)
         XCTAssertFalse(bare.truncated)
+    }
+
+    func testTheLastAllowedLineIsFittedBesideTheQuotesInset() {
+        let text = "one two three\nfour five six"
+        func rooms(_ quoted: NSRange, limit: Int) -> [CGFloat] {
+            var rooms: [CGFloat] = []
+            _ = TextQuoteLayout(breaker(text), length: text.utf16.count, width: 200, limit: limit, quotes: [(quoted, LoomQuote(id: "q", color: .token("accent")))],
+                                headerWidths: [nil], lineHeight: 15, spacing: 1, lift: 0, clips: false) { _, line, room in
+                rooms.append(room)
+                return (line, false)
+            }
+            return rooms
+        }
+        let first = NSRange(location: 0, length: 13), second = NSRange(location: 14, length: 13)
+        XCTAssertEqual([rooms(first, limit: 1), rooms(second, limit: 1)], [[172], [200]])
+        XCTAssertEqual([rooms(first, limit: 2), rooms(second, limit: 2)], [[200], [172]])
     }
 
     func testTheStripesOfAQuoteBarFollowItsColors() {

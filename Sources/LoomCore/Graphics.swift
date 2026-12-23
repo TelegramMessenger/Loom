@@ -20,6 +20,12 @@ public final class LoomColor: Hashable {
     }
 
     public static let black = LoomColor(red: 0, green: 0, blue: 0)
+    public static let white = LoomColor(red: 1, green: 1, blue: 1)
+    public static let clear = LoomColor(red: 0, green: 0, blue: 0, alpha: 0)
+
+    public var numberOfComponents: Int { 4 }
+    public var components: [CGFloat]? { [red, green, blue, alpha] }
+    public func copy(alpha: CGFloat) -> LoomColor? { LoomColor(red: red, green: green, blue: blue, alpha: alpha) }
 
     public static func == (lhs: LoomColor, rhs: LoomColor) -> Bool {
         lhs.red == rhs.red && lhs.green == rhs.green && lhs.blue == rhs.blue && lhs.alpha == rhs.alpha
@@ -78,4 +84,20 @@ extension LoomColor {
     #else
     static let fallbackInk = LoomColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     #endif
+}
+
+public extension LoomColor {
+    package static func loomRGB(_ hex: UInt32, _ alpha: CGFloat = 1) -> LoomColor {
+        loomSRGB(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+    }
+
+    static func loomSRGB(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> LoomColor {
+        #if canImport(CoreGraphics)
+        if #available(macOS 10.15, *) { return LoomColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+        if let space = LoomColorSpace(name: LoomColorSpace.sRGB), let color = LoomColor(colorSpace: space, components: [red, green, blue, alpha]) {
+            return color
+        }
+        #endif
+        return LoomColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
 }

@@ -13,7 +13,7 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
-use unicode_bidi::{BidiInfo, Level, ParagraphBidiInfo, ParagraphInfo};
+use unicode_bidi::{BidiClass, BidiInfo, Level, ParagraphBidiInfo, ParagraphInfo};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -32,6 +32,7 @@ struct Style {
     attachment: Option<f32>,
 }
 
+#[derive(PartialEq)]
 struct Span {
     range: Range<usize>,
     style: Style,
@@ -130,12 +131,14 @@ pub struct LoomTextGlyph {
 }
 
 struct ReadingOrder {
+    classes: Vec<BidiClass>,
     levels: Vec<Level>,
     paragraphs: Vec<ParagraphInfo>,
 }
 
 struct Source {
-    order: Option<ReadingOrder>,
+    key: u64,
+    order: Option<Rc<ReadingOrder>>,
     text: String,
     spans: Vec<Span>,
     base: Style,
@@ -143,7 +146,7 @@ struct Source {
 
 enum Storage {
     Plain,
-    Saved(Source),
+    Saved(Rc<Source>),
     Piece(Rc<Block>, Vec<Pass>),
 }
 
@@ -212,6 +215,7 @@ struct State {
     features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
     sources: HashMap<u64, Vec<u32>>,
+    texts: HashMap<u64, u32>,
     next: u32,
 }
 
@@ -257,14 +261,28 @@ fn source_key(text: &str, base: &Style) -> Option<u64> {
     Some(hasher.finish())
 }
 
-fn remove_source(sources: &mut HashMap<u64, Vec<u32>>, id: u32, block: &Block) {
-    if let Some(key) = block.source.as_ref().and_then(|source| source_key(&source.text, &source.base)) {
-        if let Some(ids) = sources.get_mut(&key) {
+fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    for (end, style) in spans.iter().map(|span| (span.range.end, &span.style)).chain([(text.len(), base)]) {
+        let Hsla { h, s, l, a } = style.color;
+        (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn remove_source(s: &mut State, id: u32, block: &Block) {
+    let Some(source) = block.source.as_ref() else { return };
+    if s.texts.get(&source.key) == Some(&id) {
+        s.texts.remove(&source.key);
+    }
+    if block.lines.len() > 2 && let Some(key) = source_key(&source.text, &source.base) {
+        if let Some(ids) = s.sources.get_mut(&key) {
             if let Some(pos) = ids.iter().position(|&item| item == id) {
                 ids.swap_remove(pos);
             }
             if ids.is_empty() {
-                sources.remove(&key);
+                s.sources.remove(&key);
             }
         }
     }
@@ -293,16 +311,20 @@ struct Shaper<'a> {
     system: &'a WindowTextSystem,
     text: &'a str,
     spans: &'a [Span],
-    bidi: Option<BidiInfo<'a>>,
+    order: Option<Rc<ReadingOrder>>,
 }
 
 impl<'a> Shaper<'a> {
     fn new(system: &'a WindowTextSystem, text: &'a str, spans: &'a [Span]) -> Self {
-        Self { system, text, spans, bidi: right_to_left(text).then(|| BidiInfo::new(text, None)) }
+        let order = right_to_left(text).then(|| {
+            let BidiInfo { original_classes, levels, paragraphs, .. } = BidiInfo::new(text, None);
+            Rc::new(ReadingOrder { classes: original_classes, levels, paragraphs })
+        });
+        Self { system, text, spans, order }
     }
 
     fn paragraph(&self, index: usize) -> Option<&ParagraphInfo> {
-        let paragraphs = &self.bidi.as_ref()?.paragraphs;
+        let paragraphs = &self.order.as_ref()?.paragraphs;
         paragraphs.get(paragraphs.partition_point(|p| p.range.end <= index))
     }
 
@@ -311,19 +333,19 @@ impl<'a> Shaper<'a> {
     }
 
     fn visual_runs(&self, range: &Range<usize>) -> Vec<(Range<usize>, bool)> {
-        let Some(bidi) = &self.bidi else { return vec![(range.clone(), false)] };
+        let Some(order) = &self.order else { return vec![(range.clone(), false)] };
         let mut runs = Vec::new();
         let mut start = range.start;
         while start < range.end {
             let Some(paragraph) = self.paragraph(start) else { break };
             let end = range.end.min(paragraph.range.end);
-            let levels = &bidi.levels[start..end];
+            let levels = &order.levels[start..end];
             if paragraph.level.is_ltr() && levels.iter().all(|level| level.is_ltr()) {
                 runs.push((start..end, false));
             } else {
                 let line = ParagraphBidiInfo {
                     text: &self.text[start..end],
-                    original_classes: bidi.original_classes[start..end].to_vec(),
+                    original_classes: order.classes[start..end].to_vec(),
                     levels: levels.to_vec(),
                     paragraph_level: paragraph.level,
                     is_pure_ltr: false,
@@ -336,18 +358,14 @@ impl<'a> Shaper<'a> {
         runs
     }
 
-    fn into_order(self) -> Option<ReadingOrder> {
-        self.bidi.map(|bidi| ReadingOrder { levels: bidi.levels, paragraphs: bidi.paragraphs })
-    }
-
     fn unchanged(&self, known: &Source) -> usize {
         let mut text = self.text.bytes().zip(known.text.bytes()).take_while(|(a, b)| a == b).count();
-        match (&self.bidi, &known.order) {
-            (Some(bidi), Some(order)) => {
-                if let Some(i) = bidi.levels[..text].iter().zip(&order.levels).position(|(a, b)| a != b) {
+        match (&self.order, &known.order) {
+            (Some(new), Some(old)) => {
+                if let Some(i) = new.levels[..text].iter().zip(&old.levels).position(|(a, b)| a != b) {
                     text = i;
                 }
-                for (a, b) in bidi.paragraphs.iter().zip(&order.paragraphs) {
+                for (a, b) in new.paragraphs.iter().zip(&old.paragraphs) {
                     if a.range.start >= text { break }
                     if a.level != b.level {
                         text = a.range.start;
@@ -373,7 +391,7 @@ impl<'a> Shaper<'a> {
     }
 
     fn shape(&self, range: Range<usize>) -> Line {
-        if self.bidi.is_none() {
+        if self.order.is_none() {
             let mut pieces = self.pieces(range.clone(), false);
             let mut x = 0.;
             for piece in &mut pieces {
@@ -1459,6 +1477,21 @@ pub fn loom_text_end() -> u32 {
     STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
+        let key = text_key(&s.text, &s.spans, &base);
+        let newest = s.texts.get(&key).and_then(|id| s.blocks.get(id));
+        let same = newest.and_then(|block| match &block.source {
+            Storage::Saved(source) if source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
+            _ => None,
+        });
+        if let Some((known, source)) = same {
+            if known.lines.iter().map(|line| &line.row).eq(&s.rows) {
+                return store(s, known);
+            }
+            let shaper = Shaper { system: &system, text: &source.text, spans: &source.spans, order: source.order.clone() };
+            let mut block = shaper.block_with_kept(&s.rows, &base, Some(&known), usize::MAX);
+            block.source = Storage::Saved(source);
+            return store(s, Rc::new(block));
+        }
         let shaper = Shaper::new(&system, &s.text, &s.spans);
         let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
         let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
@@ -1477,28 +1510,30 @@ pub fn loom_text_end() -> u32 {
         });
         let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
         let mut block = shaper.block_with_kept(&s.rows, &base, known, kept);
-        if block.lines.len() > 2 {
-            block.source = Storage::Saved(Source {
-                order: shaper.into_order(),
-                text: std::mem::take(&mut s.text),
-                spans: std::mem::take(&mut s.spans),
-                base,
-            });
-        }
-        store(s, block)
+        block.source = Storage::Saved(Rc::new(Source {
+            key,
+            order: shaper.order,
+            text: std::mem::take(&mut s.text),
+            spans: std::mem::take(&mut s.spans),
+            base,
+        }));
+        store(s, Rc::new(block))
     })
 }
 
-fn store(s: &mut State, block: Block) -> u32 {
+fn store(s: &mut State, block: Rc<Block>) -> u32 {
     s.next = s.next.wrapping_add(1).max(1);
     let id = s.next;
     if let Some(removed) = s.blocks.remove(&id) {
-        remove_source(&mut s.sources, id, &removed);
+        remove_source(s, id, &removed);
     }
-    if let Some(key) = block.source.as_ref().and_then(|source| source_key(&source.text, &source.base)) {
-        s.sources.entry(key).or_default().push(id);
+    if let Some(source) = block.source.as_ref() {
+        s.texts.insert(source.key, id);
+        if block.lines.len() > 2 && let Some(key) = source_key(&source.text, &source.base) {
+            s.sources.entry(key).or_default().push(id);
+        }
     }
-    s.blocks.insert(id, Rc::new(block));
+    s.blocks.insert(id, block);
     id
 }
 
@@ -1537,7 +1572,7 @@ pub fn loom_text_piece(id: u32, start: u32, end: u32, token: bool) -> LoomTextPi
             descent: source.descent,
             source: Storage::Piece(source, passes),
         };
-        LoomTextPiece { id: store(s, piece), count }
+        LoomTextPiece { id: store(s, Rc::new(piece)), count }
     })
 }
 
@@ -1642,7 +1677,7 @@ pub fn loom_text_face(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u3
 pub fn loom_text_free(id: u32) {
     STATE.with_borrow_mut(|s| {
         if let Some(removed) = s.blocks.remove(&id) {
-            remove_source(&mut s.sources, id, &removed);
+            remove_source(s, id, &removed);
         }
     });
 }
@@ -1780,7 +1815,7 @@ mod tests {
             let spans = sized(&text, &[(text.len(), 13.)]);
             let shaper = Shaper::new(&system, &text, &spans);
             let mut block = shaper.block(&rows, &base, known);
-            block.source = Storage::Saved(Source { order: shaper.into_order(), text, spans, base: base.clone() });
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone() }));
             block
         };
         let old = layout("call", None);
@@ -2123,7 +2158,7 @@ mod tests {
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
             kept += known.as_ref().map_or(0, |b| b.lines.iter().zip(&block.lines).filter(|(a, b)| Rc::ptr_eq(a, b)).count());
-            block.source = Storage::Saved(Source { order: shaper.into_order(), text: text.clone(), spans: spans.into(), base: base.clone() });
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone() }));
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");
@@ -2690,6 +2725,128 @@ mod tests {
         loom_text_free(id_wrong);
         loom_text_free(id_next);
         assert!(STATE.with_borrow(|s| s.sources.is_empty() && s.blocks.is_empty()));
+        reset();
+    }
+
+    fn laid_out(parts: &[(&str, Style)], base: &Style, rows: &[Row]) -> u32 {
+        loom_text_begin();
+        for (part, style) in parts {
+            push(part, style.clone());
+        }
+        STATE.with_borrow_mut(|s| (s.base, s.rows) = (Some(base.clone()), rows.to_vec()));
+        loom_text_end()
+    }
+
+    #[test]
+    fn a_text_that_comes_again_with_the_same_rows_is_the_same_block() {
+        reset();
+        install(system());
+        let text = "one \u{5e9}\u{5dc}\u{5d5}\u{5dd} two three";
+        let base = style(400., 0.);
+        let cut = |cut: Range<usize>| [Row { range: 0..12, cut: None }, Row { range: 12..text.len(), cut: Some(cut) }];
+        let made = |parts: &[(&str, Style)], base: &Style, rows: &[Row]| block(laid_out(parts, base, rows)).unwrap();
+        let first = laid_out(&[(text, base.clone())], &base, &cut(15..18));
+        let kept = block(first).unwrap();
+        let second = laid_out(&[(text, base.clone())], &base, &cut(15..18));
+        loom_text_free(first);
+        assert!(Rc::ptr_eq(&kept, &block(second).unwrap()));
+        assert!(Rc::ptr_eq(&kept, &made(&[(text, base.clone())], &base, &cut(15..18))));
+        let red = Style { color: rgba(0xff0000ff).into(), ..base.clone() };
+        let slanted = Style { font: Font { style: FontStyle::Italic, ..base.font.clone() }, ..base.clone() };
+        let changed = text.replace("two", "six");
+        for (parts, other, rows) in [
+            (vec![(&text[..14], base.clone()), (&text[14..], red.clone())], &base, cut(15..18)),
+            (vec![(text, slanted.clone())], &base, cut(15..18)),
+            (vec![(text, base.clone())], &red, cut(15..18)),
+            (vec![(text, base.clone())], &slanted, cut(15..18)),
+            (vec![(text, base.clone())], &base, cut(15..19)),
+            (vec![(&changed, base.clone())], &base, cut(15..18)),
+        ] {
+            let kept = made(&[(text, base.clone())], &base, &cut(15..18));
+            assert!(!Rc::ptr_eq(&kept, &made(&parts, other, &rows)));
+        }
+        let ids: Vec<_> = STATE.with_borrow(|s| s.blocks.keys().copied().collect());
+        for id in ids {
+            loom_text_free(id);
+        }
+        assert!(STATE.with_borrow(|s| s.blocks.is_empty() && s.sources.is_empty() && s.texts.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn a_text_with_other_rows_keeps_its_reading_order_and_the_rows_that_stay() {
+        reset();
+        install(system());
+        let text = "one \u{5e9}\u{5dc}\u{5d5}\u{5dd} two three";
+        let base = style(400., 0.);
+        let made = |ends: &[usize]| {
+            let rows: Vec<_> = ends.iter().scan(0, |from, end| Some(Row { range: std::mem::replace(from, *end)..*end, cut: None })).collect();
+            block(laid_out(&[(text, base.clone())], &base, &rows)).unwrap()
+        };
+        let (first, second) = (made(&[4, 17, text.len()]), made(&[13, 17, text.len()]));
+        let order = |block: &Block| block.source.as_ref().unwrap().order.clone().unwrap();
+        assert!(Rc::ptr_eq(&order(&first), &order(&second)));
+        let kept: Vec<_> = first.lines.iter().zip(&second.lines).map(|(a, b)| Rc::ptr_eq(a, b)).collect();
+        assert_eq!(kept, [false, false, true]);
+        reset();
+    }
+
+    #[test]
+    fn texts_that_change_and_come_again_look_like_new_ones() {
+        reset();
+        let system = system();
+        install(system.clone());
+        let looks = |block: &Block| -> Vec<_> {
+            let segments = |l: &Line| l.segments.iter().map(|s| (s.start, s.len, s.x, s.width, s.rtl, s.text.clone(), s.styles.clone())).collect::<Vec<_>>();
+            block.lines.iter().map(|l| (l.row.clone(), l.width, segments(l))).collect()
+        };
+        let words = ["one ", "two, ", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} ", "(12) ", "\u{645}\u{631}\u{62d}\u{628}\u{627} ", "end.\n", "\u{442}\u{440}\u{438} "];
+        let styles = [style(400., 0.), style(700., 0.), Style { color: rgba(0xff0000ff).into(), ..style(400., 0.) }, Style { gap: 3., ..style(400., 1.) }];
+        let mut seed = 7u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let (mut text, mut look) = (vec!["one "], 0);
+        let (mut ids, mut again) = (vec![], 0);
+        for _ in 0..1200 {
+            match next(8) {
+                0 => text.truncate(1 + next(text.len())),
+                1 => {
+                    let at = next(text.len());
+                    text[at] = words[next(words.len())];
+                }
+                2 => text.extend((0..next(12)).map(|_| words[next(words.len())])),
+                3 => look = next(styles.len() * styles.len()),
+                _ => {}
+            }
+            let (head, tail) = text.split_at(text.len() / 2);
+            let (head, tail) = (head.concat(), tail.concat());
+            let (base, other) = (&styles[look % styles.len()], &styles[look / styles.len()]);
+            let whole = format!("{head}{tail}");
+            let mut rows = rows(&whole, 24 + 8 * next(2));
+            if next(4) == 0 {
+                let last = rows.last_mut().unwrap();
+                last.cut = Some(last.range.start..last.range.end);
+            }
+            let known = ids.len();
+            ids.push(laid_out(&[(&head, base.clone()), (&tail, other.clone())], base, &rows));
+            let made = block(ids[known]).unwrap();
+            let mut spans = vec![Span { range: 0..head.len(), style: base.clone() }, Span { range: head.len()..whole.len(), style: other.clone() }];
+            spans.retain(|span| !span.range.is_empty());
+            let fresh = Shaper::new(&system, &whole, &spans).block(&rows, base, None);
+            assert_eq!(looks(&made).len(), rows.len());
+            assert!(looks(&made) == looks(&fresh), "{whole:?} {rows:?}");
+            again += usize::from(ids[..known].iter().any(|id| Rc::ptr_eq(&block(*id).unwrap(), &made)));
+            if ids.len() > 12 {
+                loom_text_free(ids.swap_remove(next(ids.len())));
+            }
+        }
+        assert!(again > 200, "{again}");
+        for id in ids {
+            loom_text_free(id);
+        }
+        assert!(STATE.with_borrow(|s| s.blocks.is_empty() && s.sources.is_empty() && s.texts.is_empty()));
         reset();
     }
 

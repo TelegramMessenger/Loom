@@ -102,6 +102,7 @@ impl State {
     }
 
     fn image(self, scene: &mut Scene, item: &Record) {
+        let Some(image) = item.image else { return };
         let p = item.p;
         let shape = self.shape(item);
         let [x, y, w, h] = floats(p, 48);
@@ -114,7 +115,6 @@ impl State {
         {
             return;
         }
-        let image = item.image.unwrap();
         let mut tile = image.tile;
         let crop = |a: f32, len: f32, n: i32| {
             let start = (a * n as f32).round().clamp(0., n as f32) as i32;

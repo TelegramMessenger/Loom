@@ -114,7 +114,16 @@ private struct VectorPicture {
             let n = c.nodes[i], index = i
             i = n.group ? Int(n.end) : i + 1
             let at = c.affine(n.transform).then(t), clipped = n.clip >= 0
-            if clipped, !clip(c.clips[Int(n.clip)], for: index, at: at) { continue }
+            if clipped {
+                let clip = c.clips[Int(n.clip)]
+                guard let (area, placement) = c.placedClip(clip, for: index, at: at) else { continue }
+                if let cutout = c.cutout(clip, area, index, at: at, tinted: false) {
+                    shape(cutout.shape, at: c.affine(cutout.shape.transform).then(placement),
+                          opacity: Double(n.opacity) * cutout.opacity)
+                    continue
+                }
+                traceClip(clip, at: placement)
+            }
             let fades = n.opacity < 1 && (n.group || (!n.fill.isNone && n.isStroked))
             if fades || clipped { loom_drawing_open_group(fades ? n.opacity : 1, clipped) }
             if n.group { nodes(index + 1, i, at: at) } else { shape(n, at: at, opacity: fades ? 1 : Double(n.opacity)) }
@@ -122,13 +131,11 @@ private struct VectorPicture {
         }
     }
 
-    private func clip(_ clip: VectorClip, for index: Int, at t: Affine) -> Bool {
-        guard let (_, placement) = c.placedClip(clip, for: index, at: t) else { return false }
+    private func traceClip(_ clip: VectorClip, at placement: Affine) {
         for outline in c.clipNodes[Int(clip.start)..<Int(clip.end)] {
             trace(outline, at: c.affine(outline.transform).then(placement))
             loom_drawing_clip(outline.evenOdd)
         }
-        return true
     }
 
     private func trace(_ n: VectorNode, at t: Affine) {

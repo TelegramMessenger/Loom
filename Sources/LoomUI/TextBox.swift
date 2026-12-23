@@ -354,41 +354,7 @@ final class TextBox {
     }
 
     func embeddedRects(_ ranges: [NSRange]) -> [CGRect?] {
-        Self.embeddedRects(ranges, lines: lines, origins: origins, truncated: truncated)
-    }
-
-    static func embeddedRects(_ ranges: [NSRange], lines: [LoomShapedLine], origins: [CGPoint], truncated: Bool = true) -> [CGRect?] {
-        var out = [CGRect?](repeating: nil, count: ranges.count)
-        for (line, origin) in zip(lines, origins) {
-            let lineRange = line.characterRange
-            let pending = ranges.indices.filter { out[$0] == nil && NSIntersectionRange(lineRange, ranges[$0]) == ranges[$0] }
-            guard !pending.isEmpty else { continue }
-            let metrics = line.metrics
-            let ascent = metrics.ascent, descent = metrics.descent
-            for (n, extent) in zip(pending, line.glyphExtents(of: pending.map { ranges[$0] })) {
-                let start = ranges[n].location, end = NSMaxRange(ranges[n])
-                var secondary: CGFloat = 0
-                if extent == nil || lineRange.location != start, truncated || (extent?.minX ?? 0) <= 0 {
-                    let caret = line.caret(at: start)
-                    if lineRange.location != start, caret.primary == 0 { continue }
-                    secondary = caret.secondary
-                }
-                let left: CGFloat, right: CGFloat
-                if let extent {
-                    left = floor(extent.minX)
-                    right = ceil(extent.maxX)
-                } else {
-                    left = floor(secondary)
-                    right = ceil(line.caret(at: end).secondary)
-                }
-                guard abs(right - left) < 200 else { continue }
-                var width = floor(abs(right - left))
-                if Int(width) % 2 != 0 { width += 1 }
-                let rect = CGRect(x: floor(min(left, right)) + 1, y: floor(descent - (ascent + descent)), width: width, height: ceil(ascent + descent)).insetBy(dx: -2, dy: -2)
-                out[n] = rect.offsetBy(dx: floor(origin.x), dy: origin.y)
-            }
-        }
-        return out
+        LoomEmbeddedText.rects(ranges, lines: lines, origins: origins, truncated: truncated)
     }
 
     func spoiler(at p: CGPoint) -> Bool {

@@ -124,10 +124,6 @@ package extension NSView {
     }
 }
 
-package extension LoomFont {
-    var hasItalicDescriptor: Bool { native.fontDescriptor.symbolicTraits.contains(.italic) }
-}
-
 package enum LoomNativeColors {
     package static var genericRGB: CGColorSpace? { NSColorSpace.genericRGB.cgColorSpace }
     package static var unsupportedBorder: CGColor { NSColor.magenta.cgColor }

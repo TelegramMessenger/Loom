@@ -21,18 +21,6 @@ extension TextBox {
         return LoomCoreTextBackend.foregroundColor(attributes)
     }
 
-    static func inkBounds(lines: [LoomShapedLine], origins: [CGPoint]) -> CGRect {
-        var out = CGRect.null
-        for (line, origin) in zip(lines, origins) {
-            for bounds in line.glyphRuns.map(\.imageBounds) {
-                if !bounds.isEmpty {
-                    out = out.union(CGRect(x: origin.x + bounds.minX, y: origin.y - bounds.maxY, width: bounds.width, height: bounds.height))
-                }
-            }
-        }
-        return out
-    }
-
     func emojiRun() -> PickerEmojiRaster.Run? {
         if let cached = Self.inkLock.withLock({ pickerRun }) { return cached }
         guard let line = lines.first, let run = PickerEmojiRaster.Run(line) else { return nil }
@@ -51,7 +39,7 @@ extension TextBox {
     private func measureInk() -> CGRect? {
         if let piece { return pieceInk(piece) }
         if key.host != nil {
-            var out = hostGlyphInk ?? TextBox.inkBounds(lines: lines, origins: origins)
+            var out = hostGlyphInk ?? LoomEmbeddedText.inkBounds(lines: lines, origins: origins)
             for fill in backgroundFills where !fill.rect.isEmpty { out = out.union(fill.rect) }
             for fill in fills where !fill.rect.isEmpty { out = out.union(fill.rect) }
             for line in hostLineFills {
@@ -163,7 +151,7 @@ extension TextBox {
     func inkSpan(_ line: LoomShapedLine, at origin: CGPoint) -> (top: CGFloat, bottom: CGFloat) {
         var ink = (minX: CGFloat.infinity, minY: CGFloat.infinity, maxX: -CGFloat.infinity, maxY: -CGFloat.infinity)
         guard LoomGlyphInk.shared.bounds(line, into: &ink) else {
-            let bounds = TextBox.inkBounds(lines: [line], origins: [origin])
+            let bounds = LoomEmbeddedText.inkBounds(lines: [line], origins: [origin])
             return bounds.isNull ? (origin.y, origin.y) : (bounds.minY - CGFloat(TextBox.inkPad), bounds.maxY + CGFloat(TextBox.inkPad))
         }
         let typographic = line.typographicBounds
@@ -329,5 +317,19 @@ extension LoomBackgroundFigure {
         case let .block(rects):
             TextBox.fillBlock(rects, color: color, in: ctx)
         }
+    }
+}
+
+extension LoomEmbeddedText {
+    static func inkBounds(lines: [LoomShapedLine], origins: [CGPoint]) -> CGRect {
+        var out = CGRect.null
+        for (line, origin) in zip(lines, origins) {
+            for bounds in line.glyphRuns.map(\.imageBounds) {
+                if !bounds.isEmpty {
+                    out = out.union(CGRect(x: origin.x + bounds.minX, y: origin.y - bounds.maxY, width: bounds.width, height: bounds.height))
+                }
+            }
+        }
+        return out
     }
 }

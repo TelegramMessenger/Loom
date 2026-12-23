@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-public enum LoomImageNames {
+extension LoomImageNames {
     final class Entry {
         weak var layer: ImageLayer?
         var theme: LoomTheme
@@ -12,28 +12,11 @@ public enum LoomImageNames {
         }
     }
 
-    public static var named: (String) -> LoomImage? = { LoomImage(named: $0) }
-
-    static var watched: [String: Int] = [:]
     static var layers: [String: [ObjectIdentifier: Entry]] = [:]
 
-    public static func watch(_ name: String) {
-        watched[name, default: 0] += 1
-    }
-
-    public static func unwatch(_ name: String) {
-        guard let count = watched[name] else { return }
-        if count > 1 {
-            watched[name] = count - 1
-            return
-        }
-        watched[name] = nil
+    static func drop(_ name: String) {
         layers[name] = nil
         ImageLayer.forget([name])
-    }
-
-    public static func isWatched(_ name: String) -> Bool {
-        !watched.isEmpty && watched[name] != nil
     }
 
     static func note(_ layer: ImageLayer, name: String, theme: LoomTheme) {

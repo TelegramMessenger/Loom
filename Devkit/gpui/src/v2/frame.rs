@@ -48,7 +48,8 @@ pub(super) struct Kept {
     pub y: Range<usize>,
 }
 
-fn filled(block: &[[u8; 4]; 32]) -> bool {
+fn filled<const N: usize>(block: &[[u8; 4]; N]) -> bool {
+    const { assert!(N.is_multiple_of(2)) }
     block
         .as_flattened()
         .as_chunks::<8>()
@@ -58,58 +59,70 @@ fn filled(block: &[[u8; 4]; 32]) -> bool {
         != 0
 }
 
-fn first_filled(row: &[[u8; 4]]) -> Option<usize> {
-    let (blocks, _) = row.as_chunks::<32>();
-    let start = blocks.iter().position(filled).unwrap_or(blocks.len()) * 32;
+fn first_filled<const N: usize>(row: &[[u8; 4]]) -> Option<usize> {
+    let (blocks, _) = row.as_chunks::<N>();
+    let start = blocks.iter().position(filled).unwrap_or(blocks.len()) * N;
     Some(start + row[start..].iter().position(|p| *p != [0; 4])?)
 }
 
-fn last_filled(row: &[[u8; 4]]) -> Option<usize> {
-    let (_, blocks) = row.as_rchunks::<32>();
-    let end = row.len() - blocks.iter().rev().position(filled).unwrap_or(blocks.len()) * 32;
+fn last_filled<const N: usize>(row: &[[u8; 4]]) -> Option<usize> {
+    let (_, blocks) = row.as_rchunks::<N>();
+    let end = row.len() - blocks.iter().rev().position(filled).unwrap_or(blocks.len()) * N;
     row[..end].iter().rposition(|p| *p != [0; 4])
 }
 
 impl Kept {
-    fn of(w: usize, h: usize, stride: usize, bgra: &[u8]) -> Option<Self> {
+    fn full(w: u32, h: u32, stride: usize, bgra: &[u8]) -> Result<Self> {
+        dimensions(w, h)?;
+        let (w, h) = (w as usize, h as usize);
+        ensure!(stride >= w * 4 && stride * h == bgra.len(), "invalid image stride");
+        Ok(Self { full: [w, h], x: 0..w, y: 0..h })
+    }
+
+    fn trimmed(self, stride: usize, bgra: &[u8]) -> Option<Self> {
+        let [w, h] = self.full;
+        let last = (h - 1) * stride + (w - 1) * 4;
+        if word(bgra, 0) != 0 && word(bgra, last) != 0 {
+            return Some(self);
+        }
         let mut rows = bgra
             .chunks_exact(stride)
             .map(|bytes| bytes[..w * 4].as_chunks::<4>().0)
             .enumerate();
         let (top, first, mut left) =
-            rows.find_map(|(i, row)| first_filled(row).map(|x| (i, row, x)))?;
+            rows.find_map(|(i, row)| first_filled::<32>(row).map(|x| (i, row, x)))?;
         let mut right = left + 1;
-        if let Some(last) = last_filled(&first[right..]) {
+        if let Some(last) = last_filled::<32>(&first[right..]) {
             right += last + 1;
         }
         let mut bottom = top;
         if let Some((i, row, last)) = rows
             .by_ref()
             .rev()
-            .find_map(|(i, row)| last_filled(row).map(|x| (i, row, x)))
+            .find_map(|(i, row)| last_filled::<32>(row).map(|x| (i, row, x)))
         {
             bottom = i;
             right = right.max(last + 1);
             left = left.min(last);
             if left != 0 {
-                left = first_filled(&row[..left]).unwrap_or(left);
+                left = first_filled::<32>(&row[..left]).unwrap_or(left);
             }
         }
         let y = top.saturating_sub(1)..(bottom + 2).min(h);
         let x = loop {
             let x = left.saturating_sub(1)..(right + 1).min(w);
             if x.len() * y.len() * 8 > w * h * 7 {
-                return None;
+                return Some(self);
             }
             if left == 0 && right == w {
                 break x;
             }
             let Some((_, row)) = rows.next() else { break x };
             if left != 0 {
-                left = first_filled(&row[..left]).unwrap_or(left);
+                left = first_filled::<8>(&row[..left]).unwrap_or(left);
             }
             if right != w {
-                right += last_filled(&row[right..]).map_or(0, |last| last + 1);
+                right += last_filled::<8>(&row[right..]).map_or(0, |last| last + 1);
             }
         };
         Some(Self { full: [w, h], x, y })
@@ -195,41 +208,32 @@ impl Texture {
         stride: usize,
         bgra: &[u8],
     ) -> Result<Rc<Self>> {
-        Self::part(renderer, w, h, stride, bgra, |_| None)
+        let full = Kept::full(w, h, stride, bgra)?;
+        Self::part(renderer, full, stride, bgra)
     }
 
-    pub fn trimmed(
+    fn trimmed(
         renderer: &MetalRenderer,
         w: u32,
         h: u32,
         stride: usize,
         bgra: &[u8],
-    ) -> Result<Rc<Self>> {
-        Self::part(renderer, w, h, stride, bgra, |bgra| {
-            Kept::of(w as usize, h as usize, stride, bgra)
-        })
+    ) -> Result<Option<Rc<Self>>> {
+        let full = Kept::full(w, h, stride, bgra)?;
+        full.trimmed(stride, bgra)
+            .map(|part| Self::part(renderer, part, stride, bgra))
+            .transpose()
     }
 
     fn part(
         renderer: &MetalRenderer,
-        w: u32,
-        h: u32,
+        part: Kept,
         stride: usize,
         bgra: &[u8],
-        keep: impl FnOnce(&[u8]) -> Option<Kept>,
     ) -> Result<Rc<Self>> {
-        dimensions(w, h)?;
-        let row = w as usize * 4;
-        ensure!(
-            stride >= row && stride * h as usize == bgra.len(),
-            "invalid image stride"
-        );
-        let kept = keep(bgra);
-        let (x, y) = match &kept {
-            Some(kept) => (kept.x.clone(), kept.y.clone()),
-            None => (0..w as usize, 0..h as usize),
-        };
+        let (x, y) = (part.x.clone(), part.y.clone());
         let size = dimensions(x.len() as u32, y.len() as u32)?;
+        let kept = ([x.len(), y.len()] != part.full).then_some(part);
         with_tight(bgra, stride, x, y, |bytes| Self::upload(renderer, size, bytes, kept))
     }
 
@@ -270,35 +274,35 @@ pub(super) struct Glyph {
     pub color: Hsla,
 }
 
-type Table<T> = paint::Map<u64, (u64, Rc<T>)>;
+type Table<T> = paint::Map<u64, (u64, T)>;
 
 #[derive(Default)]
 pub(super) struct Resources {
-    pub images: Table<Texture>,
-    paths: Table<[u8]>,
-    glyphs: Table<Texture>,
-    texts: Table<[Glyph]>,
+    pub images: Table<Option<Rc<Texture>>>,
+    paths: Table<Rc<[u8]>>,
+    glyphs: Table<Rc<Texture>>,
+    texts: Table<Rc<[Glyph]>>,
     uploads: usize,
     uploaded_bytes: usize,
 }
 
-struct Edits<T: ?Sized>(paint::Map<u64, Option<(u64, Rc<T>)>>);
+struct Edits<T>(paint::Map<u64, Option<(u64, T)>>);
 
-impl<T: ?Sized> Default for Edits<T> {
+impl<T> Default for Edits<T> {
     fn default() -> Self {
         Self(Default::default())
     }
 }
 
-impl<T: ?Sized> Edits<T> {
-    fn get<'a>(&'a self, base: &'a Table<T>, id: u64) -> Option<&'a (u64, Rc<T>)> {
+impl<T: Clone> Edits<T> {
+    fn get<'a>(&'a self, base: &'a Table<T>, id: u64) -> Option<&'a (u64, T)> {
         match self.0.get(&id) {
             Some(edit) => edit.as_ref(),
             None => base.get(&id),
         }
     }
 
-    fn lookup(&self, base: &Table<T>, p: &[u8]) -> Result<Rc<T>> {
+    fn lookup(&self, base: &Table<T>, p: &[u8]) -> Result<T> {
         let (generation, value) = self.get(base, wide(p, 0)).context("missing resource")?;
         ensure!(*generation == wide(p, 8), "stale generation");
         Ok(value.clone())
@@ -308,7 +312,7 @@ impl<T: ?Sized> Edits<T> {
         &mut self,
         base: &Table<T>,
         p: &[u8],
-        create: impl FnOnce() -> Result<Rc<T>>,
+        create: impl FnOnce() -> Result<T>,
     ) -> Result<()> {
         let (id, generation) = (wide(p, 0), wide(p, 8));
         ensure!(id != 0, "zero handle");
@@ -341,10 +345,10 @@ impl<T: ?Sized> Edits<T> {
 
 #[derive(Default)]
 pub(super) struct Changes {
-    images: Edits<Texture>,
-    paths: Edits<[u8]>,
-    glyphs: Edits<Texture>,
-    texts: Edits<[Glyph]>,
+    images: Edits<Option<Rc<Texture>>>,
+    paths: Edits<Rc<[u8]>>,
+    glyphs: Edits<Rc<Texture>>,
+    texts: Edits<Rc<[Glyph]>>,
     uploads: usize,
     uploaded_bytes: usize,
 }
@@ -369,8 +373,9 @@ impl Resources {
         let textures: std::collections::HashSet<_> = self
             .images
             .values()
-            .chain(self.glyphs.values())
-            .map(|(_, image)| image.tile.texture_id)
+            .filter_map(|(_, image)| image.as_ref())
+            .chain(self.glyphs.values().map(|(_, glyph)| glyph))
+            .map(|texture| texture.tile.texture_id)
             .collect();
         let atlas = renderer.sprite_atlas();
         textures.into_iter().map(|id| atlas.texture_bytes(id)).sum()
@@ -507,7 +512,7 @@ pub(super) fn read(
             }
             (5, 68) => {
                 check_floats(&p[16..])?;
-                image = Some(changes.images.lookup(&resources.images, p)?);
+                image = changes.images.lookup(&resources.images, p)?;
             }
             (6, len) if len >= 60 && len == 60 + 4 * word(p, 56) as usize => {
                 path = Some(changes.paths.lookup(&resources.paths, p)?);

@@ -152,7 +152,7 @@ final class TextMeasureTests: XCTestCase {
             XCTAssertEqual(marker.lineDescent, descent)
             XCTAssertGreaterThan(marker.lineAscent + marker.lineDescent, font.ascender - font.descender)
             let origins = shape.lines.map { CGPoint(x: CTLineGetPenOffsetForFlush($0.line, 0.5, Double(shape.size.width)), y: $0.frame.minY) }
-            let legacy = try XCTUnwrap(TextBox.embeddedRects([(title as NSString).range(of: "🤡")], lines: shape.lines.map(\.line), origins: origins)[0])
+            let legacy = try XCTUnwrap(LoomEmbeddedText.rects([(title as NSString).range(of: "🤡")], lines: shape.lines.map(\.line), origins: origins)[0])
             let left = floor(marker.x)
             var width = floor(ceil(marker.x + marker.advance) - left)
             if Int(width) % 2 != 0 { width += 1 }

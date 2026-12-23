@@ -101,7 +101,7 @@ final class InlineEmojiTests: XCTestCase {
         ]
         let origins = [CGPoint(x: 1.5, y: 17), CGPoint(x: 8.5, y: 42)]
         func rects(_ items: [NSRange]) -> [CGRect?] {
-            TextBox.embeddedRects(items, lines: lines, origins: origins)
+            LoomEmbeddedText.rects(items, lines: lines, origins: origins)
         }
         let expected = ranges.map { rects([$0])[0] }
         XCTAssertEqual(expected.compactMap { $0 }.count, ranges.count)
@@ -147,8 +147,8 @@ final class InlineEmojiTests: XCTestCase {
                 origins.append(CGPoint(x: CGFloat(next(8)) / 2, y: CGFloat(20 * lines.count)))
                 location += length
             }
-            let checked = TextBox.embeddedRects(ranges, lines: lines, origins: origins, truncated: true)
-            let whole = TextBox.embeddedRects(ranges, lines: lines, origins: origins, truncated: false)
+            let checked = LoomEmbeddedText.rects(ranges, lines: lines, origins: origins, truncated: true)
+            let whole = LoomEmbeddedText.rects(ranges, lines: lines, origins: origins, truncated: false)
             for (index, rect) in checked.enumerated() {
                 compared += 1
                 if let rect {
@@ -170,7 +170,7 @@ final class InlineEmojiTests: XCTestCase {
             let text = NSAttributedString(string: word + "🤡 hello", attributes: [.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: paragraph])
             let line = CTLineCreateWithAttributedString(text)
             let start = (word as NSString).length
-            let rect = try XCTUnwrap(TextBox.embeddedRects([NSRange(location: start, length: 2)], lines: [line], origins: [.zero], truncated: false)[0], word)
+            let rect = try XCTUnwrap(LoomEmbeddedText.rects([NSRange(location: start, length: 2)], lines: [line], origins: [.zero], truncated: false)[0], word)
             let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text.attributedSubstring(from: NSRange(location: 0, length: start))), nil, nil, nil)
             XCTAssertEqual(rect.minX, width, accuracy: 3)
 

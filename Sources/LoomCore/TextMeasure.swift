@@ -1,11 +1,9 @@
 import Foundation
 import LoomGeometry
-#if canImport(AppKit) && canImport(CoreText)
+
 public protocol LoomTextFontProvider: AnyObject {
     func loomTextFont(style: String, weight: String?, size: CGFloat?) -> LoomFont?
 }
-
-#endif
 
 public protocol LoomSpanTextLayout: AnyObject {
     func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
@@ -401,19 +399,7 @@ public enum LoomTextMeasure {
         ])
     }
 
-    public static func fontWeight(_ name: String) -> LoomFontWeight {
-        switch name {
-        case "ultraLight": return .ultraLight
-        case "thin": return .thin
-        case "light": return .light
-        case "medium": return .medium
-        case "semibold": return .semibold
-        case "bold": return .bold
-        case "heavy": return .heavy
-        case "black": return .black
-        default: return .regular
-        }
-    }
+    public static func fontWeight(_ name: String) -> LoomFontWeight { LoomFontWeight(named: name) }
 
     public static func glyphCount(_ text: String) -> Int? {
         guard text.utf16.count <= glyphCountLimit else { return nil }

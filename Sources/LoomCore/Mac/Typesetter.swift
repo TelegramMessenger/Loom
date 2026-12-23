@@ -81,6 +81,8 @@ public extension LoomFont {
     internal var baselineReferenceFont: LoomFont? { LoomFont.systemFont(ofSize: pointSize) }
     var weight: LoomFontWeight { LoomFontWeight(rawValue: (CTFontCopyTraits(self) as? [CFString: Any])?[kCTFontWeightTrait] as? CGFloat ?? 0) }
 
+    package var hasItalicDescriptor: Bool { native.fontDescriptor.symbolicTraits.contains(.italic) }
+
     func italicized() -> LoomFont {
         LoomSlantedFaces.shared.slanted(self) {
             let descriptor = native.fontDescriptor
