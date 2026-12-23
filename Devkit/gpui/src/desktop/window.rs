@@ -364,14 +364,18 @@ const NAMED: [&str; 50] = [
     "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu",
 ];
 
+fn letter_shortcut(modifiers: Modifiers) -> bool {
+    secondary(modifiers) && (cfg!(target_os = "macos") || !modifiers.alt)
+}
+
 fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     let at = NAMED.iter().position(|n| *n == key)?;
     let sent = match at {
         0..13 => true,
-        13..17 => secondary(modifiers),
+        13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
         49 => true,
-        _ => cfg!(not(target_os = "macos")) && secondary(modifiers) && !modifiers.alt,
+        _ => cfg!(not(target_os = "macos")) && letter_shortcut(modifiers),
     };
     sent.then_some(at as u32)
 }
@@ -406,7 +410,7 @@ impl Render for Screen {
                 if event.prefer_character_input {
                     return;
                 }
-                if secondary(modifiers) && key == "v" {
+                if key == "v" && letter_shortcut(modifiers) {
                     paste(cx);
                 } else if let Some(code) = code(key, modifiers) {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
@@ -1511,6 +1515,34 @@ mod tests {
         TEST_TIME.set(None);
         STEP.set(None);
         forget();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_alt_letters_do_not_edit_the_focused_field() {
+        field::loom_host_field(
+            1,
+            c"abc".into(),
+            false,
+            0,
+            3,
+            u32::MAX,
+            u32::MAX,
+            0.,
+            0.,
+            1.,
+            16.,
+        );
+        let events = received(&[
+            "ctrl-alt-a",
+            "ctrl-alt-c",
+            "ctrl-alt-x",
+            "ctrl-alt-z",
+            "ctrl-alt-shift-z",
+            "ctrl-alt-v",
+        ]);
+        field::reset();
+        assert!(events.iter().all(Vec::is_empty), "{events:?}");
     }
 
     #[cfg(not(target_os = "macos"))]
