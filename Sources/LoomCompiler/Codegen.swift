@@ -1205,6 +1205,7 @@ struct Codegen {
                 props.append(try scene3DProps(args, scope: scope, loc: loc))
                 plain = []
             } else if kind == .particles || kind == .scene3D {
+                if collectsWarnings, kind == .scene3D { reportUnknownOptions(args, of: name, known: Codegen.scene3DLabels.union(["perspective"]), docs: name, loc: loc, scope: scope) }
                 var fields: [(String, ExprAST)] = []
                 plain = []
                 for a in args {
@@ -2025,6 +2026,7 @@ struct Codegen {
     }
 
     mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
+        if collectsWarnings, let known = Codegen.effectOptions[m.name] { reportUnknownOptions(m.args, of: "." + m.name, known: known, docs: m.name, loc: m.loc, scope: scope) }
         switch m.name {
         case "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",
              "lineLimit", "pixelCenter", "offset", "textAlign", "opacity", "clip", "pressOpacity", "pressScale":
@@ -2339,6 +2341,8 @@ struct Codegen {
         }
     }
 
+    static let frameModifiers: Set<String> = ["frame", "fillWidth", "fillHeight"]
+
     static func namesValue(_ label: String, of modifier: String, at index: Int) -> Bool {
         guard index == 0, PropKey.named(modifier) != nil else { return false }
         return label == LoomDocCatalog.valueLabels[modifier] || (label == "color" && colorModifiers.contains(modifier))
@@ -2375,7 +2379,11 @@ struct Codegen {
                 case "accessibility": key = Self.accessibilityLabels[label]
                 case "counter": key = Self.counterLabels[label]
                 case "onLongPress": key = label == "delay" ? .longPressDelay : nil
-                default: key = Codegen.namesValue(label, of: m.name, at: i) ? PropKey.named(m.name) : PropKey.named(label)
+                default:
+                    if PropKey.named(m.name) == nil, !Codegen.frameModifiers.contains(m.name) {
+                        reportLostInput("unknown modifier .\(m.name)\(Codegen.similarModifiers(m.name)); its labels set properties of the view itself", at: m.loc, scope: scope)
+                    }
+                    key = Codegen.namesValue(label, of: m.name, at: i) ? PropKey.named(m.name) : PropKey.named(label)
                 }
             } else if i == 0 {
                 switch m.name {

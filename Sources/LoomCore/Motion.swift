@@ -333,6 +333,11 @@ public struct LoomKeyframes: Hashable {
     public static let colorTracks = ["background", "foreground"]
     public static let listTracks = ["path", "gradientColors", "gradientStops", "text", "matrix", "maskRect"]
     public static let maxFrames = 512
+    public static let options: Set<String> = {
+        let named = tracks + colorTracks + listTracks + ["dashPhase", "color"]
+        return Set(named + named.map { $0 + "Curve" } + ["maskCurve", "params", "events", "fall", "copies", "timeline", "times", "duration", "delay", "curve", "curves", "repeat", "autoreverse",
+                                                       "restart", "since", "phase", "offset", "settle", "sampled", "maskInvert"])
+    }()
 
     public var values: [String: [Double]]
     public var colors: [String: [Value]] = [:]

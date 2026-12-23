@@ -269,6 +269,7 @@ extension Codegen {
             if label == "camera", case let .enumCase(kind, _) = e, !["perspective", "ortho"].contains(kind) {
                 throw error("camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)", loc)
             }
+            if label == "camera" { reportUnknownCameraOptions(e, loc: loc, scope: scope) }
             if label == "fields" { try validateFields(e, loc) }
             if label == "tiltShift" { try validateTiltShift(e, loc) }
             fields.append((label, e))
