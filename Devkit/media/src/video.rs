@@ -1,5 +1,11 @@
-use super::{MAX_FRAMES, MAX_OUTPUT, MAX_PIXELS, Media, SECOND, Size, process};
-use std::io::Write;
+use super::{
+    MAX_FRAMES, MAX_INFO, MAX_PIXELS, Media, SECOND, Size, frames::Frames, process, read_bounded,
+};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    process::{ChildStderr, ChildStdout},
+    sync::mpsc::{Receiver, Sender, channel},
+};
 
 pub(super) fn decode(data: &[u8], demuxer: &str, decoder: &str) -> Option<Media> {
     let mut input = tempfile::NamedTempFile::new().ok()?;
@@ -16,17 +22,61 @@ pub(super) fn decode(data: &[u8], demuxer: &str, decoder: &str) -> Option<Media>
         .args(["-vf", "scale=round(iw*sar):ih"])
         .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
         .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"])
-        .args(["-f", "tee", "[f=rawvideo]pipe:1|[f=framecrc]pipe:2"]);
-    let (pixels, info) = process::run(command, MAX_OUTPUT)?;
-    from_streams(std::str::from_utf8(&info).ok()?, pixels)
+        .args([
+            "-f",
+            "tee",
+            "[f=framecrc:flush_packets=1]pipe:2|[f=rawvideo]pipe:1",
+        ]);
+    let (send, size) = channel();
+    let (frames, info) = process::run(
+        command,
+        |output| read_frames(output, size),
+        |info| read_info(info, send),
+    )?;
+    from_streams(std::str::from_utf8(&info).ok()?, frames)
 }
 
-fn from_streams(info: &str, pixels: Vec<u8>) -> Option<Media> {
+fn read_info(info: ChildStderr, size: Sender<Size>) -> Option<Vec<u8>> {
+    let mut info = BufReader::new(info);
+    let mut header = Vec::new();
+    loop {
+        let start = header.len();
+        let mut line = info.by_ref().take((MAX_INFO - start) as u64);
+        if line.read_until(b'\n', &mut header).ok()? == 0 {
+            break;
+        }
+        if let Some(found) = dimensions(std::str::from_utf8(&header[start..]).ok()?) {
+            size.send(found).ok()?;
+            break;
+        }
+    }
+    drop(size);
+    read_bounded(header.as_slice().chain(info), MAX_INFO)
+}
+
+fn read_frames(mut output: ChildStdout, size: Receiver<Size>) -> Option<Frames> {
+    let mut frames = Frames::new(size.recv().ok()?);
+    let mut frame = Vec::new();
+    loop {
+        frame.clear();
+        let mut input = output.by_ref().take(frames.size.bytes as u64);
+        if input.read_to_end(&mut frame).ok()? == 0 {
+            return Some(frames);
+        }
+        frame = frames.push(frame)?;
+    }
+}
+
+fn dimensions(info: &str) -> Option<Size> {
     let dimensions = info
         .lines()
         .find_map(|line| line.strip_prefix("#dimensions 0: "))?;
     let (w, h) = dimensions.split_once('x')?;
-    let size = Size::new(w.parse().ok()?, h.parse().ok()?)?;
+    Size::new(w.parse().ok()?, h.parse().ok()?)
+}
+
+fn from_streams(info: &str, frames: Frames) -> Option<Media> {
+    let size = dimensions(info)?;
     if !info.lines().any(|line| line == "#tb 0: 1/1000000") {
         return None;
     }
@@ -56,21 +106,29 @@ fn from_streams(info: &str, pixels: Vec<u8>) -> Option<Media> {
             .nth(1)
             .map_or(SECOND / 30, |&prev| last - prev);
     }
-    Media::raster(size, starts, last.checked_add(delay)?, pixels)
+    Media::animation(starts, last.checked_add(delay)?, frames)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn black(count: usize) -> Frames {
+        let mut frames = Frames::new(Size::new(1, 1).unwrap());
+        for _ in 0..count {
+            frames.push(vec![0; 4]).unwrap();
+        }
+        frames
+    }
+
     #[test]
     fn variable_pts_and_malformed_output() {
         let header = "#dimensions 0: 1x1\n#tb 0: 1/1000000\n";
         let valid = format!("{header}0,0,90,10,4,0\n0,0,100,35,4,0\n0,0,135,25,4,0");
-        let media = from_streams(&valid, vec![0; 12]).unwrap();
+        let media = from_streams(&valid, black(3)).unwrap();
         assert_eq!(media.starts, [0, 10, 45]);
         assert_eq!(media.duration, 70);
-        assert!(from_streams(&valid, vec![0; 11]).is_none());
+        assert!(from_streams(&valid, black(2)).is_none());
         for bad in [
             "",
             "0,0,0,10,4,0\n0,0,-1,10,4,0",
@@ -78,7 +136,24 @@ mod tests {
             "0,0,-1,10,4,0\n0,0,9223372036854775807,10,4,0",
             "0,0,0,10,4,0\n0,0,5,18446744073709551615,4,0",
         ] {
-            assert!(from_streams(&format!("{header}{bad}"), vec![0; 8]).is_none());
+            assert!(from_streams(&format!("{header}{bad}"), black(2)).is_none());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_partial_last_frame_is_refused() {
+        for (bytes, count) in [("12345678", Some(2)), ("1234567", None)] {
+            let mut child = std::process::Command::new("printf")
+                .arg(bytes)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let (send, size) = channel();
+            send.send(Size::new(1, 1).unwrap()).unwrap();
+            let frames = read_frames(child.stdout.take().unwrap(), size);
+            assert_eq!(frames.map(|frames| frames.len()), count);
+            child.wait().unwrap();
         }
     }
 }

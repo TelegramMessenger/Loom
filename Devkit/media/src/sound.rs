@@ -1,4 +1,4 @@
-use super::{MAX_INPUT, process};
+use super::{MAX_INFO, MAX_INPUT, process, read_bounded};
 use std::io::Write;
 
 pub const SOUND_RATE: u32 = 48_000;
@@ -25,7 +25,11 @@ pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
         .args(["-map", "0:a:0", "-map_metadata", "-1"])
         .args(["-ac", "2", "-ar", &SOUND_RATE.to_string()])
         .args(["-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
-    let (bytes, _) = process::run(command, MAX_FRAMES * 8)?;
+    let (bytes, _) = process::run(
+        command,
+        |output| read_bounded(output, MAX_FRAMES * 8),
+        |info| read_bounded(info, MAX_INFO),
+    )?;
     let samples: Vec<f32> = bytes.chunks_exact(4).map(|b| finite(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))).collect();
     (samples.len() >= 2 && samples.len().is_multiple_of(2)).then_some(samples)
 }

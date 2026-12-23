@@ -1,6 +1,6 @@
-use super::read_bounded;
 use ffmpeg_sidecar::command::FfmpegCommand;
 use std::{
+    process::{ChildStderr, ChildStdout},
     thread,
     time::{Duration, Instant},
 };
@@ -15,13 +15,17 @@ pub(super) fn command() -> FfmpegCommand {
     command
 }
 
-pub(super) fn run(mut command: FfmpegCommand, limit: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+pub(super) fn run<T: Send + 'static>(
+    mut command: FfmpegCommand,
+    output: impl FnOnce(ChildStdout) -> Option<T> + Send + 'static,
+    metadata: impl FnOnce(ChildStderr) -> Option<Vec<u8>> + Send + 'static,
+) -> Option<(T, Vec<u8>)> {
     let mut child = command.spawn().ok()?;
     let stdout = child.take_stdout()?;
     let stderr = child.take_stderr()?;
     let deadline = Instant::now() + Duration::from_secs(10);
-    let output = thread::Builder::new().spawn(move || read_bounded(stdout, limit));
-    let metadata = thread::Builder::new().spawn(move || read_bounded(stderr, 128 << 10));
+    let output = thread::Builder::new().spawn(move || output(stdout));
+    let metadata = thread::Builder::new().spawn(move || metadata(stderr));
     let success = loop {
         match child.as_inner_mut().try_wait() {
             Ok(Some(status)) => break status.success(),
