@@ -243,6 +243,7 @@ final class Scope {
     var localTypes: [String: LoomType] = [:]
     var params: [String: (ExprAST, Scope)] = [:]
     var componentSlots: ComponentSlots?
+    var componentCall: (name: String, loc: Location, module: Int)?
     var caller: Scope?
     var localCount: Int32
     var mutables: Set<String> = []
@@ -301,6 +302,8 @@ final class Scope {
     }
 
     var slotsInScope: ComponentSlots? { componentSlots ?? parent?.slotsInScope }
+
+    var callInScope: (name: String, loc: Location, module: Int)? { componentCall ?? parent?.callInScope }
 
     func lookupMutable(_ name: String) -> Int32? {
         if let l = locals[name] { return mutables.contains(name) ? l : nil }
@@ -1439,6 +1442,7 @@ struct Codegen {
         defer { expansionDepth -= 1 }
         let inner = Scope(parent: nil, module: module, inComponent: true)
         inner.localCount = scope.localCount
+        inner.componentCall = (comp.name, loc, scope.module)
         var positionalIndex = 0
         var positional: [ArgValue] = []
         var named = [ArgValue?](repeating: nil, count: comp.params.count)
@@ -1478,7 +1482,7 @@ struct Codegen {
         if let children { inner.componentSlots = try ComponentSlots(children, scope: scope, loc: loc) }
         var out = try views(comp.body, inner)
         if let slots = inner.componentSlots, let name = slots.unused.sorted().first(where: { unrolling == 0 || !Codegen.declaresSlot($0, in: comp.body) }) {
-            throw error("unknown slot \(name) for \(comp.name)", loc)
+            throw error("unknown slot \(name) for \(comp.name)", slots.bindings[name]?.loc ?? loc)
         }
         if !modifiers.isEmpty {
             if out.count != 1 {
