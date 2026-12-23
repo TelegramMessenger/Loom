@@ -232,6 +232,7 @@ final class ChartLayer: LoomLayer {
         if change.changedData {
             pieZoom = nil
             clearHover()
+            lastTooltipKey = nil
             invalidateAxes()
             lastPlotKey = nil
             invalidatePlot()
