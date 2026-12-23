@@ -58,15 +58,15 @@ extension Codegen {
         case let .setIndex(_, i, e, _):
             return containsAwait(i) || containsAwait(e)
         case let .setField(_, i, _, e, _):
-            return i.map(containsAwait) == true || containsAwait(e)
+            return i?.containsAwait == true || containsAwait(e)
         case let .emit(_, args), let .host(_, args, _):
-            return args.contains(where: containsAwait)
+            return args.contains { $0.containsAwait }
         case let .animate(_, inner):
             return needsCPS(inner)
         case let .ifElse(c, t, o):
             return containsAwait(c) || needsCPS(t) || needsCPS(o)
         case let .timer(_, key, delay, _, body, _):
-            return containsAwait(delay) || key.map(containsAwait) == true || needsCPS(body)
+            return containsAwait(delay) || key?.containsAwait == true || needsCPS(body)
         case .toggle, .cancelTimer:
             return false
         }

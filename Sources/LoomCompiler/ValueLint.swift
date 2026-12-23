@@ -14,8 +14,9 @@ extension Codegen {
     static let alignmentWords = ["leading", "trailing", "top", "bottom", "center", "middle", "start", "end", "left", "right", "stretch", "fill", "baseline"]
     static let sideWords: Set<String> = ["horizontal", "vertical", "top", "bottom", "leading", "trailing"]
 
-    mutating func lintValue(_ key: PropKey, _ e: ExprAST, of subject: String, scope: Scope, loc: Location) {
+    mutating func lintValue(_ key: PropKey, _ e: ExprAST, of subject: @autoclosure () -> String, scope: Scope, loc: Location) {
         guard collectsWarnings else { return }
+        let subject = subject()
         for leaf in Codegen.valueLeaves(e) {
             guard let problem = Codegen.valueProblem(key, leaf, of: subject) else { continue }
             reportLostInput(problem, at: loc, scope: scope)

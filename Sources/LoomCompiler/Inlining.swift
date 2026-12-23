@@ -366,7 +366,8 @@ extension Codegen {
         if !folded {
             let bodyNodes = nodeCount(body, s)
             guard bodyNodes != .max else { return nil }
-            let callNodes = args.reduce(1 + Self.inlineGrowthLimit) { Self.addNodeCounts($0, nodeCount($1, scope)) }
+            var callNodes = 1 + Self.inlineGrowthLimit
+            for a in args { callNodes = Self.addNodeCounts(callNodes, nodeCount(a, scope)) }
             if bodyNodes > callNodes { return nil }
         }
         return (body, s)
