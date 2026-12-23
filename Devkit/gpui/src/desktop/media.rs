@@ -17,6 +17,7 @@ use std::{
 mod pattern;
 mod pixels;
 mod soft;
+mod still;
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -449,7 +450,7 @@ fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
 
 #[ffi_export]
 pub fn loom_image_state(id: u32) -> u32 {
-    read(id, |m| if m.failed { 2 } else { u32::from(m.handle != 0) })
+    read(id, |m| if m.failed { 2 } else { u32::from(m.handle != 0 || m.pixels.is_some()) })
 }
 
 #[ffi_export]
@@ -513,7 +514,7 @@ pub fn loom_image_paint(
     let data = STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
-        if media.handle == 0 {
+        if media.handle == 0 && media.pixels.is_none() {
             return None;
         }
         let tick = playback_tick(time, media.duration);

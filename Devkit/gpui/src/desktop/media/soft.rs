@@ -131,7 +131,7 @@ pub fn loom_image_blur(
     let soft = STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
-        if media.handle == 0 {
+        if media.handle == 0 && media.pixels.is_none() {
             return None;
         }
         media.softens = true;
