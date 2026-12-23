@@ -59,6 +59,19 @@ final class ValueAndGameValuesTests: XCTestCase {
         XCTAssertEqual(decoded.map.objects.first?.properties["role"], "hero")
     }
 
+    func testCustomCollidersFollowTheTileSizeInsideMapCells() {
+        func polygon(tileWidth: Int, tileHeight: Int, shape: [SIMD2<Float>]) -> [SIMD2<Float>] {
+            let tileset = LoomTileset(image: "tiles.png", tileWidth: tileWidth, tileHeight: tileHeight, columns: 1, tileCount: 1, tiles: [0: LoomTileInfo(collision: .custom, shapes: [LoomTilePolygon(shape)])])
+            let map = LoomTilemap(width: 1, height: 1, tileWidth: 16, tileHeight: 16, tilesets: [tileset], layers: [LoomTileLayer(name: "ground", width: 1, height: 1, gids: [1])])
+            return map.colliders().polygons.first ?? []
+        }
+        let lowerHalf = [SIMD2<Float>(0, 0.5), SIMD2(1, 0.5), SIMD2(1, 1), SIMD2(0, 1)]
+        XCTAssertEqual(polygon(tileWidth: 16, tileHeight: 32, shape: lowerHalf), [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)])
+        let fullTile = [SIMD2<Float>(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)]
+        XCTAssertEqual(polygon(tileWidth: 32, tileHeight: 16, shape: fullTile), [SIMD2(0, 0), SIMD2(2, 0), SIMD2(2, 1), SIMD2(0, 1)])
+        XCTAssertEqual(polygon(tileWidth: 8, tileHeight: 8, shape: fullTile), [SIMD2(0, 0.5), SIMD2(0.5, 0.5), SIMD2(0.5, 1), SIMD2(0, 1)])
+    }
+
     func testGameValuesLayerBitsHandlesNumbersStringsListsAndInvalidInputs() {
         var names = ["player", "enemy"]
         XCTAssertEqual(LoomGameValues.layerBits(.int(5), names: &names, limit: 8), 5)

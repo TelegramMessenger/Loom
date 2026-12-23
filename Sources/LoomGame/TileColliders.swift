@@ -164,8 +164,15 @@ extension LoomTilemap {
 
     func appendPolygon(_ points: [SIMD2<Float>], gid: UInt32, x: Int, y: Int, into polygons: inout [[SIMD2<Float>]]) {
         let flip = LoomTileFlip(gid)
-        let origin = SIMD2<Float>(Float(x), Float(y))
-        var placed = points.map { flip.apply($0) + origin }
+        let scale: SIMD2<Float>
+        if let found = tileset(for: gid), tileWidth > 0, tileHeight > 0 {
+            let tileset = tilesets[found.index]
+            scale = SIMD2(Float(max(1, tileset.tileWidth)) / Float(tileWidth), Float(max(1, tileset.tileHeight)) / Float(tileHeight))
+        } else {
+            scale = SIMD2(1, 1)
+        }
+        let origin = SIMD2<Float>(Float(x), Float(y) + 1 - scale.y)
+        var placed = points.map { flip.apply($0) * scale + origin }
         if Self.signedArea(placed) < 0 { placed.reverse() }
         polygons.append(placed)
     }
