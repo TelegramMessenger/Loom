@@ -106,3 +106,50 @@ final class LoomScreenReportTests: XCTestCase {
         XCTAssertEqual(Set(LoomScreenReport.visibleTexts(in: root)), [secret, "Ordinary label"])
     }
 }
+
+final class AssistantContextResolverTests: XCTestCase {
+    private final class Controller: NSViewController, AssistantContextProviding {
+        var answers = true
+        override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)) }
+        func assistantContextTarget(atWindowPoint point: NSPoint) -> AssistantDropTarget? { answers ? AssistantContextResolverTests.target("controller", in: view) : nil }
+    }
+
+    private final class Attached: AssistantContextProviding {
+        func assistantContextTarget(atWindowPoint point: NSPoint) -> AssistantDropTarget? { AssistantContextResolverTests.target("attached", in: nil) }
+    }
+
+    fileprivate static func target(_ id: String, in view: NSView?) -> AssistantDropTarget {
+        AssistantDropTarget(id: id, zone: .window, chipLabel: id, title: id, highlightRectInWindow: NSRect(x: 5, y: 6, width: 7, height: 8), view: view, contextSummary: { nil })
+    }
+
+    func testViewsControllersAndWindowProvidersAnswerInOrder() throws {
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 50, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = root
+        let controller = Controller()
+        root.addSubview(controller.view)
+        let inside = NSPoint(x: 50, y: 50), outside = NSPoint(x: 300, y: 200)
+        func found(_ point: NSPoint) -> AssistantDropTarget? { AssistantContextResolver.resolve(in: window, atWindowPoint: point) }
+
+        let target = try XCTUnwrap(found(inside))
+        XCTAssertEqual(target.id, "controller")
+        XCTAssertTrue(target.view === controller.view)
+        XCTAssertTrue(target.window === window)
+        XCTAssertEqual(target.highlightRectInScreen, window.convertToScreen(target.highlightRectInWindow))
+        XCTAssertNil(found(outside))
+
+        let provider = Attached()
+        root.assistantContextProvider = provider
+        XCTAssertEqual(found(outside)?.id, "attached")
+        XCTAssertEqual(found(inside)?.id, "controller")
+        controller.answers = false
+        XCTAssertEqual(found(inside)?.id, "attached")
+        root.assistantContextProvider = nil
+
+        let providers = AssistantContextResolver.windowProviders
+        defer { AssistantContextResolver.windowProviders = providers }
+        AssistantContextResolver.windowProviders = [{ _, _ in nil }, { found, point in found === window && point == outside ? Self.target("window", in: nil) : nil }]
+        XCTAssertEqual(found(outside)?.id, "window")
+        XCTAssertNil(found(inside))
+    }
+}

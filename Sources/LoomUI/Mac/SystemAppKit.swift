@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 
 public extension NSColor {
     static var loomSeparator: NSColor {
@@ -96,3 +97,91 @@ public final class LoomSystemHapticPerformer: LoomHapticPerformer {
 }
 
 extension NSView: GlassMountView {}
+
+public final class AssistantContextAttachmentBox: NSObject {
+    weak var provider: (any AssistantContextProviding)?
+
+    init(_ provider: any AssistantContextProviding) {
+        self.provider = provider
+    }
+}
+
+private var assistantContextProviderAssociationKey: UInt8 = 0
+
+public extension NSView {
+    var assistantContextProvider: (any AssistantContextProviding)? {
+        get {
+            (objc_getAssociatedObject(self, &assistantContextProviderAssociationKey) as? AssistantContextAttachmentBox)?.provider
+        }
+        set {
+            objc_setAssociatedObject(
+                self,
+                &assistantContextProviderAssociationKey,
+                newValue.map(AssistantContextAttachmentBox.init),
+                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            )
+        }
+    }
+}
+
+public extension AssistantDropTarget {
+    var view: NSView? {
+        get { host as? NSView }
+        set { host = newValue }
+    }
+
+    var window: NSWindow? {
+        get { hostWindow as? NSWindow }
+        set { hostWindow = newValue }
+    }
+}
+
+extension NSView: AssistantContextView {
+    var contextParent: AssistantContextView? { superview }
+    var contextChildren: [AssistantContextView] { subviews }
+    var attachedContext: AssistantContextProviding? { assistantContextProvider }
+    var controllerContext: AssistantContextProviding? { nextResponder as? AssistantContextProviding }
+
+    var hidesContextText: Bool {
+        if self is NSSecureTextField || (self as? NSTextField)?.cell is NSSecureTextFieldCell { return true }
+        if let owner = (self as? NSTextView)?.delegate as? NSView, owner !== self, owner.hidesContextText { return true }
+        return accessibilitySubrole() == .secureTextField
+    }
+
+    var contextText: String? {
+        switch self {
+        case let label as LoomAttributedText: return label.displayedText
+        case let document as LoomView: return AssistantContextPolicy.sharedText(of: document.runtime, trust: document.trust)
+        case let field as NSTextField: return field.stringValue
+        case let input as NSTextView: return input.string
+        default: return nil
+        }
+    }
+
+    func contextView(atWindowPoint point: CGPoint) -> AssistantContextView? { hitTest((superview ?? self).convert(point, from: nil)) }
+    func contextPoint(fromWindow point: CGPoint) -> CGPoint { convert(point, from: nil) }
+    func contextBounds(in root: AssistantContextView) -> CGRect { convert(bounds, to: root as? NSView) }
+}
+
+extension NSWindow: AssistantContextWindow {
+    var contextRoot: AssistantContextView? { contentView }
+    var contextOwners: [AnyObject?] { [windowController, contentViewController] }
+}
+
+public enum AssistantContextResolver {
+    public static var windowProviders: [(NSWindow, NSPoint) -> AssistantDropTarget?] = []
+
+    public static func resolve(in window: NSWindow, atWindowPoint point: NSPoint) -> AssistantDropTarget? {
+        if let target = AssistantContextPolicy.target(in: window, at: point) { return target }
+        for provider in windowProviders {
+            if let target = provider(window, point) { return target }
+        }
+        return nil
+    }
+}
+
+public extension LoomScreenReport {
+    static func visibleTexts(in root: NSView, skipping: [NSView] = [], limit: Int = 120) -> [String] {
+        AssistantContextPolicy.visibleTexts(in: root, skipping: skipping, limit: limit)
+    }
+}
