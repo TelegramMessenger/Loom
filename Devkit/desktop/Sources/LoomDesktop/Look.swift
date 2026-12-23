@@ -45,9 +45,11 @@ final class Look {
     private var corners: (size: CGSize, radii: Radii)?
     private var text: Text?
     var changes: ShownContent?
+    let hasParticleOverlay: Bool
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
+        hasParticleOverlay = e.kind != .particles && s.particles != .null
         stamp = e.styleStamp
         self.palette = generation
         hidden = s.hidden

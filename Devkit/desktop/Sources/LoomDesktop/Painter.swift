@@ -18,6 +18,8 @@ final class Painter {
     }
     private var active = false
     private var dustTime = 0.0
+    var dustLimit: Int?
+    private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     private var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
@@ -75,6 +77,9 @@ final class Painter {
         liftedCanvas = nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
         if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
+        if particleOverlays.values.contains(where: { $0.turn != turn }) {
+            particleOverlays = particleOverlays.filter { $0.value.turn == turn }
+        }
         glass.end()
         if let menu { paint(menu, on: canvas) }
         return wake
@@ -214,6 +219,13 @@ final class Painter {
         case .custom: box(e, c, bounds, radii, resting: resting)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), radii, visible) }
+        if look.hasParticleOverlay {
+            if look.bounded {
+                c.clipping(bounds, radii) { particleOverlay(e, $0, bounds) }
+            } else {
+                particleOverlay(e, c, bounds)
+            }
+        }
         guard !leaf else { return }
         if look.groups, glass.enabled { group(e, c) }
         let scrolls = e.kind.isScroll
@@ -229,6 +241,58 @@ final class Painter {
         guard look.clips else { return descend(c, visible) }
         c.clipping(bounds, radii) { descend($0, area) }
         if scrolls { scroller(e, c) }
+    }
+
+    private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
+        let id = ObjectIdentifier(e)
+        let overlay: ParticleOverlay
+        if let kept = particleOverlays[id], kept.owner === e {
+            overlay = kept
+        } else {
+            overlay = ParticleOverlay(e)
+            particleOverlays[id] = overlay
+        }
+        overlay.turn = turn
+        guard case let .record(fields) = e.style.particles, fields["style"]?.text == "spoiler" else {
+            overlay.dust = nil
+            let emitter = overlay.particles ?? Particles()
+            overlay.particles = emitter
+            particles(e, c, bounds, emitter)
+            return
+        }
+        overlay.particles = nil
+        let dust = overlay.dust ?? MediaDust()
+        overlay.dust = dust
+        let opacity = dust.update(revealed: fields["revealed"]?.isTruthy == true, at: time)
+        if dust.fading { again(1.0 / 60) }
+        guard opacity > 0 else { return }
+        let stationary = fields["stationary"]?.isTruthy == true
+        let holes = stationary ? [] : dustHoles(e)
+        let ink = Ink(1, 1, 1).faded(opacity)
+        dust.draw(bounds, stationary: stationary, time: dustTime, limit: dustLimit, holes: holes) { rect, alpha in
+            c.fill(rect, ink.faded(alpha))
+        }
+        if active { again(Dust.frame) }
+    }
+
+    private func dustHoles(_ e: Element) -> [MediaDust.Hole] {
+        var holes: [MediaDust.Hole] = []
+        func collect(_ parent: Element) {
+            forEachShown(parent) { child, look in
+                if child.kind.isTransparent {
+                    collect(child)
+                } else {
+                    let shown = animated(child)
+                    let frame = shown?.frame ?? child.frame
+                    let rect = (shown?.turn.pose(frame) ?? Self.pose(child)).bounds(CGRect(origin: .zero, size: frame.size))
+                    let radius = shown?.radii.clamped(frame.size) ?? look.radii(child, frame.size)
+                    holes.append(MediaDust.Hole(rect: rect, radii: radius))
+                }
+                return true
+            }
+        }
+        collect(e)
+        return holes
     }
 
     private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
@@ -496,7 +560,7 @@ final class Painter {
         case .chart: chart(e, c, bounds)
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
-        case .particles: particles(e, c, bounds)
+        case .particles: particles(e, c, bounds, Particles.of(e))
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
         case .timePicker, .glassWave, .scene3D:
             Log.note("no drawing for \(e.kind)")
@@ -504,8 +568,7 @@ final class Painter {
         }
     }
 
-    private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let particles = Particles.of(e)
+    private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles) {
         if particles.update(e, palette, time, in: bounds.size) { again(Particles.frame) }
         for (cell, range) in particles.ranges.enumerated() where !range.isEmpty {
             let name = particles.names[cell], side = CGSize(width: particles.sides[cell], height: particles.sides[cell])
