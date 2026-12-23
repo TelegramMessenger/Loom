@@ -67,7 +67,7 @@ struct LoomTabGroupState {
     var shownPosition: CGFloat { selectionGesture?.position ?? CGFloat(selectedIndex) }
 
     func change(to settings: Settings, _ next: Contents, groupChanged: Bool) -> Change {
-        let selects = settings.selected != selectedIndex
+        let selects = Self.clamped(settings.selected, to: next.keys.count) != selectedIndex
         let rebuilds = next.size != contents.size || Set(next.keys) != Set(contents.keys)
         let interrupts = stretches && (selects || next.keys != contents.keys || next.ids != contents.ids)
         return Change(selects: selects, rebuilds: rebuilds, cancels: settings.hidden || rebuilds || groupChanged || interrupts || settings.reorder != allowsReordering)
@@ -76,7 +76,7 @@ struct LoomTabGroupState {
     mutating func apply(_ settings: Settings, _ next: Contents) {
         allowsReordering = settings.reorder
         contents = next
-        selectedIndex = clamped(settings.selected)
+        selectedIndex = Self.clamped(settings.selected, to: count)
     }
 
     mutating func removeItems() {
@@ -128,5 +128,5 @@ struct LoomTabGroupState {
         return layout.restingCenter(of: gesture?.slot(of: index) ?? index, width: width)
     }
 
-    private func clamped(_ index: Int) -> Int { max(0, min(count - 1, index)) }
+    private static func clamped(_ index: Int, to count: Int) -> Int { max(0, min(count - 1, index)) }
 }

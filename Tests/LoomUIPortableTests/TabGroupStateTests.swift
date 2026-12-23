@@ -25,10 +25,9 @@ final class TabGroupStateTests: XCTestCase {
 
     private func center(_ index: Int) -> CGPoint { CGPoint(x: 54 + CGFloat(index) * 100, y: 24) }
 
-    private func press(_ state: inout LoomTabGroupState, _ index: Int, in layout: LoomTabGroupLayout? = nil) {
-        let layout = layout ?? self.layout
-        let x = layout.itemFrames[index].midX
-        state.press(index, at: CGPoint(x: x, y: 24), center: x, resting: x, timestamp: 1, in: layout)
+    private func press(_ state: inout LoomTabGroupState, _ index: Int) {
+        let point = center(index)
+        state.press(index, at: point, center: point.x, resting: point.x, timestamp: 1, in: layout)
     }
 
     func testSettingsReadTheRecordAndFallBackToAVisibleFirstTab() {
@@ -146,6 +145,16 @@ final class TabGroupStateTests: XCTestCase {
         XCTAssertEqual(change(elastic, settings(2), contents()), [true, false, true])
         XCTAssertEqual(change(elastic, settings(), contents([3, 1, 2, 0])), [false, false, true])
         XCTAssertEqual(change(both, settings(2, reorder: true), contents([3, 1, 2, 0])), [true, false, false])
+    }
+
+    func testAMissingTabIsNotANewSelectionOnEveryRender() {
+        for (selected, count) in [(9, 4), (-1, 4), (1, 0)] {
+            var state = LoomTabGroupState(elastic: true)
+            let contents = contents(Array(0..<count))
+            state.apply(settings(selected), contents)
+            XCTAssertEqual(state.change(to: settings(selected), contents, groupChanged: false), LoomTabGroupState.Change(selects: false, rebuilds: false, cancels: false))
+        }
+        XCTAssertTrue(state(9).change(to: settings(2), contents(), groupChanged: false).selects)
     }
 
     func testTheSelectionStaysInsideTheTabs() {
