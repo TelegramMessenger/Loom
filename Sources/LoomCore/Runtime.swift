@@ -5214,10 +5214,10 @@ public final class LoomRuntime {
         return l
     }
 
-    private func rowKey(_ node: Node, locals: [Value], item: Value) -> Value {
+    private func rowKey(_ node: Node, locals: @autoclosure () -> [Value], item: Value) -> Value {
         guard let p = node.prop(.key) else { return item }
         switch p {
-        case let .expr(x): return plainRowKey(node, x, item) ?? eval(x, locals)
+        case let .expr(x): return plainRowKey(node, x, item) ?? eval(x, locals())
         case let .constant(v): return v
         default: return item
         }
@@ -5987,13 +5987,13 @@ public final class LoomRuntime {
         let reconciliation = batch?.reconciliation(of: e)
         let applied = reconciliation?.applied ?? 0
         var reflectedItems: [Value]?
-        if let binding, let batch, applied < batch.ops.count {
+        if let batch, applied < batch.ops.count {
             updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
             let node = nodes[Int(e.node)]
             if e.isLazyGrid { e.captureGridAnchor(editing: true) }
             let handled = e.isLazy
-                ? applied == 0 && applyLazyOps(e, node: node, target: binding.target, batch: batch, changed: changed, localsChanged: localsChanged)
-                : applied == 0 && applyEagerOps(e, node: node, target: binding.target, batch: batch, changed: changed, localsChanged: localsChanged)
+                ? applied == 0 && applyLazyOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
+                : applied == 0 && applyEagerOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
             if handled { return }
             e.displayOrder = nil
             let savedLocal = localPatchLocal
@@ -6386,7 +6386,7 @@ public final class LoomRuntime {
         }
     }
 
-    private func applyLazyOps(_ e: Element, node: Node, target: ListTarget, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
+    private func applyLazyOps(_ e: Element, node: Node, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
         guard e.isLazy, e.offsetsValid, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node),
               !batch.rekeyedLists.contains(ObjectIdentifier(e)) else { return false }
         let oldCount = batch.oldCount
@@ -6526,7 +6526,6 @@ public final class LoomRuntime {
             }
         }
 
-        let extractor = keyExtractor(for: target)
         func recordRemoval(at idx: Int, row: Element?, height: CGFloat) {
             if let row { removedStash[row.key, default: []].append((row, height)) }
             if dirtyHi >= idx { dirtyHi -= 1 }
@@ -6547,7 +6546,7 @@ public final class LoomRuntime {
             shiftLo = Swift.min(shiftLo, idx + 1)
             shiftHi = Int.max
             if !removedStash.isEmpty {
-                let k = extractor.key(of: item, index: idx, eval: { x, locals in self.eval(x, locals) })
+                let k = rowKey(node, locals: rowLocals(e, node: node, item: item, index: idx), item: item)
                 if var bucket = removedStash[k], !bucket.isEmpty {
                     let match = bucket.removeFirst()
                     if bucket.isEmpty { removedStash.removeValue(forKey: k) } else { removedStash[k] = bucket }
@@ -6764,7 +6763,7 @@ public final class LoomRuntime {
         return true
     }
 
-    private func applyEagerOps(_ e: Element, node: Node, target: ListTarget, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
+    private func applyEagerOps(_ e: Element, node: Node, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
         guard !e.isLazy, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node) else { return false }
         guard e.children.count == batch.oldCount, maximumElements == LoomRuntimeLimits.elements || !batch.structural else { return false }
         guard case let .list(items) = structuralValue(e, node, .items) else { return false }
@@ -6855,7 +6854,6 @@ public final class LoomRuntime {
             }
         }
 
-        let extractor = keyExtractor(for: target)
         for op in batch.ops {
             switch op {
             case let .remove(idx):
@@ -6868,7 +6866,7 @@ public final class LoomRuntime {
                 shiftHi = Int.max
                 var matched: Element? = nil
                 if !removedStash.isEmpty {
-                    let k = extractor.key(of: item, index: idx, eval: { x, locals in self.eval(x, locals) })
+                    let k = rowKey(node, locals: rowLocals(e, node: node, item: item, index: idx), item: item)
                     if var bucket = removedStash[k], !bucket.isEmpty {
                         matched = bucket.removeFirst()
                         if bucket.isEmpty { removedStash.removeValue(forKey: k) } else { removedStash[k] = bucket }
