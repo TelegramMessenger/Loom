@@ -631,6 +631,14 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
     }
 
+    func testTransformSeparatorsAreOptional() {
+        let spaced = SVGBuilder.transform("translate(10 -20) scale(2) rotate(90 .5 .5)")
+        XCTAssertNotEqual(spaced, .identity)
+        XCTAssertEqual(SVGBuilder.transform("translate(10 -20)scale(2)rotate(90 .5 .5)"), spaced)
+        XCTAssertEqual(SVGBuilder.transform("translate(10-20)scale(2)rotate(90 .5.5)"), spaced)
+        XCTAssertEqual(SVGBuilder.transform("translate(10-20),scale(2),rotate(90,.5,.5)"), spaced)
+    }
+
     func testStyleTransformsReadUnits() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 90 90">
@@ -847,8 +855,7 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("rotate(10 1 2 3)"), .identity)
         XCTAssertEqual(SVGBuilder.transform("translate(10,)"), .identity)
         XCTAssertEqual(SVGBuilder.transform("translate(10 0) junk scale(2)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("translate(10 0)scale(2)"), .identity)
-        XCTAssertEqual(SVGBuilder.transform("translate(10-20)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0),"), .identity)
 
         let combined = SVGBuilder.transform(" translate(10, 20), scale(2) rotate(90 5 5) skewX(0) skewY(0) matrix(1 0 0 1 3 4) ")
         let expected = CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 3, ty: 4)

@@ -838,12 +838,6 @@ struct SVGBuilder {
         var scanner = NumberScanner(raw)
         var result = CGAffineTransform.identity
 
-        func spaces() -> Int {
-            let start = scanner.i
-            while scanner.i < scanner.b.count, XMLReader.isSpace(scanner.b[scanner.i]) { scanner.i += 1 }
-            return scanner.i - start
-        }
-
         func consume(_ byte: UInt8) -> Bool {
             guard scanner.i < scanner.b.count, scanner.b[scanner.i] == byte else { return false }
             scanner.i += 1
@@ -863,26 +857,21 @@ struct SVGBuilder {
 
         func arguments() -> [CGFloat]? {
             var values: [CGFloat] = []
-            _ = spaces()
+            scanner.skipSpace()
             if consume(UInt8(ascii: ")")) { return values }
             while true {
                 guard let value = scanner.numberHere() else { return nil }
                 values.append(CGFloat(value * scanner.unit(in: transformUnits)))
-                let whitespace = spaces()
+                scanner.skipSpace()
                 if consume(UInt8(ascii: ")")) { return values }
-                var separated = whitespace > 0
-                if consume(UInt8(ascii: ",")) {
-                    _ = spaces()
-                    separated = true
-                }
-                guard separated else { return nil }
+                if consume(UInt8(ascii: ",")) { scanner.skipSpace() }
             }
         }
 
-        _ = spaces()
+        scanner.skipSpace()
         while !scanner.atEnd {
             guard let name = transformName() else { return .identity }
-            _ = spaces()
+            scanner.skipSpace()
             guard consume(UInt8(ascii: "(")), let arguments = arguments() else { return .identity }
 
             var t = CGAffineTransform.identity
@@ -909,13 +898,10 @@ struct SVGBuilder {
             }
             result = t.concatenating(result)
 
-            let whitespace = spaces()
-            guard !scanner.atEnd else { break }
+            scanner.skipSpace()
             if consume(UInt8(ascii: ",")) {
-                _ = spaces()
+                scanner.skipSpace()
                 guard !scanner.atEnd else { return .identity }
-            } else if whitespace == 0 {
-                return .identity
             }
         }
         return result
