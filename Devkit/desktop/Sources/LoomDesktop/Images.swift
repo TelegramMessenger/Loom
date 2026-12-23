@@ -38,7 +38,7 @@ final class Images {
     private let mediaFolder: URL?
     private let media: [String: String]
     private var arts: [String: Art?] = [:]
-    private var handles: [String: UInt32] = [:]
+    private(set) var handles: [String: UInt32] = [:]
     private var paths: [String: LoomVector?] = [:]
     private let iconSet: LoomIconCatalog?
     let bitmapScale = 2.0
@@ -82,13 +82,30 @@ final class Images {
 
     static func isSymbol(_ name: String) -> Bool { !name.isEmpty && name.utf8.allSatisfy { 97...122 ~= $0 || 48...57 ~= $0 || $0 == 46 } }
 
-    private func load(_ name: String) -> Art? {
-        if let file = lookup(name) { return .bitmap(open(file), scale: 1) }
+    func prepare(_ names: [String]) {
+        for name in names where arts[name] == nil {
+            if let file = lookup(name) {
+                _ = open(file)
+            } else if let (file, _) = icon(name), !Self.isDrawing(file) {
+                _ = open(file)
+            }
+        }
+    }
+
+    private static func isDrawing(_ file: URL) -> Bool { file.pathExtension.lowercased() == "svg" }
+
+    private func icon(_ name: String) -> (file: URL, entry: Icon)? {
         guard let folder else { return nil }
         let entry = icons[name] ?? Self.named(name)
         let file = folder.appendingPathComponent(entry.file).standardizedFileURL
         guard file.path.hasPrefix(folder.standardizedFileURL.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return nil }
-        guard file.pathExtension.lowercased() == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
+        return (file, entry)
+    }
+
+    private func load(_ name: String) -> Art? {
+        if let file = lookup(name) { return .bitmap(open(file), scale: 1) }
+        guard let (file, entry) = icon(name) else { return nil }
+        guard Self.isDrawing(file) else { return .bitmap(open(file), scale: bitmapScale) }
         do {
             return .vector(try LoomSVG.compile(String(contentsOf: file, encoding: .utf8)).vector, entry)
         } catch {
