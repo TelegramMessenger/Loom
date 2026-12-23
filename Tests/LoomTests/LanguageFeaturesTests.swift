@@ -499,6 +499,32 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testActionFunctionArgumentsAreTypeChecked() throws {
+        func source(body: String = "title = item.title", argument: String = #"["title": "Two"]"#) -> String {
+            """
+            type Item { title: string }
+            state title = ""
+            func open(item: Item) { \(body) }
+            async func load(item: Item) { \(body) }
+            on go() { open(["title": "One"]); await load(\(argument)) }
+            Text(title)
+            """
+        }
+        let runtime = LoomRuntime(document: try compile(source()))
+        XCTAssertTrue(runtime.handle("go"))
+        XCTAssertEqual(runtime.value(of: "title"), .string("Two"))
+        for (invalid, message) in [
+            (source(argument: #"["name": "Two"]"#), "unknown field name on Item"),
+            (source(argument: "2"), "expected Item, got int"),
+            (source(body: "title = item.name"), "unknown field name on Item"),
+            (source().replacingOccurrences(of: "open(item: Item)", with: "open(item: Itme)"), "unknown type Itme"),
+        ] {
+            XCTAssertThrowsError(try compile(invalid), invalid) { error in
+                XCTAssertEqual((error as? CompileError)?.message, message)
+            }
+        }
+    }
+
     func testModuleCyclesAndConflictingExportsAreDiagnosed() throws {
         XCTAssertThrowsError(try LoomCompiler.compile("""
         import "./a.loom"

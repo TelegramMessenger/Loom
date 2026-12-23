@@ -171,6 +171,17 @@ extension Codegen {
         for (name, _, loc) in file.state {
             if let type = file.stateTypes[name] { try validateType(type, loc) }
         }
+        for (name, function) in file.actionFunctions.sorted(by: { $0.key < $1.key }) {
+            guard let types = file.functionTypes[name] else { continue }
+            do {
+                for parameter in function.params {
+                    if let type = types.parameters[parameter] { try validateType(type, function.loc) }
+                }
+                if let result = types.result { try validateType(result, function.loc) }
+            } catch let error as CompileError {
+                throw Self.located(error, in: modules?.origins[name] ?? 0, of: modules)
+            }
+        }
         for function in file.functions {
             guard let types = file.functionTypes[function.name] else { continue }
             try locating(in: modules?.origins[function.name] ?? 0) {

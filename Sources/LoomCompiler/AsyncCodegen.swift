@@ -628,7 +628,10 @@ extension Codegen {
             ops.append(.setLocal(index: resultSlot, expr: try exprRef(.literal(.null), callerScope)))
         }
         guard calleeScope.localCount + Int32(af.params.count) <= Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
+        let types = file.functionTypes[name]?.parameters ?? [:]
+        calleeScope.localTypes = types
         for (param, arg) in zip(af.params, args) {
+            if let type = types[param] { try requireType(arg, type, scope: callerScope, loc: loc) }
             let pSlot = calleeScope.localCount
             ops.append(.setLocal(index: pSlot, expr: try exprRef(arg, callerScope)))
             calleeScope.bindLocal(param, mutable: false)
