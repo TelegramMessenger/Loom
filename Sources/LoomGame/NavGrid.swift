@@ -240,7 +240,7 @@ public final class LoomNavGrid {
         self.rows = rows
         maxRadius = cell * Self.radiusCells
         cap = maxRadius + cell
-        self.shapeCellBudget = max(0, shapeCellBudget ?? columns * rows * 16)
+        self.shapeCellBudget = max(0, shapeCellBudget ?? min(maxCells, .max / 16) * 16)
         clearance = [Float](repeating: maxRadius + cell, count: columns * rows)
         bucketColumns = (columns + Self.bucketSpan - 1) / Self.bucketSpan
         bucketRows = (rows + Self.bucketSpan - 1) / Self.bucketSpan

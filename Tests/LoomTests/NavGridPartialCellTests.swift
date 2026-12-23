@@ -22,6 +22,46 @@ final class NavGridPartialCellTests: XCTestCase {
         XCTAssertTrue(path.points.allSatisfy { $0.y <= 10.2 })
     }
 
+    func testWallOfSingleTilesSeparatesASmallGrid() throws {
+        let level = [
+            "..........",
+            "#######.##",
+            "..........",
+            "##.#######",
+            "..........",
+            "##########",
+            "..........",
+        ]
+        var walls: [LoomNavShape] = []
+        for (row, tiles) in level.enumerated() {
+            for (column, tile) in tiles.enumerated() where tile == "#" {
+                walls.append(try XCTUnwrap(LoomNavShape(boxX: Float(column) + 0.5, z: Float(row) + 0.5, width: 1, depth: 1)))
+            }
+        }
+        let grid = try XCTUnwrap(LoomNavGrid(originX: 0, originZ: 0, sizeX: 10, sizeZ: 7, cell: 1))
+        grid.update(blocked: Array(walls.dropLast()), open: [])
+        XCTAssertTrue(grid.reachable(from: [5, 0.5], to: [5, 6.5], radius: 0.3))
+        grid.update(blocked: walls, open: [])
+        XCTAssertEqual(grid.ignoredShapes, 0)
+        XCTAssertFalse(grid.reachable(from: [5, 0.5], to: [5, 6.5], radius: 0.3))
+        let path = try XCTUnwrap(grid.path(from: [5, 0.5], to: [5, 6.5], radius: 0.3))
+        XCTAssertFalse(path.reached)
+        XCTAssertTrue(path.points.allSatisfy { $0.y < 5 })
+    }
+
+    func testShapeBudgetFollowsTheCellLimitAndNotTheGridSize() throws {
+        for (cellLimit, shapeLimit) in [(65_536, 512), (262_144, 4096)] {
+            let posts = try (0..<shapeLimit).map { try XCTUnwrap(LoomNavShape(circleX: Float($0 % 64) * 0.25 + 2, z: Float($0 / 64) * 0.25 + 2, radius: 0.1)) }
+            let small = try XCTUnwrap(LoomNavGrid(originX: 0, originZ: 0, sizeX: 20, sizeZ: 20, cell: 0.5, maxCells: cellLimit))
+            small.update(blocked: posts, open: [])
+            XCTAssertEqual(small.blocked.count, shapeLimit)
+        }
+        let ground = try XCTUnwrap(LoomNavShape(boxX: 128, z: 128, width: 256, depth: 256))
+        let largest = try XCTUnwrap(LoomNavGrid(originX: 0, originZ: 0, sizeX: 256, sizeZ: 256, cell: 1, maxCells: 65_536))
+        largest.update(blocked: Array(repeating: ground, count: 17), open: [])
+        XCTAssertEqual(largest.blocked.count, 16)
+    }
+
     func testNearestFreeStaysInsideAPartialLastColumn() throws {
         let grid = try XCTUnwrap(LoomNavGrid(originX: 0, originZ: 0, sizeX: 10.2, sizeZ: 10, cell: 0.5))
         let block = try XCTUnwrap(LoomNavShape(boxX: 9.6, z: 5, width: 1, depth: 10))
