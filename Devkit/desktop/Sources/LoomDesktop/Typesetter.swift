@@ -232,6 +232,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let end = block.end(0)
         return bytes.map { $0 == end ? block.widths[0] : block.x(0, $0) }
     }
+    var grown: [(field: Element, untouched: Bool, end: CGFloat)] = []
     private(set) var blocks: [Key: TextBlock] = [:]
     private var secrets: [String: String] = [:]
     private var frame = 0
@@ -445,6 +446,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 return maxWidth.isFinite ? CGSize(width: min(layout.controlSize.width, maxWidth), height: layout.controlSize.height) : layout.controlSize
             }
             return SegmentsLayout.measure(element, self, maxWidth: maxWidth)
+        case .tokenField:
+            let width = maxWidth.isFinite ? maxWidth : 200
+            return CGSize(width: width, height: min(tokens(element, width: width).height, TokenList.tallest))
         case .textField where s.lineLimit > 1 || Field.wrapsPlaceholder(element):
             let width = maxWidth.isFinite ? maxWidth : 200, inner = width - Field.inset(element) - 8
             let field = Field.block(element, self, width: inner)

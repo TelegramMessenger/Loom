@@ -806,7 +806,10 @@ final class Painter {
         case .fireTimer: fireTimer(e, c, bounds)
         case .waveform: waveform(e, c, inner)
         case .storyRing: stories(e, look, c, bounds)
-        case .textField, .searchField, .tokenField: input(e, c, bounds)
+        case .textField, .searchField: input(e, c, bounds)
+        case .tokenField:
+            tokens(e, c, bounds) { input(e, $0, bounds) }
+            scroller(e, c)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
         case .chart: chart(e, c, bounds)

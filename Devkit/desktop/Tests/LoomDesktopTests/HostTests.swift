@@ -430,7 +430,7 @@ final class HostTests: XCTestCase {
         func removals(_ field: String, _ text: String) throws -> Int {
             let screen = try open("""
             state query = "\(text)"
-            VStack { \(field).id("input").onRemove { emit("remove") } }
+            VStack { \(field).id("input").onRemove { if id == nil { emit("remove") } } }
             """)
             var count = 0
             screen.emitted = { _, _ in count += 1; return true }

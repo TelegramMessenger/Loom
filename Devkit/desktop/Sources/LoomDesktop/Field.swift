@@ -24,10 +24,11 @@ final class Field {
     var editor: LoomFieldEditor {
         didSet {
             let old = oldValue.edit, new = editor.edit
-            if spot != nil, old.anchor != new.anchor || old.caret != new.caret || !old.text.utf16.elementsEqual(new.text.utf16) { spot = nil }
+            if spot != nil || token != nil, old.anchor != new.anchor || old.caret != new.caret || !old.text.utf16.elementsEqual(new.text.utf16) { (spot, token) = (nil, nil) }
         }
     }
     private(set) var spot: FieldSpot?
+    var token: UInt32?
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
@@ -61,10 +62,10 @@ final class Field {
         var shown = text ?? s.text
         if s.secure { shown = String(repeating: "•", count: shown.count) }
         let ink = shown.isEmpty ? type.palette.ink(s.tint, "secondary") : type.palette.ink(e.effectiveForeground, "text")
-        let label = shown.isEmpty ? s.placeholder : shown
+        let label = shown.isEmpty ? TokenList.hint(e) : shown
         let wraps = wraps(e, empty: shown.isEmpty)
         let limit = !wraps ? 1 : !shown.isEmpty ? 0 : wrapsPlaceholder(e) ? s.placeholderLines : s.lineLimit
-        return type.block(Typesetter.Key(spans: [Span(text: label.isEmpty ? "\u{200b}" : label, face: type.palette.face(e.effectiveFont), ink: ink)],
+        return type.block(Typesetter.Key(spans: [Span(text: label.isEmpty ? "\u{200b}" : label, face: TokenList.face(e, type.palette), ink: ink)],
                                          width: wraps ? Double(max(1, width)) : .infinity, limit: limit, truncation: wraps ? .end : .clip, editing: multiline(e) && !shown.isEmpty))
     }
 
@@ -85,6 +86,7 @@ final class Field {
     func place(_ spot: FieldSpot, extending: Bool = false) {
         edit.place(spot.offset, extending: extending)
         self.spot = edit.caret == spot.offset ? spot : nil
+        token = nil
     }
 
     var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
@@ -150,12 +152,12 @@ struct FieldLayout {
         edit = field?.edit ?? LoomTextEdit(texts.text(e))
         let wrapped = Field.wraps(e, empty: edit.text.isEmpty)
         let plain = CGRect(x: e.rightToLeft ? edge : inset, y: 0, width: max(0, e.frame.width - edge - inset), height: e.frame.height)
-        mirrored = e.rightToLeft && !multiline && (e.kind == .searchField || e.style.textAlign == .end)
+        mirrored = e.rightToLeft && !multiline && (e.kind == .searchField || e.kind == .tokenField || e.style.textAlign == .end)
         block = Field.block(e, type, width: plain.width, text: edit.text)
         search = e.kind == .searchField ? SearchLayout(e, block: block, focused: field != nil, hasText: !edit.text.isEmpty) : nil
-        area = search?.area ?? plain
+        area = search?.area ?? (e.kind == .tokenField ? type.tokens(e).area(e) : plain)
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
-        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.height - block.size.height) / 2
+        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height) / 2
         spot = field?.spot
         textWidth = max(Double(block.size.width), multiline ? 0 : block.x(0, block.end(0)))
         left = Double(area.minX) + (mirrored ? max(0, Double(area.width) - textWidth - 1) : 0) - (field?.shift ?? 0)

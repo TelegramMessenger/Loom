@@ -110,10 +110,11 @@ struct Access {
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
+        if e.kind == .tokenField { found.append(contentsOf: tokens(e)) }
         let rich = rich(e)
         if let role = role(e, rich) {
             var node = describe(e, role, rich)
-            node.frame = place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
+            node.frame = e.kind == .tokenField ? shown(type.tokens(e).input, in: e) : place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
@@ -309,7 +310,7 @@ extension Screen {
 
     func perform(_ id: UInt64, part: UInt32, action: UInt32, value: Double, text: String) {
         guard let action = Access.Action(rawValue: action), let node = described[Described(id: id, part: part)], let owner = node.screen else { return }
-        if action == .focus || action == .edit { release(except: owner) }
+        if action == .focus || action == .edit || action == .press && Field.takes(node.element) { release(except: owner) }
         owner.perform(node, action, value: value, text: text)
     }
 }
