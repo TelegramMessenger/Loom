@@ -22,6 +22,35 @@ final class ChildScreenTests: XCTestCase {
 
     private func frame(_ id: String, in screen: Screen) throws -> CGRect { try element(id, in: screen).frame }
 
+    func testReplacingMessagesReleasesTheOpeningList() throws {
+        let document = try LoomCompiler.compile("state messages = []\nRect()")
+        weak var first: LoomParsedSpans?
+        let screen: Screen
+        do {
+            let message = LoomParsedSpans(plain: "First")
+            first = message
+            screen = try Screen(document: document, title: "", size: size, state: ["messages": .list([.spans(message)])])
+        }
+        XCTAssertEqual(screen.runtime.value(of: "messages")?.asList?.count, 1)
+        screen.runtime.set("messages", .list([]))
+        draw(screen)
+        XCTAssertNil(first)
+        XCTAssertEqual(screen.runtime.value(of: "messages"), .list([]))
+    }
+
+    func testOpeningArgumentsStillSupplyMetadataAndRequirementsAfterAChange() throws {
+        for header in ["meta width = amount", "requires amount"] {
+            let document = try LoomCompiler.compile("state amount = 100\n\(header)\nRect()")
+            let screen = try Screen(document: document, title: "", size: size, state: ["amount": .int(200)])
+            screen.runtime.set("amount", .null)
+            if header == "requires amount" {
+                XCTAssertTrue(screen.unmetNeeds.isEmpty)
+            } else {
+                XCTAssertEqual(screen.meta("width"), .int(200))
+            }
+        }
+    }
+
     func testFieldsOfStateAreWrittenIntoTheChildWhenTheyChange() throws {
         let window = try open("""
         state name = "Alpha"

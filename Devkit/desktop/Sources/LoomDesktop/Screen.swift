@@ -29,7 +29,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     let document: Document
     let options: Options?
-    private let state: [String: Value]
+    private var state: [String: Value]
     private let libraries: LoomLibraries
     let rightToLeft: Bool
     let trust = LoomTrust.app
@@ -401,6 +401,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.delegate = self
         made.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
         SystemDisplay.adopt(made.runtime, given: state)
+        if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
+            self.state = [:]
+        }
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         painter.follow(made)
