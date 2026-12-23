@@ -32,7 +32,7 @@ fi
 FOLDER="$(cd "$FOLDER" && pwd)"
 status=0
 "$LOOMC" check "$FOLDER" "${ARGS[@]}" || status=1
-fixture="$(find "$FOLDER" -name '*.test.loom' -print -quit)" || status=1
+fixture="$(find -H "$FOLDER" -name '*.test.loom' -print -quit)" || status=1
 if [ -n "$fixture" ]; then
     "$LOOMC" test "$FOLDER" "${ARGS[@]}" || status=1
 fi

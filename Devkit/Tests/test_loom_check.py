@@ -36,6 +36,7 @@ class LoomCheck(unittest.TestCase):
                 (root / folder).mkdir(parents=True)
             for folder in ("widget", "-widget", "-"):
                 (root / folder / "counter.test.loom").touch()
+            (root / "widget-link").symlink_to("widget", target_is_directory=True)
             for library in ("profile/host.json", "-profile/host.json", "-host.json", "-/host.json"):
                 (root / library).touch()
             log = root / "args.jsonl"
@@ -55,6 +56,7 @@ class LoomCheck(unittest.TestCase):
             }
             for folder, profile, library in (
                 ("widget", "profile", "profile/host.json"),
+                ("widget-link", "profile", "profile/host.json"),
                 ("-widget", "profile", "profile/host.json"),
                 ("widget", "-profile", "profile/host.json"),
                 ("widget", "profile", "-profile/host.json"),
