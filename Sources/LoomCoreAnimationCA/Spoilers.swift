@@ -15,16 +15,16 @@ public extension CAEmitterCell {
 }
 
 public enum SpoilerDust {
-    static let hideDuration: Double = 0.2
-    static let revealDuration: Double = 0.2
+    package static let hideDuration: Double = 0.2
+    package static let revealDuration: Double = 0.2
 
-    static let speckle: CGImage? = {
+    package static let speckle: CGImage? = {
         let data = SpoilerDustPlan.specklePixels()
         guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2), let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
         return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }()
 
-    static func behavior(_ type: String) -> NSObject? {
+    package static func behavior(_ type: String) -> NSObject? {
         guard let cls = NSClassFromString("CAEmitterBehavior") else { return nil }
         return (cls as AnyObject).makeEmitterBehavior?(type as NSString)
     }
@@ -113,7 +113,7 @@ public enum SpoilerDust {
         }
     }
 
-    static func fade(_ layer: CALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
+    package static func fade(_ layer: CALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = to
@@ -126,26 +126,26 @@ public enum SpoilerDust {
     }
 }
 
-final class LoomShimmerMask: CAGradientLayer {
-    static let animationKey = "textShimmer"
+package final class LoomShimmerMask: CAGradientLayer {
+    package static let animationKey = "textShimmer"
 
-    override init() {
+    package override init() {
         super.init()
-        colors = [LoomTheme.rgb(0, LoomTextShimmer.rest), LoomTheme.rgb(0), LoomTheme.rgb(0, LoomTextShimmer.rest)]
+        colors = [CGColor.loomRGB(0, LoomTextShimmer.rest), CGColor.loomRGB(0), CGColor.loomRGB(0, LoomTextShimmer.rest)]
         startPoint = CGPoint(x: 0, y: 0.5)
         endPoint = CGPoint(x: 1, y: 0.5)
         locations = SpoilerDustPlan.shimmerInitialLocations.map(NSNumber.init(value:))
     }
 
-    override init(layer: Any) {
+    package override init(layer: Any) {
         super.init(layer: layer)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    package override func action(forKey event: String) -> CAAction? { NSNull() }
 
-    func startIfNeeded() {
+    package func startIfNeeded() {
         guard animation(forKey: LoomShimmerMask.animationKey) == nil else { return }
         let a = CABasicAnimation(keyPath: "locations")
         a.fromValue = SpoilerDustPlan.shimmerFromLocations
@@ -155,21 +155,6 @@ final class LoomShimmerMask: CAGradientLayer {
         a.isRemovedOnCompletion = false
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         add(a, forKey: LoomShimmerMask.animationKey)
-    }
-}
-
-public extension LoomView {
-    func setTextShimmering(_ enabled: Bool) {
-        guard let layer else { return }
-        if enabled {
-            let mask = (layer.mask as? LoomShimmerMask) ?? LoomShimmerMask()
-            let bounds = layer.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height)
-            if mask.frame != bounds { mask.frame = bounds }
-            if layer.mask !== mask { layer.mask = mask }
-            mask.startIfNeeded()
-        } else if layer.mask is LoomShimmerMask {
-            layer.mask = nil
-        }
     }
 }
 
@@ -200,7 +185,7 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
     public init(mode: Mode) {
         self.mode = mode
         super.init()
-        cell.color = LoomTheme.rgb(0xFFFFFF, 0)
+        cell.color = CGColor.loomRGB(0xFFFFFF, 0)
         cell.contents = SpoilerDust.speckle
         cell.contentsScale = 1.8
         cell.emissionRange = .pi * 2
@@ -324,7 +309,7 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
         }
     }
 
-    static var scheduleRevealFreeze: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+    public static var scheduleRevealFreeze: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
@@ -362,23 +347,23 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
     }
 }
 
-final class LoomPendingMask: CAGradientLayer {
-    static let animationKey = "pendingShimmer"
+package final class LoomPendingMask: CAGradientLayer {
+    package static let animationKey = "pendingShimmer"
 
-    override init() {
+    package override init() {
         super.init()
-        colors = [LoomTheme.rgb(0), LoomTheme.rgb(0, 0.3), LoomTheme.rgb(0)]
+        colors = [CGColor.loomRGB(0), CGColor.loomRGB(0, 0.3), CGColor.loomRGB(0)]
         startPoint = CGPoint(x: 0, y: 0.5)
         endPoint = CGPoint(x: 1, y: 0.5)
     }
 
-    override init(layer: Any) {
+    package override init(layer: Any) {
         super.init(layer: layer)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    package required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    package override func action(forKey event: String) -> CAAction? { NSNull() }
 
     private static func timing(_ curve: LoomPendingSweep.Curve) -> CAMediaTimingFunctionName {
         switch curve {
@@ -390,7 +375,7 @@ final class LoomPendingMask: CAGradientLayer {
 
     private var sweep: LoomPendingSweep?
 
-    func update(_ host: CGRect, sweep: LoomPendingSweep = LoomPendingSweep()) {
+    package func update(_ host: CGRect, sweep: LoomPendingSweep = LoomPendingSweep()) {
         let band = max(1, sweep.band)
         let travel = host.width + band
         let width = host.width + 2 * travel
@@ -398,7 +383,7 @@ final class LoomPendingMask: CAGradientLayer {
         let position = CGPoint(x: host.minX - band / 2, y: host.minY + host.height / 2)
         guard self.bounds != bounds || self.position != position || self.sweep != sweep || animation(forKey: LoomPendingMask.animationKey) == nil else { return }
         self.sweep = sweep
-        colors = [LoomTheme.rgb(0), LoomTheme.rgb(0, sweep.middle), LoomTheme.rgb(0)]
+        colors = [CGColor.loomRGB(0), CGColor.loomRGB(0, sweep.middle), CGColor.loomRGB(0)]
         let dip = width > 0 ? band / 2 / width : 0
         locations = [NSNumber(value: Double(0.5 - dip)), 0.5, NSNumber(value: Double(0.5 + dip))]
         self.bounds = bounds

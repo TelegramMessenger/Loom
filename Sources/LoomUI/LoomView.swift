@@ -46,6 +46,7 @@ public enum LoomLiveResizeEvent {
 }
 
 extension LoomView: LoomHitWalkHost {}
+extension LoomView: LoomScaledDocument {}
 
 public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, LoomHorizontalScrollConsumer {
     private var storedRuntime: LoomRuntime
@@ -849,7 +850,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
     let followedOpacity = LoomFollowedOpacity()
     let followedTargets = LoomFollowTargets()
-    let viewportFollowers = NSHashTable<NSView>.weakObjects()
+    let viewportFollowers = NSHashTable<AnyObject>.weakObjects()
     var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
     var cubeFollowers = Set<ObjectIdentifier>()
     private(set) var nativeStamps: [ObjectIdentifier: NativeStamp] = [:]
@@ -1567,9 +1568,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         onHostLayout?()
     }
 
-    weak var scaleController: LoomWindowScale?
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let route = { self.routedHit(point) { super.hitTest(point) }?.appKitView }
+        return hostHitTest.map { $0(point, route) } ?? route()
+    }
 
-    func prepareScale(_ metrics: LoomInterfaceScale) -> Bool {
+    package weak var scaleController: LoomWindowScale?
+    public package(set) var isRescaling: Bool {
+        get { renderer.rescaling }
+        set { renderer.rescaling = newValue }
+    }
+    package var isCommitted: Bool { committed }
+    package func renderAtNewScale() { update(force: true) }
+
+    package func prepareScale(_ metrics: LoomInterfaceScale) -> Bool {
         let changed = renderer.interfaceScale != metrics.factor
         if changed { layerScroll?.stopGlide(touching: true, reason: "scale") }
         renderer.interfaceScale = metrics.factor
@@ -3815,7 +3827,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func resolvedCursor(at p: CGPoint) -> NSCursor? {
-        if let cursor = keyEntryCursor(at: p) { return cursor }
+        if let cursor = keyEntryCursorName(at: p).flatMap(LoomHostCursor.named) { return cursor }
         if let pointerCursor { return textActionCursor(at: p) ?? pointerCursor(p) }
         return textCursor(at: p) ?? elementCursor(at: p)
     }
@@ -4490,7 +4502,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let name = LoomPlugins.keyName(event)
         if down {
             if focusTakesKey(name) { keyDown(with: event) }
-            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifierFlags), .bool(event.isARepeat)]) }
+            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)]) }
         } else {
             _ = handle("keyUp", [.string(name)])
         }
@@ -4510,7 +4522,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if event.keyCode == 53 { releasePointerLock() }
         if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
         if routesKeys, let name = LoomView.keyName(event) ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(name),
-           handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
+           handleTaking("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
         if focused == nil, layerScrollMotion.keyDown(event) { return }
         switch event.keyCode {
         case 48:

@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-import LoomCoreAnimationCA
 
 public struct LoomRevealIcon {
     let layer: CALayer
@@ -27,6 +26,11 @@ final class LoomSwipeDragSession {
         self.element = element
         self.width = width
     }
+}
+
+struct LoomSwipeHeldEvent {
+    let event: LoomInputEvent
+    let point: CGPoint
 }
 
 extension LoomSwipeValue {
@@ -113,7 +117,7 @@ final class LoomSwipeButton {
         slot.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         slot.allowsGroupOpacity = true
         background.backgroundColor = option.color
-        highlight.backgroundColor = LoomSwipeButton.dimmed(option.color)
+        highlight.backgroundColor = LoomColorPickerPalette.darkened(option.color, by: 0.9)
         highlight.opacity = 0
         iconClip.masksToBounds = true
         if #available(macOS 10.15, *) {
@@ -143,6 +147,10 @@ final class LoomSwipeButton {
         guard let animatedIcon, iconPlaying != playing else { return }
         iconPlaying = playing
         animatedIcon.setPlaying(playing)
+    }
+
+    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
+        LoomLineRaster.image(LoomCoreTextBackend.line(text, font: font, ink: color), scale: scale) { LoomBitmap.rowBytes($0) }
     }
 }
 
@@ -341,7 +349,7 @@ final class LoomSwipeSession {
         let changed = nativePlacements.count != views.count || zip(nativePlacements, views).contains { $0.view !== $1 }
         if changed {
             for placement in nativePlacements where !views.contains(where: { $0 === placement.view }) {
-                placement.view?.appKitView?.layer?.removeAnimation(forKey: Self.nativeAnimationKey)
+                placement.view?.hostLayer?.removeAnimation(forKey: Self.nativeAnimationKey)
             }
         }
         let offset = row?.transform.m41 ?? 0
@@ -351,13 +359,12 @@ final class LoomSwipeSession {
 
     private func placeNativeViews(offset: CGFloat, animation: CAKeyframeAnimation? = nil) {
         for placement in nativePlacements {
-            guard let view = placement.view?.appKitView, view.superview != nil else { continue }
-            let origin = CGPoint(x: placement.x + offset, y: view.frame.minY)
-            if view.frame.origin != origin { view.setFrameOrigin(origin) }
-            if let animation, let layer = view.layer {
+            guard let view = placement.view, view.isPlaced else { continue }
+            view.place(at: CGPoint(x: placement.x + offset, y: view.frame.minY))
+            if let animation, let layer = view.hostLayer {
                 layer.add(animation, forKey: Self.nativeAnimationKey)
             } else {
-                view.layer?.removeAnimation(forKey: Self.nativeAnimationKey)
+                view.hostLayer?.removeAnimation(forKey: Self.nativeAnimationKey)
             }
         }
     }
@@ -752,7 +759,7 @@ extension LoomView {
         guard let s = revealSession, s.motion.state == .dragging else { return }
         let now = CACurrentMediaTime()
         let turned = s.run.drag(to: translation, velocity: velocity, sampledAt: revealSampleClock(), now: now, reduceMotion: LoomMotionPreferences.reduceMotion)
-        if turned { playRevealTurnHaptic() }
+        if turned { LoomSystemHapticPerformer().perform(.alignment, timing: .now) }
         settleReveal(s, now)
     }
 
@@ -896,6 +903,22 @@ extension LoomView {
             b.highlight.add(a, forKey: "opacity")
         }
         CATransaction.commit()
+    }
+
+    public func handleRevealScrollWheel(_ event: LoomInputEvent, at point: CGPoint?) -> Bool {
+        revealScrollWheel(event, phase: event.eventPhase, momentum: event.eventMomentum, at: point)
+    }
+
+    func revealScrollDelta(_ event: LoomInputEvent) -> CGPoint { CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY) }
+
+    func heldRevealScroll(_ event: LoomInputEvent, at point: CGPoint) -> LoomSwipeHeldEvent { LoomSwipeHeldEvent(event: event, point: point) }
+
+    func replayRevealScroll(_ held: LoomSwipeHeldEvent) {
+        if let event = held.event.appKitEvent { scrollWheelAfterReveal(event, at: held.point) }
+    }
+
+    func claimRevealScroll(_ event: LoomInputEvent) {
+        if let event = event.appKitEvent { onClaimedRevealScroll?(event) }
     }
 
     func syncReveal() {

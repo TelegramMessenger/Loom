@@ -2,15 +2,16 @@ import AVFoundation
 import LoomCore
 
 public typealias LoomSampleBuffer = CMSampleBuffer
+public typealias LoomVideoLayer = AVSampleBufferDisplayLayer
 
-final class LoomCaptureMask: AVSampleBufferDisplayLayer {
-    final class Request {
-        weak var element: Element?
-        init(element: Element) { self.element = element }
+public final class LoomCaptureMask: AVSampleBufferDisplayLayer {
+    package final class Request {
+        package weak var element: Element?
+        package init(element: Element) { self.element = element }
     }
 
-    final class Placeholder: CALayer {
-        override func action(forKey event: String) -> CAAction? {
+    public final class Placeholder: CALayer {
+        public override func action(forKey event: String) -> CAAction? {
             NSNull()
         }
     }
@@ -24,12 +25,12 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
     }()
     private static var requestKey = 0
 
-    static var isAvailable: Bool {
+    package static var isAvailable: Bool {
         if #available(macOS 10.15, *) { return opaqueSample != nil }
         return false
     }
 
-    static func make(_ done: @escaping (LoomCaptureMask) -> Void) {
+    package static func make(deliver: @escaping (@escaping () -> Void) -> Void, _ done: @escaping (LoomCaptureMask) -> Void) {
         queue.addOperation {
             guard #available(macOS 10.15, *), let sample = opaqueSample else { return }
             CATransaction.begin()
@@ -44,32 +45,32 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
             } else {
                 mask.enqueue(sample)
             }
-            LoomImagePipeline.onMain { done(mask) }
+            deliver { done(mask) }
         }
     }
 
-    static func drainForTesting() {
+    public static func drainForTesting() {
         queue.waitUntilAllOperationsAreFinished()
     }
 
-    static func request(on layer: CALayer) -> Request? {
+    package static func request(on layer: CALayer) -> Request? {
         objc_getAssociatedObject(layer, &requestKey) as? Request
     }
 
-    static func setRequest(_ request: Request?, on layer: CALayer) {
+    package static func setRequest(_ request: Request?, on layer: CALayer) {
         if request == nil, objc_getAssociatedObject(layer, &requestKey) == nil { return }
         objc_setAssociatedObject(layer, &requestKey, request, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    static func host(of layer: CALayer) -> CALayer { (layer.mask as? LoomCaptureMask) ?? layer }
+    package static func host(of layer: CALayer) -> CALayer { (layer.mask as? LoomCaptureMask) ?? layer }
 
-    static func install(_ mask: CALayer, on layer: CALayer) {
+    package static func install(_ mask: CALayer, on layer: CALayer) {
         let host = host(of: layer)
         mask.frame = host === layer ? layer.bounds : layer.bounds.offsetBy(dx: -host.frame.minX, dy: -host.frame.minY)
         if !(host.mask is Placeholder), host.mask !== mask { host.mask = mask }
     }
 
-    override func action(forKey event: String) -> CAAction? {
+    public override func action(forKey event: String) -> CAAction? {
         NSNull()
     }
 

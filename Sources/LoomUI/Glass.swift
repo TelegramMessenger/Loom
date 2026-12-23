@@ -301,7 +301,7 @@ final class LoomHostedGlassSlot {
     }
 
     func mount(in renderer: Renderer, owner: LoomLayer) -> CALayer? {
-        guard let view = renderer.hostView, let root = view.layer as? LoomRootLayer else { return nil }
+        guard let view = renderer.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
         let surface = glass.view
         if layer == nil {
             if #available(macOS 14.0, *) { host.clipsToBounds = false }
@@ -368,7 +368,7 @@ extension Renderer {
     }
 
     func applyHostedGlass(_ l: LoomLayer, _ e: Element, _ v: Value, factory: LoomGlassFactory) {
-        guard hostView?.layer is LoomRootLayer else { return }
+        guard hostView?.hostLayer is LoomRootLayer else { return }
         let size = l.bounds.size
         let cornerRadius = e.style.cornerRadius
         if let slot = l.surface?.hostedGlass,
@@ -531,7 +531,7 @@ extension Renderer {
             leaveGlassGroup(slot, from: g)
         }
         slot.owner = nil
-        slot.unmount(from: hostView?.layer as? LoomRootLayer)
+        slot.unmount(from: hostView?.hostLayer as? LoomRootLayer)
         slot.size = .zero
         slot.generation = -1
         slot.heldSize = nil

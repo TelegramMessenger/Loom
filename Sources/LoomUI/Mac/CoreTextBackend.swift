@@ -1417,23 +1417,3 @@ extension TextBox {
         }
     }
 }
-
-extension LoomSwipeButton {
-    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
-        let scale = max(1, scale)
-        let line = LoomCoreTextBackend.line(text, font: font, ink: color)
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let pw = max(1, Int(ceil(width * scale))), ph = max(1, Int(ceil((ascent + descent) * scale)))
-        let size = CGSize(width: CGFloat(pw) / scale, height: CGFloat(ph) / scale)
-        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(false)
-        ctx.setShouldSmoothFonts(false)
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.textPosition = CGPoint(x: 0, y: descent)
-        CTLineDraw(line, ctx)
-        return (ctx.makeImage(), size)
-    }
-}
