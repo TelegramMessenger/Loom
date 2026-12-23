@@ -67,7 +67,7 @@ extension Screen {
             endGlide()
             return false
         }
-        announce(.scroll(dx: dx, dy: dy, precise: true, momentum: true), at: p)
+        announce(.wheel(dx: dx, dy: dy, precise: true, momentum: true), at: p)
         let moves = moveGlide(p, dx: dx, dy: dy)
         if moves { glideOwner?.last = p } else { glideOwner = nil }
         return moves
@@ -114,7 +114,8 @@ extension Screen {
         let vertical = e.kind == .scroll, wheel = !vertical && !e.style.stripWheel && dy != 0, delta = vertical || wheel ? dy : dx
         let limit = vertical ? e.maxScrollOffset : e.contentSize.width - e.frame.width
         let step = GlideOwner.step(Double(vertical ? e.scrollOffset.y : e.scrollOffset.x), Double(limit), by: delta)
-        apply(ScrollStep(targetID: "", axis: vertical ? .vertical : .horizontal, newOffset: step.offset, consumed: 0), to: e)
+        scrollLive(ScrollStep(targetID: "", axis: vertical ? .vertical : .horizontal, newOffset: step.offset, consumed: 0), on: e, precise: true)
+        if vertical, !step.moves { endLiveScroll() }
         hoverAfterScroll(p)
         return step.moves
     }

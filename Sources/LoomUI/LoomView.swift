@@ -444,8 +444,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var captureHintPill: LoomCaptureHintPill?
     package var gestures = LoomGestureState()
     var windowInputMonitor: Any?
-    weak var documentLiveScroll: Element?
-    var documentLiveScrollOffset: CGFloat = 0
+    public weak var documentLiveScroll: Element?
+    public var documentLiveScrollOffset: CGFloat = 0
     var lazyAppearances: LoomLazyAppearances?
     var flushingFlights = false
     public internal(set) var windowOverlays: [LoomWindowOverlay] = []

@@ -74,6 +74,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
     var slides: [ObjectIdentifier: Slide] = [:]
     var landed = false
+    weak var documentLiveScroll: Element?
+    var documentLiveScrollOffset: CGFloat = 0
+    var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
     private var shown = false
     private var drawing = false
@@ -968,7 +971,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
-        if let input = WindowInput(button: button, modifiers: modifiers) { announce(input, at: p) }
+        if let input = DocumentWindowInput(button: button, modifiers: modifiers) { announce(input, at: p) }
         if button == 0 { pressedLink = nil }
         tooltips.dismiss()
         if let menu = painter.hostMenu {
@@ -1651,7 +1654,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
-        announce(.scroll(dx: dx, dy: dy, precise: precise, momentum: false), at: p)
+        announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p)
         tooltips.dismiss()
         endGlide()
         if let menu = painter.hostMenu {
@@ -1742,7 +1745,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 continue
             }
             guard let e = elements[step.targetID] else { continue }
-            apply(step, to: e)
+            scrollLive(step, on: e, precise: precise)
         }
         let moved = result.steps.last?.targetID ?? scrollRouter.ownerID
         glideOwner = GlideOwner(of: moved, in: elements, field: editor?.id == moved ? editor?.field : nil)
