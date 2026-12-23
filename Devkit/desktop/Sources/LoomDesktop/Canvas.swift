@@ -158,6 +158,15 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
+    func fill(_ polygon: [CGPoint], _ ink: Ink) {
+        guard let first = polygon.first, alpha > 0, ink.a > 0 else { return }
+        loom_path_begin()
+        move(Double(first.x), Double(first.y))
+        for point in polygon.dropFirst() { line(Double(point.x), Double(point.y)) }
+        loom_path_close()
+        loom_path_fill(ink.faded(alpha).packed, false)
+    }
+
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
         guard blend == nil || border == 0 else {
