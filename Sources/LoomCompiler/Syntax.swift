@@ -594,6 +594,12 @@ struct Arg {
     var label: String?
     var value: ArgValue
     var loc: Location? = nil
+
+    var isUnlabelledValue: Bool {
+        guard label == nil, case let .expr(value) = value else { return false }
+        if case .binding = value { return false }
+        return true
+    }
 }
 
 struct Modifier {

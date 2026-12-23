@@ -1281,6 +1281,9 @@ struct Codegen {
                 buttonExclusive = b
                 plain.remove(at: idx)
             }
+            if collectsWarnings, plain.count > 1, kind != .button, kind != .toggle, let extra = plain.filter(\.isUnlabelledValue).dropFirst().first {
+                reportLostInput("\(name) takes one argument without a label, so this one replaces the one before it" + (kind == .text ? ". Join the parts in one string: Text(\"\\(name): \\(value)\")" : ""), at: extra.loc ?? loc, scope: scope)
+            }
             props.reserveCapacity(props.count + plain.count + modifiers.count)
             for (i, a) in plain.enumerated() {
                 try positional(kind: kind, index: i, arg: a, props: &props, children: &childIdx, scope: scope, loc: a.loc ?? loc, exclusive: buttonExclusive)
