@@ -7,6 +7,7 @@ import LoomCoreAnimation
 import Loom2D
 import Loom3D
 import LoomAudio
+import LoomUI
 #endif
 
 final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
@@ -21,7 +22,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private var fixture: Fixture?
-    private lazy var session = open()
+    private var openedSession: LoomLayoutSession?
+    private var session: LoomLayoutSession { openedSession ?? open() }
     private let scrollActions = ScrollActions()
     let overlayEffects = OverlayEffects()
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
@@ -162,6 +164,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     private(set) lazy var physicsSimulation = makePhysics()
     private var syncedBodies: BodySyncStamp?
+    private var secretInputs: [String: DesktopSecretInput] = [:]
     private(set) lazy var sound = LoomAudioPlugin.applies(to: document) ? LoomAudioPlugin(view: self) : nil
     private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
     #endif
@@ -351,6 +354,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         painter.follow(made)
+        openedSession = made
         made.runtime.activateSources()
         isOpen = true
         return made
@@ -500,6 +504,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             dress(tokens)
             if !themeListeners.isEmpty { root = session.layout(in: size) }
         }
+        #if os(Linux) || os(Windows)
+        for input in secretInputs.values { input.refresh() }
+        #endif
         painter.tabs?.sync(self)
         let swiping = painter.swipes.update(root: root)
         if parent == nil {
@@ -2632,7 +2639,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func submit(_ e: Element, _ text: String) {
         guard !e.style.disabled, !isBusy(e) else { return }
         guard e.kind != .codeField || text.count >= Field.limit(e) else { return shakeEmptyCell(e) }
-        if !e.style.secretField.isEmpty { submitted?(e.style.secretField, text) }
+        if !e.style.secretField.isEmpty {
+            #if os(Linux) || os(Windows)
+            secretInputs[e.style.secretField]?.field.onSubmit?(text)
+            #endif
+            submitted?(e.style.secretField, text)
+        }
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: e.style.secretField.isEmpty ? [.string(text)] : [], directInput: true) }
     }
 
@@ -3544,3 +3556,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.scrolled = (e, clock.now)
     }
 }
+
+#if os(Linux) || os(Windows)
+extension Screen: LoomSecretFieldHost {
+    func secretField(_ name: String) -> LoomSecretField {
+        guard !name.isEmpty else { return LoomSecretField() }
+        if let input = secretInputs[name] { return input.field }
+        let input = DesktopSecretInput(screen: self, name: name)
+        secretInputs[name] = input
+        if shown && !drawing { input.refresh() }
+        return input.field
+    }
+}
+#endif
