@@ -39,6 +39,8 @@ final class BorderTests: XCTestCase {
         XCTAssertEqual(Canvas.dashes([4, 2], phase: -1), [0, 1, 4, 1])
         XCTAssertEqual(Canvas.dashes([6, 0, 4, 8], phase: 7), [3, 8, 7, 0])
         XCTAssertEqual(Canvas.dashes([4, 2], phase: 0), [4, 2])
+        XCTAssertEqual(Canvas.dashes([0, 4], phase: 2), [0, 4])
+        XCTAssertEqual(Canvas.dashes([6, 0], phase: 2), [6, 0])
     }
 
     func testDashPhaseRepeatsWithThePatternCycle() throws {

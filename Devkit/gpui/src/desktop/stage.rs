@@ -762,7 +762,7 @@ pub fn loom_path_close() {
 pub fn loom_path_dash(length: f32) {
     stage(|s| {
         if s.dash.len() < 32 {
-            s.dash.push(px(finite(length).max(0.01)));
+            s.dash.push(px(finite(length).max(0.)));
         }
     });
 }

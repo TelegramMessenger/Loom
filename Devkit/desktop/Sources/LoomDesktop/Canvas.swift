@@ -89,7 +89,9 @@ struct Canvas {
     static func dashes(_ pattern: [Double], phase: Double = 0) -> [Double] {
         let lengths = collapsedDashes(pattern)
         let total = lengths.reduce(0, +)
-        guard phase.isFinite, total > 0 else { return lengths }
+        let dashes = lengths.enumerated().filter { $0.offset % 2 == 0 }.map(\.element).reduce(0, +)
+        let gaps = total - dashes
+        guard phase.isFinite, total > 0, dashes > 0, gaps > 0 else { return lengths }
         var start = phase.truncatingRemainder(dividingBy: total)
         if start < 0 { start += total }
         guard start != 0 else { return lengths }
