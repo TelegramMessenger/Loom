@@ -5420,10 +5420,7 @@ public final class LoomRuntime {
                 let x = d.source
                 let ex = exprs[Int(x)]
                 guard refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
-                if localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) {
-                    unregister(e, slot: sel.slot)
-                    register(e, slot: sel.slot, key: sel.key.value(slots, e.locals))
-                }
+                if localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) { refreshSelectors(e, slot: sel.slot) }
                 v = eval(x, e.locals)
             }
             var step = Dirty(rawValue: 0)
@@ -5549,10 +5546,7 @@ public final class LoomRuntime {
                 if p.key == .rowHeight { continue }
                 let ex = exprs[Int(x)]
                 guard initial || refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
-                if !initial, localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) {
-                    unregister(e, slot: sel.slot)
-                    register(e, slot: sel.slot, key: sel.key.value(slots, e.locals))
-                }
+                if !initial, localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) { refreshSelectors(e, slot: sel.slot) }
                 v = eval(x, e.locals)
             case let .binding(s):
                 slot += 1
@@ -5752,6 +5746,13 @@ public final class LoomRuntime {
             return true
         }
         swap(&keys, &e.selectorKeys)
+    }
+
+    private func refreshSelectors(_ e: Element, slot: Int) {
+        unregister(e, slot: slot)
+        for selector in propPlan(Int(e.node)).selectors where selector.slot == slot {
+            register(e, slot: slot, key: selector.key.value(slots, e.locals))
+        }
     }
 
     private func unregisterSubtree(_ e: Element) -> Int {
