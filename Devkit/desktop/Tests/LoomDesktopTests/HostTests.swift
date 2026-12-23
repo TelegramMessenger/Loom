@@ -942,6 +942,31 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(screen.editing)
     }
 
+    func testATextMakesRoomForEachPictureOnceDecoded() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
+        try """
+        state box = nil
+        HStack {
+          Text { Span("#").image("photo:first"); Span("#").image("photo:second") }
+            .font(size: 16).geometry($box).onChange { emit("width", newValue.width) }
+          Spacer()
+        }
+        """.write(to: page, atomically: true, encoding: .utf8)
+        try "{\"photo:first\": \"first.png\", \"photo:second\": \"second.png\"}".write(to: media, atomically: true, encoding: .utf8)
+        let options = try Options([page.path, "--media", media.path, "--wait", "0", "--wait", "0", "--shot", folder.appendingPathComponent("shot.png").path])
+        let screen = try Screen(options), pictures = ["photo:first", "photo:second"].compactMap(screen.images.picture)
+        var decoded = 0, widths: [String] = []
+        screen.images.probe = { (pictures.prefix(decoded).contains($0) ? 1 : 0, CGSize(width: 80, height: 60)) }
+        screen.emitted = { widths += $1.map(\.text); return true }
+        Desktop.pause = { _ in decoded += 1 }
+        defer { Desktop.pause = nil }
+        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertEqual(widths, ["40", "100", "160"])
+    }
+
     func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {
         let screen = try open("""
         VStack {

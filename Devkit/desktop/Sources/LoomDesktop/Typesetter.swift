@@ -137,7 +137,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
-    private var waiting: [ObjectIdentifier: Element] = [:]
+    private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
     init(palette: Palette, images: Images) {
         self.palette = palette
@@ -145,7 +145,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func sweep() {
-        for (key, element) in waiting where !images.loading(element.style.image) {
+        for (key, (element, names)) in waiting where !names.allSatisfy(images.loading) {
             element.invalidateLayout()
             waiting[key] = nil
         }
@@ -184,7 +184,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
         let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
-            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown)
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown, for: e)
             rich.lineHeight = lineHeight
             return rich
         }
@@ -202,7 +202,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return (made.size, made.lines)
     }
 
-    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double) -> Content {
+    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double, for element: Element? = nil) -> Content {
         let source = Array(rich.string.utf16)
         var spans: [Span] = [], marks: [Mark] = []
         var offset = 0
@@ -224,7 +224,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
-                span.attachment = run.image.flatMap { images.size($0) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
+                span.attachment = run.image.flatMap { size($0, for: element) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
             }
             if run.spoiler {
                 span.background = span.background.faded(mark.shown)
@@ -286,12 +286,15 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return (height - sample.size.height) / 2 + CGFloat(sample.baselines.first ?? 0)
     }
 
+    private func size(_ image: String, for element: Element?) -> CGSize? {
+        if let size = images.size(image) { return size }
+        if let element, images.loading(image) { waiting[ObjectIdentifier(element), default: (element, [])].images.insert(image) }
+        return nil
+    }
+
     func imageSize(_ element: Element) -> CGSize {
         let s = element.style
-        if s.width == nil, s.height == nil, !s.image.isEmpty {
-            if let size = images.size(s.image) { return size }
-            if images.loading(s.image) { waiting[ObjectIdentifier(element)] = element }
-        }
+        if s.width == nil, s.height == nil, !s.image.isEmpty, let size = size(s.image, for: element) { return size }
         let side = CGFloat(palette.face(element.effectiveFont).size)
         let w = s.width.flatMap { $0.isFinite ? $0 : nil }, h = s.height.flatMap { $0.isFinite ? $0 : nil }
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)
