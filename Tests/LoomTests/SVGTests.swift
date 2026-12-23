@@ -491,6 +491,21 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testPaintOrderDrawsTheStrokeUnderTheFill() throws {
+        let red = VectorPaint.color(0xff00_00ff), blue = VectorPaint.color(0x0000_ffff)
+        for order in ["paint-order='stroke'", "style='paint-order:markers stroke fill'"] {
+            let (c, warnings) = try vector("<svg viewBox='0 0 9 9' fill='red' stroke='blue'><g \(order)><path d='M0 0h9v9z'/><path d='M0 0h9v9z' paint-order='normal'/></g></svg>")
+            XCTAssertEqual(c.nodes.map(\.fill), [.none, red, red], order)
+            XCTAssertEqual(c.nodes.map(\.stroke), [blue, .none, blue], order)
+            XCTAssertEqual(warnings, [])
+        }
+        let (faded, _) = try vector("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z' transform='scale(2)' fill='red' stroke='blue' opacity='.5' paint-order='stroke'/><rect width='9' height='9'/></svg>")
+        XCTAssertEqual(faded.nodes.map(\.group), [true, false, false, false])
+        XCTAssertEqual(faded.nodes.map(\.end), [3, 2, 3, 4])
+        XCTAssertEqual(faded.nodes.map(\.opacity), [0.5, 1, 1, 1])
+        XCTAssertEqual(faded.nodes.map(\.transform), [0, -1, -1, -1])
+    }
+
     func testMarkerNoneDoesNotWarn() throws {
         for style in ["marker:none", "marker-start:none;marker-mid:none;marker-end:none"] {
             let (_, warnings) = try vector("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z' style='fill:#000000;\(style)'/></svg>")

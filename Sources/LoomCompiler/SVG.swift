@@ -344,6 +344,7 @@ struct SVGStyle {
     var cap: UInt8 = 0
     var join: UInt8 = 0
     var miter: Float = 4
+    var strokeFirst = false
     var dash: [Float] = []
     var dashOffset: Float = 0
     var color: UInt32?
@@ -462,6 +463,9 @@ struct SVGBuilder {
         if let v = p["stroke"], !SVGBuilder.isInherit(v) { s.stroke = paint(v, current: s.color) }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
+        if let v = p["paint-order"], !SVGBuilder.isInherit(v) {
+            s.strokeFirst = v.lowercased().split(whereSeparator: \.isWhitespace).first { $0 == "fill" || $0 == "stroke" } == "stroke"
+        }
         if let v = p["stroke-linecap"] {
             switch v.trimmingCharacters(in: .whitespaces).lowercased() {
             case "butt": s.cap = 0
@@ -1047,9 +1051,35 @@ struct SVGBuilder {
                 c.dashes += style.dash.map { $0 * scale }
                 n.dashOffset = style.dashOffset * scale
             }
-            c.nodes.append(n)
+            if style.strokeFirst, !fill.isNone, !stroke.isNone {
+                try appendStrokeFirst(n)
+            } else {
+                c.nodes.append(n)
+            }
         default:
             if !e.name.contains(":") { warn("<\(e.name)> is not supported and is ignored") }
+        }
+    }
+
+    mutating func appendStrokeFirst(_ shape: VectorNode) throws {
+        var shape = shape
+        let grouped = shape.opacity < 1
+        if grouped {
+            try spend()
+            var group = VectorNode()
+            group.group = true
+            group.end = Int32(c.nodes.count + 3)
+            (group.transform, group.opacity, group.clip) = (shape.transform, shape.opacity, shape.clip)
+            c.nodes.append(group)
+            (shape.transform, shape.opacity, shape.clip) = (-1, 1, -1)
+        }
+        try spend()
+        var stroke = shape, fill = shape
+        stroke.fill = .none
+        fill.stroke = .none
+        for var node in [stroke, fill] {
+            node.end = Int32(c.nodes.count + 1)
+            c.nodes.append(node)
         }
     }
 
