@@ -54,8 +54,8 @@ final class MetalGlassPyramidPassesTests: XCTestCase {
         XCTAssertEqual(plan(yUp: true).captureParameters(rootPixels: [800, 600], originPixels: [12, 34]), [40, 144, 160, 96, 2, 1, 800, 600, 1, 12, 34])
         XCTAssertEqual(plan().copyParameters(width: 128, height: 64, edgeMode: 2), [-8, -12, 159, 95, 128, 64, 2, 0, 96])
         XCTAssertEqual(plan(yUp: true).copyParameters(width: 128, height: 64, edgeMode: 1), [-8, -12, 159, 95, 128, 64, 1, 1, 96])
-        XCTAssertEqual(plan().downsampleParameters(width: 64, height: 32), [64, 32, 1 / 64, 1 / 32, 0])
-        XCTAssertEqual(plan(yUp: true).downsampleParameters(width: 64, height: 32), [64, 32, 1 / 64, 1 / 32, 1])
+        XCTAssertEqual(plan().downsampleParameters(width: 64, height: 32), [64, 32, 0.015625, 0.03125, 0])
+        XCTAssertEqual(plan(yUp: true).downsampleParameters(width: 64, height: 32), [64, 32, 0.015625, 0.03125, 1])
         var small = plan()
         small.downsampleCapture = false
         XCTAssertEqual(small.captureParameters(rootPixels: [800, 600], originPixels: [12, 34])[5], 0)
