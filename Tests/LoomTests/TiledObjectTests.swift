@@ -32,4 +32,18 @@ final class TiledObjectTests: XCTestCase {
         XCTAssertEqual(object.x, 92)
         XCTAssertEqual(object.y, 200)
     }
+
+    func testColourPropertiesUseTheChannelOrderOfLoomColours() throws {
+        let map = #"""
+        {"width":1,"height":1,"tilewidth":16,"tileheight":16,"layers":[{"type":"objectgroup","objects":[{"id":1,"x":0,"y":0,"properties":[
+          {"name":"opaque","type":"color","value":"#ff00ff00"},
+          {"name":"half","type":"color","value":"#80112233"},
+          {"name":"short","type":"color","value":"#112233"},
+          {"name":"unset","type":"color","value":""},
+          {"name":"code","type":"string","value":"#ff00ff00"}
+        ]}]}]}
+        """#
+        let properties = try XCTUnwrap(LoomTiled.parse(map).objects.first).properties
+        XCTAssertEqual(properties, ["opaque": "#00ff00ff", "half": "#11223380", "short": "#112233", "unset": "", "code": "#ff00ff00"])
+    }
 }
