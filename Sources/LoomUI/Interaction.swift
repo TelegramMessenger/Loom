@@ -201,6 +201,48 @@ public extension LoomView {
     }
 }
 
+typealias LoomPressedGlass = GlassPressEntry<Element, CALayer, CATransform3D, NSView>
+
+extension LoomView {
+    func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
+        guard let change = LoomPressedGlass.update(&pressedGlass, element: glass, layer: glass.renderObject as? CALayer, press: press, collect: { entry in
+            for e in renderer.controls.values where LoomView.isInside(e, glass) {
+                if let view = nativeView(for: e) { entry.views.insert(view) }
+            }
+        }) else { return }
+        for view in change.views { followPress(view.layer, fallback: view.superview?.layer, change.entry, spring: spring) }
+    }
+
+    func dropReleasedGlass() {
+        for (key, entry) in pressedGlass where entry.released {
+            pressedGlass[key] = nil
+            for view in entry.views.live { followPress(view.layer, fallback: nil, nil, spring: nil) }
+        }
+    }
+}
+
+extension LoomHostedSubviewPressModel.Change {
+    func animate(in view: LoomView, key: String) {
+        let center = view.convertToLayer(CGPoint(x: region.rect.midX, y: region.rect.midY))
+        for subview in view.subviews where region.rect.contains(subview.frame) {
+            guard let layer = subview.layer else { continue }
+            let target = CATransform3D(region.transform(center: center, anchor: layer.position))
+            let spring = LoomView.pressSpring(keyPath: "transform", on: pressed)
+            let values = GlassPressDispatchPolicy.endpoints(pressed: pressed, identity: CATransform3DIdentity, target: target)
+            spring.fromValue = NSValue(caTransform3D: values.from)
+            spring.toValue = NSValue(caTransform3D: values.to)
+            layer.add(spring, forKey: key)
+        }
+    }
+}
+
+extension LoomView {
+    public func hostedGlassView(id: String) -> NSView? {
+        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
+        return l.surface?.hostedGlass?.glass.view
+    }
+}
+
 final class LoomDropSession {
     let contents: LoomDropContents
     var targets = LoomDropTargets()
