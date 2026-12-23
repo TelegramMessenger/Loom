@@ -21,6 +21,8 @@ bool loom_pattern_paint(uint32_t id, uint32_t mode, bool linear, float x, float 
 bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, LoomLevels levels) { return 0; }
 void loom_blur_begin(void) { }
 bool loom_blur_end(float sigma) { return 0; }
+void loom_reveal_begin(void) { }
+bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y) { return 0; }
 void loom_bend_begin(void) { }
 bool loom_bend_end(float height, float fade, float above, LoomBendValues geometry, LoomBendValues alphas) { return 0; }
 bool loom_pixels_paint(LoomPixels bgra, uint32_t width, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 0; }

@@ -122,6 +122,8 @@ static inline bool loom_backdrop_paint(float x, float y, float w, float h, float
 void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
 typedef struct { const float *_Nonnull data; size_t length; } LoomBendValues;
+void loom_reveal_begin(void);
+bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y);
 void loom_bend_begin(void);
 bool loom_bend_end(float height, float fade, float above, LoomBendValues geometry, LoomBendValues alphas);
 static inline bool loom_bend_finish(float height, float fade, float above, const float *_Nonnull geometry, size_t count, const float *_Nonnull alphas, size_t stops) {

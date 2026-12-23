@@ -18,6 +18,28 @@ final class GradientStopTests: XCTestCase {
         return try Data(contentsOf: file)
     }
 
+    func testMaskKeyframesClipTheWholeGroup() throws {
+        let group = ##"ZStack { Rect().fill("#ff0000").frame(width: 80, height: 60); Rect().fill("#0000ff").frame(width: 20, height: 20) }.frame(width: 80, height: 60)"##
+        func render(_ suffix: String) throws -> Data {
+            try shot(source: "ZStack { " + group + suffix + " }.fillWidth().fillHeight()", scale: 2)
+        }
+        let plain = try render("")
+        let hidden = try render(".opacity(0)")
+        let empty = #".keyframes(maskWidth: [0, 0], duration: 1).scrub(by: 0.5)"#
+        XCTAssertEqual(try render(empty), hidden)
+        XCTAssertEqual(try render(".keyframes(maskWidth: [0, 0], maskInvert: true, duration: 1).scrub(by: 0.5)"), plain)
+        let clipped = try render(".keyframes(maskWidth: [20, 60], duration: 1, curve: \"linear\").scrub(by: 0.5)")
+        let reference = try shot(source: "ZStack { " + group.replacingOccurrences(of: "width: 80", with: "width: 40") + " }.fillWidth().fillHeight()", scale: 2)
+        XCTAssertEqual(clipped, reference)
+        XCTAssertNotEqual(clipped, plain)
+        let rounded = try render(".keyframes(maskWidth: [40, 40], maskRadius: [16, 16], duration: 1).scrub(by: 0.5)")
+        let inverted = try render(".keyframes(maskWidth: [40, 40], maskRadius: [16, 16], maskInvert: true, duration: 1).scrub(by: 0.5)")
+        XCTAssertNotEqual(rounded, clipped)
+        XCTAssertNotEqual(inverted, rounded)
+        XCTAssertNotEqual(inverted, plain)
+        XCTAssertNotEqual(inverted, hidden)
+    }
+
     func testShadowKeyframesReplaceOpacityAndPreserveColor() throws {
         func render(_ suffix: String) throws -> Data {
             try shot(source: "ZStack { Rect().fill(.white).frame(width: 48, height: 36)" + suffix + " }.fillWidth().fillHeight()", scale: 2)

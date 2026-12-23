@@ -287,6 +287,12 @@ final class Painter {
                 blurDepth -= 1
             }
         }
+        if let mask = shown?.revealMask {
+            mask.draw(c, visible: visible) { clipped, region in
+                paint(e, look, shown, clipped, bounds, radii, resting: resting, region)
+            }
+            return
+        }
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
             for strip in strips {
