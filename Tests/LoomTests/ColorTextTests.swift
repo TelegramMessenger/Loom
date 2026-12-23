@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import XCTest
 @testable import LoomCore
 
@@ -42,6 +43,25 @@ final class ColorTextTests: XCTestCase {
         XCTAssertEqual(ColorRef.themed(.rgba(0xff), .rgba(0x0a0b_0c0d)).string, "#000000ff|#0a0b0c0d")
         XCTAssertEqual(ColorRef.alpha(.rgba(0x00ff_00ff), 0.5).string, "#00ff00ff@0.5")
         XCTAssertEqual(ColorRef.mixColors(.rgba(0), .rgba(.max), 0.25).string, "mix(#00000000,#ffffffff,0.25)")
+    }
+
+    func testClearTextAndBordersAreTransparentInsteadOfDefault() throws {
+        let document = try LoomCompiler.compile("""
+        state shown = false
+        VStack {
+            Text("Badge").color(shown ? .accent : .clear).border(shown ? .accent : .clear, 2)
+            Text("Plain").color(shown ? .accent : nil)
+        }.color(.red)
+        """)
+        let runtime = LoomRuntime(document: document)
+        let badge = runtime.root.children[0], plain = runtime.root.children[1]
+        XCTAssertEqual(badge.effectiveForeground, .rgba(0))
+        XCTAssertEqual(badge.style.borderColor, .rgba(0))
+        XCTAssertEqual(plain.effectiveForeground, .token("red"))
+        runtime.set("shown", .bool(true))
+        _ = runtime.flush()
+        XCTAssertEqual(badge.effectiveForeground, .token("accent"))
+        XCTAssertEqual(badge.style.borderColor, .token("accent"))
     }
 
     func testMixedRejectsWrappedMixOperandsThatCannotRoundTrip() {
