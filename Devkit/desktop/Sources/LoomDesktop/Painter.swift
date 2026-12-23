@@ -1008,11 +1008,7 @@ final class Painter {
         let s = e.style
         guard let vector = images.path(s.pathData), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = vector.content.box(node) else { return nil }
         var inner = c
-        if s.contentMode != "original", box.width > 0 || box.height > 0 {
-            let k = min(box.width > 0 ? Double(bounds.width / box.width) : .infinity, box.height > 0 ? Double(bounds.height / box.height) : .infinity)
-            let dx = (Double(bounds.width) - Double(box.width) * k) / 2, dy = (Double(bounds.height) - Double(box.height) * k) / 2
-            inner.t = Affine.translation(-Double(box.minX), -Double(box.minY)).then(.scale(k, k)).then(.translation(dx, dy)).then(c.t)
-        }
+        if s.contentMode != "original" { inner.t = PathFrame.fit(box, in: bounds.size).then(c.t) }
         return (frame?.content ?? vector.content, frame?.node ?? node, inner)
     }
 

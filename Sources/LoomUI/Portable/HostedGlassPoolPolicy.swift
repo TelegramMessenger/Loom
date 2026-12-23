@@ -67,8 +67,8 @@ enum LoomHostedGlassPoolPolicy {
 
     static func outlineAnimation<Curve, Path: Equatable>(animating: Bool, geometryOnly: Bool, curve: Curve?,
         previous: @autoclosure () -> Path?, path: Path, elementCount: (Path) -> Int) -> (Curve, Path)? {
-        guard animating, !geometryOnly, let curve, let old = previous(), old != path,
-              elementCount(old) == elementCount(path) else { return nil }
+        guard animating, !geometryOnly, let curve,
+              let old = LoomPathMorph.start(from: previous(), to: path, commands: elementCount) else { return nil }
         return (curve, old)
     }
 }
