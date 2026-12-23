@@ -1,4 +1,5 @@
 import LoomCore
+import LoomGeometry
 import QuartzCore
 
 public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
@@ -13,24 +14,28 @@ public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
     }
 }
 
+public extension LoomTiming {
+    var function: CAMediaTimingFunction {
+        switch self {
+        case .named("linear"): return CAMediaTimingFunction(name: .linear)
+        case .named("easeIn"): return CAMediaTimingFunction(name: .easeIn)
+        case .named("easeOut"): return CAMediaTimingFunction(name: .easeOut)
+        case .named("easeInOut"): return CAMediaTimingFunction(name: .easeInEaseOut)
+        case .named: return CAMediaTimingFunction(name: .default)
+        case let .bezier(a, b, c, d): return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
+        }
+    }
+}
+
 public struct LoomKeyframeTiming {
-    private let main: CAMediaTimingFunction
-    private let segments: [CAMediaTimingFunction]
-    private let tracks: [String: LoomTiming]
+    private let plan: LoomSegmentCurves<CAMediaTimingFunction>
 
     public init(_ frames: LoomKeyframes) {
-        main = LoomCurve.timingFunction(frames.timing)
-        segments = frames.curves?.map(LoomCurve.timingFunction) ?? []
-        tracks = frames.trackCurves
+        plan = LoomSegmentCurves(frames) { $0.function }
     }
 
     public func functions(for track: String?, values: Int) -> [CAMediaTimingFunction] {
-        let count = max(1, values - 1)
-        if let track, let own = tracks[track] {
-            return Array(repeating: LoomCurve.timingFunction(own), count: count)
-        }
-        if segments.isEmpty { return Array(repeating: main, count: count) }
-        return (0..<count).map { segments[min($0, segments.count - 1)] }
+        plan.expanded(for: track, values: values)
     }
 }
 
@@ -83,5 +88,24 @@ extension LoomCurve {
         group.animations = [a]
         group.duration = total
         return group
+    }
+}
+
+public extension CATransform3D {
+    init(_ t: LoomTransform3D) {
+        self.init(m11: t.m11, m12: t.m12, m13: t.m13, m14: t.m14, m21: t.m21, m22: t.m22, m23: t.m23, m24: t.m24,
+                  m31: t.m31, m32: t.m32, m33: t.m33, m34: t.m34, m41: t.m41, m42: t.m42, m43: t.m43, m44: t.m44)
+    }
+
+    init?(loom v: Value) {
+        guard let transform = LoomTransform3D(loom: v) else { return nil }
+        self.init(transform)
+    }
+}
+
+public extension LoomTransform3D {
+    init(_ t: CATransform3D) {
+        self.init(m11: t.m11, m12: t.m12, m13: t.m13, m14: t.m14, m21: t.m21, m22: t.m22, m23: t.m23, m24: t.m24,
+                  m31: t.m31, m32: t.m32, m33: t.m33, m34: t.m34, m41: t.m41, m42: t.m42, m43: t.m43, m44: t.m44)
     }
 }

@@ -1,6 +1,14 @@
 import LoomCoreAnimation
 import QuartzCore
 
+public enum LoomPlaneLayer {
+    public static func make() -> CALayer {
+        let layer = CALayer()
+        layer.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+        return layer
+    }
+}
+
 private final class Stroke: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }

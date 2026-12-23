@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomLayoutPlans
 
@@ -33,7 +33,7 @@ final class LoomPopoverAnchor {
     let arrow: Bool
     let transient: Bool
     private var scroll: Int?
-    private var resign: NSObjectProtocol?
+    private var resign: LoomEventMonitor?
     private(set) var pointer: LoomLayerHost?
 
     init(source: LoomView, id: String, edge: LoomPopoverEdge, arrow: Bool, transient: Bool) {
@@ -44,25 +44,20 @@ final class LoomPopoverAnchor {
         self.transient = transient
     }
 
-    private(set) var exitArea: NSTrackingArea?
+    private(set) var exitArea: LoomEventMonitor?
 
     func observe(_ modal: LoomModalView, closeOnMouseExit: Bool) {
-        if closeOnMouseExit {
-            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow], owner: modal.view, userInfo: nil)
-            modal.containerView.addTrackingArea(area)
-            exitArea = area
-        }
+        if closeOnMouseExit { exitArea = modal.trackExit(of: modal.containerView) }
         scroll = source?.addScrollObserver(strips: true) { [weak modal] _ in modal?.refreshAnchor() }
         if transient, let window = modal.window {
-            resign = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak modal] _ in
-                modal?.close(.noneDelayed(0))
-            }
+            resign = LoomView.input.onKeyLoss(of: window) { [weak modal] in modal?.close(.noneDelayed(0)) }
         }
     }
 
     func detach() {
         if let scroll { source?.removeScrollObserver(scroll) }
-        if let resign { NotificationCenter.default.removeObserver(resign) }
+        resign?.cancel()
+        exitArea?.cancel()
         exitArea = nil
         scroll = nil
         resign = nil
@@ -84,13 +79,12 @@ final class LoomPopoverAnchor {
                 pointer = host
             }
             if let pointer {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                pointer.layer.position = placement.arrowOrigin
-                pointer.size = placement.arrow.size
-                pointer.set("edge", .string(placement.side))
-                pointer.updateNow()
-                CATransaction.commit()
+                LoomLayerTransaction.still {
+                    pointer.layer.position = placement.arrowOrigin
+                    pointer.size = placement.arrow.size
+                    pointer.set("edge", .string(placement.side))
+                    pointer.updateNow()
+                }
             }
         }
         return placement.body

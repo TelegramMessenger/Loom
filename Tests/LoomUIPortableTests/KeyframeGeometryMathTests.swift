@@ -3,27 +3,6 @@ import LoomCore
 @testable import LoomUI
 
 final class KeyframeGeometryMathTests: XCTestCase {
-    func testAffineFramesKeepTranslationAndIdentityDepth() throws {
-        let values = Value.list([.int(2), .double(-0.5), .int(3), .int(4), .int(-5), .int(6)])
-        let m = try XCTUnwrap(LoomKeyframeGeometryMath.matrix(values))
-        XCTAssertEqual([m.m11, m.m12, m.m13, m.m14], [2, -0.5, 0, 0])
-        XCTAssertEqual([m.m21, m.m22, m.m23, m.m24], [3, 4, 0, 0])
-        XCTAssertEqual([m.m31, m.m32, m.m33, m.m34], [0, 0, 1, 0])
-        XCTAssertEqual([m.m41, m.m42, m.m43, m.m44], [-5, 6, 0, 1])
-        XCTAssertEqual(LoomKeyframeGeometryMath.matrix(.record(["value": values])), m)
-    }
-
-    func testMatrixFramesPreservePerspectiveAndRecordPrecedence() throws {
-        let values = Value.list((1...16).map { .double(Double($0)) })
-        let m = try XCTUnwrap(LoomKeyframeGeometryMath.matrix(.record(["matrix": values, "value": .list([])])))
-        XCTAssertEqual([m.m11, m.m12, m.m13, m.m14], [1, 2, 3, 4])
-        XCTAssertEqual([m.m21, m.m22, m.m23, m.m24], [5, 6, 7, 8])
-        XCTAssertEqual([m.m31, m.m32, m.m33, m.m34], [9, 10, 11, 12])
-        XCTAssertEqual([m.m41, m.m42, m.m43, m.m44], [13, 14, 15, 16])
-        XCTAssertNil(LoomKeyframeGeometryMath.matrix(.record(["matrix": .int(0), "value": values])))
-        XCTAssertNil(LoomKeyframeGeometryMath.matrix(.list(Array(repeating: .int(1), count: 15))))
-    }
-
     func testFoldsOffsetChecksMatchingMatrixCount() {
         var k = LoomKeyframes(values: ["x": [0, 10], "y": [0]], duration: 1, repeatCount: 1, autoreverse: false, delay: 0, timing: .named("linear"))
         k.lists["matrix"] = [.list([]), .list([])]
