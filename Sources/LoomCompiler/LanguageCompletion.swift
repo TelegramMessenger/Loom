@@ -639,13 +639,17 @@ struct DocumentSymbols {
             parser = probe
             probe.p = declaration.tokenIndex
             if declaration.isAction {
-                _ = try? probe.statement()
+                if case .timer? = try? probe.statement(), isInBlock(openedAfter: local, at: offset) { return local }
             } else {
                 _ = try? probe.view()
             }
             if offset >= probe.loc.offset { return local }
         }
         return nil
+    }
+
+    private func isInBlock(openedAfter local: LocalInfo, at offset: Int) -> Bool {
+        frames.contains { local.range.location < $0.startOffset && $0.startOffset < offset && offset < $0.endOffset }
     }
 
     private func localDeclarationParser() -> Parser {

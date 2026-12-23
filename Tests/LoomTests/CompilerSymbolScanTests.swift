@@ -129,6 +129,33 @@ final class CompilerSymbolScanTests: XCTestCase {
         }
     }
 
+    func testHoverFindsATimerHandleInsideItsOwnBody() throws {
+        let source = """
+        state ticks = 0
+        on start(delay) {
+            let ticker = every(1) {
+                ticks += 1
+                if ticks > 3 { ticker.cancel() }
+            }
+            let delay = after(delay + 1) { delay.cancel() }
+        }
+        Text("")
+        """
+        _ = try LoomCompiler.compile(source)
+        let text = source as NSString
+        let data = LoomCompletionData()
+        for (reference, declaration, name) in [
+            ("ticker.cancel()", "ticker = every", "ticker"),
+            ("delay + 1", "delay) {", "delay"),
+            ("delay.cancel()", "delay = after", "delay"),
+        ] {
+            let use = text.range(of: reference).location
+            let definition = text.range(of: declaration).location
+            let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: use + 1, data: data), reference)
+            XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: definition, length: name.utf16.count)), reference)
+        }
+    }
+
     func testLocalVisibilityAcrossCompletedNestedSiblingAndOpenScopes() throws {
         let source = """
         state entries: [string] = ["A"]
