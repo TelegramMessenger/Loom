@@ -106,10 +106,9 @@ enum LoomGlassTierChoice: Equatable {
 
     static func next(blends: Bool, tiers: Int, limit: Int, hasRoom: (Int) -> Bool, isCovered: () -> Bool) -> Self {
         if blends { return tiers > 0 ? .join(0) : .make }
-        let free = (0..<tiers).first(where: hasRoom)
-        if free == nil, tiers >= limit { return .refuse }
-        if isCovered() { return .refuse }
-        return free.map { .join($0) } ?? .make
+        let above = (0..<tiers).last { !hasRoom($0) }.map { $0 + 1 } ?? 0
+        if above >= limit || isCovered() { return .refuse }
+        return above < tiers ? .join(above) : .make
     }
 
     static func hasRoom<Members: Sequence>(for frame: CGRect, beside members: Members, spacing: CGFloat, placed: (Members.Element) -> CGRect) -> Bool {
