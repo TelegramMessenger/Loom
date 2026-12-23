@@ -36,7 +36,7 @@ struct LoomSegmentsContent<Ink: Equatable> {
         defer { self = next }
         let optionsChanged = options != next.options
         let tracking: Tracking
-        if optionsChanged || (next.overlapping && index != selected && isTracking) {
+        if optionsChanged || LoomSegmentsState.documentReplacesPress(overlapping: next.overlapping, tracking: isTracking, selected: selected, next: index) {
             tracking = .restarts
         } else if isTracking, next.titles.count < titles.count {
             tracking = .forgetsPosition
