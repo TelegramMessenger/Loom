@@ -20,7 +20,7 @@ struct DragGesture {
 
     mutating func sample(_ p: CGPoint, at time: Double) { samples.add(p, at: time) }
 
-    func moved(to p: CGPoint, by threshold: CGFloat) -> Bool { p != start && hypot(p.x - start.x, p.y - start.y) >= threshold }
+    func moved(to p: CGPoint, by threshold: CGFloat) -> Bool { LoomPressTravel.reaches(p, from: start, threshold: threshold) }
 
     mutating func arguments(_ e: Element, to p: CGPoint, ended: Bool, time: Double, modifiers: Value) -> [Value] {
         let v = samples.velocity(at: time), side: CGFloat = e.rightToLeft ? -1 : 1, began = !reported

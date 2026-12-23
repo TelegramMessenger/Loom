@@ -77,7 +77,7 @@ final class DragTests: XCTestCase {
         """)
         let end = CGPoint(x: 150, y: 150)
         XCTAssertEqual(drag(screen, CGPoint(x: 30, y: 30), end), [])
-        XCTAssertEqual(drag(screen, CGPoint(x: 170, y: 30), end), ["inside"])
+        XCTAssertEqual(drag(screen, CGPoint(x: 170, y: 30), end), [])
         XCTAssertEqual(drag(screen, CGPoint(x: 100, y: 100), end), ["drag false", "drag true"])
     }
 

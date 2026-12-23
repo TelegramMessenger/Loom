@@ -193,12 +193,7 @@ final class Painter {
     }
 
     func below(_ target: Element?, _ e: Element) -> Bool {
-        var p: Element? = e
-        while let x = p {
-            if x === target { return target != nil }
-            p = x.parent
-        }
-        return false
+        target.map { e === $0 || e.isDescendant(of: $0) } ?? false
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
