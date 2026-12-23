@@ -241,7 +241,7 @@ extension Codegen {
                 try requireType(expression, element, scope: scope, loc: loc, depth: depth + 1)
             }
             return
-        case let (.dictionary(key, element), .call("mergeRecord", arguments, _)):
+        case let (.dictionary(key, element), .call(name, arguments, _)) where mergesRecords(name, scope):
             let elements = [element, element.unwrapped]
             for argument in arguments {
                 if case let .record(fields) = argument {

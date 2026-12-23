@@ -496,29 +496,6 @@ extension LoomView {
     }
 }
 
-extension Renderer {
-    static let cubeSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
-    static let cubeFadeCurve = CAMediaTimingFunction(name: .easeOut)
-
-    static func addCubeSettle(_ l: CALayer, from: LoomTransform3D, to: LoomTransform3D) {
-        let settle = CABasicAnimation(keyPath: "sublayerTransform")
-        settle.fromValue = NSValue(caTransform3D: CATransform3D(from))
-        settle.toValue = NSValue(caTransform3D: CATransform3D(to))
-        settle.duration = 0.25
-        settle.timingFunction = cubeSettleCurve
-        l.add(settle, forKey: "cube")
-    }
-
-    static func addCubeFade(_ l: CALayer, from: Float, to: Float) {
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = from
-        fade.toValue = to
-        fade.duration = 0.25
-        fade.timingFunction = cubeFadeCurve
-        l.add(fade, forKey: "cubeFade")
-    }
-}
-
 extension LoomView {
     public func outline(_ groups: [(elements: [Element], border: CGColor, fill: CGColor?)]) {
         let host: CALayer
