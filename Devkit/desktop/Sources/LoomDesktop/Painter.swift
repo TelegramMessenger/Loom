@@ -86,7 +86,7 @@ final class Painter {
     let hoverColors: Bool
     let stateContent: Bool
     var fades = PressFades()
-    var hostMenu: HostMenu?
+    var hostMenu: HostPanel?
     var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
@@ -169,7 +169,7 @@ final class Painter {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
         editMenus(on: canvas)
-        if let hostMenu { paint(hostMenu, over: root, on: canvas) }
+        hostMenu?.paint(with: self, over: root, on: canvas)
         glass.end()
         return wake
     }

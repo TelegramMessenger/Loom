@@ -273,7 +273,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         frameRoot = rootScreen
         frameNumber = number
         if size != self.size || !shown { resized?(size) }
-        if size != self.size { painter.hostMenu?.finish(nil) }
+        if size != self.size { painter.hostMenu?.fit(in: size) }
         var canvas = canvas
         canvas.scale = scale
         self.size = size

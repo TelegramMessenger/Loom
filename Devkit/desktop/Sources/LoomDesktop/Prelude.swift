@@ -112,6 +112,7 @@ struct Prelude {
             registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
         }
         Screen.implementMenu(in: registry)
+        Screen.implementConfirm(in: registry)
         if registry.function("ui.focus", kind: .action) != nil {
             registry.implementAction("ui.focus") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
