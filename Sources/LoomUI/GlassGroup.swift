@@ -264,13 +264,7 @@ extension Renderer {
     func glassGroupFrame(_ m: LoomHostedGlassSlot, in tier: LoomGlassTier) -> CGRect? {
         guard let o = m.owner, let gl = tier.owner?.layer else { return nil }
         if tier.owner?.blends == true { return snap(Self.unpressedGlassFrame(o, in: gl)) }
-        let frame = o.convert(o.bounds, to: gl)
-        let scale = m.placementPressScale
-        guard scale != 1 else { return frame }
-        let anchor = m.placementPressAnchor
-        return CGRect(x: anchor.x + (frame.minX - anchor.x) * scale,
-                      y: anchor.y + (frame.minY - anchor.y) * scale,
-                      width: frame.width * scale, height: frame.height * scale)
+        return LoomGlassMemberPress.scaled(o.convert(o.bounds, to: gl), by: m.placementPressScale, around: m.placementPressAnchor)
     }
 
     static func unpressedGlassFrame(_ layer: CALayer, in group: CALayer) -> CGRect {
@@ -382,8 +376,7 @@ extension Renderer {
             }
             return
         }
-        let joining = member.placed.isNull
-        var heldFrame = member.pendingPlacement?.heldFrame ?? member.placed
+        let held = member.placed.isNull ? nil : member.pendingPlacement?.heldFrame ?? member.placed
         member.pendingPlacement?.work.cancel()
         member.pendingPlacement = nil
         member.placed = frame
@@ -393,26 +386,23 @@ extension Renderer {
         }
         let clock = glassPlacementClock
         let now = clock()
-        guard let placement = blendingGlassMotion(from: layer, to: group, joining: joining, now: now) else {
+        guard let placement = blendingGlassMotion(from: layer, to: group, joining: held == nil, now: now) else {
             member.placedLayers = tier.group.place(member.glass, frame: frame, transition: nil)
             return
         }
         let motion = placement.motion
-        if joining {
-            heldFrame = placement.initialFrame
-            member.placedLayers = tier.group.place(member.glass, frame: placement.initialFrame, transition: nil)
-            guard placement.initialFrame != frame else { return }
-        }
-        guard motion.start > now else {
+        let heldFrame: CGRect
+        switch LoomGlassMemberStep.next(to: frame, from: held, initialFrame: placement.initialFrame, start: motion.start, now: now, visible: { Self.movedGlassFrame(member) }) {
+        case let .settle(target):
+            member.placedLayers = tier.group.place(member.glass, frame: target, transition: nil)
+            return
+        case let .follow(first):
+            if let first { member.placedLayers = tier.group.place(member.glass, frame: first, transition: nil) }
             member.placedLayers = tier.group.place(member.glass, frame: frame, transition: motion.transition(at: now))
             return
-        }
-        if !joining, let ghost = member.placedLayers.first, let presentation = ghost.presentation() {
-            let visible = LoomGlassPlacementGeometry.frame(presentation)
-            if visible != LoomGlassPlacementGeometry.frame(ghost) {
-                heldFrame = visible
-                member.placedLayers = tier.group.place(member.glass, frame: visible, transition: nil)
-            }
+        case let .wait(place, moves):
+            if moves { member.placedLayers = tier.group.place(member.glass, frame: place, transition: nil) }
+            heldFrame = place
         }
         let key = placement.key
         let work = DispatchWorkItem { [weak member, weak tier, weak source = placement.layer] in
@@ -432,6 +422,12 @@ extension Renderer {
         }
         member.pendingPlacement = (work, heldFrame, heldGlassPressAnchors(from: layer, to: group, now: now))
         scheduleGlassPlacement(max(0, motion.start - clock()), work)
+    }
+
+    private static func movedGlassFrame(_ member: LoomHostedGlassSlot) -> CGRect? {
+        guard let ghost = member.placedLayers.first, let presentation = ghost.presentation() else { return nil }
+        let visible = LoomGlassPlacementGeometry.frame(presentation)
+        return visible == LoomGlassPlacementGeometry.frame(ghost) ? nil : visible
     }
 
     private func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole {
@@ -730,7 +726,7 @@ extension Renderer {
     }
 
     private func heldGlassPressAnchors(from member: CALayer, to group: CALayer, now: CFTimeInterval) -> [ObjectIdentifier: CGPoint] {
-        var path: [(layer: CALayer, anchorDelta: CGPoint, originDelta: CGPoint)] = []
+        var path: [(layer: CALayer, shift: LoomGlassMemberPress.Shift)] = []
         var current: CALayer? = member
         while let layer = current, layer !== group {
             let model = LoomGlassPlacementGeometry(layer)
@@ -742,24 +738,14 @@ extension Renderer {
                 guard let motion = LoomGlassPlacementMotion(animation, geometry: geometry, on: layer, now: now, justInstalled: fresh) else { continue }
                 held.sample(geometry, on: layer, startsLater: fresh || now <= motion.start)
             }
-            path.append((layer, CGPoint(x: held.position.x - model.position.x, y: held.position.y - model.position.y),
-                         CGPoint(x: held.origin.x - model.origin.x - (held.bounds.minX - model.bounds.minX),
-                                 y: held.origin.y - model.origin.y - (held.bounds.minY - model.bounds.minY))))
+            path.append((layer, LoomGlassMemberPress.Shift(from: model.frameValue, to: held.frameValue)))
             current = layer.superlayer
         }
-        var anchors: [ObjectIdentifier: CGPoint] = [:]
-        var delta = CGPoint.zero
-        for entry in path.reversed() {
-            if let element = (entry.layer as? LoomLayer)?.owner,
-               element.style.pressScale != 1 || LoomGlassTouch.isInteractive(element),
-               let anchor = Self.glassPressAnchor(of: entry.layer, in: group) {
-                anchors[ObjectIdentifier(entry.layer)] = CGPoint(x: anchor.x + delta.x + entry.anchorDelta.x,
-                                                                  y: anchor.y + delta.y + entry.anchorDelta.y)
-            }
-            delta.x += entry.originDelta.x
-            delta.y += entry.originDelta.y
+        return LoomGlassMemberPress.anchors(path) { layer in
+            guard let element = (layer as? LoomLayer)?.owner, element.style.pressScale != 1 || LoomGlassTouch.isInteractive(element),
+                  let anchor = Self.glassPressAnchor(of: layer, in: group) else { return nil }
+            return (ObjectIdentifier(layer), anchor)
         }
-        return anchors
     }
 
     static func pressGlassMembers(of layer: CALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
@@ -780,8 +766,9 @@ extension Renderer {
                     anchor = modelAnchor
                     frame = member.placed
                 }
-                target.m41 += (target.m11 - 1) * (frame.midX - anchor.x)
-                target.m42 += (target.m22 - 1) * (frame.midY - anchor.y)
+                let offset = LoomGlassMemberPress.offset(of: frame, around: anchor, scaleX: target.m11, scaleY: target.m22)
+                target.m41 += offset.x
+                target.m42 += offset.y
             }
             guard !CATransform3DEqualToTransform(member.pressTransform ?? CATransform3DIdentity, target) else { continue }
             member.pressTransform = released ? nil : target
