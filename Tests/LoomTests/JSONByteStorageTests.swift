@@ -13,7 +13,7 @@ final class JSONByteStorageTests: XCTestCase {
         let runtime = LoomRuntime(document: document)
         let text = "\u{feff}" + #"[{"label":"Café \ud83d\udce8\n","id":9223372036854775807,"scaled":1.50e2,"fraction":0.125,"states":[true,null,false]}]"#
         let expected: Value = .list([.record([
-            "label": .string("Café 📨\n"), "id": .int(.max), "scaled": .int(150), "fraction": .double(0.125),
+            "label": .string("Café 📨\n"), "id": .double(9_223_372_036_854_775_807), "scaled": .int(150), "fraction": .double(0.125),
             "states": .list([.bool(true), .null, .bool(false)])
         ])])
         XCTAssertTrue(runtime.handle("parse", [.string(text)]))

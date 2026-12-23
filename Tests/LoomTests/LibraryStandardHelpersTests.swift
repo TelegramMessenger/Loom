@@ -226,7 +226,8 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("text.number", [.string("")]), .null)
         XCTAssertEqual(libs.callPure("text.number", [.string("1,234")]), .int(1234))
         XCTAssertEqual(libs.callPure("text.number", [.string("00042")]), .int(42))
-        XCTAssertEqual(libs.callPure("text.number", [.string("12345678901234567899")]), .int(123_456_789_012_345_678))
+        XCTAssertEqual(libs.callPure("text.number", [.string("12345678901234567899")]), .double(123_456_789_012_345_678))
+        XCTAssertEqual(libs.callPure("text.number", [.string("9,007,199,254,740,991")]), .int(9_007_199_254_740_991))
         XCTAssertEqual(libs.callPure("text.number", [.string("5\u{0301}78")]), .int(78))
         XCTAssertEqual(libs.callPure("text.number", [.string("١٢٣")]), .null)
 

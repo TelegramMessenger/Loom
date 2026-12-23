@@ -78,7 +78,7 @@ struct KS {
     var asInt: Int? {
         switch tag {
         case KS.tInt: return i
-        case KS.tDouble: return d.isFinite && Swift.abs(d) < 9.2e18 ? Int(d) : nil
+        case KS.tDouble: return d.isFinite ? Value.exactInt(d.rounded(.towardZero)) : nil
         case KS.tBool: return bits != 0 ? 1 : 0
         default: return nil
         }
@@ -1297,8 +1297,7 @@ final class Kernel {
             let hi = n > 1 ? (a1.asInt ?? 0) : (a0.asInt ?? 0)
             var count = 0
             if hi > lo {
-                let span = hi.subtractingReportingOverflow(lo)
-                count = span.overflow ? VM.collectionLimit : Swift.min(span.partialValue, VM.collectionLimit)
+                count = Value.subtracting(hi, lo).map { Swift.min($0, VM.collectionLimit) } ?? VM.collectionLimit
             }
             st += count >> 4
             s[d] = .int(lo)
@@ -1433,8 +1432,8 @@ final class Kernel {
 enum KMath {
     @inline(__always)
     static func toInt(_ d: Double) -> KS {
-        guard d.isFinite, Swift.abs(d) < 9.2e18 else { return .double(d) }
-        return .int(Int(d))
+        guard d.isFinite, let i = Value.exactInt(d.rounded(.towardZero)) else { return .double(d) }
+        return .int(i)
     }
 
     @inline(__always)
@@ -1442,7 +1441,7 @@ enum KMath {
         if case let .record(r) = x {
             let c = cache
             if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
-                let i = Int(UInt32(truncatingIfNeeded: c))
+                let i = (Int(exactly: UInt32(truncatingIfNeeded: c)) ?? Int.max)
                 return i < r.values.count ? r.values[i] : .null
             }
         }
@@ -1454,7 +1453,7 @@ enum KMath {
         if case let .record(r) = x {
             let c = cache
             if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
-                let i = Int(UInt32(truncatingIfNeeded: c))
+                let i = (Int(exactly: UInt32(truncatingIfNeeded: c)) ?? Int.max)
                 guard i < r.values.count else { return .null }
                 switch r.values[i] {
                 case let .double(y): return .double(y)
@@ -1524,8 +1523,8 @@ enum KMath {
         let k = KS.pair(a, b)
         if k == KS.dd { return .double(a.d + b.d) }
         if k == KS.ii {
-            let (r, o) = a.i.addingReportingOverflow(b.i)
-            return o ? .double(Double(a.i) + Double(b.i)) : .int(r)
+            if let r = Value.adding(a.i, b.i) { return .int(r) }
+            return .double(Double(a.i) + Double(b.i))
         }
         if mixed(a, b) { return .double(real(a) + real(b)) }
         return slow(.add, a, b)
@@ -1536,8 +1535,8 @@ enum KMath {
         let k = KS.pair(a, b)
         if k == KS.dd { return .double(a.d - b.d) }
         if k == KS.ii {
-            let (r, o) = a.i.subtractingReportingOverflow(b.i)
-            return o ? .double(Double(a.i) - Double(b.i)) : .int(r)
+            if let r = Value.subtracting(a.i, b.i) { return .int(r) }
+            return .double(Double(a.i) - Double(b.i))
         }
         if mixed(a, b) { return .double(real(a) - real(b)) }
         return slow(.sub, a, b)
@@ -1554,8 +1553,8 @@ enum KMath {
         let k = KS.pair(a, b)
         if k == KS.dd { return .double(a.d * b.d) }
         if k == KS.ii {
-            let (r, o) = a.i.multipliedReportingOverflow(by: b.i)
-            return o ? .double(Double(a.i) * Double(b.i)) : .int(r)
+            if let r = Value.multiplying(a.i, b.i) { return .int(r) }
+            return .double(Double(a.i) * Double(b.i))
         }
         if mixed(a, b) { return .double(real(a) * real(b)) }
         return slow(.mul, a, b)
@@ -1663,15 +1662,13 @@ extension VM {
         var result = 1, factor = base, remaining = exponent
         while true {
             if remaining & 1 == 1 {
-                let product = result.multipliedReportingOverflow(by: factor)
-                if product.overflow { return nil }
-                result = product.partialValue
+                guard let product = Value.multiplying(result, factor) else { return nil }
+                result = product
             }
             remaining >>= 1
             if remaining == 0 { return result }
-            let square = factor.multipliedReportingOverflow(by: factor)
-            if square.overflow { return nil }
-            factor = square.partialValue
+            guard let square = Value.multiplying(factor, factor) else { return nil }
+            factor = square
         }
     }
 

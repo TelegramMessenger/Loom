@@ -299,7 +299,7 @@ final class SourceRestartTests: XCTestCase {
         _ = r.flush()
         host.ticks.last?(1.0 / 60)
         _ = r.flush()
-        XCTAssertEqual(r.value(of: "ms"), .int(Int.max))
+        XCTAssertEqual(r.value(of: "ms"), .double(1e20))
 
         XCTAssertTrue(r.handle("inf"))
         _ = r.flush()
@@ -319,8 +319,8 @@ final class SourceRestartTests: XCTestCase {
         import time
         state on = true
         state t = 0 from time.tick(33, 0, 0, on)
-        on bumpMax() { t = parseInt("9223372036854775807"); on = false }
-        on bumpNearMax() { t = parseInt("9223372036854775806"); on = false }
+        on bumpMax() { t = parseInt("9007199254740991"); on = false }
+        on bumpNearMax() { t = parseInt("9007199254740990"); on = false }
         on resume() { on = true }
         Text("\\(t)")
         """, libraries: .standard, trust: .untrusted)
@@ -332,7 +332,7 @@ final class SourceRestartTests: XCTestCase {
         _ = r.flush()
         clock.tickUnaligned()
         _ = r.flush()
-        XCTAssertEqual(r.value(of: "t"), .int(Int.max))
+        XCTAssertEqual(r.value(of: "t"), .int(Value.maxExactInt))
         XCTAssertTrue(clock.entries.allSatisfy(\.cancelled))
 
         XCTAssertTrue(r.handle("bumpNearMax"))
@@ -341,7 +341,7 @@ final class SourceRestartTests: XCTestCase {
         _ = r.flush()
         clock.tickUnaligned()
         _ = r.flush()
-        XCTAssertEqual(r.value(of: "t"), .int(Int.max))
+        XCTAssertEqual(r.value(of: "t"), .int(Value.maxExactInt))
         XCTAssertTrue(clock.entries.allSatisfy(\.cancelled))
         r.stopSources()
     }

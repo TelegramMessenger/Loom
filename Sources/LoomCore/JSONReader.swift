@@ -249,8 +249,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
             exponent = min(exponent, 100_000) * (negExponent ? -1 : 1)
         }
         if fraction == 0, !hasExponent, whole <= 19 {
-            if negative, magnitude == UInt64(Int.max) + 1 { return .int(Int.min) }
-            if let integer = Int(exactly: magnitude) { return .int(negative ? -integer : integer) }
+            if let integer = Value.exactInt(magnitude) { return .int(negative ? -integer : integer) }
         }
         let token = String(decoding: bytes[start..<cursor], as: UTF8.self)
         guard let scalar = Double(token), scalar.isFinite else { throw Failure.invalid }
@@ -283,8 +282,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
             guard !overflow else { return nil }
             magnitude = scaled
         }
-        if negative, magnitude == UInt64(Int.max) + 1 { return Int.min }
-        guard let value = Int(exactly: magnitude) else { return nil }
+        guard let value = Value.exactInt(magnitude) else { return nil }
         return negative ? -value : value
     }
 }

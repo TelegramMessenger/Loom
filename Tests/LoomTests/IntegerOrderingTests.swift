@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -21,8 +22,9 @@ final class IntegerOrderingTests: XCTestCase {
         let expression = Expr(code: [.slot(0), .slot(1), .call(.pow, 2)])
         let kernel = try XCTUnwrap(Kernel.build(0, [expression]))
         let cases: [(Int, Int, Value)] = [
-            (10, 18, .int(1_000_000_000_000_000_000)), (3, 39, .int(4_052_555_153_018_976_267)), (-3, 39, .int(-4_052_555_153_018_976_267)),
-            (2, 62, .int(1 << 62)), (-2, 63, .int(.min)), (2, 63, .double(9_223_372_036_854_775_808)), (.min, 1, .int(.min)),
+            (10, 15, .int(1_000_000_000_000_000)), (10, 18, .double(1e18)), (3, 33, .int(5_559_060_566_555_523)), (-3, 33, .int(-5_559_060_566_555_523)),
+            (3, 34, .double(Foundation.pow(3, 34))), (3, 39, .double(Foundation.pow(3, 39))), (2, 52, .int(1 << 52)), (2, 53, .double(9_007_199_254_740_992)),
+            (-2, 53, .double(-9_007_199_254_740_992)), (2, 63, .double(9_223_372_036_854_775_808)), (-Value.maxExactInt, 1, .int(-Value.maxExactInt)),
             (0, 0, .int(1)), (1, .max, .int(1)), (-1, .max, .int(-1)), (0, .max, .int(0)), (2, -1, .double(0.5)), (0, -1, .null)
         ]
         for (base, exponent, expected) in cases {

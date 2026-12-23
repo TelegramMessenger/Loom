@@ -240,7 +240,7 @@ public class LoomFieldSite: Hashable {
     public func read(_ r: LoomRecord) -> Value {
         let c = cache
         if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
-            let i = Int(UInt32(truncatingIfNeeded: c))
+            let i = (Int(exactly: UInt32(truncatingIfNeeded: c)) ?? Int.max)
             return i < r.values.count ? r.values[i] : .null
         }
         return miss(r)
@@ -250,7 +250,7 @@ public class LoomFieldSite: Hashable {
     func read(value: Value) -> Value? {
         let c = cache
         guard let id = value.recordShapeID else { return nil }
-        if UInt32(truncatingIfNeeded: c >> 32) == id { return value.recordField(Int(UInt32(truncatingIfNeeded: c))) }
+        if UInt32(truncatingIfNeeded: c >> 32) == id { return value.recordField((Int(exactly: UInt32(truncatingIfNeeded: c)) ?? Int.max)) }
         guard case let .record(r) = value else { return nil }
         return miss(r)
     }

@@ -369,11 +369,16 @@ final class FormatBuiltinTests: XCTestCase {
             let places = generator.next(10)
             let expected = reference(value, decimal: ".", grouping: ",", maxFraction: places)
             let shown = integerIsDust(value, places) ? 9 : places
-            XCTAssertEqual(try eval("formatUnits(parseInt(\"\(value)\"), 9, \(shown))", locale: "en_US").asString, expected, "\(value) \(places)")
+            if value.magnitude <= 9_007_199_254_740_991 {
+                XCTAssertEqual(try eval("formatUnits(parseInt(\"\(value)\"), 9, \(shown))", locale: "en_US").asString, expected, "\(value) \(places)")
+            } else {
+                XCTAssertEqual(try eval("parseInt(\"\(value)\")"), .null, "\(value)")
+            }
             XCTAssertEqual(try eval("formatUnits(\"\(value)\", 9, \(shown), 0, \".\", \",\")").asString, expected, "\(value) \(places)")
         }
-        XCTAssertEqual(try eval("formatUnits(parseInt(\"1234567890123456789\"), 9, 2)", locale: "en_US"), .string("1,234,567,890.12"))
-        XCTAssertEqual(try eval("formatUnits(parseInt(\"9223372036854775807\"), 9)", locale: "en_US"), .string("9,223,372,036.854775807"))
+        XCTAssertEqual(try eval("formatUnits(\"1234567890123456789\", 9, 2)", locale: "en_US"), .string("1,234,567,890.12"))
+        XCTAssertEqual(try eval("formatUnits(\"9223372036854775807\", 9)", locale: "en_US"), .string("9,223,372,036.854775807"))
+        XCTAssertEqual(try eval("formatUnits(parseInt(\"9007199254740991\"), 9)", locale: "en_US"), .string("9,007,199.254740991"))
         XCTAssertEqual(try eval("formatUnits(\"123456789012345678901234567890\", 9, 3)", locale: "en_US"), .string("123,456,789,012,345,678,901.234"))
         XCTAssertEqual(try eval("formatUnits(1500000000, 9, 9, 2)", locale: "en_US"), .string("1.50"))
         XCTAssertEqual(try eval("formatUnits(1234567890, 9, 2, 9)", locale: "en_US"), .string("1.23"))
@@ -389,8 +394,9 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(try eval("formatUnits(nil, 2)"), .null)
         XCTAssertEqual(try eval("formatUnits(1, 31)"), .null)
         XCTAssertEqual(try eval("formatUnits(1.5, 2)"), .null)
-        XCTAssertEqual(try eval("str(parseInt(\"1234567890123456789\"))"), .string("1234567890123456789"))
-        XCTAssertEqual(try eval("(parseInt(\"1234567890123456789\") % 1000000000)"), .int(123_456_789))
+        XCTAssertEqual(try eval("parseInt(\"1234567890123456789\")"), .null)
+        XCTAssertEqual(try eval("str(parseInt(\"9007199254740991\"))"), .string("9007199254740991"))
+        XCTAssertEqual(try eval("(parseInt(\"9007199254740991\") % 1000000000)"), .int(254_740_991))
     }
 
     private func integerIsDust(_ value: Int64, _ places: Int) -> Bool {

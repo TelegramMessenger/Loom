@@ -151,7 +151,7 @@ VStack { Text(format.bytes(cacheSize)); Button("Clear") { emit("clear") } }
   `&&`, `||`, `??` and `?:` evaluate the right side or the branch only when it decides the result: `a && b` is `a` when `a` is falsy (`nil`, `false`, `0`, `""`, an empty list or record) and `b` otherwise, `a || b` is `a` when `a` is truthy and `b` otherwise, and `a ?? b` is `a` unless it is `nil`.
   Put the cheap test first: in `ready && expensive(rows)` the call runs only while `ready` holds, and the expression still updates when `ready` changes.
 - **Numbers** need no casts: there is no `Double(x)` or `Int(x)`. `7 / 2` is `3.5`; whole results print without a fraction (`40.0` prints as `40`). Use `floor`, `round` or `fixed(n, 0)` for whole numbers and `parseInt` or `parseDouble` for strings.
-  Numeric comparisons and collection ordering preserve the distinction between adjacent integers beyond the precision of a double, including when a double is compared to an integer.
+  Integers are exact within ±(2^53 − 1) (±9,007,199,254,740,991, the integers a double holds exactly) on every host, Mac and browser alike. A `+`, `-`, `*`, `sum` or `pow` whose result leaves that range gives a `double`; a JSON number or an integer literal beyond it is a `double`, and `parseInt` of one is `nil`. A host passes larger ids and amounts as strings. Numeric comparisons and collection ordering compare an integer and a double exactly.
 - **Records** with the same keys compare and hash by value; keys, `count`, iteration and the text form are in key order. Keep the rows of one list on one key set.
 - Built-in functions are in the `stdlib` topic.
 

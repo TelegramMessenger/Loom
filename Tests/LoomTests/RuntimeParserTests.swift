@@ -21,10 +21,10 @@ final class RuntimeParserTests: XCTestCase {
     }
 
     func testJSONKeepsExactIntegersAndDecodesUnicode() {
-        let json = #"{"n":9223372036854775807.0,"values":[-9.223372036854775808e18,1e-9,1.0002e4],"value":"A\u0000\uD83D\uDE42\\\t"}"#
+        let json = #"{"n":9007199254740991.0,"big":9223372036854775807.0,"values":[-9.007199254740991e15,-9.223372036854775808e18,1e-9,1.0002e4],"value":"A\u0000\uD83D\uDE42\\\t"}"#
         let expected = Value.record([
-            "n": .int(Int.max),
-            "values": .list([.int(Int.min), .double(1e-9), .int(10002)]),
+            "n": .int(9_007_199_254_740_991), "big": .double(9_223_372_036_854_775_807.0),
+            "values": .list([.int(-9_007_199_254_740_991), .double(-9.223372036854775808e18), .double(1e-9), .int(10002)]),
             "value": .string("A\0🙂\\\t")
         ])
         XCTAssertEqual(LoomJSON.parse(json), expected)
@@ -33,11 +33,13 @@ final class RuntimeParserTests: XCTestCase {
     }
 
     func testJSONIntegerTokensAtTheNativeRangeAndInDecimalForms() {
-        for token in ["0", "-0", "-9", "42", "1234567890123456789", "-9223372036854775808", "9223372036854775807",
+        for token in ["0", "-0", "-9", "42", "9007199254740991", "-9007199254740991", "9007199254740992", "-9007199254740992",
+                      "1234567890123456789", "-9223372036854775808", "9223372036854775807",
                       "-9223372036854775809", "9223372036854775808", "18446744073709551615", "18446744073709551616", "1.25", "10e-3"] {
-            XCTAssertEqual(LoomJSON.parse(token), Int(token).map(Value.int) ?? Double(token).map(Value.double), token)
+            XCTAssertEqual(LoomJSON.parse(token), Int(token).flatMap(Value.exactInt).map(Value.int) ?? Double(token).map(Value.double), token)
         }
-        XCTAssertEqual(LoomJSON.parse("18446744073709551610e-1"), .int(1_844_674_407_370_955_161))
+        XCTAssertEqual(LoomJSON.parse("90071992547409910e-1"), .int(9_007_199_254_740_991))
+        XCTAssertEqual(LoomJSON.parse("18446744073709551610e-1"), .double(1_844_674_407_370_955_161))
         XCTAssertEqual(LoomJSON.parse("-0.0e-5"), .int(0))
     }
 
