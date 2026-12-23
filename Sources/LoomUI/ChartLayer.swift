@@ -1005,12 +1005,11 @@ final class ChartLayer: LoomLayer {
         if type == .pie {
             hoverLineLayer?.isHidden = true
             for b in bulletLayers { b.isHidden = true }
-            guard let sliceIdx = hoveredPieSlice, cachedPieSlices.indices.contains(sliceIdx) else {
+            guard let target = ChartTooltipTarget(slice: hoveredPieSlice, in: cachedPieSlices, plotRect: pr) else {
                 tooltipLayer?.isHidden = true
                 return
             }
-            let slice = cachedPieSlices[sliceIdx]
-            renderTooltip(index: slice.seriesIndex, pieSum: slice.sum, anchorX: pr.width / 4, plotRect: pr)
+            renderTooltip(target, plotRect: pr)
             return
         }
 
@@ -1055,7 +1054,7 @@ final class ChartLayer: LoomLayer {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        renderTooltip(index: overlay.hoveredIndex, anchorX: pr.minX + overlay.x, plotRect: pr)
+        renderTooltip(ChartTooltipTarget(overlay, plotRect: pr), plotRect: pr)
     }
 
     private func makeHoverLine(plotRect: CGRect) -> CALayer {
@@ -1072,11 +1071,11 @@ final class ChartLayer: LoomLayer {
         return line
     }
 
-    private func renderTooltip(index: Int, pieSum: Double = 0, anchorX: CGFloat, plotRect pr: CGRect) {
+    private func renderTooltip(_ target: ChartTooltipTarget, plotRect pr: CGRect) {
         let scale = max(1, contentsScale)
         let tKey = TooltipKey(
-            index: index,
-            pieSum: pieSum,
+            index: target.index,
+            pieSum: target.pieSum,
             type: effectiveType,
             zoomable: options.zoomable || (effectiveType == .percent && options.zoomToPie),
             zoomed: isEffectivelyZoomed,
@@ -1108,8 +1107,7 @@ final class ChartLayer: LoomLayer {
         }
         tip.isHidden = tip.contents == nil
         guard !tip.isHidden else { return }
-        let x = ChartTooltipLayout.originX(anchor: anchorX, width: size.width, containerWidth: bounds.width)
-        tip.frame = CGRect(x: floor(x * scale) / scale, y: pr.minY + 5, width: size.width, height: size.height)
+        tip.frame = target.frame(size: size, plotRect: pr, containerWidth: bounds.width, scale: scale)
     }
 
     private func drawTooltipBitmap(_ key: TooltipKey) -> (image: CGImage, size: CGSize)? {
@@ -1120,16 +1118,10 @@ final class ChartLayer: LoomLayer {
         let isGlass = options.style.isGlass
         let rowFont = ChartTextCache.font(size: 12, weight: .regular)
         let valueFont = isGlass ? LoomFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold) : ChartTextCache.font(size: 12, weight: .bold)
-        let rowColor = isGlass ? palette.text.copy(alpha: 0.75) ?? palette.text : palette.secondary
-        let titleColor = isGlass ? palette.text : palette.secondary
-
-        func valueWidth(_ text: String) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: valueFont]).width)
+        let drawing = ChartTooltipDrawing(content, glass: isGlass) { text, bold in
+            bold ? ceil((text as NSString).size(withAttributes: [.font: valueFont]).width) : ChartTextCache.measureWidth(text, size: 12, weight: .regular)
         }
-        let valueWidths = content.rows.map { valueWidth($0.value) }
-        let layout = ChartTooltipLayout(content, glass: isGlass, titleWidth: valueWidth(content.title),
-                                        labelWidths: content.rows.map { ChartTextCache.measureWidth($0.label, size: 12, weight: .regular) },
-                                        valueWidths: valueWidths)
+        let layout = drawing.layout
         let width = layout.size.width
         let height = layout.size.height
 
@@ -1150,34 +1142,21 @@ final class ChartLayer: LoomLayer {
         ctx.addPath(bgPath)
         ctx.strokePath()
 
-        func drawText(_ s: String, font: LoomFont, color: CGColor, x: CGFloat, y: CGFloat) {
-            ChartTextCache.draw(s, font: font, color: color, in: ctx, at: CGPoint(x: x, y: y))
-        }
-
-        let titleBaseline = layout.titleY + ChartTooltipLayout.baseline
-        if !content.title.isEmpty {
-            drawText(content.title, font: valueFont, color: titleColor, x: layout.titleX, y: titleBaseline)
-        }
-        if content.showsArrow {
-            drawText("›", font: valueFont, color: palette.secondary, x: layout.arrowX, y: titleBaseline)
-        }
-        for (index, row) in content.rows.enumerated() {
-            let y = layout.rowY(index)
-            let baseline = y + ChartTooltipLayout.baseline
-            let color: CGColor
-            switch row.tone {
-            case let .series(series): color = palette.seriesColor(data.series[series], index: series, theme: theme)
-            case .text: color = palette.text
+        func color(_ ink: ChartTooltipDrawing.Ink) -> CGColor {
+            switch ink {
+            case .text: return palette.text
+            case .softText: return palette.text.copy(alpha: 0.75) ?? palette.text
+            case .secondary: return palette.secondary
+            case let .series(series): return palette.seriesColor(data.series[series], index: series, theme: theme)
             }
-            if !row.share.isEmpty {
-                drawText(row.share, font: valueFont, color: rowColor, x: layout.shareTrailing - valueWidth(row.share), y: baseline)
+        }
+        for mark in drawing.marks {
+            switch mark {
+            case let .text(text, bold, ink, baseline):
+                ChartTextCache.draw(text, font: bold ? valueFont : rowFont, color: color(ink), in: ctx, at: baseline)
+            case let .currency(currency, ink, origin):
+                ChartTextCache.drawCurrencyIcon(currency, in: ctx, origin: origin, color: color(ink))
             }
-            drawText(row.label, font: rowFont, color: rowColor, x: layout.labelX, y: baseline)
-            let valueX = layout.valueTrailing - valueWidths[index]
-            if !row.currency.isEmpty {
-                ChartTextCache.drawCurrencyIcon(row.currency, in: ctx, origin: CGPoint(x: valueX - ChartTooltipLayout.currencyAdvance, y: y + 4), color: color)
-            }
-            drawText(row.value, font: valueFont, color: color, x: valueX, y: baseline)
         }
         guard let image = bitmap.makeImage() else { return nil }
         return (image, layout.size)
