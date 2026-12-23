@@ -18,65 +18,36 @@ final class LoomPassTexturePool {
     static let byteLimit = 64 << 20
     static let idleLimit = 16 << 20
     private let lock = NSLock()
-    private var idle: [MTLTexture] = []
-    private(set) var bytes = 0
-    private var idleBytes = 0
-    private(set) var created = 0
+    private var model = LoomTexturePoolModel<MTLTexture>(byteLimit: LoomPassTexturePool.byteLimit, idleLimit: LoomPassTexturePool.idleLimit)
 
-    static func cost(_ t: MTLTexture) -> Int { t.width * t.height * 4 }
-
-    var idleCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return idle.count
-    }
+    var bytes: Int { locked { $0.bytes } }
+    var created: Int { locked { $0.created } }
+    var idleCount: Int { locked { $0.idleCount } }
 
     func acquire(width: Int, height: Int, device: MTLDevice) -> MTLTexture? {
-        guard width > 0, height > 0, width <= 8192, height <= 8192 else { return nil }
-        lock.lock()
-        defer { lock.unlock() }
-        if let i = idle.firstIndex(where: { $0.width == width && $0.height == height }) {
-            let t = idle.remove(at: i)
-            idleBytes -= Self.cost(t)
-            return t
+        locked {
+            $0.acquire(width: width, height: height) {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+                d.usage = [.renderTarget, .shaderRead]
+                d.storageMode = .private
+                return device.makeTexture(descriptor: d)
+            }
         }
-        let cost = width * height * 4
-        while bytes + cost > Self.byteLimit, !idle.isEmpty {
-            let t = idle.removeFirst()
-            bytes -= Self.cost(t)
-            idleBytes -= Self.cost(t)
-        }
-        guard bytes + cost <= Self.byteLimit else { return nil }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .private
-        guard let t = device.makeTexture(descriptor: d) else { return nil }
-        bytes += cost
-        created += 1
-        return t
     }
 
     func release(_ textures: [MTLTexture]) {
         guard !textures.isEmpty else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        for t in textures {
-            idle.append(t)
-            idleBytes += Self.cost(t)
-        }
-        while idleBytes > Self.idleLimit, !idle.isEmpty {
-            let t = idle.removeFirst()
-            bytes -= Self.cost(t)
-            idleBytes -= Self.cost(t)
-        }
+        locked { $0.release(textures.map { ($0, $0.width, $0.height) }) }
     }
 
     func drain() {
+        locked { $0.drain() }
+    }
+
+    private func locked<T>(_ body: (inout LoomTexturePoolModel<MTLTexture>) -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
-        for t in idle { bytes -= Self.cost(t) }
-        idle.removeAll()
-        idleBytes = 0
+        return body(&model)
     }
 }
 
