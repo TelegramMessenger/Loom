@@ -30,6 +30,7 @@ final class Painter {
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
+    let bar = ScrollBar()
     let swipes: RowSwipes
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private(set) var wake: Double?
@@ -1053,19 +1054,12 @@ final class Painter {
         }
     }
 
-    static func scrollIndicator(_ e: Element) -> CGRect? {
-        guard e.kind == .scroll, e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
-        let insets = e.styleScrollerInsets
-        let top = max(0, insets?.top ?? 0)
-        let track = e.frame.height - top - max(0, insets?.bottom ?? 0)
-        guard track > 4 else { return nil }
-        let height = min(track - 4, max(24, track * e.frame.height / e.contentSize.height))
-        let progress = min(1, max(0, e.scrollOffset.y / e.maxScrollOffset))
-        let y = top + 2 + (track - 4 - height) * progress
-        return CGRect(x: e.frame.width - 8, y: y, width: 6, height: height)
-    }
+    static func scrollIndicator(_ e: Element) -> CGRect? { ScrollBar.Track(e)?.knob }
 
     private func scroller(_ e: Element, _ c: Canvas) {
+        if bar.shown === e, let knob = Self.scrollIndicator(e) {
+            return c.fill(CGRect(x: knob.minX - 2, y: knob.minY, width: knob.width + 2, height: knob.height), Radii(4), palette.ink(.token("text"), "text").faded(0.35))
+        }
         guard let scrolled, scrolled.element === e else { return }
         let age = time - scrolled.at
         guard age < 1.2, let rect = Self.scrollIndicator(e) else { return }
