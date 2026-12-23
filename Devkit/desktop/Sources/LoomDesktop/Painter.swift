@@ -1288,11 +1288,9 @@ final class Painter {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         block.forEachImageRect(placed.content.marks, origin: { line in
             CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
-        }) { name, rect, shown, height in
-            var c = c
-            c.alpha *= shown
-            let height: Double = height ?? min(rect.width, rect.height * 1.25)
-            picture(name, c, CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
+        }) { name, rect, mark in
+            let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
+            picture(name, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
         }
     }
 
