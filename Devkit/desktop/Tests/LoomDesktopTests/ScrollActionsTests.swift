@@ -212,4 +212,105 @@ final class ScrollActionsTests: XCTestCase {
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(strip.scrollOffset.x, 0)
     }
+
+    func testNestedScrollContainersAnchorAndReveal() throws {
+        let screen = try open("""
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Rect().frame(width: 180, height: 150)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        Rect().frame(width: 150, height: 40)
+                        Rect().frame(width: 60, height: 40).id("cell")
+                        Rect().frame(width: 390, height: 40)
+                    }
+                }.frame(width: 180, height: 40).id("strip")
+                Rect().frame(width: 180, height: 400)
+            }
+        }.fillWidth().fillHeight().id("outer")
+        on centerCell() { scroll.to("cell", "center", false) }
+        on revealCell() { scroll.reveal("cell", 10, false) }
+        """)
+        let outer = try XCTUnwrap(find(screen, "outer"))
+        let strip = try XCTUnwrap(find(screen, "strip"))
+        outer.scrollOffset.y = 40
+        XCTAssertTrue(screen.runtime.handle("centerCell", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(strip.scrollOffset.x, 90, accuracy: 1)
+        XCTAssertEqual(outer.scrollOffset.y, 40, accuracy: 1)
+        XCTAssertTrue(screen.runtime.handle("revealCell", []))
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(outer.scrollOffset.y, 140, accuracy: 1)
+        XCTAssertEqual(strip.scrollOffset.x, 90, accuracy: 1)
+
+        let nested = try open("""
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 120)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Rect().frame(height: 200)
+                        Rect().frame(height: 20).id("innerTarget")
+                        Rect().frame(height: 200)
+                    }
+                }.frame(height: 80).id("inner")
+                Rect().frame(height: 300)
+            }
+        }.fillWidth().fillHeight().id("outer")
+        on moveInner() { scroll.to("innerTarget", "top", false, 5) }
+        """)
+        let outerVertical = try XCTUnwrap(find(nested, "outer"))
+        let innerVertical = try XCTUnwrap(find(nested, "inner"))
+        outerVertical.scrollOffset.y = 60
+        XCTAssertTrue(nested.runtime.handle("moveInner", []))
+        nested.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(innerVertical.scrollOffset.y, 205, accuracy: 1)
+        XCTAssertEqual(outerVertical.scrollOffset.y, 60, accuracy: 1)
+    }
+
+    func testHorizontalRightToLeftAnchorsAndOffsets() throws {
+        let screen = try open("""
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                Rect().frame(width: 200, height: 30)
+                Rect().frame(width: 100, height: 30).id("item")
+                Rect().frame(width: 300, height: 30)
+            }
+        }.frame(width: 180, height: 30).id("strip")
+        on toEnd() { scroll.to("strip", "end", false) }
+        on toStart() { scroll.to("strip", "start", false) }
+        on step() { scroll.by("strip", 50, false) }
+        on itemEnd() { scroll.to("item", "end", false) }
+        """, rtl: true)
+        let strip = try XCTUnwrap(find(screen, "strip"))
+        XCTAssertTrue(screen.runtime.handle("toEnd", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(strip.scrollOffset.x, 0, accuracy: 1)
+        XCTAssertTrue(screen.runtime.handle("toStart", []))
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(strip.scrollOffset.x, 420, accuracy: 1)
+        XCTAssertTrue(screen.runtime.handle("step", []))
+        screen.frame(size, scale: 1, time: 3)
+        XCTAssertEqual(strip.scrollOffset.x, 370, accuracy: 1)
+        XCTAssertTrue(screen.runtime.handle("itemEnd", []))
+        screen.frame(size, scale: 1, time: 4)
+        XCTAssertEqual(strip.scrollOffset.x, 300, accuracy: 1)
+    }
+
+    func testScrollToUsesLayoutCoordinatesDespiteVisualTransforms() throws {
+        let screen = try open("""
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 200)
+                Rect().frame(height: 20).offset(y: 60).scale(0.5).id("target")
+                Rect().frame(height: 300)
+            }
+        }.id("list")
+        on go() { scroll.to("target", "top", false) }
+        """)
+        let list = try XCTUnwrap(find(screen, "list"))
+        XCTAssertTrue(screen.runtime.handle("go", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(list.scrollOffset.y, 200, accuracy: 1)
+    }
 }

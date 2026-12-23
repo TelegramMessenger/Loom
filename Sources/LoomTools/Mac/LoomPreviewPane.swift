@@ -9,40 +9,24 @@ public protocol LoomConsentSubject: AnyObject {
 
 extension LoomEditorView: LoomConsentSubject {}
 
-public struct LoomPreviewStateSlot: Equatable {
-    public let name: String
-    public let value: String
-}
-
-public struct LoomPreviewEvent: Equatable {
-    public let time: Date
-    public let name: String
-    public let arguments: String
-}
-
-public struct LoomPreviewTreeRow: Equatable {
-    public let index: Int
-    public let depth: Int
-    public let kind: String
-    public let identifier: String
-    public let frame: CGRect
-    public let layers: Int
-    public let flags: String
-}
+extension LoomCompilation.Failure: LoomPreviewCompilationFailure {}
 
 public final class LoomPreviewPane: NSView, LoomConsentSubject {
     public private(set) var configuration: LoomEditorConfiguration
     public private(set) var preview: LoomView?
-    public private(set) var error: String?
-    public private(set) var blocked: (title: String, detail: String)?
-    public private(set) var events: [LoomPreviewEvent] = []
+    public var error: String? { session.error }
+    public var blocked: (title: String, detail: String)? { session.blocked }
+    private let eventLog = LoomPreviewEventLog()
+    public var events: [LoomPreviewEvent] { eventLog.events }
     public var onChange: (() -> Void)?
-    public var maxEvents = 200
+    public var maxEvents: Int {
+        get { eventLog.maxEvents }
+        set { eventLog.maxEvents = newValue }
+    }
     public var maxTreeRows = 400
 
     private let canvas = PreviewCanvas()
-    private var compilation: EditorCompilation?
-    private var blockedCompilation: EditorCompilation?
+    private var session: LoomPreviewSessionState<EditorCompilation>
     private var revision = 0
     private var pendingCompile: DispatchWorkItem?
     private var pendingNotify = false
@@ -58,6 +42,7 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
 
     public init(configuration: LoomEditorConfiguration, frame: NSRect = NSRect(x: 0, y: 0, width: 480, height: 600)) {
         self.configuration = configuration
+        self.session = LoomPreviewSessionState(source: { $0.source })
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -74,13 +59,13 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
 
     public override var isFlipped: Bool { true }
 
-    public var source: String { compilation?.source ?? blockedCompilation?.source ?? configuration.source }
+    public var source: String { session.source(fallback: configuration.source) }
 
     public func configure(_ configuration: LoomEditorConfiguration) {
         release()
         self.configuration = configuration
         canvas.deviceTitle = configuration.title
-        events = []
+        eventLog.clear()
         update(source: configuration.source, immediately: true)
     }
 
@@ -120,23 +105,28 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
     }
 
     func apply(_ result: Result<EditorCompilation, Error>) {
-        do {
-            let compiled = try result.get()
-            if configuration.validatesBeforePreview, let problem = configuration.validate?(compiled.document) {
-                throw LoomCompilation.Failure(message: problem)
+        switch result {
+        case let .failure(error):
+            session.fail(error)
+            notify(now: true)
+        case let .success(compiled):
+            let preError = configuration.validatesBeforePreview ? configuration.validate?(compiled.document) : nil
+            let consent: LoomEditorConsentState = preError == nil ? (LoomEditorView.consent?.check(self, compiled.document, compiled.source) ?? .allowed) : .allowed
+            switch session.evaluate(compiled, validatesBeforePreview: configuration.validatesBeforePreview, preValidationError: preError, consent: consent) {
+            case .show:
+                unblock()
+                show(compiled.document)
+                session.activate(compiled)
+                if !configuration.validatesBeforePreview, let postError = configuration.validate?(compiled.document) {
+                    session.fail(LoomCompilation.Failure(message: postError))
+                }
+            case let .blocked(title, detail):
+                block(title: title, detail: detail)
+            case .error, .recompile:
+                break
             }
-            if case let .blocked(title, detail) = LoomEditorView.consent?.check(self, compiled.document, compiled.source) ?? .allowed {
-                block(compiled, title: title, detail: detail)
-                return
-            }
-            unblock()
-            show(compiled.document)
-            compilation = compiled
-            error = configuration.validatesBeforePreview ? nil : configuration.validate?(compiled.document)
-        } catch {
-            self.error = (error as? LoomCompilation.Failure).map { $0.line > 0 ? "\($0.line):\($0.column): \($0.message)" : $0.message } ?? "\(error)"
+            notify(now: true)
         }
-        notify(now: true)
     }
 
     private func show(_ document: Document) {
@@ -158,53 +148,48 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
         view.updateNow()
     }
 
-    private func block(_ compiled: EditorCompilation, title: String, detail: String) {
-        blockedCompilation = compiled
-        blocked = (title, detail)
+    private func block(title: String, detail: String) {
         stopPreview()
         consentGate.frame = bounds
         consentGate.set("title", .string(title))
         consentGate.set("detail", .string(detail))
         consentGate.flush()
         if consentGate.superview !== self { addSubview(consentGate) }
-        error = nil
-        notify(now: true)
     }
 
     private func unblock() {
-        blockedCompilation = nil
-        blocked = nil
         if consentGate.superview != nil { consentGate.removeFromSuperview() }
     }
 
     public func reviewConsent() {
-        guard let pending = blockedCompilation, let consent = LoomEditorView.consent else { return }
+        guard let pending = session.blockedCompilation, let consent = LoomEditorView.consent else { return }
         consent.review(self, pending.document, pending.source) { [weak self] in
             guard let self else { return }
-            if self.blockedCompilation?.source == pending.source {
+            switch self.session.reviewConsent(pending) {
+            case .show:
                 self.unblock()
                 self.show(pending.document)
-                self.compilation = pending
                 self.notify(now: true)
-            } else {
+            case .recompile:
                 self.update(source: self.source, immediately: true)
+            case .blocked, .error:
+                break
             }
         }
     }
 
     func recheckConsent() {
-        if let pending = blockedCompilation ?? compilation { apply(.success(pending)) }
+        if let pending = session.pendingRecheck { apply(.success(pending)) }
     }
 
     private func record(_ name: String, _ args: [Value]) {
         let redactor = preview?.runtime.redactor()
-        events.append(LoomPreviewEvent(time: Date(), name: name, arguments: args.map { (redactor?.value($0) ?? $0).literal }.joined(separator: ", ")))
-        if events.count > maxEvents { events.removeFirst(events.count - maxEvents) }
+        eventLog.append(name: name, arguments: args, redact: { redactor?.value($0) })
         notify(now: false)
     }
 
     public func clearEvents() {
-        events = []
+        eventLog.clear()
         notify(now: true)
     }
 
@@ -223,7 +208,7 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
     }
 
     public var stateSlots: [LoomPreviewStateSlot] {
-        guard let preview, let compilation else { return [] }
+        guard let preview, let compilation = session.compilation else { return [] }
         let redactor = preview.runtime.redactor()
         return compilation.document.state.map { slot in
             LoomPreviewStateSlot(name: slot.name, value: redactor.value(preview.runtime.value(of: slot.name) ?? .null).literal)
@@ -231,7 +216,7 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
     }
 
     public func setState(_ name: String, literal: String) throws {
-        guard let preview, compilation?.document.state.contains(where: { $0.name == name }) == true else { return }
+        guard let preview, session.compilation?.document.state.contains(where: { $0.name == name }) == true else { return }
         guard let value = try EditorCompilation.stateValue(literal, trust: configuration.trust) else { return }
         preview.runtime.set(name, value)
         preview.updateNow()
@@ -258,7 +243,7 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
         }
         canvas.preview = nil
         preview = nil
-        compilation = nil
+        session.stopPreview()
     }
 
     public func release() {
@@ -267,7 +252,7 @@ public final class LoomPreviewPane: NSView, LoomConsentSubject {
         revision += 1
         unblock()
         stopPreview()
-        error = nil
+        session.release()
     }
 }
 
@@ -799,12 +784,11 @@ extension LoomTheme {
             let colors = theme.colors
             var symbols = [String: CGImage]()
             theme.images = { key in
-                guard systemSymbols, key.hasPrefix("symbol:"), key.utf8.count <= 128 else { return lookup(key) }
+                guard systemSymbols else { return lookup(key) }
                 if let existing = symbols[key] { return existing }
-                let parts = key.split(separator: ":")
-                guard #available(macOS 11.0, *), parts.count == 4, let size = Double(parts[2]), (1...128).contains(size),
-                      let image = NSImage(systemSymbolName: String(parts[1]), accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .regular)) else { return lookup(key) }
-                let color = colors[parts[3] == "gray" ? "secondary" : String(parts[3])].flatMap(NSColor.init(cgColor:)) ?? .gray
+                guard #available(macOS 11.0, *), let symbol = LoomPreviewSymbol.parse(key),
+                      let image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: symbol.size, weight: .regular)) else { return lookup(key) }
+                let color = colors[symbol.color].flatMap(NSColor.init(cgColor:)) ?? .gray
                 let tinted = NSImage(size: image.size, flipped: false) { rect in
                     image.draw(in: rect)
                     color.setFill()

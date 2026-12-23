@@ -2,8 +2,6 @@ import Foundation
 import LoomCore
 
 final class Checkmark {
-    private static let fade = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
-
     private var link: ElementLink
     private var turn = -1
     private var isOn = false
@@ -22,12 +20,12 @@ final class Checkmark {
         }
     }
 
-    func isMoving(at time: Double) -> Bool { time - start < (isOn ? PressScales.duration : Self.fade.duration) }
+    func isMoving(at time: Double) -> Bool {
+        LoomCheckboxMotionPlan.isMoving(isOn: isOn, elapsed: time - start)
+    }
 
     func pose(at time: Double) -> (opacity: Double, scale: Double) {
-        let elapsed = max(0, time - start), opacity = isOn ? 1.0 : 0, scale = isOn ? 1 : 0.2
-        let left = elapsed < PressScales.duration ? PressScales.spring.remaining(at: elapsed) : 0
-        return (from.opacity + (opacity - from.opacity) * Self.fade.progress(at: elapsed), scale + (from.scale - scale) * left)
+        LoomCheckboxMotionPlan.pose(from: from, isOn: isOn, elapsed: time - start, spring: PressScales.spring)
     }
 }
 
