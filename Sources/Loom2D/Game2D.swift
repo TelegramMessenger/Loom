@@ -719,6 +719,10 @@ extension LoomPhysicsPlugin {
     func makeChunkLayer(_ frame: CGRect) -> LoomPluginLayer {
         let l = LoomPlainLayer.make()
         l.frame = frame
+        l.magnificationFilter = .nearest
+        l.minificationFilter = .nearest
+        l.contentsGravity = .resize
+        l.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
         return l
     }
 
