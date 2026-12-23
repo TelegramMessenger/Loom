@@ -1976,9 +1976,11 @@ public final class LoomRuntime {
         prepareLazyRowResources(row, list: list, item: item)
         restoreParkedTooltips(row)
         restoreParkedPointerCensus(row)
+        let earlierValueChanges = valueChanges.count
         Element.withEach(row.children) { child in
             update(child, changed: SlotSet(), localsChanged: true)
         }
+        valueChanges.removeSubrange(earlierValueChanges...)
         recomputeSubtree(row)
         refreshReboundLazyRow(row)
         row.invalidateSubtreeLayout()
