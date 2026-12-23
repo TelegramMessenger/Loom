@@ -1166,6 +1166,14 @@ extension LoomCompletion {
                 }
             }
 
+            func typedMember() -> LoomDocEntry? {
+                typedMembers(source, replacing: wordRange, data: data, tokens: symbols.tokens)?.first { $0.label == word }?.doc
+            }
+            if readsValue(ns, dotAt: wordStart - 1, chain: prefixChain, symbols: symbols, index: index) {
+                if let field = typedMember() { return (wordRange, field) }
+                if word == "cancel" { return (wordRange, LoomDocCatalog.cancelTimerEntry) }
+                return index.doc(named: word).flatMap { $0.kind == .stdlib ? (wordRange, $0) : nil }
+            }
             if let call = enclosingCallInfo(ns, wordStart - 1)?.callee {
                 if colorModifiers.contains(call), let tok = index.colorTokens.first(where: { $0.item.label == word })?.item.doc {
                     return (wordRange, tok)
@@ -1183,8 +1191,18 @@ extension LoomCompletion {
             if let stdDoc = index.doc(named: word), stdDoc.kind == .stdlib {
                 return (wordRange, stdDoc)
             }
+            return typedMember().map { (wordRange, $0) }
         }
 
+        if let declared = symbols.locals.first(where: { $0.range == wordRange }) {
+            return (wordRange, symbols.localDoc(declared))
+        }
+        if isLabel(ns, wordRange) {
+            guard let call = signatureHelp(source, cursor: wordStart, data: data) else { return nil }
+            guard let parameter = call.parameters.first(where: { $0.name == word }) else { return index.doc(named: word).map { (wordRange, $0) } }
+            let doc = LoomDocEntry(name: word, qualifiedName: word, category: call.name, kind: .field, signature: parameter.displayLabel, returnType: parameter.type, summary: parameter.summary ?? "Parameter \(word) of \(call.name).", sourceLocation: call.doc?.sourceLocation)
+            return (wordRange, doc)
+        }
         if let docComp = symbols.components.first(where: { $0.name == word }) {
             return (wordRange, symbols.componentDoc(docComp))
         }
@@ -1220,6 +1238,25 @@ extension LoomCompletion {
             return (wordRange, doc)
         }
         return nil
+    }
+
+    private static func readsValue(_ ns: NSString, dotAt dotPos: Int, chain: [String], symbols: DocumentSymbols, index: LoomCompletionIndex) -> Bool {
+        if let root = chain.first { return root.first?.isUppercase != true }
+        guard dotPos > 0 else { return false }
+        switch ns.character(at: dotPos - 1) {
+        case 63, 93: return true
+        case 41:
+            guard let call = receiverCallName(ns, closingAt: dotPos - 1), index.modifierDocs[call] == nil else { return false }
+            return Builtin.named(call) != nil || EachOp.named(call) != nil || symbols.functions.contains { $0.name == call }
+        default: return false
+        }
+    }
+
+    private static func isLabel(_ ns: NSString, _ word: NSRange) -> Bool {
+        var next = NSMaxRange(word)
+        while next < ns.length, ns.character(at: next) == 32 { next += 1 }
+        guard next < ns.length, ns.character(at: next) == 58, let previous = previousNonSpace(ns, word.location) else { return false }
+        return ["(", ",", "[", "{"].contains(previous)
     }
 
     public static func browserSections(source: String, data: LoomCompletionData, query: String = "", filter: LoomBrowserFilter = .all) -> [LoomBrowserSection] {
