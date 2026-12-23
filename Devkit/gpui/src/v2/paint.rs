@@ -163,6 +163,9 @@ impl State {
         }
         let (left, top) = (m.sx * x + m.tx, m.sy * y + m.ty);
         let (sx, sy) = (m.sx * w / wide, m.sy * h / tall);
+        if sx <= 0. || sy <= 0. {
+            return;
+        }
         let content_mask = self.mask();
         let glyphs = item.text.unwrap();
         let mut opened = false;
@@ -170,15 +173,21 @@ impl State {
         let mut color_right = f32::NEG_INFINITY;
         let mut color_left = f32::INFINITY;
         let mut separate_colors = false;
+        let limit = self.clip.bottom_right();
         for glyph in glyphs.iter() {
+            let x = left + glyph.x * sx;
+            let y = top + glyph.y * sy;
+            if Px(x) >= limit.x || Px(y) >= limit.y {
+                continue;
+            }
             let tile = glyph.mask.tile;
             let bounds = rect(
-                left + glyph.x * sx,
-                top + glyph.y * sy,
+                x,
+                y,
                 tile.bounds.size.width.0 as f32 * sx,
                 tile.bounds.size.height.0 as f32 * sy,
             );
-            if !bounds.intersects(&self.clip) {
+            if bounds.right() <= self.clip.left() || bounds.bottom() <= self.clip.top() {
                 continue;
             }
             if !opened {
