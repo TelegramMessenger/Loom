@@ -60,8 +60,20 @@ struct Ink: Hashable {
         let nb = (b * a + (o.b * o.a - b * a) * t) / alpha
         return Ink(nr, ng, nb, alpha)
     }
-    func blended(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedComponents(components, o.components, t)) }
-    func blendedHSB(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedHSBComponents(components, o.components, t)) }
+    func blended(_ o: Ink, _ t: Double) -> Ink {
+        if t <= 0 { return self }
+        if t >= 1 { return o }
+        let a1 = LoomGenericRGB.fromSRGB(r, g, b), b1 = LoomGenericRGB.fromSRGB(o.r, o.g, o.b)
+        let (nr, ng, nb) = LoomGenericRGB.toSRGB(a1.0 + (b1.0 - a1.0) * t, a1.1 + (b1.1 - a1.1) * t, a1.2 + (b1.2 - a1.2) * t)
+        return Ink(nr, ng, nb, a + (o.a - a) * t)
+    }
+    func blendedHSB(_ o: Ink, _ t: Double) -> Ink {
+        if t <= 0 { return self }
+        if t >= 1 { return o }
+        let mixed = LoomHSBColor(red: r, green: g, blue: b).mixed(with: LoomHSBColor(red: o.r, green: o.g, blue: o.b), by: t).rgb
+        let (nr, ng, nb) = LoomGenericRGB.toSRGB(mixed.red, mixed.green, mixed.blue)
+        return Ink(nr, ng, nb, a + (o.a - a) * t)
+    }
 }
 
 struct Face: Hashable {
@@ -168,7 +180,16 @@ struct Palette {
         var hasher = Hasher()
         hasher.combine(isDark)
         hasher.combine(colors)
-        hasher.combine(fonts.mapValues { "\($0.0) \($0.1)" })
+        var fontHash = 0
+        for (key, font) in fonts {
+            var entry = Hasher()
+            entry.combine(key)
+            entry.combine(font.0)
+            entry.combine(font.1)
+            fontHash ^= entry.finalize()
+        }
+        hasher.combine(fonts.count)
+        hasher.combine(fontHash)
         return hasher.finalize()
     }
 

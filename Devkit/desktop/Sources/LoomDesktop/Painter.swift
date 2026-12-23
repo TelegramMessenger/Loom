@@ -181,11 +181,15 @@ final class Painter {
         liftedCanvas = nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
         if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
-        if !effectClocks.isEmpty { effectClocks = effectClocks.filter { $0.value.isNeeded } }
+        if effectClocks.values.contains(where: { !$0.isNeeded }) {
+            effectClocks = effectClocks.filter { $0.value.isNeeded }
+        }
         if particleOverlays.values.contains(where: { $0.turn != turn }) {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
-        if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn == turn } }
+        if wallpapers.values.contains(where: { $0.turn != turn }) {
+            wallpapers = wallpapers.filter { $0.value.turn == turn }
+        }
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
