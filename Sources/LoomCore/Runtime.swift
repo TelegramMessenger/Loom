@@ -4579,9 +4579,9 @@ public final class LoomRuntime {
                 self = .visibility
             case .alignSelf, .grow, .priority, .maxWidth, .maxHeight,
                  .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing,
-                 .width, .height, .maskContent, .pixelSnap, .counter:
+                 .width, .height, .minHeight, .maskContent, .pixelSnap, .counter:
                 if self == .none { self = .placement }
-            case .minWidth, .minHeight:
+            case .minWidth:
                 if element.layoutParentKind != .vstack, self == .none { self = .placement }
             default:
                 break
