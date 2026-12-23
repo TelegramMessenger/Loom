@@ -210,6 +210,7 @@ struct Access {
             } else if node.label.isEmpty {
                 node.label = text(of: e)
             }
+            if role.holdsState, s.accessibilityValue != .null { (node.on, node.value) = (s.accessibilityValue.isTruthy, "") }
         case .toggle:
             node.on = screen.painter.toggleChoice(e) ?? (s.value != 0)
         case .image where !s.checkmark.isEmpty:

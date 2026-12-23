@@ -565,4 +565,20 @@ final class AccessTests: XCTestCase {
         for link in links { screen.perform(link, .press, value: .nan, text: "") }
         XCTAssertEqual(events, ["rules", "rules", "help", "one", "two"].map { "open https://example.com/" + $0 })
     }
+
+    func testATextWithAStateRoleReportsItsState() throws {
+        let screen = try open("""
+        VStack {
+            Text("Day").accessibility(role: "radioButton", value: true)
+            Text("Night").accessibility(role: "radio", value: 0)
+            Text("Sound").onTap { }.accessibility("Mute", role: "checkBox", value: 1)
+            Text("Speed").accessibility(value: "Fast")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Day", "Night", "Mute", "Speed, Fast"])
+        XCTAssertEqual(nodes.map(\.role), [.radioButton, .radioButton, .checkBox, .text])
+        XCTAssertEqual(nodes.map(\.on), [true, false, true, nil])
+        XCTAssertEqual(nodes.map(\.value), ["", "", "", ""])
+    }
 }
