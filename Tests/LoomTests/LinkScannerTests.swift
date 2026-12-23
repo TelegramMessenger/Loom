@@ -234,6 +234,23 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(runs.map(\.linked), [false, true, false, true, false])
     }
 
+    func testEarlierColonsDoNotHideLinksWithoutADot() {
+        XCTAssertEqual(detected("Wallet: tc://?domain=Alice"), ["tc://?domain=Alice"])
+        #if !canImport(ObjectiveC)
+        let cases: [(String, [String])] = [
+            ("Wiki: http://localhost/x", ["http://localhost/x"]),
+            (":) tg://settings", ["tg://settings"]),
+            ("From: Anna, re: the wiki: http://localhost/x", ["http://localhost/x"]),
+            ("cc:a/b tg://settings", ["tg://settings"]),
+            ("Wiki: a/b, note: c//d", []),
+        ]
+        for (text, expected) in cases { XCTAssertEqual(detected(text), expected, text) }
+        let runs = textLinkRuns(in: "Open: tg://resolve?domain=durov")
+        XCTAssertEqual(runs.map(\.text), ["Open: ", "tg://resolve?domain=durov"])
+        XCTAssertEqual(runs.map(\.linked), [false, true])
+        #endif
+    }
+
     func testLongHostileTextScansInLinearTime() {
         for piece in ["a.", "(", "https://a(", "a@", "://", "https://a)", "a.com/", "@a.com", "mailto:", "a&", "a.com+", "a.com+@", "www.", "-"] {
             func seconds(_ count: Int) -> Double {

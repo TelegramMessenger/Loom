@@ -462,7 +462,7 @@ private enum LoomLinkDetector {
                 digitsInRow = 0
             }
             if c == 58 {
-                schemeSequence = schemeSequence == 0 ? 1 : 0
+                schemeSequence = 1
             } else if c == 47 {
                 if commands || schemeSequence == 2 { containsSomething = true; break }
                 schemeSequence = schemeSequence == 1 ? 2 : 0
