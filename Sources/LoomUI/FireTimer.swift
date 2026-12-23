@@ -310,21 +310,8 @@ final class FireTimerLayer: LoomLayer {
         if em.animationKeys() != nil { em.removeAllAnimations() }
         let from = FireTimerTiming.angle(FireTimerTiming.share(left, timeout: k.timeout))
         em.emitterPosition = g.head(from)
-        if paused {
-            if em.speed != 0 {
-                em.timeOffset = em.convertTime(CACurrentMediaTime(), from: nil)
-                em.speed = 0
-            }
-            return
-        }
-        if em.speed == 0 {
-            let frozen = em.timeOffset
-            em.speed = 1
-            em.timeOffset = 0
-            em.beginTime = 0
-            em.beginTime = em.convertTime(CACurrentMediaTime(), from: nil) - frozen
-        }
-        guard live else { return }
+        SpoilerDust.freeze(em, paused)
+        guard !paused, live else { return }
         let begin = em.convertTime(CACurrentMediaTime(), from: nil)
         let to = FireTimerTiming.angle(0)
         let path = CGMutablePath()
