@@ -115,6 +115,10 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 `.strikeStyle("legacy")` draws the strikethrough of a text as a line of one point in the color of each run, half a cap height above the baseline and rounded outwards to whole points, by the rule LoomUI uses. In a shortened line it stops at the visible text and leaves out the ellipsis.
 
+## Keyframes
+
+`.keyframes(text:)` draws each string in the laid-out box of the `Text`, without a new layout, and the text itself again when the timeline ends. `sampled: true` with a `timeline:` above it, `copies:` and `fall:` show the strings, offsets and opacities LoomUI shows. With Reduce Motion the text stands still.
+
 ## Transitions
 
 `.transition(...)` plays `fade`, `grow` and `shrink` with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place until its exit ends, without taking input or space in the layout.

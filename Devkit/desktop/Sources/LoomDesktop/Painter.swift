@@ -1137,7 +1137,9 @@ final class Painter {
         let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
-        case .text: text(e, look, c, inner, visible)
+        case .text:
+            guard let letters = shown?.letters else { return text(e, look, c, inner, visible) }
+            draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
         case .image:
             let imageRadii = s.clip || (LoomImagePlacement(s.contentMode) ?? .fit).clips ? radii : Radii()
             asking(for: e.frame.size, look.padding) { picture(e, look, c, inner, imageRadii, blur: shown?.blur ?? look.blur) }
