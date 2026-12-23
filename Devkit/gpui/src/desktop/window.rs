@@ -555,6 +555,8 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::notify_icon::watch(cx);
             #[cfg(target_os = "windows")]
+            super::taskbar::watch(cx);
+            #[cfg(target_os = "windows")]
             super::workspace::watch(cx);
             #[cfg(target_os = "linux")]
             super::monitors::watch(cx);

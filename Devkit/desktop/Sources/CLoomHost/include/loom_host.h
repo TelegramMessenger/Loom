@@ -189,6 +189,8 @@ void loom_notify_icon_item(uint32_t depth, uint32_t command, uint32_t flags, con
 bool loom_notify_icon_add(uint32_t id);
 bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
+bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull description);
+void loom_taskbar_flash(uint32_t times);
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 bool loom_workspace_open(const char *_Nonnull path);
@@ -278,6 +280,8 @@ void loom_tray_command(int32_t id, int32_t parent, const char *_Nonnull label, b
 void loom_tray_publish(const char *_Nonnull id, const char *_Nonnull title, const char *_Nonnull icon, const char *_Nonnull tooltip);
 bool loom_tray_register(void);
 void loom_tray_withdraw(void);
+bool loom_launcher_connect(void (*_Nonnull restarted)(void));
+bool loom_launcher_update(const char *_Nonnull uri, int64_t count);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;
