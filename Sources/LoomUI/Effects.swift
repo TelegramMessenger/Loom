@@ -943,8 +943,8 @@ extension Renderer {
             m.fillColor = width > 0 ? nil : LoomTheme.rgb(0)
             m.strokeColor = width > 0 ? LoomTheme.rgb(0) : nil
             m.lineWidth = width
-            m.lineCap = CAShapeLayerLineCap(rawValue: cap.rawValue)
-            m.lineJoin = CAShapeLayerLineJoin(rawValue: join.rawValue)
+            m.lineCap = cap.layerCap
+            m.lineJoin = join.layerJoin
             m.fillRule = evenOdd ? .evenOdd : .nonZero
             if l.mask !== m { l.mask = m }
             return

@@ -25,8 +25,8 @@ struct LoomShadowPlan: Equatable {
 
 struct LoomPathOutlineSpec: Equatable {
     let widths: [CGFloat]
-    let cap: LoomSurfaceStyle.LineCap
-    let join: LoomSurfaceStyle.LineJoin
+    let cap: LoomStrokeCap
+    let join: LoomStrokeJoin
 
     init?(_ record: LoomRecord) {
         guard let value = record["outline"], value != .null else { return nil }
@@ -39,8 +39,8 @@ struct LoomPathOutlineSpec: Equatable {
         parsed = parsed.filter { $0.isFinite && $0 > 0 }
         guard !parsed.isEmpty else { return nil }
         widths = Array(parsed.prefix(8))
-        cap = LoomSurfaceStyle.lineCap(record["cap"]?.asString ?? "")
-        join = LoomSurfaceStyle.lineJoin(record["join"]?.asString ?? "")
+        cap = LoomStrokeCap(named: record["cap"]?.asString ?? "")
+        join = LoomStrokeJoin(named: record["join"]?.asString ?? "")
     }
 }
 
@@ -93,7 +93,7 @@ enum LoomMaskStyle: Equatable {
     case passthrough
     case pending(LoomPendingSweep)
     case shimmer
-    case path(data: String, outline: LoomPathOutlineSpec?, strokeWidth: CGFloat, cap: LoomSurfaceStyle.LineCap, join: LoomSurfaceStyle.LineJoin, evenOdd: Bool)
+    case path(data: String, outline: LoomPathOutlineSpec?, strokeWidth: CGFloat, cap: LoomStrokeCap, join: LoomStrokeJoin, evenOdd: Bool)
     case image(name: String)
     case circle
     case capsule
@@ -129,8 +129,8 @@ enum LoomMaskStyle: Equatable {
                 data: data,
                 outline: outline,
                 strokeWidth: strokeWidth,
-                cap: LoomSurfaceStyle.lineCap(r["cap"]?.asString ?? ""),
-                join: LoomSurfaceStyle.lineJoin(r["join"]?.asString ?? ""),
+                cap: LoomStrokeCap(named: r["cap"]?.asString ?? ""),
+                join: LoomStrokeJoin(named: r["join"]?.asString ?? ""),
                 evenOdd: r["fillRule"]?.asString == "evenOdd"
             )
         }
