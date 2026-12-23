@@ -400,7 +400,7 @@ final class Screen: LoomRuntimeDelegate {
         if spoiler(at: p) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, name.isEmpty, e.style.selectable, type.placed(e).covers(local) { return loom_cursor(2) }
-        let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
+        let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "openHand": 1, "closedHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
         loom_cursor(kinds[name] ?? 0)
     }
 

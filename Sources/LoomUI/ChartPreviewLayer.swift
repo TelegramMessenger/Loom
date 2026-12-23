@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import LoomGeometry
 import LoomCore
 
 final class ChartPreviewLayer: LoomLayer {
@@ -19,13 +20,13 @@ final class ChartPreviewLayer: LoomLayer {
     private var isPaged: Bool { isPieZoomed || options.paged }
     private var dragMode: ChartPreviewInteraction.Drag?
 
-    private let clipLayer = CALayer()
-    private let miniPlotLayer = CALayer()
-    private let leftTintLayer = CALayer()
-    private let rightTintLayer = CALayer()
-    private let frameLayer = CALayer()
-    private let leftHandleLayer = CALayer()
-    private let rightHandleLayer = CALayer()
+    private let clipLayer = LoomActionlessDelegate.layer()
+    private let miniPlotLayer = LoomActionlessDelegate.layer()
+    private let leftTintLayer = LoomActionlessDelegate.layer()
+    private let rightTintLayer = LoomActionlessDelegate.layer()
+    private let frameLayer = LoomActionlessDelegate.layer()
+    private let leftHandleLayer = LoomActionlessDelegate.layer()
+    private let rightHandleLayer = LoomActionlessDelegate.layer()
 
     private var lastMiniKey: MiniKey?
     private var lastHandleKey: HandleKey?
@@ -54,9 +55,6 @@ final class ChartPreviewLayer: LoomLayer {
     override func commonInit() {
         super.commonInit()
         delegate = LoomActionlessDelegate.shared
-        for l in [clipLayer, miniPlotLayer, leftTintLayer, rightTintLayer, frameLayer, leftHandleLayer, rightHandleLayer] as [CALayer] {
-            l.delegate = LoomActionlessDelegate.shared
-        }
         clipLayer.masksToBounds = true
         clipLayer.cornerRadius = 9
         frameLayer.cornerRadius = 9
@@ -178,9 +176,8 @@ final class ChartPreviewLayer: LoomLayer {
 
     private func renderNow() {
         guard bounds.width > 1 && bounds.height > 1 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
 
         let pr = previewRect()
         clipLayer.frame = pr
@@ -244,9 +241,9 @@ final class ChartPreviewLayer: LoomLayer {
 
         let isGlass = options.style.isGlass
         let appearance = ChartPreviewChrome.handleAppearance(isGlass: isGlass, isDark: palette.isDark)
-        let canvas = CALayer()
+        let canvas = LoomActionlessDelegate.layer()
         canvas.frame = CGRect(x: 0, y: 0, width: bitmapSize.logicalWidth, height: bitmapSize.logicalHeight)
-        let shape = CALayer()
+        let shape = LoomActionlessDelegate.layer()
         shape.frame = CGRect(origin: CGPoint(x: padding, y: padding), size: size)
         shape.contentsScale = scale
         shape.cornerRadius = appearance.cornerRadius
@@ -268,9 +265,8 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     private func layoutSelectionChrome() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
 
         let chrome = ChartPreviewLayout.selectionChrome(in: previewRect(), range: range, style: options.style)
         leftTintLayer.frame = chrome.leftTintFrame
@@ -298,13 +294,9 @@ final class ChartPreviewLayer: LoomLayer {
         dragMode = nil
     }
 
-    func cursor(at point: CGPoint) -> NSCursor? {
+    func cursor(at point: CGPoint) -> String? {
         let pr = previewRect()
         guard pr.contains(point) else { return nil }
-        switch ChartPreviewInteraction.hit(at: point.x, in: pr, range: range, paged: isPaged) {
-        case .lowerHandle, .upperHandle: return .resizeLeftRight
-        case .pan: return .openHand
-        case .recenter: return .pointingHand
-        }
+        return ChartPreviewInteraction.hit(at: point.x, in: pr, range: range, paged: isPaged).cursor
     }
 }
