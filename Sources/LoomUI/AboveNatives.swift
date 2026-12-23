@@ -530,7 +530,8 @@ extension Renderer {
         case .spacer:
             return false
         case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:
-            return s.background != nil || s.borderWidth > 0 || s.shadow > 0 || s.hasEffects || s.onTap != nil
+            return s.background != nil || s.borderWidth > 0 || s.shadow > 0 || s.hasEffects || s.onTap != nil || s.onDoubleTap != nil || s.onLongPress != nil
+                || s.onPress != nil || s.onDrag != nil || s.onMenu != nil
         default:
             return true
         }
