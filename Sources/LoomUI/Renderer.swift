@@ -1776,13 +1776,9 @@ final class Renderer {
                 if !texts.contains(where: { $0 === e }) { texts.append(e) }
                 continue
             }
-            let painted = e.dirty.contains(.paint)
-            guard e.rendered, e.dirty.rawValue != 0, e.dirty.isSubset(of: painted ? Renderer.uniformDirt : Dirty.motion),
-                  let l = e.renderObject as? LoomLayer, l.owner === e,
-                  l.shader != nil ? painted && e.uniformPaint : !painted || (e.backgroundPaint && Renderer.recolorsInPlace(e, l)),
-                  e.children.isEmpty || (!painted && movesWhole(e, l)),
-                  l.surface == nil || e.dirty == .paint, l.keyframes == nil,
-                  e.kind != .textField, e.kind != .particles, !(l is ScrollLayer), !(l is FlatLayer), !hostsNative(e.kind), l.superlayer != nil,
+            guard let l = e.renderObject as? LoomLayer, l.owner === e,
+                  LoomMotionRepaint.standsAlone(e, shaded: l.shader != nil, surfaced: l.surface != nil, recolors: Renderer.recolorsInPlace(e, l), carriesChildren: movesWhole(e, l)),
+                  l.keyframes == nil, !(l is ScrollLayer), !(l is FlatLayer), !hostsNative(e.kind), l.superlayer != nil,
                   !shaded || !Renderer.capturedByShader(l) else { return false }
             if !outer, !l.motionActionless { outer = true }
         }
@@ -1814,31 +1810,29 @@ final class Renderer {
         for e in changed where e.dirty.rawValue != 0 {
             observeBlendingGlassChange(e)
             let l = e.renderObject as! LoomLayer
-            let duration = e.style.animation
-            let animate = duration > 0 && !tracking && !suppressesLayoutAnimations
-            let recolor = !tracking && !suppressesLayoutAnimations ? e.style.colorCurve : nil
-            if !animate, recolor == nil, !l.animating, !l.pixelSteps {
+            let s = e.style
+            let motion = LoomStyleMotion(s, held: tracking || suppressesLayoutAnimations)
+            if !motion.runs, !l.animating, !l.pixelSteps {
                 paintMotion(e, l)
                 _ = l.consumeHostChange()
                 e.dirty = Dirty(rawValue: 0)
                 e.touched = false
                 continue
             }
-            let s = e.style
-            l.curve = animate ? (s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(duration, limits.duration), delay: 0)) : nil
+            l.curve = motion.curve(s, limit: limits.duration)
             l.geometryOnly = false
-            l.colorCurve = recolor
-            l.animating = animate || recolor != nil
-            let steps = animate && l.modelOpacity == 0 && s.opacity > 0 && s.animationAppear == "pixelSteps"
+            l.colorCurve = motion.recolor
+            l.animating = motion.runs
+            let steps = motion.stepsPixels(s, from: l.modelOpacity)
             if l.pixelSteps != steps { l.pixelSteps = steps }
-            if animate || recolor != nil {
+            if motion.runs {
                 CATransaction.begin()
                 CATransaction.setDisableActions(false)
-                CATransaction.setAnimationDuration(animate ? duration : recolor?.duration ?? 0)
+                CATransaction.setAnimationDuration(motion.duration(s))
             }
             paintMotion(e, l)
             _ = l.consumeHostChange()
-            if animate || recolor != nil { CATransaction.commit() }
+            if motion.runs { CATransaction.commit() }
             l.animating = false
             l.pixelSteps = false
             l.curve = nil
@@ -1858,7 +1852,6 @@ final class Renderer {
         return true
     }
 
-    static let uniformDirt: Dirty = [.paint, .opacity, .transform]
     static let textDirt: Dirty = [.paint, .layout, .moved]
 
     var repaintsTextAlone = true
@@ -3577,74 +3570,45 @@ final class Renderer {
         return l.superlayer === host && l.surface == nil && l.shader == nil && l.keyframes == nil && !walkingLifted
     }
 
+    @inline(__always) private static func motionLayer(_ l: LoomLayer) -> LoomMotionRepaint.Layer {
+        if LoomLayerRedirects.isClass(l, LoomLayer.self) || l is ImageLayer || l is TextLayer { return .plain }
+        if let bar = l as? BarLayer { return bar.linear != nil ? .linearBar : .special }
+        return l is CheckboxLayer ? .checkbox : .special
+    }
+
     private func paintMotion(_ e: Element, _ l: LoomLayer) {
         counters.motionPainted &+= 1
-        if e.dirty.contains(.paint), l.shader != nil {
-            paintUniforms(e, l)
-            return
-        }
-        if e.dirty.contains(.paint) {
-            let s = e.style
+        let s = e.style
+        let repaint = LoomMotionRepaint(e, layer: Renderer.motionLayer(l), shaded: l.shader != nil, surfaced: l.surface != nil, turned: !CATransform3DIsIdentity(l.transform),
+                                        turnsCube: !cubes.isEmpty && cubes[ObjectIdentifier(l)] != nil, inCube: Renderer.cubeContainer(of: e) != nil)
+        let steps = repaint.steps
+        if steps.contains(.background) {
             let bg = theme.colorOrNil(s.background ?? s.foreground)
             if l.backgroundColor != bg { l.backgroundColor = bg }
             repaintDrawnBox(l, s)
             recolorRenders &+= 1
         }
-        if e.dirty.contains(.transform) {
-            switch e.kind {
-            case .chart: (l as? ChartLayer)?.updateRange(e.style.chartRange)
-            case .chartPreview: (l as? ChartPreviewLayer)?.updateRange(e.style.chartRange)
-            default: break
-            }
+        if steps.contains(.chartRange) {
+            if e.kind == .chart { (l as? ChartLayer)?.updateRange(s.chartRange) } else { (l as? ChartPreviewLayer)?.updateRange(s.chartRange) }
         }
-        if let bar = l as? BarLayer, bar.linear != nil, l.shader == nil, l.surface == nil {
-            let s = e.style
-            if e.dirty.contains(.opacity) {
-                let opacity = Float(s.opacity)
-                if l.modelOpacity != opacity { l.opacity = opacity }
-            }
-            if e.dirty.contains(.transform) {
-                if s.scale != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || !CATransform3DIsIdentity(l.transform) { applyTransform(e, l, s) }
-                bar.configureMotion(e, style: s, theme: { theme })
-            }
-            return
-        }
-        if let check = l as? CheckboxLayer, l.shader == nil, l.surface == nil {
-            let s = e.style
-            if e.dirty.contains(.opacity) {
-                let opacity = Float(s.opacity)
-                if l.modelOpacity != opacity { l.opacity = opacity }
-            }
-            if e.dirty.contains(.transform) {
-                if s.scale != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || !CATransform3DIsIdentity(l.transform) { applyTransform(e, l, s) }
-                check.setSelected(s.value != 0, animated: true)
-            }
-            return
-        }
-        let check = l as? CheckboxLayer
-        let plain = LoomLayerRedirects.isClass(l, LoomLayer.self) || l is ImageLayer || l is TextLayer || e.kind == .chart || e.kind == .chartPreview
-        guard plain, check == nil, l.shader == nil, l.surface == nil, !e.style.hasSurface else {
+        if repaint.route == .full {
             paint(e, l)
             return
         }
-        if e.dirty.contains(.opacity) {
-            let opacity = Float(e.style.opacity)
-            if l.modelOpacity != opacity { l.opacity = opacity }
-        }
-        if e.dirty.contains(.transform) {
-            applyTransform(e, l, e.style)
-            if e.style.cube != .null || (!cubes.isEmpty && cubes[ObjectIdentifier(l)] != nil) { applyCube(e, l) }
-        }
-        if Renderer.cubeContainer(of: e) != nil { applyCubeFace(e, l) }
-    }
-
-    private func paintUniforms(_ e: Element, _ l: LoomLayer) {
-        let s = e.style
-        if e.dirty.contains(.opacity) {
+        if steps.contains(.opacity) {
             let opacity = Float(s.opacity)
             if l.modelOpacity != opacity { l.opacity = opacity }
         }
-        if e.dirty.contains(.transform) { applyTransform(e, l, s) }
+        if steps.contains(.transform) { applyTransform(e, l, s) }
+        if steps.contains(.value) {
+            if let bar = l as? BarLayer { bar.configureMotion(e, style: s, theme: { theme }) } else { (l as? CheckboxLayer)?.setSelected(s.value != 0, animated: true) }
+        }
+        if steps.contains(.cube) { applyCube(e, l) }
+        if steps.contains(.cubeFace) { applyCubeFace(e, l) }
+        if repaint.route == .uniforms { refreshUniforms(e, l, s) }
+    }
+
+    private func refreshUniforms(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
         applyShader(l, e, s)
         uniformRenders &+= 1
         guard let state = l.shader else { return }
