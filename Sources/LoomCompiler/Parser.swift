@@ -713,7 +713,7 @@ struct Parser {
             }
             next()
             var args: [ExprAST] = []
-            while isSymbol(",") { next(); args.append(try expr()) }
+            while consume(","), !isSymbol(")") { args.append(try expr()) }
             try expect(")")
             return .emit(name, args)
         }
@@ -786,6 +786,7 @@ struct Parser {
             case "append":
                 try expect("(")
                 let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &awaited)
+                _ = consume(",")
                 try expect(")")
                 guard index != nil || field != nil else { return .append(name, e, l) }
                 let current = Parser.read(name, index, field, l, fieldLocation)
@@ -795,6 +796,7 @@ struct Parser {
                 try expect("(")
                 if isIdent("at"), isSymbol(":", at: 1) { next(); next() }
                 let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &awaited)
+                _ = consume(",")
                 try expect(")")
                 guard index != nil || field != nil else { return .remove(name, e, l) }
                 return Parser.after(awaited, Parser.store(name, index, field, .call("$removeAt", [Parser.read(name, index, field, l, fieldLocation), e], l), l))
