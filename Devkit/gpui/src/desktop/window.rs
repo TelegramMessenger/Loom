@@ -581,6 +581,8 @@ pub fn loom_host_run(
             super::workspace::watch(cx);
             #[cfg(target_os = "linux")]
             super::monitors::watch(cx);
+            #[cfg(target_os = "linux")]
+            super::keyboard::watch(cx);
             super::idle::watch(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
