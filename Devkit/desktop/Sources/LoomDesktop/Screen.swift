@@ -289,6 +289,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             dress(tokens)
             if !themeListeners.isEmpty { root = session.layout(in: size) }
         }
+        detachIdlePagers(root)
         let swiping = painter.swipes.update(root: root)
         if parent == nil {
             GlassHost.size = size
@@ -1635,7 +1636,17 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return e
     }
 
-    func relayout() { _ = session.layout(in: size) }
+    func relayout() {
+        _ = session.layout(in: size)
+        detachIdlePagers(runtime.root)
+    }
+
+    private func detachIdlePagers(_ root: Element) {
+        if root.isPager, root.pagerOffset == 0, pageSwipes[ObjectIdentifier(root)] == nil, root.pagerKeep >= 0 {
+            root.pagerKeep = -1
+        }
+        for child in root.children { detachIdlePagers(child) }
+    }
 
     func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
         guard let action = pager.style.onPage else { return }

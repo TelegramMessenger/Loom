@@ -95,21 +95,30 @@ final class Clock {
     func advance(to time: Double) {
         advanced = max(advanced, time)
         advancedAt = uptime()
-        let due = entries.filter { $0.due <= advanced }.sorted { ($0.due, $0.order) < ($1.due, $1.order) }
-        entries.removeAll { $0.due <= advanced }
-        for entry in due { entry.work?() }
+        while let index = entries.enumerated().filter({ $0.element.due <= advanced }).min(by: {
+            ($0.element.due, $0.element.order) < ($1.element.due, $1.element.order)
+        })?.offset {
+            entries.remove(at: index).work?()
+        }
     }
 
     func timer(_ kind: LoomTimerKind, _ seconds: Double, _ fire: @escaping () -> Void) -> () -> Void {
         guard kind == .every else { return schedule(seconds, fire) }
+        let period = max(0.01, seconds)
+        let start = now
+        var step = 1
         var cancel: () -> Void = {}
         var stopped = false
         func arm() {
-            cancel = schedule(max(0.01, seconds)) {
+            order += 1
+            let entry = Entry(start + period * Double(step), order) {
                 guard !stopped else { return }
+                step += 1
                 arm()
                 fire()
             }
+            entries.append(entry)
+            cancel = { [weak entry] in entry?.work = nil }
         }
         arm()
         return {

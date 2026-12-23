@@ -133,6 +133,7 @@ extension Screen {
         let selected = pager.selectedPage, velocity = LoomPagingState.velocity(at: clock.now, samples: swipe.samples)
         let target = max(0, min(pager.pageCount - 1, LoomPagingState.target(selected: selected, offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity)))
         pager.pagerOffset = 0
+        pager.pagerKeep = -1
         pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: swipe.width)
         if target != selected {
             if pager.style.binding != nil {

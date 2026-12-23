@@ -108,6 +108,17 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try stage.paint(2.5).look.opacity, 0.5, accuracy: 1e-9)
     }
 
+    func testPillCornerRadiusAnimatesFromClampedValue() throws {
+        let stage = try box(".cornerRadius(on ? 8 : 999).animation(duration: 1, curve: \"linear\")")
+        XCTAssertEqual(try stage.paint(0).look.radii, Radii(20))
+        try stage.paint(1, ["on": .bool(true)])
+        XCTAssertEqual(try stage.paint(1.5).look.radii, Radii(14))
+        XCTAssertEqual(try stage.paint(2).look.radii, Radii(8))
+        try stage.paint(3, ["on": .bool(false)])
+        XCTAssertEqual(try stage.paint(3.5).look.radii, Radii(14))
+        XCTAssertEqual(try stage.paint(4).look.radii, Radii(20))
+    }
+
     func testOnlyColorsUseTheColorAnimation() throws {
         let stage = try Stage("""
         state on = false

@@ -363,8 +363,8 @@ final class Painter {
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
-        let s = e.style, endless = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        return animations.shown(e, Shown(frame: e.frame, opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, endless), fill: fill(e), border: Double(s.borderWidth),
+        let s = e.style
+        return animations.shown(e, Shown(frame: e.frame, opacity: Double(s.opacity), turn: Turn(s), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
                                          edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)))
     }
 
