@@ -398,4 +398,56 @@ final class MeasureCacheTests: XCTestCase {
         _ = engine.size(text, CGSize(width: 200, height: CGFloat.infinity))
         XCTAssertTrue(text.textMeasureWidth.isNaN)
     }
+
+    func testPlacementDoesNotRemeasureTextAtFractionalDoubleWidth() throws {
+        let document = try LoomCompiler.compile("""
+        VStack { Text("alpha beta gamma delta epsilon zeta eta theta").frame(maxWidth: .infinity) }
+        """)
+        let runtime = LoomRuntime(document: document)
+        let measurer = WordMeasurer()
+        let engine = LayoutEngine(measurer: measurer)
+        let width: CGFloat = 178.2
+        engine.layout(runtime.root, in: CGSize(width: width, height: 400))
+        XCTAssertEqual(measurer.calls, 1)
+        XCTAssertEqual(runtime.root.children[0].textMeasureWidth, width)
+    }
+
+    func testUnwrappedTextAndBoxReuseCacheWhenWidthGrows() throws {
+        final class TrackingMeasurer: TextMeasurer {
+            let base = WordMeasurer()
+            var broke: [ObjectIdentifier: Bool] = [:]
+            var calls: Int { base.calls }
+            func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+                let size = base.measureText(element, maxWidth: maxWidth)
+                let fontSize = element.effectiveFont.size ?? 13
+                broke[ObjectIdentifier(element)] = size.height > fontSize + 4
+                return size
+            }
+            func textBrokeLines(_ element: Element) -> Bool? { broke[ObjectIdentifier(element)] }
+            func imageSize(_ element: Element) -> CGSize { base.imageSize(element) }
+        }
+        let document = try LoomCompiler.compile("""
+        VStack(alignment: .leading) {
+            VStack(alignment: .leading) {
+                Text("short")
+                Text("label")
+            }
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        let measurer = TrackingMeasurer()
+        let engine = LayoutEngine(measurer: measurer)
+        let widths: [CGFloat] = [200.2, 240.3, 310.7, 180.1, 420.9]
+        engine.layout(runtime.root, in: CGSize(width: widths[0], height: 400))
+        let afterFirst = measurer.calls
+        for width in widths.dropFirst() {
+            engine.layout(runtime.root, in: CGSize(width: width, height: 400))
+            let fresh = LoomRuntime(document: document)
+            let freshEngine = LayoutEngine(measurer: TrackingMeasurer())
+            freshEngine.layout(fresh.root, in: CGSize(width: width, height: 400))
+            XCTAssertEqual(runtime.root.frame, fresh.root.frame)
+            XCTAssertEqual(runtime.root.children[0].frame, fresh.root.children[0].frame)
+        }
+        XCTAssertEqual(measurer.calls, afterFirst)
+    }
 }

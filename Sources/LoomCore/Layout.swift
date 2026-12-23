@@ -19,7 +19,7 @@ public extension TextMeasurer {
 }
 
 enum MeasureWidthRange: UInt8 {
-    case exact, narrower, idealRow
+    case exact, narrower, idealRow, atLeast
 }
 
 public final class LayoutEngine {
@@ -353,8 +353,9 @@ public final class LayoutEngine {
 
     @inline(__always)
     static func answers(_ e: Element, _ m: CGSize, _ a: CGSize, _ range: MeasureWidthRange, _ p: CGSize) -> Bool {
-        if range != .exact, p.height == m.height, p.width >= a.width,
-           p.width < m.width || (range == .idealRow && p.width.isFinite) { return true }
+        if range != .exact, p.width >= a.width,
+           p.height == m.height || (e.kind == .text && heightFree(e)),
+           range == .atLeast || p.width < m.width || (range == .idealRow && p.width.isFinite) { return true }
         if sameAnswer(e, m, p) { return true }
         if e.kind == .text {
             if m.height == p.height {
@@ -377,12 +378,12 @@ public final class LayoutEngine {
     private func measureText(_ e: Element, _ maxWidth: CGFloat) -> CGSize {
         e.textMeasureWidth = -.infinity
         let r = measurer.measureText(e, maxWidth: maxWidth)
-        e.textMeasureWidth = e.textMeasureWidth == -.infinity ? LayoutEngine.textWidthKey(maxWidth) : .nan
+        e.textMeasureWidth = e.textMeasureWidth == -.infinity ? maxWidth : .nan
         if let memo = e.measureMemo {
             memo.textFloor = .nan
             if e.storedStyle.maxWidth == .infinity, r.width < maxWidth, !e.textMeasureWidth.isNaN,
                LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
-                memo.textFloor = LayoutEngine.textWidthKey(r.width)
+                memo.textFloor = r.width
             }
         }
         return r
@@ -401,11 +402,6 @@ public final class LayoutEngine {
             if y.needsLayout || y.subtreeNeedsLayout { continue }
             y.subtreeNeedsLayout = true
         }
-    }
-
-    @inline(__always)
-    static func textWidthKey(_ width: CGFloat) -> Float {
-        Float(exactly: Double(width)) ?? .nan
     }
 
     private func boxSize(_ e: Element, _ p: CGSize, _ box: (margin: Insets?, width: CGFloat?, height: CGFloat?)) -> CGSize {
@@ -460,7 +456,7 @@ public final class LayoutEngine {
         if let m = maxWidth, m.isFinite { w = min(w, m) }
         if let m = e.storedStyle.minHeight { h = max(h, m) }
         if let m = maxHeight, m.isFinite { h = min(h, m) }
-        if range != .exact, max(0, w - padding.horizontal) < content.width || !p.width.isFinite {
+        if range != .exact, max(0, w - padding.horizontal) < content.width || (!p.width.isFinite && range != .atLeast) {
             range = .exact
         }
         return CGSize(width: max(0, w), height: max(0, h))
@@ -610,7 +606,7 @@ public final class LayoutEngine {
         let padding = e.storedStyle.padding
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
         if e.kind == .text {
-            let width = LayoutEngine.textWidthKey(inner.width)
+            let width = inner.width
             if e.textMeasureWidth != width,
                !e.textMeasureWidth.isFinite || !(width >= (e.measureMemo?.textFloor ?? .nan)) {
                 _ = measureText(e, inner.width)
@@ -1035,8 +1031,8 @@ public final class LayoutEngine {
             let r = measureText(e, inner.width)
             if r.width < inner.width, !e.textMeasureWidth.isNaN,
                LayoutEngine.acceptsRange(e), LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
-                if inner.width.isFinite { range = .narrower }
-                if e.parent != nil, !e.textMeasureWidth.isNaN { e.textMeasureWidth = LayoutEngine.textWidthKey(r.width) }
+                range = .atLeast
+                if e.parent != nil, !e.textMeasureWidth.isNaN { e.textMeasureWidth = r.width }
             }
             if !e.needsLayout && !e.subtreeNeedsLayout { keepTextPlaceable(e, r, inner.width) }
             return r
@@ -1128,8 +1124,8 @@ public final class LayoutEngine {
             size.width = max(size.width, cs.width)
             size.height = max(size.height, cs.height)
         }
-        if !place, size.width < inner.width, inner.width.isFinite, LayoutEngine.canNarrowBox(e, children, inner.width) {
-            range = .narrower
+        if !place, size.width < inner.width, inner.width.isFinite {
+            range = LayoutEngine.boxWidthRange(e, children, inner.width)
         }
         if place {
             let ax = e.alignment(axis: 0)
@@ -1396,13 +1392,24 @@ public final class LayoutEngine {
         e.storedStyle.aspect == nil && e.storedStyle.layoutBox == nil
     }
 
-    private static func canNarrowBox(_ e: Element, _ children: [Element], _ innerWidth: CGFloat) -> Bool {
-        guard acceptsRange(e) else { return false }
+    private static func boxWidthRange(_ e: Element, _ children: [Element], _ innerWidth: CGFloat) -> MeasureWidthRange {
+        guard acceptsRange(e) else { return .exact }
         if !e.bit(Element.measuredBit), e.frame.width - e.storedStyle.padding.horizontal == innerWidth,
-           e.parent == nil { return false }
-        return children.allSatisfy { child in
-            child.widthRange != .exact || (child.storedStyle.width?.isFinite == true && child.storedStyle.layoutBox == nil)
+           e.parent == nil { return .exact }
+        var result = MeasureWidthRange.atLeast
+        for child in children {
+            switch child.widthRange {
+            case .atLeast:
+                break
+            case .idealRow:
+                if result == .atLeast { result = .idealRow }
+            case .narrower:
+                result = .narrower
+            case .exact:
+                guard child.storedStyle.width?.isFinite == true && child.storedStyle.layoutBox == nil else { return .exact }
+            }
         }
+        return result
     }
 
     private struct Scratch {
@@ -1434,8 +1441,8 @@ public final class LayoutEngine {
             width = max(width, answer.width)
             height += answer.height
         }
-        if width < inner.width, inner.width.isFinite, LayoutEngine.canNarrowBox(e, children, inner.width) {
-            range = .narrower
+        if width < inner.width, inner.width.isFinite {
+            range = LayoutEngine.boxWidthRange(e, children, inner.width)
         }
         return CGSize(width: width, height: height)
     }
@@ -1740,9 +1747,8 @@ public final class LayoutEngine {
         if mainAvail.isFinite { used = totalSpacing + sum }
         if let fit = idealFitsAt, fit.ideal <= max(0, used - fit.fixed) {
             range = .idealRow
-        } else if vertical, !place, band == nil, cross < crossAvail, crossAvail.isFinite,
-                  LayoutEngine.canNarrowBox(e, children, inner.width) {
-            range = .narrower
+        } else if vertical, !place, band == nil, cross < crossAvail, crossAvail.isFinite {
+            range = LayoutEngine.boxWidthRange(e, children, inner.width)
         }
         var contentMain = used
         if percentFill, used < mainAvail { contentMain = mainAvail }
@@ -2354,7 +2360,7 @@ final class MeasureMemo {
     private(set) var recalled = false
     fileprivate var range1 = MeasureWidthRange.exact
     fileprivate var range2 = MeasureWidthRange.exact
-    fileprivate var textFloor = Float.nan
+    fileprivate var textFloor = CGFloat.nan
     fileprivate var proposal1 = CGSize.zero
     fileprivate var answer1 = CGSize.zero
     fileprivate var proposal2 = CGSize.zero
@@ -2369,7 +2375,9 @@ final class MeasureMemo {
 
     @inline(__always)
     func push(_ p: CGSize, _ a: CGSize, _ range: MeasureWidthRange) {
-        if count < 2 || range2 != .idealRow || range1 == .idealRow || proposal2.height != p.height {
+        let keep2 = range2 == .idealRow || range2 == .atLeast
+        let keep1 = range1 == .idealRow || range1 == .atLeast
+        if count < 2 || !keep2 || keep1 || proposal2.height != p.height {
             range2 = range1
             proposal2 = proposal1
             answer2 = answer1

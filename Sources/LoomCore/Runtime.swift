@@ -962,8 +962,8 @@ public final class Element {
     }
     var storedTextStamp: UInt32 = .max
     var markStamp: UInt32 = 0
-    private var storedTextMeasureWidth: Float = .nan
-    var textMeasureWidth: Float {
+    private var storedTextMeasureWidth: CGFloat = .nan
+    var textMeasureWidth: CGFloat {
         get { storedTextMeasureWidth }
         set { storedTextMeasureWidth = newValue }
     }

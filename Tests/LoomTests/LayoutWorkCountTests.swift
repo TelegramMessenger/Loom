@@ -155,7 +155,7 @@ final class LayoutWorkCountTests: XCTestCase {
 
     func testBuiltStackResizeWork() throws {
         let page = try Page(LayoutWorkCountTests.built, size: CGSize(width: 400, height: 800), state: ["chats": LayoutWorkCountTests.chats(300)])
-        XCTAssertEqual(page.work(resizes(page)), Work(measured: 36128, texts: 8258, placed: 44761, arranged: 29979, realized: 0))
+        XCTAssertEqual(page.work(resizes(page)), Work(measured: 36108, texts: 8258, placed: 44761, arranged: 29979, realized: 0))
     }
 
     func testBuiltStackLiveResizeWork() throws {

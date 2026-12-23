@@ -460,7 +460,7 @@ final class RelayoutFuzzTests: XCTestCase {
             _ = engine.size(runtime.root, proposal)
             XCTAssertEqual(measurer.calls, 1, modifier)
             XCTAssertEqual(measurer.lineBreakQueries, modifier.isEmpty ? 1 : 0, modifier)
-            XCTAssertEqual(runtime.root.widthRange, modifier.isEmpty ? .narrower : .exact, modifier)
+            XCTAssertEqual(runtime.root.widthRange, modifier.isEmpty ? .atLeast : .exact, modifier)
         }
     }
 
@@ -474,16 +474,16 @@ final class RelayoutFuzzTests: XCTestCase {
         let proposal = CGSize(width: 400, height: 500)
         engine.layout(runtime.root, in: proposal)
         Self.settle(runtime.root)
-        XCTAssertEqual(runtime.root.widthRange, .narrower)
+        XCTAssertEqual(runtime.root.widthRange, .atLeast)
 
         runtime.set("label", .string("much longer"))
         _ = runtime.flush()
         engine.layout(runtime.root, in: proposal)
         XCTAssertEqual(runtime.root.widthRange, .exact)
-        XCTAssertTrue(runtime.root.layoutChildren.allSatisfy { $0.widthRange == .narrower })
+        XCTAssertTrue(runtime.root.layoutChildren.allSatisfy { $0.widthRange == .atLeast })
 
         engine.layout(runtime.root, in: CGSize(width: 350, height: 500))
-        XCTAssertEqual(runtime.root.widthRange, .narrower)
+        XCTAssertEqual(runtime.root.widthRange, .atLeast)
         let before = engine.measureCount
         _ = engine.size(runtime.root, CGSize(width: 300, height: 500))
         XCTAssertEqual(engine.measureCount, before)
@@ -513,7 +513,7 @@ final class RelayoutFuzzTests: XCTestCase {
         engine.layout(runtime.root, in: proposal)
         Self.settle(runtime.root)
         let original = runtime.root.measured
-        XCTAssertEqual(runtime.root.widthRange, .narrower)
+        XCTAssertEqual(runtime.root.widthRange, .atLeast)
 
         runtime.set("label", .string("one longwordwithoutanyspaces"))
         _ = runtime.flush()
