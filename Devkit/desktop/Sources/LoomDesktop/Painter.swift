@@ -173,7 +173,7 @@ final class Painter {
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
         var beside = c
-        if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
+        if pressed === e, PressScales.dims(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
         let frame = shown?.frame ?? e.frame
         if shown != nil || swipe != nil || look.moves(e) {
