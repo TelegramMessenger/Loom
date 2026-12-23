@@ -35,6 +35,7 @@ public final class SceneDriver3D {
     private var camera = SceneCamera3D()
     private var view = SceneView3D()
     private var gust: Float = 1
+    private var contactShadows = true
     private var paused = false
     private var ticking = true
     private var size = CGSize.zero
@@ -175,6 +176,7 @@ public final class SceneDriver3D {
         view.shadows = SceneShadows3D(fields)
         view.linear = fields?["linear"]?.isTruthy ?? false
         gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
+        contactShadows = !view.linear && (fields?["contactShadows"]?.isTruthy ?? true)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
         if asciiConfig == nil { asciiPass = nil }
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
@@ -337,7 +339,6 @@ public final class SceneDriver3D {
             view.phases.advance(scene, gust: gust)
             scene.gust = Float(view.phases.gust)
         }
-        view.lighting = SceneLighting3D(scene.authoredNodes)
         look(after: unseen)
         unseen = 0
         if let asciiConfig, let glyphMask {
@@ -365,6 +366,7 @@ public final class SceneDriver3D {
         let turn = M3D.lookAt(eye: position, target: target)
         let distance = max(0.1, simd_length(position - target))
         view.viewProj = camera.projection(distance: distance, aspect: Float(max(1, size.width)) / Float(max(1, size.height)), fov: camera.fov) * turn
+        view.lighting = SceneLighting3D(scene.authoredNodes, contactTarget: contactShadows ? target : nil)
         view.shadow = view.shadows.active(view.lighting, linear: view.linear)
             ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
             : nil
@@ -388,6 +390,7 @@ public final class SceneDriver3D {
     public func release() {
         sprites.removeAll()
         raster.release()
+        view.lighting = SceneLighting3D([])
         asciiPass = nil
         needsDraw = true
     }
