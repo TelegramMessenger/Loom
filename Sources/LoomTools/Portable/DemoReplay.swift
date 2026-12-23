@@ -12,7 +12,7 @@ struct DemoReplayLog {
             switch self {
             case let .tap(id): return "tap(\(Value.string(id).literal))"
             case let .key(key): return "key(\(Value.string(key).literal))"
-            case let .scroll(id, delta): return "scroll(\(delta), id: \(Value.string(id).literal))"
+            case let .scroll(id, delta): return "scroll(\(Value.double(delta).literal), id: \(Value.string(id).literal))"
             case let .set(slot, value): return "set(\(slot): \(value.literal))"
             }
         }
@@ -63,7 +63,7 @@ struct DemoReplayLog {
         let initialScroll = scrollStarts.keys.sorted().compactMap { id -> String? in
             guard let offset = scrollStarts[id] else { return nil }
             let position = offset.x == 0 ? offset.y : offset.x
-            return "scroll(to: \(position), id: \(Value.string(id).literal))"
+            return "scroll(to: \(Value.double(Double(position)).literal), id: \(Value.string(id).literal))"
         }
         return "test \"Recorded Demo interactions\" {\n" + (setup + initialScroll + steps.map(\.code) + checks).map { "    " + $0 }.joined(separator: "\n") + "\n}\n"
     }
@@ -85,11 +85,20 @@ extension Value {
         case .null: return "nil"
         case let .bool(b): return b ? "true" : "false"
         case let .int(i): return String(i)
-        case let .double(d): return String(d)
+        case let .double(d): return Self.positional(d)
         case let .string(s): return "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n") + "\""
         case let .list(l): return "[" + l.map { $0.literal }.joined(separator: ", ") + "]"
         case let .record(r): return r.isEmpty ? "[:]" : "[" + r.sorted(by: { $0.key < $1.key }).map { "\(Value.string($0.key).literal): \($0.value.literal)" }.joined(separator: ", ") + "]"
         case let .spans(s): return s.asValueList().literal
         }
+    }
+
+    private static func positional(_ number: Double) -> String {
+        let text = String(number)
+        guard let marker = text.firstIndex(of: "e"), let exponent = Int(text[text.index(after: marker)...]) else { return text }
+        let sign = number < 0 ? "-" : ""
+        let digits = text[..<marker].filter(\.isNumber)
+        if exponent < 0 { return sign + "0." + String(repeating: "0", count: -exponent - 1) + digits }
+        return sign + digits + String(repeating: "0", count: max(0, exponent + 1 - digits.count)) + ".0"
     }
 }
