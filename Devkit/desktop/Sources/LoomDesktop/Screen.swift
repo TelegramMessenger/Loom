@@ -221,11 +221,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         let installed = scrollActions.install(in: libraries, for: document)
-        let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
+        let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
+        SystemDisplay.adopt(made.runtime, given: state)
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         made.runtime.activateSources()
