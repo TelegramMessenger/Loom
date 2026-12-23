@@ -2011,6 +2011,7 @@ public final class LayoutEngine {
         let count = s.lazyRows?.count ?? 0
         guard s.rowHeights.count == count, s.rowOffsets.count == count else { return false }
         if full { s.invalidateCreatedRange() }
+        if !place, s.placedProposal != proposal { s.rowsPlaced = false }
         let activeBand = c.estimatedRowHeight > 0 ? band : nil
         var placements: [(Element, Int, CGFloat, CGFloat)] = []
         var changed: [(Int, CGFloat)] = []
