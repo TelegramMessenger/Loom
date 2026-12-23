@@ -11,13 +11,15 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 
 | Document trust | Shaders it may use | Numeric arguments | GPU budget per frame |
 |---|---|---|---|
-| `app` (screens the host ships, or a folder the host runs at app trust) | The 16 built-ins, its own `shader` blocks in Loom shader or full Metal, and shaders the host registers from a package | Not clamped | 8 ms |
-| `user` (overrides, agent documents) and `untrusted` (third-party widgets) | The 16 built-ins and its own `shader` blocks written in Loom shader | Clamped to ±64 | 2 ms |
+| `app` (screens the host ships, or a folder the host runs at app trust) | The 17 built-ins, its own `shader` blocks in Loom shader or full Metal, and shaders the host registers from a package | Not clamped | 8 ms |
+| `user` (overrides, agent documents) and `untrusted` (third-party widgets) | The 17 built-ins and its own `shader` blocks written in Loom shader | Clamped to ±64 | 2 ms |
 
 - A `shader` block is written in **Loom shader**, a safe subset of Metal Shading Language (below), or in full Metal. The compiler tries Loom shader first. A block outside it needs `app` trust; below it the block is a compile error at the first construct outside the subset.
 - Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
 - With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
+- On LoomDesktop (Linux and Windows) a `MetalView` whose block is Loom shader is drawn on the CPU from the same program: at most 384 pixels on its longer side, or 128 while it animates, scaled up to the view.
+- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry. Effects (`.colorEffect`, `.layerEffect`, `.distortionEffect`) of your own are not drawn on LoomDesktop yet.
 
 ## Built-in shaders
 
@@ -33,6 +35,7 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 | `pixellate` | `.layerEffect` | cell size |
 | `mosaic` | `.layerEffect`, `animated: true` | `[columns, rows]`, stage seconds, `[coarse, fine]` divisors, `[x, y]` block offset (below) |
 | `glow` | `.layerEffect` | colour, radius, strength |
+| `scatter` | `.layerEffect`, `animated: true` | blocks that leave in a sweeping front and fly by a formula (the `surface` topic) |
 | `aurora` | `MetalView`, `animated: true` | three colours, speed |
 | `gradient` | `MetalView` | two colours, angle in degrees |
 | `meshGradient` | `MetalView`, `animated: true` | four colours, phase offset, `[brightness, saturation, white]`, `[x, y, w, h]` canvas (below) |
@@ -96,6 +99,7 @@ Anything else is outside the subset: `#include` and `#define`, pointers and refe
 - `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a document shipped this way compiles nothing at run time.
 - A document that carries only source (an app-trust development override) compiles it at load through Metal's out-of-process compiler. The view is plain until the library is ready.
 - Each document has its own library, so two documents may use the same shader name.
+- A host prelude may declare `shader` blocks next to its components, so several screens share one shader. A document gets the blocks of the prelude core and of the families it loads (a family loads when the document mentions one of its names), checked at the document's trust; its own block of the same name replaces the prelude's.
 
 ## Pitfalls
 
@@ -256,7 +260,7 @@ MetalView("atlas", "#007AFF", instances: map(split(amount, ""), (c, i) => ["key"
 
 ## Scene3D materials
 
-In app documents a `LOOM_MATERIAL` shader shades `Mesh` and `Voxels` nodes with depth, 4× MSAA and the scene's shadows:
+A `LOOM_MATERIAL` shader shades `Mesh` and `Voxels` nodes with depth, 4× MSAA and the scene's shadows. Documents below app trust may name a material block written in Loom shader:
 
 ```loom
 shader gem """
@@ -282,12 +286,17 @@ ZStack {
 | `surface.color` | The node's colour (vertex colour × `.color`) |
 | `surface.view` | Unit vector from the surface to the camera |
 | `surface.screen` | 0…1 across the scene view, top-left origin |
+| `surface.local`, `surface.localNormal` | Position and unit normal in the mesh's own coordinates, before the node's transform |
+| `surface.localView` | Unit vector from the surface to the camera in the mesh's coordinates |
+| `surface.model` | The node's transform without translation, as a `float3x3` from mesh to world coordinates |
 | `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: intensity) |
 | `u.time`, `u.scale`, `u.viewport` | Scene clock, backing scale, drawable pixels |
 | `u.args[i]`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv)` | As in other shaders |
 
 - `.shader(name, args: [...], textures: [...])`: up to 8 arguments and 2 texture inputs. Nodes with the same mesh, shader and arguments draw in one call.
 - `Model` nodes and `.ascii` scenes draw their built-in materials instead.
+- `Mesh(geometry: ["positions": [x, y, z, …], "normals": [...], "colors": [r, g, b, a, …], "indices": [...]])` draws your own triangles: up to 65,536 vertices and 196,608 indices, colours from 0 to 1 (the material reads them as `surface.color`, so they can carry per-vertex data), normals computed from the triangles when left out.
+- Without `indices` every three vertices are a triangle. Equal geometry values share one mesh.
 
 ## Staged mosaic reveal
 

@@ -2124,7 +2124,7 @@ mod tests {
         loom_blend(0, false);
         loom_effect_begin(100., 100., 40., 40., 0.);
         square(100., 100.);
-        assert!(!effect(11, 0., [100., 100., 40., 40.], &[]));
+        assert!(!effect(u32::MAX, 0., [100., 100., 40., 40.], &[]));
         loom_effect_begin(300., 300., 40., 40., 0.);
         square(300., 300.);
         assert!(!effect(1, 0., [300., 300., 40., 40.], &[]));
