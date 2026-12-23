@@ -1041,8 +1041,7 @@ final class ChartLayer: LoomLayer {
             type: effectiveType,
             zoomable: options.zoomable || (effectiveType == .percent && options.zoomToPie),
             zoomed: isEffectivelyZoomed,
-            currency: options.currency,
-            rate: options.rate,
+            options: options,
             visibleMask: visibleMask,
             themeIdentity: theme.identity,
             scale: scale
