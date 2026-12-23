@@ -173,36 +173,30 @@ extension Painter {
             ? ChartTooltip(data: state.data, options: options, zoomed: state.isZoomed, pieSeries: plot.slices[index].seriesIndex, sum: plot.slices[index].sum)
             : ChartTooltip(data: state.data, type: kind, options: options, visible: state.mask, zoomed: state.isZoomed, index: index)
         guard let content else { return }
-        let text = palette.ink(nil, "text"), gray = palette.ink(nil, "secondary"), soft = glass ? text.faded(0.75) : gray
-        let inks = content.rows.map { row in
-            switch row.tone {
-            case let .series(i): ink(series[i], i)
-            case .text: text
+        func write(_ text: String, _ bold: Bool, _ ink: Ink) -> TextBlock { label(text, 12, bold ? "bold" : "regular", ink, tabular: bold && glass) }
+        func ink(_ role: ChartTooltipDrawing.Ink) -> Ink {
+            switch role {
+            case .text: palette.ink(nil, "text")
+            case .softText: palette.ink(nil, "text").faded(0.75)
+            case .secondary: palette.ink(nil, "secondary")
+            case let .series(i): self.ink(series[i], i)
             }
         }
-        func bold(_ text: String, _ ink: Ink) -> TextBlock { label(text, 12, "bold", ink, tabular: glass) }
-        let head = content.title.isEmpty ? nil : bold(content.title, glass ? text : gray)
-        let names = content.rows.map { label($0.label, 12, "regular", soft) }, values = zip(content.rows, inks).map { bold($0.value, $1) }
-        let layout = ChartTooltipLayout(content, glass: glass, titleWidth: head?.size.width ?? 0, labelWidths: names.map(\.size.width), valueWidths: values.map(\.size.width))
+        let drawing = ChartTooltipDrawing(content, glass: glass) { $0.isEmpty ? 0 : write($0, $1, ink(.text)).size.width }
+        let layout = drawing.layout
         let x = ChartTooltipLayout.originX(anchor: anchor, width: layout.size.width, containerWidth: bounds.width)
         let box = CGRect(origin: CGPoint(x: x.rounded(.down), y: plot.area.minY + 5), size: layout.size)
         let radius = Double(layout.cornerRadius)
         c.shadow(box, radius: radius, dx: 0, dy: 2, blur: 8, tint(\.tooltipShadow))
         c.fill(box, Radii(radius), palette.ink(nil, "card").faded(ChartColors(dark: palette.isDark).tooltipOpacity), border: 1, borderInk: tint(\.tooltipBorder))
-        func write(_ block: TextBlock, _ x: CGFloat, _ y: CGFloat) {
-            put(block, c, x: box.minX + x, y: box.minY + y + ChartTooltipLayout.baseline - CGFloat(block.baselines.first ?? 0))
-        }
-        if let head { write(head, layout.titleX, layout.titleY) }
-        if content.showsArrow { write(bold("›", gray), layout.arrowX, layout.titleY) }
-        for (i, row) in content.rows.enumerated() {
-            let y = layout.rowY(i), x = layout.valueTrailing - values[i].size.width
-            if !row.share.isEmpty {
-                let share = bold(row.share, soft)
-                write(share, layout.shareTrailing - share.size.width, y)
+        for mark in drawing.marks {
+            switch mark {
+            case let .text(text, bold, role, baseline):
+                let block = write(text, bold, ink(role))
+                put(block, c, x: box.minX + baseline.x, y: box.minY + baseline.y - CGFloat(block.baselines.first ?? 0))
+            case let .currency(currency, role, origin):
+                coin(currency, c, x: box.minX + origin.x, y: box.minY + origin.y, ink(role))
             }
-            write(names[i], layout.labelX, y)
-            if !row.currency.isEmpty { coin(row.currency, c, x: box.minX + x - ChartTooltipLayout.currencyAdvance, y: box.minY + y + 4, inks[i]) }
-            write(values[i], x, y)
         }
     }
 
