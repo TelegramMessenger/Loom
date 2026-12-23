@@ -302,6 +302,30 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testFunctionsThatTakeAClosureKeepTheirParameterTypes() throws {
+        let document = try compile("""
+        type User { name: string, age: int? }
+        enum Tab { all, unread }
+        func title(user: User) = user.name
+        func label(tab: Tab) = tab == .unread ? "Unread" : "All"
+        func badge(user: User, tab: Tab, format: fn) = format(title(user) + ": " + label(tab))
+        func apply(value: any, format: fn) = format(value)
+        state owner: User = ["name": "Bo"]
+        func pick<T>(items: [T], tab: Tab, format: fn) = format(items[0]) + label(tab)
+        VStack {
+            Text(badge(["name": "Ann"], .unread, x => "[" + x + "]"))
+            Text(pick(["a"], .all, x => x + " "))
+            Text(apply(owner, u => title(u)))
+        }
+        """)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["[Ann: Unread]", "a All", "Bo"])
+        XCTAssertThrowsError(try compile("""
+        enum Tab { all, unread }
+        func badge(tab: Tab, format: fn) = format(tab == .missing)
+        Text(badge(.all, x => str(x)))
+        """)) { XCTAssertEqual(($0 as? CompileError)?.message, "unknown case missing on Tab") }
+    }
+
     func testFunctionsThatTakeAClosureKeepTheirLetBindings() throws {
         let document = try compile("""
         state name = "Hi"

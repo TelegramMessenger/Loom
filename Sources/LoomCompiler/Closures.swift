@@ -20,6 +20,7 @@ extension Codegen {
         var boundClosures: [String: (ExprAST, Scope)] = [:]
         var values: [ExprAST] = []
         var names: [String] = []
+        var declaredTypes: [String: LoomType] = [:]
         for (parameter, argument) in zip(function.params, args) {
             if let annotation = types.parameters[parameter] {
                 if annotation == .named("fn") {
@@ -27,7 +28,9 @@ extension Codegen {
                     boundClosures[parameter] = (closure.expression, closure.scope)
                     continue
                 }
-                try requireType(argument, substitute(annotation, generics: types.generics, bindings: generics), scope: scope, loc: loc)
+                let declared = substitute(annotation, generics: types.generics, bindings: generics)
+                try requireType(argument, declared, scope: scope, loc: loc)
+                declaredTypes[parameter] = declared
             }
             values.append(argument)
             names.append(parameter)
@@ -38,10 +41,10 @@ extension Codegen {
             let type = binding.type.flatMap { substitute($0, generics: unbound, bindings: [:]) == $0 ? substitute($0, generics: types.generics, bindings: generics) : nil }
             return PureBinding(name: binding.name, type: type, value: binding.value, loc: binding.loc)
         }
-        try emitScopedCall(values, parameters: names, body: function.body, lets: lets, caller: scope, closureScope: declaration, bindings: boundClosures, code: &code, loc: loc)
+        try emitScopedCall(values, parameters: names, declaredTypes: declaredTypes, body: function.body, lets: lets, caller: scope, closureScope: declaration, bindings: boundClosures, code: &code, loc: loc)
     }
 
-    mutating func emitScopedCall(_ args: [ExprAST], parameters: [String], body: ExprAST, lets: [PureBinding] = [], caller: Scope, closureScope: Scope, bindings: [String: (ExprAST, Scope)], code: inout [Instr], loc: Location) throws {
+    mutating func emitScopedCall(_ args: [ExprAST], parameters: [String], declaredTypes: [String: LoomType] = [:], body: ExprAST, lets: [PureBinding] = [], caller: Scope, closureScope: Scope, bindings: [String: (ExprAST, Scope)], code: inout [Instr], loc: Location) throws {
         guard expansionDepth < 32, caller.localCount + Int32(EachOp.map.frame) <= Self.maxLocals else { throw error("closure expands too deeply", loc) }
         expansionDepth += 1
         defer { expansionDepth -= 1 }
@@ -53,7 +56,12 @@ extension Codegen {
         bodyScope.params = bindings
         for (index, name) in parameters.enumerated() {
             bodyScope.params[name] = (.index(.ident("$arguments", loc), .literal(.int(index))), frame)
-            bodyScope.localTypes[name] = typeOf(args[index], caller)
+            let inferred = typeOf(args[index], caller)
+            if let declared = declaredTypes[name], !compatible(inferred, with: declared.unwrapped) {
+                bodyScope.localTypes[name] = declared
+            } else {
+                bodyScope.localTypes[name] = inferred
+            }
         }
         for arg in args { try emit(arg, caller, &code) }
         code.append(.makeList(UInt16(args.count)))

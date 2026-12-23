@@ -322,7 +322,7 @@ extension Codegen {
         scope.module == 0 ? type : type.map { canonical($0, module: scope.module) }
     }
 
-    private func compatible(_ actual: LoomType, with expected: LoomType) -> Bool {
+    func compatible(_ actual: LoomType, with expected: LoomType) -> Bool {
         if actual == expected || canonical(actual) == canonical(expected) || actual == .unknown || [.named("value"), .named("any")].contains(expected) { return true }
         switch (canonical(actual), canonical(expected)) {
         case (.named("int"), .named("double")), (.named("int"), .named("number")), (.named("double"), .named("number")): return true
