@@ -1,11 +1,29 @@
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 import QuartzCore
 
+private extension LoomAnimationTiming.Preset {
+    var mediaName: CAMediaTimingFunctionName {
+        switch self {
+        case .linear: return .linear
+        case .easeIn: return .easeIn
+        case .easeOut: return .easeOut
+        case .easeInOut: return .easeInEaseOut
+        case .default: return .default
+        }
+    }
+}
+
 public extension LoomTiming {
     var function: CAMediaTimingFunction {
-        let curve = LoomTimingCurve(self)
-        return CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
+        switch self {
+        case let .named(name):
+            let preset = LoomAnimationTiming.Preset(rawValue: name) ?? .default
+            return CAMediaTimingFunction(name: preset.mediaName)
+        case let .bezier(a, b, c, d):
+            return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
+        }
     }
 }
 
@@ -18,19 +36,6 @@ public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
         let done = completion
         completion = nil
         done?(flag)
-    }
-}
-
-public extension LoomTiming {
-    var function: CAMediaTimingFunction {
-        switch self {
-        case .named("linear"): return CAMediaTimingFunction(name: .linear)
-        case .named("easeIn"): return CAMediaTimingFunction(name: .easeIn)
-        case .named("easeOut"): return CAMediaTimingFunction(name: .easeOut)
-        case .named("easeInOut"): return CAMediaTimingFunction(name: .easeInEaseOut)
-        case .named: return CAMediaTimingFunction(name: .default)
-        case let .bezier(a, b, c, d): return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
-        }
     }
 }
 
