@@ -349,7 +349,20 @@ enum P3Collide {
         return mn - plane.w
     }
 
-    @inline(__always) static func edgeContact(_ A: P3PolyView, _ bv: P3Rows<V3>, _ B: P3PolyView, _ edgeA: Int, _ edgeB: Int, _ axis: V3, _ sep: Float, _ m: inout P3LocalManifold) {
+    static func supportingEdge(_ edges: P3Rows<P3Edge>, _ count: Int, _ verts: P3Rows<V3>, _ direction: V3) -> Int {
+        var best = -Float.infinity, edge = 0
+        for i in 0..<count {
+            let e = edges[i]
+            let s = dot3(direction, verts[Int(e.v1)] + verts[Int(e.v2)])
+            if s > best { best = s; edge = i }
+        }
+        return edge
+    }
+
+    @inline(__always) static func edgeContact(_ A: P3PolyView, _ bv: P3Rows<V3>, _ B: P3PolyView, _ axisEdgeA: Int, _ axisEdgeB: Int, _ axis: V3, _ sep: Float, _ m: inout P3LocalManifold) -> Bool {
+        let gauss = !A.flat && !B.flat
+        let edgeA = gauss ? axisEdgeA : supportingEdge(A.edges, A.eCount, A.verts, axis)
+        let edgeB = gauss ? axisEdgeB : supportingEdge(B.edges, B.eCount, bv, -axis)
         let ea = A.edges[edgeA], eb = B.edges[edgeB]
         let pa = A.verts[Int(ea.v1)], qa = A.verts[Int(ea.v2)]
         let pb = bv[Int(eb.v1)], qb = bv[Int(eb.v2)]
@@ -357,6 +370,8 @@ enum P3Collide {
         let x = pa + s * (qa - pa), y = pb + t * (qb - pb)
         m.normal = axis
         m.add((x + y) * 0.5, sep, 0x8000_0000 | UInt32(edgeA) << 12 | UInt32(edgeB))
+        let edgesMeet = lenSq3(y - x - sep * axis) < p3LinearSlop * p3LinearSlop
+        return gauss || edgesMeet
     }
 
     @inline(__always) static func edgeSeparation(_ A: P3PolyView, _ bv: P3Rows<V3>, _ B: P3PolyView, _ i: Int, _ j: Int, _ cB: V3) -> (Float, V3) {
@@ -410,8 +425,8 @@ enum P3Collide {
                 let (sep, axis) = edgeSeparation(rows.view(a), bv, rows.view(b), i, j, xf.apply(b.centroid))
                 if sep > p3SpeculativeDistance { return m }
                 if still {
-                    edgeContact(rows.view(a), bv, rows.view(b), i, j, axis, sep, &m)
-                    return m
+                    var contact = P3LocalManifold()
+                    if edgeContact(rows.view(a), bv, rows.view(b), i, j, axis, sep, &contact) { return contact }
                 }
             default:
                 break
@@ -544,7 +559,7 @@ enum P3Collide {
         let faceSep = max(faceASep, faceBSep)
         if edgeA >= 0 && edgeSep > faceSep + tol && edgeSep > 1.05 * faceSep + tol {
             cache.feature = 3 << 28 | UInt32(edgeA) << 14 | UInt32(edgeB)
-            edgeContact(rows.view(a), bv, rows.view(b), edgeA, edgeB, edgeAxis, edgeSep, &m)
+            _ = edgeContact(rows.view(a), bv, rows.view(b), edgeA, edgeB, edgeAxis, edgeSep, &m)
             return m
         }
         if faceBSep > faceASep + tol && faceBSep > 1.02 * faceASep + tol {
