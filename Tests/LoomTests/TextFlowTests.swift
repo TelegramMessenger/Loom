@@ -110,6 +110,16 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(flow.origins, [CGPoint(x: 30, y: 13), CGPoint(x: 0, y: 29)])
     }
 
+    func testAForcedBreakAdvancesByAWholeClusterEvenWithoutRoom() {
+        let text = "A👨🏽‍💻e\u{301}🇬🇧B"
+        let breaker = breaker(text)
+        for width: CGFloat in [-1, 0, 1] {
+            var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: width)
+            flow.wrap(breaker, breakWidth: width) { _, _, _ in fatalError() }
+            XCTAssertEqual(flow.lines.map { $0.characterRange.length }, text.map { $0.utf16.count })
+        }
+    }
+
     func testTheShaperCanChooseTheBreaks() {
         shaper.breaks = [3, 6]
         let breaker = breaker("abcdef")

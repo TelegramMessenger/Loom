@@ -48,6 +48,15 @@ final class TypesetterTests: XCTestCase {
         XCTAssertEqual(block("a\0b").end(0), 3)
     }
 
+    func testAZeroWidthLabelDoesNotSplitComposedCharacters() {
+        let text = "A👨🏽‍💻e\u{301}🇬🇧B"
+        let collapsed = block(text, width: 0)
+        XCTAssertEqual(lines(collapsed, text), text.map(String.init))
+        XCTAssertEqual(collapsed.size.height, block(text, width: 1).size.height)
+        let clipped = block(text, width: 0, limit: 2, .clip)
+        XCTAssertEqual(clipped.end(1), "A👨🏽‍💻".utf8.count)
+    }
+
     func testALimitedTextIsShortenedWhereItsStyleAsks() {
         let text = "one two three four five six seven"
         let whole = block(text), width = whole.widths[0] / 2
