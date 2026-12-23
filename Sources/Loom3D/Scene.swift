@@ -605,6 +605,7 @@ public final class Scene3DModel {
             let mixChanged = mixVal != n.mixSpec
             n.mixSpec = mixVal
             let playChanged = playVal != n.playSpec || stopVal != n.stopSpec
+            let resuming = n.stopSpec && !stopVal && playVal == n.playSpec
             let speedChanged = speedVal != n.speedSpec
             let timeChanged = timeVal != n.timeSpec
             let eventsChanged = eventsVal != n.eventsSpec
@@ -625,7 +626,16 @@ public final class Scene3DModel {
             } else if let player = n.animPlayer {
                 if eventsChanged { applyCustomEvents(eventsVal, to: player) }
                 if speedChanged, let s = speedVal { player.setSpeed(s) }
-                if playChanged { applyPlaySpec(playVal, stop: stopVal, to: player, force: false) }
+                if playChanged {
+                    let pausedClip = player.clipName, pausedTime = player.time, queued = player.pendingEvents.count
+                    let finished = !player.loop && player.clipIndex >= 0
+                        && (player.speed < 0 ? player.time <= 0 : player.time >= player.asset.clips[player.clipIndex].duration)
+                    applyPlaySpec(playVal, stop: stopVal, to: player, force: false)
+                    if resuming && !finished && player.clipName == pausedClip {
+                        player.setTime(pausedTime)
+                        player.pendingEvents.removeLast(player.pendingEvents.count - queued)
+                    }
+                }
                 if timeChanged, let t = timeVal { player.setTime(t) }
                 if mixChanged { applyMix(mixVal, to: player) }
             }
