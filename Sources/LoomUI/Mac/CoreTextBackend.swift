@@ -425,7 +425,7 @@ extension PickerEmojiRaster {
     private static let verifiedFont: CTFont? = {
         let line = LoomCoreTextBackend.line("😀", font: .systemFont(ofSize: 26))
         guard let run = (CTLineGetGlyphRuns(line) as? [CTRun])?.first,
-              let font = loomRunFont(run) else { return nil }
+              let font = run.font else { return nil }
         guard CTFontCopyPostScriptName(font) as String == ".AppleColorEmojiUI",
               CTFontCopyName(font, kCTFontVersionNameKey) as String? == "22.0d3e2",
               CTFontGetGlyphCount(font) == 3844 else { return nil }
@@ -444,7 +444,7 @@ extension PickerEmojiRaster {
             let run = runs[0] as! CTRun
             let count = CTRunGetGlyphCount(run)
             guard PickerEmojiPlan.glyphCounts.contains(count), CTRunGetTextMatrix(run).isIdentity,
-                  let font = loomRunFont(run), CFEqual(font, verifiedFont) else { return nil }
+                  let font = run.font, CFEqual(font, verifiedFont) else { return nil }
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
             let range = CFRange(location: 0, length: count)
