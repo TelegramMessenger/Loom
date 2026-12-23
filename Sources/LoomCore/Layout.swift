@@ -1898,8 +1898,8 @@ public final class LayoutEngine {
                         if place {
                             c.needsLayout = true
                             c.subtreeNeedsLayout = true
-                            markDeferred(e)
                         }
+                        markDeferred(e)
                         y += len
                         maxW = max(maxW, horizontal ? c.frame.height : c.frame.width)
                         return
@@ -2042,8 +2042,8 @@ public final class LayoutEngine {
                 if place {
                     row.needsLayout = true
                     row.subtreeNeedsLayout = true
-                    markDeferred(c)
                 }
+                markDeferred(c)
                 continue
             }
             if place { processed.append(row) }

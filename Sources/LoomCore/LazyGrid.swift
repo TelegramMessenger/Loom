@@ -308,8 +308,8 @@ extension LayoutEngine {
                     if place {
                         row.needsLayout = true
                         row.subtreeNeedsLayout = true
-                        markDeferred(c)
                     }
+                    markDeferred(c)
                     continue
                 }
             }
