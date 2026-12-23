@@ -493,22 +493,8 @@ final class Renderer {
         layer.sublayers = nil
     }
 
-    static func needsLayer(_ e: Element) -> Bool {
-        switch e.kind {
-        case .text, .image, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments, .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .waveform, .colorPicker, .codeField, .keyEntry, .chart, .chartPreview, .chartLegend:
-            return true
-        case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .button, .fits:
-            if e.mayPaint || e.kind == .button { return true }
-            return e.style.needsLayer
-        case .storyRing, .glassWave:
-            return true
-        case .spacer, .conditional, .forEach, .group, .bind:
-            return false
-        }
-    }
-
     private func wantsLayer(_ e: Element, host: CALayer) -> Bool {
-        guard e.kind == .media else { return Renderer.needsLayer(e) }
+        guard e.kind == .media else { return LoomLayerOrder.needsLayer(e) }
         if activePresentation != nil, composer == nil, nativeKinds.contains(.media), !walkingLifted, !walkingPin, !pinning,
            e.children.isEmpty, !offersHostedLayer(e) {
             return paintsMediaLayer(e)
@@ -2685,13 +2671,6 @@ final class Renderer {
         }
     }
 
-    private enum Slot {
-        case append
-        case first
-        case above(CALayer)
-        case below(CALayer)
-    }
-
     private func attach(_ l: LoomLayer, _ e: Element, to host: CALayer) {
         observeBlendingGlassChange(e, structureChanged: true)
         if !e.style.blend.isEmpty { LoomSurfaceValues.blendThrough(host) }
@@ -2719,31 +2698,8 @@ final class Renderer {
     }
 
     static func restack(_ children: [Element], in host: CALayer) {
-        guard let sublayers = host.sublayers, sublayers.count > 1 else { return }
-        var layers: [CALayer] = []
-        var budget = 512
-        func collect(_ x: Element) {
-            budget -= 1
-            guard budget >= 0, !x.style.hidden else { return }
-            if let l = x.renderObject as? CALayer {
-                if l.superlayer === host { layers.append(l) }
-                return
-            }
-            if x.kind.isTransparent || !x.rendered || x.renderObject == nil { x.children.forEach(collect) }
-        }
-        children.forEach(collect)
-        guard budget >= 0, layers.count > 1 else { return }
-        var index: [ObjectIdentifier: Int] = [:]
-        index.reserveCapacity(sublayers.count)
-        for (i, l) in sublayers.enumerated() { index[ObjectIdentifier(l)] = i }
-        var last = -1
-        var ordered = true
-        for l in layers {
-            guard let i = index[ObjectIdentifier(l)] else { continue }
-            if i < last { ordered = false; break }
-            last = i
-        }
-        guard !ordered else { return }
+        guard let sublayers = host.sublayers, sublayers.count > 1,
+              let layers = LoomLayerOrder.wanted(children, among: sublayers, layer: { $0.renderObject as? CALayer }, isHere: { $0.superlayer === host }) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for k in 1..<layers.count { host.insertSublayer(layers[k], above: layers[k - 1]) }
@@ -2754,61 +2710,12 @@ final class Renderer {
         l is LoomGradientLayer || l is LoomWallpaperLayer || l is LoomPathLayer || l is LoomBoxFillLayer || l is LoomGlassLayer || l is LoomGlassHostLayer || l is LoomBakedGlassLayer || l is LoomMaterialLayer || l is LoomGroupBand || l is LoomRippleLayer || (l.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === l
     }
 
-    private func slot(for e: Element, in host: CALayer) -> Slot {
-        var budget = 256
-        func last(in x: Element) -> CALayer?? {
-            budget -= 1
-            if budget < 0 { return .some(nil) }
-            if x.style.hidden { return nil }
-            if let l = x.renderObject as? CALayer { return l.superlayer === host ? .some(l) : nil }
-            if !x.kind.isTransparent && (!x.rendered || Renderer.needsLayer(x)) { return nil }
-            for c in x.children.reversed() {
-                if let found = last(in: c) { return found }
-            }
-            return nil
+    private func slot(for e: Element, in host: CALayer) -> LoomLayerOrder.Slot<CALayer> {
+        LoomLayerOrder.slot(for: e, layer: { $0.renderObject as? CALayer }, isHere: { $0.superlayer === host }, holdsLayers: { $0.renderObject is LoomLayer }) { x in
+            if x.style.aboveNatives, !raised.isEmpty, raised[ObjectIdentifier(x)]?.layer === host { return true }
+            if x.style.belowNatives, !lowered.isEmpty, lowered[ObjectIdentifier(x)]?.layer === host { return true }
+            return !scrollRaised.isEmpty && scrollRaised[ObjectIdentifier(x)]?.layer === host
         }
-        func first(in x: Element) -> CALayer?? {
-            budget -= 1
-            if budget < 0 { return .some(nil) }
-            if x.style.hidden { return nil }
-            if let l = x.renderObject as? CALayer { return l.superlayer === host ? .some(l) : nil }
-            if !x.kind.isTransparent && (!x.rendered || Renderer.needsLayer(x)) { return nil }
-            for c in x.children {
-                if let found = first(in: c) { return found }
-            }
-            return nil
-        }
-        var walked: [(siblings: [Element], index: Int)] = []
-        var current = e
-        while let parent = current.parent {
-            if current.style.aboveNatives, !raised.isEmpty, raised[ObjectIdentifier(current)]?.layer === host { return .first }
-            if current.style.belowNatives, !lowered.isEmpty, lowered[ObjectIdentifier(current)]?.layer === host { return .first }
-            if !scrollRaised.isEmpty, scrollRaised[ObjectIdentifier(current)]?.layer === host { return .first }
-            if parent.isLazy {
-                for level in walked {
-                    for s in level.siblings[(level.index + 1)...] {
-                        if let found = first(in: s) { return found.map { .below($0) } ?? .append }
-                    }
-                }
-                return .append
-            }
-            let siblings = parent.children
-            var i = siblings.count - 1
-            while i >= 0, budget >= 0, siblings[i] !== current {
-                i -= 1
-                budget -= 1
-            }
-            if budget < 0 { return .append }
-            if i > 0 {
-                for s in siblings[..<i].reversed() {
-                    if let found = last(in: s) { return found.map { .above($0) } ?? .append }
-                }
-            }
-            if parent.renderObject is LoomLayer { return .first }
-            if i >= 0 { walked.append((siblings, i)) }
-            current = parent
-        }
-        return .first
     }
 
     var flattenRows = true
