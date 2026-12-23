@@ -33,6 +33,25 @@ final class CounterRollTests: XCTestCase {
         XCTAssertEqual(LoomCounterText.segments("5 й\0!", count: "й\0").map(\.text), ["5 ", "й", "\0", "!"])
     }
 
+    func testFractionWithoutAnIntegerDigitRollsInNumericOrder() throws {
+        for (low, high) in [(".9", "1"), (",9", "1"), (".9K", "1K"), ("−1", "−.9"), ("-1", "-,9"),
+                            (".125", ".6"), ("-.9", "-.125"), (",125", ",6"), ("-,9", "-,125")] {
+            for (from, to, sign) in [(low, high, 1.0), (high, low, -1.0)] {
+                var label = LoomCounterRoll(try line("Total: \(from)%", count: from))
+                label.change(to: try line("Total: \(to)%", count: to), reversed: false, at: 0)
+                XCTAssertGreaterThan(try XCTUnwrap(moving(label, at: 0).last).pose.offset * sign, 0, "\(from) → \(to)")
+                XCTAssertEqual(label.glyphs(at: finish).map(\.text).joined(), "Total: \(to)%")
+            }
+        }
+        for mark in [".", ","] {
+            var label = LoomCounterRoll(try line(mark + "9", count: "9"))
+            label.change(to: try line("1"), reversed: false, at: 0)
+            XCTAssertLessThan(try XCTUnwrap(moving(label, at: 0).last).pose.offset, 0)
+            let version = try roll("v" + mark + "9", "v1")
+            XCTAssertLessThan(try XCTUnwrap(moving(version, at: 0).last).pose.offset, 0)
+        }
+    }
+
     func testDirectionComparesDecimalValues() {
         for (smaller, larger) in [("9.5", "10"), ("$9.99", "$10.5"), ("1.25K", "2K"), ("0.125", "0.5"), ("9,5", "10"), ("999", "1.000"), ("999.5", "1,000")] {
             XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
