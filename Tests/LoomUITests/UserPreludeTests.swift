@@ -594,6 +594,24 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(store.compiles, 5)
     }
 
+    func testAScreenCompilesAgainOnceItsSourcesComeBack() throws {
+        try writeComponents("let pageInset = 40")
+        let store = LoomUserPrelude()
+        let resolver = install(store)
+        served["settings.main"] = "update-1"
+        sources["settings.main"] = "state on = false\nText(pageInset * 2)"
+        let bundled = try bundled("settings.main")
+        unavailable = true
+        XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).1, .userPreludeFallback(componentsFile, LoomUserPrelude.changedReason))
+        XCTAssertTrue(store.waitUntilIdle())
+        unavailable = false
+        _ = resolver.resolve(id: "settings.main", bundled: bundled)
+        XCTAssertTrue(store.waitUntilIdle())
+        let (document, origin) = resolver.resolve(id: "settings.main", bundled: bundled)
+        XCTAssertEqual(origin, .userPrelude(componentsFile))
+        XCTAssertEqual(text(document), "80")
+    }
+
     func testOpenScreensFollowTheComponentsFileThroughTheWatcher() throws {
         let watcher = LoomOverrideWatcher.shared(directory)
         watcher.coalescing = 10
