@@ -76,32 +76,18 @@ private final class LoomOverlayHostWindow: NSWindow {
 public final class LoomOverlayWindow {
     public let window: NSWindow
     public let view: LoomView
-    private var borrowed: [Borrowed] = []
+    private var borrowed = BorrowedViews<NSView, NSWindow>()
 
-    struct Borrowed {
-        let view: NSView
-        weak var superview: NSView?
-        weak var contentWindow: NSWindow?
-        let frame: CGRect
-        weak var above: NSView?
-    }
-
-    public static func spanning(_ rects: [CGRect]) -> CGRect {
-        rects.reduce(CGRect.null) { $0.union($1) }.integral
-    }
+    public static func spanning(_ rects: [CGRect]) -> CGRect { OverlayFrame.span(rects).integral }
 
     public static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     public static func commonScreen(_ rects: [CGRect], screens: [CGRect]? = nil) -> CGRect? {
-        guard !rects.isEmpty else { return nil }
-        let frames = screens ?? NSScreen.screens.map { $0.frame }
-        return frames.first { screen in rects.allSatisfy { screen.contains(CGPoint(x: $0.midX, y: $0.midY)) } }
+        OverlayFrame.screen(holding: rects, of: screens ?? NSScreen.screens.map(\.frame))
     }
 
     public static func screenFrame(spanning rects: [CGRect], margin: CGFloat = 0, screens: [CGRect]? = nil) -> CGRect? {
-        guard let screen = commonScreen(rects, screens: screens) else { return nil }
-        let frame = rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -margin, dy: -margin).intersection(screen)
-        return frame.isEmpty ? nil : frame
+        OverlayFrame.onScreen(spanning: rects, margin: margin, screens: screens ?? NSScreen.screens.map(\.frame))
     }
 
     public static func beforeNextWait(_ body: @escaping () -> Void) {
@@ -160,12 +146,9 @@ public final class LoomOverlayWindow {
     }
 
     public func borrow(_ hosted: NSView, at frame: CGRect) {
-        if !borrowed.contains(where: { $0.view === hosted }) {
-            let siblings = hosted.superview?.subviews ?? []
-            let index = siblings.firstIndex { $0 === hosted }
-            let below = index.flatMap { $0 > 0 ? siblings[$0 - 1] : nil }
+        if !borrowed.contains(hosted) {
             let contentWindow = hosted.window.flatMap { $0.contentView === hosted ? $0 : nil }
-            borrowed.append(Borrowed(view: hosted, superview: hosted.superview, contentWindow: contentWindow, frame: hosted.frame, above: below))
+            borrowed.borrow(hosted, frame: hosted.frame, home: hosted.superview, siblings: hosted.superview?.subviews ?? [], window: contentWindow)
             if let contentWindow {
                 let placeholder = NSView(frame: hosted.frame)
                 placeholder.autoresizingMask = hosted.autoresizingMask
@@ -198,42 +181,36 @@ public final class LoomOverlayWindow {
 
     public func release(_ hosted: NSView) {
         view.stopMirroringKeyframes(onto: hosted)
-        guard let index = borrowed.firstIndex(where: { $0.view === hosted }) else { return }
-        borrowed.remove(at: index)
-        hosted.removeFromSuperview()
+        if borrowed.release(hosted) { hosted.removeFromSuperview() }
     }
 
     public func giveBack(_ hosted: NSView) {
         view.stopMirroringKeyframes(onto: hosted)
-        guard let index = borrowed.firstIndex(where: { $0.view === hosted }) else { return }
-        let record = borrowed.remove(at: index)
-        if let contentWindow = record.contentWindow {
-            contentWindow.disableScreenUpdatesUntilFlush()
+        guard let (place, frame) = borrowed.giveBack(hosted, siblings: \.subviews) else { return }
+        switch place {
+        case let .content(window):
+            window.disableScreenUpdatesUntilFlush()
             hosted.removeFromSuperview()
-            contentWindow.contentView = hosted
+            window.contentView = hosted
             return
-        }
-        guard let home = record.superview else {
+        case .nowhere:
             hosted.removeFromSuperview()
             return
+        case let .above(sibling, home): home.addSubview(hosted, positioned: .above, relativeTo: sibling)
+        case let .bottom(home): home.addSubview(hosted, positioned: .below, relativeTo: nil)
         }
-        if let above = record.above, above.superview === home {
-            home.addSubview(hosted, positioned: .above, relativeTo: above)
-        } else {
-            home.addSubview(hosted, positioned: .below, relativeTo: nil)
-        }
-        hosted.frame = record.frame
+        hosted.frame = frame
     }
 
     public func finish() {
-        for record in borrowed.reversed() { giveBack(record.view) }
+        for hosted in borrowed.lastFirst { giveBack(hosted) }
         view.forgetKeyframeMirrors()
         window.orderOut(nil)
         window.contentView = nil
     }
 
     public func close() {
-        for record in borrowed.reversed() { giveBack(record.view) }
+        for hosted in borrowed.lastFirst { giveBack(hosted) }
         for mirror in view.keyframeMirrors {
             if let target = mirror.target { view.stopMirroringKeyframes(onto: target) }
         }
@@ -335,20 +312,112 @@ public enum LoomWindowPop {
     static func scaleCenter(_ content: NSView, from: CGFloat, to: CGFloat, duration: Double, holds: Bool) {
         if content.layer == nil { content.wantsLayer = true }
         guard let layer = content.layer else { return }
-        let backing = content.window?.loomRasterScale ?? 2
-        let center = CGPoint(x: (content.frame.width / 2 * backing).rounded(.down) / backing, y: (content.frame.height / 2 * backing).rounded(.down) / backing)
-        func scaled(_ s: CGFloat) -> NSValue {
-            var t = CATransform3DMakeTranslation(center.x, center.y, 0)
-            t = CATransform3DScale(t, s, s, 1)
-            return NSValue(caTransform3D: CATransform3DTranslate(t, -center.x, -center.y, 0))
-        }
+        let pivot = PixelPivot(size: content.frame.size, scale: content.window?.loomRasterScale ?? 2)
         let animation = CABasicAnimation(keyPath: "transform")
         animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        animation.fromValue = scaled(from)
-        animation.toValue = scaled(to)
+        animation.fromValue = NSValue(caTransform3D: CATransform3D(pivot.scaled(from)))
+        animation.toValue = NSValue(caTransform3D: CATransform3D(pivot.scaled(to)))
         animation.duration = duration
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = !holds
         layer.add(animation, forKey: key)
+    }
+}
+
+public protocol LoomOverlayEffect: AnyObject {
+    var layer: CALayer { get }
+    func play(finished: @escaping () -> Void)
+}
+
+public typealias LoomOverlayEffectFactory = (_ name: String, _ size: CGSize) -> LoomOverlayEffect?
+
+final class LoomOverlayLayer: CALayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class LoomOverlayEffects {
+    private let container = LoomOverlayLayer()
+    private var running: [ObjectIdentifier: (effect: LoomOverlayEffect, layer: CALayer, finish: () -> Void)] = [:]
+
+    init(over host: CALayer) {
+        container.anchorPoint = .zero
+        container.zPosition = 10_000
+        container.masksToBounds = false
+        host.addSublayer(container)
+    }
+
+    var count: Int { running.count }
+
+    func add(_ effect: LoomOverlayEffect, _ plan: OverlayEffectPlan, in bounds: CGRect, finish: @escaping () -> Void) -> ObjectIdentifier {
+        container.frame = bounds
+        let layer = effect.layer, key = ObjectIdentifier(layer)
+        running[key] = (effect, layer, finish)
+        guard let flight = plan.flight else {
+            layer.frame = plan.frame
+            container.addSublayer(layer)
+            return key
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = plan.frame
+        container.addSublayer(layer)
+        LoomParabola.animate(layer, from: flight.from, to: flight.to, duration: plan.duration, elevation: flight.elevation, peak: flight.scale,
+                             begin: container.convertTime(CACurrentMediaTime(), from: nil), removeOnCompletion: false)
+        CATransaction.commit()
+        return key
+    }
+
+    func remove(_ key: ObjectIdentifier) {
+        guard let entry = running.removeValue(forKey: key) else { return }
+        entry.layer.removeAllAnimations()
+        entry.layer.removeFromSuperlayer()
+        entry.finish()
+    }
+}
+
+extension LoomParabola {
+    @discardableResult
+    public static func animate(_ layer: CALayer, fromPoint: NSPoint, toPoint: NSPoint, in window: NSWindow, completion: ((Bool) -> Void)? = nil, duration: Double = 0.2) -> LoomPresentationHost {
+        let overlay = LoomPresentationHost(frame: CGRect(origin: .zero, size: window.frame.size))
+        window.contentView?.addSubview(overlay)
+        let from = overlay.convert(fromPoint, from: nil)
+        let to = overlay.convert(toPoint, from: nil)
+        layer.removeFromSuperlayer()
+        layer.frame.origin = CGPoint(x: to.x - layer.frame.width / 2, y: to.y - layer.frame.height / 2)
+        overlay.layer?.addSublayer(layer)
+        animate(layer, from: from, to: to, duration: duration) { [weak overlay] completed in
+            CATransaction.begin()
+            completion?(completed)
+            CATransaction.commit()
+            DispatchQueue.main.async { overlay?.removeFromSuperview() }
+        }
+        return overlay
+    }
+
+    public static func animate(_ flying: CALayer, from: CGPoint, to: CGPoint, duration: Double, elevation: CGFloat = 50,
+                               peak: Double = 2, begin: CFTimeInterval = 0, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        let path = points(from: from, to: to, elevation: elevation)
+        let move = CAKeyframeAnimation(keyPath: "position")
+        move.values = path.map { NSValue(point: $0) }
+        move.duration = duration
+        move.calculationMode = .linear
+        move.timingFunction = CAMediaTimingFunction(name: .linear)
+        move.beginTime = begin
+        move.fillMode = .both
+        move.isRemovedOnCompletion = removeOnCompletion
+        move.delegate = completion.map(LoomAnimationCompletion.init)
+        flying.add(move, forKey: "position")
+        if peak != 1 {
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 1
+            grow.toValue = peak
+            grow.duration = duration / 2
+            grow.autoreverses = true
+            grow.timingFunction = CAMediaTimingFunction(name: .linear)
+            grow.beginTime = begin
+            grow.fillMode = .both
+            grow.isRemovedOnCompletion = removeOnCompletion
+            flying.add(grow, forKey: "transform.scale")
+        }
     }
 }
