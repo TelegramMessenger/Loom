@@ -3509,6 +3509,7 @@ final class BarLayer: LoomLayer {
             return
         }
         if verticalPadding != nil {
+            if knobShape != nil { resetKnob() }
             layoutVertical()
             return
         }
