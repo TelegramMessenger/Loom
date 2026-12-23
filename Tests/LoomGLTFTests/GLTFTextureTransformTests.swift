@@ -64,10 +64,8 @@ final class GLTFTextureTransformTests: XCTestCase {
         options.limits.maxVertices = 15
         let payload = try GLTFImporter.payload(from: w.glb(), options: options)
         XCTAssertEqual(requests, ["atlas.png"])
-        #if canImport(ImageIO)
         XCTAssertEqual(payload.textures.count, 1)
         XCTAssertEqual(payload.materials.map(\.texture), [0, 0, 0, 0, 0])
-        #endif
         XCTAssertEqual(payload.meshes.map(\.material), [0, 1, 2, 3, 4])
         XCTAssertEqual(payload.meshes.map(\.texcoords), [
             [0, -1, -1, -2, 0, -2], [1, 1, 0, 0, 1, 0], [0, 1, 0, 1, 0, -1],

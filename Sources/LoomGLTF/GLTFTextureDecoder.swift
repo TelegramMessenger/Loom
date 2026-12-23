@@ -6,7 +6,8 @@ enum GLTFTextureDecoder {
         #if canImport(ImageIO) && canImport(CoreGraphics)
         return GLTFImageIODecoder.rgba(data, maxDimension: maxDimension, maxSourcePixels: maxSourcePixels)
         #else
-        return nil
+        guard let image = GLTFPNG.rgba([UInt8](data), maxSourcePixels: maxSourcePixels)?.fitted(maxDimension) else { return nil }
+        return ModelPreviewPayload.Texture(width: image.width, height: image.height, pixels: Data(image.pixels))
         #endif
     }
 }

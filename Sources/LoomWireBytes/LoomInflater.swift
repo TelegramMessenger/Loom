@@ -1,7 +1,8 @@
-struct TiledInflater {
+public struct LoomInflater {
     private struct Codes {
         var counts = [Int](repeating: 0, count: 16)
         var symbols: [Int] = []
+        var quick = [UInt16](repeating: 0, count: 1 << LoomInflater.quickBits)
 
         init?(_ lengths: ArraySlice<Int>, isMeta: Bool = false) {
             for length in lengths { counts[length] += 1 }
@@ -20,9 +21,28 @@ struct TiledInflater {
                 symbols[next[length]] = symbol
                 next[length] += 1
             }
+            fillQuick()
+        }
+
+        private mutating func fillQuick() {
+            var code = 0
+            var index = 0
+            for length in 1...LoomInflater.quickBits {
+                for _ in 0..<counts[length] {
+                    var reversed = 0
+                    for bit in 0..<length where code >> bit & 1 == 1 { reversed |= 1 << (length - 1 - bit) }
+                    for slot in stride(from: reversed, to: quick.count, by: 1 << length) {
+                        quick[slot] = UInt16(symbols[index] << 4 | length)
+                    }
+                    code += 1
+                    index += 1
+                }
+                code <<= 1
+            }
         }
     }
 
+    private static let quickBits = 10
     private static let lengthBase = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
     private static let lengthExtra = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
     private static let distanceBase = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
@@ -34,25 +54,25 @@ struct TiledInflater {
     private let input: ArraySlice<UInt8>
     private let expected: Int
     private var cursor: Int
-    private var held = 0
+    private var held: UInt64 = 0
     private var heldCount = 0
     private var output: [UInt8] = []
 
-    static func zlib(_ input: [UInt8], expected: Int) -> [UInt8]? {
+    public static func zlib(_ input: [UInt8], expected: Int) -> [UInt8]? {
         guard input.count > 6, input[0] & 0x0F == 8, input[0] >> 4 <= 7, input[1] & 0x20 == 0, (Int(input[0]) << 8 | Int(input[1])) % 31 == 0,
               let output = raw(input[2..<(input.count - 4)], expected: expected) else { return nil }
         let stored = input.suffix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         return adler32(output) == stored ? output : nil
     }
 
-    static func raw(_ input: ArraySlice<UInt8>, expected: Int) -> [UInt8]? {
+    public static func raw(_ input: ArraySlice<UInt8>, expected: Int) -> [UInt8]? {
         guard expected > 0 else { return nil }
-        var inflater = TiledInflater(input: input, expected: expected, cursor: input.startIndex)
+        var inflater = LoomInflater(input: input, expected: expected, cursor: input.startIndex)
         guard inflater.run(), inflater.cursor == input.endIndex, inflater.output.count == expected else { return nil }
         return inflater.output
     }
 
-    static func adler32(_ bytes: [UInt8]) -> UInt32 {
+    public static func adler32(_ bytes: [UInt8]) -> UInt32 {
         var low: UInt32 = 1
         var high: UInt32 = 0
         for byte in bytes {
@@ -62,7 +82,7 @@ struct TiledInflater {
         return high << 16 | low
     }
 
-    static func crc32(_ bytes: ArraySlice<UInt8>) -> UInt32 {
+    public static func crc32(_ bytes: ArraySlice<UInt8>) -> UInt32 {
         ~bytes.reduce(~UInt32(0)) { crcTable[Int(($0 ^ UInt32($1)) & 0xFF)] ^ ($0 >> 8) }
     }
 
@@ -76,20 +96,41 @@ struct TiledInflater {
         self.cursor = cursor
     }
 
-    private mutating func bits(_ count: Int) -> Int? {
-        while heldCount < count {
-            guard cursor < input.endIndex else { return nil }
-            held |= Int(input[cursor]) << heldCount
+    private mutating func fill() {
+        while heldCount <= 48, cursor < input.endIndex {
+            held |= UInt64(input[cursor]) << UInt64(heldCount)
             cursor += 1
             heldCount += 8
         }
-        let value = held & ((1 << count) - 1)
-        held >>= count
+    }
+
+    private mutating func drop(_ count: Int) {
+        held >>= UInt64(count)
         heldCount -= count
+    }
+
+    private mutating func returnWholeBytes() {
+        cursor -= heldCount / 8
+        held = 0
+        heldCount = 0
+    }
+
+    private mutating func bits(_ count: Int) -> Int? {
+        if heldCount < count { fill() }
+        guard heldCount >= count else { return nil }
+        let value = Int(held & ((1 << UInt64(count)) - 1))
+        drop(count)
         return value
     }
 
     private mutating func symbol(_ codes: Codes) -> Int? {
+        if heldCount < 15 { fill() }
+        let entry = Int(codes.quick[Int(held & UInt64(codes.quick.count - 1))])
+        if entry != 0 {
+            guard entry & 15 <= heldCount else { return nil }
+            drop(entry & 15)
+            return entry >> 4
+        }
         var code = 0
         var first = 0
         var index = 0
@@ -118,15 +159,18 @@ struct TiledInflater {
             default:
                 return false
             }
-            if last == 1 { return true }
+            if last == 1 {
+                returnWholeBytes()
+                return true
+            }
         }
     }
 
     private mutating func copyStored() -> Bool {
-        held = 0
-        heldCount = 0
-        guard let count = bits(16), let check = bits(16), count == ~check & 0xFFFF,
-              count <= input.endIndex - cursor, count <= expected - output.count else { return false }
+        returnWholeBytes()
+        guard let count = bits(16), let check = bits(16), count == ~check & 0xFFFF else { return false }
+        returnWholeBytes()
+        guard count <= input.endIndex - cursor, count <= expected - output.count else { return false }
         output += input[cursor..<(cursor + count)]
         cursor += count
         return true

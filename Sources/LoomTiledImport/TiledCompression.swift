@@ -17,7 +17,7 @@ enum TiledCompression {
         guard status == Z_OK, consumed == input.count, written == expected else { return nil }
         return bytes
         #else
-        return TiledInflater.zlib(Array(input), expected: expected)
+        return LoomInflater.zlib(Array(input), expected: expected)
         #endif
     }
 
@@ -68,7 +68,7 @@ enum TiledCompression {
         output.removeLast()
         return output
         #else
-        guard let output = TiledInflater.raw(Array(input[cursor..<trailer])[...], expected: expected),
+        guard let output = LoomInflater.raw(Array(input[cursor..<trailer])[...], expected: expected),
               checksum(output) == LoomWireBytes.word(input, at: trailer, as: UInt32.self) else { return nil }
         return output
         #endif
@@ -78,7 +78,7 @@ enum TiledCompression {
         #if canImport(zlib) || canImport(LoomZlib)
         return UInt32(truncatingIfNeeded: crc32(0, bytes, UInt32(bytes.count)))
         #else
-        return TiledInflater.crc32(bytes[...])
+        return LoomInflater.crc32(bytes[...])
         #endif
     }
 }
