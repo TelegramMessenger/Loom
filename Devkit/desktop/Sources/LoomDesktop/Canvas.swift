@@ -87,10 +87,10 @@ struct Canvas {
         let bl = near(shared.minX, shared.maxY, c.minX, c.maxY, clip.radii.bl)
         guard max(tl, tr, br, bl) > 0 else { return (rect, radii) }
         var out = radii
-        out.tl = max(out.tl, tl)
-        out.tr = max(out.tr, tr)
-        out.br = max(out.br, br)
-        out.bl = max(out.bl, bl)
+        out.tl = max(tl, near(shared.minX, shared.minY, rect.minX, rect.minY, radii.tl))
+        out.tr = max(tr, near(shared.maxX, shared.minY, rect.maxX, rect.minY, radii.tr))
+        out.br = max(br, near(shared.maxX, shared.maxY, rect.maxX, rect.maxY, radii.br))
+        out.bl = max(bl, near(shared.minX, shared.maxY, rect.minX, rect.maxY, radii.bl))
         return (shared, out)
     }
 
@@ -229,7 +229,7 @@ struct Canvas {
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
         var inner = self
         if !radii.isZero {
-            inner.clip = (area.rect, radii.map { $0 * t.magnitude })
+            inner.clip = rounded(area.rect, radii.map { $0 * t.magnitude })
         } else if let clip, Area(clip.rect).touches(area) {
             inner.clip = clip
         }
