@@ -136,9 +136,78 @@ fn smooth_columns(cells: &[[f32; 4]], width: usize, lit: Range<usize>, kernel: &
     }
 }
 
-fn nearest(v: f32) -> f32 {
-    let even = v + WHOLE - WHOLE;
-    even + if v - even >= 0.5 { 1. } else { 0. }
+struct Taps {
+    first: usize,
+    weights: Vec<f32>,
+}
+
+fn taps(cells: usize, step: f32, scale: f32, span: impl Fn(usize) -> Option<(f32, f32, f32)>) -> Vec<Taps> {
+    let kernel = kernel(1. / step);
+    let radius = kernel.len() / 2;
+    let touched: Vec<_> = (0..cells + 2 * radius).map(|cell| {
+        let (low, high, _) = cell.checked_sub(radius).filter(|cell| *cell < cells).and_then(&span)?;
+        let first = low as usize;
+        Some((first, [first, first + 1].map(|pixel| overlap(low, high, pixel) / (step * scale))))
+    }).collect();
+    touched.windows(kernel.len()).map(|near| {
+        let mut lit = near.iter().flatten().map(|(first, _)| *first);
+        let first = lit.next().unwrap_or(0);
+        let mut weights = vec![0.; lit.next_back().unwrap_or(first) + 2 - first];
+        for (share, touched) in kernel.iter().zip(near) {
+            if let Some((pixel, parts)) = touched {
+                for (weight, part) in weights[pixel - first..].iter_mut().zip(parts) {
+                    *weight += share * part;
+                }
+            }
+        }
+        while weights.last() == Some(&0.) {
+            weights.pop();
+        }
+        Taps { first, weights }
+    }).collect()
+}
+
+fn enlarge(source: &[[u8; 4]], columns: usize, premultiplied: bool, across: &[Taps], down: &[Taps], pixels: &mut [[u8; 4]]) {
+    let width = across.len();
+    let top = down.iter().find(|taps| !taps.weights.is_empty()).map_or(0, |taps| taps.first);
+    let bottom = down.iter().map(|taps| taps.first + taps.weights.len()).max().unwrap_or(0);
+    let mut lines = vec![[0.; 4]; bottom * width];
+    for (line, row) in lines.chunks_exact_mut(width).zip(source.chunks_exact(columns)).skip(top) {
+        let row: Vec<_> = row.iter().map(|pixel| {
+            let [r, g, b, a] = pixel.map(f32::from);
+            let scale = if premultiplied { 1. } else { a / 255. };
+            [r * scale, g * scale, b * scale, a]
+        }).collect();
+        for (taps, cell) in across.iter().zip(line) {
+            let mut sums = [0.; 4];
+            for (pixel, weight) in row[taps.first..].iter().zip(&taps.weights) {
+                for (sum, channel) in sums.iter_mut().zip(pixel) {
+                    *sum += channel * weight;
+                }
+            }
+            *cell = sums;
+        }
+    }
+    let mut sums = vec![[0.; 4]; width];
+    for (taps, pixels) in down.iter().zip(pixels.chunks_exact_mut(width)) {
+        sums.fill([0.; 4]);
+        for (line, weight) in lines.chunks_exact(width).skip(taps.first).zip(&taps.weights) {
+            add(&mut sums, line, *weight);
+        }
+        round(&sums, pixels);
+    }
+}
+
+fn nearest(v: f32) -> u8 {
+    let whole = v + WHOLE;
+    (whole.to_bits() + u32::from(v - (whole - WHOLE) >= 0.5)) as u8
+}
+
+fn round(cells: &[[f32; 4]], pixels: &mut [[u8; 4]]) {
+    for (cell, pixel) in cells.iter().zip(pixels) {
+        let alpha = cell[3].min(255.);
+        *pixel = cell.map(|v| nearest(v.min(alpha)));
+    }
 }
 
 pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Shape) -> Option<Blurred> {
@@ -160,6 +229,14 @@ pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Sh
             (low, high, (high - low) / (step * scale))
         })
     };
+    let mut pixels = vec![0; width * height * 4];
+    let targets = pixels.as_chunks_mut::<4>().0;
+    if step_x * scale_x < 1. && step_y * scale_y < 1. {
+        let across = taps(width, step_x, scale_x, |x| span(x, step_x, w, px, pw, scale_x, columns));
+        let down = taps(height, step_y, scale_y, |y| span(y, step_y, h, py, ph, scale_y, rows));
+        enlarge(source, columns, premultiplied, &across, &down, targets);
+        return Some(Blurred { width: width as u32, height: height as u32, pixels });
+    }
     let mut weights = Vec::new();
     let mut across = Vec::with_capacity(width);
     for x in 0..width {
@@ -213,12 +290,10 @@ pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Sh
         }
     }
     smooth_rows(&mut cells[lines.start * width..lines.end * width], width, lit, &kernel(1. / step_x));
-    let mut pixels = vec![0; cells.len() * 4];
-    let mut rows = pixels.as_chunks_mut::<4>().0.iter_mut();
+    let mut targets = targets.chunks_exact_mut(width);
     smooth_columns(&cells, width, lines, &kernel(1. / step_y), |row| {
-        for (cell, pixel) in row.iter().zip(&mut rows) {
-            let alpha = nearest(cell[3]).min(255.);
-            *pixel = cell.map(|v| (nearest(v).min(alpha) + WHOLE).to_bits() as u8);
+        if let Some(pixels) = targets.next() {
+            round(row, pixels);
         }
     });
     Some(Blurred { width: width as u32, height: height as u32, pixels })
@@ -274,7 +349,44 @@ mod tests {
     #[test]
     fn halves_are_rounded_up() {
         for v in [0., 0.25, 0.499_999_97, 0.5, 0.75, 1.499_999_9, 1.5, 126.5, 127.499_99, 254.5, 255., 255.000_02] {
-            assert_eq!(nearest(v), v.round(), "{v}");
+            assert_eq!(f32::from(nearest(v)), v.round(), "{v}");
+        }
+    }
+
+    #[test]
+    fn repeating_pixels_does_not_change_the_blur() {
+        let (width, height) = (24, 17);
+        let source: Vec<_> = (0..width * height).map(|i| [i * 37 % 256, i * 91 % 211, i * 53 % 199, i * 17 % 256].map(|v| v as u8)).collect();
+        for (across, down) in [(9, 9), (9, 1), (1, 9)] {
+            let repeated: Vec<_> = (0..width * across * height * down).map(|i| source[i / (width * across) / down * width + i % (width * across) / across]).collect();
+            for picture in [[0., 0., 60., 40.], [-31., -13., 90., 70.], [12., 9., 30., 20.], [-80., 5., 81., 20.], [70., 0., 60., 40.]] {
+                for (sigma, premultiplied) in [(1.3, true), (2., false), (3.1, true)] {
+                    let shape = Shape::new([60., 40.], picture, sigma).unwrap();
+                    let b = blur(&source, (width as u32, height as u32), premultiplied, shape).unwrap();
+                    let same = blur(&repeated, ((width * across) as u32, (height * down) as u32), premultiplied, shape).unwrap();
+                    assert_eq!((b.width, b.height), (same.width, same.height));
+                    for (pixel, same) in b.pixels.as_chunks::<4>().0.iter().zip(same.pixels.as_chunks::<4>().0) {
+                        assert!(pixel.iter().zip(same).all(|(a, b)| a.abs_diff(*b) <= 1), "{picture:?} {sigma} {pixel:?} {same:?}");
+                        assert!(pixel.iter().all(|channel| *channel <= pixel[3]), "{pixel:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_cells_take_few_pixels_with_the_weights_of_all_cells_around() {
+        let span = |cell: usize| (20..180).contains(&cell).then(|| ((cell - 20) as f32 * 0.2, (cell - 19) as f32 * 0.2, 1.));
+        let (kernel, all) = (kernel(4.), taps(200, 0.25, 0.8, span));
+        assert_eq!((kernel.len(), all.len()), (25, 200));
+        for (cell, taps) in all.iter().enumerate() {
+            assert!(taps.weights.len() <= 6, "{cell}");
+            for pixel in 0..32 {
+                let near = kernel.iter().enumerate().filter_map(|(i, weight)| Some((span((cell + i).checked_sub(12)?)?, weight)));
+                let expected: f32 = near.map(|((low, high, _), weight)| weight * overlap(low, high, pixel) / 0.2).sum();
+                let weight = pixel.checked_sub(taps.first).and_then(|i| taps.weights.get(i)).unwrap_or(&0.);
+                assert!((weight - expected).abs() < 1e-6, "{cell} {pixel}");
+            }
         }
     }
 
