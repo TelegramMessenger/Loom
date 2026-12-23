@@ -458,6 +458,11 @@ public enum LoomTextMeasure {
         spanFontKey(span, base: base)
     }
 
+    static func spanRecord(_ item: Value) -> LoomRecord {
+        guard case let .record(record) = item else { return LoomRecord() }
+        return record
+    }
+
     static func spanFontKey(_ span: LoomRecord, base: Value) -> FontKey {
         var fields: [String: Value] = [:]
         switch base {
@@ -481,8 +486,9 @@ public enum LoomTextMeasure {
         var runs: [LoomTypesetter.Run] = []
         var length = 0
         for item in spans {
-            guard case let .record(span) = item, let text = span["text"]?.asString, !text.isEmpty else { continue }
-            let key = spanFontKey(span, base: base)
+            let text = LoomSpans.text(item)
+            guard !text.isEmpty else { continue }
+            let key = spanFontKey(spanRecord(item), base: base)
             runs.append(LoomTypesetter.Run(text, font: font(key, fonts: fonts), kern: key.kern))
             length += text.utf16.count
             guard length <= 65_536 else { return nil }
@@ -679,8 +685,7 @@ public enum LoomTextMeasure {
     static func spanStyleIdentity(_ spans: [Value], base: Value, fonts: LoomTextFontProvider?) -> StyleKey? {
         var names: [String] = []
         for item in spans.prefix(spanLimit) {
-            guard case let .record(span) = item else { continue }
-            let key = spanFontKey(span, base: base)
+            let key = spanFontKey(spanRecord(item), base: base)
             guard let style = styleKey(key, fonts: fonts) else { continue }
             names.append("\(style.name)@\(style.size)")
         }
