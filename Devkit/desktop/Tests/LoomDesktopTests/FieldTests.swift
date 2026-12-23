@@ -635,6 +635,30 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testATripleClickSelectsTheParagraph() throws {
+        let (screen, field) = try noteScreen("one two\\nthree four\\nfive six", ".lineLimit(5)")
+        let start = try point(screen, field, on: 10)
+        for clicks in 1...3 {
+            screen.down(start, button: 0, clicks: clicks, modifiers: 0)
+            if clicks < 3 { screen.up(start, button: 0, clicks: clicks, modifiers: 0) }
+        }
+        XCTAssertEqual(field.edit.selected, "three four\n")
+        screen.move(try point(screen, field, on: 21), held: true)
+        XCTAssertEqual(field.edit.selected, "three four\nfive six")
+        screen.move(try point(screen, field, on: 2), held: true)
+        XCTAssertEqual(field.edit.selected, "one two\nthree four\n")
+        XCTAssertEqual(field.edit.caret, 0)
+    }
+
+    func testATripleClickSelectsAllOfOneLineAndOfAPassword() throws {
+        for (note, options) in [("one two three", ""), ("one\\ntwo", ""), ("one two three", ".secure()"), ("one\\ntwo", ".secure().lineLimit(5)")] {
+            let (screen, field) = try noteScreen(note, options)
+            let start = try point(screen, field, on: 1)
+            for clicks in 1...3 { screen.down(start, button: 0, clicks: clicks, modifiers: 0) }
+            XCTAssertEqual(field.edit.selection, 0..<field.edit.length, options)
+        }
+    }
+
     func testAPasswordDoesNotShowItsWords() throws {
         let (screen, field) = try noteScreen("correct horse", ".secure()")
         let bullet = try point(screen, field, on: 3)

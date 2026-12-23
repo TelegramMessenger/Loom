@@ -776,7 +776,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
             } else {
                 if let word = pressedWord {
-                    let reached = field.word(at: character(e, field, under: p))
+                    let reached = field.unit(pressClicks, at: character(e, field, under: p))
                     field.edit.select(min(word.lowerBound, reached.lowerBound)..<max(word.upperBound, reached.upperBound), reversed: reached.lowerBound < word.lowerBound)
                 } else {
                     field.place(spot(e, field, p), extending: true)
@@ -1167,14 +1167,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             focus(e, notify: false)
             if let field = painter.field, field.element === e {
                 settle(field)
-                pressedWord = clicks == 2 ? field.word(at: character(e, field, under: p)) : nil
-                selecting = clicks < 3 && e.kind != .codeField
+                pressClicks = clicks
+                pressedWord = clicks > 1 ? field.unit(clicks, at: character(e, field, under: p)) : nil
+                selecting = e.kind != .codeField
                 if e.kind == .codeField {
                     field.place(spot(e, field, p))
                 } else if let pressedWord {
                     field.edit.select(pressedWord)
-                } else if clicks > 2 {
-                    field.edit.select(0..<field.edit.length)
                 } else {
                     field.place(spot(e, field, p), extending: modifiers & 1 != 0)
                     field.since = clock.now
