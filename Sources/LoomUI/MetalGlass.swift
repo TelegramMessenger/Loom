@@ -982,7 +982,6 @@ final class LoomMetalGlassPipelines {
     private var renderer: CARenderer?
     private var rendererSpace: CGColorSpace?
     private(set) var fields: [String: [(path: CGPath, texture: MTLTexture)]] = [:]
-    static let fetchFree: Set<String> = ["gc_vibrant_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_group_frag"]
     static var forceFetchFree = false
     private(set) lazy var deviceFetches = LoomMetalGlassPipelines.fetches(device)
 
@@ -991,30 +990,6 @@ final class LoomMetalGlassPipelines {
         return false
     }
 
-    static func withoutFetch(_ program: String) -> String {
-        var out = program
-        for name in fetchFree {
-            guard let start = out.range(of: "fragment float4 \(name)(") ?? out.range(of: "fragment half4 \(name)(") else { continue }
-            var depth = 0
-            var opened = false
-            var end = start.lowerBound
-            for i in out[start.lowerBound...].indices {
-                let c = out[i]
-                if c == "{" {
-                    depth += 1
-                    opened = true
-                } else if c == "}" {
-                    depth -= 1
-                    if opened && depth == 0 {
-                        end = out.index(after: i)
-                        break
-                    }
-                }
-            }
-            if end > start.lowerBound { out.removeSubrange(start.lowerBound..<end) }
-        }
-        return out
-    }
     var framebufferFetch: Bool { deviceFetches && !LoomMetalGlassPipelines.forceFetchFree }
     var gcOrigin: [Float] = [0, 0, 1]
     private lazy var parked: MTLTexture? = device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(1, 1))
@@ -1038,7 +1013,7 @@ final class LoomMetalGlassPipelines {
         } else {
             let options = MTLCompileOptions()
             options.fastMathEnabled = true
-            let program = LoomMetalGlassPipelines.fetches(device) ? LoomMetalGlassSource.program : LoomMetalGlassPipelines.withoutFetch(LoomMetalGlassSource.program)
+            let program = LoomMetalGlassPipelines.fetches(device) ? LoomMetalGlassSource.program : MetalGlassFetchFree.program(LoomMetalGlassSource.program)
             guard let compiled = try? device.makeLibrary(source: program, options: options),
                   let pyramid = try? device.makeLibrary(source: LoomMetalGlassSource.pyramid, options: options) else { return nil }
             library = compiled

@@ -72,13 +72,13 @@ extension LoomMetalGlassPipelines {
 
     func controlPass(_ cb: MTLCommandBuffer, _ out: MTLTexture, _ fragment: String, canvas: CGSize, params: [Float], texture: MTLTexture?,
                      texture1: MTLTexture? = nil, uniforms: [Float]? = nil) -> Bool {
-        let fetchFree = !framebufferFetch && LoomMetalGlassPipelines.fetchFree.contains(fragment)
+        let replacement = framebufferFetch ? nil : MetalGlassFetchFree.replacement(for: fragment)
         var fb: MTLTexture?
-        if fetchFree {
+        if replacement != nil {
             fb = snapshot(cb, out, role: "control.fb")
             if fb == nil { return false }
         }
-        guard let state = pipeline("gc_vert", fetchFree ? fragment + "_tex" : fragment, out.pixelFormat, blend: false) else { return false }
+        guard let state = pipeline("gc_vert", replacement ?? fragment, out.pixelFormat, blend: false) else { return false }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = out
         rp.colorAttachments[0].loadAction = .load
