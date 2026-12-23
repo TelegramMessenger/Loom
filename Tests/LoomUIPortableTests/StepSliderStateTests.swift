@@ -47,12 +47,13 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertFalse(state.tracking)
         XCTAssertEqual(press(&state, step: 2), 0)
         XCTAssertTrue(state.lifted)
-        XCTAssertEqual(state.settle, LoomStepSliderSettle(from: 0, to: 2, begin: 10))
+        XCTAssertEqual(state.settle(at: 10), LoomStepSliderSettle(from: 0, to: 2, begin: 10))
         XCTAssertTrue(state.drag(toX: geometry.center(1) + 31, in: geometry))
         XCTAssertEqual(state.dragPosition, 1.25)
-        XCTAssertNil(state.settle)
+        XCTAssertNil(state.settle(at: 10))
         XCTAssertEqual(state.release(reduceMotion: false, time: 11), .init(from: 1.25, index: 1, changes: true))
-        XCTAssertEqual(state.settle, LoomStepSliderSettle(from: 1.25, to: 1, begin: 11))
+        XCTAssertEqual(state.settle(at: 11.3), LoomStepSliderSettle(from: 1.25, to: 1, begin: 11))
+        XCTAssertNil(state.settle(at: 11.4))
         XCTAssertFalse(state.tracking)
         XCTAssertEqual(state.target, 1)
         XCTAssertFalse(state.drag(toX: 0, in: geometry))
@@ -64,18 +65,17 @@ final class StepSliderStateTests: XCTestCase {
         let from = try XCTUnwrap(press(&state, step: 1, time: 10.1))
         XCTAssertGreaterThan(from, 0.1)
         XCTAssertLessThan(from, 2.9)
-        XCTAssertEqual(state.settle?.from, from)
-        XCTAssertEqual(state.settle?.to, 1)
+        XCTAssertEqual(state.settle(at: 10.1), LoomStepSliderSettle(from: from, to: 1, begin: 10.1))
     }
 
     func testReducedMotionNeitherLiftsNorSettles() {
         var state = shown()
         XCTAssertEqual(press(&state, step: 3, reduceMotion: true), 0)
         XCTAssertFalse(state.lifted)
-        XCTAssertNil(state.settle)
+        XCTAssertNil(state.settle(at: 10))
         XCTAssertEqual(state.position(at: 10), 3)
         XCTAssertEqual(state.release(reduceMotion: true, time: 10)?.changes, true)
-        XCTAssertNil(state.settle)
+        XCTAssertNil(state.settle(at: 10))
     }
 
     func testAChosenStepHoldsUntilTheHostAnswersOrTheHoldEnds() {

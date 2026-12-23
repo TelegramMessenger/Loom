@@ -54,7 +54,7 @@ struct LoomStepSliderState {
     }
 
     private(set) var current = 0
-    private(set) var settle: LoomStepSliderSettle?
+    private var settle: LoomStepSliderSettle?
     private var press: Press?
     private var committed: (value: Int, until: TimeInterval)?
     private var hostCurrent = 0
@@ -67,6 +67,10 @@ struct LoomStepSliderState {
     var target: CGFloat { press?.position ?? CGFloat(current) }
 
     func position(at time: TimeInterval) -> CGFloat { settle?.position(at: time) ?? target }
+
+    func settle(at time: TimeInterval) -> LoomStepSliderSettle? {
+        settle.flatMap { time < $0.begin + LoomStepSliderMotion.settle.duration ? $0 : nil }
+    }
 
     mutating func show(_ value: Double, count: Int, changed: Bool, at time: TimeInterval) -> Bool {
         self.count = count

@@ -152,7 +152,7 @@ final class StepSliderLayer: LoomLayer {
         }
         layoutTexts(g, colors: colors)
         counterMirrorTexts()
-        apply(position: state.position(at: now()))
+        showPosition()
         CATransaction.commit()
         updateLens(from: nil, animation: .immediate)
     }
@@ -223,13 +223,14 @@ final class StepSliderLayer: LoomLayer {
         layer.contents = TextRasterizer.draw(box, color: color, size: box.size, scale: contentsScale, inset: Insets(), align: .start, space: rasterSpace)
     }
 
-    private func apply(position: CGFloat, settle: LoomStepSliderSettle? = nil) {
+    private func showPosition() {
         guard let g = geometry, g.count > 0, let colors else { return }
+        let position = state.target
         func color(_ passed: Bool) -> CGColor { passed ? colors.accent : colors.gray }
         thumb.frame = g.thumbRect(at: position)
         grayLine.bounds = CGRect(x: 0, y: 0, width: g.remainder(after: position), height: 2)
         for (i, dot) in dots.enumerated() { dot.backgroundColor = color(LoomStepSliderGeometry.isPassed(i, at: position)) }
-        guard let settle else {
+        guard let settle = state.settle(at: now()) else {
             for l in [thumb, grayLine] + dots { l.removeAnimation(forKey: "stepSettle") }
             return
         }
@@ -313,20 +314,20 @@ final class StepSliderLayer: LoomLayer {
     func press(at p: CGPoint) -> Bool {
         guard let g = geometry, let from = state.press(at: p, in: g, lifts: lensEnabled(), reduceMotion: LoomStepSliderMotion.reduceMotion(), time: now()) else { return false }
         cancelPendingSelection()
-        LoomLayerTransaction.still { apply(position: state.target, settle: state.settle) }
+        LoomLayerTransaction.still { showPosition() }
         updateLens(from: g.thumbRect(at: from), animation: .spring(duration: LoomStepSliderMotion.lensDuration))
         return true
     }
 
     func drag(to p: CGPoint) {
         guard let g = geometry, state.drag(toX: p.x, in: g) else { return }
-        LoomLayerTransaction.still { apply(position: state.target) }
+        LoomLayerTransaction.still { showPosition() }
         updateLens(from: nil, animation: .immediate)
     }
 
     func release(commit: @escaping (Int) -> Void) {
         guard let release = state.release(reduceMotion: LoomStepSliderMotion.reduceMotion(), time: now()) else { return }
-        LoomLayerTransaction.still { apply(position: state.target, settle: state.settle) }
+        LoomLayerTransaction.still { showPosition() }
         updateLens(from: geometry?.thumbRect(at: release.from), animation: .spring(duration: LoomStepSliderMotion.lensDuration))
         guard release.changes else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -339,7 +340,7 @@ final class StepSliderLayer: LoomLayer {
 
     func cancelTracking() {
         guard state.cancelPress() else { return }
-        LoomLayerTransaction.still { apply(position: state.target) }
+        LoomLayerTransaction.still { showPosition() }
         lens?.reset()
         setThumbOpacity(1, animated: false)
     }
@@ -347,7 +348,7 @@ final class StepSliderLayer: LoomLayer {
     func step(_ delta: Int) -> Int? {
         guard let next = state.step(delta) else { return nil }
         cancelPendingSelection()
-        LoomLayerTransaction.still { apply(position: state.target) }
+        LoomLayerTransaction.still { showPosition() }
         updateLens(from: nil, animation: .immediate)
         return next
     }
