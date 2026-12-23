@@ -993,7 +993,7 @@ open class LoomNavigationHost: LoomScreenHost {
     public func showHeader(_ slot: HeaderSlot, view: LoomView, height: CGFloat, realHeight: CGFloat? = nil) {
         let actual = realHeight ?? height
         if headers[slot]?.view === view {
-            guard headers[slot]?.realHeight != actual else { return }
+            guard headers[slot]?.height != height || headers[slot]?.realHeight != actual else { return }
             headers[slot] = .init(view: view, height: height, realHeight: actual)
             updateActiveControllerLayout(transition: .immediate)
             return
