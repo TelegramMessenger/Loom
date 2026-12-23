@@ -100,7 +100,7 @@ struct KCompiler {
     var values: Int32 = 0
     var lists: Int32 = 0
     var memo: [[KMemo: Int32]] = [[:]]
-    var exprMemo: [[KExprKey: (value: KV, cost: Int)]] = [[:]]
+    var exprMemo: [[KExprKey: (value: KV, cost: Int, operands: Int32, costDelta: Int32)]] = [[:]]
     var strings: Set<Int32> = []
     var inline: [Int32] = []
     var depth = 0
@@ -278,15 +278,15 @@ struct KCompiler {
         return KExprKey(kind: kind, count: UInt8(args.count), a0: a0, a1: a1, a2: a2)
     }
 
-    func recallExpr(_ k: KExprKey) -> (value: KV, cost: Int)? {
+    func recallExpr(_ k: KExprKey) -> (value: KV, cost: Int, operands: Int32, costDelta: Int32)? {
         guard !looping, inPlaceSlot == nil, volatileSlots.isEmpty else { return nil }
         for level in exprMemo.reversed() { if let r = level[k] { return r } }
         return nil
     }
 
-    mutating func rememberExpr(_ k: KExprKey, _ r: KV, _ c: Int) {
+    mutating func rememberExpr(_ k: KExprKey, _ r: KV, _ c: Int, operands start: Int32 = -1, costDelta: Int32 = -1) {
         guard !looping, inPlaceSlot == nil, volatileSlots.isEmpty, !aggregate(r) else { return }
-        exprMemo[exprMemo.count - 1][k] = (r, Swift.max(0, c))
+        exprMemo[exprMemo.count - 1][k] = (r, Swift.max(0, c), start, costDelta)
     }
 
     mutating func addCost(_ delta: Int) throws {
@@ -785,6 +785,9 @@ struct KCompiler {
         let exprKey = KCompiler.pureCalls.contains(fn) ? makeExprKey(kind: Int32(fn.rawValue), args) : nil
         if let exprKey, let hit = recallExpr(exprKey) {
             try addCost(hit.cost)
+            if hit.operands >= 0 {
+                try emit(KI(op: .costV, a: hit.operands, b: Int32(args.count), c: Int32(fn.rawValue)))
+            }
             return hit.value
         }
         let savedCost = cost
@@ -833,7 +836,7 @@ struct KCompiler {
             prologue.append(KI(op: .callV, d: d, a: start, b: 1, c: Int32(fn.rawValue)))
             strings.insert(d)
             let out = KV.v(d)
-            if let exprKey { rememberExpr(exprKey, out, cost - savedCost) }
+            if let exprKey { rememberExpr(exprKey, out, cost - savedCost, operands: start) }
             return out
         }
         let start = try operandList(args)
@@ -850,7 +853,7 @@ struct KCompiler {
         default: break
         }
         let out = KV.v(d)
-        if let exprKey { rememberExpr(exprKey, out, cost - savedCost) }
+        if let exprKey { rememberExpr(exprKey, out, cost - savedCost, operands: start) }
         return out
     }
 
@@ -1022,7 +1025,9 @@ struct KCompiler {
         let key = makeExprKey(kind: -1 - f, args)
         if let key, let hit = recallExpr(key) {
             try addCost(hit.cost)
-            if case .v = hit.value { try charge(hit.value) }
+            if hit.costDelta >= 0 {
+                try emit(KI(op: .stAdd, a: hit.costDelta))
+            }
             return hit.value
         }
         if inline.count < KCompiler.inlineDepth, !inline.contains(f), code.count < Kernel.codeLimit / 2 {
@@ -1039,9 +1044,17 @@ struct KCompiler {
                 inline.removeLast()
                 depth = callerDepth
             }
+            let mark = key == nil ? -1 : try newS()
+            if mark >= 0 {
+                try emit(KI(op: .stMark, d: mark))
+            }
             let result = try run(callee.code, 0, callee.code.count, &env)
             try charge(result)
-            if let key, impureOps == savedImpure { rememberExpr(key, result, cost - savedCost) }
+            if let key, impureOps == savedImpure {
+                let delta = try newS()
+                try emit(KI(op: .stDiff, d: delta, a: mark))
+                rememberExpr(key, result, cost - savedCost, costDelta: delta)
+            }
             return result
         }
         impureOps += 1
