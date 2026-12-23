@@ -2,14 +2,6 @@ import AppKit
 import LoomCore
 
 final class ChartPreviewLayer: LoomLayer {
-    private static let handleHitRadius: CGFloat = 25
-
-    enum DragMode {
-        case lowerHandle(offset: Double)
-        case upperHandle(offset: Double)
-        case pan(initialRange: ClosedRange<Double>, anchorFraction: Double)
-    }
-
     private let dataCache = ChartDataCache()
     weak var chartRenderer: Renderer?
     private(set) var data: ChartData = .empty
@@ -25,7 +17,7 @@ final class ChartPreviewLayer: LoomLayer {
     private var pieData: ChartData?
     var isPieZoomed: Bool { pieData != nil }
     private var isPaged: Bool { isPieZoomed || options.paged }
-    private var dragMode: DragMode?
+    private var dragMode: ChartPreviewInteraction.Drag?
 
     private let clipLayer = CALayer()
     private let miniPlotLayer = CALayer()
@@ -168,19 +160,9 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     func selectAdjacentPage(_ offset: Int) -> ClosedRange<Double>? {
-        guard let pieData else { return nil }
-        let center = (range.lowerBound + range.upperBound) / 2
-        let index = ChartMath.pagedIndex(center: center, count: pieData.count)
-        let next = ChartMath.pagedRange(index: index + offset, count: pieData.count)
-        guard next != range else { return nil }
+        guard let pieData, let next = ChartPreviewInteraction.adjacentPage(of: range, offset: offset, count: pieData.count) else { return nil }
         setInteractiveRange(next)
         return next
-    }
-
-    private func snapped(_ range: ClosedRange<Double>) -> ClosedRange<Double> {
-        guard let pieData else { return range }
-        let center = (range.lowerBound + range.upperBound) / 2
-        return ChartMath.pagedRange(index: ChartMath.pagedIndex(center: center, count: pieData.count), count: pieData.count)
     }
 
     override func layoutSublayers() {
@@ -297,75 +279,15 @@ final class ChartPreviewLayer: LoomLayer {
         rightHandleLayer.frame = chrome.rightHandleFrame
     }
 
-    private func hitsLowerHandle(_ x: CGFloat, _ selMinX: CGFloat, _ selMaxX: CGFloat) -> Bool {
-        let hitR = ChartPreviewLayer.handleHitRadius
-        return x - selMinX > -hitR * 1.5 && x - selMinX < min(hitR / 2, (selMaxX - selMinX) / 4)
-    }
-
-    private func hitsUpperHandle(_ x: CGFloat, _ selMinX: CGFloat, _ selMaxX: CGFloat) -> Bool {
-        let hitR = ChartPreviewLayer.handleHitRadius
-        return selMaxX - x > -hitR * 1.5 && selMaxX - x < min(hitR / 2, (selMaxX - selMinX) / 4)
-    }
-
     func beginDrag(at point: CGPoint, clickCount: Int) -> ClosedRange<Double>? {
-        let pr = previewRect()
-        guard pr.width > 1 else { return nil }
-        if clickCount >= 2 && !isPaged {
-            dragMode = nil
-            setInteractiveRange(0...1)
-            return range
-        }
-        let frac = Double((point.x - pr.minX) / pr.width)
-        let selMinX = pr.minX + CGFloat(range.lowerBound) * pr.width
-        let selMaxX = pr.minX + CGFloat(range.upperBound) * pr.width
-
-        if !isPaged && hitsUpperHandle(point.x, selMinX, selMaxX) {
-            dragMode = .upperHandle(offset: frac - range.upperBound)
-            return nil
-        }
-        if !isPaged && hitsLowerHandle(point.x, selMinX, selMaxX) {
-            dragMode = .lowerHandle(offset: frac - range.lowerBound)
-            return nil
-        }
-        if point.x >= selMinX && point.x <= selMaxX {
-            dragMode = .pan(initialRange: range, anchorFraction: frac)
-            return nil
-        }
-        let halfSpan = (range.upperBound - range.lowerBound) * 0.5
-        var lo = frac - halfSpan
-        var hi = frac + halfSpan
-        if lo < 0 { hi -= lo; lo = 0 }
-        if hi > 1 { lo -= (hi - 1); hi = 1 }
-        setInteractiveRange(snapped(max(0, lo)...min(1, hi)))
-        dragMode = .pan(initialRange: range, anchorFraction: frac)
-        return range
+        guard let start = ChartPreviewInteraction.begin(at: point.x, in: previewRect(), range: range, clicks: clickCount, paged: isPaged, pageCount: pieData?.count) else { return nil }
+        dragMode = start.drag
+        if let next = start.range { setInteractiveRange(next) }
+        return start.range
     }
 
     func continueDrag(to point: CGPoint) -> ClosedRange<Double>? {
-        guard let mode = dragMode else { return nil }
-        let pr = previewRect()
-        guard pr.width > 1 else { return nil }
-        let frac = Double((point.x - pr.minX) / pr.width)
-        let minSpan = max(0.01, options.minRange)
-        let candidate: ClosedRange<Double>
-        switch mode {
-        case let .lowerHandle(offset):
-            let lo = min(range.upperBound - minSpan, max(0, frac - offset))
-            candidate = lo...range.upperBound
-        case let .upperHandle(offset):
-            let hi = max(range.lowerBound + minSpan, min(1, frac - offset))
-            candidate = range.lowerBound...hi
-        case let .pan(initial, anchor):
-            let delta = frac - anchor
-            let span = initial.upperBound - initial.lowerBound
-            var lo = initial.lowerBound + delta
-            lo = max(0, min(1 - span, lo))
-            candidate = lo...(lo + span)
-        }
-        let next = snapped(candidate)
-        guard abs(next.lowerBound - range.lowerBound) > 1e-5 || abs(next.upperBound - range.upperBound) > 1e-5 else {
-            return nil
-        }
+        guard let dragMode, let next = ChartPreviewInteraction.continueDrag(dragMode, to: point.x, in: previewRect(), range: range, minRange: options.minRange, pageCount: pieData?.count) else { return nil }
         setInteractiveRange(next)
         return next
     }
@@ -377,14 +299,10 @@ final class ChartPreviewLayer: LoomLayer {
     func cursor(at point: CGPoint) -> NSCursor? {
         let pr = previewRect()
         guard pr.contains(point) else { return nil }
-        let selMinX = pr.minX + CGFloat(range.lowerBound) * pr.width
-        let selMaxX = pr.minX + CGFloat(range.upperBound) * pr.width
-        if !isPaged && (hitsLowerHandle(point.x, selMinX, selMaxX) || hitsUpperHandle(point.x, selMinX, selMaxX)) {
-            return .resizeLeftRight
+        switch ChartPreviewInteraction.hit(at: point.x, in: pr, range: range, paged: isPaged) {
+        case .lowerHandle, .upperHandle: return .resizeLeftRight
+        case .pan: return .openHand
+        case .recenter: return .pointingHand
         }
-        if point.x >= selMinX && point.x <= selMaxX {
-            return .openHand
-        }
-        return .pointingHand
     }
 }
