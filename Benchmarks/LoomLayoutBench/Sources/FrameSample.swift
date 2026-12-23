@@ -43,6 +43,8 @@ struct RunCounters {
     var effectLayers = 0.0
     var peakMegabytes = 0.0
     var grownMegabytes = 0.0
+    var settledPeakMegabytes = 0.0
+    var settledGrowthMegabytes = 0.0
     var gpu = 0.0
     var submissions = 0.0
     var idleSubmissions = -1.0
@@ -52,7 +54,7 @@ struct RunCounters {
     var millijoules = 0.0
 
     static let fields: [WritableKeyPath<RunCounters, Double>] = [
-        \.evaluations, \.measures, \.textLayouts, \.createdLayers, \.paintedLayers, \.rasterizedTexts, \.layers, \.effectLayers, \.peakMegabytes, \.grownMegabytes, \.gpu, \.submissions,
+        \.evaluations, \.measures, \.textLayouts, \.createdLayers, \.paintedLayers, \.rasterizedTexts, \.layers, \.effectLayers, \.peakMegabytes, \.grownMegabytes, \.settledPeakMegabytes, \.settledGrowthMegabytes, \.gpu, \.submissions,
         \.megaInstructions, \.megaCycles, \.millijoules,
     ]
 

@@ -17,10 +17,12 @@ final class Bench: SceneStage {
         let processMs: Double
         let megaCycles: Double?
         let peakMegabytes: Double
+        let settledPeakMegabytes: Double
+        let settledGrowthMegabytes: Double
     }
 
     private static let warmUp = 30
-    private static let settle = 20
+    private static let settle = 5 * 120
     let screen: Screen
     var data: SeededData
     private let scenario: LoomBenchScenes.Scenario
@@ -31,6 +33,9 @@ final class Bench: SceneStage {
     private var spent: [Double] = []
     private var began = ContinuousClock.now
     private var usage = Usage()
+    private var settledStartMegabytes = 0.0
+    private var settledPeakMegabytes = 0.0
+    private var measuredUsage: Usage?
 
     init(_ name: String, frames: Int, output: URL) throws {
         guard frames <= Int.max - Self.warmUp - Self.settle else { throw Failure("--frames is too large") }
@@ -49,15 +54,23 @@ final class Bench: SceneStage {
         if (0..<frames).contains(index) { scenario.step(self, index) }
         screen.frame(size, scale: scale, time: Double(index + Self.warmUp) / 120)
         if (0..<frames).contains(index) { spent.append((.now - start) / .milliseconds(1)) }
+        if index == frames - 1 {
+            measuredUsage = Usage()
+            settledStartMegabytes = measuredUsage?.currentMegabytes ?? 0
+            settledPeakMegabytes = settledStartMegabytes
+        } else if index >= frames {
+            settledPeakMegabytes = max(settledPeakMegabytes, Usage().currentMegabytes)
+        }
         index += 1
         if index == frames + Self.settle { finish() }
         loom_host_redraw()
     }
 
     private func finish() {
-        let now = Usage(), system = ProcessInfo.processInfo.operatingSystemVersionString
+        let now = Usage(), measured = measuredUsage ?? now, system = ProcessInfo.processInfo.operatingSystemVersionString
         let report = Report(scenario: scenario.name, system: system, frames: frames, frameMs: spent, wallMs: (.now - began) / .milliseconds(1),
-                            processMs: (now.seconds - usage.seconds) * 1000, megaCycles: now.cycles > 0 ? Double(now.cycles - usage.cycles) / 1e6 : nil, peakMegabytes: now.peakMegabytes)
+                            processMs: (measured.seconds - usage.seconds) * 1000, megaCycles: measured.cycles > 0 ? Double(measured.cycles - usage.cycles) / 1e6 : nil, peakMegabytes: now.peakMegabytes,
+                            settledPeakMegabytes: settledPeakMegabytes, settledGrowthMegabytes: max(0, now.currentMegabytes - settledStartMegabytes))
         do {
             try JSONEncoder().encode(report).write(to: output)
             exit(0)
@@ -83,6 +96,7 @@ struct Usage {
     var seconds = 0.0
     var cycles: UInt64 = 0
     var peakMegabytes = 0.0
+    var currentMegabytes = 0.0
 
     init() {
         #if os(Windows)
@@ -91,12 +105,19 @@ struct Usage {
             seconds = [kernel, user].reduce(0) { $0 + Double(UInt64($1.dwHighDateTime) << 32 | UInt64($1.dwLowDateTime)) / 1e7 }
         }
         _ = QueryProcessCycleTime(GetCurrentProcess(), &cycles)
-        if K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)) { peakMegabytes = Double(memory.PeakWorkingSetSize) / 1_048_576 }
+        if K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)) {
+            peakMegabytes = Double(memory.PeakWorkingSetSize) / 1_048_576
+            currentMegabytes = Double(memory.WorkingSetSize) / 1_048_576
+        }
         #else
         var time = timespec()
         if clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) == 0 { seconds = Double(time.tv_sec) + Double(time.tv_nsec) / 1e9 }
-        if let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8), let line = status.split(separator: "\n").first(where: { $0.hasPrefix("VmHWM:") }) {
-            peakMegabytes = (line.split(whereSeparator: { !$0.isNumber }).first.flatMap { Double($0) } ?? 0) / 1024
+        if let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) {
+            for line in status.split(separator: "\n") {
+                let value = (line.split(whereSeparator: { !$0.isNumber }).first.flatMap { Double($0) } ?? 0) / 1024
+                if line.hasPrefix("VmHWM:") { peakMegabytes = value }
+                if line.hasPrefix("VmRSS:") { currentMegabytes = value }
+            }
         }
         #endif
     }

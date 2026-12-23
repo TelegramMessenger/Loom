@@ -43,6 +43,8 @@ public struct ScenarioResult: Codable {
     public let heapKilobytesPerFrame: Spread
     public let peakMegabytes: Double
     public let grownMegabytes: Double
+    public let settledPeakMegabytes: Double
+    public let settledGrowthMegabytes: Double
     public let gpuMsPerFrame: Double
     public let submissions: Double
     public let submissionsPerFrame: Double?
@@ -82,6 +84,8 @@ public struct ScenarioResult: Codable {
         heapKilobytesPerFrame = Spread(counted.frames.map { $0.heapBytes / 1024 })
         peakMegabytes = Spread.rounded(counters.peakMegabytes)
         grownMegabytes = Spread.rounded(counters.grownMegabytes)
+        settledPeakMegabytes = Spread.rounded(counters.settledPeakMegabytes)
+        settledGrowthMegabytes = Spread.rounded(counters.settledGrowthMegabytes)
         gpuMsPerFrame = Spread.rounded(counters.gpu)
         submissions = counters.submissions
         submissionsPerFrame = Spread.rounded(counted.counters.submissions / Double(max(1, counted.frames.count)))

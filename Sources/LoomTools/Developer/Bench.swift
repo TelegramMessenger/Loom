@@ -16,6 +16,8 @@ public struct LoomScreenBenchReport: Codable {
         public var megaCycles = 0.0
         public var millijoules = 0.0
         public var megabytes = 0.0
+        public var settledMegabytes = 0.0
+        public var settledGrowthMegabytes = 0.0
         public var heapBlocks = 0.0
         public var layers = 0.0
     }
@@ -139,6 +141,14 @@ extension LoomDeveloperTools {
         run.megabytes = max(0, LoomBenchCounters.footprintKB() - memory) / 1024
         run.heapBlocks = max(0, stage.heapBlocks() - blocks)
         run.layers = Double(view.automationLayerCounts().layers)
+        let settledStart = LoomBenchCounters.footprintKB()
+        var settledPeak = settledStart
+        for _ in 0..<600 {
+            _ = try stage.frame(session.view) {}
+            settledPeak = max(settledPeak, LoomBenchCounters.footprintKB())
+        }
+        run.settledMegabytes = settledPeak / 1024
+        run.settledGrowthMegabytes = max(0, LoomBenchCounters.footprintKB() - settledStart) / 1024
         return run
     }
     #endif

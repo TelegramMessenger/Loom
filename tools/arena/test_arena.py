@@ -28,6 +28,7 @@ class Rounds(unittest.TestCase):
         self.assertEqual(arena.points(1, 0.15), 75)
         self.assertEqual(arena.points(20, 0.5), 450)
         self.assertEqual(arena.points(1, 0.5, "memory", "macos-gpui"), 150)
+        self.assertEqual(arena.points(1, 0.5, "settled-memory", "macos-gpui"), 150)
         self.assertEqual(arena.points(1, 0.3, "memory", "macos-gpui"), 100)
         self.assertEqual(arena.points(1, 0.15, "memory", "macos-gpui"), 75)
         self.assertEqual(arena.points(1, 0.5, "memory", "macos-ca"), 75)
@@ -96,6 +97,30 @@ class Judging(unittest.TestCase):
         same = report(10)["benches"]
         self.assertEqual([r["track"] for r in arena.compare(report(10), head, repeat=(same, same))["wins"]], ["instructions"])
 
+
+    def test_memory_growth_after_the_measured_frames_blocks_a_win(self):
+        base, head = report(10), report(9)
+        base["benches"]["fling"]["tracks"]["settled-memory"] = arena.track([100, 100.2, 99.8])
+        head["benches"]["fling"]["tracks"]["settled-memory"] = arena.track([120, 120.2, 119.8])
+        result = arena.compare(base, head)
+        self.assertFalse(result["passed"])
+        self.assertEqual([r["track"] for r in result["worse"]], ["settled-memory"])
+
+    def test_steady_memory_after_the_measured_frames_does_not_block_a_win(self):
+        base, head = report(10), report(9)
+        for side in (base, head):
+            side["benches"]["fling"]["tracks"]["settled-memory"] = arena.track([100, 100.2, 99.8])
+        result = arena.compare(base, head)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["worse"], [])
+
+
+    def test_the_pr_table_reports_settled_memory_growth(self):
+        base, head = report(10), report(9)
+        base["benches"]["fling"]["tracks"]["settled-memory"] = {**arena.track([100, 100.2, 99.8]), "growth": [3, 3.1, 2.9]}
+        head["benches"]["fling"]["tracks"]["settled-memory"] = {**arena.track([100, 100.2, 99.8]), "growth": [4, 4.1, 3.9]}
+        self.assertIn("growth 3 → 4 MB", arena.markdown(arena.compare(base, head)))
+
     def test_reaching_a_target_wins(self):
         head = report(10)
         head["benches"]["fling"]["tracks"]["commits"] = arena.track([1])
@@ -106,6 +131,29 @@ class Judging(unittest.TestCase):
         head["benches"]["fling"]["tracks"]["commits"] = arena.track([2])
         self.assertFalse(arena.compare(report(10), head)["passed"])
 
+
+
+
+    def test_desktop_reports_read_the_settled_memory_window(self):
+        runs = [{"frames": 240, "processMs": 480, "frameMs": [1, 2, 3], "peakMegabytes": 100, "settledPeakMegabytes": 112, "settledGrowthMegabytes": 8}]
+        tracks = arena.desktop_tracks(runs)
+        self.assertEqual(tracks["settled-memory"]["batches"], [[112]])
+        self.assertEqual(tracks["settled-memory"]["growth"], [8])
+
+
+    def test_screen_reports_read_the_settled_memory_window(self):
+        run = {"openMs": 1, "firstFrameMs": 1, "settleMs": 1, "updateMs": 1, "scrollMs": 1, "longestFrameMs": 2, "millijoules": 3, "megaInstructions": 4, "megabytes": 5, "settledMegabytes": 110, "settledGrowthMegabytes": 6, "heapBlocks": 7}
+        report = {"runs": 1, "screens": {"screen": [run]}, "failed": {}, "leakedBlocksPerOpen": 0}
+        tracks = arena.screen_tracks(report, ["screens"], "ca")["screens"]["tracks"]
+        self.assertEqual(tracks["settled-memory"]["batches"], [[110]])
+        self.assertEqual(tracks["settled-memory"]["growth"], [6])
+
+    def test_layout_reports_read_the_settled_memory_window(self):
+        run = {"frameMs": 1, "frameP95Ms": 2, "megaInstructions": 3, "millijoules": 4, "peakMegabytes": 100, "settledPeakMegabytes": 110, "settledGrowthMegabytes": 7}
+        scenario = {"perRun": [run], "maxCommitsInFrame": 1, "heapBlocksPerFrame": {"p50": 5}}
+        tracks = arena.layout_tracks({"scenarios": {"fling": scenario}}, ["fling"], "ca")["fling"]["tracks"]
+        self.assertEqual(tracks["settled-memory"]["batches"], [[110]])
+        self.assertEqual(tracks["settled-memory"]["growth"], [7])
 
 class Pictures(unittest.TestCase):
     def test_a_picture_changed_only_if_it_never_matches(self):

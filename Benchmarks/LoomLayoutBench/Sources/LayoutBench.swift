@@ -93,10 +93,27 @@ public final class LayoutBench {
         var counters = recorder.finish(frames: options.frames)
         meter.finish(frames: options.frames, into: &counters)
         if let gpu { counters.gpu = max(0, GPUClock.milliseconds() - gpu) / Double(options.frames) }
+        let settledMemory = measureSettledMemory(stage)
+        counters.settledPeakMegabytes = settledMemory.peak
+        counters.settledGrowthMegabytes = settledMemory.growth
         let encodingTimes = stage.takeEncodingTimes()
         if probes, options.paced { counters.idleSubmissions = idleSubmissions(stage, from: origin + Double(options.frames) * Stage.period) }
         let settled = counters.idleSubmissions < 0 ? nil : still(stage)
         return RunRecord(frames: samples, counters: counters, encodingTimes: encodingTimes, still: settled)
+    }
+
+    private func measureSettledMemory(_ stage: Stage) -> (peak: Double, growth: Double) {
+        let initial = LoomBenchCounters.footprintKB() / 1024
+        var peak = initial
+        let start = stage.now
+        for frame in 1...(5 * Stage.framesPerSecond) {
+            stage.advance(to: start + Double(frame) * Stage.period)
+            CATransaction.flush()
+            _ = stage.presentMirror()
+            _ = MainLoop.shared.run(until: 0)
+            peak = max(peak, LoomBenchCounters.footprintKB() / 1024)
+        }
+        return (peak, max(0, LoomBenchCounters.footprintKB() / 1024 - initial))
     }
 
     private func measureFrame(_ stage: Stage, _ scenario: Scenario, _ frame: Int, target: CFTimeInterval, deadline: CFTimeInterval, _ recorder: Recorder) -> FrameSample {

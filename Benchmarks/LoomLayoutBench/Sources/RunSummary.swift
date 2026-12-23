@@ -10,6 +10,8 @@ public struct RunSummary: Codable {
     public let gpuMs: Double
     public let peakMegabytes: Double
     public let steadyMegabytes: Double
+    public let settledPeakMegabytes: Double
+    public let settledGrowthMegabytes: Double
 
     init(_ run: RunRecord) {
         let frames = run.frames.map(\.frame)
@@ -22,6 +24,8 @@ public struct RunSummary: Codable {
         gpuMs = Spread.rounded(run.counters.gpu)
         peakMegabytes = Spread.rounded(run.counters.peakMegabytes)
         steadyMegabytes = Spread.rounded(Statistics.median(steady))
+        settledPeakMegabytes = Spread.rounded(run.counters.settledPeakMegabytes)
+        settledGrowthMegabytes = Spread.rounded(run.counters.settledGrowthMegabytes)
     }
 }
 

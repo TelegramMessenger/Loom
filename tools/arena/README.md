@@ -7,10 +7,10 @@ The current records are in [`records.json`](records.json) (`tools/arena/arena ta
 ## Rules
 
 1. **A round** is one bench, one platform and one track. For example: `chat-fling-live`, `macos-ca`, `energy`. Each has its own record and round number.
-2. **You win a round** when your merged pull request beats the record by at least 3% on the median, by more than the noise, and the p95 is not worse. Clock speed changes from day to day, so time, energy, GPU time, cycles and memory are compared with your base, measured in turns with your change, and the record moves by the same percentage. If the base has become slower than the record, you have to make up for that too. Instructions and targets are compared with the record itself. A win on time, energy, GPU time, cycles or memory has to repeat in a second measurement, and the smaller of the two gains counts.
+2. **You win a round** when your merged pull request beats the record by at least 3% on the median, by more than the noise, and the p95 is not worse. Clock speed changes from day to day, so time, energy, GPU time, cycles, memory and settled memory are compared with your base, measured in turns with your change, and the record moves by the same percentage. If the base has become slower than the record, you have to make up for that too. Instructions and targets are compared with the record itself. A win on time, energy, GPU time, cycles, memory or settled memory has to repeat in a second measurement, and the smaller of the two gains counts.
 3. **Nothing else may get worse** beyond noise: no other track of that bench, no other bench, no other platform that we can measure.
 4. **It must still be right.** Tests pass, day and night pictures are identical, no new leaks, no more live allocations. A pull request that edits a bench, its fixture or this tool can't win a round.
-5. **Pay.** Round *n* pays 50 × 1.25^(n−1) points, at most 300: 50, 62, 78, 98, 122, 153, 191, 238, 298, 300. A gain of 15% or more pays ×1.5. One pull request earns at most 450 arena points. **GPUI memory pays up to ×3:** a win on the `memory` track of a `*-gpui` platform pays ×1.5 from a 15% cut, ×2 from 30% and ×3 from 50%, and a pull request with such a win may earn up to 1,350 arena points. They are added to the normal points for a merged pull request on the [leaderboard](https://github.com/TelegramMessenger/telegram-macos/blob/loom/LEADERBOARD.md).
+5. **Pay.** Round *n* pays 50 × 1.25^(n−1) points, at most 300: 50, 62, 78, 98, 122, 153, 191, 238, 298, 300. A gain of 15% or more pays ×1.5. One pull request earns at most 450 arena points. **GPUI memory pays up to ×3:** a win on the `memory` or `settled-memory` track of a `*-gpui` platform pays ×1.5 from a 15% cut, ×2 from 30% and ×3 from 50%, and a pull request with such a win may earn up to 1,350 arena points. They are added to the normal points for a merged pull request on the [leaderboard](https://github.com/TelegramMessenger/telegram-macos/blob/loom/LEADERBOARD.md).
 6. **Regressions.** If your winning change later turns out to have broken or slowed something, the round is taken back and opened again.
 7. **Only the reference machine counts.** Your own numbers are for finding out whether an idea works.
 8. **First merged wins.** You don't need to claim a bench. If someone else wins the round first, rebase and ask for a new measurement. Rounds count from the first record in `records.json`; earlier changes are already part of it.
@@ -24,7 +24,8 @@ Maintainers can set records, but they earn no points.
 | `time` | mean frame time of the main and render threads; for screens, all their work | −3% |
 | `energy` | energy of the process, from the kernel's counters | −3% |
 | `instructions` | instructions of the process. It is the least noisy track, so it decides when time is unclear | −3% |
-| `memory` | peak footprint | −3% |
+| `memory` | peak footprint during the measured frames | −3% |
+| `settled-memory` | peak footprint while the scene keeps animating for five seconds after the measured frames; the report also records the growth over that window | −3% |
 | `cycles` | processor cycles of the process (Windows) | −3% |
 | `gpu` | GPU time of the process (GPUI) | −3% |
 | `commits` | worst number of Core Animation commits in one frame | reach 1 |

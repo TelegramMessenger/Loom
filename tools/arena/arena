@@ -21,13 +21,13 @@ sys.dont_write_bytecode = True
 
 HOME = pathlib.Path(os.environ.get("ARENA_HOME") or pathlib.Path(__file__).resolve().parent)
 RULES = {"base": 50, "growth": 1.25, "cap": 300, "bonus": 1.5, "bonusGain": 0.15, "pullRequestCap": 450, "gain": 0.03, "loudest": 0.5, "memoryBoost": [[0.5, 3], [0.3, 2], [0.15, 1.5]]}
-METRICS = {"time": ("ms", 0.03), "energy": ("mJ", 0.03), "instructions": ("M", 0.01), "memory": ("MB", 0.03), "gpu": ("ms", 0.03), "cycles": ("M", 0.03)}
+METRICS = {"time": ("ms", 0.03), "energy": ("mJ", 0.03), "instructions": ("M", 0.01), "memory": ("MB", 0.03), "settled-memory": ("MB", 0.03), "gpu": ("ms", 0.03), "cycles": ("M", 0.03)}
 TARGETS = {"commits": ("per frame", 1), "submissions": ("per frame", 1), "idle": ("per frame", 0.05), "mirror": ("ms", 1), "dropped": ("frames", 0), "footprint": ("x CA", 1.5)}
 HEAP_SLACK = (0.05, 60)
 BUSY = r"xcodebuild|swift-build|swift-test|swift-frontend|xctest|rustc|cargo|clang|ld|ffmpeg|LoomLayoutBench|loomc-telegram|loomc"
 QUIET_SHARE = 15
 TIMED = {"time", "energy", "gpu", "cycles", "mirror", "dropped"}
-SIDE_BY_SIDE = {"time", "energy", "gpu", "cycles", "memory"}
+SIDE_BY_SIDE = {"time", "energy", "gpu", "cycles", "memory", "settled-memory"}
 
 
 def confined(command, root):
@@ -78,7 +78,7 @@ def noise(batches):
 
 
 def boost(track, platform, gain):
-    if track != "memory" or not platform.endswith("gpui"):
+    if track not in {"memory", "settled-memory"} or not platform.endswith("gpui"):
         return 1
     return next((times for least, times in RULES["memoryBoost"] if gain >= least), 1)
 
@@ -135,11 +135,7 @@ class Suite:
                 if not out.exists():
                     return {"tracks": {}, "failed": {name: (done.stderr or "crashed")[-300:]}}
                 reports.append(load(out))
-        tracks = {"time": track([round(r["processMs"] / r["frames"], 4) for r in reports], [round(percentile(r["frameMs"], 0.95), 4) for r in reports]),
-                  "memory": track([round(r["peakMegabytes"], 1) for r in reports])}
-        if all(r.get("megaCycles") for r in reports):
-            tracks["cycles"] = track([round(r["megaCycles"], 2) for r in reports])
-        return {"tracks": tracks, "failed": {}}
+        return {"tracks": desktop_tracks(reports), "failed": {}}
 
     def names(self):
         return sorted(self.config["benches"])
@@ -199,6 +195,19 @@ class Suite:
         return result
 
 
+
+def desktop_tracks(reports):
+    tracks = {"time": track([round(r["processMs"] / r["frames"], 4) for r in reports], [round(percentile(r["frameMs"], 0.95), 4) for r in reports]),
+              "memory": track([round(r["peakMegabytes"], 1) for r in reports])}
+    if all(r.get("settledPeakMegabytes") is not None for r in reports):
+        settled = track([round(r["settledPeakMegabytes"], 1) for r in reports])
+        if all(r.get("settledGrowthMegabytes") is not None for r in reports):
+            settled["growth"] = [round(r["settledGrowthMegabytes"], 1) for r in reports]
+        tracks["settled-memory"] = settled
+    if all(r.get("megaCycles") for r in reports):
+        tracks["cycles"] = track([round(r["megaCycles"], 2) for r in reports])
+    return tracks
+
 def track(values, tails=None):
     return {"batches": [values], **({"p95": [tails]} if tails else {})}
 
@@ -217,6 +226,11 @@ def layout_tracks(report, members, backend):
             "instructions": track([r["megaInstructions"] for r in runs]),
             "memory": track([r["peakMegabytes"] for r in runs]),
         }
+        if all(r.get("settledPeakMegabytes") is not None for r in runs):
+            settled = track([r["settledPeakMegabytes"] for r in runs])
+            if all(r.get("settledGrowthMegabytes") is not None for r in runs):
+                settled["growth"] = [r["settledGrowthMegabytes"] for r in runs]
+            tracks["settled-memory"] = settled
         if backend == "ca":
             tracks["commits"] = track([scenario["maxCommitsInFrame"]])
         else:
@@ -243,6 +257,11 @@ def screen_tracks(report, members, backend):
         "instructions": track(total(lambda r: r["megaInstructions"])),
         "memory": track(total(lambda r: r["megabytes"])),
     }
+    if all(r.get("settledMegabytes") is not None for runs in screens.values() for r in runs):
+        settled = track(total(lambda r: r["settledMegabytes"]))
+        if all(r.get("settledGrowthMegabytes") is not None for runs in screens.values() for r in runs):
+            settled["growth"] = total(lambda r: r["settledGrowthMegabytes"])
+        tracks["settled-memory"] = settled
     if backend == "ca" and report.get("maxCommitsInFrame"):
         tracks["commits"] = track([max(report["maxCommitsInFrame"].values())])
     phases = {name: round(median(total(lambda r: r[name])), 3) for name in ("openMs", "firstFrameMs", "settleMs", "updateMs", "scrollMs")}
@@ -394,6 +413,8 @@ def compare_track(track, base, head):
     row["noise"] = max(before["noise"], after["noise"])
     tail = after["p95"] / before["p95"] - 1 if before["p95"] else 0
     tail_noise = max(noise(base.get("p95", base["batches"])), noise(head.get("p95", head["batches"])), 0.05)
+    if "growth" in base and "growth" in head:
+        row["growth"] = (round(median(base["growth"]), 3), round(median(head["growth"]), 3))
     if -row["gain"] > max(floor, row["noise"]) or track == "time" and tail > tail_noise and row["gain"] < RULES["gain"]:
         row["result"] = "worse"
     elif row["gain"] >= max(RULES["gain"], row["noise"]) and tail <= tail_noise:
@@ -486,8 +507,9 @@ def markdown(result):
     shown = [r for r in result["rows"] if not r["other"] or r["result"] == "worse"]
     for r in shown:
         unit = (METRICS.get(r["track"]) or TARGETS[r["track"]])[0]
+        growth = f"; growth {number(r['growth'][0])} → {number(r['growth'][1])} MB" if "growth" in r else ""
         lines.append(f"| `{r['bench']}` | {r['track']} | {number(r['before']['median'])} {unit} | {number(r['after']['median'])} {unit} | {0.0 - round(100 * r['gain'], 1):+.1f}% | "
-                     f"{'±%.1f%%' % (100 * r['noise']) if 'noise' in r else 'exact'} | {number(r['before']['p95'])} → {number(r['after']['p95'])} | {mark[r['result']]} |")
+                     f"{'±%.1f%%' % (100 * r['noise']) if 'noise' in r else 'exact'} | {number(r['before']['p95'])} → {number(r['after']['p95'])} | {mark[r['result']]}{growth} |")
     others = [r for r in result["rows"] if r["other"]]
     if others:
         lines += ["", f"Instructions of {len(others)} other benches: {sum(r['result'] == 'worse' for r in others)} worse beyond noise."]
