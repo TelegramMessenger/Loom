@@ -156,6 +156,7 @@ public final class TextSystem: TextMeasurer {
     private var evictionCount = 0
     private var generation = 0
     private var typesetters = TypesetterCache()
+    private var measuring: (key: TextKey, width: CGFloat)?
     private var liveResizing = false
     private var learned: [Int32: [CGFloat]] = [:]
     private(set) var learnedVersion = 0
@@ -811,10 +812,12 @@ public final class TextSystem: TextMeasurer {
             e.textLayout = b
             return b
         }
+        lock.lock(); measuring = (k, width); lock.unlock()
         let b = layout(k, width: width, generation: nil) ?? TextBox(key: k, width: width, lines: [], origins: [], size: .zero)
         mainLayouts += 1
         if b.wrapped && width < .greatestFiniteMagnitude { learn(e.node, width) }
         insert(b, generation: nil)
+        lock.lock(); measuring = nil; lock.unlock()
         e.textLayout = b
         return b
     }
@@ -1020,11 +1023,18 @@ public final class TextSystem: TextMeasurer {
     }
 
     func warmWrapped(_ jobs: [(key: TextKey, width: CGFloat)], generation g: Int) {
-        for job in jobs where cached(job.key, width: job.width, generation: g) == nil {
+        for job in jobs where !isMeasuring(job.key, job.width) && cached(job.key, width: job.width, generation: g) == nil {
             guard let b = layout(job.key, width: job.width, generation: g) else { return }
             insert(b, generation: g)
             lock.lock(); warmedCount += 1; lock.unlock()
         }
+    }
+
+    private func isMeasuring(_ key: TextKey, _ width: CGFloat) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let measuring else { return false }
+        return measuring.width == width && measuring.key == key
     }
 
     func layout(_ k: TextKey, width: CGFloat, generation g: Int?) -> TextBox? {
