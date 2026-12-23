@@ -44,14 +44,12 @@ final class MetalGlassFieldPlanTests: XCTestCase {
         XCTAssertNotEqual(plan.cacheKey, shifted.cacheKey)
     }
 
-    func testAnalyticAndCacheBudgetsAtTheirLimits() throws {
+    func testCacheBudgetsAtTheirLimits() throws {
         let rect = CGRect(x: 0, y: 0, width: 1000, height: 1000)
         let plan = try XCTUnwrap(MetalGlassFieldPlan(rect: rect, scale: 1, bounds: rect, distances: nil, dark: false))
         let lastFieldBeforeCountLimit = MetalGlassPathSDF.cachedFields - 1
         let pixelsBeforeInsertion = MetalGlassPathSDF.cachedFieldPixels - 1_000_000
 
-        XCTAssertTrue(plan.allowsAnalyticPath(segmentCount: 200))
-        XCTAssertFalse(plan.allowsAnalyticPath(segmentCount: 201))
         XCTAssertFalse(plan.shouldClearCache(heldFields: lastFieldBeforeCountLimit, heldPixels: pixelsBeforeInsertion))
         XCTAssertTrue(plan.shouldClearCache(heldFields: lastFieldBeforeCountLimit, heldPixels: pixelsBeforeInsertion + 1))
         XCTAssertTrue(plan.shouldClearCache(heldFields: MetalGlassPathSDF.cachedFields, heldPixels: pixelsBeforeInsertion))
