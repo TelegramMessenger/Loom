@@ -865,15 +865,17 @@ public final class LoomSplit {
     }
 
     public func setTrailing(pane: LoomSplitPane?, width: CGFloat, minimumLeadingWidth: CGFloat, animated: Bool = false, overlayWhenNarrow: Bool = false, replacementIsPop: Bool = false, owner: LoomSplitTrailingOwner? = nil) {
-        if pane == nil, trailingPane == nil, trailingHiding == nil, trailingOutgoing == nil, trailingTarget == 0, trailingShown == 0 {
+        let request: LoomSplitTrailingPanes.Request = pane == nil ? .close : pane === trailingPane ? .current : pane === trailingHiding ? .hiding : .other
+        let panes = LoomSplitTrailingPanes(hasCurrent: trailingPane != nil, hasHiding: trailingHiding != nil, hasOutgoing: trailingOutgoing != nil,
+                                           isShown: trailingTarget != 0 || trailingShown != 0, isSuspended: trailingSuspended)
+        switch panes.step(request, isCovered: { trailingOwner?.splitOwnerIsCovered == true && trailingContainer.superview != nil && trailingSlot == nil }) {
+        case .ignore:
             return
-        }
-        if trailingOutgoing != nil {
+        case .queue:
             trailingQueued = TrailingRequest(pane: pane, width: width, minimumLeadingWidth: minimumLeadingWidth, animated: animated, overlayWhenNarrow: overlayWhenNarrow, replacementIsPop: replacementIsPop, owner: owner)
             return
-        }
-        if pane == nil, trailingPane != nil, let current = trailingOwner, current.splitOwnerIsCovered, trailingContainer.superview != nil, trailingSlot == nil {
-            if !trailingSuspended {
+        case let .suspend(notifies):
+            if notifies {
                 trailingPane?.splitPaneWillDisappear(animated)
                 trailingPane?.splitPaneDidDisappear(animated)
             }
@@ -883,38 +885,46 @@ public final class LoomSplit {
             trailingTarget = 0
             needsLayout = true
             return
+        case .change:
+            break
         }
-        let resuming = trailingSuspended && pane != nil
         trailingSuspended = false
         if pane != nil, trailingOwner !== owner {
             _ = trailingOwner?.splitTrailingHost(reservedWidth: nil)
             trailingOwner = owner
         }
-        if let current = trailingPane, current !== pane {
-            if pane != nil, animated, window != nil, !inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
+        let change = LoomSplitTrailingChange(request, panes: panes, isDocked: { trailingPane.map(inTrailing) == true }, slides: {
+            guard animated, window != nil, !inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let current = trailingPane else { return false }
+            return inTrailing(current) && !current.splitPaneView.visibleRect.isEmpty
+        })
+        if let current = trailingPane {
+            switch change.leaving {
+            case .stay:
+                break
+            case .replace:
                 trailingOutgoing = current
                 trailingReplacementIsPop = replacementIsPop
                 trailingReplacementProgress = 0
                 current.splitPaneWillDisappear(true)
-            } else if pane == nil, inTrailing(current) {
+            case .hide:
                 if let hiding = trailingHiding, hiding !== current {
                     removeTrailing(hiding)
                 }
                 trailingHiding = current
                 current.splitPaneWillDisappear(true)
-            } else {
+            case .remove:
                 removeTrailing(current)
             }
         }
-        if let pane, trailingHiding === pane {
+        if change.returnsHiding, let pane {
             trailingHiding = nil
             pane.splitPaneWillAppear(true)
             pane.splitPaneDidAppear(true)
-        } else if let hiding = trailingHiding, pane != nil {
+        } else if change.removesHiding, let hiding = trailingHiding {
             removeTrailing(hiding)
         }
         trailingPane = pane
-        if resuming, let pane {
+        if change.resumes, let pane {
             trailingShown = width
             trailingTarget = width
             pane.splitPaneWillAppear(false)
@@ -925,7 +935,7 @@ public final class LoomSplit {
             trailingMinimumLeadingWidth = minimumLeadingWidth
             trailingOverlayWhenNarrow = overlayWhenNarrow
         }
-        trailingAnimatesChange = animated && !resuming && window != nil && !inLiveResize
+        trailingAnimatesChange = animated && !change.resumes && window != nil && !inLiveResize
         needsLayout = true
     }
 
