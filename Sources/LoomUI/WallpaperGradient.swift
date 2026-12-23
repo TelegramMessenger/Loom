@@ -213,7 +213,7 @@ public func drawBg(_ backgroundMode: TableBackgroundMode, isDark: Bool, bubbled:
                 ctx.clear(focus(imageSize))
                 ctx.setFillColor(CGColor.black)
                 ctx.fill(focus(imageSize))
-                ctx.clip(to: focus(imageSize), mask: image.cgImage!)
+                if let mask = image.cgImage { ctx.clip(to: focus(imageSize), mask: mask) } else { ctx.clip(to: .zero) }
             }
             if colors.count > 2 {
                 let preview = LoomWallpaperGradient.preview(size: LoomWallpaperBackground.fitting(NSMakeSize(200, 100), in: NSMakeSize(32, 32)), colors: colors)
