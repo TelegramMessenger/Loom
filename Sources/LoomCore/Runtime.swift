@@ -5919,10 +5919,9 @@ public final class LoomRuntime {
     private func updateElement(_ e: Element, changed: SlotSet, localsChanged: Bool, force: Bool) {
         let own = refreshing || force || e.deps.intersects(changed) || (localsChanged && e.usesLocals)
         if e.kind == .bind {
-            let activePatch = localPatchLocal >= 0
-            let savedWhole = activePatch ? localPatchWhole : SlotSet()
+            let savedWhole = localPatchWhole
             let savedRecords = localPatchRecords
-            let fresh = !activePatch && own && !localsChanged && !refreshing && !force
+            let fresh = localPatchLocal < 0 && own && !localsChanged && !refreshing && !force
             if fresh {
                 localPatchLocal = LoomRuntime.bindLocalsPatch
                 localPatchWhole = SlotSet()
@@ -5932,12 +5931,9 @@ public final class LoomRuntime {
             Element.withEach(e.children) { c in
                 update(c, changed: changed, localsChanged: childLocals)
             }
-            if activePatch { localPatchWhole = savedWhole }
+            localPatchWhole = savedWhole
             localPatchRecords = savedRecords
-            if fresh {
-                localPatchLocal = -1
-                localPatchWhole = SlotSet()
-            }
+            if fresh { localPatchLocal = -1 }
             return
         }
         let binding = hasFlushListOps && e.kind == .forEach ? forEachBinding(e.node) : nil
