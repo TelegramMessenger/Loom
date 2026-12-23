@@ -2179,7 +2179,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !natives.isEmpty { LoomLayerTransaction.joinRunLoopCommit() }
         if groupsControls { CATransaction.begin() }
         renderer.slideCurve = renderer.suppressesLayoutAnimations ? nil : curve
-        for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), resumeTarget(r)) }
+        for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), r.paused.destination) }
         let textsPlaced = moved != nil && !insetsChanged && !contentResized && !layoutEngine.hasDeferredResize
         if let resizedContainers {
             renderer.resizeRoot(contentFrame)
@@ -5670,8 +5670,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
         traceGlideShift(s, y - s.scrollOffset.y, source: heldPosition != nil ? "held" : "anchor")
-        s.scrollOffset.y = y
-        s.sticksToBottom = y >= s.maxScrollOffset - 0.5
+        s.settleScroll(at: y)
         var p: Element? = s
         while let x = p { x.touched = true; p = x.parent }
         onScroll?(s)
@@ -5721,62 +5720,46 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return any
     }
 
-    private struct Resume {
-        let scroll: Element
-        let layer: ScrollLayer
-        let navigation: ScrollLayer.Navigation
-        let from: CGFloat
-    }
+    private typealias Resume = (scroll: Element, layer: ScrollLayer, paused: LoomPausedScroll)
 
     private func suspendNavigations() -> [Resume] {
         guard !renderer.scrolls.isEmpty else { return [] }
         var out: [Resume] = []
         for (_, s) in renderer.scrolls where s.kind == .scroll {
             guard let l = s.renderObject as? ScrollLayer, let n = l.activeNavigation else { continue }
-            let exact = s.scrollOffset.y + l.residualOffsetY()
-            let presented = min(max(0, exact), s.maxScrollOffset)
+            let caught = LoomCaughtScroll(s, residual: l.residualOffsetY())
             l.cancelReveal()
             l.dropResiduals()
-            s.scrollOffset.y = presented
-            s.sticksToBottom = presented >= s.maxScrollOffset - 0.5
+            s.settleScroll(at: caught.offset)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             l.apply(offset: s.scrollOffset, contentSize: s.contentSize)
             CATransaction.commit()
-            if abs(exact - presented) > 0.01 {
-                l.addResidual(y: presented - exact, curve: Renderer.compensationCurve, offset: presented)
-            }
+            if let overshoot = caught.overshoot { l.addResidual(y: overshoot, curve: Renderer.compensationCurve, offset: caught.offset) }
             var p: Element? = s
             while let x = p { x.touched = true; p = x.parent }
-            out.append(Resume(scroll: s, layer: l, navigation: n, from: presented))
+            out.append((s, l, LoomPausedScroll(s, endsAtBottom: n.bottom, target: n.target, end: n.end)))
         }
         return out
     }
 
-    private func resumeTarget(_ r: Resume) -> CGFloat {
-        let s = r.scroll
-        return r.navigation.bottom ? s.maxScrollOffset : min(max(0, r.navigation.target + (s.scrollOffset.y - r.from)), s.maxScrollOffset)
-    }
-
     private func resumeNavigations(_ resumes: [Resume]) {
-        for r in resumes {
-            let s = r.scroll, l = r.layer
-            let remaining = r.navigation.end - l.localTime
-            let target = resumeTarget(r)
-            guard abs(target - s.scrollOffset.y) > 0.01 else {
-                s.sticksToBottom = r.navigation.bottom || s.scrollOffset.y >= s.maxScrollOffset - 0.5
-                continue
-            }
-            let old = s.scrollOffset.y
-            let p0 = l.content.position.y
-            let animates = remaining > 0.001
-            if animates { l.extendTrail(old, target, until: r.navigation.end + 0.05) }
+        func navigate(_ s: Element, to target: CGFloat) {
             resumingNavigation = true
-            navigateScroll(s, by: target - old)
+            navigateScroll(s, by: target - s.scrollOffset.y)
             resumingNavigation = false
-            guard animates else { continue }
-            installScrollFlight(l, bottom: r.navigation.bottom, target: s.scrollOffset.y, from: p0, to: -target,
-                                duration: remaining, timing: .named("easeOut"), deadline: r.navigation.end)
+        }
+        for (s, l, paused) in resumes {
+            switch paused.next(at: l.localTime) {
+            case .stay: paused.settle()
+            case let .jump(target): navigate(s, to: target)
+            case let .fly(target, duration):
+                let from = l.content.position.y
+                l.extendTrail(s.scrollOffset.y, target, until: paused.end + LoomScrollNavigationPlan.trailPadding)
+                navigate(s, to: target)
+                installScrollFlight(l, bottom: paused.endsAtBottom, target: s.scrollOffset.y, from: from, to: -target,
+                                    duration: duration, timing: .named("easeOut"), deadline: paused.end)
+            }
         }
     }
 
@@ -6154,11 +6137,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func scroll(_ e: Element, byX dx: CGFloat) {
-        let maxX = max(0, e.contentSize.width - e.frame.width)
-        let x = min(max(0, e.scrollOffset.x + dx), maxX)
-        guard x != e.scrollOffset.x else { return }
-        e.scrollOffset.x = x
-        applyScroll(e)
+        if e.moveStrip(by: dx) { applyScroll(e) }
     }
 
     public func scroll(_ e: Element, by dy: CGFloat) {
@@ -6178,33 +6157,24 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func moveScroll(_ e: Element, by dy: CGFloat) {
-        let maxY = max(0, e.contentSize.height - e.frame.height)
-        let y = min(max(0, e.scrollOffset.y + dy), maxY)
-        guard y != e.scrollOffset.y else { return }
-        e.scrollOffset.y = y
-        e.sticksToBottom = y >= maxY - 0.5
-        applyScroll(e)
+        if e.moveScroll(by: dy) { applyScroll(e) }
     }
 
     public func scrollByUser(_ e: Element, by dy: CGFloat) {
         cancelPendingMinimalReveal()
         releaseHeldPositionForNavigation(e)
-        var frozen = false
-        if let l = e.renderObject as? ScrollLayer, l.hasResiduals || l.revealFrom != nil || l.glideTrack != nil {
-            let exact = e.scrollOffset.y + l.residualOffsetY()
-            let presented = min(max(0, exact), e.maxScrollOffset)
-            l.cancelReveal()
-            l.dropResiduals()
-            e.scrollOffset.y = presented
-            if abs(exact - presented) > 0.01 {
-                l.addResidual(y: presented - exact, curve: LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0), offset: presented)
-            }
-            frozen = true
+        guard let l = e.renderObject as? ScrollLayer, l.hasResiduals || l.revealFrom != nil || l.glideTrack != nil else {
+            moveScroll(e, by: dy)
+            return
         }
-        let before = e.scrollOffset.y
+        let caught = LoomCaughtScroll(e, residual: l.residualOffsetY())
+        l.cancelReveal()
+        l.dropResiduals()
+        e.scrollOffset.y = caught.offset
+        if let overshoot = caught.overshoot { l.addResidual(y: overshoot, curve: Renderer.compensationCurve, offset: caught.offset) }
         moveScroll(e, by: dy)
-        if frozen && e.scrollOffset.y == before {
-            e.sticksToBottom = before >= e.maxScrollOffset - 0.5
+        if e.scrollOffset.y == caught.offset {
+            e.settleScroll(at: caught.offset)
             applyScroll(e)
         }
     }

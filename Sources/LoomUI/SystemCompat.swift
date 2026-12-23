@@ -65,6 +65,10 @@ public extension NSScreen {
     }
 }
 
+extension LoomView {
+    static var mainScreenRate: Int { NSScreen.main?.loomMaximumFramesPerSecond ?? 60 }
+}
+
 public var uiLocalizationFunc: ((String) -> String)?
 
 public func localizedString(_ key: String) -> String {
