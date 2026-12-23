@@ -235,10 +235,11 @@ extension Painter {
 
     private func badge(_ value: Value, at center: CGPoint, _ e: Element, _ c: Canvas) {
         guard c.alpha > 0, let placed = type.badge(value) else { return }
-        let size = CGSize(width: placed.block.size.width.rounded(.up) + 16, height: placed.block.size.height.rounded(.up) + 10)
-        let box = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-        c.fill(box, Radii(10).clamped(size), palette.ink(nil, "card").faded(0.95))
-        draw(placed, e, c.moved(Double(box.minX) + 8, Double(box.minY) + 5, opacity: 1))
+        let bubble = PieChartBubble(label: PieChartBubble.label(width: placed.block.size.width, lineHeight: placed.block.size.height))
+        let box = bubble.frame(centeredAt: center), radii = Radii(Double(PieChartBubble.cornerRadius)).clamped(bubble.size)
+        let look = Backdrop(.record(["material": .string("window"), "tint": .string(PieChartBubble.tint.string)]), palette)
+        if look.map({ c.backdrop($0, box, radii) }) != true { c.fill(box, radii, palette.ink(nil, "card").faded(0.95)) }
+        draw(placed, e, c.moved(Double(box.minX + bubble.textPosition.x), Double(box.minY + bubble.textPosition.y), opacity: 1))
     }
 }
 

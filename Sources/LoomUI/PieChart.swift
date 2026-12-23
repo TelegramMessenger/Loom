@@ -160,7 +160,7 @@ final class PieChartLayer: LoomLayer {
         m.strokeWidth = s.lineWidth ?? 1
         m.textColor = theme.color(s.foreground, default: "text")
         m.labelColor = theme.color(s.tint, default: "white")
-        m.tooltipTint = theme.color(.alpha(.token("card"), 0.8), default: "card")
+        m.tooltipTint = theme.color(PieChartBubble.tint, default: "card")
         m.dark = theme.isDark
         m.particleScale = theme.resolvedImageScale(fallback: max(1, contentsScale))
         let previous = model
@@ -341,7 +341,7 @@ final class PieChartLayer: LoomLayer {
             super.init()
             delegate = LoomActionlessDelegate.shared
             text.delegate = LoomActionlessDelegate.shared
-            cornerRadius = 10
+            cornerRadius = PieChartBubble.cornerRadius
             loomContinuousCorners = true
             masksToBounds = true
             text.anchorPoint = .zero
@@ -383,7 +383,7 @@ final class PieChartLayer: LoomLayer {
         }
         let tint = model.tooltipTint ?? CGColor(gray: 1, alpha: 0.8)
         let line = PieChartText.badgeLine(badge)
-        let metrics = PieChartSectionPlan.tooltipMetrics(labelSize: line.labelSize)
+        let metrics = PieChartBubble(label: line.labelSize)
         if let k = current.key, k.0 == badge, k.1 == scale, k.2 == tint, k.3 == model.dark {
         } else {
             current.key = (badge, scale, tint, model.dark)
