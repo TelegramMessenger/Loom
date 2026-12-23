@@ -117,6 +117,7 @@ struct FieldSpot {
 struct FieldLayout {
     let block: TextBlock
     let area: CGRect
+    let textWidth: Double
     let left: Double
     let top: Double
     let align: Align
@@ -141,7 +142,8 @@ struct FieldLayout {
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
         top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.height - block.size.height) / 2
         spot = field?.spot
-        left = Double(area.minX) + (flips ? max(0, Double(area.width - block.size.width) - 1) : 0) - (field?.shift ?? 0)
+        textWidth = max(Double(block.size.width), multiline ? 0 : block.x(0, block.end(0)))
+        left = Double(area.minX) + (flips ? max(0, Double(area.width) - textWidth - 1) : 0) - (field?.shift ?? 0)
         align = multiline ? e.style.textAlign : .start
         secure = e.style.secure
         wraps = multiline

@@ -2301,7 +2301,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         let width = Double(layout.area.width), x = Double(layout.caret(field.edit.caret).minX) - layout.left
-        field.shift = max(0, min(max(0, Double(layout.block.size.width) + 2 - width), x < field.shift ? x : max(field.shift, x + 2 - width)))
+        field.shift = max(0, min(max(0, layout.textWidth + 2 - width), x < field.shift ? x : max(field.shift, x + 2 - width)))
     }
 
     private func publish() {

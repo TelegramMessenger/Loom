@@ -427,6 +427,24 @@ final class FieldTests: XCTestCase {
         return CGPoint(x: left.minX + (right.minX - left.minX) * part, y: left.midY)
     }
 
+    func testTheCaretStaysInViewAfterTrailingSpaces() throws {
+        try startTextSystem()
+        for (kind, text, rightToLeft) in [("TextField", "a line that is longer than its field     ", false), ("SearchField", "one     ", true)] {
+            let document = try LoomCompiler.compile("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note).id(\"note\").frame(width: 160) }")
+            let size = CGSize(width: 200, height: 40)
+            let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rightToLeft)
+            var focused: Field?
+            screen.onFieldSync = { field, _ in focused = field }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "note"))
+            screen.type(text)
+            let field = try XCTUnwrap(focused), layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+            XCTAssertEqual(field.edit.caret, text.count)
+            XCTAssertGreaterThan(layout.caret(field.edit.caret).minX, layout.caret(field.edit.caret - 1).minX)
+            XCTAssertLessThanOrEqual(layout.caret(field.edit.caret).maxX, layout.area.maxX, kind)
+        }
+    }
+
     func testDraggingAfterADoubleClickSelectsWholeWords() throws {
         let (screen, field) = try noteScreen("one two three four")
         let start = try point(screen, field, on: 5)
