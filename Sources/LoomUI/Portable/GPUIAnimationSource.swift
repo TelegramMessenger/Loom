@@ -44,6 +44,7 @@ struct GPUIAnimationSource {
         case group([GPUIAnimationSource?])
         case basic(Property, Basic)
         case keys(Property, Keys)
+        case transition
         case other
     }
 
@@ -60,68 +61,144 @@ extension GPUILayerTracks.Timing {
     }
 }
 
+private extension GPUIAnimationSource {
+    var showsTheModel: Bool {
+        switch kind {
+        case .transition: return true
+        case let .basic(property, basic): return !property.isAdditive && !basic.hasBy && basic.from == nil && basic.to == nil
+        case .group, .keys, .other: return false
+        }
+    }
+
+    var property: Property? {
+        switch kind {
+        case let .basic(property, _), let .keys(property, _): return property
+        case .group, .transition, .other: return nil
+        }
+    }
+
+    var values: [Any?]? {
+        switch kind {
+        case let .basic(_, basic): return basic.hasBy || basic.from == nil && basic.to == nil ? nil : [basic.from, basic.to]
+        case let .keys(_, keys):
+            guard !keys.followsPath, keys.mode != .smooth, !keys.rotates, let values = keys.values, values.count > 1 else { return nil }
+            return values
+        case .group, .transition, .other: return nil
+        }
+    }
+
+    func curve(_ points: [SIMD4<Double>?]) -> GPUILayerTracks.Curve? {
+        switch kind {
+        case let .basic(_, basic):
+            guard let spring = basic.spring else { return .ease(ease ?? .init(), from: points[0], to: points[1]) }
+            guard ease?.isLinear ?? true else { return nil }
+            return GPUILayerTracks.Spring(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, velocity: spring.velocity).map {
+                .spring($0, from: points[0], to: points[1])
+            }
+        case let .keys(_, keys):
+            let values = points.compactMap { $0 }, isDiscrete = keys.mode == .discrete
+            guard values.count == points.count else { return nil }
+            return GPUILayerTracks.keyTimes(keys.times, count: values.count, discrete: isDiscrete).map {
+                .keys(ease ?? .init(), times: $0, values: values, eases: keys.eases, isDiscrete: isDiscrete)
+            }
+        case .group, .transition, .other: return nil
+        }
+    }
+}
+
+protocol GPUILookValues {
+    func matrix(_ value: Any?) -> LoomTransform3D?
+    func background(_ value: Any?) -> SIMD4<Double>?
+    func shadowOpacity(_ value: Any?) -> Double?
+    func shadowBox(_ value: Any?) -> (rect: CGRect, corner: CGFloat)?
+    func picture(_ value: Any?) -> AnyObject?
+    func outline(_ value: Any?) -> GPUIOutline?
+}
+
 extension GPUILayerTracks {
     typealias Reading = (Target, Any) -> SIMD4<Double>?
 
-    init?(_ sources: [GPUIAnimationSource?], transform: LoomTransform3D?, value: Reading) {
-        var tracks: [Track] = []
+    init?(_ sources: [GPUIAnimationSource?], transform: LoomTransform3D?, looks: (any GPUILookValues)? = nil, value: @escaping Reading) {
+        var reader = GPUITrackReader(turnsModel: transform.map { GPUIAnimated.parts($0) == nil } ?? false, looks: looks, value: value)
         for source in sources {
-            guard let source, source.clock.begin != 0 else { return nil }
-            if case let .group(children) = source.kind {
-                guard let timing = Timing(source.clock) else { return nil }
-                for child in children {
-                    guard let child, var track = Self.track(child, inherited: timing.duration, value: value) else { return nil }
-                    track.group = timing
-                    track.groupEase = source.ease ?? Ease()
-                    tracks.append(track)
-                }
-            } else {
-                guard let track = Self.track(source, inherited: 0.25, value: value) else { return nil }
-                tracks.append(track)
-            }
+            guard let source, source.clock.begin != 0, reader.read(source) else { return nil }
         }
-        self.init(tracks, transform: transform)
+        self.init(reader.tracks, pictures: reader.pictures, outlines: reader.outlines, transform: transform)
+    }
+}
+
+private struct GPUITrackReader {
+    typealias Tracks = GPUILayerTracks
+    typealias Value = SIMD4<Double>
+
+    let turnsModel: Bool
+    let looks: (any GPUILookValues)?
+    let value: Tracks.Reading
+    var tracks: [Tracks.Track] = []
+    var pictures: [AnyObject?] = []
+    var outlines: [GPUIOutline] = []
+
+    mutating func read(_ source: GPUIAnimationSource) -> Bool {
+        guard case let .group(children) = source.kind else { return read(source, inherited: 0.25) }
+        guard let timing = Tracks.Timing(source.clock) else { return false }
+        let first = tracks.count
+        for child in children {
+            guard let child, read(child, inherited: timing.duration) else { return false }
+        }
+        for index in tracks.indices.dropFirst(first) {
+            tracks[index].group = timing
+            tracks[index].groupEase = source.ease ?? Tracks.Ease()
+        }
+        return true
     }
 
-    private static func track(_ source: GPUIAnimationSource, inherited: Double, value: Reading) -> Track? {
-        let property: GPUIAnimationSource.Property
-        switch source.kind {
-        case let .basic(own, _), let .keys(own, _): property = own
-        case .group, .other: return nil
-        }
-        guard let path = property.path, let target = Target(path), !property.hasValueFunction, !property.isCumulative,
-              let timing = Timing(source.clock, inherited: inherited), !property.isAdditive || !target.scales else { return nil }
-        let curve: Curve
-        switch source.kind {
-        case let .basic(_, basic):
-            guard let made = self.curve(basic, ease: source.ease, isAdditive: property.isAdditive, target: target, value: value) else { return nil }
-            curve = made
-        case let .keys(_, keys):
-            guard let made = self.curve(keys, ease: source.ease, target: target, value: value) else { return nil }
-            curve = made
-        case .group, .other: return nil
-        }
-        return Track(target: target, timing: timing, curve: curve, isAdditive: property.isAdditive)
+    private mutating func read(_ source: GPUIAnimationSource, inherited: Double) -> Bool {
+        guard let timing = Tracks.Timing(source.clock, inherited: inherited) else { return false }
+        guard !source.showsTheModel else { return add(.unseen, timing, .ease(.init(), from: nil, to: nil)) }
+        guard let property = source.property, let path = property.path, let target = Tracks.Target(path), !property.hasValueFunction,
+              !property.isCumulative, !property.isAdditive || !target.scales && !target.isLook, let values = source.values else { return false }
+        guard !target.isLook, target != .transform || !turnsModel else { return readLook(source, target, timing, values) }
+        let points = values.map { $0.flatMap { value(target, $0) } }
+        guard zip(values, points).allSatisfy({ $0 == nil || $1 != nil }) else { return target == .transform && readLook(source, target, timing, values) }
+        guard !property.isAdditive || points.allSatisfy({ $0 != nil }) else { return false }
+        return add(target, timing, source.curve(points), isAdditive: property.isAdditive)
     }
 
-    private static func curve(_ basic: GPUIAnimationSource.Basic, ease: Ease?, isAdditive: Bool,
-                              target: Target, value: Reading) -> Curve? {
-        let first = basic.from, last = basic.to
-        guard !basic.hasBy, first != nil || last != nil else { return nil }
-        let from = first.flatMap { value(target, $0) }, to = last.flatMap { value(target, $0) }
-        guard from != nil || first == nil && !isAdditive, to != nil || last == nil && !isAdditive else { return nil }
-        guard let parameters = basic.spring else { return .ease(ease ?? Ease(), from: from, to: to) }
-        guard ease == nil, let spring = Spring(mass: parameters.mass, stiffness: parameters.stiffness,
-                                               damping: parameters.damping, velocity: parameters.velocity) else { return nil }
-        return .spring(spring, from: from, to: to)
+    private mutating func add(_ target: Tracks.Target, _ timing: Tracks.Timing, _ curve: Tracks.Curve?, isAdditive: Bool = false) -> Bool {
+        guard let curve else { return false }
+        tracks.append(.init(target: target, timing: timing, curve: curve, isAdditive: isAdditive))
+        return true
     }
 
-    private static func curve(_ keys: GPUIAnimationSource.Keys, ease: Ease?, target: Target, value: Reading) -> Curve? {
-        let isDiscrete = keys.mode == .discrete
-        guard !keys.followsPath, keys.mode != .smooth, !keys.rotates, let raw = keys.values, raw.count > 1 else { return nil }
-        let values = raw.compactMap { value(target, $0) }
-        guard values.count == raw.count, let times = keyTimes(keys.times, count: values.count, discrete: isDiscrete) else { return nil }
-        return .keys(ease ?? Ease(), times: times, values: values, eases: keys.eases, isDiscrete: isDiscrete)
+    private mutating func readLook(_ source: GPUIAnimationSource, _ target: Tracks.Target, _ timing: Tracks.Timing, _ values: [Any?]) -> Bool {
+        guard let looks, !tracks.contains(where: { $0.target == target }) else { return false }
+        func curve(_ points: [Value]) -> Tracks.Curve? { points.count == values.count ? source.curve(points) : nil }
+        switch target {
+        case .transform:
+            let turned = values.compactMap { looks.matrix($0).flatMap(GPUIAnimated.turnedParts) }
+            guard let angles = GPUIAnimated.shortestTurns(turned.map(\.angle)) else { return false }
+            return add(target, timing, curve(turned.map(\.parts))) && add(.angle, timing, curve(angles.map { Value(repeating: $0) }))
+        case .background:
+            return add(target, timing, curve(values.compactMap(looks.background)))
+        case .shadowOpacity:
+            return add(target, timing, curve(values.compactMap { looks.shadowOpacity($0).map { Value(repeating: $0) } }))
+        case .shadowBox:
+            let boxes = values.compactMap(looks.shadowBox)
+            guard boxes.allSatisfy({ ($0.corner == 0) == (boxes[0].corner == 0) }) else { return false }
+            return add(target, timing, curve(boxes.map { Value(Double($0.rect.minX), Double($0.rect.minY), Double($0.rect.width), Double($0.rect.height)) }))
+                && add(.shadowCorner, timing, curve(boxes.map { Value(repeating: Double($0.corner)) }))
+        case .picture:
+            let first = pictures.count
+            pictures += values.map(looks.picture)
+            return add(target, timing, curve((first ..< pictures.count).map { Value(repeating: Double($0)) }))
+        case .outline:
+            let shapes = values.compactMap(looks.outline)
+            guard shapes.count == values.count, shapes.allSatisfy(shapes[0].matches) else { return false }
+            outlines = shapes
+            return add(target, timing, curve(shapes.indices.map { Value(repeating: Double($0)) }))
+        default:
+            return false
+        }
     }
 }
 #endif

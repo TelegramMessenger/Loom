@@ -27,7 +27,7 @@ enum GPUIMirrorStatePolicy {
     static func isHidden(layerHidden: Bool, isRoot: Bool) -> Bool { layerHidden && !isRoot }
 
     static func canRetrack(kind: GPUIMirrorKind) -> Bool {
-        kind == .plain || kind == .shape || kind == .gradient
+        kind == .plain || kind == .shape || kind == .gradient || kind == .material
     }
 
     static func animationChanges(boundsChanged: Bool, cornerRadiusChanged: Bool, movesTransform: Bool, animatesTransform: Bool)

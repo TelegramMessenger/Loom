@@ -17,9 +17,30 @@ struct GPUIAnimated {
         self.bounds = bounds
         self.opacity = opacity
         self.cornerRadius = cornerRadius
-        guard let transform, let parts = Self.parts(transform) else { return }
+        guard let transform, let (parts, angle) = Self.turnedParts(transform) else { return }
         scale = SIMD2(parts.x, parts.y)
         translation = SIMD2(parts.z, parts.w)
+        rotation = angle
+    }
+
+    static func turnedParts(_ m: LoomTransform3D) -> (parts: SIMD4<Double>, angle: Double)? {
+        if let parts = parts(m) { return (parts, 0) }
+        guard m.m13 == 0, m.m14 == 0, m.m23 == 0, m.m24 == 0, m.m31 == 0, m.m32 == 0, m.m34 == 0, m.m43 == 0, m.m44 == 1 else { return nil }
+        let across = SIMD2(Double(m.m11), Double(m.m12)), down = SIMD2(Double(m.m21), Double(m.m22))
+        let width = (across * across).sum().squareRoot(), height = (down * down).sum().squareRoot()
+        guard width > 1e-6, height > 1e-6, abs((across * down).sum()) <= 1e-6 * width * height, across.x * down.y > across.y * down.x else { return nil }
+        return (SIMD4(width, height, Double(m.m41), Double(m.m42)), atan2(across.y, across.x))
+    }
+
+    static func shortestTurns(_ angles: [Double]) -> [Double]? {
+        let own = angles.map { $0 < .pi ? $0 : -.pi }
+        var turns = Array(own.prefix(1))
+        for (last, next) in zip(own, own.dropFirst()) {
+            let step = next - last, size = abs(step)
+            guard size == .pi || abs(size - .pi) > 1e-6 else { return nil }
+            turns.append(turns[turns.count - 1] + (size > .pi ? step - (step > 0 ? 2 : -2) * .pi : step))
+        }
+        return turns
     }
 
     static func parts(_ m: LoomTransform3D) -> SIMD4<Double>? {
@@ -41,10 +62,20 @@ struct GPUIAnimated {
     }
 }
 
+struct GPUIAnimatedLook: Equatable {
+    var background: SIMD4<Double>?
+    var shadowOpacity: Double?
+    var shadowBox: SIMD4<Double>?
+    var shadowCorner: Double?
+    var picture: Int?
+    var outline: Double?
+}
+
 struct GPUILayerTracks {
     enum Target {
         case position, positionX, positionY, bounds, boundsOrigin, boundsX, boundsY, boundsSize, width, height, opacity, cornerRadius
-        case transform, scale, scaleX, scaleY, rotation, translation, translationX, translationY, unseen
+        case transform, angle, scale, scaleX, scaleY, rotation, translation, translationX, translationY, unseen
+        case background, shadowOpacity, shadowBox, shadowCorner, picture, outline
 
         private static let named: [String: Target] = [
             "position": .position, "position.x": .positionX, "position.y": .positionY, "bounds": .bounds, "bounds.origin": .boundsOrigin,
@@ -52,7 +83,8 @@ struct GPUILayerTracks {
             "bounds.size.height": .height, "opacity": .opacity, "cornerRadius": .cornerRadius, "transform": .transform,
             "transform.scale": .scale, "transform.scale.x": .scaleX, "transform.scale.y": .scaleY, "transform.rotation": .rotation,
             "transform.rotation.z": .rotation, "transform.translation": .translation, "transform.translation.x": .translationX,
-            "transform.translation.y": .translationY,
+            "transform.translation.y": .translationY, "backgroundColor": .background, "shadowOpacity": .shadowOpacity,
+            "shadowPath": .shadowBox, "contents": .picture, "path": .outline,
         ]
 
         init?(_ path: String) {
@@ -62,7 +94,14 @@ struct GPUILayerTracks {
 
         var isTransform: Bool {
             switch self {
-            case .transform, .scale, .scaleX, .scaleY, .rotation, .translation, .translationX, .translationY: return true
+            case .transform, .angle, .scale, .scaleX, .scaleY, .rotation, .translation, .translationX, .translationY: return true
+            default: return false
+            }
+        }
+
+        var isLook: Bool {
+            switch self {
+            case .background, .shadowOpacity, .shadowBox, .shadowCorner, .picture, .outline: return true
             default: return false
             }
         }
@@ -106,11 +145,11 @@ struct GPUILayerTracks {
             case .transform: return SIMD4(shown.scale.x, shown.scale.y, shown.translation.x, shown.translation.y)
             case .scale, .scaleX: return SIMD4(repeating: shown.scale.x)
             case .scaleY: return SIMD4(repeating: shown.scale.y)
-            case .rotation: return SIMD4(repeating: shown.rotation)
+            case .angle, .rotation: return SIMD4(repeating: shown.rotation)
             case .translation: return SIMD4(shown.translation.x, shown.translation.y, 0, 0)
             case .translationX: return SIMD4(repeating: shown.translation.x)
             case .translationY: return SIMD4(repeating: shown.translation.y)
-            case .unseen: return .zero
+            case .unseen, .background, .shadowOpacity, .shadowBox, .shadowCorner, .picture, .outline: return .zero
             }
         }
 
@@ -134,13 +173,25 @@ struct GPUILayerTracks {
             case .scale: shown.scale = SIMD2(value.x, value.x)
             case .scaleX: shown.scale.x = value.x
             case .scaleY: shown.scale.y = value.x
-            case .rotation: shown.rotation = value.x
+            case .angle, .rotation: shown.rotation = value.x
             case .translation: shown.translation = SIMD2(value.x, value.y)
             case .translationX: shown.translation.x = value.x
             case .translationY: shown.translation.y = value.x
-            case .unseen: break
+            case .unseen, .background, .shadowOpacity, .shadowBox, .shadowCorner, .picture, .outline: break
             }
             if isTransform { shown.movesTransform = true }
+        }
+
+        func write(_ value: SIMD4<Double>, to look: inout GPUIAnimatedLook) {
+            switch self {
+            case .background: look.background = value
+            case .shadowOpacity: look.shadowOpacity = value.x
+            case .shadowBox: look.shadowBox = value
+            case .shadowCorner: look.shadowCorner = value.x
+            case .picture: look.picture = Int((value.x + 0.5).rounded(.down))
+            case .outline: look.outline = value.x
+            default: break
+            }
         }
     }
 
@@ -155,6 +206,8 @@ struct GPUILayerTracks {
             self.y2 = y2
             isLinear = x1 == y1 && x2 == y2
         }
+
+        var staysBetweenItsEnds: Bool { LoomMotionTrack.curveStaysBetweenItsEnds(Float(y1), Float(y2)) }
 
         func callAsFunction(_ x: Double) -> Double {
             if isLinear { return x }
@@ -183,9 +236,8 @@ struct GPUILayerTracks {
         init?(mass: Double, stiffness: Double, damping: Double, velocity: Double) {
             guard mass > 0, stiffness > 0 else { return nil }
             frequency = (stiffness / mass).squareRoot()
-            self.damping = damping / (2 * (stiffness * mass).squareRoot())
+            self.damping = min(1, damping / (2 * (stiffness * mass).squareRoot()))
             self.velocity = velocity
-            guard self.damping <= 1 else { return nil }
         }
 
         func callAsFunction(_ time: Double) -> Double {
@@ -258,38 +310,86 @@ struct GPUILayerTracks {
         var curve: Curve
         var isAdditive: Bool
 
+        enum Sample { case rest, ended, value(SIMD4<Double>) }
+
         func apply(_ now: Double, to shown: inout GPUIAnimated) -> Bool {
+            let current = target.read(shown)
+            switch sample(at: now, over: current) {
+            case .rest: return true
+            case .ended: return false
+            case let .value(value):
+                target.write(isAdditive ? current + value : value, to: &shown)
+                return true
+            }
+        }
+
+        func apply(_ now: Double, to look: inout GPUIAnimatedLook) -> Bool {
+            switch sample(at: now, over: .zero) {
+            case .rest: return true
+            case .ended: return false
+            case let .value(value):
+                target.write(value, to: &look)
+                return true
+            }
+        }
+
+        private func sample(at now: Double, over current: SIMD4<Double>) -> Sample {
             var parent = now
             if let group {
                 switch group.moment(now) {
-                case .inactive: return true
+                case .inactive: return .rest
                 case .over:
-                    if group.ends { return false }
-                    guard group.fillsAfter else { return true }
+                    if group.ends { return .ended }
+                    guard group.fillsAfter else { return .rest }
                     parent = groupEase(group.last / group.duration) * group.duration
                 case let .at(time): parent = groupEase(time / group.duration) * group.duration
                 }
             }
             let time: Double
             switch timing.moment(parent) {
-            case .inactive: return true
+            case .inactive: return .rest
             case .over:
-                if group == nil, timing.ends { return false }
-                guard timing.fillsAfter else { return true }
+                if group == nil, timing.ends { return .ended }
+                guard timing.fillsAfter else { return .rest }
                 time = timing.last
             case let .at(moment): time = moment
             }
-            let current = target.read(shown)
-            let value: SIMD4<Double>
             switch curve {
-            case let .ease(ease, from, to): value = Self.mix(from ?? current, to ?? current, ease(time / timing.duration))
-            case let .spring(spring, from, to): value = Self.mix(from ?? current, to ?? current, spring(time))
+            case let .ease(ease, from, to): return .value(Self.mix(from ?? current, to ?? current, ease(time / timing.duration)))
+            case let .spring(spring, from, to): return .value(Self.mix(from ?? current, to ?? current, spring(time)))
             case let .keys(ease, times, values, eases, isDiscrete):
-                let progress = ease(time / timing.duration)
-                value = Self.key(progress, times, values, eases, isDiscrete)
+                return .value(Self.key(ease(time / timing.duration), times, values, eases, isDiscrete))
             }
-            target.write(isAdditive ? current + value : value, to: &shown)
-            return true
+        }
+
+        var keepsModelTransform: Bool {
+            guard target.isTransform, target != .transform, target != .angle else { return true }
+            return target != .rotation && !isAdditive && hasBothEnds
+        }
+
+        private var hasBothEnds: Bool {
+            switch curve {
+            case let .ease(_, from, to), let .spring(_, from, to): return from != nil && to != nil
+            case .keys: return true
+            }
+        }
+
+        var reach: LoomMotionTrack {
+            switch target {
+            case .opacity, .background, .unseen: return .inPlace
+            case .rotation: return .turn
+            case .scale where !isAdditive: return ends.map { .scale($0.map { CGFloat($0.x) }) } ?? .unknown
+            case .position where !isAdditive: return ends.map { .position($0.map { CGPoint(x: $0.x, y: $0.y) }) } ?? .unknown
+            default: return .unknown
+            }
+        }
+
+        private var ends: [SIMD4<Double>]? {
+            switch curve {
+            case let .ease(ease, from?, to?): return ease.staysBetweenItsEnds ? [from, to] : nil
+            case let .keys(ease, _, values, eases, _): return ease.staysBetweenItsEnds && eases.allSatisfy(\.staysBetweenItsEnds) ? values : nil
+            default: return nil
+            }
         }
 
         private static func mix(_ from: SIMD4<Double>, _ to: SIMD4<Double>, _ part: Double) -> SIMD4<Double> { from + (to - from) * part }
@@ -310,13 +410,19 @@ struct GPUILayerTracks {
     }
 
     private let tracks: [Track]
+    private let looks: [Track]
+    private let pictures: [AnyObject?]
+    private let outlines: [GPUIOutline]
 
-    init?(_ tracks: [Track], transform: LoomTransform3D? = nil) {
-        self.tracks = tracks
+    init?(_ all: [Track], pictures: [AnyObject?] = [], outlines: [GPUIOutline] = [], transform: LoomTransform3D? = nil) {
+        looks = all.filter(\.target.isLook)
+        tracks = looks.isEmpty ? all : all.filter { !$0.target.isLook }
+        self.pictures = pictures
+        self.outlines = outlines
         let turns = tracks.contains { $0.target == .rotation }
         guard !turns || !tracks.contains(where: { $0.target.scales && $0.target != .scale }) else { return nil }
         guard let transform, tracks.contains(where: { $0.target.isTransform }), !transform.isIdentity else { return }
-        guard GPUIAnimated.parts(transform) != nil, !tracks.contains(where: { $0.target.isTransform && $0.target != .transform }) else { return nil }
+        guard GPUIAnimated.turnedParts(transform) != nil, tracks.allSatisfy(\.keepsModelTransform) else { return nil }
     }
 
     static func keyTimes(_ supplied: [Double]?, count: Int, discrete: Bool) -> [Double]? {
@@ -327,9 +433,28 @@ struct GPUILayerTracks {
         return times
     }
 
+    var changesLook: Bool { !looks.isEmpty }
+
+    var reach: LoomMotionReach { LoomMotionReach([tracks, looks].joined().lazy.map(\.reach)) }
+
     func apply(at now: Double, to shown: inout GPUIAnimated) -> Bool {
         for index in tracks.indices where !tracks[index].apply(now, to: &shown) { return false }
         return true
+    }
+
+    func apply(at now: Double, to look: inout GPUIAnimatedLook) -> Bool {
+        for index in looks.indices where !looks[index].apply(now, to: &look) { return false }
+        return true
+    }
+
+    func picture(_ look: GPUIAnimatedLook) -> AnyObject? {
+        look.picture.flatMap { pictures.indices.contains($0) ? pictures[$0] : nil }
+    }
+
+    func outline(_ look: GPUIAnimatedLook) -> GPUIOutline? {
+        guard let place = look.outline, outlines.count > 1 else { return nil }
+        let first = max(0, min(outlines.count - 2, Int(place.rounded(.down))))
+        return outlines[first].mixed(with: outlines[first + 1], by: place - Double(first))
     }
 }
 #endif

@@ -583,7 +583,7 @@ private extension GPUIAnimationSource.Kind {
             return
         }
         guard let property = animation as? CAPropertyAnimation else {
-            self = .other
+            self = animation is CATransition ? .transition : .other
             return
         }
         let shared = GPUIAnimationSource.Property(path: property.keyPath, isAdditive: property.isAdditive,
@@ -609,11 +609,51 @@ extension GPUILayerTracks {
     init?(_ layer: CALayer, model: GPUILayerGeometry) {
         guard let keys = layer.animationKeys() else { return nil }
         let sources = keys.map { key in layer.animation(forKey: key).map { GPUIAnimationSource($0) } }
-        self.init(sources, transform: model.trackTransform) { $0.value($1) }
+        self.init(sources, transform: model.trackTransform, looks: GPUILayerLooks(layer: layer)) { $0.value($1) }
     }
 
     static func isPending(_ layer: CALayer) -> Bool {
         layer.animationKeys()?.contains { layer.animation(forKey: $0)?.beginTime == 0 } ?? false
+    }
+}
+
+private struct GPUILayerLooks: GPUILookValues {
+    let layer: CALayer
+
+    func matrix(_ value: Any?) -> LoomTransform3D? {
+        guard let value else { return LoomTransform3D(layer.transform) }
+        return (value as? NSValue).map { LoomTransform3D($0.caTransform3DValue) }
+    }
+
+    func background(_ value: Any?) -> SIMD4<Double>? {
+        guard let object = value as AnyObject? ?? layer.backgroundColor, CFGetTypeID(object) == CGColor.typeID else { return nil }
+        return GPUIColor.channels(object as! CGColor)
+    }
+
+    func shadowOpacity(_ value: Any?) -> Double? {
+        guard let value else { return Double(layer.shadowOpacity) }
+        return (value as? NSNumber)?.doubleValue
+    }
+
+    func shadowBox(_ value: Any?) -> (rect: CGRect, corner: CGFloat)? {
+        guard let own = layer.shadowPath else { return nil }
+        return path(value ?? own).flatMap(gpuiRoundedPath)
+    }
+
+    func picture(_ value: Any?) -> AnyObject? {
+        guard let object = value as AnyObject?, CFGetTypeID(object) == CGImage.typeID else { return nil }
+        return object
+    }
+
+    func outline(_ value: Any?) -> GPUIOutline? {
+        guard let path = path(value ?? (layer as? CAShapeLayer)?.path) else { return nil }
+        let commands = GPUIMirrorResources.commands(path)
+        return commands.count < GPUIMirrorResources.maximumCommands ? GPUIOutline(commands) : nil
+    }
+
+    private func path(_ value: Any?) -> CGPath? {
+        guard let object = value as AnyObject?, CFGetTypeID(object) == CGPath.typeID else { return nil }
+        return (object as! CGPath)
     }
 }
 #endif

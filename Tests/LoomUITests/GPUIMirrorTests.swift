@@ -1222,6 +1222,62 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.quads.count, 3)
     }
 
+    func testAnimatedLooksAreDrawnWithoutCopies() throws {
+        final class CountingShape: CAShapeLayer {
+            private(set) var copies = 0
+
+            override func presentation() -> Self? {
+                copies += 1
+                return super.presentation()
+            }
+        }
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        let place = rect(10, 10, 20, 20), first = try image(10, 10), second = try image(20, 20)
+        func path(_ rect: CGRect) -> CGPath { CGPath(rect: rect, transform: nil) }
+        let lit = moving(place, basic("backgroundColor", color(blue), color(blue)))
+        let cast = moving(place, basic("shadowOpacity", 1, 1), basic("shadowPath", path(rect(-5, -5, 30, 30)), path(rect(-5, -5, 30, 30))))
+        cast.shadowPath = path(rect(0, 0, 20, 20))
+        let pictured = moving(place, basic("contents", first, first), contents: second)
+        let half = NSValue(caTransform3D: CATransform3DMakeRotation(.pi / 2, 0, 0, 1))
+        let turned = moving(rect(40, 10, 40, 20), basic("transform", half, half))
+        let shape = CountingShape()
+        shape.frame = place
+        shape.fillColor = color(green)
+        shape.path = path(rect(0, 0, 4, 4))
+        root.addSublayer(shape)
+        let outline = basic("path", path(rect(2, 2, 8, 8)), path(rect(2, 2, 8, 8)))
+        outline.duration = 1000
+        shape.add(outline, forKey: "outline")
+        CATransaction.flush()
+
+        for _ in 0 ..< 2 { XCTAssertTrue(record().animates) }
+        XCTAssertEqual([lit, cast, pictured, turned].map(\.copies) + [shape.copies], [0, 0, 0, 0, 0])
+        XCTAssertTrue(sink.quads.contains { $0.fill == blue })
+        XCTAssertTrue(sink.quads.contains { $0.shadow.color != 0 && $0.rect == rect(5, 5, 30, 30) })
+        XCTAssertEqual(sink.images.map(\.rect), [rect(15, 15, 10, 10)])
+    }
+
+    func testAFrameCommitsOnlyWhenItChangesALayer() throws {
+        func commits(_ body: (LoomGPUILayerEdit) -> Void) -> Bool {
+            CATransaction.flush()
+            let probe = CALayer(), edit = LoomGPUILayerEdit()
+            edit.scope {
+                body(edit)
+                let animation = basic("opacity", 0, 1)
+                animation.duration = 1
+                probe.add(animation, forKey: "probe")
+            }
+            return probe.animation(forKey: "probe")?.beginTime != 0
+        }
+        XCTAssertFalse(commits { _ in })
+        XCTAssertTrue(commits { $0.open() })
+        XCTAssertTrue(commits { edit in edit.scope { edit.open() } })
+        let edit = LoomGPUILayerEdit()
+        edit.open()
+        XCTAssertFalse(commits { _ in edit.open() })
+    }
+
     func testAnimatedLayersThatMayComeIntoViewAreDrawn() throws {
         let renderer = try attached()
         defer { renderer.layer = nil }

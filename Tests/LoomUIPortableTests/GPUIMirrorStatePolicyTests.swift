@@ -22,7 +22,8 @@ final class GPUIMirrorStatePolicyTests: XCTestCase {
         XCTAssertTrue(GPUIMirrorStatePolicy.canRetrack(kind: .plain))
         XCTAssertTrue(GPUIMirrorStatePolicy.canRetrack(kind: .shape))
         XCTAssertTrue(GPUIMirrorStatePolicy.canRetrack(kind: .gradient))
-        XCTAssertFalse(GPUIMirrorStatePolicy.canRetrack(kind: .material))
+        XCTAssertTrue(GPUIMirrorStatePolicy.canRetrack(kind: .material))
+        for kind in [GPUIMirrorKind.transform, .replicator, .native, .backdrop] { XCTAssertFalse(GPUIMirrorStatePolicy.canRetrack(kind: kind)) }
     }
 
     func testClockMathAnimationChangesAndColorCacheTrim() {

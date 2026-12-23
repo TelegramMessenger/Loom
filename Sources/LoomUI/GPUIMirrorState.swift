@@ -117,6 +117,9 @@ final class GPUILayerState {
     private(set) var animatesTransform = false
     private(set) var isRedrawn = true
     private var isUnusual = false
+    private var look: GPUIAnimatedLook?
+    private var picture: AnyObject?
+    private(set) var outline: GPUIOutline?
     private(set) var rest = GPUILayerGeometry()
     private var knownReach: LoomMotionReach?
     var knownArea: CGRect??
@@ -144,7 +147,7 @@ final class GPUILayerState {
 
     var reach: LoomMotionReach {
         if let knownReach { return knownReach }
-        let reach = layers.motionReach
+        let reach = tracks?.reach ?? layers.motionReach
         knownReach = reach
         return reach
     }
@@ -168,6 +171,9 @@ final class GPUILayerState {
         isRedrawn = true
         tracks = nil
         model = nil
+        look = nil
+        picture = nil
+        outline = nil
         animatesTransform = false
         if isStale { isUnusual = false }
         readTree()
@@ -188,7 +194,7 @@ final class GPUILayerState {
         isHostedGlass = layer is LoomGlassHostLayer
         isAnimated = !(layer.animationKeys()?.isEmpty ?? true)
         if isAnimated { rest = GPUILayerGeometry(layer, isTransformLayer: kind == .transform) }
-        if isAnimated, !isUnusual, delay == 0, kind == .plain || kind == .shape || kind == .gradient, !isHostedGlass {
+        if isAnimated, !isUnusual, delay == 0, GPUIMirrorStatePolicy.canRetrack(kind: kind), !isHostedGlass {
             tracks = GPUILayerTracks(layer, model: rest)
             if tracks != nil {
                 model = GPUIAnimated(rest, opacity: layer.opacity, cornerRadius: layer.cornerRadius)
@@ -227,7 +233,7 @@ final class GPUILayerState {
 
     private func refresh(in mirror: GPUIMirror) -> Bool {
         guard stale != .whole, !isHidden, !isHostedGlass, shown === layer, !isAnimated || tracks != nil, !stale.contains(.tree) || parent?.kind != .material, !layer.isHidden || isRoot else { return false }
-        if stale.contains(.motion) {
+        if stale.contains(.motion) || tracks?.changesLook == true && !stale.isDisjoint(with: [.look, .contents]) {
             guard retrack(in: mirror) else { return false }
         } else if !stale.isDisjoint(with: [.place, .look]), stale.contains(.place) || tracks != nil {
             let own = GPUILayerGeometry(layer, isTransformLayer: kind == .transform)
@@ -276,6 +282,7 @@ final class GPUILayerState {
 
     private func retrack(in mirror: GPUIMirror) -> Bool {
         guard GPUIMirrorStatePolicy.canRetrack(kind: kind) else { return false }
+        forgetLook()
         let animates = !(layer.animationKeys()?.isEmpty ?? true)
         let own = GPUILayerGeometry(layer, isTransformLayer: false)
         if own.zPosition != geometry.zPosition { parent?.checksOrder = true }
@@ -296,6 +303,44 @@ final class GPUILayerState {
         return true
     }
 
+    private func forgetLook() {
+        guard let last = look else { return }
+        look = nil
+        outline = nil
+        readStyle = nil
+        if last.shadowOpacity != nil { shadowOpacity = layer.shadowOpacity }
+        show(nil)
+    }
+
+    private func show(_ next: AnyObject?) {
+        guard next !== picture else { return }
+        picture = next
+        contents = GPUILayerContents(layer, model: layer, showing: next)
+        spill = nil
+        knownArea = nil
+    }
+
+    private func animateLook(by tracks: GPUILayerTracks, at now: Double) -> Bool {
+        var next = GPUIAnimatedLook()
+        guard tracks.apply(at: now, to: &next) else { return false }
+        let last = look ?? GPUIAnimatedLook()
+        guard next != last else { return true }
+        look = next
+        isRedrawn = true
+        if next.shadowOpacity != last.shadowOpacity { shadowOpacity = next.shadowOpacity.map { Float($0) } ?? layer.shadowOpacity }
+        if next.background == nil, last.background != nil { readStyle = nil }
+        if next.shadowBox == nil, last.shadowBox != nil { readStyle = nil }
+        if shadowOpacity > 0, readStyle?.shadow == nil { readStyle = nil }
+        let style = style
+        if let shown = next.background { style.background = GPUIColor.pack([shown.x, shown.y, shown.z, shown.w]) }
+        if let box = next.shadowBox, let corner = next.shadowCorner {
+            style.shadow?.outline = (CGRect(x: box.x, y: box.y, width: box.z, height: box.w), CGFloat(corner))
+        }
+        if next.picture != last.picture { show(tracks.picture(next)) }
+        if next.outline != last.outline { outline = tracks.outline(next) }
+        return true
+    }
+
     private func time(in mirror: GPUIMirror) -> Double {
         if let clock, clock.epoch == mirror.timing { return GPUIMirrorStatePolicy.clockValue(local: clock.local, host: clock.host, rate: clock.rate, now: mirror.now) }
         let sample = GPUIMirrorStatePolicy.sampleClock(now: mirror.now) { layer.convertTime($0, from: nil) }
@@ -305,7 +350,8 @@ final class GPUILayerState {
 
     private func animate(in mirror: GPUIMirror) -> Bool {
         guard let tracks, var sample = model else { return false }
-        guard tracks.apply(at: time(in: mirror), to: &sample) else { return false }
+        let now = time(in: mirror)
+        guard tracks.apply(at: now, to: &sample), !tracks.changesLook || animateLook(by: tracks, at: now) else { return false }
         mirror.keepAnimating()
         let changes = GPUIMirrorStatePolicy.animationChanges(
             boundsChanged: geometry.bounds != sample.bounds, cornerRadiusChanged: sample.cornerRadius != Double(cornerRadius),

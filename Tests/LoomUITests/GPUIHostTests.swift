@@ -72,7 +72,7 @@ final class GPUIHostTests: XCTestCase {
             native.frame = CGRect(x: 4, y: 6, width: 10, height: 8)
             native.backgroundColor = NSColor.green.cgColor
             root.addSublayer(native)
-            LoomGPUINativeMask().apply([native.frame], to: root)
+            LoomGPUINativeMask().apply([native.frame], to: root, in: LoomGPUILayerEdit())
             let bytes = try pixels(root, side: 40)
             var green = 0, red = 0
             for i in stride(from: 0, to: bytes.count, by: 4) where bytes[i + 3] > 0 {

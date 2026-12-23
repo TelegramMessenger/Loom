@@ -587,8 +587,8 @@ final class GPUILayerContents {
 
     var imageSize: CGSize? { LoomNativeSurface.imageSize(value) }
 
-    init?(_ shown: CALayer, model: CALayer) {
-        guard var value = shown.contents as AnyObject? else { return nil }
+    init?(_ shown: CALayer, model: CALayer, showing picture: AnyObject? = nil) {
+        guard var value = picture ?? shown.contents as AnyObject? else { return nil }
         if shown !== model, CFGetTypeID(value) != CGImage.typeID, let own = model.contents as AnyObject? { value = own }
         self.value = value
         if CFGetTypeID(value) == CGImage.typeID {

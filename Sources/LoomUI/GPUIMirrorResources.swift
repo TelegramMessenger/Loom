@@ -165,6 +165,7 @@ final class GPUIMirrorResources {
     private static var serial: UInt64 = 0
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
+    let edit = LoomGPUILayerEdit()
     var asynchronousPixels = 2_000_000
     private(set) var uploads = 0
     private(set) var work = Work()
@@ -395,16 +396,20 @@ final class GPUIMirrorResources {
         return entry
     }
 
-    func path(_ path: CGPath) -> GPUIResource {
-        let key = ObjectIdentifier(path)
+    func path(_ path: CGPath) -> GPUIResource { self.path(path) { Self.commands(path) } }
+
+    func path(_ outline: GPUIOutline) -> GPUIResource { path(outline) { outline.commands } }
+
+    private func path(_ owner: AnyObject, _ commands: () -> [GPUIPathCommand]) -> GPUIResource {
+        let key = ObjectIdentifier(owner)
         if let entry = paths[key] {
             entry.lastFrame = frame
             return entry.resource
         }
-        let entry = Entry(owner: path, size: .zero, opaque: false)
+        let entry = Entry(owner: owner, size: .zero, opaque: false)
         install(entry)
         paths[key] = entry
-        newPaths.append((entry.resource, Self.commands(path)))
+        newPaths.append((entry.resource, commands()))
         return entry.resource
     }
 
@@ -450,6 +455,7 @@ final class GPUIMirrorResources {
         let width = raster.width, height = raster.height
         let size = CGSize(width: width, height: height)
         guard let context = Self.context(width, height) else { return nil }
+        edit.open()
         contents.render(in: context, size: size)
         guard let data = context.makeImage()?.dataProvider?.data as NSData? else { return nil }
         work.readbacks.add(data.length, since: started)
