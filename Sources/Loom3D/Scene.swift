@@ -543,6 +543,10 @@ public final class Scene3DModel {
             let blend = Scene3DModel.float(pr["blend"], 0)
             let speed = pr["speed"].map { Scene3DModel.float($0, 1) }
             let startTime = pr["time"].map { Scene3DModel.float($0, 0) }
+            if !force && startTime == nil && player.playing && player.clipName == clip && player.loop == loop {
+                if let speed { player.setSpeed(speed) }
+                return
+            }
             player.play(clip: clip, loop: loop, blend: blend, speed: speed, startTime: startTime)
         }
     }
