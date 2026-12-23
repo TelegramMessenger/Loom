@@ -72,6 +72,8 @@ final class Look {
     var slide: SwitchSlide?
     var linear: LinearBar?
     var reach: Area?
+    let path: LoomTextPathSpec?
+    var pathText: TextAlongPath?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -100,7 +102,8 @@ final class Look {
         blur = Self.blur(e)
         surface = Self.surface(e, palette)
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
-        isPlain = opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && !hasShadowStyle && !isShaded
+        path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
+        isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && !hasShadowStyle && !isShaded
         isFrameOnly = !surface.isSeen && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
     }

@@ -47,10 +47,11 @@ final class Painter {
     var scale: CGFloat = 1
     var time = 0.0 {
         didSet {
-            active = loom_host_active()
+            active = isActive()
             if active { dustTime = time }
         }
     }
+    var isActive: () -> Bool = { loom_host_active() }
     private var active = false
     private var dustTime = 0.0
     var dustLimit: Int?
@@ -108,6 +109,7 @@ final class Painter {
     var reducesMotion = false
     var isFixture = false
     var trusted = true
+    var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
     var wall: () -> Double = { Date().timeIntervalSince1970 }
     var fireTimers: [Element] = []
@@ -133,6 +135,7 @@ final class Painter {
     private let stacks: Bool
     private let usesBlend: Bool
     private let usesMask: Bool
+    private let repeats: Bool
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
@@ -149,6 +152,7 @@ final class Painter {
         stacks = uses([.zIndex])
         usesBlend = uses([.blend])
         usesMask = uses([.mask])
+        repeats = uses([.replicate])
         headers = LoomHeaderPins(document)
     }
 
@@ -207,6 +211,7 @@ final class Painter {
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         made.slide = (kept as? Look)?.slide
+        if made.path != nil { made.pathText = (kept as? Look)?.pathText }
         if SeekBar.isLinear(e) { made.linear = (kept as? Look)?.linear }
         if e.kind == .codeField { made.digits = (kept as? Look)?.digits ?? CodeDigits(e) }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
@@ -307,6 +312,24 @@ final class Painter {
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        guard repeats, !e.kind.isTransparent, let copies = LoomReplicas(e.style.replicate, limit: replicaLimit) else {
+            return drawOnce(e, canvas, visible)
+        }
+        let x = Double(e.frame.width) / 2, y = Double(e.frame.height) / 2
+        let step = Affine.scale(Double(copies.scale), Double(copies.scale)).then(.rotation(Double(copies.rotation))).then(.translation(Double(copies.x), Double(copies.y)))
+        var place = Affine()
+        for copy in 0..<copies.count {
+            let opacity = copies.opacity(copy)
+            guard opacity > 0 else { break }
+            var c = canvas
+            c.t = Affine.translation(-x, -y).then(place).then(.translation(x, y)).then(canvas.t)
+            c.alpha *= opacity
+            animations.repeating(Double(copy) * copies.delay, through: Double(copies.count - 1) * copies.delay) { drawOnce(e, c, visible) }
+            place = place.then(step)
+        }
+    }
+
+    private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
         if isCalm, !usesBlend, showsPlainly(e) {
             for child in e.children {
                 let look = look(child)
@@ -413,7 +436,7 @@ final class Painter {
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = !e.hasChildren
         let blur = shown?.blur ?? look.blur
-        if (look.clips || leaf) && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) { return }
+        if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) { return }
         let wasGuarded = isGuarded
         isGuarded = wasGuarded || look.guarded
         defer { isGuarded = wasGuarded }
@@ -872,8 +895,8 @@ final class Painter {
         } else if let wallpaper {
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
-            shimmer.paint(c, bounds, radii, at: isFixture ? nil : time)
-            if !isFixture, let next = shimmer.nextFrame(at: time), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
+            shimmer.paint(c, bounds, radii, at: isFixture ? nil : time - animations.lag)
+            if !isFixture, let next = shimmer.nextFrame(at: time - animations.lag), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
@@ -1023,7 +1046,7 @@ final class Painter {
         let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
-        case .text: text(e, look, c, inner)
+        case .text: text(e, look, c, inner, visible)
         case .image:
             picture(e, look, c, inner, s.clip ? radii : Radii(), blur: shown?.blur ?? look.blur)
             if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
@@ -1089,7 +1112,7 @@ final class Painter {
         }
     }
 
-    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect) {
+    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
         let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
@@ -1098,6 +1121,15 @@ final class Painter {
             for rect in type.placed(e).rects(selection.range) { c.fill(rect, ink) }
         }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
+        if let path = look.path {
+            let run = look.pathText ?? TextAlongPath()
+            look.pathText = run
+            if run.draw(placed, along: path, in: CGRect(origin: .zero, size: e.frame.size), c, visible, at: animations.clock(e, at: time + animations.lag), lag: animations.lag,
+                        turn: turn, moves: active && !isFixture && !reducesMotion) {
+                if run.isMoving, !animations.stands(e) { again(1.0 / 60) }
+                return
+            }
+        }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {
@@ -1502,7 +1534,7 @@ final class Painter {
     }
 
     func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
-        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
+        let from = (time - animations.lag).truncatingRemainder(dividingBy: 1) * 2 * .pi
         c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
         if sweep < 2 * .pi { again(1.0 / 60) }
     }
