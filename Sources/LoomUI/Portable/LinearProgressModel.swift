@@ -113,6 +113,17 @@ enum LoomLinearGeometry {
         floor(max(containerWidth * value, minimum ? height : 0), scale)
     }
 
+
+    static func rangeFrame(_ range: Range<CGFloat>, containerWidth: CGFloat, containerHeight: CGFloat, height: CGFloat, scale: CGFloat) -> CGRect {
+        CGRect(x: range.lowerBound * containerWidth, y: floor((containerHeight - height) / 2, scale), width: (range.upperBound - range.lowerBound) * containerWidth, height: height)
+    }
+
+    static func scrubberFrame(bounds: CGRect, container: CGRect, progressWidth: CGFloat, scrubberSize: CGSize, scale: CGFloat) -> CGRect {
+        let x = max(0, min(container.minX + progressWidth - scrubberSize.width / 2, container.maxX - scrubberSize.width))
+        let y = floor((bounds.height - scrubberSize.height) / 2, scale)
+        return CGRect(origin: CGPoint(x: x, y: y), size: scrubberSize)
+    }
+
     static func visibleRanges(_ ranges: [Range<CGFloat>], value: CGFloat) -> [Range<CGFloat>] {
         let visible = ranges.filter { $0.contains(value) }
         return visible.count == ranges.count ? ranges : visible

@@ -250,7 +250,7 @@ final class LoomLinearBar {
                 rangeLayers.append(l)
             }
             for (l, r) in zip(rangeLayers, visible) {
-                LoomLinearBar.set(l, CGRect(x: r.lowerBound * c.width, y: LoomLinearBar.floor((c.height - height) / 2, scale), width: (r.upperBound - r.lowerBound) * c.width, height: height))
+                LoomLinearBar.set(l, LoomLinearGeometry.rangeFrame(r, containerWidth: c.width, containerHeight: c.height, height: height, scale: scale))
                 LoomLinearBar.set(l, radius: options.round ? height / 2 : 0)
             }
         }
@@ -263,9 +263,8 @@ final class LoomLinearBar {
             previewLayer.isHidden = true
         }
         LoomLinearBar.set(progressLayer, radius: options.radius ?? (options.round ? height / 2 : 0))
-        let scrubberX = max(0, min(c.minX + width - scrubber.bounds.width / 2, c.maxX - scrubber.bounds.width))
-        let scrubberY = LoomLinearBar.floor((bounds.height - scrubber.bounds.height) / 2, scale)
-        let scrubberFrame = CGRect(origin: CGPoint(x: scrubberX, y: scrubberY), size: scrubber.bounds.size)
+        let scrubberFrame = LoomLinearGeometry.scrubberFrame(bounds: bounds, container: c, progressWidth: width, scrubberSize: scrubber.bounds.size, scale: scale)
+        let scrubberY = scrubberFrame.minY
         let progressFrame = CGRect(x: 0, y: 0, width: width, height: height)
         if let playback, scrubbing == nil {
             laidPlayback = true

@@ -59,6 +59,17 @@ final class LinearProgressModelTests: XCTestCase {
         XCTAssertEqual(LoomLinearGeometry.progressWidth(containerWidth: 100, value: 0, minimum: false, height: 5, scale: 2), 0)
     }
 
+    func testRangeAndScrubberFramesStayInsideTheTrack() {
+        let range = LoomLinearGeometry.rangeFrame(0.2..<0.5, containerWidth: 100, containerHeight: 6, height: 4, scale: 2)
+        XCTAssertEqual(range, CGRect(x: 20, y: 1, width: 30, height: 4))
+        let bounds = CGRect(x: 0, y: 0, width: 120, height: 30)
+        let container = CGRect(x: 10, y: 26, width: 90, height: 4)
+        let size = CGSize(width: 12, height: 12)
+        XCTAssertEqual(LoomLinearGeometry.scrubberFrame(bounds: bounds, container: container, progressWidth: 0, scrubberSize: size, scale: 2), CGRect(x: 4, y: 9, width: 12, height: 12))
+        XCTAssertEqual(LoomLinearGeometry.scrubberFrame(bounds: bounds, container: container, progressWidth: 45, scrubberSize: size, scale: 2), CGRect(x: 49, y: 9, width: 12, height: 12))
+        XCTAssertEqual(LoomLinearGeometry.scrubberFrame(bounds: bounds, container: container, progressWidth: 90, scrubberSize: size, scale: 2), CGRect(x: 88, y: 9, width: 12, height: 12))
+    }
+
     func testPlaybackRangeAndPreviewDecisions() {
         let ranges: [Range<CGFloat>] = [0.2..<0.5, 0.7..<0.9]
         XCTAssertEqual(LoomLinearGeometry.visibleRanges(ranges, value: 0.3), [0.2..<0.5])
