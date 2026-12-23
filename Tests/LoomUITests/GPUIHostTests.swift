@@ -279,6 +279,61 @@ final class GPUIHostTests: XCTestCase {
         mirror.release()
     }
 
+    func testAHiddenWindowFreesItsSurfaceByItselfAndDrawsAgainWhenItComesBack() throws {
+        _ = NSApplication.shared
+        let renderer = RecordingRenderer()
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomGPUIHost.driven, LoomFrameClock.assumeVisible)
+        LoomGPUIRenderer.shared = renderer
+        LoomGPUIHost.enabled = true
+        LoomGPUIHost.driven = false
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomGPUIHost.driven, LoomFrameClock.assumeVisible) = before }
+        func run(until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.25)) } while !done() && Date() < deadline
+        }
+        func calls(_ name: String, of handle: UInt64) -> Int {
+            renderer.calls.filter { $0.first as? String == name && ($0[1] as? NSNumber)?.uint64Value == handle }.count
+        }
+        func open(as handle: UInt64) throws -> (window: NSWindow, surface: LoomGPUIWindowSurface) {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            try XCTUnwrap(window.contentView).wantsLayer = true
+            renderer.handle = handle
+            window.orderFrontRegardless()
+            LoomGPUIHost.attach(window)
+            let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+            run { surface.showsFrames && calls("submit", of: handle) > 0 }
+            return (window, surface)
+        }
+        let hidden = try open(as: 7), visible = try open(as: 8)
+        defer {
+            hidden.window.close()
+            visible.window.close()
+        }
+        let frame = try XCTUnwrap(hidden.window.contentView?.layer?.superlayer)
+        let layer = try XCTUnwrap(frame.sublayers?.first { $0 is LoomGPUISurfaceLayer })
+        XCTAssertTrue(hidden.surface.showsFrames)
+        XCTAssertTrue(visible.surface.showsFrames)
+
+        hidden.window.orderOut(nil)
+        run { !hidden.surface.showsFrames }
+        XCTAssertFalse(hidden.surface.showsFrames)
+        XCTAssertEqual(calls("destroy", of: 7), 1)
+        XCTAssertTrue(layer.superlayer === frame)
+        XCTAssertTrue(visible.surface.showsFrames)
+        XCTAssertEqual(calls("destroy", of: 8), 0)
+
+        renderer.handle = 9
+        hidden.window.orderFrontRegardless()
+        run { calls("submit", of: 9) > 0 }
+        XCTAssertTrue(hidden.surface.showsFrames)
+        XCTAssertGreaterThan(calls("submit", of: 9), 0)
+        XCTAssertTrue(layer.superlayer === frame)
+        XCTAssertEqual(calls("destroy", of: 8), 0)
+        XCTAssertEqual(renderer.count("create"), 3)
+    }
+
     func testAStillWindowSubmitsNothingAndStopsItsClock() throws {
         let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
         LoomGPUIRenderer.shared = RecordingRenderer()
