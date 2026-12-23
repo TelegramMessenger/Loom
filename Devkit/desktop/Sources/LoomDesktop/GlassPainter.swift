@@ -23,8 +23,9 @@ extension Painter {
     }
 
     func flatOutline(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let fields = e.style.backdrop.fields ?? [:]
-        guard e.style.backdrop.asString == "glass" || fields["material"]?.text == "glass" || fields["tint"] != nil,
+        let backdrop = e.style.desktopBackdrop
+        let fields = backdrop.fields ?? [:]
+        guard backdrop.asString == "glass" || fields["material"]?.text == "glass" || fields["tint"] != nil,
               let (vector, node, inner) = outline(e, c, bounds) else { return }
         let coat = panel(fields)
         loom_path_begin()

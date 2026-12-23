@@ -7,7 +7,9 @@ final class Painter {
     let type: Typesetter
     let images: Images
     let animations: Animations
+    let tilts: PointerTilts
     var palette: Palette { type.palette }
+    var scale: CGFloat = 1
     var time = 0.0 {
         didSet {
             active = loom_host_active()
@@ -30,6 +32,7 @@ final class Painter {
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
+    let bar = ScrollBar()
     let swipes: RowSwipes
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private(set) var wake: Double?
@@ -52,6 +55,7 @@ final class Painter {
         self.type = type
         self.images = images
         animations = Animations(document)
+        tilts = PointerTilts(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -60,6 +64,7 @@ final class Painter {
         wake = nil
         presses.removeSettled(at: time)
         animations.begin(at: time, size: size)
+        tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
@@ -171,6 +176,11 @@ final class Painter {
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
+        let tilt = tilts.tilt(e, palette, type.generation)
+        if let tilt {
+            if tilt.moving { again(1.0 / 60) }
+            guard tilt.visible else { return }
+        }
         var beside = c
         if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
@@ -189,12 +199,14 @@ final class Painter {
             c.pressFactor *= press.scale
             if press.isMoving { again(1.0 / 60) }
         }
+        if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
         let resting = c.t
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
+        if let color = tilt?.color { c.fill(bounds, radii, color) }
         switch look.surface {
         case _ where shown != nil: box(e, c, bounds, radii, shown, resting: resting)
         case .none: break
@@ -337,7 +349,8 @@ final class Painter {
         }
         #endif
         let ink = gradient == nil ? (shown?.fill ?? fill(e)).ink : nil
-        if s.backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(s.backdrop, c, bounds, radii) }
+        let backdrop = s.desktopBackdrop
+        if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
@@ -786,7 +799,7 @@ final class Painter {
     private func segments(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let s = e.style
         let face = palette.face(e.effectiveFont)
-        let clear = s.background == nil && s.backdrop == .null
+        let clear = s.background == nil && s.desktopBackdrop == .null
         c.fill(bounds, Radii(Double(bounds.height) / 2), palette.ink(s.background, clear ? "surface" : "card"))
         let options = SegmentOption.read(s.steps)
         for (i, frame) in Self.segmentFrames(e, type).enumerated() {
@@ -1053,23 +1066,24 @@ final class Painter {
         }
     }
 
-    static func scrollIndicator(_ e: Element) -> CGRect? {
-        guard e.kind == .scroll, e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
-        let insets = e.styleScrollerInsets
-        let top = max(0, insets?.top ?? 0)
-        let track = e.frame.height - top - max(0, insets?.bottom ?? 0)
-        guard track > 4 else { return nil }
-        let height = min(track - 4, max(24, track * e.frame.height / e.contentSize.height))
-        let progress = min(1, max(0, e.scrollOffset.y / e.maxScrollOffset))
-        let y = top + 2 + (track - 4 - height) * progress
-        return CGRect(x: e.frame.width - 8, y: y, width: 6, height: height)
+    static func scrollIndicator(_ e: Element) -> CGRect? { ScrollBar.Track(e)?.knob }
+
+    func indicator(_ e: Element) -> Double {
+        if bar.shown === e { return 1 }
+        guard let scrolled, scrolled.element === e else { return 0 }
+        return max(0, min(1, (1.2 - (time - scrolled.at)) / 0.3))
     }
 
     private func scroller(_ e: Element, _ c: Canvas) {
-        guard let scrolled, scrolled.element === e else { return }
-        let age = time - scrolled.at
-        guard age < 1.2, let rect = Self.scrollIndicator(e) else { return }
-        c.fill(rect, Radii(3), palette.ink(.token("text"), "text").faded(0.35 * min(1, (1.2 - age) / 0.3)))
-        again(age < 0.9 ? 0.9 - age : 1.0 / 60)
+        let strength = indicator(e)
+        guard strength > 0, var knob = Self.scrollIndicator(e) else { return }
+        let ink = palette.ink(.token("text"), "text").faded(0.35 * strength)
+        if bar.shown === e {
+            knob = CGRect(x: knob.minX - 2, y: knob.minY, width: knob.width + 2, height: knob.height)
+        } else if let scrolled {
+            let age = time - scrolled.at
+            again(age < 0.9 ? 0.9 - age : 1.0 / 60)
+        }
+        c.fill(knob, Radii(Double(knob.width) / 2), ink)
     }
 }

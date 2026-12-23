@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import LoomWireBytes
 
@@ -44,7 +43,7 @@ public enum LoomPayloadPages {
         LoomWireBytes.append(UInt32(remaining == 0 ? 0 : pageCount(remaining)), to: &data)
         LoomWireBytes.append(UInt32(bulkBytes), to: &data)
         data.append(contentsOf: request.utf8)
-        data.append(contentsOf: SHA256.hash(data: payload))
+        data.append(contentsOf: LoomWireSHA256.digest(payload))
         data.append(payload.prefix(prefixBytes))
         return data
     }
@@ -54,7 +53,7 @@ public enum LoomPayloadPages {
         private let count: Int
         private let pages: Int
         private let digest: Data
-        private var hash = SHA256()
+        private var hash = LoomWireSHA256.Hasher()
         private var data: Data
         public private(set) var index: Int32 = 0
 
@@ -74,7 +73,7 @@ public enum LoomPayloadPages {
             let remaining = count - expectedPrefix
             guard prefix.count == expectedPrefix, pages == (remaining == 0 ? 0 : pageCount(remaining)) else { throw Failure.invalid }
             data = Data(prefix)
-            hash.update(data: prefix)
+            hash.update(prefix)
         }
 
         public var declaredBytes: Int { count }
@@ -84,7 +83,7 @@ public enum LoomPayloadPages {
             guard needsPage, page.count == min(bulkBytes, count - data.count),
                   pageIndex == index else { throw Failure.invalid }
             if index == 0 { data.reserveCapacity(count) }
-            hash.update(data: page)
+            hash.update(page)
             data.append(page)
             index += 1
         }

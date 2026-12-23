@@ -47,13 +47,19 @@ public enum LoomCounterText {
         public var replaced: [Int: Int] { Dictionary(uniqueKeysWithValues: source.indices.compactMap { j in replaced(j).map { (j, $0) } }) }
     }
 
+    private static func decimal(_ ch: Character) -> Int? {
+        if let byte = ch.asciiValue { return (48...57).contains(byte) ? Int(byte) - 48 : nil }
+        guard ch.unicodeScalars.count == 1, ch.unicodeScalars.first?.properties.generalCategory == .decimalNumber else { return nil }
+        return ch.wholeNumberValue
+    }
+
     public static func segments(_ text: String, count: String) -> [Segment] {
         var out: [Segment] = []
         if !count.isEmpty, count == text {
             out.reserveCapacity(text.utf8.count)
             for ch in text {
                 let t = String(ch)
-                out.append(Segment(text: t, numeric: ch.isASCII && ch.isNumber))
+                out.append(Segment(text: t, numeric: decimal(ch) != nil))
             }
             return out
         }
@@ -61,7 +67,7 @@ public enum LoomCounterText {
             out.append(Segment(text: String(text[..<r.lowerBound]), numeric: false))
             for ch in text[r] {
                 let t = String(ch)
-                out.append(Segment(text: t, numeric: Int(t) != nil))
+                out.append(Segment(text: t, numeric: decimal(ch) != nil))
             }
             out.append(Segment(text: String(text[r.upperBound...]), numeric: false))
         } else {
@@ -74,7 +80,14 @@ public enum LoomCounterText {
         let point = decimalPoint(segments)
         var digits = ""
         for (index, segment) in segments.enumerated() {
-            if segment.numeric { digits += segment.text } else if index == point { digits += "." }
+            if segment.numeric {
+                for ch in segment.text {
+                    guard let digit = decimal(ch) else { return 0 }
+                    digits += String(digit)
+                }
+            } else if index == point {
+                digits += "."
+            }
         }
         let value = Decimal(string: String(digits.prefix(18))) ?? 0
         let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
@@ -92,7 +105,7 @@ public enum LoomCounterText {
         guard let last = separators.last,
               separators.filter({ segments[$0].text == segments[last].text }).count == 1 else { return nil }
         let fractionDigits = segments[(last + 1)...].prefix(while: \.numeric).count
-        let zeroWhole = segments[last - 1].text == "0" && (last < 2 || !segments[last - 2].numeric)
+        let zeroWhole = segments[last - 1].text.first.flatMap(decimal) == 0 && (last < 2 || !segments[last - 2].numeric)
         return fractionDigits != 3 || zeroWhole ? last : nil
     }
 }

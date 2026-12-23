@@ -20,11 +20,15 @@ mod network;
 mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;
+#[cfg(target_os = "windows")]
+mod notify_icon;
 #[cfg(target_os = "linux")]
 mod player;
 #[cfg(target_os = "linux")]
 mod portal;
 mod scroll;
+#[cfg(target_os = "windows")]
+mod sounds;
 mod stage;
 mod surface;
 mod text;

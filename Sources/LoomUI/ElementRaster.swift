@@ -4,8 +4,7 @@ import LoomCore
 public enum LoomRaster {
     static func capture(_ layer: CALayer, size: CGSize, scale: CGFloat, flipped: Bool, pixelLimit: Int = LoomRuntimeLimits.bitmapPixels) -> CGImage? {
         guard let pixels = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale),
-              pixels.width * pixels.height <= pixelLimit else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height)
+              let rect = LoomRasterPolicy.captureRect(pixelWidth: pixels.width, pixelHeight: pixels.height, limit: pixelLimit) else { return nil }
         return image(in: rect, scale: 1, flipped: flipped, space: LoomRasterSpace.sRGB) { context in
             context.scaleBy(x: scale, y: scale)
             layer.render(in: context)

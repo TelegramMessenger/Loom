@@ -896,6 +896,53 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
+    func testStaticSensorMovedOverASleepingBodyReportsItsEntryAndExit() {
+        let w = world()
+        P3Scenes.ground(w)
+        let ball = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 0.5, 0)))
+        w.addShape(ball, .sphere(radius: 0.5))
+        let zone = w.createBody(P3BodyDef(type: .static, position: V3(20, 0.5, 0)))
+        w.addShape(zone, .box(halfExtents: V3(0.25, 0.25, 0.25)), P3ShapeDef(isSensor: true))
+        run(w, 240)
+        XCTAssertFalse(w.isAwake(ball))
+        w.setTransform(zone, position: V3(0, 0.5, 0), rotation: p3Identity)
+        run(w, 1)
+        XCTAssertEqual(w.sensorBeginEventsList.map(\.bodyA), [ball])
+        run(w, 240)
+        XCTAssertFalse(w.isAwake(ball))
+        w.setTransform(zone, position: V3(20, 0.5, 0), rotation: p3Identity)
+        run(w, 1)
+        XCTAssertEqual(w.sensorEndEventsList.map(\.bodyA), [ball])
+    }
+
+    func testCapsuleRestsOnANearlyParallelCapsuleWithoutSinkingOrDrifting() {
+        for degrees: Float in [-5, -3, 0, 3, 5, 8] {
+            let w = world()
+            let sideways = Quat(angle: .pi / 2, axis: V3(0, 0, 1))
+            let lower = w.createBody(P3BodyDef(type: .static, rotation: sideways))
+            w.addShape(lower, .capsule(halfHeight: 1, radius: 0.1))
+            let turned = Quat(angle: degrees * .pi / 180, axis: V3(0, 1, 0)) * sideways
+            let upper = w.createBody(P3BodyDef(position: V3(0, 0.201, 0), rotation: turned))
+            w.addShape(upper, .capsule(halfHeight: 1, radius: 0.1))
+            run(w, 30)
+            XCTAssertEqual(w.position(upper).y, 0.2, accuracy: 0.002, "\(degrees) degrees")
+            XCTAssertEqual(w.position(upper).z, 0, accuracy: 0.0005, "\(degrees) degrees")
+        }
+    }
+
+    func testPlatformPutToSleepWhileMovingStillHoldsItsRiderAtTheSurface() {
+        let w = world()
+        let platform = w.createBody(.init(type: .kinematic))
+        w.addShape(platform, .box(halfExtents: V3(5, 0.5, 5)))
+        let rider = w.createBody(.init(position: V3(0, 1, 0)))
+        w.addShape(rider, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        w.setLinearVelocity(platform, V3(0, -2, 0))
+        run(w, 30)
+        w.sleep(platform)
+        run(w, 240)
+        XCTAssertEqual(w.position(rider).y, w.position(platform).y + 1, accuracy: 0.005)
+    }
+
     func testContactAndSensorEndEventsRespectThePerStepLimit() {
         let w = world()
         w.def.gravity = .zero

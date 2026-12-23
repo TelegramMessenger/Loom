@@ -4,7 +4,9 @@ import Metal
 import LoomCore
 
 public final class LoomShaders {
-    static var live = 0
+    static var live = 0 {
+        didSet { LoomFrameCommit.shaderContentsChanged = live > 0 ? contentsChanged : nil }
+    }
     private static var refreshScheduled = false
     public static var ignoresVisibility = false
     public static var allowsDocumentPrograms = true
@@ -374,7 +376,7 @@ public final class LoomShaders {
     }
 }
 
-final class LoomShaderSet {
+final class LoomShaderSet: LoomManualTicks {
     private struct Entry {
         weak var state: LoomShaderState?
     }
@@ -395,6 +397,10 @@ final class LoomShaderSet {
     }
 
     var isEmpty: Bool { all.isEmpty }
+
+    func tick() {
+        for state in all where state.animated { state.tick() }
+    }
 }
 
 final class LoomShaderMetalLayer: CAMetalLayer {
@@ -622,8 +628,9 @@ final class LoomShaderState {
         guard manualClock !== clock else { return }
         manualClock = clock
         manualStart = clock.frameTarget
-        if clock.manualShaders == nil { clock.manualShaders = LoomShaderSet() }
-        clock.manualShaders?.add(self)
+        let shaders = clock.manualTicks as? LoomShaderSet ?? LoomShaderSet()
+        clock.manualTicks = shaders
+        shaders.add(self)
         if animated { LoomShaderTicker.shared.remove(self) }
     }
     #endif
@@ -1478,6 +1485,20 @@ enum LoomLayerRedirects {
         bases[ObjectIdentifier(sub)] = cls
         shadedAny = true
         return sub
+    }
+}
+
+extension LoomSoftwarePasses {
+    static func capture(_ layer: CALayer, width: Int, height: Int, scale: CGFloat) -> CGImage? {
+        guard width > 0, height > 0, width <= maxPixels / height,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: scale, y: -scale)
+        let origin = layer.bounds.origin
+        ctx.translateBy(x: -origin.x, y: -origin.y)
+        layer.render(in: ctx)
+        return ctx.makeImage()
     }
 }
 

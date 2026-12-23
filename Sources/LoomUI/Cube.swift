@@ -1,26 +1,7 @@
 import AppKit
 import LoomCore
 
-struct LoomCubeState {
-    var progress: CGFloat
-    var direction: CGFloat
-    var settle: Bool
-    var box: CGRect?
-
-    init?(_ v: Value) {
-        guard case let .record(r) = v else { return nil }
-        progress = CGFloat(max(0, min(1, r["progress"]?.asDouble ?? 0)))
-        direction = r["direction"]?.text == "left" ? -1 : 1
-        settle = r["settle"]?.isTruthy ?? false
-        if case let .list(b)? = r["box"], b.count == 4, let x = b[0].asDouble, let y = b[1].asDouble, let w = b[2].asDouble, let h = b[3].asDouble, w > 0, h > 0 {
-            box = CGRect(x: x, y: y, width: w, height: h)
-        }
-    }
-
-    func faceOpacity(_ index: Int, at progress: CGFloat) -> Float {
-        Float(index == 0 ? 1 - progress : progress)
-    }
-
+extension LoomCubeState {
     func transform(face index: Int, at progress: CGFloat, in box: CGRect) -> CATransform3D {
         let local = CATransform3DConcat(Renderer.cubeFaceTransform(index: index, width: box.width, direction: direction),
                                         Renderer.cubeSublayerTransform(progress: progress, direction: direction, half: box.width / 2))
@@ -112,7 +93,7 @@ extension Renderer {
         }
         let half = (state.box?.width ?? l.bounds.width) / 2
         let offset = Renderer.cubeBoxOffset(state, center: CGPoint(x: l.bounds.midX, y: l.bounds.midY))
-        let settling = state.settle && previous != nil && previous != state.progress && (state.progress == 0 || state.progress == 1)
+        let settling = state.shouldSettle(from: previous)
         let sublayer = Renderer.cubePivoted(Renderer.cubeSublayerTransform(progress: state.progress, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy)
         if !CATransform3DEqualToTransform(l.sublayerTransform, sublayer) { l.sublayerTransform = sublayer }
         if settling {

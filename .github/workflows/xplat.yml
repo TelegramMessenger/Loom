@@ -171,6 +171,10 @@ jobs:
           mkdir -p shots
           LoomDesktop/LoomDesktop --shot shots/home.png
           LoomDesktop/LoomDesktop LoomDesktop/demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot shots/welcome.png
+      - name: Check backdrop fallbacks
+        shell: bash
+        working-directory: Devkit/desktop
+        run: python3 Tests/backdrop/check.py dist/LoomDesktop
       - name: Replay input method edits at four scales
         shell: bash
         working-directory: Devkit/desktop

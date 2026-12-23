@@ -2,15 +2,7 @@ import AppKit
 import LoomCore
 
 final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
-    private struct Key: Equatable {
-        var background: CGColor
-        var text: CGColor
-        var placeholder: CGColor
-        var icon: CGColor?
-        var tint: CGColor?
-        var isDark: Bool
-        var title: String
-    }
+    private typealias Key = LoomSearchStyleKey<CGColor>
 
     let search: LoomSearchField
     let view: NSView
@@ -64,7 +56,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
         }
         let bare = LoomSearchFieldControl.bareInsets(element)
         if bare?.left != search.bareInsets?.left || bare?.right != search.bareInsets?.right || (bare == nil) != (search.bareInsets == nil) { search.bareInsets = bare }
-        let width = bare == nil ? element.style.borderWidth : 0
+        let width = LoomSearchFieldGeometry.borderWidth(isBare: bare != nil, width: element.style.borderWidth)
         let color = width > 0 ? theme.colorOrNil(element.style.borderColor) : nil
         if width != border.width || color != border.color {
             border = (width, color)
@@ -88,9 +80,10 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
     func shake() {}
 
     static func bareInsets(_ e: Element) -> NSEdgeInsets? {
-        guard e.style.stripWheel else { return nil }
         let padding = e.style.padding
-        return NSEdgeInsets(top: 0, left: padding.leading, bottom: 0, right: padding.trailing)
+        return LoomSearchFieldGeometry.bareInsets(stripWheel: e.style.stripWheel, leading: padding.leading, trailing: padding.trailing).map {
+            NSEdgeInsets(top: $0.top, left: $0.left, bottom: $0.bottom, right: $0.right)
+        }
     }
 
     private static func key(_ e: Element, _ theme: LoomTheme) -> Key {
@@ -119,9 +112,9 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
     }
 
     private static func glyph(clear: Bool, color: CGColor, scale: CGFloat) -> CGImage {
-        let side = clear ? 16 : 20
-        let factor = max(1, scale)
-        let pixelSide = max(1, Int((CGFloat(side) * factor).rounded()))
+        let metrics = LoomSearchFieldGeometry.glyphMetrics(clear: clear, scale: scale)
+        let factor = metrics.factor
+        let pixelSide = metrics.pixelSide
         guard let ctx = LoomRasterSpace.context(width: pixelSide, height: pixelSide) else {
             preconditionFailure("failed to allocate bitmap context for search glyph")
         }
@@ -132,12 +125,12 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
         if clear {
             ctx.fillEllipse(in: CGRect(x: 1, y: 1, width: 14, height: 14))
             ctx.setBlendMode(.clear)
-            ctx.setLineWidth(1.5)
+            ctx.setLineWidth(metrics.lineWidth)
             ctx.move(to: CGPoint(x: 5.5, y: 5.5)); ctx.addLine(to: CGPoint(x: 10.5, y: 10.5))
             ctx.move(to: CGPoint(x: 10.5, y: 5.5)); ctx.addLine(to: CGPoint(x: 5.5, y: 10.5))
             ctx.strokePath()
         } else {
-            ctx.setLineWidth(1.5)
+            ctx.setLineWidth(metrics.lineWidth)
             ctx.strokeEllipse(in: CGRect(x: 4, y: 7, width: 9, height: 9))
             ctx.move(to: CGPoint(x: 11.5, y: 8.5)); ctx.addLine(to: CGPoint(x: 15.5, y: 4.5))
             ctx.strokePath()

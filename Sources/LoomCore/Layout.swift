@@ -2017,6 +2017,7 @@ public final class LayoutEngine {
                 } else {
                     s.rowsPlaced = false
                 }
+                syncLazyTotal(c)
                 return true
             }
         }
@@ -2073,7 +2074,20 @@ public final class LayoutEngine {
             }
             finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
         }
+        syncLazyTotal(c)
         return true
+    }
+
+    private func syncLazyTotal(_ c: Element) {
+        let s = c.lazyState
+        let count = s.rowOffsets.count
+        guard count > 0, s.rowHeights.count == count else {
+            c.totalHeight = s.listBase
+            return
+        }
+        let h = s.rowHeights[count - 1]
+        let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
+        c.totalHeight = s.rowOffsets[count - 1] + (LayoutEngine.measured(h) ? h : estimate)
     }
 
     private func finishPlacement(_ s: ScrollState, _ processed: [Element], origin: CGPoint, width: CGFloat, proposal: CGSize) {

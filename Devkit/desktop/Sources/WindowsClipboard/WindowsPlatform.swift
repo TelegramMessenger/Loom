@@ -20,13 +20,13 @@ public final class WindowsPlatform: PlatformServicing {
     public let mediaControls: PlatformMediaControls
     public let input: PlatformInput
     public let network: PlatformNetwork
+    public let application: PlatformApplication
+    public let sounds: PlatformSounds
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var cursor: PlatformCursor { base.cursor }
     public var haptics: PlatformHaptics { base.haptics }
-    public var sounds: PlatformSounds { base.sounds }
     public var notifications: PlatformNotifications { base.notifications }
     public var sharing: PlatformSharing { base.sharing }
-    public var application: PlatformApplication { base.application }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public var capturePermissions: PlatformCapturePermissions { base.capturePermissions }
@@ -39,25 +39,41 @@ public final class WindowsPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(_ owner: ClipboardOwner, idle: (() -> TimeInterval)? = nil) {
+    init(_ owner: ClipboardOwner, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil) {
         base = Platform.current
         input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
+        application = tray.map { [base] in
+            WindowsStatusApplication(base: base.application, makeStatusItem: StatusItems(owner: $0, title: ProcessInfo.processInfo.processName).make)
+        } ?? base.application
         pasteboard = WindowsPasteboard(Clipboard(owner))
-        workspace = WindowsWorkspace(base: base.workspace)
         #if os(Windows)
+        workspace = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),
+                                     base: base.workspace, deliver: Self.onMain)
         screens = WindowsScreens()
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         network = WindowsNetwork(source: HostNetwork())
+        sounds = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
         #else
+        workspace = base.workspace
         screens = base.screens
         filePanels = base.filePanels
         mediaControls = base.mediaControls
         network = base.network
+        sounds = base.sounds
         #endif
     }
 
     #if os(Windows)
+    private static var drained = false
+
+    public static func drain() {
+        drained = false
+        DispatchQueue.main.async { drained = true }
+        for _ in 0..<16 where !drained { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        if !drained { loom_host_signal() }
+    }
+
     static func onMain(_ work: @escaping () -> Void) {
         DispatchQueue.main.async(execute: work)
         loom_host_signal()
@@ -84,7 +100,7 @@ public final class WindowsPlatform: PlatformServicing {
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
         loom_input_observe { WindowsPlatform.idle?.inputReceived() }
-        let platform = WindowsPlatform(NativeOwner(), idle: { idle.current })
+        let platform = WindowsPlatform(NativeOwner(), idle: { idle.current }, tray: NativeTray.shared)
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

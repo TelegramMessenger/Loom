@@ -232,6 +232,28 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(try frame("after").minY, try frame("note").maxY)
     }
 
+    func testChangingAMinimumLengthSplitsTheSharesAgain() throws {
+        let document = try LoomCompiler.compile("""
+        state least = 150
+        VStack(spacing: 0) {
+            Rect().frame(width: 10).grow().id("top")
+            Rect().frame(width: 10, minHeight: least).grow().id("bottom")
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        let engine = LayoutEngine(measurer: M())
+        func heights() throws -> [CGFloat] {
+            _ = runtime.flush()
+            engine.layout(runtime.root, in: CGSize(width: 400, height: 200))
+            return try ["top", "bottom"].map { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: $0)).frame.height }
+        }
+        XCTAssertEqual(try heights(), [50, 150])
+        runtime.set("least", .int(20))
+        XCTAssertEqual(try heights(), [100, 100])
+        runtime.set("least", .int(120))
+        XCTAssertEqual(try heights(), [80, 120])
+    }
+
     func testPixelSharesSplitFreeSpaceAtDevicePixels() throws {
         let document = try LoomCompiler.compile("""
         VStack(spacing: 0) {
