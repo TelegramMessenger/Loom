@@ -47,86 +47,60 @@ impl Slices {
     }
 }
 
-struct Edge {
-    points: [[f32; 2]; 4],
-    count: usize,
+struct Axis {
+    stops: [(f32, f32); LONGEST * 4 + 2],
+    len: usize,
 }
 
-fn edges(commands: &[u8], m: Transform) -> Option<Vec<Edge>> {
-    let mut out = Vec::new();
-    let (mut from, mut start) = ([0f32; 2], [0f32; 2]);
-    let line = |a, b| Edge {
-        points: [a, b, a, b],
-        count: 2,
+impl Axis {
+    const EMPTY: Self = Self {
+        stops: [(0., 0.); LONGEST * 4 + 2],
+        len: 0,
     };
-    for command in commands.as_chunks::<28>().0 {
-        let point = |n: usize| {
-            let [x, y] = floats(command, 4 + 8 * n);
-            [x * m.sx + m.tx, y * m.sy + m.ty]
-        };
-        match word(command, 0) {
-            0 => {
-                if !out.is_empty() {
-                    out.push(line(from, start));
-                }
-                (from, start) = (point(0), point(0));
-            }
-            1 => {
-                out.push(line(from, point(0)));
-                from = point(0);
-            }
-            2 => {
-                out.push(Edge {
-                    points: [from, point(0), point(1), from],
-                    count: 3,
-                });
-                from = point(1);
-            }
-            3 => {
-                out.push(Edge {
-                    points: [from, point(0), point(1), point(2)],
-                    count: 4,
-                });
-                from = point(2);
-            }
-            4 => {
-                out.push(line(from, start));
-                from = start;
-            }
-            _ => return None,
+
+    fn add(&mut self, points: &[[f32; 2]], axis: usize) -> bool {
+        let cross = 1 - axis;
+        if points
+            .iter()
+            .all(|p| (p[cross] - points[0][cross]).abs() < STRAIGHT)
+        {
+            return true;
         }
+        let end = points
+            .iter()
+            .map(|p| p[axis])
+            .fold(f32::NEG_INFINITY, f32::max);
+        for p in points {
+            self.stops[self.len] = (p[axis], end);
+            self.len += 1;
+        }
+        false
     }
-    out.push(line(from, start));
-    Some(out)
-}
 
-impl Edge {
-    fn points(&self) -> &[[f32; 2]] {
-        &self.points[..self.count]
-    }
-
-    fn runs_along(&self, axis: usize) -> bool {
-        self.points().iter().all(|p| (p[1 - axis] - self.points[0][1 - axis]).abs() < STRAIGHT)
-    }
-}
-
-fn widest_gap(edges: &[Edge], axis: usize) -> Option<(f32, f32)> {
-    let edges: Vec<&Edge> = edges.iter().filter(|edge| !edge.runs_along(axis)).collect();
-    let mut stops: Vec<f32> = edges
-        .iter()
-        .flat_map(|edge| edge.points().iter().map(|p| p[axis]))
-        .collect();
-    stops.sort_by(f32::total_cmp);
-    stops
-        .windows(2)
-        .map(|pair| (pair[0], pair[1]))
-        .filter(|&(low, high)| {
-            edges.iter().all(|edge| {
-                edge.points().iter().all(|p| p[axis] <= low)
-                    || edge.points().iter().all(|p| p[axis] >= high)
+    fn widest_gap(&mut self) -> Option<(f32, f32)> {
+        let stops = &mut self.stops[..self.len];
+        stops.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        if stops.first()?.0.is_nan() || stops.last()?.0.is_nan() {
+            return None;
+        }
+        let mut covered = f32::NEG_INFINITY;
+        let mut before = covered;
+        let mut previous = covered;
+        stops
+            .windows(2)
+            .filter_map(|pair| {
+                let (low, end) = pair[0];
+                let high = pair[1].0;
+                if previous != low {
+                    before = covered;
+                    previous = low;
+                }
+                covered = covered.max(end);
+                let limit = if low == high { before } else { covered };
+                (limit <= low).then_some((low, high))
             })
-        })
-        .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+    }
 }
 
 /// Takes the middle out of a filled path drawn with the scale of `m`, so far
@@ -144,10 +118,50 @@ pub(super) fn slices(item: &Record, m: Transform, reach: f32, whole: bool) -> Op
     {
         return None;
     }
-    let edges = edges(commands, m)?;
+    let mut axes = [Axis::EMPTY; 2];
+    let pixels = |[x, y]: [f32; 2]| [x * m.sx + m.tx, y * m.sy + m.ty];
+    let (mut from, mut start) = ([0f32; 2], [0f32; 2]);
+    let mut straight = 0u64;
+    let mut has_edges = false;
+    let mut key_len = item.p.len() - 16;
+    let mut add = |points: &[[f32; 2]]| axes[0].add(points, 0) | axes[1].add(points, 1);
+    for (i, command) in commands.as_chunks::<28>().0.iter().enumerate() {
+        let verb = word(command, 0);
+        key_len += 4;
+        match verb {
+            0 => {
+                if has_edges {
+                    add(&[from, start]);
+                }
+                start = pixels(floats(command, 4));
+                from = start;
+                key_len += 8;
+            }
+            1..=3 => {
+                let count = verb as usize;
+                let mut points = [from; 4];
+                for (n, point) in points[1..=count].iter_mut().enumerate() {
+                    *point = pixels(floats(command, 4 + 8 * n));
+                }
+                if add(&points[..=count]) {
+                    straight |= 1 << i;
+                }
+                from = points[count];
+                key_len += 8 * count;
+                has_edges = true;
+            }
+            4 => {
+                add(&[from, start]);
+                from = start;
+                has_edges = true;
+            }
+            _ => return None,
+        }
+    }
+    add(&[from, start]);
     let (mut at, mut cut) = ([0f32; 2], [0f32; 2]);
-    for axis in 0..2 {
-        let Some((low, high)) = widest_gap(&edges, axis) else {
+    for (axis, projection) in axes.iter_mut().enumerate() {
+        let Some((low, high)) = projection.widest_gap() else {
             continue;
         };
         let kept = low.ceil() + reach + 1.;
@@ -164,45 +178,32 @@ pub(super) fn slices(item: &Record, m: Transform, reach: f32, whole: bool) -> Op
         return None;
     }
     let mut path = commands.to_vec();
-    let mut key = item.p[16..].to_vec();
-    let pixels = |[x, y]: [f32; 2]| [x * m.sx + m.tx, y * m.sy + m.ty];
-    let (mut from, mut start) = ([0f32; 2], [0f32; 2]);
-    for command in path.as_chunks_mut::<28>().0 {
+    let mut key = Vec::with_capacity(key_len);
+    key.extend_from_slice(&item.p[16..]);
+    let scaled = cut.map(|length| length / m.sx);
+    let kept = [(at[0] - m.tx) / m.sx, (at[1] - m.ty) / m.sx];
+    for (i, command) in path.as_chunks_mut::<28>().0.iter_mut().enumerate() {
+        key.extend_from_slice(&command[..4]);
         let count = match word(command, 0) {
             0 | 1 => 1,
-            2 => 2,
-            3 => 3,
-            _ => 0,
+            4 => continue,
+            n => n as usize,
         };
-        key.extend_from_slice(&command[..4]);
-        if count == 0 {
-            from = start;
-            continue;
-        }
-        let mut points: [[f32; 2]; 3] = std::array::from_fn(|n| floats(command, 4 + 8 * n));
-        let to = points[count - 1];
-        let [a, b, c] = points.map(pixels);
-        let edge = Edge {
-            points: [from, a, b, c],
-            count: count + 1,
-        };
-        if edge.runs_along(0) || edge.runs_along(1) {
-            points = [to; 3];
-        }
-        for (n, mut point) in points.into_iter().take(count).enumerate() {
+        for n in 0..count {
+            let source = if straight & (1 << i) == 0 {
+                n
+            } else {
+                count - 1
+            };
+            let mut point: [f32; 2] = floats(command, 4 + 8 * source);
             for (axis, origin) in [m.tx, m.ty].into_iter().enumerate() {
                 if cut[axis] > 0. && point[axis] * m.sx + origin > at[axis] {
-                    let kept = (at[axis] - origin) / m.sx;
-                    point[axis] = (point[axis] - cut[axis] / m.sx).max(kept);
+                    point[axis] = (point[axis] - scaled[axis]).max(kept[axis]);
                 }
                 let place = 4 + 8 * n + 4 * axis;
                 command[place..place + 4].copy_from_slice(&point[axis].to_le_bytes());
                 key.extend(((pixels(point)[axis] * KEY_STEPS).round() as i32).to_le_bytes());
             }
-        }
-        from = pixels(to);
-        if word(command, 0) == 0 {
-            start = from;
         }
     }
     Some(Slices {
@@ -212,4 +213,44 @@ pub(super) fn slices(item: &Record, m: Transform, reach: f32, whole: bool) -> Op
         at,
         cut,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_equal_gap_and_whole_cut() {
+        let mut path = Vec::new();
+        for x in [-18.25f32, 0., 18.25] {
+            for (verb, y) in [(0u32, 0f32), (1, 10.)] {
+                path.extend(verb.to_le_bytes());
+                path.extend(x.to_le_bytes());
+                path.extend(y.to_le_bytes());
+                path.extend([0; 16]);
+            }
+        }
+        let path = path.into();
+        let mut item = Record::leaf(6, &[0; 20]);
+        item.path = Some(&path);
+        let cut = slices(&item, Transform::default(), 0., true).unwrap();
+        assert_eq!(cut.at, [1., 0.]);
+        assert_eq!(cut.cut, [16., 0.]);
+        let area = cut.shrink(rect(-19., 0., 38., 10.));
+        assert_eq!(cut.repeated(area), [20. / 22., 0., 16. / 22., 0.]);
+        let subpixel = slices(&item, Transform::default(), 0., false).unwrap();
+        assert_eq!(subpixel.cut, [16.25, 0.]);
+    }
+
+    #[test]
+    fn touching_spans() {
+        let mut axis = Axis::EMPTY;
+        assert!(axis.add(&[[0., 0.], [4., STRAIGHT / 2.]], 0));
+        assert_eq!(axis.widest_gap(), None);
+        assert!(!axis.add(&[[0., 0.], [4., STRAIGHT]], 0));
+        axis.add(&[[4., 0.], [10., 1.]], 0);
+        assert_eq!(axis.widest_gap(), Some((4., 4.)));
+        axis.add(&[[f32::NAN, 0.], [40., 1.]], 0);
+        assert_eq!(axis.widest_gap(), None);
+    }
 }
