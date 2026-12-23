@@ -72,7 +72,6 @@ final class ScrollState {
         didSet { hasFullGridOffsets = false }
     }
     var listBase: CGFloat = 0
-    var listFollowed = false
     var choice: Int = 0
     var displayOrder: [Int]? = nil
     var revealed: String? = nil
@@ -141,7 +140,6 @@ final class ScrollState {
         offsetsPlaced = false
         totalHeight = 0
         listBase = 0
-        listFollowed = false
         choice = 0
         displayOrder = nil
         revealed = nil
@@ -528,7 +526,7 @@ public final class Element {
         if !stickyFixed, a < sticky.count, sticky[a] < offsets.count {
             let h = LayoutEngine.measured(rowHeights[row]) ? rowHeights[row] : rowHeightEstimate
             y = max(offsets[row], min(y, offsets[sticky[a]] - h))
-        } else if !stickyFixed, scrollState.listFollowed {
+        } else if !stickyFixed {
             let h = LayoutEngine.measured(rowHeights[row]) ? rowHeights[row] : rowHeightEstimate
             y = max(offsets[row], min(y, totalHeight - h))
         }

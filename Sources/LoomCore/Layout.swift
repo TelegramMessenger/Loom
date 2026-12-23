@@ -1851,7 +1851,6 @@ public final class LayoutEngine {
                 if sections {
                     listWalks += 1
                     st.listBase = base
-                    st.listFollowed = true
                     c.offsetsValid = true
                     c.reflowFrom = Int.max
                     c.reflowThrough = -1
@@ -1890,7 +1889,6 @@ public final class LayoutEngine {
         if single, let c = e.children.first {
             listWalks += 1
             c.lazyState.listBase = 0
-            c.lazyState.listFollowed = false
             c.offsetsValid = true
             c.reflowFrom = Int.max
             c.reflowThrough = -1

@@ -155,4 +155,26 @@ final class StickyHeaderTests: XCTestCase {
         XCTAssertEqual(l.frame.minY, 220)
         XCTAssertEqual(l.zPosition, 1)
     }
+
+    func testTheHeaderOfTheNextListPushesThePinnedHeader() throws {
+        let source = """
+        ScrollView {
+            VStack(spacing: 0) {
+                List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).fillWidth().sticky(i == 0).id("a\\(i)") } }
+                List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).fillWidth().sticky(i == 0).id("b\\(i)") } }
+            }
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        view.updateNow()
+        func top(_ id: String) -> CGFloat? { view.element(id: id).map { view.rect(of: $0).minY } }
+        scroll(view, to: 400)
+        XCTAssertEqual(top("a0"), 0)
+        scroll(view, to: 780)
+        XCTAssertEqual(top("b0"), 20)
+        XCTAssertEqual(top("a0"), -20)
+        scroll(view, to: 900)
+        XCTAssertEqual(top("b0"), 0)
+        XCTAssertLessThan(try XCTUnwrap(top("a0")), -40)
+    }
 }
