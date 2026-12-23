@@ -253,6 +253,37 @@ final class SegmentsTests: XCTestCase {
         }
     }
 
+    func testAnIconThatJoinsOrLeavesATitleFadesAndGrows() throws {
+        let titles = { (icons: String) in "[[\"id\": \"a\", \"title\": \"Stars\", \"icons\": [\(icons)]], \"All\"]" }
+        let (screen, _) = try open("state tab = 0\nstate both = false\nZStack { Segments(titles: both ? \(titles("\"star\", \"new\"")) : \(titles("\"star\"")), selected: tab) }")
+        var drawn: [String: (alpha: Double, rect: CGRect)] = [:]
+        screen.draw { name, c, rect in drawn[name] = (c.alpha, rect); return true }
+        func frame(_ time: Double) {
+            drawn = [:]
+            screen.frame(CGSize(width: 400, height: 60), scale: 1, time: time)
+        }
+        frame(1)
+        XCTAssertEqual(drawn["star"]?.alpha, 1)
+        screen.clock.uptime = { 0 }
+        screen.show(["both": .bool(true)])
+        frame(2)
+        frame(2.1)
+        XCTAssertEqual(drawn["star"]?.alpha, 1)
+        XCTAssertEqual(try XCTUnwrap(drawn["new"]).alpha, 0.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(drawn["new"]).rect.width, 18 * 0.505, accuracy: 0.001)
+        XCTAssertNotNil(screen.painter.wake)
+        frame(2.3)
+        let place = try XCTUnwrap(drawn["new"]).rect
+        XCTAssertEqual(place.width, 18)
+        screen.show(["both": .bool(false)])
+        frame(3)
+        frame(3.125)
+        XCTAssertEqual(try XCTUnwrap(drawn["new"]).alpha, 0.5, accuracy: 0.001)
+        frame(3.3)
+        XCTAssertNil(drawn["new"])
+        XCTAssertNil(screen.painter.wake)
+    }
+
     private func pill(_ screen: Screen, _ segments: Element, at time: Double) throws -> CGFloat {
         screen.frame(CGSize(width: 400, height: 60), scale: 1, time: time)
         return try XCTUnwrap(screen.painter.strip(segments).pill(at: time)).place
