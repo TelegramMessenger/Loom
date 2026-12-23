@@ -255,6 +255,29 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
     }
 
+    func testADisabledViewLeavesTheSwipeToItsContainer() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state outer = 0
+        state inner = 0
+        VStack {
+            Rect().frame(width: 200, height: 40).disabled(true).onSwipe { inner += direction }.id("row")
+        }.onSwipe { outer += direction }
+        """, window: window)
+        let row = try XCTUnwrap(view.element(id: "row"))
+        let frame = view.renderedFrame(row)
+        for (phase, dx) in [(Int64(1), Int32(0)), (2, -80), (4, 0)] {
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0))
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)), at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "inner"), .int(0))
+        XCTAssertEqual(view.runtime.value(of: "outer"), .int(1))
+    }
+
     func testDisabledSliderFinishesAnActiveScrubWithoutSeeking() throws {
         let window = window()
         defer { window.close() }
