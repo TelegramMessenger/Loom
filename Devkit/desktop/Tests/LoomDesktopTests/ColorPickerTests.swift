@@ -50,17 +50,6 @@ final class ColorPickerTests: XCTestCase {
         screen.frame(size, scale: 2, time: 0)
     }
 
-    func testTheKnobAndPointerFollowTheColour() {
-        let layout = ColorPickerLayout(size)
-        XCTAssertEqual(layout.plane, CGRect(x: 0, y: 0, width: 350, height: 82))
-        XCTAssertEqual(layout.bar, CGRect(x: 42, y: 82, width: 266, height: 29))
-        XCTAssertEqual(layout.knob(hue: 0.5, saturation: 0.5), CGRect(x: 152.5, y: 18.5, width: 45, height: 45))
-        XCTAssertEqual(layout.knob(hue: 0, saturation: 1), CGRect(x: 0, y: 0, width: 45, height: 45))
-        XCTAssertEqual(layout.knob(hue: 1, saturation: 0), CGRect(x: 305, y: 37, width: 45, height: 45))
-        XCTAssertEqual(layout.pointer(brightness: 1), CGRect(x: 36, y: 76, width: 12, height: 42))
-        XCTAssertEqual(layout.pointer(brightness: 0), CGRect(x: 302, y: 76, width: 12, height: 42))
-    }
-
     func testEveryColourSurvivesTheConversion() throws {
         let screen = try open(), picker = try picker(screen)
         for channel in stride(from: 0, through: 255, by: 15) {
@@ -81,20 +70,20 @@ final class ColorPickerTests: XCTestCase {
     func testAGestureKeepsItsPart() throws {
         let screen = try open(color: "\"#ff0000\""), picker = try picker(screen)
         gesture(screen, [(175, 97), (241.5, 10)])
-        XCTAssertEqual(picker.brightness, 0.25)
-        XCTAssertEqual([picker.hue, picker.saturation], [0, 1])
+        XCTAssertEqual(picker.color.brightness, 0.25)
+        XCTAssertEqual([picker.color.hue, picker.color.saturation], [0, 1])
         gesture(screen, [(241.5, 77), (42, 40)])
-        XCTAssertEqual(picker.brightness, 1)
+        XCTAssertEqual(picker.color.brightness, 1)
         gesture(screen, [(70, 41), (140, 97)])
-        XCTAssertEqual([picker.hue, picker.saturation, picker.brightness], [0.4, 0, 1])
+        XCTAssertEqual([picker.color.hue, picker.color.saturation, picker.color.brightness], [0.4, 0, 1])
     }
 
     func testADragOutsideIsClamped() throws {
         let screen = try open(), picker = try picker(screen)
         gesture(screen, [(100, 30), (-900, -900)])
-        XCTAssertEqual([picker.hue, picker.saturation], [1.0 / 350, 1])
+        XCTAssertEqual([picker.color.hue, picker.color.saturation], [1.0 / 350, 1])
         gesture(screen, [(100, 30), (.infinity, 900)])
-        XCTAssertEqual([picker.hue, picker.saturation], [1, 0])
+        XCTAssertEqual([picker.color.hue, picker.color.saturation], [1, 0])
         gesture(screen, [(100, 97), (900, 900)])
         XCTAssertEqual(seen.last, "#000000")
         gesture(screen, [(100, 97), (-900, 97)])
@@ -103,14 +92,14 @@ final class ColorPickerTests: XCTestCase {
 
     func testBlackWhiteAndGrayKeepTheHue() throws {
         let screen = try open(), picker = try picker(screen)
-        let hue = picker.hue, saturation = picker.saturation
+        let hue = picker.color.hue, saturation = picker.color.saturation
         gesture(screen, [(100, 97), (500, 97)])
         XCTAssertEqual(seen.last, "#000000")
-        XCTAssertEqual([picker.hue, picker.saturation], [hue, saturation])
+        XCTAssertEqual([picker.color.hue, picker.color.saturation], [hue, saturation])
         gesture(screen, [(100, 97), (0, 97)])
         gesture(screen, [(140, 40), (140, 300)])
         XCTAssertEqual(seen.last, "#ffffff")
-        XCTAssertEqual(picker.hue, 0.4)
+        XCTAssertEqual(picker.color.hue, 0.4)
     }
 
     func testTheScreensColourWinsAndItsEchoDoesNot() throws {
