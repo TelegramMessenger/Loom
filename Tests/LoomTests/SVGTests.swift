@@ -174,6 +174,21 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.clipNodes.map(\.evenOdd), [true, false])
     }
 
+    func testUnpaintedShapesCountForTheBoxOfAClippedGroup() throws {
+        for hidden in ["fill='none'", "visibility='hidden'"] {
+            let shapes = "<rect width='40' height='40' \(hidden)/><rect width='10' height='40'/>"
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 40 40">
+              <clipPath id="half" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+              <g clip-path="url(#half)">\(shapes)</g><g>\(shapes)</g>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.map(\.group), [true, false, false, false], hidden)
+            XCTAssertEqual(c.nodes[1].fill, .none, hidden)
+            XCTAssertEqual(c.points[Int(c.nodes[1].pointStart) + 2], 40, hidden)
+        }
+    }
+
     func testBoundingBoxClipPercentagesAreFractionsOfTheBox() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">

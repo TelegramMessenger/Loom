@@ -378,6 +378,7 @@ struct SVGBuilder {
     var clipIndex: [PaintKey: Int32] = [:]
     var expanding: Set<ObjectIdentifier> = []
     var useDepth = 0
+    var boxClipDepth = 0
     var viewport = CGSize(width: 300, height: 150)
     var budget: Int
     let visitLimit: Int
@@ -999,6 +1000,9 @@ struct SVGBuilder {
         let local = transform(p).concatenating(extra)
         let opacity = SVGBuilder.fraction(p["opacity"] ?? "1") ?? 1
         let clip = try clipReference(p["clip-path"])
+        let clipsToBox = clip >= 0 && !c.clips[Int(clip)].userSpace
+        if clipsToBox { boxClipDepth += 1 }
+        defer { if clipsToBox { boxClipDepth -= 1 } }
         switch e.name {
         case "g", "svg", "a", "switch":
             if e.name == "a" { warn("links are not followed; <a> draws as a group") }
@@ -1029,10 +1033,10 @@ struct SVGBuilder {
         case "use":
             try use(e, p, style: style, local: local, pending: pending, opacity: opacity, clip: clip)
         case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
-            guard style.visible else { return }
-            let fill = try resolve(style.fill, current: style.color)
-            let stroke = style.strokeWidth > 0 ? try resolve(style.stroke, current: style.color) : .none
-            guard !fill.isNone || !stroke.isNone else { return }
+            guard style.visible || boxClipDepth > 0 else { return }
+            let fill = style.visible ? try resolve(style.fill, current: style.color) : .none
+            let stroke = style.visible && style.strokeWidth > 0 ? try resolve(style.stroke, current: style.color) : .none
+            guard !fill.isNone || !stroke.isNone || boxClipDepth > 0 else { return }
             let verbStart = c.verbs.count, pointStart = c.points.count
             shape(e, p)
             let verbCount = c.verbs.count - verbStart
