@@ -1,7 +1,8 @@
 import Foundation
 
 public enum LoomTraceClock {
-    public static let origin = uptime()
+    static let originNanoseconds = uptimeNanoseconds()
+    public static let origin = Double(originNanoseconds) / 1_000_000_000
     public static var glideActive = false
 
     @inline(__always)
