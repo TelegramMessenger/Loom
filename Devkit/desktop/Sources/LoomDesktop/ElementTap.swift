@@ -12,9 +12,15 @@ extension Screen {
 
     func hasElement(_ id: String) -> Bool { find(id) != nil }
 
+    func reach(_ element: Element) -> LoomElementReach {
+        LoomElementReach(element, in: CGRect(origin: .zero, size: size)) {
+            self.window($0).bounds(CGRect(origin: .zero, size: $0.frame.size))
+        }
+    }
+
     private func reach(_ id: String, to act: String) throws -> LoomElementReach {
         guard let found = find(id) else { throw Failure("cannot \(act) #\(id): no element has this id") }
-        return LoomElementReach(found, in: CGRect(origin: .zero, size: size)) { self.window($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) }
+        return reach(found)
     }
 
     func elementCut(_ id: String, scale: Double) throws -> LoomRasterPlan.Pixels {

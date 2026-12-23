@@ -123,6 +123,15 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 
 ## Check
 
+On Linux and Windows, a capture-enabled build can run [document tests](../../Sources/LoomCompiler/Docs/testing.md) without a window. Pass a screen, its test file or a directory. Each test starts with fresh state, a virtual clock and its own screen. The runner reports failures by file, line and test name. A failed test or an empty selection sets exit status 1.
+
+```sh
+./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
+./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom
+```
+
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 
 ```sh

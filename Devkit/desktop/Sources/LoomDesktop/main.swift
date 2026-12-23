@@ -56,6 +56,13 @@ extension Desktop {
 do {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
     Log.verbose = options.verbose
+    #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+    if let path = options.tests {
+        let report = try DesktopDocumentTests.run(path, options: options)
+        print(report.summary)
+        exit(report.failed == 0 ? 0 : 1)
+    }
+    #endif
     #if os(macOS)
     ReducedMotion.install()
     if options.followsSystem { ReducedMotion.followTransparency() }

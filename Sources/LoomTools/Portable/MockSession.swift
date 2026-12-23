@@ -32,7 +32,7 @@ final class LoomMockSession {
     private var cursors: [String: Int] = [:]
     private var pending: [Delivery] = []
     private var nextOrder: UInt64 = 0
-    private var time: Double = 0
+    private(set) var time: Double = 0
     private var automatic = false
     private let recordCalls: Bool
 

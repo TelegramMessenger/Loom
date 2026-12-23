@@ -144,9 +144,7 @@ public struct LoomDeveloperCommand {
         case "test":
             try require(1...1)
             let report = try tools.test(screen(positionals[0]), filter: values["--filter"], scenario: scenario)
-            let failures = report.tests.compactMap { test in test.error.map { "\(test.file):\(test.line) \(test.name): \($0)" } }
-            return result((["\(report.passed) passed, \(report.failed) failed"] + failures).joined(separator: "\n"),
-                          try object(report), ok: report.failed == 0)
+            return result(report.summary, try object(report), ok: report.failed == 0)
         case "shot":
             if let allDir = values["--all"] {
                 try require(1...1)
