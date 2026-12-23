@@ -2011,7 +2011,7 @@ struct Codegen {
             for a in m.args {
                 switch a.value {
                 case let .action(stmts):
-                    let prelude: [StmtAST] = Codegen.swipeDragFields.map { .local($0, .field(.ident("action", m.loc), $0, m.loc), mutable: false, m.loc) }
+                    let prelude: [StmtAST] = Codegen.swipeDragFields.map { .local($0, .field(.ident("action", m.loc), $0, m.loc), mutable: false, Location(line: 0, column: 0)) }
                     args.append(Arg(label: nil, value: .action(prelude + stmts)))
                 case .expr:
                     guard let label = a.label, Codegen.swipeDragLabels.contains(label) else { throw error("onSwipeDrag takes leading:, trailing:, edge: and an action block", m.loc) }
@@ -3350,7 +3350,7 @@ struct Codegen {
                 guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", l) }
                 ops.append(.bind(expr: try exprRef(e, scope)))
                 let inner = Scope(parent: scope)
-                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable && l.line > 0)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 else if checksTypes { inner.localTypes[name] = typeOf(e, scope) }
                 scope = inner

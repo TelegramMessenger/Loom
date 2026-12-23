@@ -396,7 +396,7 @@ extension Codegen {
                 let slotIdx = scope.localCount
                 ops.append(.setLocal(index: slotIdx, expr: try exprRef(e, scope)))
                 let inner = Scope(parent: scope)
-                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
+                inner.bindLocal(name, mutable: mutable, isLet: !mutable && loc.line > 0)
                 if let declaredType { inner.localTypes[name] = declaredType }
                 else if checksTypes { inner.localTypes[name] = typeOf(e, scope) }
                 scope = inner

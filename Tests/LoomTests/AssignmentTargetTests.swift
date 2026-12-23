@@ -274,6 +274,28 @@ final class AssignmentTargetTests: XCTestCase {
         }
     }
 
+    func testSwipeDragValuesCanBeStoredInSlotsOfTheSameName() throws {
+        for tick in ["", "for i in [1] { ticks += i }\n    "] {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            state progress = 0
+            state phase = ""
+            state ticks = 0
+            Rect().onSwipeDrag(trailing: true) {
+                \(tick)phase = phase
+                progress = progress
+                if phase == "ended" { progress *= 2 }
+            }
+            """))
+            let action = try XCTUnwrap(runtime.root.style.onReveal)
+            let drag: LoomRecord = ["phase": .string("ended"), "progress": .double(-0.25), "velocity": .double(0), "translation": .double(-20)]
+            runtime.perform(action: action, on: runtime.root, arguments: [.record(drag)])
+            XCTAssertEqual(runtime.value(of: "phase"), .string("ended"), tick)
+            XCTAssertEqual(runtime.value(of: "progress"), .double(-0.5), tick)
+        }
+        let error = compileError("state progress = 0\nRect().onSwipeDrag { let progress = 1\n progress = 2 }")
+        XCTAssertEqual(error?.message.contains("progress is a let"), true, error?.message ?? "compiled")
+    }
+
     func testVariablesNamedLikeActionWordsCanBeChanged() throws {
         let runtime = try run("""
         state animate = false
