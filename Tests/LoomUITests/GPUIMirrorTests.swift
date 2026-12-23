@@ -984,6 +984,20 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.quads.first?.rect.size, CGSize(width: 100, height: 40))
     }
 
+    func testSystemMaterialBackdropsAreNotReportedAsMissedChanges() throws {
+        let backdrop = try XCTUnwrap((NSClassFromString("CABackdropLayer") as? NSObject.Type)?.init() as? CALayer)
+        let effect = NSVisualEffectView()
+        let material = box(0, 0, 100, 40)
+        material.delegate = try XCTUnwrap(effect as Any as? CALayerDelegate)
+        let container = CALayer()
+        container.frame = material.bounds
+        container.addSublayer(backdrop)
+        material.addSublayer(container)
+        for _ in 0 ..< 4 { record() }
+        XCTAssertEqual(mirror.missedChanges, 0)
+        withExtendedLifetime(effect) {}
+    }
+
     func testTextViewsAreNative() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
