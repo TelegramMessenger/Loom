@@ -28,6 +28,13 @@ final class CounterRollTests: XCTestCase {
         XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments("COVID-19", count: "19")), 19)
     }
 
+    func testDirectionComparesDecimalValues() {
+        for (smaller, larger) in [("9.5", "10"), ("$9.99", "$10.5"), ("1.25K", "2K"), ("0.125", "0.5"), ("9,5", "10"), ("999", "1.000"), ("999.5", "1,000")] {
+            let value = { LoomCounterText.numericValue(LoomCounterText.segments($0, count: $0)) }
+            XCTAssertLessThan(value(smaller), value(larger), "\(smaller) -> \(larger)")
+        }
+    }
+
     func testMatchKeepsTheEndsAndPairsTheRestFromTheRight() {
         let grow = LoomCounterText.Match(["9", "9"], ["1", "0", "0"])
         XCTAssertEqual(grow.replaced, [1: 0, 2: 1])
