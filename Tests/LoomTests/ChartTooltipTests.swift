@@ -92,6 +92,18 @@ final class ChartTooltipTests: XCTestCase {
         XCTAssertEqual(layout.size, CGSize(width: 89, height: 34))
     }
 
+    func testLongLabelsStayClearOfTheValues() throws {
+        let content = try XCTUnwrap(tooltip(.bars, ["currency": .string("TON"), "rate": .double(5)]))
+        let labels: [CGFloat] = [90, 100]
+        let values: [CGFloat] = [20, 35]
+        for glass in [false, true] {
+            let layout = ChartTooltipLayout(content, glass: glass, titleWidth: 70, labelWidths: labels, valueWidths: values)
+            for (label, value) in zip(labels, values) {
+                XCTAssertGreaterThanOrEqual(layout.valueTrailing - value - (layout.labelX + label), 8)
+            }
+        }
+    }
+
     func testCurrencyIconWidensTheValueColumn() throws {
         let content = try XCTUnwrap(tooltip(.bars, ["currency": .string("TON")]))
         let layout = ChartTooltipLayout(content, glass: false, titleWidth: 0, labelWidths: [10], valueWidths: [20])
