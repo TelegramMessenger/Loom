@@ -449,7 +449,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var flushingFlights = false
     public internal(set) var windowOverlays: [LoomWindowOverlay] = []
     var keyframeMirrors: [LoomKeyframeMirror] = []
-    var pendingChildViews: [ObjectIdentifier: LoomPendingChildView] = [:]
+    var pendingChildViews = LoomPendingChildren<LoomChildDocumentControl>()
     var swipeDeltaX: CGFloat = 0
     var frameClock: LoomFrameClock?
     private(set) var fields: [ObjectIdentifier: NSTextField] = [:]
