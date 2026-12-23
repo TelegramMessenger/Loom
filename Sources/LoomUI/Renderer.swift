@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
 
 extension CGRect {
     func inset(by p: Insets) -> CGRect {
@@ -2811,7 +2812,7 @@ final class Renderer {
             let grouped = zoomGroup != nil
             let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created, still: still)
             let oldVisualRoot = (grouped || zoomCandidate) ? visualFrameInRoot(l) : nil
-            let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(e, layer: l, oldVisual: $0, newSize: box.size, animated: l.animating, created: created, still: still) } == true
+            let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(l, oldVisual: $0, newSize: box.size) } == true
             let recordsGlassMotion = l.curve != nil && !rowMotion && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
@@ -2890,7 +2891,7 @@ final class Renderer {
                 let newRoot = modelFrameInRoot(l)
                 let oldHost = root.convert(oldVisualRoot, to: host)
                 applyZoomFlip(l, from: oldHost, to: l.frame, curve: zoomCurve, anchor: anchor, compensateRadius: true)
-                startedZoom = LoomZoomGroup(scale: oldVisualRoot.width / max(newRoot.width, 0.0001), oldFrame: oldVisualRoot, newFrame: newRoot)
+                startedZoom = LoomZoomGroup(oldFrame: oldVisualRoot, newFrame: newRoot)
             } else if grouped {
                 settleZoomDescendant(l, oldVisual: created ? nil : oldVisualRoot, host: host, curve: zoomCurve ?? (animation > 0 ? structuralCurve : nil), created: created)
             }

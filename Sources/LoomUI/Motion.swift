@@ -1,5 +1,7 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
+import LoomGeometry
 
 public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
     private var completion: ((Bool) -> Void)?
@@ -118,11 +120,13 @@ extension LoomLayer {
         return animation
     }
 
+    static func isAxisAligned(_ t: CATransform3D) -> Bool {
+        t.m12 == 0 && t.m13 == 0 && t.m14 == 0 && t.m21 == 0 && t.m23 == 0 && t.m24 == 0
+            && t.m31 == 0 && t.m32 == 0 && t.m33 == 1 && t.m34 == 0 && t.m44 == 1
+    }
+
     static func scaleAxis(_ a: CATransform3D, _ b: CATransform3D) -> (path: String, from: CGFloat)? {
-        func plain(_ t: CATransform3D) -> Bool {
-            t.m12 == 0 && t.m13 == 0 && t.m14 == 0 && t.m21 == 0 && t.m23 == 0 && t.m24 == 0 && t.m31 == 0 && t.m32 == 0 && t.m33 == 1 && t.m34 == 0 && t.m44 == 1
-        }
-        guard plain(a), plain(b), a.m41 == b.m41, a.m42 == b.m42, a.m43 == b.m43 else { return nil }
+        guard isAxisAligned(a), isAxisAligned(b), a.m41 == b.m41, a.m42 == b.m42, a.m43 == b.m43 else { return nil }
         if a.m22 == b.m22, a.m11 != b.m11 { return ("transform.scale.x", a.m11) }
         if a.m11 == b.m11, a.m22 != b.m22 { return ("transform.scale.y", a.m22) }
         return nil
@@ -155,6 +159,81 @@ final class LoomTransformAction: NSObject, CAAction {
         } else {
             layer.add(curve.animation(keyPath: event, from: NSValue(caTransform3D: from)), forKey: event)
         }
+    }
+}
+
+extension Renderer {
+    func visualFrameInRoot(_ layer: CALayer) -> CGRect {
+        guard let shown = layer.presentation() else { return modelFrameInRoot(layer) }
+        return shown.convert(shown.bounds, to: root.presentation() ?? root)
+    }
+
+    func modelFrameInRoot(_ layer: CALayer) -> CGRect {
+        layer.convert(layer.bounds, to: root)
+    }
+
+    func zoomPreEligible(_ e: Element, layer l: LoomLayer, animated: Bool, created: Bool, still: Bool) -> Bool {
+        guard animated, !created, !still, zoomGroup == nil, e.layoutParent?.isLazyGrid == true,
+              !e.children.isEmpty || l.sublayers?.isEmpty == false, l.pressTransform == nil, l.keyframes == nil else { return false }
+        let style = e.style
+        guard case .null = style.rotation3D, case .null = style.transform else { return false }
+        return style.rotation == 0 && style.scale == 1 && style.scaleX == 1 && style.scaleY == 1 && style.offsetX == 0 && style.offsetY == 0
+    }
+
+    func zoomEligible(_ layer: LoomLayer, oldVisual: CGRect, newSize: CGSize) -> Bool {
+        let t = (layer.presentation() ?? layer).transform
+        return LoomLayer.isAxisAligned(t) && t.m11 > 0 && t.m22 > 0 && LoomUniformScale.isUniform(from: LoomSize(oldVisual.size), to: LoomSize(newSize))
+    }
+
+    func withoutLayerActions(_ body: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body()
+        CATransaction.commit()
+    }
+
+    private func clearGeometryAnimations(_ layer: CALayer) {
+        layer.removeAnimation(forKey: "position")
+        layer.removeAnimation(forKey: "bounds")
+        layer.removeAnimation(forKey: "bounds.size")
+        layer.removeAnimation(forKey: "bounds.origin")
+    }
+
+    func applyZoomFlip(_ layer: LoomLayer, from oldVisual: CGRect, to newFrame: CGRect, curve: LoomCurve, anchor: CGPoint, compensateRadius: Bool) {
+        let shown = layer.presentation() ?? layer
+        let axis = CGPoint(x: shown.transform.m11, y: shown.transform.m12)
+        guard let motion = LoomZoomMotion(from: oldVisual, to: newFrame, anchor: anchor, presentedAxis: axis,
+                                          presentedRadius: shown.cornerRadius, targetRadius: compensateRadius ? layer.modelCornerRadius : nil) else { return }
+        let start = CATransform3DMakeAffineTransform(motion.transform.cgAffineTransform)
+        let end = layer.transform
+        withoutLayerActions {
+            self.clearGeometryAnimations(layer)
+            layer.removeAnimation(forKey: "transform")
+            layer.transform = end
+        }
+        if !CATransform3DEqualToTransform(start, end) {
+            layer.add(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: start), to: NSValue(caTransform3D: end)), forKey: "transform")
+            layer.mayMove = true
+        }
+        guard let radius = motion.radius else { return }
+        withoutLayerActions {
+            layer.removeAnimation(forKey: "cornerRadius")
+            layer.cornerRadius = radius.to
+        }
+        if radius.animated {
+            layer.add(curve.animation(keyPath: "cornerRadius", from: NSNumber(value: Double(radius.from)), to: NSNumber(value: Double(radius.to))), forKey: "cornerRadius")
+        }
+    }
+
+    func settleZoomDescendant(_ layer: LoomLayer, oldVisual: CGRect?, host: CALayer, curve: LoomCurve?, created: Bool) {
+        withoutLayerActions { self.clearGeometryAnimations(layer) }
+        guard let group = zoomGroup, let oldVisual, !created, let curve,
+              let start = group.descendantStart(from: oldVisual, to: modelFrameInRoot(layer)) else {
+            withoutLayerActions { layer.removeAnimation(forKey: "transform") }
+            return
+        }
+        let local = root.convert(start, to: layer.superlayer ?? host)
+        applyZoomFlip(layer, from: local, to: layer.frame, curve: curve, anchor: layer.anchorPoint, compensateRadius: layer.modelCornerRadius > 0)
     }
 }
 
