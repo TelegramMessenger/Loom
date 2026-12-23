@@ -436,7 +436,7 @@ extension LayoutEngine {
                 for rc in views {
                     let sz = size(rc, col == nil ? headerProposal : cellProposal)
                     let h = col == nil || views.count > 1 ? sz.height : gridCellHeight(rc, sz.height, g)
-                    let r = CGRect(x: x, y: y, width: rc.storedStyle.width == nil ? w : min(sz.width, w), height: h)
+                    let r = CGRect(x: x, y: y, width: LayoutEngine.fillsColumn(rc) ? w : min(sz.width, w), height: h)
                     if !LayoutEngine.settled(rc, r) { self.place(rc, r) }
                     y += sz.height
                 }
@@ -472,7 +472,7 @@ extension LayoutEngine {
                 for j in k..<end {
                     let sz = size(cells[j], proposal)
                     let c = cells[j]
-                    let w = c.storedStyle.width == nil ? g.cellWidth : min(sz.width, g.cellWidth)
+                    let w = LayoutEngine.fillsColumn(c) ? g.cellWidth : min(sz.width, g.cellWidth)
                     self.place(c, CGRect(x: origin.x + g.x(column: j - k), y: origin.y + y, width: w, height: gridCellHeight(c, sz.height, g)))
                 }
             }
