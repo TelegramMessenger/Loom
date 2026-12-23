@@ -158,6 +158,7 @@ class LoomLayer: LoomMotionLayer {
     final var themeBits: ThemeBits = []
     final var animating = false
     final var geometryOnly = false
+    final var shapedCorners = false
     final var animatesFromModel = false
     final var declaresMove = false
     final var surface: LoomSurface?

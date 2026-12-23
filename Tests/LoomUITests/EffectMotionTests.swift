@@ -164,4 +164,52 @@ final class EffectMotionTests: XCTestCase {
         let back = try XCTUnwrap(fill.animation(forKey: "path") as? CABasicAnimation)
         XCTAssertEqual(try width(back.fromValue), 90, accuracy: 0.5)
     }
+
+    func testABoxKeepsItsFillWhenItsCornersBecomeEqual() throws {
+        let view = try render("Rect().fill(\"#0000ff\").border(\"#000000\", 2).cornerRadius(18).cornerRadius(bottomLeading: on ? 18 : 4).frame(width: 80, height: 40)")
+        let box = try layer(view)
+        XCTAssertNotNil(box.sublayers?.first { $0 is LoomBoxFillLayer })
+        turn(view)
+        XCTAssertTrue(box.sublayers?.isEmpty ?? true)
+        XCTAssertEqual(box.backgroundColor?.components, [0, 0, 1, 1])
+        if let colour = box.animation(forKey: "backgroundColor") as? CABasicAnimation {
+            let start = try XCTUnwrap(colour.fromValue, "the background starts from nothing and blinks")
+            XCTAssertEqual((start as! CGColor).components, [0, 0, 1, 1])
+        }
+        XCTAssertNil(box.animation(forKey: "cornerRadius"), "the corners start from square ones")
+        XCTAssertNil(box.animation(forKey: "borderWidth"), "the border grows from nothing")
+    }
+
+    func testCornersThatBecomeEqualStayRound() throws {
+        for content in ["ZStack { Rect().fill(\"red\").frame(width: 160, height: 40) }.clip()", "Rect().border(\"#000000\", 2)", "Rect().gradient(colors: [\"red\", \"blue\"])"] {
+            for corners in ["cornerRadius(bottomLeading: on ? 18 : 4)", "corners(on ? nil : [\"bottomLeading\": 4])"] {
+                let view = try render("\(content).cornerRadius(18).\(corners).frame(width: 80, height: 40)", onScreen: true)
+                let box = try layer(view)
+                XCTAssertEqual(box.cornerRadius, 0)
+                turn(view)
+                for part in [box] + Renderer.gradientLayers(box) {
+                    XCTAssertEqual(part.cornerRadius, 18, "\(content).\(corners)")
+                    XCTAssertNil(part.animation(forKey: "cornerRadius"), "\(content).\(corners): the corners start from square ones")
+                }
+            }
+        }
+    }
+
+    func testABoxKeepsItsOutlineWhenItsCornersBecomeUnequal() throws {
+        let view = try render("Rect().fill(on ? \"#ff0000\" : \"#0000ff\").border(\"#000000\", 2).cornerRadius(18).cornerRadius(bottomLeading: on ? 4 : 18).frame(width: on ? 140 : 60, height: 40)", onScreen: true)
+        let box = try layer(view)
+        XCTAssertNotNil(box.presentation())
+        turn(view)
+        XCTAssertNil(box.animation(forKey: "backgroundColor"), "the old background shows behind the new corners")
+        XCTAssertNil(box.animation(forKey: "borderWidth"), "the old border shows behind the new one")
+        let fill = try XCTUnwrap(box.sublayers?.first { $0 is LoomBoxFillLayer } as? LoomBoxFillLayer)
+        let border = try XCTUnwrap(box.sublayers?.first { $0 is LoomBorderLayer } as? LoomBorderLayer)
+        for (shape, width) in [(fill, 60), (border, 58)] as [(CAShapeLayer, CGFloat)] {
+            let growth = try XCTUnwrap(shape.animation(forKey: "path") as? CABasicAnimation, "\(type(of: shape)) starts from the old outline")
+            let start = growth.fromValue as! CGPath
+            XCTAssertEqual(start.boundingBoxOfPath.width, width, accuracy: 0.01)
+            XCTAssertFalse(start.contains(CGPoint(x: 3, y: 37)), "the old corner is round")
+        }
+        XCTAssertEqual(((fill.animation(forKey: "fillColor") as? CABasicAnimation)?.fromValue as! CGColor?)?.components, [0, 0, 1, 1])
+    }
 }
