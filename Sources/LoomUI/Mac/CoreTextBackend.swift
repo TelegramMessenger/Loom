@@ -421,6 +421,45 @@ extension TextSystem {
     }
 }
 
+extension PickerEmojiRaster {
+    private static let verifiedFont: CTFont? = {
+        let line = LoomCoreTextBackend.line("😀", font: .systemFont(ofSize: 26))
+        guard let run = (CTLineGetGlyphRuns(line) as? [CTRun])?.first,
+              let font = loomRunFont(run) else { return nil }
+        guard CTFontCopyPostScriptName(font) as String == ".AppleColorEmojiUI",
+              CTFontCopyName(font, kCTFontVersionNameKey) as String? == "22.0d3e2",
+              CTFontGetGlyphCount(font) == 3844 else { return nil }
+        return font
+    }()
+
+    final class Run {
+        let font: CTFont
+        let glyphs: [CGGlyph]
+        let positions: [CGPoint]
+
+        init?(_ line: CTLine) {
+            guard let verifiedFont else { return nil }
+            let runs = CTLineGetGlyphRuns(line) as NSArray
+            guard runs.count == 1 else { return nil }
+            let run = runs[0] as! CTRun
+            let count = CTRunGetGlyphCount(run)
+            guard PickerEmojiPlan.glyphCounts.contains(count), CTRunGetTextMatrix(run).isIdentity,
+                  let font = loomRunFont(run), CFEqual(font, verifiedFont) else { return nil }
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            let range = CFRange(location: 0, length: count)
+            CTRunGetGlyphs(run, range, &glyphs)
+            CTRunGetPositions(run, range, &positions)
+            guard PickerEmojiPlan.accepts(glyphs: glyphs, positions: positions) else { return nil }
+            self.font = font
+            self.glyphs = glyphs
+            self.positions = positions
+        }
+
+        func draw(in ctx: CGContext) { CTFontDrawGlyphs(font, glyphs, positions, glyphs.count, ctx) }
+    }
+}
+
 enum LoomSpanShaper {
     struct Attributed {
         let text: NSAttributedString
