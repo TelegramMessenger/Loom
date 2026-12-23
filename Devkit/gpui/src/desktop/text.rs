@@ -665,6 +665,18 @@ fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
 }
 
 fn placed(text: &str, start: usize, rtl: bool, mut layout: Arc<LineLayout>, styles: Vec<(usize, Style)>) -> Segment {
+    if rtl && text.ends_with(char::is_whitespace) {
+        let start = text.trim_end().len();
+        let spaces = layout.runs.iter().flat_map(|run| run.glyphs.iter()).filter(|g| g.index >= start);
+        let left = spaces.map(|g| g.position.x).fold(px(0.), Pixels::min);
+        if left < px(0.) {
+            let mut runs = layout.runs.clone();
+            for run in &mut runs {
+                run.glyphs.translate(0, -left);
+            }
+            layout = Arc::new(LineLayout { runs, ..*layout });
+        }
+    }
     if styles[0].1.kern != 0. {
         layout = Arc::new(spaced(&layout, text, px(styles[0].1.kern)));
     }
@@ -2086,7 +2098,7 @@ mod tests {
         assert_eq!(line.row, row);
     }
 
-    fn shaped(glyphs: &[(usize, f32)], width: f32, len: usize, kern: f32, rtl: bool) -> Line {
+    fn test_layout(glyphs: &[(usize, f32)], width: f32, len: usize) -> LineLayout {
         let runs = vec![gpui::ShapedRun {
             font_id: gpui::FontId(0),
             glyphs: gpui::ShapedGlyphs::from_vec(
@@ -2096,7 +2108,11 @@ mod tests {
                     .collect(),
             ),
         }];
-        let layout = spaced(&LineLayout { font_size: px(10.), width: px(width), ascent: px(8.), descent: px(2.), runs, len }, "", px(kern));
+        LineLayout { font_size: px(10.), width: px(width), ascent: px(8.), descent: px(2.), runs, len }
+    }
+
+    fn shaped(glyphs: &[(usize, f32)], width: f32, len: usize, kern: f32, rtl: bool) -> Line {
+        let layout = spaced(&test_layout(glyphs, width, len), "", px(kern));
         let style = Style {
             font: font("test"),
             size: 10.,
@@ -2223,6 +2239,28 @@ mod tests {
             let line = Shaper::new(&system, text, &[Span { range: 0..text.len(), style: style(400., 0.) }]).shape(0..text.len());
             assert_eq!((line.index(-1.), line.index(line.width + 1.)), (left, right), "{text}");
         }
+    }
+
+    #[test]
+    fn right_to_left_spaces_before_zero_are_inside_the_measured_width() {
+        let text = "שלום   ";
+        let glyphs = [(10, -11.36), (9, -7.57), (8, -3.79), (6, 0.), (4, 9.42), (2, 12.85), (0, 20.30)];
+        let layout = Arc::new(test_layout(&glyphs, 42.46, text.len()));
+        for kern in [0., 1.5] {
+            let segment = placed(text, 0, true, layout.clone(), vec![(text.len(), style(400., kern))]);
+            let line = Line::new(Row { range: 0..text.len(), cut: None }, segment.width, vec![segment]);
+            for byte in "שלום".len()..=text.len() {
+                assert_eq!(line.index(line.x(byte)), byte);
+            }
+            let advance: f32 = line.glyphs().iter().map(|(_, width)| width).sum();
+            assert!((advance - line.width).abs() < 0.01);
+            assert!((line.width - 42.46 - kern * 7.).abs() < 0.01);
+            assert!((line.x(8) - 11.36 - kern * 3.).abs() < 0.01);
+        }
+        assert_eq!(layout.runs[0].glyphs[0].position.x, px(-11.36));
+        let normalized = Arc::new(test_layout(&[(2, 0.), (0, 4.)], 14., 3));
+        let segment = placed("א ", 0, true, normalized.clone(), vec![(3, style(400., 0.))]);
+        assert!(Arc::ptr_eq(&normalized, segment.layout.as_ref().unwrap()));
     }
 
     #[test]
