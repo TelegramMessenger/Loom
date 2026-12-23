@@ -1,7 +1,6 @@
 import Foundation
 import LoomCore
 
-/// The document behind a view that shows one piece of attributed text with links.
 enum LoomAttributedTextDocument {
     enum Slot {
         static let content = "content"
@@ -10,7 +9,6 @@ enum LoomAttributedTextDocument {
     }
 
     static let linkEvent = "attributedTextLink"
-    /// Room around the text for ink that leaves its line box.
     static let inkInset = CGSize(width: 2, height: 3)
 
     static let document = Document(
@@ -27,12 +25,10 @@ enum LoomAttributedTextDocument {
         handlers: [Handler(name: "link", parameters: 1, action: 0)]
     )
 
-    /// The frame of the document in a view of the size of the text.
     static func frame(in bounds: CGRect) -> CGRect {
         bounds.insetBy(dx: -inkInset.width, dy: -inkInset.height)
     }
 
-    /// The link an event of the document is about.
     static func link(event: String, arguments: [Value], count: Int) -> Int? {
         guard event == linkEvent, case let .string(target)? = arguments.first, let index = Int(target), (0 ..< count).contains(index) else { return nil }
         return index
@@ -40,9 +36,7 @@ enum LoomAttributedTextDocument {
 
     static func hasLinks(isHandled: Bool, count: Int) -> Bool { isHandled && count > 0 }
 
-    /// Text whose links work has the role of its kind. Other text is left to its owner.
     static func role(hasLinks: Bool) -> Value { .string(hasLinks ? "" : "none") }
 
-    /// Fonts are smoothed only where a point is one pixel.
     static func smoothing(scale: CGFloat) -> Value { .bool(scale == 1) }
 }
