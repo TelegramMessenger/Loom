@@ -27,7 +27,7 @@ final class PortableLoomViewTests: XCTestCase {
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
-        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomPixelImage(width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, pixels: [UInt8](repeating: 0, count: Int(scale) * 4)) }
+        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
     private static let source = """

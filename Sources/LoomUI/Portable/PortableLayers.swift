@@ -92,7 +92,14 @@ open class SimpleLayer: LoomHostLayer {
         }
     }
 
-    public var picture: LoomPixelImage? { contents as? LoomPixelImage }
+    public var picture: LoomPixelImage? {
+        #if canImport(CoreGraphics)
+        guard let contents, CFGetTypeID(contents as CFTypeRef) == LoomPixelImage.typeID else { return nil }
+        return (contents as! LoomPixelImage)
+        #else
+        contents as? LoomPixelImage
+        #endif
+    }
 
     public var pictureFrame: CGRect? {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: bounds.size) }
