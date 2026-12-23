@@ -6,9 +6,9 @@ use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
     num::NonZeroU32,
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, PoisonError, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zbus::{Connection, Message, MessageStream, connection::Builder, fdo::DBusProxy, message::Type, zvariant::Value};
 
@@ -21,7 +21,10 @@ const BODY_LIMIT: usize = 64 << 10;
 
 type Changed = extern "C" fn(u64, bool, bool, f64);
 
-static WATCH: Mutex<Option<AbortHandle>> = Mutex::new(None);
+const FIRST_RETRY: Duration = Duration::from_millis(250);
+const MAX_RETRY: Duration = Duration::from_secs(30);
+
+static WATCH: Mutex<Option<(AbortHandle, mpsc::Sender<()>)>> = Mutex::new(None);
 
 fn reading(message: &Message) -> Option<(bool, f64)> {
     let body = message.body();
@@ -77,7 +80,11 @@ async fn observe(id: u64, changed: Changed) -> zbus::Result<()> {
     bus.add_match_rule(rule.as_str().try_into()?).await?;
     let rule = format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'");
     bus.add_match_rule(rule.as_str().try_into()?).await?;
-    let mut owner = bus.get_name_owner(SERVICE.try_into()?).await.map(|name| name.to_string()).unwrap_or_default();
+    let mut owner = match bus.get_name_owner(SERVICE.try_into()?).await {
+        Ok(name) => name.to_string(),
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
     let mut pending = Some(request(&connection).await?);
     while let Some(message) = messages.next().await {
         let message = message?;
@@ -94,7 +101,10 @@ async fn observe(id: u64, changed: Changed) -> zbus::Result<()> {
             continue;
         }
         match message.message_type() {
-            Type::Signal if device_changed(&message) => pending = Some(request(&connection).await?),
+            Type::Signal if device_changed(&message) => {
+                changed(id, false, false, 0.);
+                pending = Some(request(&connection).await?);
+            }
             Type::MethodReturn if pending.is_some() && pending == header.reply_serial() => {
                 pending = None;
                 if let Some((present, level)) = reading(&message) {
@@ -110,19 +120,34 @@ async fn observe(id: u64, changed: Changed) -> zbus::Result<()> {
 #[ffi_export]
 pub fn loom_power_observe(id: u64, changed: extern "C" fn(u64, bool, bool, f64)) {
     let (handle, registration) = AbortHandle::new_pair();
-    if let Some(previous) = WATCH.lock().unwrap_or_else(PoisonError::into_inner).replace(handle) {
+    let (stop, stopped) = mpsc::channel();
+    if let Some((previous, _)) = WATCH.lock().unwrap_or_else(PoisonError::into_inner).replace((handle, stop)) {
         previous.abort();
     }
     _ = thread::Builder::new().name("loom-power".into()).spawn(move || {
-        if zbus::block_on(Abortable::new(observe(id, changed), registration)).is_ok() {
+        let attempts = futures::stream::repeat(()).then(|()| observe(id, changed));
+        let mut attempts = std::pin::pin!(Abortable::new(attempts, registration));
+        let mut delay = FIRST_RETRY;
+        loop {
+            let start = Instant::now();
+            if zbus::block_on(attempts.next()).is_none() {
+                break;
+            }
             changed(id, false, false, 0.);
+            if start.elapsed() >= MAX_RETRY {
+                delay = FIRST_RETRY;
+            }
+            if stopped.recv_timeout(delay) != Err(mpsc::RecvTimeoutError::Timeout) {
+                break;
+            }
+            delay = (delay * 2).min(MAX_RETRY);
         }
     });
 }
 
 #[ffi_export]
 pub fn loom_power_stop() {
-    if let Some(handle) = WATCH.lock().unwrap_or_else(PoisonError::into_inner).take() {
+    if let Some((handle, _)) = WATCH.lock().unwrap_or_else(PoisonError::into_inner).take() {
         handle.abort();
     }
 }

@@ -27,17 +27,28 @@ final class PowerTests: XCTestCase {
             XCTAssertEqual(events, expected)
         }
         try check("change", [42, 15])
+        try check("change", [42, 15])
         try check("remove", [42, 15, nil])
         try step("hold")
+        let queue = DispatchQueue(label: "power test")
+        var secondEvents: [Int?] = []
+        let second = power.observeBattery(on: queue) { battery in secondEvents.append(battery.percent) }
+        defer { second.cancel() }
+        XCTAssertEqual(queue.sync { secondEvents }, [])
         try step("stop")
-        try check("restart", [42, 15, nil, 60])
+        received = expectation(description: "restart")
+        received.expectedFulfillmentCount = 2
+        try step("restart")
+        wait(for: [received], timeout: 5)
+        XCTAssertEqual(queue.sync { secondEvents }, [60])
+        XCTAssertEqual(events, [42, 15, nil, 60])
+        second.cancel()
         try step("late")
         try check("change", [42, 15, nil, 60, 15])
 
         observation.cancel()
         try step("silent")
-        HostMainQueue.wake = {}
-        let queue = DispatchQueue(label: "power test")
+        received = expectation(description: "wake after resubscribing")
         let fresh = expectation(description: "new subscription reads the current level")
         let next = power.observeBattery(on: queue) { battery in
             dispatchPrecondition(condition: .onQueue(queue))
@@ -45,7 +56,7 @@ final class PowerTests: XCTestCase {
             fresh.fulfill()
         }
         defer { next.cancel() }
-        wait(for: [fresh], timeout: 5)
+        wait(for: [fresh, received], timeout: 5)
         XCTAssertEqual(events, [42, 15, nil, 60, 15])
     }
 
