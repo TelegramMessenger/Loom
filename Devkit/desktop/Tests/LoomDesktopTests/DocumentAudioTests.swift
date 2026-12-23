@@ -161,6 +161,16 @@ final class DocumentAudioTests: XCTestCase {
         XCTAssertEqual(screen.absoluteFrame(horn).minY, 50)
     }
 
+    func testAMovedViewIsHeardWhereItIsSeen() throws {
+        let screen = try show("""
+        ZStack { Rect().frame(width: 20, height: 20).id("horn").sound("builtin:hum", loop: true).offset(x: 40, y: 10) }.frame(width: 200, height: 100)
+        """)
+        let horn = try XCTUnwrap(screen.element(withId: "horn"))
+        let seen = screen.window(horn).bounds(CGRect(origin: .zero, size: horn.frame.size))
+        XCTAssertEqual(seen.midX, 140)
+        XCTAssertEqual(screen.sound?.session.position?(horn), SIMD3(Float(seen.midX), Float(seen.midY), 0))
+    }
+
     func testASilentDocumentHasNoSession() throws {
         XCTAssertNil(try show("Text(\"Quiet\")").sound)
     }

@@ -18,7 +18,9 @@ extension Screen: LoomAudioHost {
         return Desktop.screen === root
     }
 
-    func absoluteFrame(_ element: Element) -> CGRect { window(element).bounds(CGRect(origin: .zero, size: element.frame.size)) }
+    func absoluteFrame(_ element: Element) -> CGRect {
+        window(element).bounds(CGRect(origin: .zero, size: element.frame.size)).offsetBy(dx: -element.style.offsetX, dy: -element.style.offsetY)
+    }
 
     func element(withId id: String) -> Element? {
         var found: Element?
