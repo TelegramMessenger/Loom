@@ -313,26 +313,31 @@ public final class LoomNavigationStage: NSView {
     }
 
     public func setPageFrame(_ frame: NSRect, for page: NSView, animated: Bool) {
-        guard page.frame != frame else { return }
-        guard animated, let layer = page.layer else {
-            page.layer?.removeAnimation(forKey: "loom.header.position")
-            page.layer?.removeAnimation(forKey: "loom.header.bounds")
-            page.frame = frame
+        let layer = page.layer
+        switch LoomPageFrameChange.step(from: page.frame, to: frame, animated: animated, hasLayer: layer != nil) {
+        case .keep:
             return
+        case .place:
+            layer?.removeAnimation(forKey: "loom.header.position")
+            layer?.removeAnimation(forKey: "loom.header.bounds")
+            page.frame = frame
+        case .animate:
+            guard let layer else { return }
+            let presentation = layer.presentation() ?? layer
+            let y = presentation.position.y
+            let bounds = presentation.bounds
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            page.frame = frame
+            let change = LoomPageFrameChange(shownY: y, shownBounds: bounds, placedY: layer.position.y, placedBounds: layer.bounds)
+            if let y = change.slidesFrom {
+                Self.animate(layer, key: "loom.header.position", keyPath: "position.y", from: y, to: layer.position.y, duration: Self.headerMotion.duration, curve: nil, timing: Self.headerMotion.timing)
+            }
+            if let bounds = change.growsFrom {
+                Self.animate(layer, key: "loom.header.bounds", keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds), duration: Self.headerMotion.duration, curve: nil, timing: Self.headerMotion.timing)
+            }
+            CATransaction.commit()
         }
-        let presentation = layer.presentation() ?? layer
-        let y = presentation.position.y
-        let bounds = presentation.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        page.frame = frame
-        if y != layer.position.y {
-            Self.animate(layer, key: "loom.header.position", keyPath: "position.y", from: y, to: layer.position.y, duration: Self.headerMotion.duration, curve: nil, timing: Self.headerMotion.timing)
-        }
-        if bounds.size != layer.bounds.size {
-            Self.animate(layer, key: "loom.header.bounds", keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds), duration: Self.headerMotion.duration, curve: nil, timing: Self.headerMotion.timing)
-        }
-        CATransaction.commit()
     }
 
     public static let directionDidChange = Notification.Name("LoomNavigationStageDirectionDidChange")
@@ -417,19 +422,19 @@ public final class LoomNavigationStage: NSView {
 
 extension LoomSwipeTracker {
     public init?(_ event: NSEvent, inverted: Bool) {
-        guard event.type == .scrollWheel, event.phase == .began, Self.begins(scrollingDeltaX: event.scrollingDeltaX, scrollingDeltaY: event.scrollingDeltaY) else { return nil }
-        self.init(fingerDelta: Self.fingerDelta(scrollingDeltaX: event.scrollingDeltaX, inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft), at: event.timestamp)
+        guard let scroll = Scroll(event) else { return nil }
+        self.init(scroll, inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft)
     }
 
     public func advanced(by event: NSEvent?, inverted: Bool, width: CGFloat, flings: Bool) -> Self? {
-        guard let event, event.type == .scrollWheel else { return aborted }
-        if event.phase == .ended || event.phase == .cancelled {
-            return ending(width: width, at: event.timestamp, cancelled: event.phase == .cancelled, flings: flings)
-        }
-        guard event.phase == .changed else { return nil }
-        var result = self
-        result.track(fingerDelta: Self.fingerDelta(scrollingDeltaX: event.scrollingDeltaX, inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft), at: event.timestamp)
-        return result
+        advanced(by: event.flatMap(Scroll.init), inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft, width: width, flings: flings)
+    }
+}
+
+extension LoomSwipeTracker.Scroll {
+    init?(_ event: NSEvent) {
+        guard event.type == .scrollWheel else { return nil }
+        self.init(phase: LoomEventPhase(rawValue: event.phase.rawValue), deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: event.timestamp)
     }
 }
 
@@ -500,17 +505,16 @@ extension LoomNavigationStage {
     }
 
     public func transition(isPush: Bool, incoming: LoomPage, outgoing: LoomPage, plan: LoomTransitionPlan, motion: LoomPageMotion, interactive: Bool, commit: () -> Void, updateHeaders: () -> Void, outgoingFinished: @escaping (Bool) -> Void, incomingFinished: @escaping (Bool) -> Void) {
-        if !interactive {
-            incoming.backdrop.layer?.opacity = isPush ? 0 : 1
-            outgoing.backdrop.layer?.opacity = 1
-        }
+        let staging = LoomTransitionStaging(isPush: isPush, interactive: interactive, duration: motion.duration)
+        if let opacity = staging.incomingBackdrop { incoming.backdrop.layer?.opacity = opacity }
+        if let opacity = staging.outgoingBackdrop { outgoing.backdrop.layer?.opacity = opacity }
         commit()
 
         let incomingUnderlay = incoming.opaque ? nil : underlay(in: incoming.view)
         let outgoingUnderlay = outgoing.opaque ? nil : underlay(in: outgoing.view)
 
-        let parkBeforeAttach = isPush && incoming.view.superview == nil
-        if parkBeforeAttach {
+        let parksBeforeAttach = staging.parksBeforeAttach(isAttached: incoming.view.superview != nil)
+        if parksBeforeAttach {
             place(incoming.view, at: plan.incomingFrom)
         }
         let reveal = prepareTransition(to: incoming.view, from: outgoing.view, isPush: isPush, updateHeaders: updateHeaders)
@@ -521,12 +525,13 @@ extension LoomNavigationStage {
             CATransaction.commit()
         }
         place(outgoing.view, at: plan.outgoingFrom)
-        if !parkBeforeAttach {
+        if !parksBeforeAttach {
             place(incoming.view, at: plan.incomingFrom)
         }
 
-        if isPush {
-            Self.fade(incoming.backdrop, to: 1, duration: motion.duration / 3, animated: true, curve: nil, timing: motion.timing)
+        let fade = staging.fade
+        if fade.page == .incoming {
+            Self.fade(incoming.backdrop, to: fade.opacity, duration: fade.duration, animated: true, curve: nil, timing: motion.timing)
         }
         slide(outgoing.view, to: plan.outgoingTo, duration: motion.duration, timing: motion.timing, completion: { [weak outgoingUnderlay] finished in
             outgoingUnderlay?.removeFromSuperlayer()
@@ -536,8 +541,8 @@ extension LoomNavigationStage {
             incomingUnderlay?.removeFromSuperlayer()
             incomingFinished(finished)
         })
-        if !isPush {
-            Self.fade(outgoing.backdrop, to: 0, duration: motion.duration / 3, animated: true, curve: nil, timing: motion.timing)
+        if fade.page == .outgoing {
+            Self.fade(outgoing.backdrop, to: fade.opacity, duration: fade.duration, animated: true, curve: nil, timing: motion.timing)
         }
     }
 }
