@@ -42,6 +42,8 @@ final class GPUILayerContents {
         return Surface(value: surface)
     }
 
+    var imageSize: CGSize? { (value as? NSImage)?.size }
+
     init?(_ shown: CALayer, model: CALayer) {
         guard var value = shown.contents as AnyObject? else { return nil }
         if shown !== model, CFGetTypeID(value) != CGImage.typeID, let own = model.contents as AnyObject? { value = own }
@@ -58,6 +60,25 @@ final class GPUILayerContents {
         gravity = LoomGravity(shown.contentsGravity)
         scale = shown.contentsScale
     }
+
+    func render(in context: CGContext, size: CGSize) {
+        let canvas = CALayer()
+        canvas.bounds = CGRect(origin: .zero, size: size)
+        canvas.contents = value
+        canvas.render(in: context)
+    }
+}
+
+extension CALayer {
+    var mirrorSource: String {
+        let name = String(describing: type(of: self))
+        guard name == "CALayer" || name == "LoomLayer", let parent = superlayer else { return name }
+        return name + "<" + String(describing: type(of: parent))
+    }
+}
+
+extension GPUIMirrorResources {
+    func picture(_ image: CGImage, in layer: CALayer) -> Shown? { picture(image, from: layer.mirrorSource) }
 }
 
 struct GPUILayerDrawing {

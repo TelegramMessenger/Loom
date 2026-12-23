@@ -1,5 +1,7 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
+import Foundation
+import LoomCore
+import LoomGeometry
 
 struct GPUIPictureWork: Equatable {
     var count = 0
@@ -9,7 +11,7 @@ struct GPUIPictureWork: Equatable {
     mutating func add(_ size: Int, since started: Double) {
         count += 1
         bytes += size
-        seconds += CACurrentMediaTime() - started
+        seconds += LoomHostClock.now - started
     }
 }
 
@@ -47,7 +49,7 @@ final class GPUIMirrorResources {
         var looped = false
         var pixels: Data?
         var preparedAs: Key?
-        weak var waveform: CALayer?
+        weak var waveform: AnyObject?
         var draws: Int?
 
         init(owner: AnyObject?, size: CGSize, opaque: Bool) {
@@ -297,12 +299,12 @@ final class GPUIMirrorResources {
     func beginFrame() { frame += 1 }
 
     func contents(_ contents: GPUILayerContents, of state: GPUILayerState) -> Shown? {
-        guard let image = contents.image else { return raster(contents, of: state.layer) }
+        guard let image = contents.image else { return raster(contents, of: state) }
         var shown = state.shownImage.flatMap(installed), pending = state.pendingImage.flatMap(installed)
         if let ended = pending, !ended.converting { (shown, pending) = (ended, nil) }
         if shown?.owner === image {
             pending = nil
-        } else if let entry = entry(for: image, of: state.layer, makes: pending == nil || image.width * image.height <= asynchronousPixels) {
+        } else if let entry = entry(for: image, from: state.layer.mirrorSource, makes: pending == nil || image.width * image.height <= asynchronousPixels) {
             if let shown, shown !== entry, let first = shown.firstFrame, frame - first < Self.quickFrames { entry.animates = true }
             if entry.converting { pending = entry } else { (shown, pending) = (entry, nil) }
         }
@@ -313,7 +315,7 @@ final class GPUIMirrorResources {
         return shown.flatMap(self.shown)
     }
 
-    func picture(_ image: CGImage, in layer: CALayer) -> Shown? { entry(for: image, of: layer, makes: true).flatMap(shown) }
+    func picture(_ image: CGImage, from source: @autoclosure () -> String) -> Shown? { entry(for: image, from: source(), makes: true).flatMap(shown) }
 
     func keep(_ item: GPUIItem) {
         switch item {
@@ -358,13 +360,7 @@ final class GPUIMirrorResources {
         }
     }
 
-    private func source(_ layer: CALayer) -> String {
-        let name = String(describing: type(of: layer))
-        guard name == "CALayer" || name == "LoomLayer", let parent = layer.superlayer else { return name }
-        return name + "<" + String(describing: type(of: parent))
-    }
-
-    private func entry(for image: CGImage, of layer: CALayer, makes: Bool) -> Entry? {
+    private func entry(for image: CGImage, from source: @autoclosure () -> String, makes: Bool) -> Entry? {
         let key = Key.of(image)
         if let entry = known(key, image) {
             entry.lastFrame = frame
@@ -382,7 +378,7 @@ final class GPUIMirrorResources {
         guard makes, let entry = makeEntry(image, as: key) else { return nil }
         images[key] = entry
         entry.firstFrame = frame
-        if GPUIFrameLog.enabled { fallbacks[source(layer), default: 0] += 1 }
+        if GPUIFrameLog.enabled { fallbacks[source(), default: 0] += 1 }
         convertLater(entry, image, as: key)
         return entry
     }
@@ -458,11 +454,13 @@ final class GPUIMirrorResources {
         return Shown(resource: entry.resource, size: entry.size, opaque: entry.opaque)
     }
 
-    private func raster(_ contents: GPUILayerContents, of layer: CALayer) -> Shown? {
+    private func raster(_ contents: GPUILayerContents, of state: GPUILayerState) -> Shown? {
+        let layer = state.layer
         let object = contents.value, key = Key.object(ObjectIdentifier(object))
         let surface = contents.surface
         let known = known(key, object)
-        let redrawsInPlace = surface == nil && !(object is NSImage)
+        let imageSize = contents.imageSize
+        let redrawsInPlace = surface == nil && imageSize == nil
         let isNew = redrawsInPlace && !contents.isRastered
         let generation = surface?.generation ?? (known?.resource.generation ?? 0) + (isNew || known == nil ? 1 : 0)
         contents.isRastered = true
@@ -470,8 +468,8 @@ final class GPUIMirrorResources {
             known.lastFrame = frame
             return shown(known)
         }
-        let started = CACurrentMediaTime()
-        let points = surface?.pixels ?? (object as? NSImage)?.size ?? layer.bounds.size
+        let started = LoomHostClock.now
+        let points = surface?.pixels ?? imageSize ?? layer.bounds.size
         guard let raster = GPUIRasterSize(readback: points, scale: surface == nil ? layer.contentsScale : 1) else { return nil }
         let width = raster.width, height = raster.height
         let size = CGSize(width: width, height: height)
@@ -480,11 +478,8 @@ final class GPUIMirrorResources {
             known.lastFrame = frame
             return shown(known)
         }
-        let canvas = CALayer()
-        canvas.bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        canvas.contents = object
         guard let context = Self.context(width, height) else { return nil }
-        canvas.render(in: context)
+        contents.render(in: context, size: size)
         guard let data = context.makeImage()?.dataProvider?.data as Data? else { return nil }
         work.readbacks.add(data.count, since: started)
         let entry = known ?? Entry(owner: object, size: size, opaque: false)
@@ -557,7 +552,7 @@ final class GPUIMirrorResources {
         if frame % Self.gatheredFrames == 0 { startAhead() }
         if !needed.isEmpty { needed = Batch() }
         if !conversions.isEmpty {
-            let started = CACurrentMediaTime()
+            let started = LoomHostClock.now
             for job in conversions.reversed() { job.run() }
             var converted = 0
             for job in conversions {
