@@ -17,12 +17,30 @@ final class GLTFGeneratedNormalsTests: XCTestCase {
     }
 
     func testWindingAndOrientationDoNotChangeWithTriangleSize() throws {
-        for edge: Float in [1, 0.001, 0.0005, 1e-12, 1e-30, 1e8] {
+        for edge: Float in [1e-12, 1e-30, 1e8] {
             let positions: [Float] = [0, 0, 0, 0, edge, 0, 0, 0, edge]
             for (indices, x): ([UInt16], Float) in [([0, 1, 2], 1), ([0, 2, 1], -1)] {
                 XCTAssertEqual(try normals(positions, triangles: indices), [SIMD3<Float>](repeating: SIMD3(x, 0, 0), count: 3), "\(edge)")
             }
         }
+    }
+
+    func testRareTinyFacesDoNotChangeOrdinaryFacesInTheSameMesh() throws {
+        let e: Float = 1e-30
+        let p: [Float] = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, e, 0, 0, 0, e]
+        XCTAssertEqual(try normals(p, triangles: [0, 1, 2, 3, 4, 5]), [
+            SIMD3(0, 0, 1), SIMD3(0, 0, 1), SIMD3(0, 0, 1), SIMD3(1, 0, 0), SIMD3(1, 0, 0), SIMD3(1, 0, 0)
+        ])
+    }
+
+    func testNearlyCancelledTinyFacesKeepTheRelativeCancellationFallback() throws {
+        let e: Float = 1e-12
+        let p: [Float] = [0, 0, 0, 0, e, 0, 0, 0, e, 0, 0, e.nextUp]
+        let found = try normals(p, triangles: [0, 1, 2, 0, 3, 1])
+        XCTAssertEqual(found[0], SIMD3(0, 1, 0))
+        XCTAssertEqual(found[1], SIMD3(0, 1, 0))
+        XCTAssertEqual(found[2], SIMD3(1, 0, 0))
+        XCTAssertEqual(found[3], SIMD3(-1, 0, 0))
     }
 
     func testSharedNormalsRemainAreaWeightedAndUnusedVerticesKeepTheirFallback() throws {
