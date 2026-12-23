@@ -1414,7 +1414,11 @@ pub mod tests {
     fn a_picture_is_faded_as_it_is_painted() {
         use crate::desktop::blend::capture::{near, shot};
 
-        reset();
+        let clear = || {
+            let _guard = exclusive();
+            reset();
+        };
+        clear();
         let shot = shot("faded-picture", 40., || {
             let paint = |x: f32, opacity: f32, tint: u32| {
                 assert!(loom_image_paint(1, 0., x, 0., 10., 40., x, 0., 10., 40., 0., 0., 0., 0., tint, opacity));
@@ -1433,7 +1437,7 @@ pub mod tests {
         for (x, color) in [(5., 0xc86432), (15., 0x643219), (25., 0x008000), (35., 0x000000)] {
             near(&shot, x, 20., color, 2).unwrap();
         }
-        reset();
+        clear();
     }
 
     #[test]
