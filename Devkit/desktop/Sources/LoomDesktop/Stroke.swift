@@ -53,14 +53,7 @@ private struct StrokeEdge {
 extension VectorContent {
     func steps(_ node: VectorNode, stroke: Value, _ visit: (VectorVerb, VectorStepPoints) -> Void) {
         if stroke.isNull { return steps(node, visit) }
-        let start, end: Double
-        if case let .record(fields) = stroke {
-            start = max(0, min(1, fields["start"]?.asDouble ?? 0))
-            end = max(0, min(1, fields["end"]?.asDouble ?? fields["value"]?.asDouble ?? 1))
-        } else {
-            start = 0
-            end = max(0, min(1, stroke.asDouble ?? 1))
-        }
+        let trim = StrokeTrim(stroke), start = trim.start, end = trim.end
         guard start < end else { return }
         if start == 0 && end == 1 { return steps(node, visit) }
 

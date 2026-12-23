@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 
 struct VectorStepPoints: RandomAccessCollection {
     let scalars: ArraySlice<Float>
@@ -13,12 +14,14 @@ struct VectorStepPoints: RandomAccessCollection {
     }
 }
 
-extension VectorContent {
-    func affine(_ index: Int32) -> Affine {
-        let i = Int(index) * 6
-        guard index >= 0, i + 6 <= transforms.count else { return Affine() }
-        return Affine(a: Double(transforms[i]), b: Double(transforms[i + 1]), c: Double(transforms[i + 2]), d: Double(transforms[i + 3]), tx: Double(transforms[i + 4]), ty: Double(transforms[i + 5]))
+extension Affine {
+    init(_ t: CGAffineTransform) {
+        self.init(a: Double(t.a), b: Double(t.b), c: Double(t.c), d: Double(t.d), tx: Double(t.tx), ty: Double(t.ty))
     }
+}
+
+extension VectorContent {
+    func affine(_ index: Int32) -> Affine { Affine(transform(index)) }
 
     func steps(_ n: VectorNode, _ visit: (VectorVerb, VectorStepPoints) -> Void) {
         var p = Int(n.pointStart)
@@ -46,19 +49,6 @@ extension VectorContent {
         guard let x, let y else { return nil }
         return CGRect(x: x.0, y: y.0, width: x.1 - x.0, height: y.1 - y.0)
     }
-
-    func fit(_ size: CGSize) -> Affine {
-        let v = viewBox.map { Double($0) }
-        guard v.count == 4, v[2] > 0, v[3] > 0 else {
-            guard width > 0, height > 0 else { return Affine() }
-            return .scale(Double(size.width) / Double(width), Double(size.height) / Double(height))
-        }
-        let sx = Double(size.width) / v[2], sy = Double(size.height) / v[3]
-        guard align > 0 else { return Affine.translation(-v[0], -v[1]).then(.scale(sx, sy)) }
-        let k = slice ? max(sx, sy) : min(sx, sy)
-        let column = Double((align - 1) % 3) / 2, row = Double((align - 1) / 3) / 2
-        return Affine.translation(-v[0], -v[1]).then(.scale(k, k)).then(.translation((Double(size.width) - v[2] * k) * column, (Double(size.height) - v[3] * k) * row))
-    }
 }
 
 extension Canvas {
@@ -83,7 +73,7 @@ extension Canvas {
         guard rect.width > 0, rect.height > 0 else { return }
         let c = v.content
         var inner = self
-        inner.t = c.fit(rect.size).then(.translation(Double(rect.minX), Double(rect.minY))).then(t)
+        inner.t = Affine(c.fit(rect.size)).then(.translation(Double(rect.minX), Double(rect.minY))).then(t)
         inner.nodes(c, 0, c.nodes.count, current, tint)
     }
 
