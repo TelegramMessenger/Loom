@@ -1,6 +1,5 @@
 #if canImport(AppKit)
 import AppKit
-import CoreText
 
 public typealias LoomFont = CTFont
 
