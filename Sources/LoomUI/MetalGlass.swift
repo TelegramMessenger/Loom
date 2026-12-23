@@ -1566,23 +1566,15 @@ final class LoomMetalGlassPipelines {
         if let t = scene.tint, !stage(frag("tint_frag"), MetalGlassTintPacker.pack(t, gamma: gamma, offscreen8: true)) { return false }
         if let f = scene.contentFill, !stage(frag("tint_frag"), MetalGlassTintPacker.pack(f, gamma: gamma)) { return false }
         if let f = scene.foreground, let (tex, rect) = content {
-            var fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: tex.width, height: tex.height)
-            fp[18] = Float(rect.minX + plan.canvas.minX)
-            fp[19] = Float(rect.minY + plan.canvas.minY)
-            fp[20] = Float(rect.width)
-            fp[21] = Float(rect.height)
+            let fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: tex.width, height: tex.height,
+                                                     content: rect.offsetBy(dx: plan.canvas.minX, dy: plan.canvas.minY))
             if !stage("foreground_frag_sdf", fp, blend: true, source: tex) { return false }
         } else if let f = scene.foreground {
-            var fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: RW, height: RH)
-            if let a = foregroundAspect, a > 0 {
-                fp[0] = Float(scene.scale / (a * Double(RH)))
-                fp[3] = Float(scene.scale * a / Double(RW))
-            }
+            let fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: RW, height: RH, aspect: foregroundAspect)
             if !open() || !stage(frag("foreground_frag"), fp, blend: true) || !close() { return false }
         }
         if let beforeRim, !beforeRim(cb) { return false }
-        if scene.renderOptions.drawRim, let rim = scene.rim, rim.opacity > 0,
-           !open() || !stage(frag("rim_frag"), MetalGlassRimPacker.pack(rim, gamma: gamma)) || !close() { return false }
+        if let rim = scene.rimValues(), !open() || !stage(frag("rim_frag"), rim) || !close() { return false }
         return true
     }
 
@@ -1632,20 +1624,14 @@ final class LoomMetalGlassPipelines {
         }
         guard into("glass_frag", nil, pyr), controlPass(cb, out, "gc_group_frag", canvas: canvas, params: [Float(o)], texture: off) else { return false }
         if let f = scene.foreground {
-            var fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: RW, height: RH)
-            if let a = foregroundAspect, a > 0 {
-                fp[0] = Float(scene.scale / (a * Double(RH)))
-                fp[3] = Float(scene.scale * a / Double(RW))
-            }
+            let fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: RW, height: RH, aspect: foregroundAspect)
             guard let snap = snapshot(cb, out, role: "snapshot"), into("foreground_frag", fp, snap),
                   overPass(cb, out, "gc_over_p_frag", canvas: canvas, params: [Float(o)], texture: off) else { return false }
         }
         if let beforeRim, !beforeRim(cb) { return false }
-        if scene.renderOptions.drawRim, var rim = scene.rim, rim.opacity > 0 {
-            rim.opacity *= o
+        if let rp = scene.rimValues(opacity: o) {
             guard let snap = snapshot(cb, out, role: "snapshot"), let state = pipeline("canvas_vert", "rim_frag", out.pixelFormat, blend: false),
                   let enc = pass(cb, target: out, load: true) else { return false }
-            let rp = MetalGlassRimPacker.pack(rim, gamma: scene.renderOptions.targetGamma)
             enc.setRenderPipelineState(state)
             enc.setVertexBytes(u, length: u.count * 4, index: 1)
             enc.setFragmentBytes(u, length: u.count * 4, index: 1)

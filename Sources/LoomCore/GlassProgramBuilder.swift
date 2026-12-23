@@ -487,12 +487,9 @@ public final class GlassProgramBuilder {
         }
         if let f = scene.foreground, let content = g.content {
             guard content.rgba.count == content.width * content.height * 4, content.width > 0, content.height > 0 else { return fail() }
-            var v = MetalGlassForegroundPacker.pack(f, scale: scale, width: content.width, height: content.height)
             let r = plan.rootRect(content.rect)
-            v[18] = Float(r[0])
-            v[19] = Float(r[1])
-            v[20] = Float(r[2])
-            v[21] = Float(r[3])
+            let v = MetalGlassForegroundPacker.pack(f, scale: scale, width: content.width, height: content.height,
+                                                    content: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
             let picture = pixels(content.width, content.height, .rgba8Unorm, content.rgba)
             draw(.controls, .foregroundFrag, controlBindings(.image(picture), uniforms: u, values: v, params: controlParameters(), field: sdf), .frame,
                  blend: .sourceOver, area: area)
@@ -504,24 +501,17 @@ public final class GlassProgramBuilder {
             }
         }
         guard extra() else { return fail() }
-        if scene.renderOptions.drawRim, let rim = scene.rim, rim.opacity > 0 {
+        if let rim = scene.rimValues() {
             mixed(area, opacity: g.opacity) {
-                draw(.overlay, .rimFrag, glassBindings(.frame, u, MetalGlassRimPacker.pack(rim, gamma: gamma), sdf), .frame, area: area)
+                draw(.overlay, .rimFrag, glassBindings(.frame, u, rim, sdf), .frame, area: area)
             }
         }
         return true
     }
 
     private func foregroundValues(_ f: MetalGlassForeground, plan: MetalGlassPlan, aspect: Double?) -> [Float] {
-        let scale = plan.root.scale
-        let w = plan.rootPixels[0], h = plan.rootPixels[1]
-        var v = MetalGlassForegroundPacker.pack(f, scale: scale, width: w, height: h)
-        if let a = aspect, a > 0 {
-            v[0] = Float(scale / (a * Double(h)))
-            v[3] = Float(scale * a / Double(w))
-        }
-        v += [Float(frame.originPixels[0]), Float(frame.originPixels[1])]
-        return v
+        MetalGlassForegroundPacker.pack(f, scale: plan.root.scale, width: plan.rootPixels[0], height: plan.rootPixels[1], aspect: aspect)
+            + [Float(frame.originPixels[0]), Float(frame.originPixels[1])]
     }
 
     private func group(_ g: GlassProgramGlass, area: GlassProgramBox, opacity o: Double, extra: () -> Bool) -> Bool {
@@ -538,9 +528,7 @@ public final class GlassProgramBuilder {
             composite(off, area, opacity: o, hardware: true)
         }
         guard extra() else { return fail() }
-        if scene.renderOptions.drawRim, var rim = scene.rim, rim.opacity > 0 {
-            rim.opacity *= o
-            let values = MetalGlassRimPacker.pack(rim, gamma: scene.renderOptions.targetGamma)
+        if let values = scene.rimValues(opacity: o) {
             draw(.overlay, .rimFrag, glassBindings(.frame, uniforms(plan), values, nil), .frame, area: area)
         }
         return true
