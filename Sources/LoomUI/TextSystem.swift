@@ -1310,7 +1310,7 @@ public final class TextSystem: TextMeasurer {
     private let lock = NSLock()
     private var warmedCount = 0
     private var fonts: [FontSpec: (LoomFont, LoomCoreTextBackend.Style, CGFloat, CGFloat)] = [:]
-    private var plainEllipses: [ObjectIdentifier: CTLine] = [:]
+    private var plainEllipses: [ObjectIdentifier: (font: LoomFont, line: CTLine)] = [:]
     private var cacheCount = 0
     var cacheLimit = 4000
     private var cacheUnits = 0
@@ -1363,11 +1363,11 @@ public final class TextSystem: TextMeasurer {
             lock.lock()
             let cached = plainEllipses[id]
             lock.unlock()
-            if let cached { return cached }
+            if let cached, cached.font === font { return cached.line }
             let line = attributes.truncationToken
             lock.lock()
             if plainEllipses.count >= 64 { plainEllipses.removeAll(keepingCapacity: true) }
-            plainEllipses[id] = line
+            plainEllipses[id] = (font, line)
             lock.unlock()
             return line
         }
@@ -2261,7 +2261,7 @@ public final class TextSystem: TextMeasurer {
         }
         if usesNativeFont, k.lineLimit == 1, k.align == .start, k.truncation != TextKey.clip, !k.text.isEmpty,
            k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline, !k.text.contains(where: \.isNewline) {
-            var sourceLine = ideal?.lines.first
+            var sourceLine = ideal.flatMap { $0.key.text.utf8.elementsEqual(k.text.utf8) ? $0.lines.first : nil }
             if needShapeIdeal {
                 let box = shapeNativeSingleLine(k, width: .greatestFiniteMagnitude, theme: theme, base: base, attrs: attrs, sourceLine: sourceLine)
                 shapedCount += 1

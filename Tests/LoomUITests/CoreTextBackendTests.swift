@@ -623,4 +623,18 @@ final class PreparedTextSharingTests: XCTestCase {
         XCTAssertGreaterThan(metrics.baseline, 0)
         XCTAssertLessThanOrEqual(metrics.baseline, metrics.height)
     }
+
+    func testPrepareKeepsTheRequestedUnicodeIndices() throws {
+        var theme = LoomTheme.light
+        theme.nativeFonts["nativeCaption"] = NSFont.systemFont(ofSize: 13)
+        let system = TextSystem(theme: theme)
+        system.sharedBoxes = nil
+        var key = TextKey(text: "Caf\u{e9} with friends", font: FontSpec(style: "nativeCaption"), lineLimit: 1, align: .start, strike: false, underline: false)
+        let natural = system.box(for: key)
+        defer { withExtendedLifetime(natural) {} }
+        key.text = "Cafe\u{301} with friends"
+        system.prepare([(key: key, widths: [44])])
+        let source = try XCTUnwrap(system.cachedBox(key, width: 44)?.truncationSource)
+        XCTAssertEqual(CTLineGetStringRange(source).length, key.text.utf16.count)
+    }
 }
