@@ -54,7 +54,7 @@ extension VectorContent {
     }
 
     private func overlaps(_ index: Int, at t: Affine) -> Bool {
-        var areas: [CGRect] = []
+        var areas = VectorPaintAreas()
         func visit(_ index: Int, _ t: Affine) -> Bool {
             let n = nodes[index]
             if n.group {
@@ -69,9 +69,7 @@ extension VectorContent {
             if !n.fill.isNone, n.isStroked { return true }
             let reach = n.isStroked ? Double(n.strokeWidth) * t.magnitude * max(n.join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
             let area = pathBounds(n, at: t).insetBy(dx: -reach, dy: -reach)
-            if areas.contains(where: area.intersects) { return true }
-            areas.append(area)
-            return false
+            return areas.insert(area)
         }
         return visit(index, t)
     }
