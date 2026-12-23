@@ -1,4 +1,5 @@
 import LoomCore
+import QuartzCore
 
 final class LoomGradientLayer: CAGradientLayer {
     var applied: Value = .null
