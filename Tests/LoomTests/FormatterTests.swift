@@ -116,6 +116,50 @@ final class FormatterTests: XCTestCase {
         XCTAssertEqual(LoomFormatter.format("on a { x =\n1 } on b {\ny = 2\n}"), "on a { x =\n        1 } on b {\n    y = 2\n}")
     }
 
+    func testBlockCommentsMoveAsAWhole() {
+        let source = """
+        VStack {
+          /*
+          HStack {
+              Text("old")
+                  .bold()
+
+
+              Text("older")
+          }
+          */
+          Text("new") /* first
+                         second */
+          Text("newest") /*
+        Text("outdented")
+              */
+        }
+        """
+        let expected = """
+        VStack {
+            /*
+            HStack {
+                Text("old")
+                    .bold()
+
+
+                Text("older")
+            }
+            */
+            Text("new") /* first
+                           second */
+            Text("newest") /*
+        Text("outdented")
+              */
+        }
+        """
+        for ending in ["\n", "\r\n"] {
+            let formatted = LoomFormatter.format(source.replacingOccurrences(of: "\n", with: ending))
+            XCTAssertEqual(formatted, expected.replacingOccurrences(of: "\n", with: ending))
+            XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+        }
+    }
+
     func testFormattingPreservesOrdinaryMultilineStringValues() throws {
         let source = #"""
         VStack {

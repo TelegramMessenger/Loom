@@ -8,12 +8,16 @@ public enum LoomFormatter {
     }
 
     package static func format(_ source: String, indent: String = "    ", trackingLine: Int) -> (text: String, line: Int) {
-        let tokens = LoomSyntax.lexed(source).tokens
-        let verbatim = tokens.compactMap { token -> Range<Int>? in
-            guard case .string = token.kind else { return nil }
-            return token.loc.offset..<token.end
+        let (tokens, comments) = LoomSyntax.lexed(source)
+        var verbatim = comments.map { (range: $0.0..<$0.1, isComment: true) }
+        for token in tokens {
+            guard case .string = token.kind else { continue }
+            verbatim.append((token.loc.offset..<token.end, false))
         }
+        verbatim.sort { $0.range.lowerBound < $1.range.lowerBound }
         var verbatimIndex = 0
+        var enteredIndex = -1
+        var movedIndent = (from: "", to: "")
         var tokenIndex = 0
         var level = 0
         var statementLevel = 0
@@ -49,21 +53,33 @@ public enum LoomFormatter {
             let length = raw.utf16.count
             let lineEnd = location + length
             let nextLocation = lineEnd + ending.utf16.count
-            while verbatimIndex < verbatim.count, verbatim[verbatimIndex].upperBound <= location {
+            while verbatimIndex < verbatim.count, verbatim[verbatimIndex].range.upperBound <= location {
                 verbatimIndex += 1
             }
-            if verbatimIndex < verbatim.count, location > verbatim[verbatimIndex].lowerBound {
+            if verbatimIndex < verbatim.count, location > verbatim[verbatimIndex].range.lowerBound {
                 blank = 0
-                out.append((raw, ending))
+                if enteredIndex != verbatimIndex {
+                    enteredIndex = verbatimIndex
+                    let (range, isComment) = verbatim[verbatimIndex]
+                    var position = location
+                    let inside = lines[index...].prefix { line in
+                        defer { position += line.utf16.count + 1 }
+                        return position < range.upperBound
+                    }
+                    let movesAsAWhole = isComment && inside.allSatisfy { $0.hasPrefix(movedIndent.from) || $0.allSatisfy(\.isWhitespace) }
+                    if !movesAsAWhole { movedIndent = ("", "") }
+                }
+                let moves = raw.hasPrefix(movedIndent.from) && !raw.allSatisfy(\.isWhitespace)
+                out.append((moves ? movedIndent.to + raw.dropFirst(movedIndent.from.count) : raw, ending))
                 passTokens(until: lineEnd)
                 location = nextLocation
                 continue
             }
-            while verbatimIndex < verbatim.count, verbatim[verbatimIndex].upperBound <= lineEnd {
+            while verbatimIndex < verbatim.count, verbatim[verbatimIndex].range.upperBound <= lineEnd {
                 verbatimIndex += 1
             }
-            let opensMultilineString = verbatimIndex < verbatim.count && verbatim[verbatimIndex].lowerBound < lineEnd
-            let trimmed = opensMultilineString ? String(raw.drop(while: \.isWhitespace)) : raw.trimmingCharacters(in: .whitespaces)
+            let opensVerbatim = verbatimIndex < verbatim.count && verbatim[verbatimIndex].range.lowerBound < lineEnd
+            let trimmed = opensVerbatim ? String(raw.drop(while: \.isWhitespace)) : raw.trimmingCharacters(in: .whitespaces)
             level = open.last.map { $0.level + 1 } ?? 0
             statementLevel = level
             if tokenIndex < tokens.count {
@@ -82,7 +98,9 @@ public enum LoomFormatter {
                 if blank <= 1 { out.append(("", ending)) }
             } else {
                 blank = 0
-                out.append((String(repeating: indent, count: level) + trimmed, ending))
+                let leading = String(repeating: indent, count: level)
+                if opensVerbatim { movedIndent = (String(raw.prefix(while: \.isWhitespace)), leading) }
+                out.append((leading + trimmed, ending))
             }
             passTokens(until: lineEnd)
             location = nextLocation
