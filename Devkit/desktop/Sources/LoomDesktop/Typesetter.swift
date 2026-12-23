@@ -29,6 +29,7 @@ final class TextBlock {
     let descent: Double
     private let indent: Double
     private let bounds: [Range<Int>]
+    private let rightToLeft: [Bool]
     var stamp = 0
 
     fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper) {
@@ -101,6 +102,7 @@ final class TextBlock {
         }
         id = loom_text_end()
         self.bounds = bounds
+        rightToLeft = key.natural ? flow.lines.map(\.flowsRightToLeft) : []
         self.size = size
         lines = bounds.count
         baselines = bounds.indices.map { Double(grid.baseline($0)) }
@@ -118,6 +120,7 @@ final class TextBlock {
     func lead(_ line: Int, width: Double, align: Align) -> Double {
         guard widths.indices.contains(line) else { return 0 }
         let start = line == 0 ? indent : 0
+        if rightToLeft.indices.contains(line), rightToLeft[line] { return max(start, Double(size.width) - widths[line]) }
         switch align {
         case .center: return start + max(0, ((width - start - widths[line]) / 2).rounded())
         case .end: return max(start, width - widths[line])
@@ -171,6 +174,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var lineHeight: Double?
         var base: Face?
         var editing = false
+        var natural = false
     }
 
     struct Content {
@@ -306,7 +310,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
         let s = e.style
         return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: Truncation(s.truncation),
-                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base))
+                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment))
     }
 
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
