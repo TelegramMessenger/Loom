@@ -2917,7 +2917,7 @@ public struct Style: Hashable {
     mutating func applyFont(_ key: PropKey, _ v: Value) {
         switch key {
         case .font:
-            if let size = v.asDouble, v.asString == nil { font.size = Style.fontSize(size) } else { font.style = v.text }
+            if let size = v.asDouble, v.asString == nil { font.size = Style.fontSize(size) } else { font.style = v == .null ? nil : v.text }
         case .fontSize: font.size = v.asDouble.flatMap { Style.fontSize($0) }
         case .fontWeight: font.weight = v == .null ? nil : v.text
         case .fontDesign: font.design = FontSpec.designCode(v)
