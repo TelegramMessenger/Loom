@@ -217,14 +217,14 @@ public final class Element {
     }
     public var contentInsetTop: CGFloat {
         get {
-            if case let .record(r) = storedStyle.contentInsets, let top = r["top"]?.asDouble { return CGFloat(top) }
+            if case let .record(r) = storedStyle.contentInsets, let top = r["top"].flatMap(Style.finite) { return top }
             return scroll?.insetTop ?? 0
         }
         set { scrollState.insetTop = newValue }
     }
     public var contentInsetBottom: CGFloat {
         get {
-            if case let .record(r) = storedStyle.contentInsets, let bottom = r["bottom"]?.asDouble { return CGFloat(bottom) }
+            if case let .record(r) = storedStyle.contentInsets, let bottom = r["bottom"].flatMap(Style.finite) { return bottom }
             return scroll?.insetBottom ?? 0
         }
         set { scrollState.insetBottom = newValue }
@@ -235,7 +235,7 @@ public final class Element {
     }
     public var styleScrollerInsets: (top: CGFloat, bottom: CGFloat)? {
         guard case let .record(r) = storedStyle.scrollerInsets else { return nil }
-        return (CGFloat(r["top"]?.asDouble ?? 0), CGFloat(r["bottom"]?.asDouble ?? 0))
+        return (r["top"].flatMap(Style.finite) ?? 0, r["bottom"].flatMap(Style.finite) ?? 0)
     }
     public var anchorsBottom: Bool { kind == .scroll && style.anchor.asString == "bottom" }
     public var sticksToBottom: Bool {

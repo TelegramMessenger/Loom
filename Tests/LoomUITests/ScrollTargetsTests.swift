@@ -249,4 +249,28 @@ final class ScrollTargetsTests: XCTestCase {
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "a1"))).minY, 50, accuracy: 0.5)
         XCTAssertEqual(a.scrollOffset.y, 10 * 40, accuracy: 0.5)
     }
+
+    func testInsetsThatAreNotFiniteAreIgnored() throws {
+        let view = try makeView("""
+        state inset = 40
+        ScrollView { VStack(spacing: 0) { for r in range(20) key r { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("r\\(r)") } } }
+            .contentInsets(top: inset, bottom: inset).scrollerInsets(top: inset, bottom: inset).id("s")
+        on grow(undefined) {
+            let huge = pow(10, 300) * pow(10, 300)
+            inset = undefined ? huge - huge : huge
+        }
+        """)
+        let scroll = try XCTUnwrap(view.scrollElement(id: "s"))
+        for undefined in [false, true] {
+            view.handle("grow", [.bool(undefined)])
+            _ = view.runtime.flush()
+            XCTAssertEqual(scroll.contentInsetTop, 0)
+            XCTAssertEqual(scroll.contentInsetBottom, 0)
+            XCTAssertEqual(scroll.styleScrollerInsets?.top, 0)
+            XCTAssertEqual(scroll.styleScrollerInsets?.bottom, 0)
+            view.update(force: true)
+            XCTAssertEqual(scroll.contentSize.height, 800)
+        }
+    }
+
 }
