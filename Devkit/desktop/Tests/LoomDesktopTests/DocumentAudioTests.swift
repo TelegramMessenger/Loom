@@ -56,6 +56,25 @@ final class DocumentAudioTests: XCTestCase {
         XCTAssertTrue(device.isRendering)
     }
 
+    func testTheNewRowIsHeardWhenTwoKeysArriveBetweenFrames() throws {
+        let screen = try show("""
+        state typed = 0
+        VStack {
+            KeyEntry(text: "12.5", selection: [4, 4]).id("entry").frame(width: 100, height: 40).onChange { typed = typed + 1 }
+            for row in [typed] key row { Text("Row").sound("builtin:blip") }
+        }
+        """)
+        XCTAssertTrue(screen.focus(on: "entry"))
+        screen.frame(size, scale: 1, time: 0.1)
+        let sound = try XCTUnwrap(screen.sound), before = sound.session.stats.plays
+        for frame in 1...10 {
+            screen.key("left", modifiers: 0)
+            screen.key("left", modifiers: 0)
+            screen.frame(size, scale: 1, time: 0.1 + Double(frame) * 0.1)
+        }
+        XCTAssertEqual(sound.session.stats.plays, before + 10)
+    }
+
     func testALoopFollowsState() throws {
         let screen = try show("""
         state on = false
