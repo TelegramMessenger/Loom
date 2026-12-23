@@ -447,6 +447,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         if e.kind.isTransparent { return hitChildren(e, p, match) }
+        if look.oneSided, Turn(e).facesAway { return nil }
         let frame = e.frame, local: CGPoint
         if painter.swipes.swipe(e) != nil || look.moves(e) {
             guard let back = painter.pose(e).inverse else { return nil }

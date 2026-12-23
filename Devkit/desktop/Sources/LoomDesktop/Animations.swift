@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 protocol Blended: Equatable {
     func blended(_ to: Self, _ t: Double) -> Self
@@ -37,8 +38,20 @@ extension Radii: Blended {
     }
 }
 
+extension LoomRotation3D: Blended {
+    func blended(_ to: LoomRotation3D, _ t: Double) -> LoomRotation3D {
+        var out = to
+        for axis in 0..<3 {
+            out.degrees[axis] = to.degrees[axis] - (to.degrees[axis] - degrees[axis]).remainder(dividingBy: 360) * (1 - t)
+        }
+        out.depth = (isZero ? to.depth : depth).blended(to.isZero ? depth : to.depth, t)
+        return out
+    }
+}
+
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
+    var spin = LoomRotation3D()
     let anchor: CGPoint, inset: Insets
 
     init(_ e: Element) {
@@ -48,6 +61,7 @@ struct Turn: Blended {
         angle = Double(s.rotation)
         x = Double(s.offsetX)
         y = Double(s.offsetY)
+        if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
         anchor = s.transformAnchor
         switch e.kind {
         case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
@@ -62,15 +76,20 @@ struct Turn: Blended {
         out.angle = angle + (to.angle - angle).remainder(dividingBy: 360) * t
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
+        if spin != to.spin { out.spin = spin.blended(to.spin, t) }
         return out
     }
 
+    var facesAway: Bool { !spin.isZero && spin.transform.facesAway }
+
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 else { return place }
-        let w = Double(inset.leading + max(0, frame.width - inset.horizontal) * anchor.x)
-        let h = Double(inset.top + max(0, frame.height - inset.vertical) * anchor.y)
-        return Affine.translation(-w, -h).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
+        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
+        let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
+        let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
+        var pose = Affine.translation(-w, -h)
+        if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
+        return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
 

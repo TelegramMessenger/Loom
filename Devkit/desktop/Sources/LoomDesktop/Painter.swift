@@ -227,6 +227,7 @@ final class Painter {
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
+        if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
         c.alpha *= shown?.opacity ?? look.opacity
         let tilt = tilts.tilt(e, palette, type.generation)
         if let tilt {
@@ -417,6 +418,7 @@ final class Painter {
                     collect(child)
                 } else {
                     let shown = animated(child)
+                    if look.oneSided, (shown?.turn ?? Turn(child)).facesAway { return true }
                     let frame = shown?.frame ?? child.frame
                     let rect = (shown?.turn.pose(frame) ?? Self.pose(child)).bounds(CGRect(origin: .zero, size: frame.size))
                     let radius = shown?.radii.clamped(frame.size) ?? look.radii(child, frame.size)

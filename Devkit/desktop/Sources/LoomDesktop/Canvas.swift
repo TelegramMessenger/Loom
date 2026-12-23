@@ -417,10 +417,11 @@ struct Canvas {
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
-        let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
+        let ink = (tint ?? .clear).packed, rise = (block.ascent - block.descent) / 2
         for line in 0..<block.lines {
-            let p = t.apply(x + block.lead(line, width: width, align: align), y + block.baselines[line])
-            loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
+            let p = t.line(x + block.lead(line, width: width, align: align), y + block.baselines[line], width: block.widths[line], rise: rise)
+            guard p.scale > 0 else { continue }
+            loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), Float(p.scale), Float(alpha), tint != nil, ink)
         }
     }
 
