@@ -29,7 +29,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     let document: Document
     let options: Options?
-    private let state: [String: Value]
+    private var state: [String: Value]
     private let libraries: LoomLibraries
     let rightToLeft: Bool
     let trust = LoomTrust.app
@@ -164,6 +164,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var opened: ((String) -> Void)?
     #if os(Linux) || os(Windows)
     private(set) lazy var physicsSimulation = makePhysics()
+    private(set) lazy var gamePictures = physicsSimulation.map { GamePictures($0, images) }
     private var syncedBodies: BodySyncStamp?
     private var secretInputs: [String: DesktopSecretInput] = [:]
     private var refreshingInputs = false
@@ -380,11 +381,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func open() -> LoomLayoutSession {
         #if os(Linux) || os(Windows)
-        if LoomPhysicsSimulation.hasContainer(document) { Loom2D.registerFunctions() }
+        if LoomPhysicsSimulation.applies(to: document) { Loom2D.registerFunctions() }
         #endif
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
-        let installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
+        var installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
+        #if os(Linux) || os(Windows)
+        if let scenes { installed = scenes.install(in: installed) }
+        #endif
         func makeSession() -> LoomLayoutSession {
             LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: trust, visibleRowsOnly: true,
                               imageSizes: { images.size($0) })
@@ -398,6 +402,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.delegate = self
         made.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
         SystemDisplay.adopt(made.runtime, given: state)
+        if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
+            self.state = [:]
+        }
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         painter.follow(made)
@@ -496,6 +503,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             root = runtime.hasPendingChanges ? layout(in: size) : runtime.root
         }
         for _ in 0..<4 {
+            #if os(Linux) || os(Windows)
+            scenes?.pendingLayout = true
+            #endif
             let appeared = session.runAppearanceHandlers(), cleared = clearQueries(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
             guard appeared || cleared || measured else { break }
             root = layout(in: size)
@@ -570,13 +580,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         nested = [:]
         #if os(Linux) || os(Windows)
         if let physics = physicsSimulation {
-            let stamp = BodySyncStamp(changes: runtime.changeCount, moves: session.engine.moveCount, rows: session.rowGeneration)
+            let stamp = BodySyncStamp(changes: runtime.changeCount, moves: session.engine.moveCount, rows: session.rowGeneration, scale: scale)
             if stamp != syncedBodies {
                 syncedBodies = stamp
                 physics.sync()
             }
             physics.followScrolls()
             painter.bodies = physics
+            if let gamePictures { painter.game = { [unowned self] in gamePictures.paint($0, $1, $2, turn: painter.turn, visible: $3) } }
         }
         #endif
         painter.settleToggles()
@@ -616,6 +627,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if os(Linux) || os(Windows)
         sound?.didRender()
         scenes?.finish(turn: painter.turn)
+        gamePictures?.finish(turn: painter.turn)
         #endif
         for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
@@ -720,7 +732,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let inside = x >= 0 && y >= 0 && x < frame.size.width.native && y < frame.size.height.native
         if !inside && (leaf || look.bounded) { return nil }
         if !leaf, e.kind != .scene3D {
-            let within = e.kind.isScroll ? CGPoint(x: x + e.scrollOffset.x.native, y: y + e.scrollOffset.y.native) : local
+            let content = e.kind.isScroll ? CGPoint(x: x + e.scrollOffset.x.native, y: y + e.scrollOffset.y.native) : local
+            let within = painter.bodies?.camera(of: e)?.inverse?.apply(content) ?? content
             if painter.childrenReach(within, in: e, look), let found = hitChildren(e, within, match) { return found }
         }
         guard inside else { return nil }
@@ -1121,6 +1134,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let reorder = painter.reorder, gesture?.active != true else { return }
         if !reorder.drag.isActive { guard reorder.startsLift(at: p), liftRow(reorder) else { return } }
         guard reorder.drag.phase == .dragging else { return }
+        guard reorder.reconcile(in: self) else {
+            painter.reorder = nil
+            loom_host_redraw()
+            return
+        }
         autoscroll(reorder, p)
         reorder.follow(p, at: clock.now)
         reorder.moveHole(under: p, in: self, at: clock.now)
@@ -1155,7 +1173,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func landRow() {
         guard let reorder = painter.reorder else { return }
         painter.reorder = nil
-        if reorder.drag.hasMoved { runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole) }
+        if reorder.drag.hasMoved, reorder.reconcile(in: self) {
+            runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole)
+        }
         loom_host_redraw()
     }
 
@@ -2446,8 +2466,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func window(_ e: Element) -> Affine {
         var pose = painter.pose(e), child = e
         while let x = child.parent {
-            pose = pose.pinned(child, in: x)
-            if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
+            pose = pose.pinned(child, in: x).inside(x, painter.bodies)
             if !x.kind.isTransparent { pose = pose.then(painter.pose(x)) }
             child = x
         }
@@ -3493,11 +3512,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func accessNodes() -> [Access.Node] {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
-        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
+        let current = focused ?? painter.field?.element ?? painter.timeEntry?.element
+        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
-        if let focused {
-            let own = nodes.indices.filter { nodes[$0].element === focused && nodes[$0].link == nil }
-            if let index = own.first(where: { nodes[$0].on == true }) ?? own.first { nodes[index].focused = true }
+        if !nodes.contains(where: \.focused), let current {
+            for e in sequence(first: current, next: \.parent) {
+                let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil }
+                guard let index = own.first(where: { nodes[$0].on == true }) ?? own.first else { continue }
+                nodes[index].focused = true
+                break
+            }
         }
         return nodes
     }

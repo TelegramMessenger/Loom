@@ -63,6 +63,7 @@ final class Painter {
     private var window = CGRect.zero
     private(set) var screen = CGSize.zero
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
+    let portableFills: PortableFills
     var hovered: Element?
     var focusRing: (() -> KeyboardFocus.Ring?)?
     var overlays: ((Canvas) -> Double?)?
@@ -116,6 +117,7 @@ final class Painter {
     let tabs: TabGroup?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
+    var game: ((Element, Canvas, CGRect, Area) -> Bool)?
     private(set) var wake: Double?
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
@@ -170,6 +172,7 @@ final class Painter {
         repeats = uses([.replicate])
         headers = LoomHeaderPins(document)
         transitions = Transitions(document)
+        portableFills = PortableFills(document)
     }
 
     func again(_ seconds: Double) {
@@ -187,6 +190,7 @@ final class Painter {
     }
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
+        images.samples.beginFrame()
         (wake, paced) = (nil, nil)
         (showsGuarded, isGuarded) = (false, false)
         strips.removeAll(keepingCapacity: true)
@@ -224,6 +228,7 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
         if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn == turn } }
+        portableFills.finish(turn: turn)
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
@@ -278,8 +283,7 @@ final class Painter {
     static func window(_ e: Element, _ bodies: ElementBodies? = nil) -> Affine {
         var pose = pose(e, bodies), child = e
         while let x = child.parent {
-            pose = pose.pinned(child, in: x)
-            if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
+            pose = pose.pinned(child, in: x).inside(x, bodies)
             if !x.kind.isTransparent { pose = pose.then(self.pose(x, bodies)) }
             child = x
         }
@@ -287,7 +291,7 @@ final class Painter {
     }
 
     static func content(_ e: Element, _ bodies: ElementBodies?) -> Affine {
-        e.kind.isScroll ? Affine.translation(-Double(e.scrollOffset.x), -Double(e.scrollOffset.y)).then(window(e, bodies)) : window(e, bodies)
+        Affine().inside(e, bodies).then(window(e, bodies))
     }
 
     func pose(_ e: Element) -> Affine {
@@ -338,7 +342,7 @@ final class Painter {
     }
 
     private func drawOld(_ children: SwappedChildren, of e: Element, _ canvas: Canvas, _ visible: Area, onlyGone: Bool = false) {
-        let outer = (goneForeground, drawsGone), scrolled = strips.count
+        let outer = (goneForeground, drawsGone), scrolled = strips.count, canvas = viewed(e, canvas)
         goneForeground = foreground(e)
         for child in children.old where child.isGone || !onlyGone {
             let look = look(child.element), now = (child.isGone ? nil : animated(child.element)?.frame.origin) ?? child.element.frame.origin
@@ -373,6 +377,7 @@ final class Painter {
     }
 
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        let canvas = viewed(e, canvas)
         chains(in: e, canvas)
         if isCalm, !usesBlend, showsPlainly(e) {
             for child in e.children {
@@ -837,11 +842,11 @@ final class Painter {
     }
 
     private func rest(of e: Element) -> Animations.Rest {
-        Animations.Rest(frame: e.frame, stamp: e.styleStamp, palette: type.generation, pressed: pressLook === e, hovered: hoverColored === e)
+        Animations.Rest(frame: e.frame, stamp: e.styleStamp, palette: type.generation, pressed: pressLook === e, hovered: hoverColored === e, rightToLeft: e.rightToLeft, mirrored: e.mirroredInParent)
     }
 
     func stands(_ e: Element) -> Bool {
-        animations.leaves(e) || animations.covers(e) && (isFixture && e.style.scrub == nil || animations.rests(e, rest(of: e)))
+        animations.leaves(e) || animations.covers(e) && (isFixture && e.style.scrub == nil || animations.rests(animations.known(e), rest(of: e)))
     }
 
     func cycles(_ e: Element) -> Bool { animations.cycles(e, rest(of: e)) }
@@ -849,20 +854,21 @@ final class Painter {
     func animated(_ e: Element) -> Moving? {
         animations.follow(e)
         guard animations.covers(e), !isFixture || e.style.scrub != nil else { return nil }
-        let rest = rest(of: e)
-        if animations.rests(e, rest) { return nil }
-        let shown = shown(e)
+        let rest = rest(of: e), known = animations.known(e)
+        if animations.rests(known, rest) { return nil }
+        let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
         guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil else {
             animations.settle(e, rest)
             return nil
         }
         animations.play(e, rest)
         if shown.running, !animations.stands(e) { again(1.0 / 60) }
-        return Moving(shown.look)
+        return shown.look
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
-        animations.shown(e, model(e), palette: palette, reduced: reducesMotion)
+        let shown = animations.shown(e, animations.known(e), rest(of: e), palette: palette, reduced: reducesMotion) { model(e) }
+        return (shown.look.shown, shown.running)
     }
 
     private func model(_ e: Element) -> Shown {
@@ -1167,6 +1173,7 @@ final class Painter {
             if let scene { scene(e, c, bounds, s.clip ? radii : Radii(), visible) } else { Log.note("no drawing for \(e.kind)") }
         default: break
         }
+        if look.isGame, game?(e, c, bounds, visible) == false { again(0) }
     }
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles) {
@@ -1201,7 +1208,10 @@ final class Painter {
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {
             let ink = glass.keyWindow() ? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
-            for rect in type.placed(e).rects(selection.range) { c.fill(rect, ink) }
+            let rects = type.placed(e).rects(selection.range)
+            if let height = rects.map(\.height).min() {
+                c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink)
+            }
         }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
         if let path = look.path {
