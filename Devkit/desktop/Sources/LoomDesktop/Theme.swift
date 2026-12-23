@@ -33,38 +33,21 @@ struct Ink: Hashable {
     func mixed(_ o: Ink, _ t: Double) -> Ink { Ink(r + (o.r - r) * t, g + (o.g - g) * t, b + (o.b - b) * t, a + (o.a - a) * t) }
 
     var hsb: (h: Double, s: Double, b: Double) {
-        let high = max(r, g, b), low = min(r, g, b), delta = high - low
-        guard delta > 0 else { return (0, 0, high) }
-        let hue = high == r ? (g - b) / delta : high == g ? (b - r) / delta + 2 : (r - g) / delta + 4
-        return ((hue / 6 + 1).truncatingRemainder(dividingBy: 1), delta / high, high)
+        let c = LoomHSBColor(red: r, green: g, blue: b)
+        return (c.hue, c.saturation, c.brightness)
     }
 
     init(h: Double, s: Double, v: Double, a: Double) {
-        let turn = (h - h.rounded(.down)) * 6
-        let f = turn - turn.rounded(.down)
-        let p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f))
-        switch Int(turn) % 6 {
-        case 0: self.init(v, t, p, a)
-        case 1: self.init(q, v, p, a)
-        case 2: self.init(p, v, t, a)
-        case 3: self.init(p, q, v, a)
-        case 4: self.init(t, p, v, a)
-        default: self.init(v, p, q, a)
-        }
+        let c = LoomHSBColor(hue: h, saturation: s, brightness: v).rgb
+        self.init(c.red, c.green, c.blue, a)
     }
 
-    func shaded(_ k: Double) -> Ink {
-        let c = hsb
-        return Ink(h: c.h, s: c.s, v: min(1, c.b * k), a: a)
-    }
+    private init(_ c: [Double]) { self.init(c[0], c[1], c[2], c[3]) }
+    private var components: [Double] { [r, g, b, a] }
 
-    func mixedHSB(_ o: Ink, _ t: Double) -> Ink {
-        let x = hsb, y = o.hsb
-        var hue = y.h - x.h
-        if hue > 0.5 { hue -= 1 }
-        if hue < -0.5 { hue += 1 }
-        return Ink(h: x.h + hue * t + 1, s: x.s + (y.s - x.s) * t, v: x.b + (y.b - x.b) * t, a: a + (o.a - a) * t)
-    }
+    func shaded(_ k: Double) -> Ink { Ink(ColorRef.scaledBrightness(components, k)) }
+    func mixedPremultiplied(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.mixedComponents(components, o.components, t)) }
+    func mixedHSB(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.mixedHSBComponents(components, o.components, t)) }
 }
 
 struct Face: Hashable {
@@ -154,10 +137,8 @@ struct Palette {
 
     mutating func apply(tokens layers: [Value?]) {
         let base = self
-        for case let .record(tokens)? in layers {
-            for (name, value) in tokens {
-                if let ref = value.asString.flatMap({ ColorRef(string: $0) }), let ink = base.resolve(ref) { colors[name] = ink }
-            }
+        for (name, ref) in ColorRef.tokenOverrides(in: layers) {
+            if let ink = base.resolve(ref) { colors[name] = ink }
         }
     }
 
@@ -168,8 +149,7 @@ struct Palette {
         switch ref {
         case let .token(name):
             if let known = colors[name] { return known }
-            if name.hasSuffix(".darker") { return colors[String(name.dropLast(7))]?.shaded(0.85) }
-            if name.hasSuffix(".lighter") { return colors[String(name.dropLast(8))]?.shaded(1.15) }
+            if let shade = ColorRef.shadedToken(name) { return colors[shade.base]?.shaded(shade.factor) }
             Log.missing("color", name)
             return nil
         case let .rgba(v): return Ink(rgba: v)
@@ -177,7 +157,10 @@ struct Palette {
         case let .alpha(base, k): return resolve(base)?.faded(k)
         case let .fixed(base, k): return resolve(base)?.opaque(k)
         case let .shade(base, k): return resolve(base)?.shaded(k)
-        case let .mix(a, b, t), let .mixColors(a, b, t):
+        case let .mix(a, b, t):
+            guard let x = resolve(a), let y = resolve(b) else { return nil }
+            return x.mixedPremultiplied(y, t)
+        case let .mixColors(a, b, t):
             guard let x = resolve(a), let y = resolve(b) else { return nil }
             return x.mixed(y, t)
         case let .mixHSB(a, b, t):

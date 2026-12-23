@@ -76,8 +76,7 @@ extension Codegen {
     }
 
     static func shadeBase(_ token: String) -> String {
-        for suffix in [".darker", ".lighter"] where token.hasSuffix(suffix) { return String(token.dropLast(suffix.count)) }
-        return token
+        ColorRef.shadedToken(token)?.base ?? token
     }
 
     static func knownNames(near name: String, in known: Set<String>, kind: String) -> String {
