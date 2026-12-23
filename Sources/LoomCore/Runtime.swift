@@ -2320,7 +2320,7 @@ public final class LoomRuntime {
         if state == LoomRuntime.kernelSpeculative || state == LoomRuntime.kernelPlain { return i < kernels.count ? kernels[i] : nil }
         if state >= LoomRuntime.treeNone { return nil }
         if state == 0, storedTrust == .app, i < sharedKernels.count, let cached = sharedKernels[i] { return adoptKernel(i, cached) }
-        if state + 1 < LoomRuntime.kernelAfter {
+        if !(storedTrust == .app && exprs[i].iterates), state + 1 < LoomRuntime.kernelAfter {
             kernelState[i] = state + 1
             return nil
         }

@@ -161,23 +161,38 @@ struct KColumn {
 
 struct KTextMemo {
     var at = 0
+    var valid = ContiguousArray<Bool>()
     var inputs = ContiguousArray<String>()
     var ascii = ContiguousArray<Bool>()
     var outputs = ContiguousArray<Value>()
 
-    static let limit = 4096
+    static let limit = 8192
 
-    mutating func call(_ fn: Builtin, _ value: Value) -> Value {
-        let n = at
-        at &+= 1
+    mutating func call(_ fn: Builtin, _ value: Value, slot: Int? = nil) -> Value {
+        let n: Int
+        if let slot, slot >= 0 {
+            n = slot
+        } else {
+            n = at
+            at &+= 1
+        }
         guard case let .string(text) = value else { return LoomText.changeCase(fn, value) }
-        if n < inputs.count, KTextMemo.same(inputs[n], ascii[n], text) { return outputs[n] }
+        if n < valid.count, valid[n], KTextMemo.same(inputs[n], ascii[n], text) { return outputs[n] }
         let r = LoomText.changeCase(fn, value)
-        if n < inputs.count {
+        if n < valid.count {
+            valid[n] = true
             inputs[n] = text
             ascii[n] = LoomText.isASCII(text)
             outputs[n] = r
-        } else if n == inputs.count, n < KTextMemo.limit {
+        } else if n < KTextMemo.limit {
+            let missing = n - valid.count
+            if missing > 0 {
+                valid.append(contentsOf: repeatElement(false, count: missing))
+                inputs.append(contentsOf: repeatElement("", count: missing))
+                ascii.append(contentsOf: repeatElement(true, count: missing))
+                outputs.append(contentsOf: repeatElement(.null, count: missing))
+            }
+            valid.append(true)
             inputs.append(text)
             ascii.append(LoomText.isASCII(text))
             outputs.append(r)
@@ -291,6 +306,7 @@ final class Kernel {
     let caches: Int
     let columnCount: Int
     let memoCount: Int
+    let memoIndices: [Int32]
     let shapes: [LoomShape]
     let operands: [Int32]
     let callees: [Expr]
@@ -307,15 +323,18 @@ final class Kernel {
     private(set) var slowSteps = 0
     private var spare: KRegs?
 
-    init?(code: [KI], consts: [Value], names: [String], caches: Int, shapes: [LoomShape], operands: [Int32], callees: [Expr], sInit: [KS], values: Int, lists: Int, result: Int32, baseCost: Int, usesEnvironment: Bool, columns: Int = 0, memos: Int = 0) {
+    init?(code: [KI], consts: [Value], names: [String], caches: Int, shapes: [LoomShape], operands: [Int32], callees: [Expr], sInit: [KS], values: Int, lists: Int, result: Int32, baseCost: Int, usesEnvironment: Bool, columns: Int = 0, memos: Int = 0, memoIndices: [Int32] = []) {
         let fused = Kernel.fuse(code)
         guard caches >= 0, columns >= 0, memos >= 0, values >= 0, lists >= 0,
+              memoIndices.count <= memos,
+              memoIndices.allSatisfy({ $0 == -1 || ($0 >= 0 && Int($0) < sInit.count) }),
               Kernel.valid(fused, consts: consts.count, names: names.count, caches: caches, shapes: shapes, operands: operands,
                            s: sInit.count, v: values, l: lists, columns: columns, memos: memos),
               result < 0 ? Int(-1 - result) < sInit.count : Int(result) < values else { return nil }
         self.code = fused
         columnCount = columns
         memoCount = memos
+        self.memoIndices = memoIndices
         self.consts = consts
         self.names = names
         self.caches = caches
@@ -335,6 +354,7 @@ final class Kernel {
         code = kernel.code
         columnCount = kernel.columnCount
         memoCount = kernel.memoCount
+        memoIndices = kernel.memoIndices
         consts = kernel.consts
         names = kernel.names
         caches = kernel.caches
@@ -358,6 +378,7 @@ final class Kernel {
     var retainedBytes: Int {
         var bytes = 160 + 7 * 32 + code.capacity * MemoryLayout<KI>.stride + consts.capacity * MemoryLayout<Value>.stride
         bytes += operands.capacity * MemoryLayout<Int32>.stride + sInit.capacity * MemoryLayout<KS>.stride
+        bytes += memoIndices.capacity * MemoryLayout<Int32>.stride
         bytes += callees.capacity * MemoryLayout<Expr>.stride + shapes.capacity * MemoryLayout<LoomShape>.stride
         bytes += names.capacity * MemoryLayout<String>.stride
         for name in names where name.utf8.count > 15 { bytes += 32 + name.utf8.count }
@@ -1064,7 +1085,14 @@ final class Kernel {
                 let value = KArr.operand(f.operands[start], s, v)
                 st += VM.size(value)
                 guard st <= VM.stepLimit else { return false }
-                v[d] = i.e > 0 ? f.memos[Int(i.e) - 1].call(fn, value) : LoomText.changeCase(fn, value)
+                if i.e > 0 {
+                    let m = Int(i.e) - 1
+                    let reg = m < memoIndices.count ? memoIndices[m] : -1
+                    let slot = reg >= 0 ? s[Int(reg)].int : nil
+                    v[d] = f.memos[m].call(fn, value, slot: slot)
+                } else {
+                    v[d] = LoomText.changeCase(fn, value)
+                }
                 break
             }
             if n == 2, fn == .contains {

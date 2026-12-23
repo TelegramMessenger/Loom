@@ -532,7 +532,7 @@ extension KCompiler {
             try emit(KI(op: .ret))
             guard code.count <= Kernel.codeLimit, !code.contains(where: { $0.op == .applyV || $0.op == .hostV }) else { return nil }
             guard let kernel = Kernel(code: code, consts: consts, names: names, caches: Int(caches), shapes: literals.map { $0.shape }, operands: operands, callees: [], sInit: sInit,
-                                      values: Int(values), lists: Int(lists), result: 0, baseCost: 0, usesEnvironment: usesEnvironment, columns: Int(columns), memos: Int(memos)) else { return nil }
+                                      values: Int(values), lists: Int(lists), result: 0, baseCost: 0, usesEnvironment: usesEnvironment, columns: Int(columns), memos: Int(memos), memoIndices: memoIndices) else { return nil }
             return KLoop(kernel: kernel, homes: homes, localCount: Int((written.max() ?? 0) + 1))
         } catch {
             return nil

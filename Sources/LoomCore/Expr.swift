@@ -210,6 +210,7 @@ public struct Expr: Hashable {
     public var usesLocals: Bool
     public private(set) var calls = false
     public private(set) var compiles = false
+    var iterates = false
     private(set) var refinable = false
     public var code: [Instr]
     var exec: [Instr] = []
@@ -259,6 +260,7 @@ public struct Expr: Hashable {
         var usesLocals = false
         var calls = false
         var compiles = false
+        var iterates = false
         var applies = false
         for (n, i) in code.enumerated() {
             switch i {
@@ -274,7 +276,9 @@ public struct Expr: Hashable {
             case .apply:
                 calls = true
                 applies = true
-            case .each: calls = true
+            case .each:
+                calls = true
+                iterates = true
             case .makeRecord, .makeList, .index: compiles = true
             default: break
             }
@@ -283,6 +287,7 @@ public struct Expr: Hashable {
         self.fieldInfo = whole == deps && fields.isEmpty ? nil : ExprFieldDeps(whole: whole, fields: fields)
         self.usesLocals = usesLocals
         self.calls = calls
+        self.iterates = iterates
         self.compiles = calls || (compiles && code.count >= 6)
         self.refinable = applies && !whole.isEmpty
         self.fast = Expr.fastPath(code)
@@ -1626,17 +1631,7 @@ public enum VM {
             guard n.count >= 3 else { return .null }
             return .string(ColorRef.rgba(ColorRef.hsl(n[0], n[1], n[2], n.count > 3 ? n[3] : 1)).string)
         case .substring:
-            let text = a0.text
-            let from = Swift.max(0, a1.asInt ?? 0)
-            guard let start = text.index(text.startIndex, offsetBy: from, limitedBy: text.endIndex) else {
-                return .string("")
-            }
-            guard args.count > 2, let to = args[2].asInt else {
-                return .string(String(text[start...]))
-            }
-            let length = Swift.max(from, to) - from
-            let end = text.index(start, offsetBy: length, limitedBy: text.endIndex) ?? text.endIndex
-            return .string(String(text[start..<end]))
+            return .string(LoomText.substring(a0.text, from: Swift.max(0, a1.asInt ?? 0), to: args.count > 2 ? args[2].asInt : nil))
         case .padStart, .padEnd:
             let s = a0.text
             let pad = args.count > 2 ? args[2].text : " "

@@ -415,25 +415,43 @@ extension VM {
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
     static func characterIndex(of part: String, in text: String, from start: Int) -> Int {
-        let isIndependentASCII: (UInt8) -> Bool = { $0 < 128 && $0 != UInt8(ascii: "\r") }
-        let bytes = text.utf8
-        let pattern = part.utf8
-        if start == 0, LoomText.hasOneSpelling(pattern) {
-            let at: String.Index
-            if #available(macOS 26, *) {
-                guard let offset = LoomText.find(bytes.span, pattern.span) else { return -1 }
-                at = bytes.index(bytes.startIndex, offsetBy: offset)
-            } else {
-                guard let index = LoomText.find(bytes, pattern) else { return -1 }
-                at = index
+        guard start >= 0 else { return -1 }
+        if #available(macOS 26, *) {
+            #if compiler(>=6.3)
+            let query = part.utf8Span
+            let input = text.utf8Span
+            let needle = query.span
+            let bytes = input.span
+            #else
+            let needle = part.utf8.span
+            let bytes = text.utf8.span
+            #endif
+            if LoomText.isPlain(needle), LoomText.isPlain(bytes) {
+                return LoomText.find(bytes, needle, from: start) ?? -1
             }
-            if LoomText.wholeMatch(in: text, at: at, length: pattern.count) {
-                return text.distance(from: text.startIndex, to: at)
+            if start == 0, LoomText.hasOneSpelling(needle) {
+                guard let offset = LoomText.find(bytes, needle) else { return -1 }
+                if LoomText.isBoundary(bytes, before: offset), LoomText.isBoundary(bytes, after: offset + needle.count) {
+                    let at = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
+                    if LoomText.wholeMatch(in: text, at: at, length: needle.count) {
+                        return text.distance(from: text.startIndex, to: at)
+                    }
+                }
             }
-        }
-        if pattern.allSatisfy(isIndependentASCII), bytes.allSatisfy(isIndependentASCII) {
-            guard start <= bytes.count else { return -1 }
-            return patternIndex(of: Array(pattern), in: bytes.dropFirst(start), from: start)
+        } else {
+            let isIndependentASCII: (UInt8) -> Bool = { $0 < 128 && $0 != UInt8(ascii: "\r") }
+            let bytes = text.utf8
+            let pattern = part.utf8
+            if start == 0, LoomText.hasOneSpelling(pattern) {
+                guard let at = LoomText.find(bytes, pattern) else { return -1 }
+                if LoomText.wholeMatch(in: text, at: at, length: pattern.count) {
+                    return text.distance(from: text.startIndex, to: at)
+                }
+            }
+            if pattern.allSatisfy(isIndependentASCII), bytes.allSatisfy(isIndependentASCII) {
+                guard start <= bytes.count else { return -1 }
+                return patternIndex(of: Array(pattern), in: bytes.dropFirst(start), from: start)
+            }
         }
         guard let startIndex = text.index(text.startIndex, offsetBy: start, limitedBy: text.endIndex) else { return -1 }
         return patternIndex(of: Array(part), in: text[startIndex...], from: start)
