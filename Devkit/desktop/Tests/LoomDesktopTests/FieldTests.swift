@@ -148,6 +148,29 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(field.edit.text, "123")
     }
 
+    func testACompositionOutlivesFramesInAFieldThatFormatsItsText() throws {
+        let document = try LoomCompiler.compile("""
+        state name = ""
+        VStack { TextField("Name", text: $name).id("name").onChange { name = replace(newValue, " ", "") } }
+        """)
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var focused: Field?
+        screen.onFieldSync = { field, _ in focused = field }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "name"))
+        let field = try XCTUnwrap(focused)
+        for (frame, draft) in ["ni", "ni h", "ni hao"].enumerated() {
+            screen.edit(1, session: field.session, range: nil, text: draft, selected: nil)
+            screen.frame(size, scale: 1, time: Double(frame))
+            XCTAssertEqual(field.edit.text, draft)
+            XCTAssertEqual(field.edit.marked, 0..<draft.count)
+        }
+        screen.edit(0, session: field.session, range: nil, text: "你 好", selected: nil)
+        XCTAssertEqual(field.edit.text, "你好")
+        XCTAssertNil(field.edit.marked)
+    }
+
     func testFocusSkipsFieldsInsideHiddenContainers() throws {
         let document = try LoomCompiler.compile("""
         state hidden = true

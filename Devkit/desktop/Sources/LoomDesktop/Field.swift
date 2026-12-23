@@ -79,7 +79,7 @@ final class Field {
         edit.limit = Self.limit(element)
         edit.multiline = Self.multiline(element)
         edit.allow = element.style.allow
-        guard element.style.binding != nil || FieldTexts.key(element) != nil else { return false }
+        guard FieldTexts.key(element) != nil || element.style.binding != nil && edit.marked == nil else { return false }
         return sync(text: texts.text(element))
     }
 
