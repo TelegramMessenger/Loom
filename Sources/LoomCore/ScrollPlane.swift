@@ -9,9 +9,13 @@ package enum LoomScrollPlane {
         case top
     }
 
+    package static func ceiling(of plane: LoomScrollPlane, in planes: [LoomScrollPlane]) -> Int? {
+        planes.firstIndex { $0 == .above || (plane == .raised && $0 == .overlay) }
+    }
+
     package static func move(_ plane: LoomScrollPlane, in planes: [LoomScrollPlane]) -> Move? {
         guard let index = planes.firstIndex(of: plane) else { return nil }
-        guard let ceiling = planes.firstIndex(where: { $0 == .above || (plane == .raised && $0 == .overlay) }) else {
+        guard let ceiling = Self.ceiling(of: plane, in: planes) else {
             return index == planes.count - 1 ? nil : .top
         }
         return index == ceiling - 1 ? nil : .below(ceiling)

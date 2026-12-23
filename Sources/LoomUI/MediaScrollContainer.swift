@@ -43,16 +43,13 @@ final class LoomMediaScrollContainer: NSView {
             v.scroll = scroll
             v.fit(bounds)
             raised = v
-            if let ceiling = raisedCeiling {
-                addSubview(v, positioned: .below, relativeTo: ceiling)
+            let views = subviews
+            if let ceiling = LoomScrollPlane.ceiling(of: .raised, in: views.map(self.plane)) {
+                addSubview(v, positioned: .below, relativeTo: views[ceiling])
             } else {
                 addSubview(v)
             }
             return v.content
-        }
-
-        private var raisedCeiling: NSView? {
-            subviews.first { ($0 as? LoomRaisedView)?.plane == .above || ($0 === overlay && overlay != nil) }
         }
 
         func follow(_ content: CALayer) {

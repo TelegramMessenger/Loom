@@ -326,41 +326,34 @@ extension Renderer {
     }
 
     static func raisedScrollBounds(_ content: CALayer) -> CGRect {
-        var bounds = content.bounds
-        if let viewport = content.superlayer { bounds.size.height = max(bounds.height, viewport.bounds.height) }
-        return bounds
+        guard let viewport = content.superlayer else { return content.bounds }
+        return LoomMediaScrollGeometry.raisedBounds(documentBounds: content.bounds, containerBounds: viewport.bounds)
+    }
+
+    private static func frame(of element: Element, in space: CALayer) -> CGRect? {
+        guard let layer = element.renderObject as? CALayer, reaches(layer, space) else { return nil }
+        return layer.convert(layer.bounds, to: space)
     }
 
     @discardableResult
     func placeScrollRaised(_ a: LoomRaisedAnchor, animation: Double) -> Bool {
         guard let e = a.element, let scroll = a.scroll, let space = (scroll.renderObject as? ScrollLayer)?.content,
               let source = a.source, Renderer.reaches(source, space), a.layer.superlayer != nil else { return false }
-        let origin = space.convert(a.offset, from: source)
-        var clip = Renderer.raisedScrollBounds(space)
-        var radius: CGFloat = 0
-        var p = e.parent
-        while let x = p, x !== scroll {
-            if x.style.clip, let l = x.renderObject as? CALayer, Renderer.reaches(l, space) {
-                clip = l.convert(l.bounds, to: space)
-                radius = min(x.style.cornerRadius, min(clip.width, clip.height) / 2)
-                break
-            }
-            p = x.parent
-        }
-        if clip.isNull { clip = .zero }
-        a.origin = origin
-        a.clip = clip
-        let bounds = CGRect(x: clip.minX - origin.x, y: clip.minY - origin.y, width: clip.width, height: clip.height)
+        let placement = LoomRaisedPlacement(of: e, at: space.convert(a.offset, from: source), area: Renderer.raisedScrollBounds(space),
+                                            limit: nil, inScroll: true, until: scroll) { Renderer.frame(of: $0, in: space) }
+        a.origin = placement.origin
+        a.clip = placement.visible
+        let bounds = placement.bounds, position = placement.clip.origin
         let l = a.layer
         if l.bounds != bounds { l.bounds = bounds }
-        if l.cornerRadius != radius { l.cornerRadius = radius }
-        if l.position != clip.origin {
+        if l.cornerRadius != placement.cornerRadius { l.cornerRadius = placement.cornerRadius }
+        if l.position != position {
             let from = l.presentation()?.position ?? l.position
-            l.position = clip.origin
+            l.position = position
             if animation > 0 {
                 let move = CABasicAnimation(keyPath: "position")
                 move.fromValue = NSValue(point: from)
-                move.toValue = NSValue(point: clip.origin)
+                move.toValue = NSValue(point: position)
                 move.duration = animation
                 move.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 l.add(move, forKey: "position")
@@ -419,41 +412,22 @@ extension Renderer {
             space = root
         }
         guard Renderer.reaches(source, space) else { return false }
-        let origin = space.convert(a.offset, from: source)
-        var clip = a.inScroll ? Renderer.raisedScrollBounds(space) : space.bounds
-        var radius: CGFloat = 0
-        var viewport: CGRect?
-        var clipped = false
-        var p = e.parent
-        while let x = p {
-            if !clipped, x.style.clip, let l = x.renderObject as? CALayer, Renderer.reaches(l, space) {
-                clip = l.convert(l.bounds, to: space).intersection(space.bounds)
-                radius = min(x.style.cornerRadius, min(clip.width, clip.height) / 2)
-                clipped = true
-                if a.inScroll { break }
-            } else if !a.inScroll, x.kind == .hscroll || x.kind == .hlist, !x.style.pager, let l = x.renderObject as? CALayer, Renderer.reaches(l, space) {
-                let rect = l.convert(l.bounds, to: space)
-                viewport = viewport.map { $0.intersection(rect) } ?? rect
-            }
-            p = x.parent
-        }
-        if clip.isNull { clip = .zero }
-        a.origin = origin
-        let visible = viewport.map { clip.intersection($0) } ?? clip
-        a.clip = visible.isNull ? .zero : visible
-        let bounds = CGRect(x: clip.minX - origin.x, y: clip.minY - origin.y, width: clip.width, height: clip.height)
+        let area = a.inScroll ? Renderer.raisedScrollBounds(space) : space.bounds
+        let placement = LoomRaisedPlacement(of: e, at: space.convert(a.offset, from: source), area: area,
+                                            limit: space.bounds, inScroll: a.inScroll) { Renderer.frame(of: $0, in: space) }
+        a.origin = placement.origin
+        a.clip = placement.visible
+        let bounds = placement.bounds, position = placement.clip.origin, radius = placement.cornerRadius, maskFrame = placement.maskFrame
         let l = a.layer
-        let cut = viewport.map { !$0.contains(clip) } ?? false
-        let maskFrame = cut ? CGRect(x: a.clip.minX - origin.x, y: a.clip.minY - origin.y, width: a.clip.width, height: a.clip.height) : nil
-        let masks = clipped || a.inScroll || raisedClipsToRoot
+        let masks = placement.clipped || a.inScroll || raisedClipsToRoot
         if l.masksToBounds != masks {
             openPlacement(&open)
             l.masksToBounds = masks
         }
-        guard l.bounds != bounds || l.position != clip.origin || l.cornerRadius != radius || l.mask?.frame != maskFrame else { return true }
+        guard l.bounds != bounds || l.position != position || l.cornerRadius != radius || l.mask?.frame != maskFrame else { return true }
         openPlacement(&open)
         if l.bounds != bounds { l.bounds = bounds }
-        if l.position != clip.origin { l.position = clip.origin }
+        if l.position != position { l.position = position }
         if l.cornerRadius != radius { l.cornerRadius = radius }
         if let maskFrame {
             let mask = l.mask ?? CALayer()

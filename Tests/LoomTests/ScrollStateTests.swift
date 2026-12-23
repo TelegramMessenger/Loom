@@ -34,6 +34,15 @@ final class ScrollStateTests: XCTestCase {
         XCTAssertNil(LoomScrollPlane.move(.overlay, in: []))
     }
 
+    func testTheRaisedLayerGoesUnderTheFirstPlaneAboveIt() {
+        XCTAssertEqual(LoomScrollPlane.ceiling(of: .raised, in: [.media, .overlay, .above]), 1)
+        XCTAssertEqual(LoomScrollPlane.ceiling(of: .raised, in: [.media, .media, .above, .overlay]), 2)
+        XCTAssertEqual(LoomScrollPlane.ceiling(of: .overlay, in: [.overlay, .media, .above]), 2)
+        XCTAssertNil(LoomScrollPlane.ceiling(of: .overlay, in: [.media, .overlay, .raised]))
+        XCTAssertNil(LoomScrollPlane.ceiling(of: .raised, in: [.media, .media]))
+        XCTAssertNil(LoomScrollPlane.ceiling(of: .raised, in: []))
+    }
+
     func testSwapKeepsTheSideMotionAndInsetAndReplacesTheRow() {
         let focus = TableScrollFocus(focus: false, string: "old")
         let states: [(TableScrollState, TableScrollState)] = [
