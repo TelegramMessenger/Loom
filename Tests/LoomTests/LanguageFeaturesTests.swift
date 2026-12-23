@@ -724,6 +724,124 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testRecordsInUnannotatedLocalsFitDeclaredTypes() throws {
+        let runtime = LoomRuntime(document: try compile("""
+        type Message { id: string, text: string, date: int? }
+        state messages: [Message] = [["id": "1", "text": "Hello"]]
+        state drafts: [string: Message] = [:]
+        component Row(message: Message) { Text(message.text) }
+        component Card(item) { Row(message: item) }
+        func sample(text) -> Message {
+            let message = ["id": "0", "text": text]
+            return message
+        }
+        func store(message: Message) { messages.append(message) }
+        on add(text) {
+            let message = ["id": "2", "text": text]
+            messages.append(message)
+        }
+        on addAll(texts) {
+            for text in texts {
+                let message = ["id": str(count(messages) + 1), "text": text]
+                store(message)
+            }
+        }
+        on replace(text) {
+            let edited = [["id": "1", "text": text]]
+            messages = edited
+        }
+        on save(text) {
+            var draft = ["id": "9"]
+            draft = [...draft, "text": text]
+            let entry = ["reply": draft]
+            drafts = entry
+        }
+        VStack {
+            let total = ["id": "0", "text": "\\(count(messages)) in total"]
+            Row(message: total)
+            Card(item: ["id": "0", "text": "Forwarded"])
+            for item in [["id": "0", "text": "Listed"]] key item.id { Row(message: item) }
+            Text(sample("Sample").text)
+            for message in messages key message.id { Row(message: message) }
+        }
+        """))
+        let fixed = ["Forwarded", "Listed", "Sample"]
+        XCTAssertEqual(text(runtime), ["1 in total"] + fixed + ["Hello"])
+        for (event, argument, expected) in [
+            ("add", "New", ["2 in total"] + fixed + ["Hello", "New"]),
+            ("addAll", ["Third", "Fourth"], ["4 in total"] + fixed + ["Hello", "New", "Third", "Fourth"]),
+            ("replace", "Edited", ["1 in total"] + fixed + ["Edited"]),
+        ] as [(String, Value, [String])] {
+            XCTAssertTrue(runtime.handle(event, [argument]))
+            _ = runtime.flush()
+            XCTAssertEqual(text(runtime), expected, event)
+        }
+        XCTAssertTrue(runtime.handle("save", ["Later"]))
+        XCTAssertEqual(runtime.value(of: "drafts"), ["reply": ["id": "9", "text": "Later"]])
+    }
+
+    func testRecordAndDeclaredRecordTypesFitEachOther() throws {
+        let header = """
+        type Message { id: string, text: string }
+        type Day { year: int, month: int, day: int }
+        enum Tab { all, unread }
+        state message: Message = ["id": "1", "text": "Hello"]
+        state latest: Message? = nil
+        state votes: [string: int] = ["up": 3, "down": 1]
+        state names: [int: string] = [:]
+        state tab: Tab = .all
+        state details: record = [:]
+        func fields(item: record) -> string = join(keys(item), ",")
+        func framed(message: Message, format: fn) = format(message.typo)
+
+        """
+        let runtime = LoomRuntime(document: try compile(header + """
+        on inspect() { details = message }
+        VStack {
+            let day: Day? = dateParts(0, "UTC")
+            Text(str(day?.year))
+            Text(fields(votes))
+            Text(fields(details))
+        }
+        """))
+        XCTAssertEqual(text(runtime), ["1970", "down,up", ""])
+        XCTAssertTrue(runtime.handle("inspect"))
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["1970", "down,up", "id,text"])
+        for (statement, diagnostic) in [
+            ("message = [\"id\": \"2\"]", "missing field text on Message"),
+            ("message = [\"id\": \"2\", \"typo\": text]", "unknown field typo on Message"),
+            ("message.text = edited", "expected string, got record"),
+            ("names = edited", "expected [int: string], got record"),
+            ("tab = edited", "expected Tab, got record"),
+            ("details = tab", "expected record, got Tab"),
+            ("details = latest", "expected record, got Message?"),
+            ("message.text = framed(edited, title => title)", "unknown field typo on Message"),
+        ] {
+            let source = header + "on edit(text) {\n    let edited = [\"id\": \"2\", \"text\": text]\n    \(statement)\n}\nText(\"\")"
+            XCTAssertThrowsError(try compile(source), statement) { error in
+                XCTAssertEqual((error as? CompileError)?.message, diagnostic, statement)
+            }
+        }
+    }
+
+    func testAnUnannotatedLocalFitsATypeImportedFromAModule() throws {
+        let module = """
+        type Note { text: string }
+        component NoteRow(note: Note) { Text(note.text) }
+        """
+        for (declaration, row) in [("import ui from \"./ui.loom\"", "ui.NoteRow"), ("import \"./ui.loom\"", "NoteRow")] {
+            let document = try LoomCompiler.compile("""
+            \(declaration)
+            VStack {
+                let draft = ["text": "Draft"]
+                \(row)(note: draft)
+            }
+            """, modules: { path, _ in LoomModuleSource(id: path, text: module) })
+            XCTAssertEqual(text(LoomRuntime(document: document)), ["Draft"], declaration)
+        }
+    }
+
     func testTypedMemberChecksThroughARecordSubscript() throws {
         let header = """
         type Message { text: string }
