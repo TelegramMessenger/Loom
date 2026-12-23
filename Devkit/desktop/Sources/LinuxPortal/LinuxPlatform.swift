@@ -19,6 +19,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let accessibility: PlatformAccessibility
     public let sounds: PlatformSounds
     public let secrets: PlatformSecrets
+    public let processUsage: PlatformProcessUsage = LinuxProcessUsage()
     public var pasteboard: PlatformPasteboard { base.pasteboard }
     public let cursor: PlatformCursor
     public var haptics: PlatformHaptics { base.haptics }
