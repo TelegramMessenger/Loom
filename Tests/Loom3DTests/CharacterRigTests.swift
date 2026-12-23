@@ -223,6 +223,21 @@ final class CharacterRigTests: XCTestCase {
         XCTAssertEqual(n.animPlayer?.clipName, "idle", "standing still goes back to idle")
     }
 
+    func testChangingThePlaySpeedKeepsTheClipRunning() throws {
+        let (v, p) = try view("""
+            Model("rig.glb").play("idle", speed: pace).id("hero")
+        """, states: "state pace = 1.0")
+        for _ in 0 ..< 30 { p.tick(1 / 60) }
+        let player = try XCTUnwrap(p.scene.node("hero")?.animPlayer)
+        let played = player.time
+        XCTAssertGreaterThan(played, 0.2)
+        v.runtime.set("pace", .double(2))
+        v.updateNow()
+        p.scene.update()
+        XCTAssertEqual(player.speed, 2)
+        XCTAssertEqual(player.time, played, accuracy: 1e-5, "a new speed does not rewind the clip")
+    }
+
     func testAdditiveLayerAddsMotionOnTopOfAnyClip() throws {
         let (v, p) = try view("""
             Model("rig.glb").play("idle").speed(0).mix("breathe", weight: w, additive: true).id("hero")
