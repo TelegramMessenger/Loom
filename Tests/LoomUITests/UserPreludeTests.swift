@@ -481,6 +481,28 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(store.compiles, 5)
     }
 
+    func testARepairedCopyReloadsTheScreenThatShowedTheServedOne() throws {
+        try writeComponents("let pageInset = 40")
+        let store = LoomUserPrelude()
+        let resolver = install(store)
+        for name in try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path) where name.hasSuffix(".loomc") {
+            try FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(name))
+        }
+        let lock = NSLock()
+        var delivered: Set<String> = []
+        store.deliver = { ids in
+            lock.lock()
+            delivered.formUnion(ids)
+            lock.unlock()
+        }
+        let bundled = try bundled("settings.main")
+        XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).1, .userPreludeFallback(componentsFile, LoomUserPrelude.missingReason))
+        XCTAssertTrue(store.waitUntilIdle())
+        lock.lock()
+        defer { lock.unlock() }
+        XCTAssertEqual(delivered, ["settings.main"])
+    }
+
     func testWithoutAnInstallKeyCopiesAreSignedForThisSessionOnly() throws {
         try LoomScreenResolver(directory: directory, prelude: prelude).writeComponents("let pageInset = 40")
         func keyless(_ store: LoomUserPrelude) -> LoomScreenResolver {
