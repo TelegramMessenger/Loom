@@ -545,4 +545,50 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertTrue(later === first)
         XCTAssertNil(later.renderObject)
     }
+
+    func testCachedRowStructureMatchesConditionalBranchesAndPreservesLiveCount() throws {
+        let source = """
+        state items = []
+        ScrollView {
+            List {
+                for it in items key it.id {
+                    if it.header {
+                        Text(it.title).section().sticky()
+                    } else {
+                        HStack {
+                            Text(it.title)
+                            if it.badge { Text("!") }
+                        }
+                    }
+                }
+            }
+        }
+        """
+        let items = (0..<12).map { i in
+            Value.record([
+                "id": .int(i),
+                "header": .bool(i % 4 == 0),
+                "badge": .bool(i % 2 == 1),
+                "title": .string("row-\(i)"),
+            ])
+        }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        let header0 = try XCTUnwrap(rt.realize(rows, row: 0))
+        let plain2 = try XCTUnwrap(rt.realize(rows, row: 2))
+        let badged1 = try XCTUnwrap(rt.realize(rows, row: 1))
+        _ = rt.flush()
+        let liveBefore = rt.liveElements
+        rt.unrealize(rows, row: 0)
+        rt.unrealize(rows, row: 1)
+        rt.unrealize(rows, row: 2)
+        let header4 = try XCTUnwrap(rt.realize(rows, row: 4))
+        let badged5 = try XCTUnwrap(rt.realize(rows, row: 5))
+        let plain6 = try XCTUnwrap(rt.realize(rows, row: 6))
+        _ = rt.flush()
+        XCTAssertTrue(header4 === header0)
+        XCTAssertTrue(badged5 === badged1)
+        XCTAssertTrue(plain6 === plain2)
+        XCTAssertEqual(rt.liveElements, liveBefore)
+    }
 }
