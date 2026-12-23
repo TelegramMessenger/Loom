@@ -29,18 +29,28 @@ const TEXTURE_BYTES: usize = 16;
 const IMAGE_BYTES: usize = 32;
 const STEP_BYTES: usize = 40;
 const BINDING_BYTES: usize = 4;
-
 struct Reader<'a> {
-    bytes: &'a [u8],
-    at: usize,
+    rest: &'a [u8],
 }
 
 impl<'a> Reader<'a> {
     fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(length)?;
-        let slice = self.bytes.get(self.at..end)?;
-        self.at = end;
-        Some(slice)
+        let (head, tail) = self.rest.split_at_checked(length)?;
+        self.rest = tail;
+        Some(head)
+    }
+
+    fn floats(data: &[u8]) -> Rc<[f32]> {
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| f32::from_le_bytes(*word))
+            .collect()
+    }
+
+    fn words<const N: usize>(&mut self) -> Option<[u32; N]> {
+        let data = self.take(N * 4)?.as_chunks::<4>().0;
+        Some(std::array::from_fn(|i| u32::from_le_bytes(data[i])))
     }
 
     fn word(&mut self) -> Option<u32> {
@@ -51,39 +61,13 @@ impl<'a> Reader<'a> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
 
-    fn scalar(&mut self) -> Option<f32> {
-        self.word().map(f32::from_bits)
-    }
-
-    fn rectangle(&mut self) -> Option<[f32; 4]> {
-        Some([
-            self.scalar()?,
-            self.scalar()?,
-            self.scalar()?,
-            self.scalar()?,
-        ])
-    }
-
     fn count(&mut self, limit: usize, record: usize) -> Option<usize> {
         let count = self.word()? as usize;
         self.fits(count, limit, record)
     }
 
     fn fits(&self, count: usize, limit: usize, record: usize) -> Option<usize> {
-        (count <= limit && count.checked_mul(record)? <= self.bytes.len() - self.at)
-            .then_some(count)
-    }
-
-    fn floats(&mut self, limit: usize) -> Option<Rc<[f32]>> {
-        let count = self.count(limit, 4)?;
-        let data = self.take(count * 4)?;
-        Some(
-            data.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|word| f32::from_le_bytes(*word))
-                .collect(),
-        )
+        (count <= limit && count * record <= self.rest.len()).then_some(count)
     }
 }
 
@@ -116,15 +100,15 @@ impl Budget {
 }
 
 fn texture(reader: &mut Reader, budget: &mut Budget) -> Option<(EffectTexture, u64)> {
-    let size = [reader.word()?, reader.word()?];
-    let format = match reader.word()? {
+    let [width, height, format, mip_levels] = reader.words()?;
+    let size = [width, height];
+    let format = match format {
         0 => EffectFormat::Rgba8Unorm,
         1 => EffectFormat::Rgba16Float,
         2 => EffectFormat::R32Float,
         3 => EffectFormat::R8Unorm,
         _ => return None,
     };
-    let mip_levels = reader.word()?;
     let sized = size.iter().all(|side| (1..=MAX_SIDE).contains(side));
     let chain = 32 - size[0].max(size[1]).leading_zeros();
     if !sized || !(1..=chain).contains(&mip_levels) {
@@ -158,78 +142,100 @@ fn steps(
     count: usize,
     scope: &Scope,
     budget: &mut Budget,
-    mut used_slots: Option<&mut Vec<usize>>,
+    used_slots: &mut u64,
 ) -> Option<Vec<EffectStep>> {
     budget.steps(count)?;
+    if count == 0 {
+        return Some(Vec::new());
+    }
     let mut steps = Vec::with_capacity(count);
     for _ in 0..count {
-        steps.push(step(reader, scope, used_slots.as_deref_mut())?);
+        steps.push(step(reader, scope, used_slots)?);
     }
     Some(steps)
 }
 
-fn step(
-    reader: &mut Reader,
-    scope: &Scope,
-    used_slots: Option<&mut Vec<usize>>,
-) -> Option<EffectStep> {
-    let kind = reader.word()?;
-    let shader_number = reader.word()?;
-    let entry = table::entry(shader_number, reader.word()?)?;
+fn step(reader: &mut Reader, scope: &Scope, used_slots: &mut u64) -> Option<EffectStep> {
+    let [
+        kind,
+        shader_number,
+        entry_number,
+        target_kind,
+        target_index,
+        target_mip,
+    ] = reader.words()?;
+    let entry = table::entry(shader_number, entry_number)?;
     let shader = table::shader(shader_number)?;
-    let target = match (reader.word()?, reader.word()?, reader.word()?) {
-        (0, 0, 0) if scope.image.is_none() => EffectTarget::Frame,
-        (1, index, mip)
-            if scope
-                .textures
-                .get(index as usize)
-                .is_some_and(|texture| mip < texture.mip_levels) =>
-        {
-            EffectTarget::Texture {
-                index: index as usize,
-                mip,
+    let (target, written) = match (target_kind, target_index, target_mip) {
+        (0, 0, 0) if scope.image.is_none() => (EffectTarget::Frame, None),
+        (1, index, mip) => {
+            let tex = scope.textures.get(index as usize)?;
+            if mip >= tex.mip_levels {
+                return None;
             }
+            (
+                EffectTarget::Texture {
+                    index: index as usize,
+                    mip,
+                },
+                Some(tex.format),
+            )
         }
-        (2, 0, 0) if scope.image.is_some() => EffectTarget::Image,
+        (2, 0, 0) if scope.image.is_some() => (EffectTarget::Image, scope.image),
         _ => return None,
-    };
-    let written = match target {
-        EffectTarget::Frame | EffectTarget::Kept => None,
-        EffectTarget::Texture { index, .. } => Some(scope.textures[index].format),
-        EffectTarget::Image => scope.image,
     };
     match (kind, entry.kind) {
         (0, Kind::Compute(name)) => {
-            let workgroups = [reader.word()?, reader.word()?];
+            let [wg_x, wg_y, binding_count] = reader.words()?;
             if written.is_none()
-                || !workgroups
-                    .iter()
-                    .all(|side| (1..=MAX_WORKGROUPS).contains(side))
+                || !(1..=MAX_WORKGROUPS).contains(&wg_x)
+                || !(1..=MAX_WORKGROUPS).contains(&wg_y)
+                || reader.fits(binding_count as usize, MAX_BINDINGS, BINDING_BYTES)?
+                    != entry.slots.len()
             {
                 return None;
             }
-            let bindings = bindings(reader, scope, entry.slots, target, written, used_slots)?;
+            let bindings = bindings(
+                reader,
+                scope,
+                entry.slots,
+                (target, written),
+                name == "blur_cs",
+                used_slots,
+            )?;
             Some(EffectStep::Compute {
                 shader,
                 entry: name,
                 bindings,
                 target,
-                workgroups,
+                workgroups: [wg_x, wg_y],
             })
         }
         (1, Kind::Draw(vertex, fragment)) => {
-            let blend = match reader.word()? {
+            let [
+                blend,
+                first,
+                count,
+                has_area,
+                x,
+                y,
+                width,
+                height,
+                binding_count,
+            ] = reader.words()?;
+            let blend = match blend {
                 0 => EffectBlend::Replace,
                 1 => EffectBlend::SourceOver,
                 _ => return None,
             };
-            let first = reader.word()?;
-            let count = reader.word()?;
-            let has_area = reader.word()?;
-            let area = reader.rectangle()?;
             let area = match has_area {
                 0 => None,
-                1 => Some(bounds(area)?),
+                1 => Some(bounds([
+                    f32::from_bits(x),
+                    f32::from_bits(y),
+                    f32::from_bits(width),
+                    f32::from_bits(height),
+                ])?),
                 _ => return None,
             };
             let drawable = matches!(
@@ -240,10 +246,19 @@ fn step(
                 || first > 4
                 || !(1..=4).contains(&count)
                 || (written.is_none() && area.is_none())
+                || reader.fits(binding_count as usize, MAX_BINDINGS, BINDING_BYTES)?
+                    != entry.slots.len()
             {
                 return None;
             }
-            let bindings = bindings(reader, scope, entry.slots, target, written, used_slots)?;
+            let bindings = bindings(
+                reader,
+                scope,
+                entry.slots,
+                (target, written),
+                false,
+                used_slots,
+            )?;
             let vertices = first..first + count;
             Some(EffectStep::Draw {
                 shader,
@@ -261,10 +276,8 @@ fn step(
 }
 
 fn bounds([x, y, width, height]: [f32; 4]) -> Option<Bounds<ScaledPixels>> {
-    let placed = [x, y].iter().all(|v| v.abs() <= MAX_COORDINATE);
-    let sized = [width, height]
-        .iter()
-        .all(|v| (0. ..=MAX_COORDINATE).contains(v));
+    let placed = x.abs() <= MAX_COORDINATE && y.abs() <= MAX_COORDINATE;
+    let sized = (0. ..=MAX_COORDINATE).contains(&width) && (0. ..=MAX_COORDINATE).contains(&height);
     (placed && sized).then(|| {
         Bounds::new(
             point(ScaledPixels(x), ScaledPixels(y)),
@@ -277,116 +290,104 @@ fn bindings(
     reader: &mut Reader,
     scope: &Scope,
     slots: &[Slot],
-    target: EffectTarget,
-    written: Option<EffectFormat>,
-    mut used_slots: Option<&mut Vec<usize>>,
+    (target, written): (EffectTarget, Option<EffectFormat>),
+    check_blur: bool,
+    used_slots: &mut u64,
 ) -> Option<Vec<EffectBinding>> {
-    if reader.count(MAX_BINDINGS, BINDING_BYTES)? != slots.len() {
-        return None;
-    }
     let mut bindings = Vec::with_capacity(slots.len());
-    for &slot in slots {
-        let binding = binding(reader, scope, target, used_slots.as_deref_mut())?;
-        let sampled = |format| slot == Slot::Loaded || format != EffectFormat::R32Float;
-        let fits = match (slot, &binding) {
-            (Slot::Sampled | Slot::Loaded, EffectBinding::Frame) => true,
-            (
-                Slot::Sampled | Slot::Loaded,
-                EffectBinding::Texture(index) | EffectBinding::TextureMip(index, _),
-            ) => sampled(scope.textures[*index].format),
-            (Slot::Sampled | Slot::Loaded, EffectBinding::Image(image)) => {
-                sampled(image.texture.format)
+    for (slot_index, &slot) in slots.iter().enumerate() {
+        let binding = match slot {
+            Slot::Sampled | Slot::Loaded => match reader.word()? {
+                0 if scope.image.is_none() => EffectBinding::Frame,
+                1 => {
+                    let index = reader.word()? as usize;
+                    let tex = scope.textures.get(index)?;
+                    if (slot == Slot::Sampled && tex.format == EffectFormat::R32Float)
+                        || matches!(target, EffectTarget::Texture { index: written, .. } if written == index)
+                    {
+                        return None;
+                    }
+                    EffectBinding::Texture(index)
+                }
+                2 => {
+                    let [index, mip] = reader.words()?;
+                    let index = index as usize;
+                    let tex = scope.textures.get(index)?;
+                    if mip >= tex.mip_levels
+                        || (slot == Slot::Sampled && tex.format == EffectFormat::R32Float)
+                        || target == (EffectTarget::Texture { index, mip })
+                    {
+                        return None;
+                    }
+                    EffectBinding::TextureMip(index, mip)
+                }
+                3 => {
+                    let img_slot = reader.word()? as usize;
+                    let image = scope.images.get(img_slot)?;
+                    if slot == Slot::Sampled && image.texture.format == EffectFormat::R32Float {
+                        return None;
+                    }
+                    *used_slots |= 1u64 << img_slot;
+                    EffectBinding::Image(image.clone())
+                }
+                _ => return None,
+            },
+            Slot::Sampler => {
+                if reader.word()? != 4 {
+                    return None;
+                }
+                EffectBinding::LinearSampler
             }
-            (Slot::Sampler, EffectBinding::LinearSampler) => true,
-            (Slot::Uniform(length), EffectBinding::Uniform(values)) => values.len() >= length,
-            (Slot::Storage(length), EffectBinding::Storage(values)) => values.len() >= length,
-            (Slot::Output(format), EffectBinding::Target) => written == Some(format),
-            _ => false,
+            Slot::Uniform(length) => {
+                let [tag, count] = reader.words()?;
+                let count = count as usize;
+                if tag != 5 || count < length || count > MAX_UNIFORM || !count.is_multiple_of(4) {
+                    return None;
+                }
+                let data = reader.take(count * 4)?;
+                if count > ELEMENT_COUNT {
+                    let elements =
+                        f32::from_le_bytes(data[ELEMENT_COUNT * 4..].first_chunk().copied()?);
+                    if !(0. ..=MAX_ELEMENTS).contains(&elements) {
+                        return None;
+                    }
+                }
+                if check_blur && slot_index == 0 {
+                    let sigma = f32::from_le_bytes(data.get(8..)?.first_chunk().copied()?);
+                    if !(0. ..=MAX_SIGMA).contains(&sigma) {
+                        return None;
+                    }
+                }
+                EffectBinding::Uniform(Reader::floats(data))
+            }
+            Slot::Storage(length) => {
+                let [tag, count] = reader.words()?;
+                let count = count as usize;
+                if tag != 6
+                    || count == 0
+                    || count < length
+                    || count > MAX_STORAGE
+                    || !count.is_multiple_of(4)
+                {
+                    return None;
+                }
+                let data = reader.take(count * 4)?;
+                let segments = f32::from_le_bytes(data.first_chunk().copied()?);
+                if !(0. ..=MAX_SEGMENTS).contains(&segments) {
+                    return None;
+                }
+                EffectBinding::Storage(Reader::floats(data))
+            }
+            Slot::Output(format) => {
+                if reader.word()? != 7 || written != Some(format) {
+                    return None;
+                }
+                EffectBinding::Target
+            }
         };
-        if !fits {
-            return None;
-        }
         bindings.push(binding);
     }
     Some(bindings)
-}
-
-fn binding(
-    reader: &mut Reader,
-    scope: &Scope,
-    target: EffectTarget,
-    used_slots: Option<&mut Vec<usize>>,
-) -> Option<EffectBinding> {
-    Some(match reader.word()? {
-        0 if scope.image.is_none() => EffectBinding::Frame,
-        1 => {
-            let index = reader.word()? as usize;
-            scope.textures.get(index)?;
-            if matches!(target, EffectTarget::Texture { index: written, .. } if written == index) {
-                return None;
-            }
-            EffectBinding::Texture(index)
-        }
-        2 => {
-            let index = reader.word()? as usize;
-            let mip = reader.word()?;
-            if mip >= scope.textures.get(index)?.mip_levels
-                || target == (EffectTarget::Texture { index, mip })
-            {
-                return None;
-            }
-            EffectBinding::TextureMip(index, mip)
-        }
-        3 => {
-            let slot = reader.word()? as usize;
-            let image = scope.images.get(slot)?.clone();
-            if let Some(used_slots) = used_slots
-                && !used_slots.contains(&slot)
-            {
-                used_slots.push(slot);
-            }
-            EffectBinding::Image(image)
-        }
-        4 => EffectBinding::LinearSampler,
-        5 => {
-            let values = reader.floats(MAX_UNIFORM)?;
-            let elements = values.get(ELEMENT_COUNT);
-            if !values.len().is_multiple_of(4)
-                || elements.is_some_and(|n| !(0. ..=MAX_ELEMENTS).contains(n))
-            {
-                return None;
-            }
-            EffectBinding::Uniform(values)
-        }
-        6 => {
-            let values = reader.floats(MAX_STORAGE)?;
-            let segments = values
-                .first()
-                .is_some_and(|n| (0. ..=MAX_SEGMENTS).contains(n));
-            if !values.len().is_multiple_of(4) || !segments {
-                return None;
-            }
-            EffectBinding::Storage(values)
-        }
-        7 if target != EffectTarget::Frame => EffectBinding::Target,
-        _ => return None,
-    })
-}
-
-fn blurs_within_limit(steps: &[EffectStep]) -> bool {
-    steps.iter().all(|step| match step {
-        EffectStep::Compute {
-            entry: "blur_cs",
-            bindings,
-            ..
-        } => match bindings.first() {
-            Some(EffectBinding::Uniform(values)) => values
-                .get(2)
-                .is_some_and(|sigma| (0. ..=MAX_SIGMA).contains(sigma)),
-            _ => false,
-        },
-        _ => true,
-    })
 }
 
 struct Images<'a> {
@@ -394,40 +395,54 @@ struct Images<'a> {
     decoded: &'a mut Vec<Rc<EffectImage>>,
     ids: &'a mut Vec<u64>,
     fresh: &'a mut Vec<Fresh>,
+    id_table: Option<[u8; MAX_IMAGES * 2]>,
 }
 
 impl Images<'_> {
+    fn insert_unique_id(&mut self, id: u64) -> bool {
+        if let Some(table) = &mut self.id_table {
+            let mut slot = Cache::mix_id(id) & (table.len() - 1);
+            loop {
+                let idx = table[slot];
+                if idx == u8::MAX {
+                    table[slot] = self.ids.len() as u8;
+                    return true;
+                }
+                if self.ids[idx as usize] == id {
+                    return false;
+                }
+                slot = (slot + 1) & (table.len() - 1);
+            }
+        }
+        !self.ids.contains(&id)
+    }
+
     fn read(&mut self, reader: &mut Reader, budget: &mut Budget) -> Option<()> {
         let id = reader.wide()?;
-        if self.ids.contains(&id) {
+        if !self.insert_unique_id(id) {
             return None;
         }
-        let start = reader.at;
-        if let Some(cached) = self
-            .cache
-            .find_cached_steps(id, &reader.bytes[start..], self.decoded)
+        let start = reader.rest;
+        if start.get(TEXTURE_BYTES..TEXTURE_BYTES + 4)? == 1u32.to_le_bytes()
+            && let Some(cached) = self.cache.find_cached_steps(id, start, self.decoded)
         {
             budget.add_textures(cached.texture_bytes)?;
             budget.steps(cached.step_count)?;
-            reader.at = start + cached.definition_len;
+            reader.rest = &start[cached.definition_len..];
             self.ids.push(id);
             self.decoded.push(cached.image);
             return Some(());
         }
         let textures_before = budget.texture_bytes;
         let (description, texture_bytes) = texture(reader, budget)?;
-        let mut dependency_slots = Vec::new();
+        let mut used_slots = 0u64;
         let (contents, definition, total_texture_bytes, step_count) = match reader.word()? {
             0 => {
                 let length = reader.word()? as usize;
-                let expected = u64::from(description.size[0])
-                    * u64::from(description.size[1])
-                    * u64::from(description.format.bytes_per_texel());
-                if description.mip_levels != 1 || length as u64 != expected {
+                if description.mip_levels != 1 || length as u64 != texture_bytes {
                     return None;
                 }
-                let pixels = reader.take(length)?;
-                let padding = reader.take(length.next_multiple_of(4) - length)?;
+                let (pixels, padding) = reader.take(length.next_multiple_of(4))?.split_at(length);
                 (Err(pixels), padding, 0, 0)
             }
             1 => {
@@ -439,15 +454,12 @@ impl Images<'_> {
                     images: self.decoded,
                     image: Some(description.format),
                 };
-                let step_list = steps(reader, count, &scope, budget, Some(&mut dependency_slots))?;
-                if !blurs_within_limit(&step_list) {
-                    return None;
-                }
+                let step_list = steps(reader, count, &scope, budget, &mut used_slots)?;
                 let total_texture_bytes = budget.texture_bytes - textures_before;
                 let step_count = step_list.len();
                 (
                     Ok((textures, step_list)),
-                    &reader.bytes[start..reader.at],
+                    &start[..start.len() - reader.rest.len()],
                     total_texture_bytes,
                     step_count,
                 )
@@ -459,9 +471,12 @@ impl Images<'_> {
             Ok(_) => None,
         };
         let image = cached.unwrap_or_else(|| {
-            let dependencies = dependency_slots
-                .iter()
-                .map(|&slot| self.decoded[slot].clone())
+            let dependencies = (0..used_slots.count_ones())
+                .map(|_| {
+                    let slot = used_slots.trailing_zeros() as usize;
+                    used_slots &= used_slots - 1;
+                    (slot, self.decoded[slot].clone())
+                })
                 .collect();
             let contents = match contents {
                 Err(pixels) => EffectContents::Pixels(pixels.to_vec()),
@@ -475,10 +490,9 @@ impl Images<'_> {
                 id,
                 definition: definition.into(),
                 dependencies,
-                dependency_slots,
                 texture_bytes: total_texture_bytes,
                 step_count,
-                cost: (reader.at - start) as u64 + texture_bytes,
+                cost: (start.len() - reader.rest.len()) as u64 + texture_bytes,
                 image: image.clone(),
             });
             image
@@ -496,42 +510,66 @@ fn decode_with(
     ids: &mut Vec<u64>,
     fresh: &mut Vec<Fresh>,
 ) -> Option<BackdropEffect> {
-    let mut reader = Reader { bytes, at: 0 };
-    if reader.word()? != MAGIC {
+    let mut reader = Reader { rest: bytes };
+    let [
+        magic,
+        x,
+        y,
+        width,
+        height,
+        texture_count,
+        image_count,
+        step_count,
+    ] = reader.words()?;
+    if magic != MAGIC {
         return None;
     }
-    let area = bounds(reader.rectangle()?)?;
-    let sides = [area.size.width.0, area.size.height.0];
-    if !sides
-        .iter()
-        .all(|side| *side > 0. && *side <= MAX_SIDE as f32)
+    let area = bounds([
+        f32::from_bits(x),
+        f32::from_bits(y),
+        f32::from_bits(width),
+        f32::from_bits(height),
+    ])?;
+    if !(area.size.width.0 > 0.
+        && area.size.width.0 <= MAX_SIDE as f32
+        && area.size.height.0 > 0.
+        && area.size.height.0 <= MAX_SIDE as f32)
     {
         return None;
     }
-    let [texture_count, image_count, step_count] = [reader.word()?, reader.word()?, reader.word()?];
     let texture_count = reader.fits(texture_count as usize, MAX_TEXTURES, TEXTURE_BYTES)?;
     let image_count = reader.fits(image_count as usize, MAX_IMAGES, IMAGE_BYTES)?;
     let step_count = reader.fits(step_count as usize, MAX_STEPS, STEP_BYTES)?;
     let mut budget = Budget::default();
     let textures = textures(&mut reader, texture_count, &mut budget)?;
-    decoded.reserve(image_count.saturating_sub(decoded.len()));
-    ids.reserve(image_count.saturating_sub(ids.len()));
-    let mut images = Images {
-        cache,
-        decoded,
-        ids,
-        fresh,
-    };
-    for _ in 0..image_count {
-        images.read(&mut reader, &mut budget)?;
+    if image_count > 0 {
+        decoded.reserve(image_count);
+        ids.reserve(image_count);
+        let mut images = Images {
+            cache,
+            decoded,
+            ids,
+            fresh,
+            id_table: (image_count > 8).then_some([u8::MAX; MAX_IMAGES * 2]),
+        };
+        for _ in 0..image_count {
+            images.read(&mut reader, &mut budget)?;
+        }
     }
     let scope = Scope {
         textures: &textures,
         images: decoded,
         image: None,
     };
-    let steps = steps(&mut reader, step_count, &scope, &mut budget, None)?;
-    if reader.at != bytes.len() || !blurs_within_limit(&steps) {
+    let mut unused_slots = 0u64;
+    let steps = steps(
+        &mut reader,
+        step_count,
+        &scope,
+        &mut budget,
+        &mut unused_slots,
+    )?;
+    if !reader.rest.is_empty() {
         return None;
     }
     Some(BackdropEffect {
@@ -683,12 +721,24 @@ mod tests {
 
         let changed = decode(&dependency_program(9), &mut cache).unwrap();
         assert!(Rc::ptr_eq(&step_image(&first, 0), &step_image(&changed, 0)));
-        assert!(!Rc::ptr_eq(&step_image(&first, 1), &step_image(&changed, 1)));
-        assert!(!Rc::ptr_eq(&step_image(&first, 2), &step_image(&changed, 2)));
+        assert!(!Rc::ptr_eq(
+            &step_image(&first, 1),
+            &step_image(&changed, 1)
+        ));
+        assert!(!Rc::ptr_eq(
+            &step_image(&first, 2),
+            &step_image(&changed, 2)
+        ));
 
         let rebuilt = decode(&dependency_program(9), &mut cache).unwrap();
-        assert!(Rc::ptr_eq(&step_image(&changed, 1), &step_image(&rebuilt, 1)));
-        assert!(Rc::ptr_eq(&step_image(&changed, 2), &step_image(&rebuilt, 2)));
+        assert!(Rc::ptr_eq(
+            &step_image(&changed, 1),
+            &step_image(&rebuilt, 1)
+        ));
+        assert!(Rc::ptr_eq(
+            &step_image(&changed, 2),
+            &step_image(&rebuilt, 2)
+        ));
     }
 
     #[test]
