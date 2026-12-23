@@ -97,6 +97,20 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertNotEqual(try eval("formatDate(1710498030)"), .null)
     }
 
+    func testTheYearOfADateTemplateIsTheCalendarYear() throws {
+        for locale in ["en_US", "en_GB", "de_DE", "ru_RU", "ja_JP"] {
+            for day in [1_672_531_200, 1_735_516_800, 1_798_675_200] {
+                for (template, plain) in [("MdY", "yMd"), ("dMMMY", "yMMMd"), ("d MMMM YYYY", "d MMMM yyyy")] {
+                    XCTAssertEqual(try eval("formatDate(\(day), \"\(template)\")", locale: locale), try eval("formatDate(\(day), \"\(plain)\")", locale: locale), "\(locale) \(template)")
+                }
+            }
+        }
+        XCTAssertEqual(try eval("formatDate(1735516800, \"MdY\")"), .string("12/30/2024"))
+        XCTAssertEqual(try eval("datePattern(\"MdY\")"), .string("M/d/y"))
+        XCTAssertEqual(try eval("datePattern(\"MdY\", \"ru\")"), .string("dd.MM.y"))
+        XCTAssertEqual(try eval("datePattern(\"Yw\")"), .string(DateFormatter.dateFormat(fromTemplate: "Yw", options: 0, locale: Locale(identifier: "en_US")) ?? ""))
+    }
+
     func testDatePartsAreLocalTimeWithWeekdayAndDayOfYear() throws {
         func part(_ name: String, _ call: String = "dateParts(1710498030)", zone: String = "UTC") throws -> Value {
             try eval("\(call).\(name)", zone: zone)
@@ -135,8 +149,8 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(try eval("uses12HourClock()", locale: "ru"), .bool(false))
         XCTAssertEqual(try eval("uses12HourClock()", locale: "de"), .bool(false))
         XCTAssertEqual(try eval("uses12HourClock(\"en_US\")", locale: "ru"), .bool(true))
-        XCTAssertEqual(try eval("datePattern(\"MdY\")", locale: "en_US"), .string(DateFormatter.dateFormat(fromTemplate: "MdY", options: 0, locale: Locale(identifier: "en_US")) ?? ""))
-        XCTAssertEqual(try eval("datePattern(\"MdY\", \"ru\")", locale: "en_US"), .string(DateFormatter.dateFormat(fromTemplate: "MdY", options: 0, locale: Locale(identifier: "ru")) ?? ""))
+        XCTAssertEqual(try eval("datePattern(\"MdY\")", locale: "en_US"), .string(DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: Locale(identifier: "en_US")) ?? ""))
+        XCTAssertEqual(try eval("datePattern(\"MdY\", \"ru\")", locale: "en_US"), .string(DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: Locale(identifier: "ru")) ?? ""))
         XCTAssertTrue(try XCTUnwrap(try eval("datePattern(\"MdY\")", locale: "en_US").asString).hasPrefix("M/d"))
         XCTAssertEqual(try eval("datePattern(\"M;d\")"), .null)
     }

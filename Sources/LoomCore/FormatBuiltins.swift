@@ -158,8 +158,13 @@ public enum LoomLocaleFormatters {
         defer { lock.unlock() }
         let key = ZoneLocaleKey(locale: locale, timeZone: .current, pattern: template)
         return cached(&patterns, key) {
-            DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+            localizedPattern(template, locale: locale)
         }
+    }
+
+    private static func localizedPattern(_ template: String, locale: Locale) -> String {
+        let template = template.contains("w") ? template : template.replacingOccurrences(of: "Y", with: "y")
+        return DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
     }
 
     static func formatTemplate(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {
@@ -171,7 +176,7 @@ public enum LoomLocaleFormatters {
             let f = DateFormatter()
             f.locale = locale
             f.timeZone = timeZone
-            f.dateFormat = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+            f.dateFormat = localizedPattern(template, locale: locale)
             return f
         }
         return formatter.string(from: date)
