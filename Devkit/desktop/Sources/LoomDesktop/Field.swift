@@ -67,6 +67,15 @@ final class Field {
         set { editor.edit = newValue }
     }
 
+    private var hidesWords: Bool { element?.style.secure == true }
+
+    func word(at offset: Int) -> Range<Int> { hidesWords ? 0..<edit.length : edit.word(at: offset) }
+
+    func word(from offset: Int, forward: Bool) -> Int {
+        if hidesWords { return forward ? edit.length : 0 }
+        return edit.word(from: offset, forward: forward)
+    }
+
     func place(_ spot: FieldSpot, extending: Bool = false) {
         edit.place(spot.offset, extending: extending)
         self.spot = edit.caret == spot.offset ? spot : nil

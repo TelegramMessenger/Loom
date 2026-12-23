@@ -719,7 +719,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
             } else {
                 if let word = pressedWord {
-                    let reached = field.edit.word(at: character(e, field, under: p))
+                    let reached = field.word(at: character(e, field, under: p))
                     field.edit.select(min(word.lowerBound, reached.lowerBound)..<max(word.upperBound, reached.upperBound), reversed: reached.lowerBound < word.lowerBound)
                 } else {
                     field.place(spot(e, field, p), extending: true)
@@ -1075,7 +1075,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             focus(e, notify: false)
             if let field = painter.field, field.element === e {
                 settle(field)
-                pressedWord = clicks == 2 ? field.edit.word(at: character(e, field, under: p)) : nil
+                pressedWord = clicks == 2 ? field.word(at: character(e, field, under: p)) : nil
                 selecting = clicks < 3 && e.kind != .codeField
                 if e.kind == .codeField {
                     field.place(spot(e, field, p))
@@ -2641,8 +2641,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.kind == .codeField, moveInCode(name, field, e) { return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
-        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
-        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? edit.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
+        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
+        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? field.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
         func move(_ offset: Int) { edited(field) { $0.place(offset, extending: extending) } }
         func move(to spot: FieldSpot) {
             field.place(spot, extending: extending)

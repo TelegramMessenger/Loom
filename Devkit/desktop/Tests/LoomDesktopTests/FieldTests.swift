@@ -407,11 +407,11 @@ final class FieldTests: XCTestCase {
         guard captured else { throw Failure("Could not initialize the desktop text system") }
     }
 
-    private func noteScreen(_ note: String) throws -> (Screen, Field) {
+    private func noteScreen(_ note: String, _ options: String = "") throws -> (Screen, Field) {
         try startTextSystem()
         let document = try LoomCompiler.compile("""
         state note = "\(note)"
-        VStack { TextField("Note", text: $note).id("note").fillWidth() }
+        VStack { TextField("Note", text: $note)\(options).id("note").fillWidth() }
         """)
         let size = CGSize(width: 300, height: 400)
         let screen = try Screen(document: document, title: "", size: size, state: [:])
@@ -461,6 +461,21 @@ final class FieldTests: XCTestCase {
             screen.move(start, held: false)
             XCTAssertEqual(field.edit.selected, selected)
         }
+    }
+
+    func testAPasswordDoesNotShowItsWords() throws {
+        let (screen, field) = try noteScreen("correct horse", ".secure()")
+        let bullet = try point(screen, field, on: 3)
+        for clicks in 1...2 { screen.down(bullet, button: 0, clicks: clicks, modifiers: 0) }
+        XCTAssertEqual(field.edit.selected, "correct horse")
+        screen.up(bullet, button: 0, clicks: 2, modifiers: 0)
+        screen.key("end", modifiers: 0)
+        screen.key("left", modifiers: 18)
+        XCTAssertEqual(field.edit.caret, 0)
+        screen.key("right", modifiers: 18)
+        XCTAssertEqual(field.edit.caret, 13)
+        screen.key("backspace", modifiers: 18)
+        XCTAssertEqual(field.edit.text, "")
     }
 
     func testARightClickOnEitherHalfOfASelectedLetterKeepsTheSelection() throws {
