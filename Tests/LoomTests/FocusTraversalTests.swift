@@ -110,6 +110,37 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ring.radius, 4)
     }
 
+    func testAButtonInAPinnedHeaderHasItsRingWhereTheHeaderIsDrawnAndNeedsNoScrolling() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state rows = map(range(100), i => ["id": i, "header": i % 50 == 0])
+        ScrollView { List(spacing: 0) { for r in rows key r.id {
+            if r.header { HStack { Button("Clear") { }.id("clear-\\(r.id)") }.frame(height: 30).fillWidth().sticky() }
+            else { Text("Row \\(r.id)").frame(height: 30).fillWidth() }
+        } } }
+        """, trust: .app), measurer: FixedMeasurer(), trust: .app, visibleRowsOnly: true)
+        _ = session.layout(in: size)
+        let runtime = session.runtime, scroll: Element = runtime.root, rows = runtime.lazyForEaches[0]
+        scroll.scrollOffset.y = 600
+        _ = session.layout(in: size)
+        let (header, top) = try XCTUnwrap(rows.stickyHeader(top: 600))
+        XCTAssertEqual(header, 0)
+        rows.pinnedRow = (try XCTUnwrap(runtime.realize(rows, row: header)), top - rows.rowOffsets[header])
+        session.engine.layout(scroll, in: size)
+        var found: Element?
+        scroll.forEachDescendant { if $0.style.id == "clear-0" { found = $0 } }
+        let clear = try XCTUnwrap(found)
+        let frame = LoomFocusTraversal.absoluteFrame(clear)
+        XCTAssertGreaterThanOrEqual(frame.minY, 0)
+        XCTAssertLessThanOrEqual(frame.maxY, 30)
+        let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: clear, in: runtime))
+        XCTAssertEqual(ring.frame, frame.insetBy(dx: -3, dy: -3))
+        var moved: [CGFloat] = []
+        LoomFocusTraversal.reveal(clear) { _, delta in moved.append(delta) }
+        XCTAssertEqual(moved, [])
+        rows.pinnedRow = nil
+        XCTAssertEqual(LoomFocusTraversal.absoluteFrame(clear).minY, frame.minY - 600)
+    }
+
     func testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated() throws {
         let source = """
         state rows = map(range(100), i => ["id": i, "title": "Row \\(i)"])

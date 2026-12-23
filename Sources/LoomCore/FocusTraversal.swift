@@ -83,11 +83,16 @@ public enum LoomFocusTraversal {
 
     package static func absoluteFrame(_ e: Element) -> CGRect {
         var r = e.frame
-        var p = e.layoutParent
+        var child = e
+        var p = e.parent
         while let x = p {
-            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
-            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            p = x.layoutParent
+            if let pin = x.pinnedRow, pin.row === child { r = r.offsetBy(dx: 0, dy: pin.dy) }
+            child = x
+            if !x.kind.isTransparent {
+                r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
+                if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
+            }
+            p = x.parent
         }
         return r
     }
