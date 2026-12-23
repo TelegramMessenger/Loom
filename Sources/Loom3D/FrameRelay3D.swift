@@ -1,17 +1,14 @@
 import Foundation
-import QuartzCore
 
-final class DrawableRelay3D {
+final class FrameRelay3D<Frame> {
     enum Take {
-        case ready(CAMetalDrawable)
+        case ready(Frame)
         case fetching
         case none
     }
 
-    static let patience: TimeInterval = 0.0015
-
     private let condition = NSCondition()
-    private var ready: CAMetalDrawable?
+    private var ready: Frame?
     private var fetching = false
     private var generation = 0
     private let queue = DispatchQueue(label: "loom.3d.drawables", qos: .userInteractive)
@@ -22,36 +19,32 @@ final class DrawableRelay3D {
         return ready != nil
     }
 
-    func take(_ layer: CAMetalLayer, patience: TimeInterval) -> Take {
-        let width = Int(layer.drawableSize.width), height = Int(layer.drawableSize.height)
-        let framebufferOnly = layer.framebufferOnly
+    func take(patience: TimeInterval, where fits: (Frame) -> Bool) -> Take {
         condition.lock()
         if fetching, ready == nil, patience > 0 {
             let deadline = Date(timeIntervalSinceNow: patience)
             while fetching, ready == nil, condition.wait(until: deadline) {}
         }
-        let drawable = ready
+        let frame = ready
         ready = nil
         let busy = fetching
         condition.unlock()
-        if let drawable, drawable.texture.width == width, drawable.texture.height == height, drawable.texture.isFramebufferOnly == framebufferOnly {
-            return .ready(drawable)
-        }
+        if let frame, fits(frame) { return .ready(frame) }
         return busy ? .fetching : .none
     }
 
-    func prefetch(_ layer: CAMetalLayer) {
+    func prefetch(_ next: @escaping () -> Frame?) {
         condition.lock()
         guard !fetching, ready == nil else { condition.unlock(); return }
         fetching = true
         let issued = generation
         condition.unlock()
         queue.async { [weak self] in
-            let drawable = layer.nextDrawable()
+            let frame = next()
             guard let self else { return }
             self.condition.lock()
             self.fetching = false
-            if issued == self.generation { self.ready = drawable }
+            if issued == self.generation { self.ready = frame }
             self.condition.broadcast()
             self.condition.unlock()
         }

@@ -427,6 +427,7 @@ public final class LayoutEngine {
         let maxWidth = e.storedStyle.maxWidth, maxHeight = e.storedStyle.maxHeight, padding = e.storedStyle.padding
         var inner = p
         if let w = width, w.isFinite { inner.width = w }
+        if let w = e.storedStyle.minWidth, keepsMinimumWidth(e) { inner.width = max(inner.width, w) }
         if let w = maxWidth, w.isFinite { inner.width = min(inner.width, w) }
         if let w = e.storedStyle.minWidth, w.isFinite { inner.width = max(inner.width, min(w, maxWidth ?? .infinity)) }
         if let h = height, h.isFinite { inner.height = h }
@@ -455,6 +456,15 @@ public final class LayoutEngine {
             range = .exact
         }
         return CGSize(width: max(0, w), height: max(0, h))
+    }
+
+    private func keepsMinimumWidth(_ e: Element) -> Bool {
+        guard e.storedStyle.maxWidth != .infinity else { return false }
+        switch e.layoutParentKind {
+        case .hstack?, .button?, .zstack?, .scroll?, .wrap?: return true
+        case .vstack?: return (e.storedStyle.alignSelfValue.map { Align($0, axis: 0) } ?? e.layoutParent?.alignment(axis: 0)) != .stretch
+        default: return false
+        }
     }
 
     private func svgSize(_ e: Element, _ inner: CGSize, width: CGFloat?, height: CGFloat?) -> CGSize {
@@ -503,6 +513,15 @@ public final class LayoutEngine {
         default:
             return false
         }
+    }
+
+    static func hasFixedSize(_ e: Element) -> Bool {
+        e.storedStyle.width?.isFinite == true && e.storedStyle.height?.isFinite == true && e.storedStyle.layoutBox == nil
+    }
+
+    static func fillsBox(_ e: Element) -> Bool {
+        let s = e.storedStyle
+        return s.maxWidth == .infinity && s.maxHeight == .infinity && s.width == nil && s.height == nil && s.aspect == nil && s.layoutBox == nil
     }
 
     static func naturalText(_ e: Element) -> Bool {
@@ -963,7 +982,7 @@ public final class LayoutEngine {
             if !e.needsLayout && !e.subtreeNeedsLayout { keepTextPlaceable(e, r, inner.width) }
             return r
         case .image:
-            return measurer.imageSize(e)
+            return place && LayoutEngine.fillsBox(e) ? inner : measurer.imageSize(e)
         case .media:
             if e.storedStyle.height == nil, let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
             return .zero
@@ -1043,10 +1062,11 @@ public final class LayoutEngine {
     private func overlay(_ e: Element, _ children: [Element], _ inner: CGSize, place: Bool, origin: CGPoint, range: inout MeasureWidthRange, sizes: inout [CGSize]) -> CGSize {
         var size = CGSize.zero
         var i = 0
+        let boxed = inner.width.isFinite && inner.height.isFinite && (place || LayoutEngine.hasFixedSize(e))
         Element.withEach(children) { c in
             defer { i += 1 }
             if c.storedStyle.maskContent { sizes[i] = .zero; return }
-            let cs = self.size(c, inner)
+            let cs = boxed && c.kind == .image && LayoutEngine.fillsBox(c) ? inner : self.size(c, inner)
             sizes[i] = cs
             size.width = max(size.width, cs.width)
             size.height = max(size.height, cs.height)
@@ -2227,7 +2247,7 @@ public final class LayoutEngine {
                 lineH = 0
             }
             var s = size(c, CGSize(width: rest == nil ? inner.width : max(0, limit - x), height: .infinity))
-            if x > 0 && x + s.width > limit {
+            if x > 0 && x + s.width > limit + limit.ulp * 4 {
                 y += lineH + spacing
                 x = 0
                 lineH = 0
