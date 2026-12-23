@@ -4,15 +4,24 @@ import LoomCoreAnimation
 
 final class LoomFrameClock: NSObject {
     final class Subscriber {
-        let interval: CFTimeInterval
+        private var subscription: LoomFrameSubscription
         let fast: Bool
         let tick: (Double) -> Void
-        var last: CFTimeInterval = 0
+
+        var interval: CFTimeInterval { subscription.interval }
+        var last: CFTimeInterval {
+            get { subscription.last }
+            set { subscription.reset(at: newValue) }
+        }
 
         init(maxFps: Double, fast: Bool = false, tick: @escaping (Double) -> Void) {
-            self.interval = maxFps > 0 ? 1 / maxFps : 0
+            self.subscription = LoomFrameSubscription(interval: maxFps > 0 ? 1 / maxFps : 0)
             self.fast = fast
             self.tick = tick
+        }
+
+        func nextDelta(at now: Double) -> Double? {
+            subscription.tick(at: now)
         }
     }
 
@@ -354,9 +363,7 @@ final class LoomFrameClock: NSObject {
         let deliveryOrder = manual ? snapshot.keys.sorted() : nil
         #endif
         func notify(_ id: Int, _ s: Subscriber) {
-            if s.last > 0, s.interval > 0, now - s.last < s.interval * 0.9 { return }
-            let dt = s.last > 0 ? now - s.last : 0
-            s.last = now
+            guard let dt = s.nextDelta(at: now) else { return }
             let start = traced ? CACurrentMediaTime() : 0
             s.tick(dt)
             if traced { spent.append("\(id)\(s.fast ? "f" : ""):\(String(format: "%.2f", (CACurrentMediaTime() - start) * 1000))") }
