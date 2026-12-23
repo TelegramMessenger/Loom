@@ -91,7 +91,7 @@ struct Canvas {
         return (Area(shared), corners)
     }
 
-    private func outline(_ r: CGRect, _ radii: Radii) {
+    func outline(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = 0.5522847498
         loom_path_begin()

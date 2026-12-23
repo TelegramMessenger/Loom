@@ -82,7 +82,7 @@ final class Painter {
 
     func look(_ e: Element) -> Look {
         let kept = e.renderObject
-        if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
+        if let known = (kept as? Look) ?? StoryRingState.of(e)?.look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
@@ -489,7 +489,7 @@ final class Painter {
         case .radialProgress: radial(e, c, bounds)
         case .pieChart, .fireTimer: ring(e, c, inner)
         case .waveform: waveform(e, c, inner)
-        case .storyRing: stories(e, c, bounds)
+        case .storyRing: stories(e, look, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
@@ -987,29 +987,15 @@ final class Painter {
         }
     }
 
-    private func stories(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        guard case let .record(r) = e.style.storyRing else { return }
-        let count = min(64, r["count"]?.asInt ?? 0), unseen = r["unseen"]?.asInt ?? 0
-        guard count > 0 else { return }
-        let wide = r["lineWidth"]?.asDouble ?? 2, thin = r["seenWidth"]?.asDouble ?? 1
-        let fresh = r["colors"]?.asList?.compactMap { palette.ink(ColorRef($0)) } ?? []
-        let from = fresh.first ?? palette.ink(.token("storyUnreadStart"), "accent"), to = fresh.last ?? palette.ink(.token("storyUnreadEnd"), "accent")
-        let seen = palette.ink(.token("storyRead"), "secondary")
-        let radius = Double(min(bounds.width, bounds.height)) / 2 - wide / 2
-        let gap = count > 1 ? min(0.2, .pi / Double(count) / 2) + wide / radius : 0
-        for i in 0..<count {
-            let isNew = i >= count - unseen
-            let start = -.pi / 2 + Double(i) / Double(count) * 2 * .pi + gap / 2, end = -.pi / 2 + Double(i + 1) / Double(count) * 2 * .pi - gap / 2
-            guard isNew else {
-                c.arc(CGPoint(x: bounds.midX, y: bounds.midY), radius, start, end, width: thin, seen)
-                continue
-            }
-            let parts = max(1, 16 / count)
-            for k in 0..<parts {
-                let a = start + (end - start) * Double(k) / Double(parts), b = start + (end - start) * Double(k + 1) / Double(parts)
-                c.arc(CGPoint(x: bounds.midX, y: bounds.midY), radius, a, b, width: wide, from.mixed(to, (sin((a + b) / 2) + 1) / 2), round: true)
-            }
+    private func stories(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect) {
+        let state: StoryRingState
+        if let known = StoryRingState.of(e) {
+            state = known
+        } else {
+            state = StoryRingState(e, look, palette: palette, at: time)
+            e.renderObject = state
         }
+        if state.draw(e, look, c, in: bounds, palette: palette, at: time, reducesMotion: reducesMotion) { again(1.0 / 60) }
     }
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

@@ -200,15 +200,19 @@ extension Canvas {
 
     func arc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double, width: Double, _ ink: Ink, round: Bool = true) {
         guard abs(to - from) > 0.001, radius > 0 else { return }
+        loom_path_begin()
+        addArc(center, radius, from, to)
+        loom_path_stroke(ink.faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
+    }
+
+    func addArc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double) {
         let count = max(1, Int((abs(to - from) / (.pi / 4)).rounded(.up)))
         let step = (to - from) / Double(count), k = 4.0 / 3 * tan(step / 4) * radius
         let cx = Double(center.x), cy = Double(center.y)
-        loom_path_begin()
         move(cx + cos(from) * radius, cy + sin(from) * radius)
         for i in 0..<count {
             let a = from + Double(i) * step, b = a + step
             cubic(cx + cos(a) * radius - sin(a) * k, cy + sin(a) * radius + cos(a) * k, cx + cos(b) * radius + sin(b) * k, cy + sin(b) * radius - cos(b) * k, cx + cos(b) * radius, cy + sin(b) * radius)
         }
-        loom_path_stroke(ink.faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
     }
 }
