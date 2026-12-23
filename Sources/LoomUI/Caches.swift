@@ -32,17 +32,13 @@ public enum LoomCaches {
         LoomUserPrelude.purgeRetained()
     }
 
-    private static var reliefGeneration = 0
+    private static let relief = LoomAllocatorRelief(
+        schedule: { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) },
+        release: { DispatchQueue.global(qos: .utility).async { _ = malloc_zone_pressure_relief(nil, 0) } }
+    )
 
     public static func relieveAllocatorSoon(after delay: Double = 2) {
-        reliefGeneration += 1
-        let generation = reliefGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            guard generation == reliefGeneration else { return }
-            DispatchQueue.global(qos: .utility).async {
-                _ = malloc_zone_pressure_relief(nil, 0)
-            }
-        }
+        relief.request(after: delay)
     }
 
     static func watchMemoryPressure() {
