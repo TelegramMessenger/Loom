@@ -219,7 +219,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if run.italic { span.flags |= 1 }
             if run.underline { span.flags |= 2 }
             if run.strike { span.flags |= 4 }
-            if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link, "accent") }
+            if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link ?? .token("link"), "accent") }
             if let background = run.background { span.background = palette.ink(background, "surface") }
             var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
