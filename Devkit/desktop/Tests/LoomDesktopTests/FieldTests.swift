@@ -445,6 +445,80 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testTheCaretStaysInViewWhenTheFieldChangesItsSize() throws {
+        try startTextSystem()
+        for lines in [1, 3] {
+            let document = try LoomCompiler.compile("""
+            state note = "a line that is longer than its field"
+            HStack(alignment: .top) {
+                TextField("Note", text: $note).lineLimit(\(lines)).id("note").frame(height: 40).fillWidth()
+                if count(note) > 40 { Rect().frame(width: 60, height: 40) }
+            }
+            """)
+            let screen = try Screen(document: document, title: "", size: CGSize(width: 200, height: 40), state: [:])
+            var focused: Field?
+            screen.onFieldSync = { field, _ in focused = field }
+            screen.frame(CGSize(width: 200, height: 40), scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "note"))
+            let field = try XCTUnwrap(focused), element = try XCTUnwrap(field.element)
+            func check(_ step: String, width: CGFloat) {
+                screen.frame(CGSize(width: width, height: 40), scale: 1, time: 0)
+                let layout = FieldLayout(element, screen.type, field: field, texts: screen.painter.texts), caret = layout.caret(field.edit.caret)
+                XCTAssertTrue(layout.area.insetBy(dx: -1, dy: 0).contains(caret), "\(step): \(caret) in \(layout.area)")
+            }
+            check("focus", width: 200)
+            screen.type("12345")
+            check("a button beside the field", width: 200)
+            check("a narrow window", width: 150)
+            screen.key("home", modifiers: 0)
+            check("the first letter", width: 100)
+            screen.key("end", modifiers: 0)
+            check("a wide window", width: 600)
+            XCTAssertEqual(field.shift, 0)
+            XCTAssertEqual(field.scroll, 0)
+        }
+    }
+
+    func testTheCaretStaysInViewWhenTheFieldChangesItsLook() throws {
+        try startTextSystem()
+        let size = CGSize(width: 120, height: 40)
+        for (options, rightToLeft) in [(".secure(!changed)", false), (".padding(leading: changed ? 60 : 8)", false), (".padding(leading: changed ? 60 : 8)", true), (".font(changed ? 24 : 13)", false)] {
+            let document = try LoomCompiler.compile("""
+            state note = "correct horse battery staple"
+            state changed = false
+            on change { changed = true }
+            VStack { TextField("Note", text: $note)\(options).id("note").frame(width: 120, height: 40) }
+            """)
+            let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rightToLeft)
+            var focused: Field?
+            screen.onFieldSync = { field, _ in focused = field }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(screen.focus(on: "note"))
+            screen.key("end", modifiers: 0)
+            screen.frame(size, scale: 1, time: 0)
+            let field = try XCTUnwrap(focused)
+            func layout() throws -> FieldLayout { FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts) }
+            let before = try layout().sizes
+            screen.send("change")
+            screen.frame(size, scale: 1, time: 0)
+            let after = try layout(), caret = after.caret(field.edit.caret)
+            XCTAssertNotEqual(after.sizes, before, options)
+            XCTAssertTrue(after.area.insetBy(dx: -1, dy: 0).contains(CGPoint(x: caret.midX, y: caret.midY)), "\(options): \(caret) in \(after.area)")
+        }
+    }
+
+    func testAScrolledFieldStaysWhereItIs() throws {
+        let (screen, field) = try noteScreen((1...12).map(String.init).joined(separator: "\\n"), ".lineLimit(3).frame(height: 60)")
+        let size = CGSize(width: 300, height: 400)
+        screen.key("end", modifiers: 2)
+        screen.frame(size, scale: 1, time: 0)
+        let bottom = field.scroll, caret = try XCTUnwrap(screen.caret(field.session, field.edit.selection))
+        screen.scroll(CGPoint(x: caret.midX, y: caret.midY), dx: 0, dy: 40, precise: true)
+        XCTAssertEqual(field.scroll, bottom - 40)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(field.scroll, bottom - 40)
+    }
+
     func testARightToLeftFieldStartsAtTheRight() throws {
         try startTextSystem()
         for (options, start) in [("", 8.0), (".lineLimit(3)", 8), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 8)] {

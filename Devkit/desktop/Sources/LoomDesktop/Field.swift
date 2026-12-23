@@ -31,6 +31,7 @@ final class Field {
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
+    var revealed: [CGSize] = []
     var since: Double
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
@@ -160,6 +161,8 @@ struct FieldLayout {
         let row = LoomCodeCells(count: max(1, e.style.columns), in: e.frame.size)
         cells = (0..<row.count).map(row.frame)
     }
+
+    var sizes: [CGSize] { [area.size, CGSize(width: textWidth, height: Double(block.size.height))] }
 
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : edit.bytes(before: offset) }
 

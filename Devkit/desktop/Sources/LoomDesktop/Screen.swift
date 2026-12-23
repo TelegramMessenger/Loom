@@ -330,9 +330,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let field = painter.field {
             if field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
                 focus(nil)
-            } else if field.sync() {
-                reveal(field)
-                onFieldSync?(field, false)
+            } else {
+                let changed = field.sync()
+                reveal(field, always: changed)
+                if changed { onFieldSync?(field, false) }
             }
         }
         adjusted = nil
@@ -2291,9 +2292,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         focus(nil)
     }
 
-    private func reveal(_ field: Field) {
+    private func reveal(_ field: Field, always: Bool = true) {
         guard let e = field.element, e.kind != .codeField else { return }
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
+        guard always || layout.sizes != field.revealed else { return }
+        field.revealed = layout.sizes
         if Field.multiline(e) {
             let caret = layout.caret(field.edit.caret), kept = min(field.scroll, layout.overflow)
             let above = Double(caret.minY) - Field.margin, below = Double(caret.maxY - layout.area.height) + Field.margin
