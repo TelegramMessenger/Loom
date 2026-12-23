@@ -748,6 +748,26 @@ final class HostTests: XCTestCase {
         XCTAssertNil(screen.openMenu)
     }
 
+    func testArrowsStepThroughTheEnabledEditCommandsAndReturnRunsOne() throws {
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
+        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "input"))
+        screen.type("a")
+        screen.down(CGPoint(x: 120, y: 48), button: 1, clicks: 1, modifiers: 0)
+        for (key, command) in [("up", EditMenu.Command.selectAll), ("down", .undo), ("down", .paste), ("space", .paste), ("up", .undo)] {
+            screen.key(key, modifiers: 0)
+            XCTAssertEqual(screen.openMenu?.selected, command)
+        }
+        screen.key("enter", modifiers: 0)
+        XCTAssertNil(screen.openMenu)
+        XCTAssertEqual(screen.text("input"), "")
+        screen.down(CGPoint(x: 120, y: 48), button: 1, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(screen.openMenu)
+        screen.key("escape", modifiers: 0)
+        XCTAssertNil(screen.openMenu)
+        XCTAssertTrue(screen.editing)
+    }
+
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
         let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
         let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")

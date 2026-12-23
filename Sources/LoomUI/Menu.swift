@@ -520,10 +520,6 @@ extension LoomMenuNavigation {
         ReturnKey(event)?.match(in: entries)
     }
 
-    static func returnKeySelection(_ entries: [LoomMenuEntry], selected: Int?, event: NSEvent) -> Int? {
-        ReturnKey(event)?.selection(in: entries, selected: selected, isRepeat: event.isARepeat)
-    }
-
     public static func keyEquivalent(for event: NSEvent) -> String? {
         guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return nil }
         let fallback: String?
@@ -539,6 +535,13 @@ extension LoomMenuNavigation {
 
     public static func typed(_ event: NSEvent) -> String {
         typed(event.characters ?? "")
+    }
+}
+
+extension LoomMenuKeyPress {
+    init(_ event: NSEvent) {
+        self.init(key: LoomView.keyName(event), characters: event.characters ?? "", command: event.modifierFlags.contains(.command), isRepeat: event.isARepeat,
+                  returnKey: LoomMenuNavigation.ReturnKey(event), shortcut: LoomMenuNavigation.keyEquivalent(for: event))
     }
 }
 
@@ -719,7 +722,7 @@ public final class LoomMenuPresenter {
     private var tick: Timer?
     private var interacted = false
     private var keyboardRevision = 0
-    private var query = ""
+    private var keyboard: LoomMenuKeyboard
     private var queryTimer: Timer?
     private var entriesRevision = 0
     private var hoverCloseTimer: Timer?
@@ -736,6 +739,7 @@ public final class LoomMenuPresenter {
     public init(entries: [LoomMenuEntry], style: Style, appearMode: AppearMode = .click, maxHeight: CGFloat? = nil, makeContent: @escaping (Value) -> LoomView) {
         self.entries = LoomMenuEntry.purify(entries)
         self.style = style
+        self.keyboard = LoomMenuKeyboard(submenus: style.keyboardSubmenus)
         self.appearMode = appearMode
         self.maxHeight = maxHeight ?? appearMode.maxHeight
         self.makeContent = makeContent
@@ -1237,56 +1241,31 @@ public final class LoomMenuPresenter {
                 open.submenuTimer?.invalidate()
                 arm(open, nil)
             }
-            let back: UInt16 = LoomView.interfaceRightToLeft ? 124 : 123
-            if event.keyCode == 53 || event.keyCode == back {
-                if let parentRow = level.parentRow, levels.count > 1 {
-                    query = ""
-                    dismiss(from: levels.count - 1)
-                    if let parent = active, parent.entries.indices.contains(parentRow) { select(parent, parentRow) }
-                    return true
-                }
-            } else if event.keyCode == 123 || event.keyCode == 124 {
-                if let row = level.selected ?? level.hovered, level.entries.indices.contains(row), level.entries[row].hasSubmenu {
-                    query = ""
-                    select(level, row)
-                    activate(level, row: row, byMouse: false)
-                }
-                return true
-            }
         }
-        if event.keyCode == 53 {
-            closeAll()
-            return true
-        }
-        if event.keyCode == 36 || event.keyCode == 76 {
-            if let row = LoomMenuNavigation.returnKeySelection(level.entries, selected: level.selected, event: event) {
-                select(level, row)
-                activate(level, row: row, byMouse: false)
-            }
-            return true
-        }
-        if let key = LoomMenuNavigation.keyEquivalent(for: event) {
-            invokeKeyEquivalent(key)
-            return true
-        }
-        let typed = event.keyCode == 49 && !query.isEmpty ? " " : LoomMenuNavigation.typed(event)
-        if !typed.isEmpty, !event.modifierFlags.contains(.command) {
-            query += typed
-            queryTimer?.invalidate()
-            queryTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.searchReset, repeats: false) { [weak self] _ in self?.query = "" }
-            if let row = LoomMenuNavigation.search(level.entries, query: query, enabledOnly: style.keyboardSubmenus) { select(level, row) }
-            return true
-        }
-        switch event.keyCode {
-        case 49:
-            return !event.modifierFlags.contains(.command)
-        case 125, 126:
-            let current = level.selected ?? (style.keyboardSubmenus ? level.hovered : nil)
-            select(level, LoomMenuNavigation.step(level.entries, from: current, forward: event.keyCode == 125, wrap: style.keyboardSubmenus))
-            return true
-        default:
+        switch keyboard.press(LoomMenuKeyPress(event), entries: level.entries, selected: level.selected, hovered: level.hovered,
+                              parentRow: levels.count > 1 ? level.parentRow : nil, rtl: LoomView.interfaceRightToLeft) {
+        case .pass:
             return false
+        case .consume:
+            break
+        case .close:
+            closeAll()
+        case let .back(row):
+            dismiss(from: levels.count - 1)
+            if let parent = active, parent.entries.indices.contains(row) { select(parent, row) }
+        case let .activate(row):
+            select(level, row)
+            activate(level, row: row, byMouse: false)
+        case let .shortcut(key):
+            invokeKeyEquivalent(key)
+        case let .search(row):
+            queryTimer?.invalidate()
+            queryTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.searchReset, repeats: false) { [weak self] _ in self?.keyboard.endSearch() }
+            if let row { select(level, row) }
+        case let .select(row):
+            select(level, row)
         }
+        return true
     }
 
     public func invokeKeyEquivalent(_ key: String) {
@@ -1382,20 +1361,16 @@ public final class LoomMenuPresenter {
         hoverCloseTimer = nil
         let mouse = NSEvent.mouseLocation
         guard let index = levels.firstIndex(where: { $0 === level }) else { return }
-        let (hovered, highlighted) = pointerRows(in: level, at: mouse, includingHighlight: true)
-        let enabled = highlighted.flatMap { level.entries[$0].enabled ? $0 : nil }
-        hover(level, enabled)
-        arm(level, enabled)
-        if level.selected != nil, hovered != nil, levels.last === level || hovered != levels[index + 1].parentRow {
-            select(level, nil)
-        }
-        if let child = index + 1 < levels.count ? levels[index + 1] : nil, hovered != child.parentRow {
-            scheduleCancel(child)
-        }
+        let child = levels.dropFirst(index + 1).first
+        let move = LoomMenuSubtree.pointerMove(over: pointerRows(in: level, at: mouse, includingHighlight: true), entries: level.entries,
+                                               selected: level.selected, childRow: child?.parentRow)
+        hover(level, move.highlighted)
+        arm(level, move.highlighted)
+        if move.clearsSelection { select(level, nil) }
+        if move.leavesSubmenu, let child { scheduleCancel(child) }
         level.submenuTimer?.invalidate()
         level.submenuTimer = nil
-        guard let hovered, level.entries[hovered].hasSubmenu, level.entries[hovered].enabled else { return }
-        if index + 1 < levels.count, levels[index + 1].parentRow == hovered { return }
+        guard let hovered = move.opening else { return }
         level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
             guard let self, let level, !self.isClosed, self.row(in: level, at: NSEvent.mouseLocation) == hovered else { return }
             self.presentSubmenu(from: level, row: hovered)

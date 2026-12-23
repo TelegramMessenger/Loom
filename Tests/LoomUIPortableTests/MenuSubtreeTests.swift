@@ -35,4 +35,21 @@ final class MenuSubtreeTests: XCTestCase {
         XCTAssertEqual(LoomMenuSubtree.dismiss(from: 1, count: 2, parentSelection: 2, parentRow: 2), true)
         guard case .schedule(0)? = LoomMenuSubtree.arm(0, current: nil, entries: entries, handlesHover: true) else { return XCTFail() }
     }
+
+    func testPointerMovesDropTheKeyboardSelectionAndSwitchSubmenus() {
+        let branch = [LoomMenuEntry(title: "Leaf")]
+        let entries = [LoomMenuEntry(title: "Copy"), LoomMenuEntry(title: "Move", submenu: branch), LoomMenuEntry(title: "Mute", enabled: false, submenu: branch)]
+        func move(_ hovered: Int?, highlighted: Int? = nil, selected: Int? = nil, child: Int? = nil) -> LoomMenuSubtree.PointerMove {
+            LoomMenuSubtree.pointerMove(over: (hovered, highlighted), entries: entries, selected: selected, childRow: child)
+        }
+        XCTAssertEqual(move(0, highlighted: 0), .init(highlighted: 0))
+        XCTAssertEqual(move(0, selected: 0), .init(clearsSelection: true))
+        XCTAssertEqual(move(1, highlighted: 1), .init(highlighted: 1, opening: 1))
+        XCTAssertEqual(move(1, highlighted: 1, selected: 1, child: 1), .init(highlighted: 1))
+        XCTAssertEqual(move(0, highlighted: 0, selected: 1, child: 1), .init(highlighted: 0, clearsSelection: true, leavesSubmenu: true))
+        XCTAssertEqual(move(1, selected: 0, child: 0), .init(clearsSelection: true, leavesSubmenu: true, opening: 1))
+        XCTAssertEqual(move(2, highlighted: 2), .init())
+        XCTAssertEqual(move(nil, selected: 1, child: 1), .init(leavesSubmenu: true))
+        XCTAssertEqual(move(nil, selected: 1), .init())
+    }
 }

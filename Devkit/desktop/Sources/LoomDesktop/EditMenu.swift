@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 struct EditMenu {
     enum Command: CaseIterable {
@@ -29,6 +30,7 @@ struct EditMenu {
     let rows: [(command: Command, frame: CGRect)]
     var selected: Command?
     var pressedInside = false
+    private var keyboard = LoomMenuKeyboard(submenus: true)
 
     init(at p: CGPoint, enabled: Set<Command>, in size: CGSize) {
         self.enabled = enabled
@@ -51,11 +53,12 @@ struct EditMenu {
         rows.first { $0.frame.contains(p) && enabled.contains($0.command) }?.command
     }
 
-    mutating func step(_ direction: Int) {
-        let choices = Command.allCases.filter(enabled.contains)
-        guard !choices.isEmpty else { return }
-        let from = selected.flatMap(choices.firstIndex) ?? (direction > 0 ? -1 : 0)
-        selected = choices[(from + direction + choices.count) % choices.count]
+    mutating func press(_ key: String?) -> LoomMenuKeyboard.Action {
+        let commands = Command.allCases
+        let entries = commands.map { LoomMenuEntry(title: $0.title, enabled: enabled.contains($0)) }
+        let action = keyboard.press(LoomMenuKeyPress(key: key), entries: entries, selected: selected.flatMap(commands.firstIndex))
+        if case let .select(row) = action { selected = row.map { commands[$0] } }
+        return action
     }
 }
 

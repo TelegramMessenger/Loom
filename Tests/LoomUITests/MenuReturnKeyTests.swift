@@ -1,6 +1,15 @@
 import AppKit
+import LoomCore
 import XCTest
 @testable import LoomUI
+
+private extension LoomMenuNavigation {
+    static func returnKeySelection(_ entries: [LoomMenuEntry], selected: Int?, event: NSEvent) -> Int? {
+        var keyboard = LoomMenuKeyboard(submenus: false)
+        guard case let .activate(row) = keyboard.press(LoomMenuKeyPress(event), entries: entries, selected: selected) else { return nil }
+        return row
+    }
+}
 
 final class MenuReturnKeyTests: XCTestCase {
     private func event(_ key: UInt16 = 36, _ flags: NSEvent.ModifierFlags = [], repeatKey: Bool = false, type: NSEvent.EventType = .keyDown) -> NSEvent {

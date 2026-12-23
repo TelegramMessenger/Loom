@@ -90,4 +90,19 @@ enum LoomMenuSubtree {
         }
         return (hovered, highlighted)
     }
+
+    struct PointerMove: Equatable {
+        var highlighted: Int?
+        var clearsSelection = false
+        var leavesSubmenu = false
+        var opening: Int?
+    }
+
+    static func pointerMove(over rows: (hovered: Int?, highlighted: Int?), entries: [LoomMenuEntry], selected: Int?, childRow: Int?) -> PointerMove {
+        var move = PointerMove(highlighted: rows.highlighted.flatMap { entries[$0].enabled ? $0 : nil }, leavesSubmenu: childRow != nil && childRow != rows.hovered)
+        guard let hovered = rows.hovered, hovered != childRow else { return move }
+        move.clearsSelection = selected != nil
+        if entries[hovered].hasSubmenu, entries[hovered].enabled { move.opening = hovered }
+        return move
+    }
 }

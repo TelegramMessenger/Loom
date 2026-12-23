@@ -1883,12 +1883,10 @@ final class Screen: LoomRuntimeDelegate {
         if name == "escape", cancelReorder() { return }
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
-        if let menu = painter.menu {
-            switch name {
-            case "up": painter.menu?.step(-1)
-            case "down": painter.menu?.step(1)
-            case "enter": if let command = menu.selected { choose(command) }
-            case "escape": painter.menu = nil
+        if let action = painter.menu?.press(Self.documented[name]) {
+            switch action {
+            case let .activate(row): choose(EditMenu.Command.allCases[row])
+            case .close: painter.menu = nil
             default: break
             }
             return
