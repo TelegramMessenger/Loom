@@ -11,10 +11,10 @@ extension Canvas {
         return canvas
     }
 
-    func turned(_ visible: Area, _ body: (Canvas, Area) -> Void) -> Bool {
+    func turned(_ visible: Area, scale raster: Double? = nil, _ body: (Canvas, Area) -> Void) -> Bool {
         let even = t.isUniform
         guard !even || !t.isStraight, let back = t.inverse else { return false }
-        let size = even ? max(1 / 4096, (t.magnitude * 4096).rounded() / 4096) : max(1 / 16, (t.detail * 16).rounded() / 16)
+        let size = even || raster != nil ? max(1 / 4096, ((raster ?? t.magnitude) * 4096).rounded() / 4096) : max(1 / 16, (t.detail * 16).rounded() / 16)
         guard let shown = back.then(.scale(size, size)).finite, let turn = Affine.scale(1 / size, 1 / size).then(t).finite else { return false }
         guard loom_turn_begin() else { return false }
         var canvas = self
