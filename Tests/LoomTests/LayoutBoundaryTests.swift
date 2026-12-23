@@ -217,6 +217,20 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(try frame("kept").width, 350)
     }
 
+    func testContentIsMeasuredAtAMinimumWidthAboveTheProposal() throws {
+        let document = try LoomCompiler.compile("""
+        VStack(spacing: 0, alignment: .leading) {
+            Text("aaaa aaaa aaaa aaaa aaaa aaa").frame(minWidth: 200).id("note")
+            Rect().frame(height: 10).id("after")
+        }.frame(width: 100)
+        """)
+        let runtime = LoomRuntime(document: document)
+        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 100, height: 200))
+        func frame(_ id: String) throws -> CGRect { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame }
+        XCTAssertEqual(try frame("note").size, CGSize(width: 200, height: 17))
+        XCTAssertEqual(try frame("after").minY, 17)
+    }
+
     func testPixelSharesSplitFreeSpaceAtDevicePixels() throws {
         let document = try LoomCompiler.compile("""
         VStack(spacing: 0) {
