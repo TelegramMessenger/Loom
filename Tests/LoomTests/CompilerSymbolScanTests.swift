@@ -448,6 +448,42 @@ final class CompilerSymbolScanTests: XCTestCase {
         }
     }
 
+    func testCompletionOffersEnumCasesWithoutTheirPayloadTypes() {
+        let selection = """
+        import parts from "./parts.loom"
+        type Ticket { title: string }
+        enum Selection { empty, date(date), ticket(Ticket?), tile(parts.Tile), notes([string: Ticket]), closed }
+
+        """
+        let selectionCases = ["empty", "date", "ticket", "tile", "notes", "closed"]
+        for (source, cases) in [
+            (selection + "Text(Selection.", selectionCases),
+            (selection + "state selection: Selection = .", selectionCases),
+            ("enum Tab { all, unread(int, archived }\nText(Tab.", ["all", "unread", "archived"]),
+            ("enum Tab { all, unread(int) archived }\nText(Tab.", ["all", "unread", "archived"]),
+        ] {
+            let completion = LoomCompletion.complete(source, cursor: source.utf16.count, data: LoomCompletionData())
+            XCTAssertEqual(completion.items.map(\.label), cases, source)
+        }
+    }
+
+    func testHoverAndLibraryBrowserListEnumCasesWithoutTheirPayloadTypes() {
+        let source = """
+        type Ticket { title: string }
+        enum Selection { empty, ticket(Ticket) }
+        state selection: Selection = Selection.Ticket
+        """
+        let text = source as NSString
+        let data = LoomCompletionData()
+        let summary = "Document enum with cases: empty, ticket."
+        let name = text.range(of: "Selection =").location
+        XCTAssertEqual(LoomCompletion.documentation(source, at: name, data: data)?.doc.summary, summary)
+        let browser = LoomCompletion.browserSections(source: source, data: data).flatMap(\.items)
+        XCTAssertEqual(browser.first { $0.name == "Selection" }?.summary, summary)
+        let payloadType = NSMaxRange(text.range(of: "Selection.Ticket")) - 1
+        XCTAssertNotEqual(LoomCompletion.documentation(source, at: payloadType, data: data)?.doc.kind, .enumCase)
+    }
+
     func testMemberProbeRequiresTheSameBytesOffsetAndCompilerInputs() {
         var cached = LoomCompletionData()
         cached.enableDocumentSymbolCaching()

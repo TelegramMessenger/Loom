@@ -357,9 +357,15 @@ struct DocumentSymbols {
             if atTop, tok.kind == .ident("enum"), i + 2 < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[i + 2].kind == .symbol("{") {
                 let nameRange = tokenRange(tokens[i + 1])
                 var cases: [String] = []
+                var inPayload = false
                 var j = i + 3
                 while j < tokens.count && tokens[j].kind != .symbol("}") {
-                    if case let .ident(cname) = tokens[j].kind { cases.append(cname) }
+                    switch tokens[j].kind {
+                    case .symbol("("): inPayload = true
+                    case .symbol(")"), .symbol(","): inPayload = false
+                    case let .ident(cname) where !inPayload: cases.append(cname)
+                    default: break
+                    }
                     j += 1
                 }
                 enums[name] = (cases, nameRange)
