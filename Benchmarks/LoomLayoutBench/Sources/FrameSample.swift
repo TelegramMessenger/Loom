@@ -1,4 +1,5 @@
 import Foundation
+import LoomBenchScenes
 
 struct FrameSample {
     var frame = 0.0
@@ -68,6 +69,7 @@ public struct RunRecord {
     var counters: RunCounters
     var encodingTimes: [Double]?
     var still: MirrorStages?
+    var settled: SettledMemory?
 }
 
 public enum Statistics {

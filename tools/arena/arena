@@ -21,13 +21,15 @@ sys.dont_write_bytecode = True
 
 HOME = pathlib.Path(os.environ.get("ARENA_HOME") or pathlib.Path(__file__).resolve().parent)
 RULES = {"base": 50, "growth": 1.25, "cap": 300, "bonus": 1.5, "bonusGain": 0.15, "pullRequestCap": 450, "gain": 0.03, "loudest": 0.5, "memoryBoost": [[0.5, 3], [0.3, 2], [0.15, 1.5]]}
-METRICS = {"time": ("ms", 0.03), "energy": ("mJ", 0.03), "instructions": ("M", 0.01), "memory": ("MB", 0.03), "gpu": ("ms", 0.03), "cycles": ("M", 0.03)}
+METRICS = {"time": ("ms", 0.03), "energy": ("mJ", 0.03), "instructions": ("M", 0.01), "memory": ("MB", 0.03), "settled-memory": ("MB", 0.03), "gpu": ("ms", 0.03), "cycles": ("M", 0.03)}
 TARGETS = {"commits": ("per frame", 1), "submissions": ("per frame", 1), "idle": ("per frame", 0.05), "mirror": ("ms", 1), "dropped": ("frames", 0), "footprint": ("x CA", 1.5)}
 HEAP_SLACK = (0.05, 60)
+GROWTH_SLACK = (0.25, 5)
+MEMORY = {"memory", "settled-memory"}
 BUSY = r"xcodebuild|swift-build|swift-test|swift-frontend|xctest|rustc|cargo|clang|ld|ffmpeg|LoomLayoutBench|loomc-telegram|loomc"
 QUIET_SHARE = 15
 TIMED = {"time", "energy", "gpu", "cycles", "mirror", "dropped"}
-SIDE_BY_SIDE = {"time", "energy", "gpu", "cycles", "memory"}
+SIDE_BY_SIDE = {"time", "energy", "gpu", "cycles", *MEMORY}
 
 
 def confined(command, root):
@@ -78,7 +80,7 @@ def noise(batches):
 
 
 def boost(track, platform, gain):
-    if track != "memory" or not platform.endswith("gpui"):
+    if track not in MEMORY or not platform.endswith("gpui"):
         return 1
     return next((times for least, times in RULES["memoryBoost"] if gain >= least), 1)
 
@@ -131,7 +133,7 @@ class Suite:
             for _ in range(runs):
                 out = pathlib.Path(folder, "out.json")
                 out.unlink(missing_ok=True)
-                done = subprocess.run(confined([program, "--bench", name, "--json", str(out)], self.root), capture_output=True, text=True, timeout=300)
+                done = subprocess.run(confined([program, "--bench", name, "--json", str(out)], self.root), capture_output=True, text=True, timeout=900)
                 if not out.exists():
                     return {"tracks": {}, "failed": {name: (done.stderr or "crashed")[-300:]}}
                 reports.append(load(out))
@@ -139,7 +141,8 @@ class Suite:
                   "memory": track([round(r["peakMegabytes"], 1) for r in reports])}
         if all(r.get("megaCycles") for r in reports):
             tracks["cycles"] = track([round(r["megaCycles"], 2) for r in reports])
-        return {"tracks": tracks, "failed": {}}
+        settled, growth = settled_tracks([r.get("settled") for r in reports], runs)
+        return {"tracks": {**tracks, **settled}, **growth, "failed": {}}
 
     def names(self):
         return sorted(self.config["benches"])
@@ -203,6 +206,14 @@ def track(values, tails=None):
     return {"batches": [values], **({"p95": [tails]} if tails else {})}
 
 
+def settled_tracks(passes, runs):
+    if passes is None or passes and not any(passes):
+        return {}, {}
+    if len(passes) != runs or not all(passes) or min(p["peakMegabytes"] for p in passes) <= 0:
+        return {}, {"unread": True}
+    return {"settled-memory": track([round(p["peakMegabytes"], 1) for p in passes])}, {"growth": [round(p["grownMegabytes"], 1) for p in passes]}
+
+
 def layout_tracks(report, members, backend):
     result = {}
     for name in members:
@@ -226,7 +237,8 @@ def layout_tracks(report, members, backend):
             tracks["dropped"] = track([scenario["droppedFrames"]])
             if scenario.get("idleSubmissionsPerFrame") is not None:
                 tracks["idle"] = track([scenario["idleSubmissionsPerFrame"]])
-        result[name] = {"tracks": tracks, "heap": scenario["heapBlocksPerFrame"]["p50"], "failed": {}}
+        settled, growth = settled_tracks(scenario.get("settled"), len(runs))
+        result[name] = {"tracks": {**tracks, **settled}, **growth, "heap": scenario["heapBlocksPerFrame"]["p50"], "failed": {}}
     return result
 
 
@@ -259,11 +271,18 @@ def merge(first, second):
         mine = first[name]
         mine["failed"] = {**mine["failed"], **bench["failed"]}
         mine["busy"] = mine.get("busy", False) or bench.get("busy", False)
+        unread = mine.get("unread") or bench.get("unread") or ("growth" in mine) != ("growth" in bench)
+        if "growth" in bench:
+            mine["growth"] = mine.get("growth", []) + bench["growth"]
         for track, data in bench["tracks"].items():
             target = mine["tracks"].setdefault(track, {"batches": []})
             for key in ("batches", "p95"):
                 if key in data:
                     target[key] = target.get(key, []) + data[key]
+        if unread:
+            mine["unread"] = True
+            mine["tracks"].pop("settled-memory", None)
+            mine.pop("growth", None)
     return first
 
 
@@ -425,7 +444,7 @@ def confirmed(row, base, head):
 def compare(base, head, others=None, pictures=None, records=None, edited=(), repeat=None):
     if base["platform"] != head["platform"] or base["machine"]["model"] != head["machine"]["model"]:
         fail("the reports come from different platforms or machines")
-    rows, gates = [], [f"changes the bench itself: {name}" for name in edited[:10]]
+    rows, growth, gates = [], {}, [f"changes the bench itself: {name}" for name in edited[:10]]
     for scope, before, after in [("", base["benches"], head["benches"])] + ([("other", *others)] if others else []):
         for name in sorted(before):
             if name not in after:
@@ -447,6 +466,15 @@ def compare(base, head, others=None, pictures=None, records=None, edited=(), rep
                 continue
             if two.get("heap", 0) > one.get("heap", 0) * (1 + HEAP_SLACK[0]) + HEAP_SLACK[1]:
                 gates.append(f"{name} keeps more allocations: {one['heap']:.0f} to {two['heap']:.0f}")
+            turns = [(one, two)] + ([(repeat[0][name], repeat[1][name])] if repeat and name in repeat[0] else [])
+            sides = [side for turn in turns for side in turn]
+            if any("unread" in side for side in sides) or any("growth" in was for was, _ in turns) and not all("growth" in side for side in sides):
+                gates.append(f"{name} has no memory reading after the measured frames")
+            grown = [[median(side["growth"]) for side in turn] for turn in turns if all("growth" in side for side in turn)]
+            if grown:
+                was, now = growth[name] = max(grown, key=lambda turn: turn[1] - turn[0] * (1 + GROWTH_SLACK[0]))
+                if now > was * (1 + GROWTH_SLACK[0]) + GROWTH_SLACK[1]:
+                    gates.append(f"{name} grows more after the measured frames: {number(was)} to {number(now)} MB")
             if two.get("leak", 0) > one.get("leak", 0) * 1.25 + 50:
                 gates.append(f"{name} leaks more per open: {one['leak']:.0f} to {two['leak']:.0f} blocks")
             gates += [f"{part} is not measured any more" for part in one.get("parts", {}) if part not in two["parts"] and part not in two["failed"]]
@@ -471,7 +499,7 @@ def compare(base, head, others=None, pictures=None, records=None, edited=(), rep
     wins = [r for r in wins if r["record"]]
     passed = bool(wins) and not worse and not gates
     return {"schema": 1, "repository": head["repository"], "platform": head["platform"], "base": base["commit"], "head": head["commit"], "machine": head["machine"],
-            "rows": rows, "gates": gates, "pictures": pictures, "wins": wins, "worse": worse, "passed": passed,
+            "rows": rows, "growth": growth, "gates": gates, "pictures": pictures, "wins": wins, "worse": worse, "passed": passed,
             "points": min(cap(wins, head["platform"]), sum(r["points"] for r in wins)) if passed else 0}
 
 
@@ -491,6 +519,8 @@ def markdown(result):
     others = [r for r in result["rows"] if r["other"]]
     if others:
         lines += ["", f"Instructions of {len(others)} other benches: {sum(r['result'] == 'worse' for r in others)} worse beyond noise."]
+    if result["growth"]:
+        lines += ["", "Memory growth in the 5 seconds after the measured frames: " + ", ".join(f"`{name}` {number(was)} → {number(now)} MB" for name, (was, now) in result["growth"].items()) + "."]
     if result["pictures"]:
         p = result["pictures"]
         lines += ["", f"Day and night pictures: {p['compared']} compared, {len(p['changed'])} changed. {p['unsteady']} differ between runs of the base itself."]

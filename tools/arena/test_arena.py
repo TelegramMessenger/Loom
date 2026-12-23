@@ -31,6 +31,7 @@ class Rounds(unittest.TestCase):
         self.assertEqual(arena.points(1, 0.3, "memory", "macos-gpui"), 100)
         self.assertEqual(arena.points(1, 0.15, "memory", "macos-gpui"), 75)
         self.assertEqual(arena.points(1, 0.5, "memory", "macos-ca"), 75)
+        self.assertEqual(arena.points(1, 0.5, "settled-memory", "macos-gpui"), 150)
         self.assertEqual(arena.points(1, 0.5, "time", "macos-gpui"), 75)
         self.assertEqual(arena.cap([{"track": "memory", "gain": 0.6}], "macos-gpui"), 1350)
 
@@ -105,6 +106,103 @@ class Judging(unittest.TestCase):
         head = report(10)
         head["benches"]["fling"]["tracks"]["commits"] = arena.track([2])
         self.assertFalse(arena.compare(report(10), head)["passed"])
+
+
+class SettledMemory(unittest.TestCase):
+    def scene(self, leak=0, start=100):
+        footprints = [start + leak * frame for frame in range(601)]
+        return {"peakMegabytes": max(footprints), "grownMegabytes": footprints[-30] - footprints[0]}
+
+    def layout(self, settled):
+        run = {"frameMs": 1, "frameP95Ms": 2, "millijoules": 1, "megaInstructions": 100, "peakMegabytes": 100}
+        scenario = {"perRun": [run] * 3, "maxCommitsInFrame": 1, "heapBlocksPerFrame": {"p50": 1}, **({"settled": settled} if settled else {})}
+        return {**report(10), "benches": arena.layout_tracks({"scenarios": {"fling": scenario}}, ["fling"], "ca")}
+
+    def desktop(self, settled):
+        def play(command, **_):
+            memory = {"settled": settled} if settled else {}
+            pathlib.Path(command[command.index("--json") + 1]).write_text(json.dumps({"processMs": 240, "frames": 240, "frameMs": [1] * 240, "peakMegabytes": 100, **memory}))
+            return types.SimpleNamespace(stderr="")
+        with patch.dict(arena.os.environ, LOOM_DESKTOP=str(HOME / "arena")), patch.object(arena.subprocess, "run", play):
+            return {**report(10), "benches": {"fling": arena.Suite(HOME.parent.parent).desktop("fling", 3)}}
+
+    def test_a_scene_that_leaks_after_the_measured_frames_fails(self):
+        for before, after in ((self.layout([self.scene()] * 3), self.layout([self.scene(0.2)] * 3)), (self.desktop(self.scene()), self.desktop(self.scene(0.2)))):
+            result = arena.compare(before, after)
+            self.assertEqual([r["track"] for r in result["worse"]], ["settled-memory"])
+            self.assertEqual(result["gates"], ["fling grows more after the measured frames: 0 to 114 MB"])
+            self.assertIn("`fling` 0 → 114 MB", arena.markdown(result))
+
+    def test_a_leak_is_found_below_a_smaller_peak(self):
+        result = arena.compare(self.layout([self.scene(start=200)] * 3), self.layout([self.scene(0.1)] * 3))
+        self.assertEqual([r["track"] for r in result["wins"]], ["settled-memory"])
+        self.assertFalse(result["passed"])
+
+    def test_a_scene_that_does_not_leak_passes(self):
+        for before, after in ((self.layout([self.scene()] * 3), self.layout([self.scene()] * 3)), (self.desktop(self.scene()), self.desktop(self.scene()))):
+            result = arena.compare(before, after)
+            self.assertEqual((result["worse"], result["gates"]), ([], []))
+
+    def test_stopping_a_leak_wins_the_round(self):
+        result = arena.compare(self.layout([self.scene(0.2)] * 3), self.layout([self.scene()] * 3))
+        self.assertTrue(result["passed"])
+        self.assertEqual([r["track"] for r in result["wins"]], ["settled-memory"])
+        self.assertIn("settled-memory", arena.SIDE_BY_SIDE)
+
+    def test_a_base_from_before_the_track_is_still_compared(self):
+        result = arena.compare(self.layout(None), self.layout([self.scene(0.2)] * 3))
+        self.assertEqual((result["worse"], result["gates"], result["growth"]), ([], [], {}))
+        self.assertNotIn("Memory growth", arena.markdown(result))
+
+    def test_growth_in_the_repeat_blocks_the_win(self):
+        steady, lower, leaking = self.layout([self.scene(start=200)] * 3), self.layout([self.scene()] * 3), self.layout([self.scene(0.1)] * 3)
+        self.assertTrue(arena.compare(steady, lower, repeat=(steady["benches"], lower["benches"]))["passed"])
+        result = arena.compare(steady, lower, repeat=(steady["benches"], leaking["benches"]))
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["growth"], {"fling": [0, 57.1]})
+
+    def test_a_missing_reading_wins_nothing(self):
+        empty = {"peakMegabytes": 0, "grownMegabytes": 0}
+        for after in (self.layout([empty] * 3), self.layout([self.scene(), self.scene(), empty]), self.layout([self.scene(), self.scene(), None]), self.layout([self.scene()] * 2), self.desktop(empty), self.layout(None)):
+            result = arena.compare(self.layout([self.scene()] * 3), after)
+            self.assertEqual(result["wins"], [])
+            self.assertIn("fling has no memory reading after the measured frames", result["gates"])
+
+    def test_one_missing_reading_spoils_every_turn(self):
+        empty = {"peakMegabytes": 0, "grownMegabytes": 0}
+        def side(*turns):
+            total = {}
+            for settled in turns:
+                arena.merge(total, self.layout([settled] * 3)["benches"])
+            return total
+        base = self.layout([self.scene(start=200)] * 3)
+        for turns in ((self.scene(), empty), (empty, self.scene()), (self.scene(), None), (None, self.scene())):
+            result = arena.compare(base, {**report(10), "benches": side(*turns)})
+            self.assertEqual(result["wins"], [])
+            self.assertIn("fling has no memory reading after the measured frames", result["gates"])
+        faster = self.layout([self.scene()] * 3)
+        for bench, value in ((base, 10), (faster, 8)):
+            bench["benches"]["fling"]["tracks"]["time"] = arena.track([value] * 3)
+        blind = self.layout([empty] * 3)["benches"]
+        blind["fling"]["tracks"]["time"] = arena.track([8] * 3)
+        slower = self.layout([empty] * 3)["benches"]
+        slower["fling"]["tracks"]["time"] = arena.track([10] * 3)
+        absent = self.layout(None)["benches"]
+        absent["fling"]["tracks"]["time"] = arena.track([10] * 3)
+        for turn in ((base["benches"], blind), (slower, blind), (absent, faster["benches"]), (absent, blind)):
+            result = arena.compare(base, faster, repeat=turn)
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["gates"], ["fling has no memory reading after the measured frames"])
+
+    def test_the_code_that_reads_memory_is_part_of_the_bench(self):
+        root = HOME.parent.parent
+        fixed = arena.Suite(root).config["fixed"]
+        self.assertEqual([p for p in fixed if not (root / p).exists()], [])
+        self.assertLessEqual({"Benchmarks/LoomLayoutBench/Scenes/ProcessMemory.swift", "Benchmarks/LoomLayoutBench/Scenes/SettledMemory.swift", "Devkit/desktop/Sources/LoomDesktop/Bench.swift"}, set(fixed))
+
+    def test_growth_of_every_turn_counts(self):
+        first, second = (self.layout([self.scene(leak)] * 3)["benches"] for leak in (0, 0.2))
+        self.assertEqual(len(arena.merge(first, second)["fling"]["growth"]), 6)
 
 
 class Pictures(unittest.TestCase):
