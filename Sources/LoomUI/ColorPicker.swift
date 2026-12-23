@@ -1,5 +1,4 @@
 import AppKit
-import Accelerate
 import LoomCore
 
 extension LoomHSV {
@@ -318,7 +317,6 @@ final class ColorPickerLayer: LoomLayer {
 final class PlaneBitmap {
     let width: Int
     let height: Int
-    private let source: CGContext
     let image: CGImage
 
     init?(_ size: CGSize, scale: CGFloat, space: CGColorSpace) {
@@ -332,23 +330,15 @@ final class PlaneBitmap {
         guard let image = ctx.makeImage() else { return nil }
         width = w
         height = h
-        source = ctx
         self.image = image
     }
 
     func dimmed(_ alpha: CGFloat, space: CGColorSpace) -> CGImage? {
-        let ia = Int((max(0, min(1, alpha)) * 255).rounded())
-        if ia == 0 { return image }
-        let k = Int16(255 - ia)
-        guard let ctx = LoomRasterSpace.context(width: width, height: height, space: space), let out = ctx.data else { return nil }
-        guard let input = source.data else { return nil }
-        var s = vImage_Buffer(data: input, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: source.bytesPerRow)
-        var d = vImage_Buffer(data: out, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: ctx.bytesPerRow)
-        let matrix: [Int16] = [k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 255]
-        let bias: [Int32] = [127, 127, 127, 127]
-        let ok = withExtendedLifetime(source) {
-            vImageMatrixMultiply_ARGB8888(&s, &d, matrix, 255, nil, bias, vImage_Flags(kvImageNoFlags)) == kvImageNoError
-        }
-        return ok ? ctx.makeImage() : nil
+        let k = LoomColorPickerDimming.factor(Double(alpha))
+        if k == 255 { return image }
+        guard let data = image.dataProvider?.data as Data? else { return nil }
+        var pixels = [UInt8](data)
+        LoomColorPickerDimming.apply(to: &pixels, width: width, height: height, bytesPerRow: image.bytesPerRow, factor: k)
+        return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: image.bytesPerRow, space: space)
     }
 }

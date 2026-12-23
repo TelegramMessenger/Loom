@@ -11,6 +11,23 @@ final class GPUIProjection {
     }
 }
 
+struct GPUIMirrorNode {
+    let state: GPUILayerState
+    var space: GPUIMirrorSpace
+    var layer: CALayer { state.layer }
+    var shown: CALayer { state.shown }
+    var kind: GPUIMirrorKind { state.kind }
+    var bounds: CGRect { state.geometry.bounds }
+    var rect: CGRect { space.rect(bounds) }
+    var radii: GPUIRadii {
+        if kind == .material, #available(macOS 26.0, *), let glass = layer.delegate as? NSGlassEffectView {
+            return space.radii(glass.cornerRadius, corners: .init(rawValue: 15), size: bounds.size)
+        }
+        return space.radii(state.cornerRadius, corners: state.maskedCorners, size: bounds.size,
+                           continuousExpansion: state.isContinuous ? CALayer.loomContinuousCornerExpansion : nil)
+    }
+}
+
 struct GPUIMirrorSpace {
     var local = CGAffineTransform.identity
     var surface = CGAffineTransform.identity
@@ -36,13 +53,11 @@ struct GPUIMirrorSpace {
         return CGRect(x: min(x, x + width), y: min(y, y + height), width: abs(width), height: abs(height))
     }
 
-    func radii(_ radius: CGFloat, corners: CACornerMask, size: CGSize) -> GPUIRadii {
-        guard radius > 0 else { return .zero }
-        let value = Float(min(radius, size.width / 2, size.height / 2) * scale)
-        let top: (CACornerMask, CACornerMask) = flipped ? (.layerMinXMinYCorner, .layerMaxXMinYCorner) : (.layerMinXMaxYCorner, .layerMaxXMaxYCorner)
-        let bottom: (CACornerMask, CACornerMask) = flipped ? (.layerMinXMaxYCorner, .layerMaxXMaxYCorner) : (.layerMinXMinYCorner, .layerMaxXMinYCorner)
-        return GPUIRadii(topLeft: corners.contains(top.0) ? value : 0, topRight: corners.contains(top.1) ? value : 0,
-                         bottomRight: corners.contains(bottom.1) ? value : 0, bottomLeft: corners.contains(bottom.0) ? value : 0)
+    func radii(_ radius: CGFloat, corners: CACornerMask, size: CGSize, continuousExpansion: CGFloat? = nil) -> GPUIRadii {
+        GPUIRadii(radius: radius, size: size, scale: scale, flipped: flipped,
+                  minY: (corners.contains(.layerMinXMinYCorner), corners.contains(.layerMaxXMinYCorner)),
+                  maxY: (corners.contains(.layerMinXMaxYCorner), corners.contains(.layerMaxXMaxYCorner)),
+                  continuousExpansion: continuousExpansion)
     }
 
     func pushed() -> (transform: CGAffineTransform, space: GPUIMirrorSpace)? {

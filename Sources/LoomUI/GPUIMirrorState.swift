@@ -62,6 +62,17 @@ final class GPUILayerContents {
 
     var fills: Bool { gravity == .resize }
 
+    struct Surface {
+        fileprivate let value: IOSurface
+        var generation: UInt64 { UInt64(value.seed) + 1 }
+        var pixels: CGSize { CGSize(width: value.width, height: value.height) }
+    }
+
+    var surface: Surface? {
+        guard isSurface, let surface = value as? IOSurface else { return nil }
+        return Surface(value: surface)
+    }
+
     init?(_ shown: CALayer, model: CALayer) {
         guard var value = shown.contents as AnyObject? else { return nil }
         if shown !== model, CFGetTypeID(value) != CGImage.typeID, let own = model.contents as AnyObject? { value = own }

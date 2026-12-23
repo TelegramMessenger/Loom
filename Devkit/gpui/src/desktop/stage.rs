@@ -16,6 +16,7 @@ use text::finite;
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_ENTRIES: usize = 256;
 const PATH_CACHE_STEPS: usize = 12;
+const MITER_LIMIT: f32 = 4.;
 
 type Stop = (f32, Hsla);
 
@@ -46,6 +47,8 @@ enum Shape {
 #[derive(Clone)]
 struct Outline {
     path: Path,
+    bounds: Bounds<Pixels>,
+    area: Bounds<Pixels>,
     key: u64,
 }
 
@@ -190,17 +193,94 @@ fn layers(
     vec![(None, stops[0], stops[stops.len() - 1])]
 }
 
+const QUAD_CELLS: f32 = 1024.;
+const PATH_CELLS: f32 = 128.;
+
+fn needs_cells(bounds: Bounds<Pixels>, quad: bool, angle: f32, stops: &[Stop]) -> bool {
+    stops.len() > 2 && !(quad && strip(bounds, angle, 0., 1.).is_some()) && stops.iter().any(|stop| stop.1.a < 1.)
+}
+
+fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop], limit: f32) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
+    let mut reached = f32::NEG_INFINITY;
+    let stops: Vec<Stop> = stops
+        .iter()
+        .map(|stop| {
+            reached = reached.max(stop.0);
+            (reached, stop.1)
+        })
+        .collect();
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (dx, dy) = (sin, -cos);
+    let (width, height) = (f32::from(bounds.size.width) * scale, f32::from(bounds.size.height) * scale);
+    let length = (dx * width).abs() + (dy * height).abs();
+    if area.is_empty() {
+        return Vec::new();
+    }
+    if length <= 0. {
+        return vec![(area, stops[0], stops[1])];
+    }
+    let rows = dx.abs() >= dy.abs();
+    let (main, cross) = if rows { (dx, dy) } else { (dy, dx) };
+    let device = |from: Pixels, to: Pixels| ((f32::from(from) * scale).floor(), (f32::from(to) * scale).ceil());
+    let (across, down) = (device(area.left(), area.right()), device(area.top(), area.bottom()));
+    let ((left, right), (top, bottom)) = if rows { (across, down) } else { (down, across) };
+    let center = bounds.center();
+    let (x, y) = (f32::from(center.x) * scale, f32::from(center.y) * scale);
+    let (middle, level) = if rows { (x, y) } else { (y, x) };
+    let last = stops.len() - 2;
+    let lit = stops.windows(2).filter(|pair| pair[0].1.a > 0. || pair[1].1.a > 0.).count();
+    let step = ((bottom - top) * lit as f32 / limit).ceil().max(1.);
+    let step = if cross.abs() < 1e-3 { bottom - top } else { step };
+    let mut cells = Vec::new();
+    let mut row = top;
+    while row < bottom {
+        let end = (row + step).min(bottom);
+        let edge = |at: f32| {
+            let along = (at - 0.5) * length - cross * ((row + end) / 2. - level);
+            (middle + along / main).round().clamp(left, right)
+        };
+        for (i, pair) in stops.windows(2).enumerate() {
+            if pair[0].1.a <= 0. && pair[1].1.a <= 0. {
+                continue;
+            }
+            let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
+            let from = if i == 0 { start } else { edge(pair[0].0) };
+            let to = if i == last { stop } else { edge(pair[1].0) };
+            let (low, high) = (from.min(to), from.max(to));
+            if high > low {
+                let cell = |v: f32| px(v / scale);
+                let bounds = if rows {
+                    Bounds::new(point(cell(low), cell(row)), size(cell(high - low), cell(end - row)))
+                } else {
+                    Bounds::new(point(cell(row), cell(low)), size(cell(end - row), cell(high - low)))
+                };
+                cells.push((bounds, pair[0], pair[1]));
+            }
+        }
+        row = end;
+    }
+    cells
+}
+
 impl Fill {
-    fn paint(
-        &self,
-        window: &mut Window,
-        quad: Option<(Bounds<Pixels>, Corners<Pixels>)>,
-        draw: impl Fn(&mut Window, Background, bool),
-    ) {
+    fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, area: Bounds<Pixels>, radii: Option<Corners<Pixels>>, draw: impl Fn(&mut Window, Background, bool)) {
         match self {
             Fill::Solid(color) => draw(window, (*color).into(), true),
             Fill::Gradient(angle, stops) => {
-                let layers = layers(quad, *angle, stops);
+                if needs_cells(bounds, radii.is_some(), *angle, stops) {
+                    let limit = if radii.is_some() { QUAD_CELLS } else { PATH_CELLS };
+                    let area = area.intersect(&window.content_mask().bounds);
+                    for (mask, from, to) in cells(bounds, area, window.scale_factor(), *angle, stops, limit) {
+                        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                            draw(window, two(*angle, from, to), false);
+                        });
+                    }
+                    if radii.is_some() {
+                        draw(window, rgba(0).into(), true);
+                    }
+                    return;
+                }
+                let layers = layers(radii.map(|radii| (bounds, radii)), *angle, stops);
                 let count = layers.len();
                 for (i, (mask, from, to)) in layers.into_iter().enumerate() {
                     let background = two(*angle, from, to);
@@ -266,7 +346,9 @@ impl Shape {
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 fill.paint(
                     window,
-                    Some((*bounds, radii)),
+                    *bounds,
+                    *bounds,
+                    Some(radii),
                     |window, background, bordered| {
                         let edges = if bordered { *edges } else { Edges::default() };
                         window.paint_quad(quad(
@@ -289,7 +371,7 @@ impl Shape {
                 }
             }
             Shape::Path(outline, fill) => {
-                fill.paint(window, None, |window, background, _| window.paint_path(outline.path.clone(), background));
+                fill.paint(window, outline.bounds, outline.area, None, |window, background, _| window.paint_path(outline.path.clone(), background));
             }
             Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
                 if let Some(block) = text::block(*id) {
@@ -434,6 +516,37 @@ pub fn loom_path_dash(length: f32) {
     });
 }
 
+fn extent(steps: &[Step], spread: f32) -> Bounds<Pixels> {
+    let (mut low, mut high, mut from) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2], [0.; 2]);
+    let mut reach = |axis: usize, v: f32| {
+        low[axis] = low[axis].min(v);
+        high[axis] = high[axis].max(v);
+    };
+    for step in steps {
+        let to = match *step {
+            Step::Move(x, y) | Step::Line(x, y) => [x, y],
+            Step::Cubic([ax, ay, bx, by, x, y]) => {
+                for (axis, (a, b, end)) in [(ax, bx, x), (ay, by, y)].into_iter().enumerate() {
+                    let start = from[axis];
+                    let (p, q, r) = (end - 3. * b + 3. * a - start, 2. * (b - 2. * a + start), a - start);
+                    let root = (q * q - 4. * p * r).max(0.).sqrt();
+                    let sum = -(q + root.copysign(q));
+                    for t in [sum / (2. * p), 2. * r / sum].into_iter().filter(|t| *t > 0. && *t < 1.) {
+                        let u = 1. - t;
+                        reach(axis, u * u * u * start + 3. * u * u * t * a + 3. * u * t * t * b + t * t * t * end);
+                    }
+                }
+                [x, y]
+            }
+            Step::Close => continue,
+        };
+        reach(0, to[0]);
+        reach(1, to[1]);
+        from = to;
+    }
+    rect(low[0] - spread, low[1] - spread, high[0] - low[0] + 2. * spread, high[1] - low[1] + 2. * spread)
+}
+
 fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
     if s.steps.is_empty() {
         return None;
@@ -478,7 +591,9 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
         }
     }
     let path = open.then(|| path.build().ok()).flatten()?;
-    let outline = Outline { path, key };
+    let width = if let PathStyleKey::Stroke { width, .. } = style { f32::from_bits(width) } else { 0. };
+    let bounds = extent(&s.steps, width / 2.);
+    let outline = Outline { path, bounds, area: bounds.dilate(px(MITER_LIMIT * width / 2. + 1.)), key };
     if let Some(slot) = slot {
         if s.paths.is_empty() {
             s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
@@ -659,5 +774,93 @@ mod tests {
             layers(Some((bounds, Corners::default())), -0.49, &stops[..2]),
             [(None, stops[0], stops[1])]
         );
+    }
+
+    fn at(cells: &[(Bounds<Pixels>, Stop, Stop)], x: f32, y: f32) -> Vec<(f32, f32)> {
+        cells
+            .iter()
+            .filter(|(bounds, ..)| bounds.contains(&point(px(x), px(y))))
+            .map(|(_, from, to)| (from.0, to.0))
+            .collect()
+    }
+
+    #[test]
+    fn a_diagonal_gradient_with_a_clear_stop_covers_every_pixel_once() {
+        let stops: Vec<Stop> = [0xffffff20_u32, 0xffffff80, 0xff000040, 0xffffff10]
+            .into_iter()
+            .zip([0., 0.38, 0.47, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        let bounds = rect(10., 20., 60., 40.);
+        for scale in [1., 1.25, 2.] {
+            for angle in [30., 45., 70., 125., 200., 250., 300., 343.] {
+                assert!(needs_cells(bounds, true, angle, &stops));
+                let cells = cells(bounds, bounds, scale, angle, &stops, QUAD_CELLS);
+                let (sin, cos) = f32::to_radians(angle).sin_cos();
+                let length = 60. * sin.abs() + 40. * cos.abs();
+                for row in 0..(39. * scale) as i32 {
+                    for column in 0..(59. * scale) as i32 {
+                        let (x, y) = (((10. * scale).ceil() + column as f32 + 0.5) / scale, ((20. * scale).ceil() + row as f32 + 0.5) / scale);
+                        let found = at(&cells, x, y);
+                        assert_eq!(found.len(), 1, "{x}, {y} at {angle} and scale {scale}");
+                        let place = 0.5 + ((x - 40.) * sin - (y - 40.) * cos) / length;
+                        let slack = 1.1 / (length * scale);
+                        assert!(place >= found[0].0 - slack && place <= found[0].1 + slack, "{place} in {found:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_band_of_light_takes_only_its_own_cells() {
+        let stops: Vec<Stop> = [0xffffff00_u32, 0xffffff00, 0xffffff1f, 0xffffff00, 0xffffff00]
+            .into_iter()
+            .zip([0., 0.38, 0.427, 0.473, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        let bounds = rect(-80., -80., 240., 240.);
+        let seen = cells(bounds, rect(0., 0., 80., 80.), 2., 135., &stops, QUAD_CELLS);
+        assert!(!seen.is_empty() && seen.len() <= 320);
+        assert!(at(&seen, 20., 20.).len() == 1 && at(&seen, 70., 70.).is_empty());
+        assert!(cells(bounds, rect(200., 0., 0., 10.), 2., 135., &stops, QUAD_CELLS).is_empty());
+        assert!(!needs_cells(bounds, true, 90., &stops) && !needs_cells(bounds, true, 135., &stops[..2]));
+        assert!(needs_cells(bounds, false, 90., &stops));
+        assert_eq!(cells(bounds, bounds, 2., 90., &stops, PATH_CELLS).len(), 2);
+        let large = rect(0., 0., 9000., 9000.);
+        assert!(cells(large, large, 2., 135., &stops, QUAD_CELLS).len() <= 1024);
+        assert!(cells(large, large, 2., 135., &stops, PATH_CELLS).len() <= 128);
+    }
+
+    #[test]
+    fn the_extent_of_a_path_follows_its_curves() {
+        let steps = [Step::Move(0., 0.), Step::Cubic([0., 40., 30., 40., 30., 0.]), Step::Line(10., -5.), Step::Close];
+        assert_eq!(extent(&steps, 0.), rect(0., -5., 30., 35.));
+        assert_eq!(extent(&steps, 2.), rect(-2., -7., 34., 39.));
+        let shallow = [Step::Move(0., 53.3), Step::Cubic([0., 93.3, 40., 93.3, 40., 53.3])];
+        let height = f32::from(extent(&shallow, 0.).size.height);
+        assert!((height - 30.).abs() < 1e-3, "{height}");
+    }
+
+    #[test]
+    fn cells_reach_miters_and_flat_paths() {
+        let stops: Vec<Stop> = [0xffffff00_u32, 0xffffffff, 0xffffff00].into_iter().zip([0., 0.5, 1.]).map(|(color, at)| (at, rgba(color).into())).collect();
+        let (bounds, area) = (rect(0., 0., 40., 40.), rect(-20., -20., 80., 80.));
+        let found = cells(bounds, area, 1., 135., &stops, PATH_CELLS);
+        for corner in [(-19.5, -19.5), (59.5, 59.5), (20., 20.)] {
+            assert_eq!(at(&found, corner.0, corner.1).len(), 1, "{corner:?}");
+        }
+        assert_eq!(cells(rect(0., 0., 0., 0.), area, 1., 135., &stops, PATH_CELLS).len(), 1);
+    }
+
+    #[test]
+    fn a_stop_never_comes_before_the_last_one() {
+        let stops: Vec<Stop> = [0xff000080_u32, 0x00ff0080, 0x0000ff80, 0xffffff80].into_iter().zip([0., 0.6, 0.4, 1.]).map(|(color, at)| (at, rgba(color).into())).collect();
+        let bounds = rect(0., 0., 50., 50.);
+        let found = cells(bounds, bounds, 1., 45., &stops, QUAD_CELLS);
+        for i in 0..2500 {
+            let (x, y) = ((i % 50) as f32 + 0.5, (i / 50) as f32 + 0.5);
+            assert_eq!(at(&found, x, y).len(), 1, "{x}, {y}");
+        }
     }
 }

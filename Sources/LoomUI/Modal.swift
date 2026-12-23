@@ -1,6 +1,5 @@
 import AppKit
 import LoomCore
-import LoomLayoutPlans
 
 public protocol LoomMorphLiveLandingSource: AnyObject {
     var morphLandingLayer: CALayer? { get }
@@ -31,8 +30,6 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     public enum SheetEdge: String {
         case top, bottom, center
     }
-
-    static let floatingLayout = LoomLayoutPlan(document: LoomPlans.floating, reusesResults: true)
 
     public struct Style {
         public var sheet: SheetEdge?
@@ -138,7 +135,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         }
 
         func contentFrame(for size: NSSize) -> NSRect {
-            border == nil ? NSRect(origin: .zero, size: size) : NSRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+            ModalContainerLayout.clip(in: size, bordered: border != nil)
         }
     }
 
@@ -202,12 +199,12 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         self.content = content
         self.style = style
         self.options = options
-        contentSize = NSSize(width: max(size.width, 2), height: max(size.height, 2))
+        contentSize = ModalContainerLayout.contentSize(size)
         let scale = LoomModalView.scale(parent)
         var style = style
         if style.fullScreen || options.contains(.contentBelowBackground) { style.border = nil }
         let bounds = parent.bounds.insetBy(dx: style.inset, dy: style.inset)
-        let containerSize = style.fullScreen ? bounds.size : LoomModalView.containerSize(contentSize, border: style.border != nil)
+        let containerSize = style.fullScreen ? bounds.size : ModalContainerLayout.containerSize(contentSize, bordered: style.border != nil)
         container = Container(frame: NSRect(origin: .zero, size: containerSize), style: style, scale: scale)
         effect = style.visualEffect ? NSVisualEffectView(frame: bounds) : nil
         super.init(frame: bounds)
@@ -252,18 +249,13 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         releaseSource()
     }
 
-    static func containerSize(_ size: NSSize, border: Bool) -> NSSize {
-        border ? NSSize(width: size.width + 2, height: size.height + 2) : size
-    }
-
     override var retainWhilePresented: Bool { true }
     override var passive: Bool { options.contains(.preserveFocus) }
     override var blocksScroll: Bool { !options.contains(.redirectMouseAfterClosing) }
 
     private func centerContentBelow() {
         guard contentBelow, let parent = content.superview else { return }
-        let size = content.frame.size
-        content.setFrameOrigin(NSPoint(x: round((parent.bounds.width - size.width) / 2), y: round((parent.bounds.height - size.height) / 2)))
+        content.setFrameOrigin(ModalContainerLayout.centered(content.frame.size, in: parent.bounds.size).origin)
     }
 
     private func center() {
@@ -276,10 +268,10 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
             containerView.frame = bounds
             container.clip.frame = container.contentFrame(for: bounds.size)
             content.frame = container.clip.bounds
-            layoutFooter(size: container.clip.bounds.size, duration: nil)
+            place(ModalContainerLayout.footer(footerHeight, in: container.clip.bounds.size), duration: nil)
             return
         }
-        containerView.setFrameOrigin(NSPoint(x: round((bounds.width - containerView.frame.width) / 2), y: round((bounds.height - containerView.frame.height) / 2)))
+        containerView.setFrameOrigin(ModalContainerLayout.centered(containerView.frame.size, in: bounds.size).origin)
     }
 
     override func resize(from oldSize: CGSize) {
@@ -646,30 +638,25 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
             if let view { container.clip.addSubview(view, positioned: .above, relativeTo: content) }
         }
         footerHeight = view == nil ? 0 : max(0, height)
-        layoutFooter(size: container.clip.bounds.size, duration: nil)
+        place(ModalContainerLayout.footer(footerHeight, in: container.clip.bounds.size), duration: nil)
     }
 
-    private func layoutFooter(size: CGSize, duration: CFTimeInterval?) {
-        let height = min(footerHeight, size.height)
-        if let footer {
-            Self.change(footer, to: CGRect(x: 0, y: size.height - height, width: size.width, height: height), duration: duration)
-        }
-        (content as? LoomView)?.footerInset = height
+    private func place(_ footerFrame: CGRect, duration: CFTimeInterval?) {
+        if let footer { Self.change(footer, to: footerFrame, duration: duration) }
+        (content as? LoomView)?.footerInset = footerFrame.size.height
     }
 
     public func resize(_ size: NSSize, animated: Bool = true) {
         guard !style.fullScreen else { return }
+        contentSize = ModalContainerLayout.contentSize(size)
         if contentBelow {
-            contentSize = NSSize(width: max(size.width, 2), height: max(size.height, 2))
             content.setFrameSize(contentSize)
             centerContentBelow()
             return
         }
         let morphing = morph?.isOpening == true
-        let animated = animated && !morphing
-        let size = NSSize(width: max(size.width, 2), height: max(size.height, 2))
-        contentSize = size
-        let requested = LoomModalView.containerSize(size, border: container.border != nil)
+        let bordered = container.border != nil
+        let requested = ModalContainerLayout.containerSize(contentSize, bordered: bordered)
         let target: CGRect
         if let anchor = style.anchor {
             guard let frame = anchor.frame(in: self, size: requested) else {
@@ -678,24 +665,22 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
             }
             target = frame
         } else if let sheet = style.sheet {
-            target = Self.floatingLayout.evaluate("sheet", [.double(bounds.width), .double(bounds.height), .double(requested.width),
-                                                          .double(requested.height), .string(sheet.rawValue)]).frame("body")
+            target = ModalContainerLayout.sheet(requested, in: bounds.size, edge: sheet.rawValue)
         } else {
-            target = NSRect(x: round((bounds.width - requested.width) / 2), y: round((bounds.height - requested.height) / 2), width: requested.width, height: requested.height)
+            target = ModalContainerLayout.centered(requested, in: bounds.size)
         }
-        let full = target.size
         guard target != containerView.frame else { return }
-        let duration: CFTimeInterval? = animated ? 0.2 : nil
-        LoomModalView.change(containerView, to: target, duration: duration)
-        LoomModalView.change(container.clip, to: container.contentFrame(for: full), duration: duration)
+        let layout = ModalContainerLayout(container: target, bordered: bordered, footerHeight: footerHeight)
+        let duration: CFTimeInterval? = animated && !morphing ? 0.2 : nil
+        LoomModalView.change(containerView, to: layout.container, duration: duration)
+        LoomModalView.change(container.clip, to: layout.clip, duration: duration)
         if let border = container.border {
-            LoomModalView.change(border, size: full, duration: duration)
+            LoomModalView.change(border, size: layout.container.size, duration: duration)
         }
-        let bodySize = container.contentFrame(for: full).size
-        LoomModalView.change(content, to: NSRect(origin: .zero, size: bodySize), duration: duration)
-        layoutFooter(size: bodySize, duration: duration)
+        LoomModalView.change(content, to: layout.content, duration: duration)
+        place(layout.footer, duration: duration)
         if morphing {
-            morph?.retarget(to: target, contentSize: container.contentFrame(for: full).size)
+            morph?.retarget(to: layout.container, contentSize: layout.clip.size)
         }
     }
 
@@ -882,44 +867,34 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     }
 
     static func change(_ view: NSView, to frame: NSRect, duration: CFTimeInterval?) {
-        if let duration, let layer = view.layer {
-            if frame.origin != view.frame.origin {
-                var from = view.frame.origin
-                if layer.animation(forKey: "position") != nil, let p = layer.presentation() { from = p.frame.origin }
-                add(layer, "position", from: NSValue(point: from), to: NSValue(point: frame.origin), duration: duration)
-            }
-            if frame.size != view.frame.size {
-                animateSize(layer, to: frame.size, duration: duration)
-            }
-        } else {
-            view.layer?.removeAnimation(forKey: "position")
-            view.layer?.removeAnimation(forKey: "bounds")
-            view.layer?.removeAnimation(forKey: "bounds.size.height")
-        }
+        if let layer = view.layer { ModalLayer(layer: layer).move(from: view.frame, to: frame, duration: duration) }
         view.frame = frame
     }
 
     static func change(_ layer: CALayer, size: NSSize, duration: CFTimeInterval?) {
-        if let duration, layer.bounds.size != size {
-            animateSize(layer, to: size, duration: duration)
-        }
+        if let duration, layer.bounds.size != size { ModalLayer(layer: layer).resize(to: size, duration: duration) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.bounds = NSRect(origin: .zero, size: size)
         CATransaction.commit()
     }
+}
 
-    private static func animateSize(_ layer: CALayer, to size: NSSize, duration: CFTimeInterval) {
-        var present = layer.bounds
-        if layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil, let p = layer.presentation() {
-            present.size = p.bounds.size
-        }
-        if present.width == size.width {
-            layer.removeAnimation(forKey: "bounds")
-            add(layer, "bounds.size.height", from: present.height, to: size.height, duration: duration)
-        } else {
-            layer.removeAnimation(forKey: "bounds.size.height")
-            add(layer, "bounds", from: NSValue(rect: present), to: NSValue(rect: NSRect(origin: .zero, size: size)), duration: duration)
+private struct ModalLayer: ModalMotionLayer {
+    let layer: CALayer
+
+    var bounds: CGRect { layer.bounds }
+    var presentedOrigin: CGPoint? { layer.presentation()?.frame.origin }
+    var presentedSize: CGSize? { layer.presentation()?.bounds.size }
+    func isAnimating(_ key: ModalMotionKey) -> Bool { layer.animation(forKey: key.rawValue) != nil }
+    func stop(_ key: ModalMotionKey) { layer.removeAnimation(forKey: key.rawValue) }
+
+    func animate(_ track: ModalMotionTrack, duration: Double) {
+        let path = track.key.rawValue
+        switch track {
+        case let .position(from, to): LoomModalView.add(layer, path, from: NSValue(point: from), to: NSValue(point: to), duration: duration)
+        case let .bounds(from, to): LoomModalView.add(layer, path, from: NSValue(rect: from), to: NSValue(rect: to), duration: duration)
+        case let .height(from, to): LoomModalView.add(layer, path, from: from, to: to, duration: duration)
         }
     }
 }

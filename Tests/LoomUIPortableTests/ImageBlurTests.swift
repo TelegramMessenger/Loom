@@ -71,4 +71,56 @@ final class ImageBlurTests: XCTestCase {
         XCTAssertEqual(pixels[8], 20)
         XCTAssertEqual(pixels[12], 10)
     }
+
+    func testRectangularRowMajorVerticalPassMatchesReferenceAndPreservesPadding() {
+        let width = 7
+        let height = 3
+        let pad = 4
+        let bytesPerRow = width * 4 + pad
+        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let base = y * bytesPerRow + x * 4
+                pixels[base] = UInt8((x * 37 + y * 91) % 256)
+                pixels[base + 1] = UInt8((x * 13 + y * 53) % 256)
+                pixels[base + 2] = UInt8((x * 61 + y * 19) % 256)
+                pixels[base + 3] = UInt8((x * 7 + y * 113) % 256)
+            }
+            for p in 0 ..< pad {
+                pixels[y * bytesPerRow + width * 4 + p] = UInt8(0xa0 + y * 16 + p)
+            }
+        }
+        var expected = pixels
+        let kernel = 5
+        let half = kernel / 2
+        for _ in 0 ..< 3 {
+            var temp = expected
+            for y in 0 ..< height {
+                for x in 0 ..< width {
+                    for c in 0 ..< 4 {
+                        var sum = 0
+                        for dx in -half ... half {
+                            let sx = max(0, min(width - 1, x + dx))
+                            sum += Int(expected[y * bytesPerRow + sx * 4 + c])
+                        }
+                        temp[y * bytesPerRow + x * 4 + c] = UInt8((sum + half) / kernel)
+                    }
+                }
+            }
+            for y in 0 ..< height {
+                for x in 0 ..< width {
+                    for c in 0 ..< 4 {
+                        var sum = 0
+                        for dy in -half ... half {
+                            let sy = max(0, min(height - 1, y + dy))
+                            sum += Int(temp[sy * bytesPerRow + x * 4 + c])
+                        }
+                        expected[y * bytesPerRow + x * 4 + c] = UInt8((sum + half) / kernel)
+                    }
+                }
+            }
+        }
+        LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: bytesPerRow, kernel: kernel, passes: 3)
+        XCTAssertEqual(pixels, expected)
+    }
 }

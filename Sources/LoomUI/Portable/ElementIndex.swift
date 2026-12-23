@@ -10,7 +10,7 @@ public struct LoomElementIndex {
     public init(_ rows: [Row]) {
         self.rows = rows
         frames = rows.map { row in
-            guard let f = row["frame"] as? [NSNumber], f.count == 4 else { return .zero }
+            guard let f = LoomElementDiff.numbers(row["frame"]), f.count == 4 else { return .zero }
             return CGRect(x: f[0].doubleValue, y: f[1].doubleValue, width: f[2].doubleValue, height: f[3].doubleValue)
         }
         var stack = [Int](), parents = [Int]()
