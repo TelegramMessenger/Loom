@@ -78,8 +78,10 @@ final class Painter {
     private(set) var showsGuarded = false
     private var isGuarded = false
     let clock: Clock
+    let document: Document
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
+        self.document = document
         self.clock = clock
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
