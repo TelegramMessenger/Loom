@@ -1,6 +1,7 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCoreAnimation
+import LoomCoreAnimationCA
 
 struct LoomListRowCrossfade {
     let outgoing: Element?
@@ -361,11 +362,9 @@ final class Renderer {
     }
     var textSystem: TextSystem?
     var pointerTransforms: LoomPointerTransforms?
-    weak var hostView: NSView?
+    let nativeHost = LoomRendererHost()
     lazy var sampled = LoomSampledKeyframes(renderer: self)
-    weak var mediaVisibilityView: NSView?
     var onMediaPlaybackEvent: ((Element, Value) -> Void)?
-    var mediaOwnerView: NSView? { mediaVisibilityView ?? hostView }
     var scrollerInsets = NSEdgeInsets()
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
@@ -3623,7 +3622,7 @@ extension Renderer {
         var flipped = false
         var current: CALayer? = l
         while let layer = current {
-            if let view = layer.delegate as? NSView { return view.isFlipped != flipped }
+            if let hostFlipped = layer.isHostFlipped { return hostFlipped != flipped }
             if layer.isGeometryFlipped { flipped.toggle() }
             current = layer.superlayer
         }
