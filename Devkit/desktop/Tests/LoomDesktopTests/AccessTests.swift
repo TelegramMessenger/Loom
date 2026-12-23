@@ -581,4 +581,17 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.on), [true, false, true, nil])
         XCTAssertEqual(nodes.map(\.value), ["", "", "", ""])
     }
+
+    func testAnActionWithoutANameIsNotOffered() throws {
+        let screen = try open("""
+        VStack {
+            Text("Message").accessibilityAction(["Reply", "", "Delete"]) { emit("message", action) }
+            Text("Date").accessibilityAction("") { emit("date") }
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.names), [["Reply", "Delete"], []])
+        for index in 0..<3 { screen.perform(nodes[0], .named, value: Double(index), text: "") }
+        XCTAssertEqual(events, ["message 0", "message 2"])
+    }
 }

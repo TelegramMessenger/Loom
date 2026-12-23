@@ -3095,12 +3095,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let field = painter.field { edited(field) { $0.select(0..<$0.length); $0.replace(with: value.isFinite ? String(value) : text) } }
         case .named:
             let moves = rowMoves(e), names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
-            guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
+            guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names.map(\.name) + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
             if moves.indices.contains(position) { return moveRow(of: e, by: moves[position].offset) }
             let index = position - moves.count
             if names.indices.contains(index) {
                 guard let named = s.onAccessibilityAction else { return }
-                runtime.perform(action: named, on: e, arguments: [.int(index)], directInput: true)
+                runtime.perform(action: named, on: e, arguments: [.int(names[index].index)], directInput: true)
             } else if swipes.indices.contains(index - names.count) {
                 guard let action = s.onReveal else { return }
                 runtime.perform(action: action, on: e, arguments: [.string(swipes[index - names.count].id)], directInput: true)
