@@ -428,8 +428,17 @@ impl<'a> Shaper<'a> {
     }
 
     fn shape_after(&self, before: f32, range: Range<usize>) -> Line {
+        let (width, segments) = self.shape_raw_after(before, range.clone());
+        Line::new(Row { range, cut: None }, width, segments)
+    }
+
+    fn shape_raw(&self, range: Range<usize>) -> (f32, Vec<Segment>) {
+        self.shape_raw_after(0., range)
+    }
+
+    fn shape_raw_after(&self, before: f32, range: Range<usize>) -> (f32, Vec<Segment>) {
         if self.order.is_none() {
-            let mut pieces = self.pieces(range.clone(), false);
+            let mut pieces = self.pieces(range, false);
             if self.has_tabs {
                 self.stop_tabs(before, &mut pieces);
             }
@@ -438,7 +447,7 @@ impl<'a> Shaper<'a> {
                 piece.x = x;
                 x += piece.width;
             }
-            return Line::new(Row { range, cut: None }, x, pieces);
+            return (x, pieces);
         }
         let mut segments = Vec::<Segment>::new();
         for (run, rtl) in self.visual_runs(&range) {
@@ -457,7 +466,7 @@ impl<'a> Shaper<'a> {
             x += segment.width;
         }
         segments.sort_by_key(|s| s.start);
-        Line::new(Row { range, cut: None }, x, segments)
+        (x, segments)
     }
 
     fn pieces(&self, range: Range<usize>, rtl: bool) -> Vec<Segment> {
@@ -635,46 +644,64 @@ impl<'a> Shaper<'a> {
         range.start..range.start + self.text[range].trim_end().len()
     }
 
+    fn trimmed_width(&self, row: &Range<usize>, ink: &Range<usize>, rtl: bool, segments: &[Segment]) -> Option<f32> {
+        if ink.is_empty() {
+            let crossing = self.spans.get(self.spans.partition_point(|s| s.range.end <= ink.start));
+            let attached = crossing.is_some_and(|s| s.style.attachment.is_some() && s.range.start < ink.start);
+            return (!attached).then_some(0.);
+        }
+        if rtl {
+            return None;
+        }
+        if self.order.is_some() && self.paragraph(row.start).is_none_or(|p| p.range.end < row.end) {
+            return None;
+        }
+        trimmed_ltr_width(segments, ink.end)
+    }
+
     fn line(&self, row: &Row, base: &Style) -> Line {
         let rtl = self.opens_right_to_left(row.range.start);
         let Some(cut) = row.cut.clone() else {
-            let mut line = self.shape(row.range.clone());
+            let (raw_width, mut segments) = self.shape_raw(row.range.clone());
             let ink = self.trimmed(row.range.clone());
             if ink != row.range {
-                let end = ink.end;
-                let width = if self.has_tabs {
+                if self.has_tabs {
+                    let mut line = Line::new(row.clone(), raw_width, segments);
+                    let end = ink.end;
                     let edge = line.x(end);
-                    if rtl { line.width - edge } else { edge }
-                } else {
-                    self.shape(ink).width
-                };
-                if rtl && self.has_tabs {
-                    let hung = self.text[end..row.range.end].rfind('\t').map_or(end, |tab| end + tab + 1);
-                    line.shift(-line.x(hung));
-                } else if rtl {
-                    line.shift(width - line.width);
+                    let width = if rtl { line.width - edge } else { edge };
+                    if rtl {
+                        let hung = self.text[end..row.range.end].rfind('\t').map_or(end, |tab| end + tab + 1);
+                        let dx = -line.x(hung);
+                        shift_segments(&mut line.segments, dx);
+                    }
+                    line.width = width;
+                    return line;
                 }
-                return Line::new(line.row, width, line.segments);
+                let width = self.trimmed_width(&row.range, &ink, rtl, &segments).unwrap_or_else(|| self.shape_raw(ink).0);
+                if rtl {
+                    shift_segments(&mut segments, width - raw_width);
+                }
+                return Line::new(row.clone(), width, segments);
             }
-            return line;
+            return Line::new(row.clone(), raw_width, segments);
         };
-        let mut head = self.shape(row.range.start..cut.start);
+        let (head_width, mut segments) = self.shape_raw(row.range.start..cut.start);
         let mut dots = self.segment(ELLIPSIS, cut.start, rtl, vec![(ELLIPSIS.len(), base.clone())]);
         dots.len = 0;
         let shown = self.trimmed(cut.end..row.range.end);
-        let before = if self.text[shown.clone()].contains('\t') { self.shape(row.range.start..cut.end).width } else { 0. };
-        let mut tail = self.shape_after(before, shown);
+        let before = if self.text[shown.clone()].contains('\t') { self.shape_raw(row.range.start..cut.end).0 } else { 0. };
+        let (tail_width, mut tail_segments) = self.shape_raw_after(before, shown);
         if rtl {
-            dots.x = tail.width;
-            head.shift(tail.width + dots.width);
+            dots.x = tail_width;
+            shift_segments(&mut segments, tail_width + dots.width);
         } else {
-            dots.x = head.width;
-            tail.shift(head.width + dots.width);
+            dots.x = head_width;
+            shift_segments(&mut tail_segments, head_width + dots.width);
         }
-        let width = head.width + dots.width + tail.width;
-        let mut segments = head.segments;
+        let width = head_width + dots.width + tail_width;
         segments.push(dots);
-        segments.append(&mut tail.segments);
+        segments.append(&mut tail_segments);
         Line::new(row.clone(), width, segments)
     }
 
@@ -909,6 +936,32 @@ fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<
     changes.iter().map(|(end, _)| *end).filter(|end| starts.binary_search(end).is_err()).collect()
 }
 
+fn shift_segments(segments: &mut [Segment], x: f32) {
+    segments.iter_mut().for_each(|s| s.x += x);
+}
+
+fn trimmed_ltr_width(segments: &[Segment], ink_end: usize) -> Option<f32> {
+    let mut prev = None::<(usize, f32)>;
+    for s in segments {
+        if s.rtl {
+            return None;
+        }
+        if let Some((end, x)) = prev && (s.start != end || s.x < x) {
+            return None;
+        }
+        prev = Some((s.start + s.len, s.x));
+    }
+    for s in segments {
+        if ink_end <= s.start + s.len {
+            if s.layout.is_none() && ink_end > s.start {
+                return None;
+            }
+            return Some(s.x + s.offset(ink_end.saturating_sub(s.start)));
+        }
+    }
+    None
+}
+
 impl Line {
     fn new(row: Row, width: f32, segments: Vec<Segment>) -> Self {
         let (mut left, mut right) = (0.0_f32, width.max(0.0));
@@ -989,10 +1042,6 @@ impl Line {
         }
         advances.sort_by_key(|(i, _)| *i);
         advances
-    }
-
-    fn shift(&mut self, x: f32) {
-        self.segments.iter_mut().for_each(|s| s.x += x);
     }
 
     fn x(&self, index: usize) -> f32 {
@@ -3208,6 +3257,185 @@ pub mod tests {
         loom_text_free(stale);
         assert!(block(current).is_some());
         loom_text_free(current);
+    }
+
+    #[test]
+    fn trimmed_line_matches_reshaped_width_without_reshaping() {
+        let system = bundled();
+        system.add_fonts(vec![include_bytes!("../../fonts/IBMPlexSans-Regular.ttf").as_slice().into()]).unwrap();
+        let make_style = |family: &str, size: f32, weight: f32, gap: f32, kern: f32| {
+            let mut f = font(SharedString::from(family.to_owned()));
+            f.weight = FontWeight(weight);
+            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None }
+        };
+        let reference = |shaper: &Shaper<'_>, row: &Row| {
+            let rtl = shaper.opens_right_to_left(row.range.start);
+            let mut line = shaper.shape(row.range.clone());
+            let ink = shaper.trimmed(row.range.clone());
+            if ink != row.range {
+                let width = shaper.shape(ink).width;
+                if rtl {
+                    shift_segments(&mut line.segments, width - line.width);
+                }
+                return Line::new(line.row, width, line.segments);
+            }
+            line
+        };
+        let check = |name: &str, text: &str, spans: &[Span], rows: &[Row]| {
+            let base = spans[0].style.clone();
+            let shaper = Shaper::new(&system, text, spans);
+            for row in rows {
+                let got = shaper.line(row, &base);
+                let exp = reference(&shaper, row);
+                assert!((got.width - exp.width).abs() < 1e-4, "{name}: width {} vs {}", got.width, exp.width);
+                assert_eq!(got.row, exp.row, "{name}: row");
+                assert_eq!(got.segments.len(), exp.segments.len(), "{name}: segments");
+                for (a, b) in got.segments.iter().zip(&exp.segments) {
+                    assert_eq!((a.start, a.len, a.x, a.width), (b.start, b.len, b.x, b.width), "{name}: seg");
+                }
+                assert_eq!(
+                    (got.reach_left, got.reach_top, got.reach_right, got.reach_bottom),
+                    (exp.reach_left, exp.reach_top, exp.reach_right, exp.reach_bottom),
+                    "{name}: reach"
+                );
+                for (byte, _) in text[row.range.clone()].char_indices() {
+                    let i = row.range.start + byte;
+                    assert!((got.x(i) - exp.x(i)).abs() < 1e-4, "{name}: x({i})");
+                }
+                assert!((got.x(row.range.end) - exp.x(row.range.end)).abs() < 1e-4, "{name}: x(end)");
+            }
+        };
+        for fam in [".SystemUIFont", "IBM Plex Sans"] {
+            for kern in [0., 1.5] {
+                let st = make_style(fam, 14., 400., 0., kern);
+                for text in [
+                    "Hello world ",
+                    "Multiple spaces   ",
+                    "Tab end\t",
+                    "Carriage\r\n",
+                    "Line break\n",
+                    "nbsp\u{00A0}",
+                    "Emoji 😀 ",
+                    "Привет мир ",
+                    "Γεια σου ",
+                    "日本語 ",
+                    "   ",
+                    "שלום ",
+                    "שלום   ",
+                    "مرحبا ",
+                    "שלום one ",
+                    "one שלום ",
+                    "first line \nשלום ",
+                ] {
+                    let spans = [Span { range: 0..text.len(), style: st.clone() }];
+                    let rows = if let Some(nl) = text.find('\n').filter(|&i| i + 1 < text.len()) {
+                        vec![Row { range: 0..nl + 1, cut: None }, Row { range: nl + 1..text.len(), cut: None }]
+                    } else {
+                        vec![Row { range: 0..text.len(), cut: None }]
+                    };
+                    check(&format!("{fam}:{kern}:{text:?}"), text, &spans, &rows);
+                }
+            }
+        }
+        let st = make_style(".SystemUIFont", 14., 400., 0., 0.);
+        check(
+            "color_before_space",
+            "Hello world ",
+            &[
+                Span { range: 0..11, style: st.clone() },
+                Span { range: 11..12, style: Style { color: rgba(0xff0000ff).into(), ..st.clone() } },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "size_before_space",
+            "Hello world ",
+            &[
+                Span { range: 0..11, style: st.clone() },
+                Span { range: 11..12, style: make_style(".SystemUIFont", 18., 400., 0., 0.) },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "gap_at_ink_end",
+            "Hello world ",
+            &[
+                Span { range: 0..11, style: make_style(".SystemUIFont", 14., 400., 5., 0.) },
+                Span { range: 11..12, style: st.clone() },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "gap_after_ink_end",
+            "Hello world ",
+            &[Span { range: 0..12, style: make_style(".SystemUIFont", 14., 400., 5., 0.) }],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "gap_both_spans",
+            "Hello world ",
+            &[
+                Span { range: 0..6, style: make_style(".SystemUIFont", 14., 400., 4., 0.) },
+                Span { range: 6..12, style: make_style(".SystemUIFont", 14., 400., 5., 0.) },
+            ],
+            &[Row { range: 0..12, cut: None }],
+        );
+        check(
+            "attachment_before_space",
+            "Hi X ",
+            &[
+                Span { range: 0..3, style: st.clone() },
+                Span { range: 3..4, style: Style { attachment: Some(20.), ..st.clone() } },
+                Span { range: 4..5, style: st.clone() },
+            ],
+            &[Row { range: 0..5, cut: None }],
+        );
+        check(
+            "attachment_space",
+            "Hi   ",
+            &[
+                Span { range: 0..2, style: st.clone() },
+                Span { range: 2..5, style: Style { attachment: Some(20.), ..st.clone() } },
+            ],
+            &[Row { range: 0..5, cut: None }],
+        );
+        check(
+            "attachment_straddling_ink_end",
+            "Hi X ",
+            &[
+                Span { range: 0..3, style: st.clone() },
+                Span { range: 3..5, style: Style { attachment: Some(20.), ..st.clone() } },
+            ],
+            &[Row { range: 0..5, cut: None }],
+        );
+        let rtl_text = "שלום\none ";
+        check(
+            "rtl_paragraph_ltr_row_gap",
+            rtl_text,
+            &[
+                Span { range: 0.."שלום\n".len(), style: st.clone() },
+                Span { range: "שלום\n".len().."שלום\none".len(), style: make_style(".SystemUIFont", 14., 400., 5., 0.) },
+                Span { range: "שלום\none".len()..rtl_text.len(), style: st.clone() },
+            ],
+            &[Row { range: "שלום\n".len()..rtl_text.len(), cut: None }],
+        );
+        let text_a = "one two A ";
+        let st_arial = make_style("Arial", 14., 400., 0., 0.);
+        let spans_a = [Span { range: 0..text_a.len(), style: st_arial.clone() }];
+        let sh = Shaper::new(&system, text_a, &spans_a);
+        let line_a = sh.line(&Row { range: 0..text_a.len(), cut: None }, &st_arial);
+        let space_a = line_a.glyph(text_a.len() - 1);
+        assert!((space_a.left - line_a.width).abs() <= f32::EPSILON * line_a.width, "{space_a:?} {}", line_a.width);
+        assert!(space_a.right > space_a.left.max(line_a.width));
+        let line_rtl_ws = shaper_rtl_ws(&system, "שלום\n   ", &st);
+        assert_eq!(line_rtl_ws.width, 0.);
+    }
+
+    fn shaper_rtl_ws(system: &WindowTextSystem, text: &str, st: &Style) -> Line {
+        let spans = [Span { range: 0..text.len(), style: st.clone() }];
+        let shaper = Shaper::new(system, text, &spans);
+        let start = text.find('\n').unwrap() + 1;
+        shaper.line(&Row { range: start..text.len(), cut: None }, st)
     }
 }
 
