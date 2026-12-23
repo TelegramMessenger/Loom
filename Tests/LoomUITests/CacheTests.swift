@@ -111,7 +111,7 @@ final class CacheTests: XCTestCase {
 
     func testPurgeReleasesCachedAnimationImages() throws {
         let color = CGColor(gray: 0.5, alpha: 1)
-        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: 24, height: 24, scale: 2)
+        let key = LoomSpinnerKey(color: ImageLayer.colorKey(color), width: 24, height: 24, scale: 2)
         let colors: [[Float]] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]]
         let size = CGSize(width: 16, height: 12)
         func images() throws -> [CGImage] {

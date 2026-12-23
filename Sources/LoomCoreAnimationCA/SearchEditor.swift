@@ -259,21 +259,6 @@ open class LoomSearchEditor: NSObject, NSTextViewDelegate, LoomSlotField {
         textDidChange(Notification(name: NSText.didChangeNotification))
     }
 
-    package func spin(_ frames: [CGImage], step: Double) {
-        spinner.contents = frames[0]
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = frames
-        a.calculationMode = .discrete
-        a.keyTimes = (0...frames.count).map { NSNumber(value: Double($0) / Double(frames.count)) }
-        a.duration = step * Double(frames.count)
-        a.repeatCount = .infinity
-        a.isRemovedOnCompletion = false
-        if #available(macOS 12.0, *) {
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
-        }
-        spinner.add(a, forKey: "spin")
-    }
-
     package func animateResize(_ resize: () -> Void) {
         let bounds = layer.presentation()?.bounds ?? layer.bounds
         let position = clear.presentation()?.position ?? clear.position
