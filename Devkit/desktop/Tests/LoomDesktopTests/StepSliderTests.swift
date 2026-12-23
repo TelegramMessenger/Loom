@@ -123,6 +123,9 @@ final class StepSliderTests: XCTestCase {
     }
 
     func testTheThumbFollowsThePointerAndSnapsOnRelease() throws {
+        var time = 0.0
+        GlassClock.override = { time }
+        defer { GlassClock.override = nil }
         let steps = #"[["label": "1h"], ["label": "1d"], ["label": "1w"], ["label": "Never"]]"#
         let screen = try open(steps), first = try shot(screen), second = try shot(open(steps, value: 1))
         screen.down(CGPoint(x: 14, y: 30), button: 0, clicks: 1, modifiers: 0)
@@ -131,6 +134,7 @@ final class StepSliderTests: XCTestCase {
         XCTAssertNotEqual(held, first)
         XCTAssertNotEqual(held, second)
         release(screen, 90)
+        time = 10
         XCTAssertEqual(try shot(screen), second)
     }
 
