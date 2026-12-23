@@ -306,7 +306,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= source.count {
             let piece = String(decoding: source[run.location..<(run.location + run.length)], as: UTF16.self)
             var font = spec
-            if let style = run.style { font.style = style; font.size = nil; font.weight = nil }
+            if let style = run.style, palette.fonts[style] != nil { font.style = style; font.size = nil; font.weight = nil }
             if let size = run.size { font.size = CGFloat(size) }
             if let weight = run.weight { font.weight = weight }
             if run.mono || run.code { font.monospaced = true }
