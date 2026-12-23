@@ -39,6 +39,43 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(title.frame.width, 49)
     }
 
+    func testAnAnimatedUpdateIsAnnouncedBeforeItsChangesAndHandedOnWithItsCurve() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state on = false
+        state seen = 0
+        on slide() { on = false; withAnimation(0.25) { withAnimation(0.5) { on = true } } }
+        on jump() { on = false }
+        on idle() { withAnimation(1) { on = on } }
+        on open() { on = true }
+        VStack { Rect().frame(width: on ? 80 : 40, height: 10 + seen).onChange(of: seen) { withAnimation(0.3) { on = !on } } }
+        """), measurer: FixedMeasurer())
+        var widths: [CGFloat?] = [], curves: [LoomCurve] = []
+        session.runtime.willAnimate = { [unowned session] in widths.append(session.runtime.root.layoutChildren.first?.style.width) }
+        session.onAnimatedUpdate = { curves.append($0) }
+        func run(_ action: String) {
+            XCTAssertTrue(session.runtime.handle(action, []))
+            _ = session.layout(in: CGSize(width: 200, height: 200))
+        }
+        _ = session.layout(in: CGSize(width: 200, height: 200))
+        for action in ["jump", "open", "jump"] { run(action) }
+        XCTAssertEqual(widths, [])
+        run("slide")
+        XCTAssertEqual(widths, [40])
+        XCTAssertEqual(curves, [LoomCurve(kind: .timing("easeOut"), duration: 0.5, delay: 0)])
+        run("idle")
+        XCTAssertEqual(curves.count, 1)
+        widths = []
+        session.runtime.set("seen", .int(1))
+        _ = session.layout(in: CGSize(width: 200, height: 200))
+        XCTAssertEqual(widths, [80])
+        XCTAssertEqual(curves.last?.duration, 0.3)
+        let spring = LoomCurve.spring(response: 0.4, bounce: 0.2)
+        session.runtime.animateNextFlush(0.7, curve: spring)
+        run("open")
+        XCTAssertEqual(curves.last?.kind, spring.kind)
+        XCTAssertEqual(curves.last?.duration, 0.7)
+    }
+
     func testHostMeasuresDocumentExpressionsBeforeInitialLayout() throws {
         final class Host: TextMeasurer, LoomSpanTextLayout {
             func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }

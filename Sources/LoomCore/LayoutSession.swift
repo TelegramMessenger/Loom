@@ -6,6 +6,7 @@ public final class LoomLayoutSession {
     public var keptElements: [Element] = []
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
+    public var onAnimatedUpdate: ((LoomCurve) -> Void)?
     private let visibleRowsOnly: Bool
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
@@ -67,8 +68,14 @@ public final class LoomLayoutSession {
     }
 
     private func update() {
-        _ = runtime.flush()
-        if visibleRowsOnly, realizeRevealedRows() { _ = runtime.flush() }
+        flush()
+        if visibleRowsOnly, realizeRevealedRows() { flush() }
+    }
+
+    private func flush() {
+        let result = runtime.flush()
+        let change = LoomUpdateChange(result, isForced: false, rowsChanged: false, fieldsChanged: false, holdsStill: false, requested: nil, structuralDuration: 0)
+        if change.duration > 0 { onAnimatedUpdate?(LoomUpdateChange.curve(result.animationCurve, duration: change.duration)) }
     }
 
     private func realizeRevealedRows() -> Bool {

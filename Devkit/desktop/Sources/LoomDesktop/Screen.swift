@@ -274,6 +274,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         SystemDisplay.adopt(made.runtime, given: state)
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
+        painter.follow(made)
         made.runtime.activateSources()
         return made
     }

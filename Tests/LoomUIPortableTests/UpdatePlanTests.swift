@@ -114,6 +114,11 @@ final class UpdatePlanTests: XCTestCase {
         XCTAssertEqual(change(animated, rowsChanged: true, holdsStill: true, requested: 0.1).duration, 0)
     }
 
+    func testAnUpdateWithoutACurveSlidesOnEaseOut() {
+        XCTAssertEqual(LoomUpdateChange.curve(nil, duration: 0.4), LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0))
+        XCTAssertEqual(LoomUpdateChange.curve(curve, duration: 0.4), curve)
+    }
+
     func testOnlyAMotionSkipsTheTree() {
         XCTAssertFalse(drawing().walksTree(textsPlaced: false))
         XCTAssertFalse(drawing(needsLayout: true).walksTree(textsPlaced: true))

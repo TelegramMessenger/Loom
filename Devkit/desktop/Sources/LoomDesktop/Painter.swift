@@ -734,9 +734,27 @@ final class Painter {
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
+        animations.shown(e, model(e), palette: palette, reduced: reducesMotion)
+    }
+
+    private func model(_ e: Element) -> Shown {
         let s = e.style
-        return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), palette: palette, reduced: reducesMotion)
+        return Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
+                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil))
+    }
+
+    func follow(_ session: LoomLayoutSession) {
+        session.runtime.willAnimate = { [weak self, unowned runtime = session.runtime] in self?.record(runtime.root) }
+        session.onAnimatedUpdate = { [weak self] in self?.animations.lend($0) }
+    }
+
+    private func record(_ e: Element) {
+        guard !e.style.hidden else { return }
+        if !e.kind.isTransparent {
+            guard e.renderObject != nil else { return }
+            animations.record(e, model(e))
+        }
+        e.children.forEach(record)
     }
 
     private static func stretches(_ e: Element) -> Bool {
