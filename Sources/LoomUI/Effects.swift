@@ -347,16 +347,21 @@ extension Renderer {
             l.setMaskedCorners(LoomCornerRadii.all)
             l.setCornerCurve(continuous: false)
         }
-        if let r = shape, let bg = l.backgroundColor ?? (s.gradient == .null ? theme.colorOrNil(s.background) : nil) {
-            let f = fill ?? LoomBoxFillLayer()
-            if fill == nil {
-                l.insertSublayer(f, at: 0)
-                l.hasEffectSublayers = true
+        if let r = shape {
+            let bg = l.backgroundColor ?? (s.gradient == .null ? theme.colorOrNil(s.background) : nil)
+            if fill != nil || bg != nil {
+                let f = fill ?? LoomBoxFillLayer()
+                if fill == nil {
+                    l.insertSublayer(f, at: 0)
+                    l.hasEffectSublayers = true
+                    if l.tintCurve != nil { f.fillColor = l.displayed.backgroundColor }
+                }
+                f.frame = l.bounds
+                setPath(f, r.path(l.bounds))
+                animateTint(f, "fillColor", from: \.fillColor, to: bg, of: l)
+                f.fillColor = bg
+                l.backgroundColor = nil
             }
-            f.frame = l.bounds
-            f.path = r.path(l.bounds)
-            f.fillColor = bg
-            l.backgroundColor = nil
         } else {
             fill?.removeFromSuperlayer()
         }
@@ -364,7 +369,7 @@ extension Renderer {
             if let r = shape {
                 let m = (g.mask as? LoomPathLayer) ?? LoomPathLayer()
                 m.frame = g.bounds
-                m.path = r.path(g.bounds)
+                setPath(m, r.path(g.bounds))
                 m.fillColor = LoomTheme.rgb(0)
                 g.mask = m
                 g.cornerRadius = 0
@@ -379,12 +384,33 @@ extension Renderer {
         if s.clip, let r = shape {
             let m = (l.mask as? LoomPathLayer) ?? LoomPathLayer()
             m.frame = l.bounds
-            m.path = r.path(l.bounds)
+            setPath(m, r.path(l.bounds))
             m.fillColor = LoomTheme.rgb(0)
             l.mask = m
             l.masksToBounds = false
         }
         applyBoxBorder(l, s, border, width: s.borderWidth, radii: radii, needsPath: shape != nil)
+    }
+
+    private func clipsCorners(_ s: ElementStyle) -> Bool {
+        guard s.clip, s.hasBoxShape, s.element.kind != .circle, s.pathData.isEmpty, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius), !radii.drawn else { return false }
+        return radii.uniform.map { radii.masked && $0 > 0 } ?? true
+    }
+
+    private func setPath(_ shape: CAShapeLayer, _ path: CGPath) {
+        guard shape.path != path else { return }
+        if LoomSurfaceValues.elementCount(shape.path) != LoomSurfaceValues.elementCount(path) {
+            shape.removeAnimation(forKey: "path")
+        } else if let shapeCurve {
+            shape.add(shapeCurve.animation(keyPath: "path", from: (shape.presentation() ?? shape).path), forKey: "path")
+        }
+        shape.path = path
+    }
+
+    private func animateTint(_ shape: CAShapeLayer, _ key: String, from shown: KeyPath<CAShapeLayer, CGColor?>, to color: CGColor?, of l: LoomLayer) {
+        guard shape[keyPath: shown] != color, let curve = l.tintCurve else { return }
+        let old = (shape.presentation() ?? shape)[keyPath: shown]
+        shape.add(curve.animation(keyPath: key, from: old ?? color?.copy(alpha: 0), to: color == nil ? old?.copy(alpha: 0) : nil), forKey: key)
     }
 
     private func applyBoxBorder(_ l: LoomLayer, _ s: ElementStyle, _ border: LoomBorderLayer?, width: CGFloat, radii: LoomCornerRadii?, needsPath: Bool) {
@@ -406,9 +432,12 @@ extension Renderer {
         if l.borderWidth != 0 { l.borderWidth = 0 }
         if strokeBorder {
             let r = radii ?? LoomCornerRadii(.record(["all": .double(Double(min(l.cornerRadius, min(l.bounds.width, l.bounds.height) / 2)))]), fallback: 0)!
-            b.path = r.path(l.bounds, inset: width / 2)
+            let line = r.path(l.bounds, inset: width / 2)
+            if r.drawn { b.path = line } else { setPath(b, line) }
             b.fillColor = nil
+            animateTint(b, "strokeColor", from: \.strokeColor, to: color, of: l)
             b.strokeColor = color
+            if border != nil, b.lineWidth != width, !l.geometryOnly, let shapeCurve { b.add(shapeCurve.animation(keyPath: "lineWidth", from: (b.presentation() ?? b).lineWidth), forKey: "lineWidth") }
             b.lineWidth = width
             b.lineDashPattern = dashed
             b.lineDashPhase = LoomSurfaceValues.number(s.dash, "phase", default: 0)
@@ -421,9 +450,10 @@ extension Renderer {
             if bottom > 0 { p.addRect(CGRect(x: 0, y: h - bottom, width: w, height: bottom)) }
             if leading > 0 { p.addRect(CGRect(x: 0, y: top, width: leading, height: max(0, h - top - bottom))) }
             if trailing > 0 { p.addRect(CGRect(x: w - trailing, y: top, width: trailing, height: max(0, h - top - bottom))) }
-            b.path = p
+            setPath(b, p)
             b.strokeColor = nil
             b.lineDashPattern = nil
+            if border != nil { animateTint(b, "fillColor", from: \.fillColor, to: color, of: l) }
             b.fillColor = color
         }
     }
@@ -846,7 +876,7 @@ extension Renderer {
         LoomCaptureMask.setRequest(nil, on: l)
         if l.mask is LoomCaptureMask || l.mask is LoomCaptureMask.Placeholder { recycleCaptureMask(l) }
         if s.mask == .null {
-            if l.modelHasMask, !(l.mask is LoomRevealMask) { l.mask = nil }
+            if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.mask = nil }
             return
         }
         applyMask(l, bounds: l.bounds, shimmerBounds: bounds, s)

@@ -29,6 +29,8 @@ extension LoomLayer {
 
     static var actionShift: CGFloat = 0
 
+    var tintCurve: LoomCurve? { animating && shader == nil ? colorCurve ?? (geometryOnly ? nil : curve) : nil }
+
     var displayed: CALayer {
         guard !animatesFromModel, let shown = presentation(), shown.minificationFilterBias == minificationFilterBias else { return self }
         return shown
