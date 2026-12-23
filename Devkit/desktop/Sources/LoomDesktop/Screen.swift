@@ -1782,6 +1782,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             input = nil
             _ = hit(runtime.root, p, collectTargets)
         }
+        let blocksPaging = topHit.map { Self.chain($0.element).contains { $0.style.blocksPaging } } ?? false
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
         let turnsPages = !LoomWheelGuard.holdsPages(under: top)
@@ -1793,6 +1794,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 elements[id] = e
             } else if e.kind == .hscroll, !e.isPager || (turnsPages || pageSwipes[ObjectIdentifier(e)] != nil) && !e.style.disabled {
                 let id = String(describing: ObjectIdentifier(e))
+                if e.isPager, blocksPaging, !scrollRouter.isOwned(by: id, at: clock.now) {
+                    node = e.parent
+                    continue
+                }
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel
                 targets.append(target)
