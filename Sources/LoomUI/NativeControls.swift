@@ -2,12 +2,6 @@
 import AppKit
 import LoomCore
 
-public enum LoomNativeHitPolicy {
-    case view
-    case subviews
-    case none
-}
-
 public protocol LoomNativeControl: AnyObject {
     var view: NSView { get }
     func update(_ element: Element, theme: LoomTheme, animated: Bool)
@@ -166,48 +160,7 @@ public struct LoomNativePreview {
 
 public typealias LoomNativeControlPreview = (_ element: Element, _ size: CGSize, _ scale: CGFloat) -> LoomNativePreview?
 
-final class LoomFieldSecretInput: LoomSecretInput {
-    let field: NSTextField
-    private weak var owner: LoomView?
-    private weak var element: Element?
-    var onSubmit: ((String) -> Void)?
-
-    init(field: NSTextField, owner: LoomView, element: Element) {
-        self.field = field
-        self.owner = owner
-        self.element = element
-    }
-
-    var view: NSView { field }
-
-    var responder: NSResponder? { field }
-
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-
-    func shake() {
-        NSSound.beep()
-    }
-
-    var secretText: String { field.stringValue }
-
-    func setSecretText(_ text: String) {
-        field.stringValue = text
-    }
-
-    func submitSecretText() {
-        guard let owner, let element else { return }
-        owner.performSecretSubmit(element, field.stringValue)
-    }
-}
-
-extension LoomView {
-    func attachFallbackSecret(_ e: Element, _ field: NSTextField, id: ObjectIdentifier) {
-        guard !e.style.secretField.isEmpty else { return }
-        let input = LoomFieldSecretInput(field: field, owner: self, element: e)
-        fallbackSecrets[id] = input
-        secretField(e.style.secretField).attach(input, in: self)
-    }
-}
+extension NSTextField: LoomSecretTextHost {}
 
 public enum LoomTextContentType {
     public static func apply(_ name: String, to field: NSTextField) {
@@ -238,5 +191,55 @@ enum LoomSecureField {
         cell.isScrollable = true
         field.cell = cell
         if field is NSSecureTextField { field.setAccessibilitySubrole(.secureTextField) }
+    }
+}
+
+extension LoomView {
+    var ownHit: NSView { self }
+    var isHosted: Bool { superview != nil }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hostHitTest else { return routedHit(point) }
+        return hostHitTest(point) { routedHit(point) }
+    }
+
+    private func routedHit(_ point: NSPoint) -> NSView? {
+        routeHit(at: convert(point, from: superview), overflowing: { overflowingChildHit(point) }, native: { resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: self) })
+    }
+
+    private func overflowingChildHit(_ point: NSPoint) -> NSView? {
+        guard !childDocuments.isEmpty else { return nil }
+        for control in natives.values {
+            guard let control = control as? LoomChildDocumentControl, control.drawsOutsideFrame, control.hitPolicy != .none else { continue }
+            let child = control.child
+            guard let host = child.superview, !child.isHiddenOrHasHiddenAncestor else { continue }
+            let inHost = host.convert(point, from: superview)
+            guard !child.frame.contains(inHost) else { continue }
+            let local = child.convert(inHost, from: host)
+            for sub in child.subviews.reversed() where !sub.isHidden {
+                if let hit = sub.hitTest(local) { return hit }
+            }
+            if control.hitPolicy == .view, child.interactiveElement(at: local) != nil { return child }
+        }
+        return nil
+    }
+
+    func resolveNativeHit(_ hit: NSView?, point: NSPoint, root: NSView, rootHit: NSView?) -> NSView? {
+        guard let hit, hit !== root, !natives.isEmpty else { return hit }
+        let outer = root.superview, clippedAt = root === self && !clipOwners.isEmpty ? convert(point, from: superview) : nil
+        func place(in view: NSView) -> NSPoint { view.convert(point, from: outer) }
+        return LoomNativeHitWalk<NSView>(
+            root: root, rootHit: rootHit, owner: self,
+            parent: { $0.superview },
+            children: { $0.subviews },
+            passes: { view, isHitItself in
+                self.natives.first { $0.value.view === view }.map { self.passesHits($0.key, $0.value.hitPolicy, isHitItself: isHitItself, clippedAt: clippedAt) }
+            },
+            hit: { $0.hitTest(place(in: $1)) },
+            raisedHit: { view in
+                guard let raised = view as? LoomRaisedView, let owner = raised.owner, !raised.isHidden else { return nil }
+                return owner.renderer.raisedHit(place(in: raised), in: raised.content) ? owner : nil
+            }
+        ).resolve(hit)
     }
 }

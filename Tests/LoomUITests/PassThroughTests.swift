@@ -355,4 +355,17 @@ final class PassThroughTests: XCTestCase {
         view.mouseUp(with: event(.leftMouseUp, CGPoint(x: 150, y: 132)))
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 1, Self.behaviors[6])
     }
+
+    func testARoundedClipMatchesTheOutlineCoreGraphicsDraws() {
+        for (rect, radius) in [(CGRect(x: 10, y: 20, width: 100, height: 60), 20), (CGRect(x: 0, y: 0, width: 40, height: 40), 20), (CGRect(x: -5.5, y: 3.25, width: 31, height: 80), 8)] as [(CGRect, CGFloat)] {
+            let outline = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            for x in stride(from: rect.minX - 2.05, to: rect.maxX + 3, by: 0.71) {
+                for y in stride(from: rect.minY - 2.05, to: rect.maxY + 3, by: 0.71) {
+                    let near = [-0.01, 0.01].flatMap { dx in [-0.01, 0.01].map { outline.contains(CGPoint(x: x + dx, y: y + $0)) } }
+                    guard let inside = near.first, near.allSatisfy({ $0 == inside }) else { continue }
+                    XCTAssertEqual(LoomHitClip.contains(CGPoint(x: x, y: y), in: rect, radius: radius), inside, "\(x), \(y) in \(rect)")
+                }
+            }
+        }
+    }
 }
