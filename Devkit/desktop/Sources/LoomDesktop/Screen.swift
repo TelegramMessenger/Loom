@@ -80,6 +80,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var described: [Described: Access.Node] = [:]
     private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
+    private(set) weak var focused: Element?
     var nested: [String: Screen] = [:]
     private(set) weak var parent: Screen?
     private weak var hostElement: Element?
@@ -275,7 +276,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if followBar() { root = session.layout(in: size) }
         if let e = unrevealed {
             unrevealed = nil
-            if e === painter.field?.element || e === painter.timeEntry?.element {
+            if e === painter.field?.element || e === painter.timeEntry?.element || e === focused {
                 reveal(e, pages: false)
                 root = session.layout(in: size)
             }
@@ -286,6 +287,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             root = session.layout(in: size)
         }
         checkReorder()
+        if let e = focused, !LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) { focused = nil }
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
            e.kind == .colorPicker || e.kind == .stepSlider || Painter.KnobSlider(e) != nil { drag = nil }
         if let choice = painter.stepChoice, choice.element !== drag, !choice.holds(at: clock.now) { painter.stepChoice = nil }
@@ -326,6 +328,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer
         painter.tilts.scale = scale
+        painter.focusRing = focused == nil ? nil : { [weak self] in self?.focusRing }
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
         let rowsChanged = hoveredRows != session.rowGeneration
@@ -358,10 +361,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
 
     private var keptElements: [Element] {
-        [painter.field?.element, painter.selection?.element, painter.timeEntry?.element, painter.stepChoice?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements + scrollActions.keptTargets
+        [painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, painter.stepChoice?.element, pinched, painter.pressed, pressing, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverTarget, scrubbed?.element, scrubHover?.element].compactMap { $0 } + dropTargets + painter.swipes.elements + scrollActions.keptTargets
     }
 
-    private func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+    func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
 
     func hit(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
         guard let found = hit(runtime.root, p, { e, _ in match(e) }), !isBusy(found.element) else { return nil }
@@ -871,7 +874,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return nested.values.lazy.compactMap(\.tooltip).first
     }
 
-    private func hideTooltips() {
+    func hideTooltips() {
         tooltips.dismiss()
         for child in nested.values { child.hideTooltips() }
     }
@@ -1235,7 +1238,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return runtime.slots[Int(slot)].asDouble ?? 0
     }
 
-    private func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
+    func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
         let s = e.style
         if e.kind == .segments {
             guard !s.disabled, let i = painter.segmentFrames(of: e).firstIndex(where: { e.rightToLeft ? local.x >= $0.minX : local.x < $0.maxX }) else { return }
@@ -1830,6 +1833,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func focus(_ e: Element?, notify: Bool = true) {
+        if focused != nil {
+            focused = nil
+            loom_host_redraw()
+        }
         if painter.timeEntry != nil {
             painter.timeEntry = nil
             nameFocusedField(nil)
@@ -1910,8 +1917,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case 2, 3, 4, 6, 100:
             entryKey("enter", e, modifiers: 0)
             if action == 6 { focus(nil) }
-        case 5, 107: tab(back: false, selectAll: false)
-        case 7, 108: tab(back: true, selectAll: false)
+        case 5, 107: tab(back: false, fieldsOnly: true)
+        case 7, 108: tab(back: true, fieldsOnly: true)
         case 109: focus(nil)
         default:
             guard let key = keys[action] else { return false }
@@ -2182,8 +2189,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
             }
             if action == 6 { focus(nil) } else { return finishImeEdit(field, LoomFieldEditResult()) }
-        case 5, 107: tab(back: false, selectAll: false)
-        case 7, 108: tab(back: true, selectAll: false)
+        case 5, 107: tab(back: false, fieldsOnly: true)
+        case 7, 108: tab(back: true, fieldsOnly: true)
         case 101:
             guard removes(e, before: edit) else { return erase(1, 0) }
             takeBoundText(field)
@@ -2364,6 +2371,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
     var openMenu: EditMenu? { painter.menu }
+    var nestedScreens: [Screen] { Array(nested.values) }
+    var holdsKeyboard: Bool { painter.field?.element != nil || painter.timeEntry?.element != nil || focused != nil || nested.values.contains(where: \.holdsKeyboard) }
+
+    func unfocus() { focus(nil) }
+
     var editing: Bool { painter.field?.element != nil || painter.timeEntry?.element != nil || nested.values.contains(where: \.editing) }
 
     func show(_ values: [String: Value]) {
@@ -2385,6 +2397,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func takes(_ name: String, modifiers: UInt32) -> Bool {
         if name == "escape", cancelReorder() { return true }
         if name == "escape", painter.menu == nil, closeSwipes() { return true }
+        if operate(name) { return true }
         if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
         guard let name = Self.documented[name] else { return false }
         hideTooltips()
@@ -2412,11 +2425,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if name == "escape" { focus(nil) } else if name == "tab" || entry.element.map(isBusy) != true { entry.key(name, back: extending) }
             return
         }
-        if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
+        if painter.field == nil, focused == nil, let child = nested.values.first(where: \.holdsKeyboard) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
         let addsLine = name == "enter" && modifiers & 5 != 0 && painter.field?.element.map { Field.multiline($0) && !$0.style.secure } == true
         if !addsLine, let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
         if name == "tab" { return tab(back: extending) }
-        guard let field = painter.field, let e = field.element else { return page(name) }
+        if operate(name) { return }
+        guard let field = painter.field, let e = field.element else { return page(name, back: extending) }
         if KeyEntry.holds(e) { return entryKey(name, e, modifiers: modifiers) }
         takeBoundText(field)
         let far = command && modifiers & 8 != 0
@@ -2483,19 +2497,37 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func tab(back: Bool, selectAll: Bool = true) {
-        var fields: [Element] = []
+    private func tab(back: Bool, fieldsOnly: Bool = false) {
         session.realizeAllRows(containing: Self.tabKinds)
-        forEachVisibleField(forTab: true) { if !$0.style.disabled || $0 === painter.field?.element { fields.append($0) } }
-        guard let next = LoomFocusTraversal.next(in: fields, after: painter.field?.element, forward: !back) else { return }
-        if next.kind == .timePicker { focus(next, field: 0) } else { focus(next) }
+        let current = painter.field?.element ?? painter.timeEntry?.element ?? focused
+        var stops: [Element] = []
+        if fieldsOnly {
+            forEachVisibleField(forTab: true) { if !$0.style.disabled || $0 === current { stops.append($0) } }
+        } else {
+            stops = tabStops(keeping: current)
+        }
+        guard let next = LoomFocusTraversal.next(in: stops, after: current, forward: !back) else { return }
+        if next.kind == .timePicker {
+            focus(next, field: 0)
+        } else if Field.takes(next) {
+            focus(next)
+        } else {
+            focus(nil)
+            focused = next
+            loom_host_redraw()
+        }
         unrevealed = next
-        if selectAll, let field = painter.field, let e = field.element, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
+        if !fieldsOnly, let field = painter.field, let e = field.element, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
     }
 
     func accessNodes() -> [Access.Node] {
-        Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
-               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
+        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
+                           embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
+        if let focused {
+            let own = nodes.indices.filter { nodes[$0].element === focused && nodes[$0].link == nil }
+            if let index = own.first(where: { nodes[$0].on == true }) ?? own.first { nodes[index].focused = true }
+        }
+        return nodes
     }
 
     func release(except screen: Screen) {
@@ -2566,7 +2598,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let time = entry.adjust(index, action, to: value) { change(e, time) }
     }
 
-    private func step(_ e: Element, to value: Double) {
+    func step(_ e: Element, to value: Double) {
         let s = e.style
         if e.kind == .stepSlider {
             choose(value, in: e, until: nil)
@@ -2620,9 +2652,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func page(_ name: String) {
+    private func page(_ name: String, back: Bool) {
         guard let (e, _) = hit(runtime.root, pointer ?? CGPoint(x: size.width / 2, y: size.height / 2), { e, _ in e.kind == .scroll && e.maxScrollOffset > 0 }) else { return }
-        let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -e.frame.height * 0.9, "pagedown": e.frame.height * 0.9, "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]
+        let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -e.frame.height * 0.9, "pagedown": e.frame.height * 0.9, "space": e.frame.height * (back ? -0.9 : 0.9), "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]
         guard let step = steps[name] else { return }
         scrollActions.cancel(e)
         e.scrollOffset.y = min(max(0, e.scrollOffset.y + step), e.maxScrollOffset)
