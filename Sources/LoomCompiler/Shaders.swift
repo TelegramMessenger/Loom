@@ -112,6 +112,7 @@ extension Codegen {
             guard let shader else { continue }
             guard trust == .app else { throw error("custom shader passes need app trust; a \(trust.name) document may use blur passes only", loc) }
             guard case let .literal(.string(n)) = shader, let index = file.shaders.firstIndex(where: { $0.name == n }), let info = shaderInfo(at: index, named: n) else { continue }
+            if info.kind == "instance" || info.kind == "material" { throw error("\(n) is a LOOM_\(info.kind.uppercased()) shader; a shader pass takes a colour, distortion, layer or fill shader", loc) }
             let positional = args ?? []
             if positional.count > info.argCount { throw error("shader \(n) reads \(info.argCount) argument\(info.argCount == 1 ? "" : "s") but gets \(positional.count)", loc) }
         }
