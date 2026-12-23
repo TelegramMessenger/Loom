@@ -56,6 +56,34 @@ final class HostTypesTests: XCTestCase {
         XCTAssertEqual(view.frame.size, NSSize(width: 40, height: 30))
     }
 
+    func testChangesOfALayerAnimateOnlyWhatChanges() throws {
+        let view = NSView(frame: NSRect(x: 4, y: 6, width: 101, height: 40))
+        view.wantsLayer = true
+        let layer = try XCTUnwrap(view.layer)
+        func values(_ key: String) -> (from: NSValue?, to: NSValue?) {
+            let animation = layer.animation(forKey: key) as? CABasicAnimation
+            return (animation?.fromValue as? NSValue, animation?.toValue as? NSValue)
+        }
+        view._change(size: NSSize(width: 101, height: 60), animated: true)
+        XCTAssertEqual(values("bounds.size.height").from, NSNumber(value: 40))
+        XCTAssertEqual(values("bounds.size.height").to, NSNumber(value: 60))
+        XCTAssertNil(layer.animation(forKey: "bounds"))
+        view._change(size: NSSize(width: 80, height: 60), animated: true)
+        XCTAssertNil(layer.animation(forKey: "bounds.size.height"))
+        XCTAssertEqual(values("bounds").to?.rectValue, NSRect(x: 0, y: 0, width: 80, height: 60))
+        view._change(pos: NSPoint(x: 9, y: 6), animated: true)
+        XCTAssertEqual(values("position").from?.pointValue, NSPoint(x: 4, y: 6))
+        XCTAssertEqual(values("position").to?.pointValue, NSPoint(x: 9, y: 6))
+        view._change(pos: NSPoint(x: 1, y: 6), animated: false)
+        XCTAssertNil(layer.animation(forKey: "position"))
+        layer.contentsScale = 2
+        view.frame.size = NSSize(width: 101.5, height: 33)
+        layer.animateScaleCenter(from: 1, to: 0.25, duration: 0.2, removeOnCompletion: true, timingFunction: .easeOut)
+        let pivot = CATransform3DScale(CATransform3DMakeTranslation(50.5, 16.5, 0), 0.25, 0.25, 1)
+        let shrunk = try XCTUnwrap(values("transform").to?.caTransform3DValue)
+        XCTAssertTrue(CATransform3DEqualToTransform(shrunk, CATransform3DTranslate(pivot, -50.5, -16.5, 0)))
+    }
+
     func testNamedTransitions() {
         XCTAssertFalse(ContainedViewLayoutTransition.named("linear", duration: nil).isAnimated)
         for (name, curve) in ["easeInOut": CAMediaTimingFunctionName.easeInEaseOut, "linear": .linear, "spring": .spring, "other": .easeOut] {

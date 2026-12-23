@@ -459,7 +459,7 @@ public final class LoomSearchField: LoomSearchEditor {
     public override func editorMoved() { showTypedText() }
 
     public override func editorHandles(_ command: Selector) -> Bool {
-        guard let onEditCommand, let command = LoomFieldCommand(command) else { return false }
+        guard let onEditCommand, let command = LoomFieldCommand(NSStringFromSelector(command)) else { return false }
         return onEditCommand(command)
     }
 

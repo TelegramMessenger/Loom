@@ -38,7 +38,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
         }
         search.onCommand = { [weak self] selector in
             if self?.onCommand?(selector) == true { return true }
-            guard let self, LoomSearchFieldControlPlan.shouldSubmit(submits: self.submits, isSubmitCommand: LoomFieldCommand(selector) == .submit, hasHandler: self.onSubmit != nil), let onSubmit = self.onSubmit else { return false }
+            guard let self, LoomSearchFieldControlPlan.shouldSubmit(submits: self.submits, isSubmitCommand: LoomFieldCommand(NSStringFromSelector(selector)) == .submit, hasHandler: self.onSubmit != nil), let onSubmit = self.onSubmit else { return false }
             onSubmit(self.search.query)
             return true
         }
