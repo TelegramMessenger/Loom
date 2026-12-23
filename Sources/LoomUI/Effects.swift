@@ -411,6 +411,14 @@ extension Renderer {
         fill.removeFromSuperlayer()
     }
 
+    func fillBox(_ l: LoomLayer, _ e: Element, with color: CGColor?, curve: LoomCurve?) {
+        (l.curve, l.animating) = (curve, curve != nil)
+        l.backgroundColor = color
+        repaintDrawnBox(l, e.style)
+        applyBox(l, e, LoomEffectSublayers(l), e.style)
+        (l.curve, l.animating) = (nil, false)
+    }
+
     private func clipsCorners(_ s: ElementStyle) -> Bool {
         guard s.clip, s.hasBoxShape, s.element.kind != .circle, s.pathData.isEmpty, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius), !radii.drawn else { return false }
         return radii.uniform.map { radii.masked && $0 > 0 } ?? true
