@@ -837,7 +837,10 @@ extension LoomCompletion {
         guard source.contains("type") || source.contains("enum") else { return nil }
         if data.moduleResolver == nil, data.prelude == nil, !mayCheckTypes(tokens) { return nil }
         let ns = source as NSString
-        let probe = ns.replacingCharacters(in: range, with: TypeCompletion.marker)
+        var nameEnd = NSMaxRange(range)
+        while nameEnd < ns.length, let scalar = Unicode.Scalar(ns.character(at: nameEnd)), isIdentScalar(scalar) { nameEnd += 1 }
+        let name = NSRange(location: range.location, length: nameEnd - range.location)
+        let probe = ns.replacingCharacters(in: name, with: TypeCompletion.marker)
         let resolved = data.typedMembers(for: probe, at: range.location) { resources in
             resolveTypedMembers(probe, source: ns, offset: range.location, data: data, resources: resources)
         }
