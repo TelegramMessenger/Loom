@@ -364,3 +364,49 @@ extension LoomView {
         return true
     }
 }
+
+extension LoomHostedSubviewPressModel.Change {
+    func animate(in view: LoomView, key: String) {
+        let center = view.convertToLayer(CGPoint(x: region.rect.midX, y: region.rect.midY))
+        for subview in view.subviews where region.rect.contains(subview.frame) {
+            guard let layer = subview.layer else { continue }
+            let target = CATransform3D(region.transform(center: center, anchor: layer.position))
+            let spring = LoomView.pressSpring(keyPath: "transform", on: pressed)
+            spring.fromValue = NSValue(caTransform3D: pressed ? CATransform3DIdentity : target)
+            spring.toValue = NSValue(caTransform3D: pressed ? target : CATransform3DIdentity)
+            layer.add(spring, forKey: key)
+        }
+    }
+}
+
+extension LoomView {
+    static func pressSpring(keyPath: String, on: Bool) -> CASpringAnimation {
+        let spring = CASpringAnimation(keyPath: keyPath)
+        spring.mass = 5
+        spring.stiffness = 900
+        spring.damping = 88
+        spring.duration = spring.settlingDuration
+        spring.timingFunction = CAMediaTimingFunction(name: .linear)
+        spring.speed = Float(spring.duration / 0.3)
+        spring.isRemovedOnCompletion = !on
+        spring.fillMode = .forwards
+        return spring
+    }
+
+    public static func glassPressTransform(size: CGSize, stretch: CGPoint) -> CATransform3D {
+        LoomGlassTouch.transform(size: size, tracking: true, stretch: stretch)
+    }
+
+    @discardableResult
+    public func pressGlass(id: String, transform: CATransform3D?, motion: LoomGlassPressMotion) -> Bool {
+        guard let e = glassElement(id: id), let l = e.renderObject as? LoomLayer else { return false }
+        if transform == nil, l.pressTransform == nil { return true }
+        LoomGlassTouch.apply(l, transform, spring: motion.spring)
+        return true
+    }
+
+    public func hostedGlassView(id: String) -> NSView? {
+        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
+        return l.surface?.hostedGlass?.glass.view
+    }
+}
