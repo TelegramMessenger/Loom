@@ -194,6 +194,34 @@ final class KernelTests: XCTestCase {
         XCTAssertEqual(kernel.run(slots, .empty, nil, program, &steps), expected)
     }
 
+    func testKernelKeepsTheRecursionDepthOfTheInterpreter() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = 0
+        func sumTo(n) = n <= 0 ? 0 : n + sumTo(n - 1)
+        func countdown(n, seen) = n <= 0 ? seen : countdown(n - 1, seen + 1)
+        on direct(n) { out = sumTo(n) }
+        on mapped(n) { out = map([n], x => sumTo(x)) }
+        on nested(n) { out = map([n], x => map([x], y => sumTo(y) + 1)) }
+        on tail(n) { out = map([n], x => countdown(x, 0)) }
+        VStack { Text("depth") }
+        """)
+        var ran = 0
+        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
+            for speculate in [true, false] {
+                guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
+                for n in Array(25...36) + Array(90...100) {
+                    let locals: [Value] = [.int(n), .int(0)]
+                    let expected = VM.eval(doc.exprs[index], slots: [], locals: locals, env: nil, program: doc.exprs)
+                    var steps = 0
+                    guard let result = kernel.run([], ValueBuffer(locals), nil, doc.exprs, &steps) else { continue }
+                    ran += 1
+                    XCTAssertEqual(result, expected, "expr \(index) n \(n)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(ran, 100)
+    }
+
     func testScalarMathLocalsAndBoxingStayInTheFastLoop() throws {
         let doc = try LoomCompiler.compile("""
         state out = 0
@@ -224,6 +252,23 @@ final class KernelTests: XCTestCase {
         steps = 0
         XCTAssertNil(k.run([], ValueBuffer([Value.int(90_000)]), nil, doc.exprs, &steps))
         XCTAssertEqual(VM.eval(doc.exprs[i], slots: [], locals: [.int(90_000)], env: nil, program: doc.exprs), .null)
+    }
+
+    func testRecursiveResultDoesNotChangeWhenTheExpressionGetsHot() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = nil
+        func sumTo(n) = n <= 0 ? 0 : n + sumTo(n - 1)
+        on total(n) { out = map([n], x => sumTo(x)) }
+        VStack { Text("depth") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        for round in 0..<20 {
+            rt.handle("total", [.int(0)])
+            rt.handle("total", [.int(31)])
+            XCTAssertEqual(rt.value(of: "out"), .list([.int(496)]), "round \(round)")
+        }
+        XCTAssertGreaterThan(rt.compiledKernelCount, 0)
     }
 
     func testRuntimeUsesKernelForHotHandlers() throws {
