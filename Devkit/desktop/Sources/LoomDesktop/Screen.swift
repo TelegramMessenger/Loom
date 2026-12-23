@@ -1397,13 +1397,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), options = state.options, preview = ChartState.neighbours(e).preview.map(ChartState.of)
-        guard !options.loading, options.error.isEmpty, !state.data.isEmpty else { return false }
-        var click = ChartClick.onZoomOutButton(at: p, button: state.zoomOut, options: options, showsPie: state.zoom != nil)
-        if click == .none {
-            click = ChartClick.onPlot(index: state.plot(e.frame.size).target(at: p), data: state.data, type: state.shownType, options: options)
-        }
-        switch click {
+        let state = ChartState.of(e), preview = ChartState.neighbours(e).preview.map(ChartState.of)
+        switch state.click(at: p, in: e.frame.size) {
         case .none:
             return false
         case .closePie:
