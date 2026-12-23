@@ -1,5 +1,6 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 
 final class ChartLayer: LoomLayer {
     private final class HeaderLayer: CALayer {
@@ -1042,7 +1043,7 @@ final class ChartLayer: LoomLayer {
     }
 
     static func reduceMotion() -> Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        LoomMotionPreferences.reduceMotion
     }
 }
 
