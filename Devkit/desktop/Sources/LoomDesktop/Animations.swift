@@ -340,16 +340,6 @@ private struct DesktopKeyframes {
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
-        if let width = sample("width") {
-            let size = CGFloat(max(0, width))
-            if !e.style.anchor.isNull { look.frame.origin.x += (look.frame.width - size) * look.turn.anchor.x }
-            look.frame.size.width = size
-        }
-        if let height = sample("height") {
-            let size = CGFloat(max(0, height))
-            if !e.style.anchor.isNull { look.frame.origin.y += (look.frame.height - size) * look.turn.anchor.y }
-            look.frame.size.height = size
-        }
         if let value = sample("blur") { look.blur = min(200, max(0, value)) }
         if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
@@ -359,6 +349,7 @@ private struct DesktopKeyframes {
         let scale = sample("scale")
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
+        look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor == .null)
         if let value = sample("cornerRadius") { look.radii = Radii(max(0, value)) }
         if let ink = fill?.ink(at: u, palette: palette) {
             if e.kind == .divider { look.dividerInk = ink }

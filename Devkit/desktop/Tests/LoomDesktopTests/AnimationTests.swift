@@ -195,6 +195,16 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(done.look.turn.x, 0)
     }
 
+    func testSizeKeyframesGrowFromTheLeadingEdgeOrAroundTheAnchor() throws {
+        let edge = try box(#".keyframes(width: [0, 100], height: [40, 20], duration: 2, curve: "linear")"#)
+        edge.draw(0)
+        XCTAssertEqual(try edge.paint(1).look.frame, CGRect(x: 0, y: 0, width: 50, height: 30))
+        XCTAssertEqual(try edge.paint(3).look.frame, CGRect(x: 0, y: 0, width: 40, height: 40))
+        let anchored = try box(#".anchor("bottomTrailing").keyframes(width: [0, 100], duration: 2, curve: "linear")"#)
+        anchored.draw(0)
+        XCTAssertEqual(try anchored.paint(1).look.frame, CGRect(x: -10, y: 0, width: 50, height: 40))
+    }
+
     func testKeyframesRestartAndRespectReducedMotion() throws {
         let stage = try box(#".keyframes(x: [0, 80], duration: 1, autoreverse: true, repeat: true, restart: on, curve: "linear")"#)
         stage.draw(0)
