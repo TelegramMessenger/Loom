@@ -2236,7 +2236,7 @@ public final class LayoutEngine {
                 lineH = 0
             }
             var s = size(c, CGSize(width: rest == nil ? inner.width : max(0, limit - x), height: .infinity))
-            if x > 0 && x + s.width > limit {
+            if x > 0 && x + s.width > limit + limit.ulp * 4 {
                 y += lineH + spacing
                 x = 0
                 lineH = 0

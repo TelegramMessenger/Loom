@@ -95,6 +95,21 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(plain, "field").frame, CGRect(x: 0, y: 24, width: 200, height: 30))
     }
 
+    func testWrapKeepsItsRowWithAFractionalSpacing() throws {
+        let root = try layout("""
+        VStack(spacing: 0, alignment: .leading) {
+            Wrap(spacing: 4.4) {
+                Rect().frame(width: 40, height: 20)
+                Rect().frame(width: 40, height: 20).id("last")
+            }
+            Rect().frame(width: 10, height: 10).id("next")
+        }.fillWidth()
+        """, CGSize(width: 300, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "last").frame.minX, 44.4, accuracy: 0.001)
+        XCTAssertEqual(find(root, "last").frame.minY, 0)
+        XCTAssertEqual(find(root, "next").frame.minY, 20)
+    }
+
     func testLeadingChildTracksMirroredParentResize() throws {
         let rt = LoomRuntime(document: try LoomCompiler.compile("""
         VStack(alignment: .leading) {
