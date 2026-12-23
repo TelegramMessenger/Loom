@@ -103,6 +103,19 @@ final class Character3DTests: XCTestCase {
         XCTAssertEqual(p.query("g3d.grounded", [.string("hero")]), .bool(false))
     }
 
+    func testPlacedCharacterDropsItsFallSpeed() throws {
+        let p = try make("""
+        import g3d
+        Scene3D {
+            Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 5, 0]).body3d(.character).id("hero")
+        }.frame(height: 300)
+        """)
+        run(p, 1)
+        p.perform("g3d.place", [.string("hero"), .int(0), .int(5), .int(0)])
+        run(p, 0.1)
+        XCTAssertGreaterThan(pos(p, "hero").y, 4.8)
+    }
+
     func testGalleryCharacterPageRuns() throws {
         let page = try XCTUnwrap(LoomGallery.page("physics-character-3d"))
         let doc = try LoomCompiler.compile(page.source)
