@@ -186,6 +186,7 @@ final class GPUIMirror {
     private func applyChanges() {
         guard let changes = GPUIMirrorChanges.shared.take(self) else { return forgetTree() }
         for change in changes { roster[change.id]?.expire(change.parts) }
+        for id in emitters.restarted() { roster[id]?.expire(.look) }
     }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double, sink: GPUIDisplaySink) -> (natives: [CGRect], animates: Bool) {
@@ -1237,8 +1238,8 @@ final class GPUIMirror {
 
     private func particles(_ node: GPUIMirrorNode) {
         guard let emitter = node.layer as? CAEmitterLayer else { return }
-        let (source, particles) = emitters.particles(of: emitter, at: time)
-        if source.isEmitting || !particles.isEmpty {
+        let (images, particles, isLive) = emitters.particles(of: emitter, at: time)
+        if isLive {
             volatile += 1
             animates = true
         }
@@ -1246,7 +1247,7 @@ final class GPUIMirror {
         for particle in particles {
             let rect = node.space.rect(particle.rect)
             include(rect)
-            guard rect.intersects(node.space.clip), let image = source.cells[particle.cell].image else { continue }
+            guard rect.intersects(node.space.clip), let image = images[particle.cell] else { continue }
             let picture: GPUIMirrorResources.Shown
             if let known = shown[particle.cell]?[particle.tint] {
                 picture = known
