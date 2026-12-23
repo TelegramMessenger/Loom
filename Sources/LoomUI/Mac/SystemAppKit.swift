@@ -1,6 +1,7 @@
 import AppKit
 import LoomCore
 import LoomCoreAnimationCA
+import LoomGeometry
 
 public extension NSColor {
     static var loomSeparator: NSColor {
@@ -183,5 +184,99 @@ public enum AssistantContextResolver {
 public extension LoomScreenReport {
     static func visibleTexts(in root: NSView, skipping: [NSView] = [], limit: Int = 120) -> [String] {
         AssistantContextPolicy.visibleTexts(in: root, skipping: skipping, limit: limit)
+    }
+}
+
+final class CheckboxLayer: LoomLayer {
+    final class Mark: CALayer, LoomCheckboxMark {
+        static var motions = LoomCheckboxMotions<CAAnimation>()
+        private static let settlingDuration = spring().settlingDuration
+
+        private static func spring() -> CASpringAnimation {
+            let spring = CASpringAnimation(keyPath: LoomCheckboxTrack.transform.rawValue)
+            spring.mass = LoomCheckboxMotionPlan.mass
+            spring.stiffness = LoomCheckboxMotionPlan.stiffness
+            spring.damping = LoomCheckboxMotionPlan.damping
+            return spring
+        }
+
+        static func fade(from: Float, to: Float) -> CAAnimation {
+            let fade = CABasicAnimation(keyPath: LoomCheckboxTrack.opacity.rawValue)
+            fade.fromValue = from
+            fade.toValue = to
+            fade.duration = LoomCheckboxMotionPlan.fadeDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            return fade
+        }
+
+        static func bounce(from: LoomTransform3D, to: LoomTransform3D) -> CAAnimation {
+            let bounce = spring()
+            bounce.duration = settlingDuration
+            bounce.speed = LoomCheckboxMotionPlan.springSpeed(settlingDuration: settlingDuration)
+            bounce.timingFunction = CAMediaTimingFunction(name: .linear)
+            bounce.fromValue = NSValue(caTransform3D: CATransform3D(from))
+            bounce.toValue = NSValue(caTransform3D: CATransform3D(to))
+            return bounce
+        }
+
+        var pose: LoomCheckboxPose {
+            get { LoomCheckboxPose(opacity: opacity, transform: LoomTransform3D(transform)) }
+            set {
+                opacity = newValue.opacity
+                transform = CATransform3D(newValue.transform)
+            }
+        }
+
+        var shownPose: LoomCheckboxPose? { presentation()?.pose }
+        var isAnimated: Bool { animationKeys() != nil }
+        func plays(_ track: LoomCheckboxTrack) -> Bool { animation(forKey: track.rawValue) != nil }
+        func play(_ motion: CAAnimation, on track: LoomCheckboxTrack) { add(motion, forKey: track.rawValue) }
+        func stop() { removeAllAnimations() }
+        override func action(forKey event: String) -> CAAction? { NSNull() }
+    }
+
+    let mark = Mark()
+    private var control = LoomCheckboxControl()
+
+    override func commonInit() {
+        super.commonInit()
+        edgeAntialiasingMask = []
+        contentsGravity = .center
+        mark.contentsGravity = .center
+        mark.pose = control.pose
+        addSublayer(mark)
+    }
+
+    private func image(_ name: String, _ e: Element, theme: LoomTheme) -> (CGImage?, CGFloat) {
+        guard !name.isEmpty else { return (nil, contentsScale) }
+        if let image = theme.images?(name) { return (image, theme.resolvedImageScale(fallback: contentsScale)) }
+        return (ImageLayer.checkboxImage(name, e, size: LoomCheckboxControl.imageSize(bounds.size), theme: theme, scale: contentsScale), contentsScale)
+    }
+
+    override func configure(_ e: Element, theme: LoomTheme) {
+        let (base, baseScale) = image(e.style.image, e, theme: theme)
+        if contentsScale != baseScale { contentsScale = baseScale }
+        contents = base
+        let (check, checkScale) = image(e.style.checkmark, e, theme: theme)
+        if mark.contentsScale != checkScale { mark.contentsScale = checkScale }
+        mark.contents = check
+        layoutContent()
+        let size = LoomCheckboxControl.markSize(pixels: check.map { ($0.width, $0.height) }, scale: checkScale, frame: bounds.size)
+        control.configure(e.style.value != 0, markSize: size, scale: checkScale, mark: mark)
+    }
+
+    func setSelected(_ on: Bool, animated: Bool) { control.select(on, animated: animated, mark: mark) }
+
+    func reset() {
+        contents = nil
+        mark.contents = nil
+        control.reset(mark: mark)
+    }
+
+    override func layoutContent() {
+        let frame = CGRect(origin: .zero, size: bounds.size)
+        if mark.bounds != frame { mark.bounds = frame }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if mark.position != center { mark.position = center }
     }
 }
