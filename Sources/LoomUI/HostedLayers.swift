@@ -250,7 +250,7 @@ extension Renderer {
     }
 
     func updateHostedPlayback(visible: CGRect?) {
-        var scrollOrigins: [ObjectIdentifier: CGPoint?] = [:]
+        var scrollOrigins = LoomHostedScrollOrigins()
         var starts = LoomHostedStarts(dwell: visible == nil ? 0 : hostedStartDwell, budget: hostedStartBudget, clock: hostedStartClock)
         let dwell = starts.dwell
         var scansIdle = visible != nil
@@ -324,18 +324,15 @@ extension Renderer {
         lastHostedPlaybackBackground = backgroundPlayback
     }
 
-    private func hostedScrollOrigin(_ l: LoomLayer, id: ObjectIdentifier, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> CGPoint? {
-        if let cached = scrollOrigins[id] { return cached }
-        guard let content = l.hostedScrollContent else {
-            scrollOrigins[id] = .some(nil)
-            return nil
+    private func hostedScrollOrigin(_ l: LoomLayer, id: ObjectIdentifier, scrollOrigins: inout LoomHostedScrollOrigins) -> CGPoint? {
+        scrollOrigins.origin(of: id) {
+            l.hostedScrollContent.flatMap { content in
+                LoomHostedPlayback.scrollOrigin(zero: content.convert(CGPoint.zero, to: root), unit: content.convert(CGPoint(x: 1, y: 1), to: root))
+            }
         }
-        let origin = LoomHostedPlayback.scrollOrigin(zero: content.convert(CGPoint.zero, to: root), unit: content.convert(CGPoint(x: 1, y: 1), to: root))
-        scrollOrigins[id] = .some(origin)
-        return origin
     }
 
-    private func hostedPlaybackUnchanged(_ l: LoomLayer, visible: CGRect, previous: CGRect, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> Bool {
+    private func hostedPlaybackUnchanged(_ l: LoomLayer, visible: CGRect, previous: CGRect, scrollOrigins: inout LoomHostedScrollOrigins) -> Bool {
         var oldVisible = previous
         var newVisible = visible
         if let id = l.hostedScrollID {

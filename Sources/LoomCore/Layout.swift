@@ -2006,8 +2006,10 @@ public final class LayoutEngine {
             processed.reserveCapacity(c.children.count)
         }
         let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
-        for row in c.children {
-            if !full && !row.subtreeNeedsLayout { continue }
+        let rows = c.children
+        for n in rows.indices {
+            if !full && !rows[n].subtreeNeedsLayout { continue }
+            let row = rows[n]
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { return false }
             if let b = activeBand, isOutside(row, at: i, of: c, b) {
                 if place {
