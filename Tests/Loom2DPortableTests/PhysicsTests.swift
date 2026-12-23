@@ -49,6 +49,19 @@ final class PhysicsTests: XCTestCase {
         XCTAssertGreaterThan(world.mass(ball), 0)
     }
 
+    func testAPointInsideABoxIsFoundOnItsDiagonals() {
+        let w = P2World()
+        let b = w.createBody(P2BodyDef(type: .static, position: V2(1.6, 1)))
+        w.addShape(b, .box(halfWidth: 1.2, halfHeight: 0.6, center: .zero, angle: 0, radius: 0))
+        for k in -9...9 {
+            let t = Float(k) / 10
+            XCTAssertEqual(w.queryPoint(V2(1.6 + 1.2 * t, 1 + 0.6 * t)), b, "rising diagonal at \(t)")
+            XCTAssertEqual(w.queryPoint(V2(1.6 + 1.2 * t, 1 - 0.6 * t)), b, "falling diagonal at \(t)")
+        }
+        XCTAssertNil(w.queryPoint(V2(1.6, 1.7)))
+        XCTAssertNil(w.queryPoint(V2(2.9, 1)))
+    }
+
     func testFallingCircleRestsOnGround() {
         let w = P2World()
         _ = ground(w)

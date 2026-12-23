@@ -12,6 +12,8 @@ LoomDesktop runs Loom screens in a GPUI window on macOS, Linux and Windows. Loom
 
 Without arguments it opens a list of screens. Escape returns to the list unless the screen takes the key. `--help` prints every option.
 
+On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
+
 Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device, with the built-in sounds only. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
@@ -59,6 +61,12 @@ A view with an `opacity` below 1 fades as one picture when its parts overlap: ch
 
 A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with an emoji, an inner shadow, glass, a backdrop or a `.blend(...)` casts no such shadow.
 
+## Physics
+
+On Linux and Windows a `Physics` container runs its rigid bodies and joints, with the solver and the rules of [Loom2D](../../docs/loom2d.md): `.body(...)`, `.joint(...)`, force fields, dragging and throwing, the events, `p2d` actions, queries and sources, and `.body(.platformer)` driven by `p2d.input`. Children are drawn and hit where their bodies are. A paused world asks for no frames, neither does a world at rest unless the document has `.platformer`, `on tick` or `on fixedTick`, and a document without `Physics` has no world.
+
+Not simulated: soft bodies, particle ropes and cloth, fluids and grains, letters, tilemaps, sprites, confetti and cameras. These views stay as they are laid out. Keys don't drive a `.platformer`, and `p2d.keys()` is empty. On macOS LoomDesktop has no physics yet.
+
 ## Rounded clips
 
 A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. If a path, text, a shadow or a radial gradient reaches into a corner, the renderer masks the whole view. Without effects these are cut by the rectangle.
@@ -73,7 +81,7 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` are drawn; shadows, `.ascii`, glyph materials, grass, particles, emitters, linear light, tilt-shift, `Panel3D`, physics and `g3d` functions are not. Shader materials draw as `lambert`, `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. A `Model` needs a payload that the host registered with `ModelLibrary`. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md). The renderer skips `.ascii`, glyph materials, grass, particles, emitters, linear light, tilt-shift, `Panel3D`, physics and `g3d` functions. Shader materials draw as `lambert`, `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. A `Model` needs a payload that the host registered with `ModelLibrary`. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
 
 ## Bent edge
 
@@ -128,6 +136,8 @@ This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude
 ```
 
 The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`.
+
+The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out.
 
 ## Check
 
@@ -235,7 +245,7 @@ The Linux check reads and operates a screen through AT-SPI in its own headless s
 python3 Tests/access/linux.py dist/LoomDesktop
 ```
 
-The Windows check does the same through UI Automation. It needs an unlocked desktop and opens a window for a few seconds, but sends no keys or clicks:
+The Windows check does the same through UI Automation. It needs an unlocked desktop and opens a window for a few seconds, but sends no keys or clicks. On Windows 11 24H2 or later it also fails when a console opens with the window:
 
 ```sh
 powershell -ExecutionPolicy Bypass -File Tests\access\windows.ps1 -App dist\LoomDesktop
@@ -284,6 +294,12 @@ Set `LOOM_DIALOG_SMOKE=1` to run `FileDialogTests` against real dialogs. They op
 LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. There is no artwork. If Windows can't open the controls, the panel stays empty until the next start.
 
 `cargo test --manifest-path ../gpui/Cargo.toml --features capture --locked transport -- --ignored` reads the panel back from Windows and presses its buttons. `LOOM_MEDIA_SMOKE=1` lets `MediaControlsTests` press real media keys, so stop other players first.
+
+## Windows keyboard languages
+
+`Platform.current.input.keyboardLanguages` lists the languages of the installed keyboard layouts, and `keyboardLanguage` is the one of the active layout. They are read at startup and when the layout of the window changes, and `keyboardSelectionDidChange` is posted on the main thread. A layout added in the settings appears with the next change. `--verbose` prints the languages at startup and after each change.
+
+`LOOM_KEYBOARD_SMOKE=1` lets `KeyboardTests` open a window and switch it to the Russian layout, which is unloaded at the end unless it was installed before.
 
 ## Idle time
 

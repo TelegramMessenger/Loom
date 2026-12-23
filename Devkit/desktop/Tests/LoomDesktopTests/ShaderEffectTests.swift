@@ -126,6 +126,46 @@ final class ShaderEffectTests: XCTestCase {
         XCTAssertNil(stage.nextFrame(at: 3.8))
     }
 
+    func testShaderEffectClockGovernsMosaicCompletion() throws {
+        let stage = try Stage("""
+        state moving = true
+        state speed = 0.0
+        \(square).layerEffect("mosaic", [2, 1], 0.25, animated: moving, clock: ["speed": speed])
+        """)
+
+        XCTAssertNil(stage.nextFrame(at: 10))
+        XCTAssertNil(stage.nextFrame(at: 12))
+        stage.set("speed", .double(2))
+        XCTAssertNotNil(stage.nextFrame(at: 20))
+        XCTAssertNotNil(stage.nextFrame(at: 20.0625))
+        stage.set("speed", .double(0.5))
+        XCTAssertNotNil(stage.nextFrame(at: 20.125))
+        XCTAssertNotNil(stage.nextFrame(at: 20.1875))
+        stage.set("moving", .bool(false))
+        XCTAssertNil(stage.nextFrame(at: 21))
+        stage.set("moving", .bool(true))
+        XCTAssertNotNil(stage.nextFrame(at: 30))
+        stage.set("speed", .double(4))
+        XCTAssertNotNil(stage.nextFrame(at: 30.0625))
+        XCTAssertNotNil(stage.nextFrame(at: 30.09375))
+        XCTAssertNil(stage.nextFrame(at: 30.125))
+    }
+
+    func testMosaicClockCanRunInReverseAfterItsLastCellIsSharp() throws {
+        let stage = try Stage("""
+        state speed = 4.0
+        \(square).layerEffect("mosaic", [2, 1], 0.125, animated: true, clock: ["speed": speed])
+        """)
+
+        XCTAssertNotNil(stage.nextFrame(at: 10))
+        XCTAssertNil(stage.nextFrame(at: 10.0625))
+        stage.set("speed", .double(-4))
+        XCTAssertNotNil(stage.nextFrame(at: 10.125))
+        XCTAssertNotNil(stage.nextFrame(at: 10.1875))
+        XCTAssertNotNil(stage.nextFrame(at: 10.25))
+        XCTAssertNil(stage.nextFrame(at: 10.3125))
+    }
+
     func testAClockLivesAsLongAsItsEffect() throws {
         let stage = try Stage("state on = true\n\(square).shader(on ? \"wave\" : null, animated: true)")
         XCTAssertNotNil(stage.nextFrame(at: 0))

@@ -83,7 +83,7 @@ extension LoomPhysicsPlugin {
             guard case let .record(r) = body.spec else { continue }
             let isSensor = r["type"]?.asString == "sensor" || r["sensor"]?.isTruthy == true
             if isSensor && !tracksSensors { continue }
-            let geometry = geometry(body.element, r)
+            let geometry = P2BodyPlan.geometry(body.element, r, scale: config.scale)
             var half = SIMD3<Float>.zero
             var rounded: Float = 0
             switch geometry {

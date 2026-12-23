@@ -30,7 +30,7 @@ pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
         |output| read_samples(output, MAX_FRAMES),
         |info| read_bounded(info, MAX_INFO),
     )?;
-    Some(samples)
+    samples
 }
 
 fn read_samples(mut output: impl Read, max_frames: usize) -> Option<Vec<f32>> {
@@ -62,7 +62,7 @@ fn format(data: &[u8]) -> Option<(&'static str, &'static str)> {
     let mp3 = data.starts_with(b"ID3") || matches!(data, [0xff, second, ..] if second & 0xe6 == 0xe2);
     Some(match data {
         _ if data.starts_with(b"OggS") => ("ogg", "vorbis,opus,flac"),
-        _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") => ("wav", "pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,mp3float"),
+        _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") => ("wav", "pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,mp3float"),
         _ if data.starts_with(b"fLaC") => ("flac", "flac"),
         _ if data.starts_with(b"caff") => ("caf", "pcm_s16le,pcm_s16be,pcm_s24le,pcm_f32le,adpcm_ima_qt,aac,alac,opus"),
         _ if data.starts_with(b"FORM") && matches!(data.get(8..12), Some(b"AIFF" | b"AIFC")) => ("aiff", "pcm_s8,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s32be,pcm_f32be"),

@@ -1100,6 +1100,7 @@ public final class LoomRuntime {
     package let hasTransitions: Bool
     package let hasOpacity: Bool
     public private(set) var busyGeneration = 0
+    public private(set) var changeCount = 0
     public private(set) var hasBeenBusy: Bool
     public let hasTabOptOuts: Bool
     public let hasAdjustables: Bool
@@ -4661,6 +4662,7 @@ public final class LoomRuntime {
         if d.contains(.paint) { e.storedPaintKinds = (e.dirty.contains(.paint) ? e.storedPaintKinds : 0) | paint }
         if e.dirty.isSubset(of: .moved) { notePendingChanged(e) }
         e.dirty.formUnion(d)
+        changeCount &+= 1
         e.styleStamp &+= 1
         if e.styleStamp == .max { e.styleStamp = 0 }
         let layout = d.contains(.layout) || d.contains(.children)

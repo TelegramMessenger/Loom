@@ -241,6 +241,10 @@ fn secondary(m: Modifiers) -> bool {
     if cfg!(target_os = "macos") { m.platform } else { m.control }
 }
 
+fn alt_gr(m: Modifiers) -> bool {
+    cfg!(not(target_os = "macos")) && m.control && m.alt
+}
+
 fn mask(m: Modifiers) -> u32 {
     u32::from(m.shift) | u32::from(m.control) << 1 | u32::from(m.alt) << 2 | u32::from(m.platform) << 3 | u32::from(secondary(m)) << 4
 }
@@ -379,7 +383,8 @@ fn letter_shortcut(modifiers: Modifiers) -> bool {
 fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     let at = NAMED.iter().position(|n| *n == key)?;
     let sent = match at {
-        0..13 => true,
+        0 | 2..13 => true,
+        1 => !alt_gr(modifiers),
         13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
         49 => true,
@@ -388,10 +393,15 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     sent.then_some(at as u32)
 }
 
-fn typed(stroke: &Keystroke) -> Option<&str> {
-    let held = stroke.modifiers.control || stroke.modifiers.platform || stroke.modifiers.function;
-    let text = stroke.key_char.as_deref().filter(|_| !held && !field::active())?;
-    (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
+fn typed(event: &KeyDownEvent) -> Option<&str> {
+    let held = event.keystroke.modifiers;
+    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::active())?;
+    let types = if event.prefer_character_input {
+        alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
+    } else {
+        !held.control && !text.chars().any(char::is_control)
+    };
+    (types && !text.is_empty()).then_some(text)
 }
 
 fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
@@ -415,14 +425,12 @@ impl Render for Screen {
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 GLIDE.with_borrow_mut(Glide::stop);
                 let (key, modifiers) = canonical(&event.keystroke);
-                if event.prefer_character_input {
-                    return;
-                }
-                if key == "v" && letter_shortcut(modifiers) {
+                let is_character = event.prefer_character_input;
+                if !is_character && key == "v" && letter_shortcut(modifiers) {
                     paste(cx);
-                } else if let Some(code) = code(key, modifiers) {
+                } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
-                } else if let Some(text) = typed(&event.keystroke) {
+                } else if let Some(text) = typed(event) {
                     field::type_without_field(text, event.is_held);
                 } else {
                     return;
@@ -726,6 +734,8 @@ pub fn loom_host_run(
             super::monitors::watch(cx);
             #[cfg(target_os = "linux")]
             super::keyboard::watch(cx);
+            #[cfg(target_os = "windows")]
+            super::layouts::watch(cx);
             super::idle::watch(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
@@ -1958,9 +1968,9 @@ mod tests {
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
-        let mut press = |key: &str, text: Option<&str>, modifiers| {
+        let mut press = |key: &str, text: Option<&str>, modifiers: Modifiers| {
             let keystroke = Keystroke { modifiers, key: key.into(), key_char: text.map(Into::into) };
-            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: text.is_some() && modifiers.alt };
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)).unwrap();
             TYPED.take()
         };
@@ -1971,7 +1981,25 @@ mod tests {
         assert!(press("f5", None, Modifiers::default()).is_empty());
         assert!(press("space", Some(" "), Modifiers::default()).is_empty());
         RECEIVED.take();
+        #[cfg(not(target_os = "macos"))]
+        {
+            let alt_gr = Modifiers { alt: true, ..Modifiers::control() };
+            assert_eq!(press("l", Some("ł"), alt_gr), [(0, 0)]);
+            assert!(press("2", Some("ˇ"), alt_gr).is_empty(), "a dead key waits for its letter");
+            field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+            assert!(press("a", Some("ą"), alt_gr).is_empty(), "the window types into a field");
+            assert!(RECEIVED.take().is_empty());
+        }
         field::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn backspace_with_control_and_alt_erases_nothing() {
+        assert_eq!(
+            received(&["ctrl-alt-backspace", "ctrl-backspace", "alt-backspace"]),
+            [vec![], vec![Received::Key("backspace", 18)], vec![Received::Key("backspace", 4)]]
+        );
     }
 
     #[test]

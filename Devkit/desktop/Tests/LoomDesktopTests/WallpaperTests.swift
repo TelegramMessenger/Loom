@@ -90,6 +90,36 @@ final class WallpaperTests: XCTestCase {
         XCTAssertEqual(end.bgra, try XCTUnwrap(WallpaperMotion().picture(try swirl(2), in: wide, at: 0)).picture.bgra)
     }
 
+    func testPhaseWithResizeAfterASkippedFinalFrameSettles() throws {
+        let motion = WallpaperMotion(), square = CGSize(width: 200, height: 200), wide = CGSize(width: 300, height: 100)
+        _ = try XCTUnwrap(motion.picture(try swirl(0), in: square, at: 0))
+        XCTAssertTrue(try XCTUnwrap(motion.picture(try swirl(1), in: square, at: 1)).moving)
+
+        let wallpaper = try swirl(2)
+        let resized = try XCTUnwrap(motion.picture(wallpaper, in: wide, at: 2))
+        let still = try XCTUnwrap(WallpaperMotion().picture(wallpaper, in: wide, at: 2))
+        XCTAssertFalse(resized.moving)
+        XCTAssertTrue(resized.picture.bgra == still.picture.bgra, "The resized frame draws the new phase")
+    }
+
+    func testPhaseWithoutResizeAfterASkippedFinalFrameStartsFromTheSettledPhase() throws {
+        let motion = WallpaperMotion(), square = CGSize(width: 200, height: 200)
+        _ = try XCTUnwrap(motion.picture(try swirl(0), in: square, at: 0))
+        let previous = try swirl(1)
+        XCTAssertTrue(try XCTUnwrap(motion.picture(previous, in: square, at: 1)).moving)
+
+        let wallpaper = try swirl(2)
+        let restarted = try XCTUnwrap(motion.picture(wallpaper, in: square, at: 2))
+        let previousStill = try XCTUnwrap(WallpaperMotion().picture(previous, in: square, at: 2))
+        XCTAssertTrue(restarted.moving)
+        XCTAssertTrue(restarted.picture.bgra == previousStill.picture.bgra, "The morph starts at the previous phase")
+
+        let finished = try XCTUnwrap(motion.picture(wallpaper, in: square, at: 2.5))
+        let newStill = try XCTUnwrap(WallpaperMotion().picture(wallpaper, in: square, at: 2.5))
+        XCTAssertFalse(finished.moving)
+        XCTAssertTrue(finished.picture.bgra == newStill.picture.bgra, "The morph finishes at the new phase")
+    }
+
     private func wallpaperStage() throws -> Stage {
         try Stage("""
         state phase = 0
@@ -139,6 +169,23 @@ final class WallpaperTests: XCTestCase {
         let two = try shot(rect("gradient(colors: [\"#ff0000\", \"#0000ff\"], type: \"wallpaper\")"))
         XCTAssertEqual(two, try shot(rect("gradient(colors: [\"#0000ff\", \"#ff0000\"], start: [0.5, 1], end: [0.5, 0])")))
         XCTAssertNotEqual(two, try shot(rect("gradient(colors: [\"#ff0000\", \"#0000ff\"], type: \"wallpaper\", rotation: 90)")))
+    }
+
+    func testASmallerCanvasPaintsOnlyItsOwnPixels() throws {
+        func render(_ colors: String, width: Int, height: Int, canvas: String) throws -> Data {
+            try PaintStage("""
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#202830").frame(width: 160, height: 110)
+                Rect().gradient(colors: \(colors), type: "wallpaper"\(canvas)).frame(width: \(width), height: \(height))
+            }.frame(width: 160, height: 110)
+            """, CGSize(width: 160, height: 110)).shot()
+        }
+
+        for colors in [##"["#ff0000"]"##, ##"["#ff0000", "#0000ff"]"##, four] {
+            let reference = try render(colors, width: 64, height: 48, canvas: "")
+            let explicitCanvas = try render(colors, width: 160, height: 110, canvas: ", canvas: [64, 48]")
+            XCTAssertEqual(explicitCanvas, reference, colors)
+        }
     }
 
     func testTheSwirlFollowsThePhaseTheCanvasAndTheCorners() throws {

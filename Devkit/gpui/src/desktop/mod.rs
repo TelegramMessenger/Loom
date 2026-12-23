@@ -30,6 +30,8 @@ mod idle;
 mod keyboard;
 #[cfg(target_os = "linux")]
 mod launcher;
+#[cfg(target_os = "windows")]
+mod layouts;
 #[cfg(feature = "capture")]
 mod lifecycle;
 mod media;

@@ -110,10 +110,10 @@ extension Painter {
         var members: [GlassMember] = []
         var tiers = LoomGlassTiers<GlassMember>()
         func cover(_ e: Element, _ t: Affine) {
-            guard apart, !e.style.hidden else { return }
+            guard apart, !e.style.hidden, bodies?.hides(e) != true else { return }
             guard !e.kind.isTransparent else { return e.children.forEach { cover($0, t) } }
             let shown = animations.covers(e) ? self.shown(e).look : nil, frame = shown?.frame ?? e.frame
-            let resting = Affine.translation(Double(swipes.offset(e)), 0).then(shown?.turn.pose(frame) ?? Self.pose(e)).then(t)
+            let resting = Affine.translation(Double(swipes.offset(e)), 0).then(pose(e, shown?.turn, frame)).then(t)
             tiers.cover(resting.bounds(CGRect(origin: .zero, size: frame.size)))
             if !e.style.clip && !e.kind.isScroll { e.children.forEach { cover($0, resting) } }
         }
@@ -152,7 +152,7 @@ extension Painter {
                     continue
                 }
                 let frame = shown?.frame ?? child.frame, bounds = CGRect(origin: .zero, size: frame.size)
-                var resting = Affine.translation(Double(swipes.offset(child)), 0).then(shown?.turn.pose(frame) ?? Self.pose(child)).then(t), factor = factor
+                var resting = Affine.translation(Double(swipes.offset(child)), 0).then(pose(child, shown?.turn, frame)).then(t), factor = factor
                 if let press = presses.current(child, at: time) {
                     let x = Double(frame.width * s.transformAnchor.x), y = Double(frame.height * s.transformAnchor.y)
                     resting = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(resting)

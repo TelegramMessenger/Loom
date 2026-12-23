@@ -216,16 +216,49 @@ final class TabGroupStretchTests: XCTestCase {
         }
     }
 
-    func testTabLensOutlineIsTwoPixelsWideAndItsFringesAreMirrored() throws {
-        let frame = CGRect(x: 40, y: 10, width: 120, height: 86)
-        for (scale, offset) in [(1.0, -1.0), (2, -1), (3, -2.0 / 3)] {
-            let lens = try XCTUnwrap(MetalGlassControlScenes.lens(frame: frame, canvas: [300, 120], scale: scale))
-            let tabs = try XCTUnwrap(MetalGlassControlScenes.lens(frame: frame, canvas: [300, 120], scale: scale, followsTabs: true))
-            XCTAssertEqual(try XCTUnwrap(tabs.inputs.numbers["KeyFillHighlightEffectOffset"]), offset, accuracy: 1e-9)
-            XCTAssertEqual(try XCTUnwrap(lens.inputs.numbers["KeyFillHighlightEffectOffset"]), -1, accuracy: 1e-9)
-            XCTAssertLessThan(try XCTUnwrap(lens.foreground).aberrationAmount, 0)
-            XCTAssertEqual(try XCTUnwrap(tabs.foreground).aberrationAmount, -(try XCTUnwrap(lens.foreground).aberrationAmount))
+    private func tabLens(optics: Double, progress: Double, stretch: CGSize = CGSize(width: 1, height: 1)) -> GlassTabLens {
+        let size = CGSize(width: 77 + 16 * progress, height: 54 + 16 * progress)
+        return GlassTabLens(rect: CGRect(x: 40, y: 10, width: size.width * stretch.width, height: size.height * stretch.height), size: size, optics: optics, progress: progress)
+    }
+
+    func testTabLensValuesMoveInStraightLines() throws {
+        let scene = try XCTUnwrap(tabLens(optics: 0.6819989771, progress: 0.6819989771).scene(canvas: [402, 250], scale: 3))
+        let apple = ["FaceOpacity": 0.682, "InnerRefractionAmount": -7.16099, "InnerRefractionHeight": 4.77399, "KeyFillHighlightAmount": 0.4682, "KeyFillHighlightEffectOffset": -0.45467,
+                     "KeyFillHighlightSpread": 1.48754, "KeyFillHighlightSpreadSDR": 1.84464, "RingShadowBlurRadius": 2.364, "RingShadowMask": 0.318, "RingShadowOffset": 5.456,
+                     "ShadowAmount": 11.93498, "MaxHeadroom": 6819.6894, "BlurDistance0": -6.81999]
+        for (name, value) in apple { XCTAssertEqual(try XCTUnwrap(scene.inputs.numbers[name]), value, accuracy: 1e-3, name) }
+        XCTAssertEqual(try XCTUnwrap(scene.inputs.shadowOffset)[1], 7.318, accuracy: 1e-3)
+        let f = try XCTUnwrap(scene.foreground)
+        for (value, apple) in [(f.aberrationAmount, 2.51263), (f.aberrationAngle, 0.32097), (f.aberrationHeight, 2.09881), (f.aberrationOffset, 26.52218), (f.edgeStart, -9.54799),
+                               (f.edgeOpacityEnd, 0.318), (f.refractionHeight, 5.08802), (f.refractionOffset, -1.0494)] { XCTAssertEqual(value, apple, accuracy: 1e-3) }
+        let rim = try XCTUnwrap(scene.rim)
+        for (value, apple) in [(rim.diffuseAmountScale, 0.1023), (rim.diffuseHeightScale, 5.45599), (rim.diffuseSpreadScale, 0.4433), (rim.opacity, 0.682)] {
+            XCTAssertEqual(value, apple, accuracy: 1e-3)
         }
+    }
+
+    func testIconsInTheTabLensBendTwiceAndTheBackdropFollowsTheSize() throws {
+        let lens = tabLens(optics: 0.7184021700, progress: 0.5008874809), steps = lens.icons(canvas: [402, 250], scale: 1)
+        XCTAssertEqual(steps.count, 2)
+        for (step, apple) in zip(steps, [(-12.572038, 11.2), (-10.05763, 8.046104)]) {
+            XCTAssertEqual(Double(step.amount), apple.0, accuracy: 1e-4)
+            XCTAssertEqual(step.height, apple.1, accuracy: 1e-4)
+        }
+        XCTAssertEqual(steps.map { $0.scene.elements[0].gradientOvalization }, [0.5, 0])
+        XCTAssertEqual(Double(try XCTUnwrap(lens.backdrop(canvas: [402, 250], scale: 1)).amount), 4.507987, accuracy: 1e-4)
+        XCTAssertTrue(tabLens(optics: 0, progress: 0).icons(canvas: [402, 250], scale: 1).isEmpty)
+        XCTAssertEqual(tabLens(optics: 0.125, progress: 0).iconOpacity, 0.5)
+        XCTAssertEqual(tabLens(optics: 0.4, progress: 0).iconOpacity, 1)
+    }
+
+    func testStretchedTabLensKeepsItsOwnValues() throws {
+        let stretched = try XCTUnwrap(tabLens(optics: 1, progress: 1, stretch: CGSize(width: 0.93, height: 1.18)).scene(canvas: [402, 250], scale: 3))
+        let still = try XCTUnwrap(tabLens(optics: 1, progress: 1).scene(canvas: [402, 250], scale: 3))
+        XCTAssertEqual(stretched.inputs, still.inputs)
+        XCTAssertEqual(stretched.elements, still.elements)
+        let transform = try XCTUnwrap(stretched.shapeTransform)
+        XCTAssertEqual(transform[2], 0.93, accuracy: 1e-9)
+        XCTAssertEqual(transform[3], 1.18, accuracy: 1e-9)
     }
 
     func testTabLensSourceCoversItsSurroundingsInsideTheRoot() {
@@ -235,16 +268,6 @@ final class TabGroupStretchTests: XCTestCase {
         }
         let outside = CGRect(x: 900, y: 0, width: 97, height: 72.7)
         XCTAssertEqual(MetalGlassPress.tabLensSourceSize(lens: outside, canvas: [402, 250], scale: 3), MetalGlassPress.lensSourceSize(lens: outside, scale: 3))
-    }
-
-    func testIconsInTheTabLensBendTwiceTowardsItsEdge() throws {
-        let lens = CGRect(x: 40, y: 10, width: 93, height: 70)
-        let steps = GlassSegmentedPasses.Displacement.icons(lens: lens, canvas: [300, 120], scale: 2, progress: 0.5, growth: 1)
-        XCTAssertEqual(steps.map(\.amount), [-17.5, -14])
-        XCTAssertEqual(steps.count, 2)
-        for step in steps { XCTAssertEqual(step.height, 11.2, accuracy: 1e-9) }
-        XCTAssertEqual(steps.map { $0.scene.elements[0].gradientOvalization }, [0.5, 0])
-        XCTAssertTrue(GlassSegmentedPasses.Displacement.icons(lens: lens, canvas: [300, 120], scale: 2, progress: 0, growth: 1).isEmpty)
     }
 
     func testBarGlowSpotIsWhiteAndAControlKeepsItsTint() throws {

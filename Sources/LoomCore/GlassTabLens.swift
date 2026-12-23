@@ -1,0 +1,89 @@
+import Foundation
+
+public struct GlassTabLens {
+    public static let lift = 16.0
+
+    public let rect: CGRect
+    public let size: CGSize
+    public let fullHeight: Double
+    public let optics: Double
+    public let progress: Double
+
+    public init(rect: CGRect, size: CGSize, optics: Double, progress: Double) {
+        self.rect = rect
+        self.size = size
+        self.optics = min(1, max(0, optics))
+        self.progress = min(1, max(0, progress))
+        fullHeight = Double(size.height) + Self.lift * (1 - self.progress)
+    }
+
+    public var iconOpacity: Double { min(1, 4 * optics) }
+
+    private func mix(_ from: Double, _ to: Double) -> Double { from + (to - from) * optics }
+
+    private func shape(canvas: [Double], scale: Double) -> MetalGlassScene? {
+        guard size.width > 0, size.height > 0,
+              var s = MetalGlassControlScenes.lens(frame: CGRect(origin: rect.origin, size: size), canvas: canvas, scale: scale) else { return nil }
+        s.shapeTransform = [Double(rect.minX), Double(rect.minY), Double(rect.width / size.width), Double(rect.height / size.height)]
+        return s
+    }
+
+    public func scene(canvas: [Double], scale: Double) -> MetalGlassScene? {
+        guard var s = shape(canvas: canvas, scale: scale) else { return nil }
+        let h = fullHeight, r = h / 2
+        s.inputs.numbers["InnerRefractionAmount"] = -0.15 * h
+        s.inputs.numbers["InnerRefractionHeight"] = 0.10 * h
+        s.inputs.numbers["ShadowAmount"] = 0.25 * h
+        s.inputs.numbers["KeyFillHighlightEffectOffset"] = -2 / max(2, scale)
+        for (name, start) in Self.resting { s.inputs.numbers[name] = mix(start, s.inputs.numbers[name] ?? start) }
+        if var fill = s.inputs.colors["ShadowColorMatrixFillColor"], fill.count == 4 {
+            fill[3] *= optics
+            s.inputs.colors["ShadowColorMatrixFillColor"] = fill
+        }
+        s.inputs.shadowOffset = [0, mix(8, 7)]
+        if var rim = s.rim {
+            rim.diffuseAmountScale *= optics
+            rim.diffuseHeightScale *= optics
+            rim.diffuseSpreadScale *= optics
+            rim.keyColor[3] *= optics
+            rim.fillColor[3] *= optics
+            rim.opacity *= optics
+            s.rim = rim
+        }
+        if var f = s.foreground {
+            f.refractionHeight = max(1e-3, mix(16, 0))
+            f.refractionOffset = mix(-3.3, 0)
+            f.aberrationAmount = mix(0, h / 19)
+            f.aberrationHeight = max(1e-3, mix(6.6, 0))
+            f.aberrationOffset = mix(0, r / 0.9)
+            f.aberrationAngle = mix(.pi / 2, f.aberrationAngle)
+            f.edgeStart = mix(0, -0.4 * r)
+            f.edgeOpacityEnd = mix(1, 0)
+            s.foreground = f
+        }
+        return s
+    }
+
+    private static let resting: [String: Double] = [
+        "BleedDistance0": 0, "BlurDistance0": 0, "FaceOpacity": 0, "InnerRefractionAmount": 0, "InnerRefractionHeight": 0, "KeyFillHighlightAmount": 0.4,
+        "KeyFillHighlightEffectOffset": 0, "KeyFillHighlightHeight": 0, "KeyFillHighlightSpread": 5 * .pi / 12, "KeyFillHighlightSpreadSDR": 5 * .pi / 12,
+        "MaxHeadroom": 1.2, "RefractionDistance0": 0, "RingShadowBlurRadius": 1, "RingShadowMask": 1, "RingShadowOffset": 0, "RingShadowOpacity": 0,
+        "RingShadowStrokeWidth": 0, "ShadowAmount": 0, "ShadowRadius": 0]
+
+    private func displacement(_ amount: Double, height: Double, ovalization: Double, canvas: [Double], scale: Double) -> GlassSegmentedPasses.Displacement? {
+        guard height > 0, var s = shape(canvas: canvas, scale: scale) else { return nil }
+        s.elements[0].gradientOvalization = ovalization
+        return GlassSegmentedPasses.Displacement(scene: s, lens: rect, height: height, amount: Float(amount * scale), flex: 1)
+    }
+
+    public func backdrop(canvas: [Double], scale: Double) -> GlassSegmentedPasses.Displacement? {
+        progress > 0 ? displacement(9 * progress, height: fullHeight * 36 / 70, ovalization: 0.5, canvas: canvas, scale: scale) : nil
+    }
+
+    public func icons(canvas: [Double], scale: Double) -> [GlassSegmentedPasses.Displacement] {
+        guard optics > 0 else { return [] }
+        let r = fullHeight / 2
+        return [displacement(-17.5 * optics, height: 11.2, ovalization: 0.5, canvas: canvas, scale: scale),
+                displacement(-0.4 * r * optics, height: 0.32 * r * optics, ovalization: 0, canvas: canvas, scale: scale)].compactMap { $0 }
+    }
+}

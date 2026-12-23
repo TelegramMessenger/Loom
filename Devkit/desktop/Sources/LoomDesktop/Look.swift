@@ -45,6 +45,7 @@ final class Look {
     let draws: Bool
     let clips: Bool
     let guarded: Bool
+    let holdsBody: Bool
     let bounded: Bool
     let hasMask: Bool
     let bendsBottom: Bool
@@ -95,13 +96,14 @@ final class Look {
         hasMask = s.mask != .null
         bendsBottom = s.bendsBottom
         guarded = s.preventsCapture
+        holdsBody = s.body != .null
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
         padding = s.padding
         blur = Self.blur(e)
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)
-        posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
+        posed = holdsBody || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
         isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
         isFrameOnly = !surface.isSeen && !draws && !groups && !clips && !scrolls

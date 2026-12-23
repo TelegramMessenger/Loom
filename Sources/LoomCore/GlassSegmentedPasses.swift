@@ -52,15 +52,6 @@ public struct GlassSegmentedPasses {
             self.init(scene: scene, lens: lens, height: Double(lens.height) * 36 / 70, amount: Float(9 * progress * scale), flex: 1)
         }
 
-        public static func icons(lens: CGRect, canvas: [Double], scale: Double, progress: Double, growth: Double) -> [Displacement] {
-            let r = Double(lens.height) / 2
-            return [(0.5, 17.5 * growth, 11.2 * growth), (0, 0.4 * r, 0.32 * r)].compactMap { ovalization, amount, height in
-                guard progress > 0, var scene = MetalGlassControlScenes.lens(frame: lens, canvas: canvas, scale: scale) else { return nil }
-                scene.elements[0].gradientOvalization = ovalization
-                return Displacement(scene: scene, lens: lens, height: height, amount: Float(-amount * progress * scale), flex: 1)
-            }
-        }
-
         public func parameters(scale: Double) -> [Float] {
             [Float(lens.minX * scale), Float(lens.minY * scale), Float(lens.maxX * scale), Float(lens.maxY * scale), Float(height), amount, flex]
         }

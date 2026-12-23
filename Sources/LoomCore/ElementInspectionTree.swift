@@ -35,9 +35,8 @@ enum ElementInspectionLimits {
     }
 }
 
-@MainActor
-private struct ElementInspectionWalk<Host: ElementInspectionHost> {
-    let host: Host
+private struct ElementInspectionWalk {
+    let inspector: LoomElementInspector
     let query: ElementInspectionQuery
     let redactor: LoomRedactor
     var rows: [[String: Any]] = []
@@ -61,10 +60,10 @@ private struct ElementInspectionWalk<Host: ElementInspectionHost> {
     }
 
     private mutating func add(_ e: Element, depth: Int, path: String) -> Bool {
-        let frame = host.drawnFrameInRoot(e)
+        let frame = inspector.drawnFrameInRoot(e)
         var item = summary(e, depth: depth, frame: frame)
         if query.details {
-            host.inspect(e, frame: frame, path: path, question: query.question, item: &item)
+            inspector.inspect(e, frame: frame, path: path, question: query.question, item: &item)
             if let text = item["text"] as? String { item["text"] = String(text.prefix(256)) }
             guard let data = try? JSONSerialization.data(withJSONObject: item) else { return false }
             remaining -= data.count + 1
@@ -88,14 +87,14 @@ private struct ElementInspectionWalk<Host: ElementInspectionHost> {
             if e.style.binding != nil || e.kind == .toggle { item["value"] = e.style.value }
         }
         if !e.style.id.isEmpty { item["id"] = e.style.id }
-        if host.isInteractive(e) { item["tappable"] = true }
+        if inspector.isInteractive(e) { item["tappable"] = true }
         return item
     }
 }
 
-extension ElementInspectionHost {
+extension LoomElementInspector {
     public func inspectionTree(_ query: ElementInspectionQuery) -> [[String: Any]] {
-        var walk = ElementInspectionWalk(host: self, query: query, redactor: runtime.redactor(),
+        var walk = ElementInspectionWalk(inspector: self, query: query, redactor: runtime.redactor(),
                                          remaining: query.budget)
         walk.visit(runtime.root, depth: 0, path: "@0", inside: query.element == nil)
         return walk.rows
@@ -105,5 +104,15 @@ extension ElementInspectionHost {
         var rows = inspectionTree(.everything)
         ElementInspectionLimits.markTruncated(&rows, limit: ElementInspectionQuery.everything.limit)
         return rows
+    }
+}
+
+extension ElementInspectionHost {
+    public func inspectionTree(_ query: ElementInspectionQuery) -> [[String: Any]] {
+        elementInspector.inspectionTree(query)
+    }
+
+    public func inspectionOfEverything() -> [[String: Any]] {
+        elementInspector.inspectionOfEverything()
     }
 }

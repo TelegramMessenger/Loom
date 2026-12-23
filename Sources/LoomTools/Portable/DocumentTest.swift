@@ -106,7 +106,7 @@ struct FixtureArgs {
 }
 
 extension LoomTestScreen {
-    func playScenario() throws {
+    @_spi(LoomDesktop) public func playScenario() throws {
         try test.mocks.advance(0, settle: settle)
         for action in test.scenario.actions {
             guard let fields = action.fixtureFields, fields.count == 1, let (name, value) = fields.first else {

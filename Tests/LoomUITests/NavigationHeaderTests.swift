@@ -1,11 +1,11 @@
-import AppKit
+import Foundation
 import XCTest
 @testable import LoomUI
 
 final class NavigationHeaderTests: XCTestCase {
     func testShowingTheSameHeaderAgainUpdatesItsReservedHeight() {
         let navigation = LoomNavigationHost(LoomScreenHost(), nil)
-        navigation.loadViewIfNeeded(NSRect(x: 0, y: 0, width: 800, height: 600))
+        navigation.loadViewIfNeeded(CGRect(x: 0, y: 0, width: 800, height: 600))
         let header = NavigationBarStyle.surface()
         navigation.showHeader(.call, view: header, height: 0, realHeight: 40)
         XCTAssertEqual(navigation.barInset, 0)

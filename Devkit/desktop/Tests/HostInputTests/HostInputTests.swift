@@ -40,6 +40,11 @@ final class HostInputTests: XCTestCase {
         XCTAssertNil(input.keyboardLanguage)
     }
 
+    func testTheHostNamesItsOwnSelectionNotification() {
+        let input = HostInput(base: Base(), idle: { 0 }, selectionDidChange: Notification.Name("HostInputTests.host"))
+        XCTAssertEqual(input.keyboardSelectionDidChange.rawValue, "HostInputTests.host")
+    }
+
     func testBothIdleTimesAreReadEachTime() {
         var idle: TimeInterval = 5
         let input = HostInput(base: Base()) { idle }

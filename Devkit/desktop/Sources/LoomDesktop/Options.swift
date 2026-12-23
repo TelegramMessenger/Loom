@@ -15,7 +15,13 @@ struct Options {
     }
 
     #if LOOM_CAPTURE && (os(Linux) || os(Windows))
-    static let testUsage = "\n       LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom]"
+    static let testUsage = """
+
+           LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom]
+           LoomDesktop screen.loom --query "kind=text and truncated" [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
+           LoomDesktop screen.loom --validate [--scenario name] [--prelude prelude.loom] [--width n] [--inset n]
+           LoomDesktop screen.loom --journal out.json [--scenario name] [--prelude prelude.loom]
+    """
     #else
     static let testUsage = ""
     #endif
@@ -33,6 +39,12 @@ struct Options {
     let screen: URL?
     var tests: URL?
     var filter: String?
+    var query: String?
+    var validate = false
+    var journal: URL?
+    var width: Double?
+    var inset: Double?
+    var tokens: Int?
     var mock: URL?
     var prelude: URL?
     var scenario: String?
@@ -74,10 +86,10 @@ struct Options {
     }
 
     func resolvedTheme(mockTheme: String?, systemIsDark: Bool = false) -> String {
-        explicitThemeName ?? (mockTheme == "dark" ? "Night" : screenThemeName ?? (mockTheme == nil && systemIsDark ? "Night" : "Day"))
+        explicitThemeName ?? (mockTheme == "dark" ? "Night" : mockTheme == "light" ? "Day" : screenThemeName ?? (mockTheme == nil && systemIsDark ? "Night" : "Day"))
     }
 
-    var followsSystem: Bool { shot == nil && bench == nil }
+    var followsSystem: Bool { shot == nil && bench == nil && tests == nil && query == nil && !validate && journal == nil }
 
     struct Defaults: Decodable {
         let title: String?
@@ -91,7 +103,7 @@ struct Options {
 
     init(_ arguments: [String]) throws {
         var screen: String?
-        var otherOption: String?
+        var seenOptions: [String] = []
         var rest = arguments[...]
         func numbers(_ text: String, _ count: Int, _ name: String) throws -> [Double] {
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == "x" })
@@ -114,18 +126,42 @@ struct Options {
                 continue
             }
             if argument == "--fixture" {
-                otherOption = argument
+                seenOptions.append(argument)
                 isFixture = true
                 continue
             }
+            #if LOOM_CAPTURE && (os(Linux) || os(Windows))
+            if argument == "--validate" {
+                seenOptions.append(argument)
+                validate = true
+                continue
+            }
+            #endif
             guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
-            if !["--test", "--filter", "--prelude", "--scenario"].contains(argument) { otherOption = argument }
+            seenOptions.append(argument)
             switch argument {
             #if LOOM_CAPTURE && (os(Linux) || os(Windows))
             case "--test":
                 guard tests == nil else { throw Failure("--test takes one path") }
                 tests = URL(fileURLWithPath: value)
             case "--filter": filter = value
+            case "--query":
+                guard query == nil else { throw Failure("--query takes one predicate") }
+                query = value
+            case "--journal":
+                guard journal == nil else { throw Failure("--journal takes one path") }
+                journal = URL(fileURLWithPath: value)
+            case "--width":
+                let value = try numbers(value, 1, argument)[0]
+                guard (1...4096).contains(value) else { throw Failure("--width must be 1...4096") }
+                width = value
+            case "--inset":
+                let value = try numbers(value, 1, argument)[0]
+                guard (0...1024).contains(value) else { throw Failure("--inset must be 0...1024") }
+                inset = value
+            case "--tokens":
+                guard let count = Int(value), count > 0 else { throw Failure("--tokens needs a positive integer") }
+                tokens = count
             #endif
             case "--mock": mock = URL(fileURLWithPath: value)
             case "--prelude": prelude = URL(fileURLWithPath: value)
@@ -185,13 +221,36 @@ struct Options {
             }
         }
         if tests != nil {
-            if let otherOption { throw Failure("--test cannot be combined with \(otherOption)") }
+            if let otherOption = seenOptions.first(where: { !["--test", "--filter", "--prelude", "--scenario"].contains($0) }) {
+                throw Failure("--test cannot be combined with \(otherOption)")
+            }
             guard screen == nil else { throw Failure("--test takes one path") }
             home = false
             self.screen = nil
             return
         }
         guard filter == nil else { throw Failure("--filter requires --test") }
+        let toolMode = query != nil || validate || journal != nil
+        if query != nil {
+            if let otherOption = seenOptions.first(where: { !["--query", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
+                throw Failure("--query cannot be combined with \(otherOption)")
+            }
+            guard screen != nil else { throw Failure("--query requires a screen") }
+        } else if validate {
+            if let otherOption = seenOptions.first(where: { !["--validate", "--prelude", "--scenario", "--width", "--inset"].contains($0) }) {
+                throw Failure("--validate cannot be combined with \(otherOption)")
+            }
+            guard screen != nil else { throw Failure("--validate requires a screen") }
+        } else if journal != nil {
+            if let otherOption = seenOptions.first(where: { !["--journal", "--prelude", "--scenario"].contains($0) }) {
+                throw Failure("--journal cannot be combined with \(otherOption)")
+            }
+            guard screen != nil else { throw Failure("--journal requires a screen") }
+        } else {
+            guard tokens == nil else { throw Failure("--tokens requires --query") }
+            guard inset == nil else { throw Failure("--inset requires --validate") }
+            guard width == nil else { throw Failure("--width requires --query or --validate") }
+        }
         if element != nil, shot == nil { throw Failure("--element needs --shot") }
         if tree != nil, shot == nil { throw Failure("--tree needs --shot") }
         home = screen == nil && bench == nil
@@ -215,7 +274,7 @@ struct Options {
         }
         let beside = file.deletingPathExtension().appendingPathExtension("mock.json")
         let shared = folder.appendingPathComponent("desktop.json")
-        if let own = try Self.defaults(shared)[file.deletingPathExtension().lastPathComponent] {
+        if !toolMode, let own = try Self.defaults(shared)[file.deletingPathExtension().lastPathComponent] {
             title = own.title
             if mock == nil {
                 if let name = own.mock, scenario == nil { mock = folder.appendingPathComponent(name) }
@@ -225,7 +284,9 @@ struct Options {
             if theme == nil, explicitThemeName == nil, let name = own.theme { screenThemeName = name }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }
         }
-        for file in [beside, file.deletingPathExtension().appendingPathExtension("mock.loom")] where mock == nil && FileManager.default.fileExists(atPath: file.path) { mock = file }
+        if !toolMode {
+            for file in [beside, file.deletingPathExtension().appendingPathExtension("mock.loom")] where mock == nil && FileManager.default.fileExists(atPath: file.path) { mock = file }
+        }
         prelude = prelude ?? find("prelude/prelude.loom") ?? find("prelude.loom")
         theme = theme ?? find("theme/themes.json")
         icons = icons ?? find("icons") ?? find("icons.lvt")
