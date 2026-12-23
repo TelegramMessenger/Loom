@@ -839,13 +839,7 @@ public enum LoomStandardLibrary {
             return .null
             #endif
         }
-        l.implement("text.glyphCount") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.glyphCount(args.first?.text ?? "").map(Value.int) ?? .null
-            #else
-            return .null
-            #endif
-        }
+        l.implement("text.glyphCount") { args in LoomTextMeasure.glyphCount(args.first?.text ?? "").map(Value.int) ?? .null }
         l.implement("text.rightToLeft") { args in
             #if canImport(AppKit) && canImport(CoreText)
             return .bool(LoomTextMeasure.rightToLeft(args.first?.text ?? ""))
