@@ -3,7 +3,9 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus {
+    private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
+
     private static let lock = NSLock()
     private static var connected: HostPortalBus?
 
@@ -12,7 +14,10 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
     private var name = ""
     private var lastID: UInt32 = 0
     private var replies: [UInt32: (String?) -> Void] = [:]
-    private var responses: [UInt32: (handle: String, handler: (PortalFileChooserResponse) -> Void)] = [:]
+    private var responses: Listeners<PortalFileChooserResponse> = [:]
+    private var answers: Listeners<UInt32> = [:]
+    private var places: Listeners<PortalLocationUpdate> = [:]
+    private var closures: Listeners<Void> = [:]
     private var losses: [UInt32: () -> Void] = [:]
     private var uris: [String] = []
     private var isConnected = false
@@ -26,6 +31,8 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
             connected = bus
             guard loom_portal_connect({ kind, id, code, text in
                 HostPortalBus.connected?.receive(kind, id: id, code: code, text: String(cString: text))
+            }, { session, place in
+                HostPortalBus.connected?.notify(\.places, String(cString: session), PortalLocationUpdate(place))
             }) else {
                 connected = nil
                 return nil
@@ -35,15 +42,22 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
     }
 
     public var uniqueName: String { lock.withLock { name } }
-    public var observationCount: Int { lock.withLock { responses.count + losses.count } }
+    public var observationCount: Int { lock.withLock { responses.count + answers.count + places.count + closures.count + losses.count } }
 
     public func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            let id = nextID()
-            responses[id] = (handle, handler)
-            return id
-        }
-        return PlatformBlockObservation { [weak self] in self?.remove(id) }
+        listen(\.responses, handle, handler)
+    }
+
+    public func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation {
+        listen(\.answers, handle, handler)
+    }
+
+    public func onLocation(session: String, _ handler: @escaping (PortalLocationUpdate) -> Void) -> PlatformObservation {
+        listen(\.places, session, handler)
+    }
+
+    public func onSessionClosed(session: String, _ handler: @escaping () -> Void) -> PlatformObservation {
+        listen(\.closures, session, handler)
     }
 
     public func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -53,17 +67,11 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
             return (id, self.isConnected)
         }
         if !isConnected { handler() }
-        return PlatformBlockObservation { [weak self] in self?.remove(id) }
+        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.losses[id] = nil } }
     }
 
     public func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) {
-        let id = lock.withLock { () -> UInt32? in
-            guard isConnected else { return nil }
-            let id = nextID()
-            replies[id] = reply
-            return id
-        }
-        guard let id else { return reply(nil) }
+        guard let id = expect(reply) else { return reply(nil) }
         sending.withLock {
             for (name, option) in request.options {
                 switch option {
@@ -77,7 +85,18 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
         }
     }
 
+    public func createSession(token: String, accuracy: UInt32, reply: @escaping (String?) -> Void) {
+        guard let id = expect(reply) else { return reply(nil) }
+        loom_portal_create_session(id, token, accuracy)
+    }
+
+    public func start(session: String, token: String, reply: @escaping (String?) -> Void) {
+        guard let id = expect(reply) else { return reply(nil) }
+        loom_portal_start_session(id, session, token)
+    }
+
     public func close(handle: String) { loom_portal_close(handle) }
+    public func close(session: String) { loom_portal_close_session(session) }
 
     public func openURI(_ uri: String) -> Bool { loom_portal_open_uri(uri) }
     public func openFile(_ path: String) -> Bool { loom_portal_open_file(path, false) }
@@ -99,11 +118,26 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
         return lastID
     }
 
-    private func remove(_ id: UInt32) {
+    private func expect(_ reply: @escaping (String?) -> Void) -> UInt32? {
         lock.withLock {
-            responses[id] = nil
-            losses[id] = nil
+            guard isConnected else { return nil }
+            let id = nextID()
+            replies[id] = reply
+            return id
         }
+    }
+
+    private func listen<Value>(_ listeners: ReferenceWritableKeyPath<HostPortalBus, Listeners<Value>>, _ handle: String, _ handler: @escaping (Value) -> Void) -> PlatformObservation {
+        let id = lock.withLock {
+            let id = nextID()
+            self[keyPath: listeners][id] = (handle, handler)
+            return id
+        }
+        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?[keyPath: listeners][id] = nil } }
+    }
+
+    private func notify<Value>(_ listeners: KeyPath<HostPortalBus, Listeners<Value>>, _ handle: String, _ value: Value) {
+        lock.withLock { self[keyPath: listeners].values.filter { $0.handle == handle }.map(\.handler) }.forEach { $0(value) }
     }
 
     private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
@@ -118,11 +152,15 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
         case 2:
             lock.withLock { uris.append(text) }
         case 3:
-            let (uris, handlers) = lock.withLock {
+            let uris = lock.withLock {
                 defer { self.uris = [] }
-                return (self.uris, responses.values.filter { $0.handle == text }.map(\.handler))
+                return self.uris
             }
-            handlers.forEach { $0(PortalFileChooserResponse(code: code, uris: uris)) }
+            notify(\.responses, text, PortalFileChooserResponse(code: code, uris: uris))
+        case 5:
+            notify(\.answers, text, code)
+        case 6:
+            notify(\.closures, text, ())
         default:
             let (handlers, unanswered) = lock.withLock {
                 guard id == 1 else { return (Array(losses.values), [(String?) -> Void]()) }
@@ -130,8 +168,20 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
                 isConnected = false
                 return (Array(losses.values), Array(replies.values))
             }
-            unanswered.forEach { $0(nil) }
             handlers.forEach { $0() }
+            unanswered.forEach { $0(nil) }
         }
     }
+}
+
+private extension PortalLocationUpdate {
+    init(_ place: LoomLocation) {
+        self.init(latitude: place.latitude, longitude: place.longitude, altitude: place.altitude.measured, accuracy: place.accuracy,
+                  speed: place.speed.measured, heading: place.heading.measured,
+                  seconds: place.dated ? place.seconds : nil, microseconds: place.dated ? place.microseconds : nil)
+    }
+}
+
+private extension LoomReading {
+    var measured: Double? { known ? value : nil }
 }

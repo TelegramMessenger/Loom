@@ -19,11 +19,16 @@ struct Scenario {
         guard var fields = LoomJSON.decodeUTF8(try Data(contentsOf: file), maxBytes: 64 << 20, maxNodes: 2_000_000, maxDepth: 48)?.fields else {
             throw Failure("\(file.path): expected a JSON object")
         }
-        let variants = fields.removeValue(forKey: "scenarios")?.fields ?? [:]
+        var variants = fields.removeValue(forKey: "scenarios")?.fields ?? [:]
         apply(fields)
-        guard let name else { return }
+        if let value = variants.removeValue(forKey: "default") {
+            guard let defaults = value.fields else { throw Failure("default scenario in \(file.lastPathComponent) must be an object") }
+            apply(defaults)
+        }
+        guard let name, name != "default" else { return }
         guard let variant = variants[name]?.fields else {
-            throw Failure("no scenario \(name) in \(file.lastPathComponent); available: \(variants.keys.sorted().joined(separator: ", "))")
+            let available = ["default"] + variants.keys.sorted()
+            throw Failure("no scenario \(name) in \(file.lastPathComponent); available: \(available.joined(separator: ", "))")
         }
         apply(variant)
     }

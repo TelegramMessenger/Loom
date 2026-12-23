@@ -1789,13 +1789,20 @@ public final class TextSystem: TextMeasurer {
                 for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]] }
             }
         }
-        var widths: [(TextKey, CGFloat)] = []
+        var widths: [(key: TextKey, widths: [CGFloat])] = []
         for job in constrained {
-            for w in job.widths where cached(job.key, width: w) == nil { widths.append((job.key, w)) }
+            let missing = job.widths.filter { cached(job.key, width: $0) == nil }
+            if !missing.isEmpty { widths.append((job.key, missing)) }
         }
         if !widths.isEmpty {
-            let boxes = LoomParallel.map(widths.count) { i in layout(widths[i].0, width: widths[i].1, generation: nil) }
-            for case let b? in boxes { insert(b, generation: nil) }
+            let boxes = LoomParallel.map(widths.count) { i -> [TextBox] in
+                var made: [TextBox] = []
+                for w in widths[i].widths where !made.contains(where: { $0.serves(w) }) {
+                    if let b = layout(widths[i].key, width: w, generation: nil) { made.append(b) }
+                }
+                return made
+            }
+            for b in boxes.compactMap({ $0 }).joined() { insert(b, generation: nil) }
         }
         guard let owners else { return }
         for d in duplicates { ideal[d.job] = ideal[d.of] }
@@ -2230,7 +2237,10 @@ public final class TextSystem: TextMeasurer {
         var measuredLine: CTLine?
         if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains(where: \.isNewline) {
             let line: CTLine
-            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent || (cacheable && width == .greatestFiniteMagnitude && !k.spans.isNull) {
+            let reusable = cacheable && width == .greatestFiniteMagnitude
+            let isLabel = string.length < 32 && k.spans.isNull
+            let isHighlighted = !backgrounds.isEmpty && k.spans.isNull
+            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent || (reusable && !isLabel && !isHighlighted) {
                 line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
                 if limit == 1 { measuredLine = line }
             } else {

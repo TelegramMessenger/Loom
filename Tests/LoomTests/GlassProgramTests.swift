@@ -285,7 +285,61 @@ private func samples() throws -> [(String, GlassProgram)] {
     ]
 }
 
+private func pipelines(_ program: GlassProgram) -> Set<String> {
+    var out: Set<String> = []
+    func add(_ steps: [GlassProgramStep], _ textures: [GlassProgramTexture]) {
+        for step in steps {
+            guard case let .draw(blend, _, _, _) = step.action else {
+                out.insert("\(step.shader) \(step.entry)")
+                continue
+            }
+            var format = "frame"
+            if case let .texture(i, _) = step.target { format = "\(textures[i].format)" }
+            out.insert("\(step.shader) \(step.entry) \(blend) \(format)")
+        }
+    }
+    add(program.steps, program.textures)
+    for image in program.images {
+        if case let .steps(textures, steps) = image.content { add(steps, textures) }
+    }
+    return out
+}
+
+private let warmed = pipelines(GlassProgramWarmup.program())
+
 final class GlassProgramTests: XCTestCase {
+    func testWarmUpCoversEveryPipelineOfRealGlass() throws {
+        var programs = try samples()
+        for dark in [false, true] {
+            let tinted = try capsule(dark: dark, tint: [0.2, 0.5, 1, 0.7])
+            programs.append(("opacity-\(dark)", try build(GlassProgramGlass(plan: tinted, opacity: 0.5))))
+            programs.append(("window-opacity-\(dark)", try build(GlassProgramGlass(plan: tinted, opacity: 0.5), window: true)))
+            var path = try pathGlass(coverage: false)
+            path.opacity = 0.5
+            programs.append(("path-opacity-\(dark)", try build(path)))
+            for (lifted, p) in [(false, 0.0), (true, 0.3), (true, 1)] {
+                programs.append(("segmented-\(dark)-\(p)", try segmentedProgram(segmentedInput(lifted: lifted, p: p, dark: dark)).0))
+            }
+        }
+        var real: Set<String> = []
+        for (name, program) in programs {
+            XCTAssertEqual(pipelines(program).subtracting(warmed), [], name)
+            real.formUnion(pipelines(program))
+        }
+        print("warm-up pipelines: \(warmed.count), used by \(programs.count) real programs: \(real.count)")
+        print("warmed and not used by them: \(warmed.subtracting(real).sorted())")
+        XCTAssertEqual(Set(GlassProgramWarmup.program().steps.map(\.entry)), Set(GlassProgramEntry.allCases))
+    }
+
+    func testTheWarmUpProgramIsValid() throws {
+        let program = GlassProgramWarmup.program()
+        let bytes = try XCTUnwrap(program.encoded())
+        XCTAssertEqual(try Reader.program(bytes), program)
+        if let folder = ProcessInfo.processInfo.environment["GLASS_PROGRAM_DUMP"] {
+            try Data(bytes).write(to: URL(fileURLWithPath: folder).appendingPathComponent("warm-up.bin"))
+        }
+    }
+
     func testBytesRoundTripThroughADecoder() throws {
         for (name, program) in try samples() {
             let bytes = try XCTUnwrap(program.encoded(), name)
@@ -588,6 +642,7 @@ extension GlassProgramTests {
                 glass = try pathCase(shapes.map { numbers($0["frame"]) }, paths, scene: scene, spacing: spacing, dark: dark)
             }
             let program = try build(glass, window: true)
+            XCTAssertEqual(pipelines(program).subtracting(warmed), [], id)
             compare(program, c["effect"], plan: glass.plan, id)
             guard !paths.isEmpty else { continue }
             let field = program.steps.first { $0.shader == .body }.flatMap { step -> GlassProgramImage? in
@@ -625,7 +680,9 @@ extension GlassProgramTests {
             let plan = try XCTUnwrap(input.plan(canvas: canvas, scale: scale, gamma: 2.2), id).plan
             let b = GlassProgramBuilder(frame: .window(plan.rootPixels))
             XCTAssertTrue(b.segmented(input, plan: plan, labels: masks), id)
-            compare(try XCTUnwrap(b.finish(), id), c["effect"], plan: plan, id)
+            let program = try XCTUnwrap(b.finish(), id)
+            XCTAssertEqual(pipelines(program).subtracting(warmed), [], id)
+            compare(program, c["effect"], plan: plan, id)
         }
     }
 

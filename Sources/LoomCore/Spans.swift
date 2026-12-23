@@ -773,12 +773,7 @@ public enum LoomRichMarkdown {
         func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c && !isKeycap(at: i + 1) }
         func isSpace(at i: Int) -> Bool { i < 0 || i >= s.count || Unicode.Scalar(s[i])?.properties.isWhitespace == true }
         func isEscapable(_ unit: UInt16) -> Bool {
-            if inLinkLabel {
-                switch unit {
-                case 33...47, 58...64, 91...96, 123...126: return true
-                default: return false
-                }
-            }
+            if inLinkLabel { return LoomMarkdown.isASCIIPunctuation(unit) }
             return [star, tilde, tick, open, UInt16(93), backslash, UInt16(95), pipe].contains(unit)
         }
         func codeEnd(at i: Int) -> Int? { followingTicks[i].flatMap { $0 > i + 1 ? $0 : nil } }

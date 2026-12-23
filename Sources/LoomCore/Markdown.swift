@@ -153,20 +153,29 @@ public struct LoomMarkdown {
         }
     }
 
-    static func unescape(_ x: String) -> String {
-        var result = ""
-        var escape = false
-        for character in x {
-            if escape {
-                if !(character.isASCII && (character.isPunctuation || character.isSymbol)) { result.append("\\") }
-                result.append(character)
-                escape = false
-            }
-            else if character == "\\" { escape = true }
-            else { result.append(character) }
+    static func isASCIIPunctuation(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 33...47, 58...64, 91...96, 123...126: return true
+        default: return false
         }
-        if escape { result.append("\\") }
-        return result
+    }
+
+    static func unescape(_ text: String) -> String {
+        let backslash = UInt8(ascii: "\\")
+        let bytes = text.utf8
+        guard let firstEscape = bytes.firstIndex(of: backslash) else { return text }
+        var result = Array(bytes[..<firstEscape])
+        result.reserveCapacity(bytes.count)
+        var input = bytes[firstEscape...].makeIterator()
+        while let byte = input.next() {
+            if byte == backslash, let next = input.next() {
+                if !isASCIIPunctuation(UInt16(next)) { result.append(byte) }
+                result.append(next)
+            } else {
+                result.append(byte)
+            }
+        }
+        return String(decoding: result, as: UTF8.self)
     }
 }
 

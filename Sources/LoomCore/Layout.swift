@@ -825,7 +825,13 @@ public final class LayoutEngine {
             return overlay(e, children, inner, place: place, origin: origin, range: &range, sizes: &scratch.sizes)
         case .fits:
             let children = e.layoutChildren
-            guard !children.isEmpty else { return .zero }
+            guard !children.isEmpty else {
+                if place, e.fitsChoice != 0 {
+                    e.fitsChoice = 0
+                    alternativeSwitchCount &+= 1
+                }
+                return .zero
+            }
             let (choice, chosen) = measureFit(e, children, inner)
             if place {
                 if e.fitsChoice != choice {

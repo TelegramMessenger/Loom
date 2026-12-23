@@ -442,7 +442,7 @@ public enum LoomStandardLibrary {
     private static func formatNumber(_ value: Int64) -> String {
         formatLock.lock()
         defer { formatLock.unlock() }
-        return grouping.string(from: NSNumber(value: value)) ?? String(value)
+        return grouping.string(from: LoomFormatters.exactNumber(value)) ?? String(value)
     }
 
     private static func localDayStart(year: Int, month: Int, day: Int) -> Int? {

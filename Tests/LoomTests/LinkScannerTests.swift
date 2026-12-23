@@ -205,6 +205,15 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(ranges, [(text as NSString).range(of: "https://example.com/a"), (text as NSString).range(of: "example.org")])
     }
 
+    func testBidiIsolatesSeparateAdjacentLinkRanges() {
+        let links = ["https://example.com/a", "https://example.org/b", "https://example.net/c"]
+        for opener in ["\u{2066}", "\u{2067}", "\u{2068}"] {
+            let text = "👍🏽 \(links[0])\(opener)\(links[1])\u{2069}\(links[2])"
+            let expected = links.map { (text as NSString).range(of: $0) }
+            XCTAssertEqual(LoomLinkScanner.ranges(in: Array(text.utf16)), expected, text.debugDescription)
+        }
+    }
+
     func testLinksTakePriorityOverMentionsAndHashtags() {
         XCTAssertEqual(detected("Check https://t.me/alice/#tag and @bob #swift /start and https://example.com/@carol", mentions: true, hashtags: true, commands: true).sorted(),
                        ["#swift", "/start", "@bob", "https://example.com/@carol", "https://t.me/alice/#tag"])

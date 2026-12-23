@@ -18,7 +18,10 @@ public enum LoomGlassSetup {
 
     public static var backend: LoomGlassBackend {
         get { LoomGlassBackends.shared.requested }
-        set { LoomGlassBackends.shared.requested = newValue }
+        set {
+            LoomGlassBackends.shared.requested = newValue
+            LoomGlassBackends.shared.prepare()
+        }
     }
 
     public static var activeBackend: LoomGlassBackend? { LoomMetalGlass.usable ? LoomGlassBackends.shared.active : nil }
@@ -39,12 +42,15 @@ final class LoomGlassBackends {
     var bundle: Bundle? { didSet { if bundle !== oldValue { changed() } } }
     private let environment: [String: String]
     private let find: (LoomGlassBackends) -> LoomGlassGPUI?
+    private let warm: (LoomGlassGPUI) -> Void
     private var resolved: LoomGlassGPUI??
 
-    init(environment: [String: String], find: @escaping (LoomGlassBackends) -> LoomGlassGPUI? = { $0.load() }) {
+    init(environment: [String: String], find: @escaping (LoomGlassBackends) -> LoomGlassGPUI? = { $0.load() },
+         warm: @escaping (LoomGlassGPUI) -> Void = { LoomGlassWarmUp.shared.start($0) }) {
         let named = environment["TG_LOOM_GLASS_BACKEND"].flatMap(LoomGlassBackend.init)
         self.environment = environment
         self.find = find
+        self.warm = warm
         requested = named ?? .metal
         isRequestedByEnvironment = named != nil
     }
@@ -57,7 +63,13 @@ final class LoomGlassBackends {
         let made = find(self)
         if made == nil { NSLog("Loom glass: the GPUI renderer is not available, Metal draws the glass") }
         resolved = .some(made)
+        if let made { warm(made) }
         return made
+    }
+
+    func prepare() {
+        guard requested == .gpui else { return }
+        DispatchQueue.main.async { _ = self.gpui }
     }
 
     private func changed() {
@@ -99,6 +111,10 @@ final class LoomGlassGPUI {
         misses += 1
         if reported.insert(reason).inserted { NSLog("Loom glass: Metal draws a frame because %@", reason) }
         return false
+    }
+
+    func warm(_ program: Data, over texture: MTLTexture, commandBuffer: MTLCommandBuffer) -> Bool {
+        (renderer.transformedValue(["glassWarm", commandBuffer, texture, program]) as? NSNumber)?.boolValue == true
     }
 
     func encode(_ program: Data, over texture: MTLTexture, commandBuffer: MTLCommandBuffer) -> Bool {

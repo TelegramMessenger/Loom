@@ -200,3 +200,91 @@ extension LoomDeveloperTools {
         }
     }
 }
+
+extension LoomTheme {
+    public var exported: [String: Any] {
+        var colors: [String: String] = [:]
+        if let srgb = CGColorSpace(name: CGColorSpace.sRGB) {
+            for (name, color) in self.colors {
+                guard let c = color.converted(to: srgb, intent: .defaultIntent, options: nil), let p = c.components, p.count >= 3 else { continue }
+                colors[name] = LoomThemeArtifact.hex(p)
+            }
+        }
+        return LoomThemeArtifact.exported(colors: colors, fontSizes: fontSizes, isDark: isDark)
+    }
+
+    public init?(exported: [String: Any]) {
+        guard let decoded = LoomThemeArtifact.decode(exported) else { return nil }
+        var cg = decoded.colors.mapValues { LoomTheme.rgb($0.0, $0.1) }
+        for (name, color) in LoomTheme.systemColors(dark: decoded.isDark) where cg[name] == nil { cg[name] = color }
+        self.init(colors: cg, fontSizes: decoded.fonts, isDark: decoded.isDark)
+    }
+
+    public static func exportThemes(_ themes: [(name: String, theme: LoomTheme)], to directory: URL, imageNames: [String]) {
+        let lookup = themes.first?.theme.images
+        let png: ((String) -> Data?)? = lookup.map { lookup in
+            { name in
+                guard let image = lookup(name) else { return nil }
+                return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            }
+        }
+        LoomThemeArtifact.export(themes.map { ($0.name, $0.theme.exported) }, to: directory, imageNames: imageNames, png: png)
+    }
+
+    public static func importThemes(from directory: URL) -> [(name: String, theme: LoomTheme)] {
+        guard let json = (try? LoomToolJSON.read(directory.appendingPathComponent("themes.json")))?.json as? [String: Any] else { return [] }
+        let images = directory.appendingPathComponent("images")
+        var cache: [String: CGImage?] = [:]
+        let lookup: (String) -> CGImage? = { name in
+            if let hit = cache[name] { return hit }
+            let image = NSImage(contentsOf: images.appendingPathComponent(name + ".png")).flatMap { img -> CGImage? in
+                var rect = CGRect(origin: .zero, size: img.size)
+                return img.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            }
+            cache[name] = image
+            return image
+        }
+        let systemSymbols = ProcessInfo.processInfo.environment["LOOM_SHOT_SYMBOLS"] == "1"
+        return LoomThemeArtifact.orderedPayloads(json).compactMap { name, payload in
+            guard var theme = LoomTheme(exported: payload) else { return nil }
+            let colors = theme.colors
+            var symbols = [String: CGImage]()
+            theme.images = { key in
+                guard systemSymbols, key.hasPrefix("symbol:"), key.utf8.count <= 128 else { return lookup(key) }
+                if let existing = symbols[key] { return existing }
+                let parts = key.split(separator: ":")
+                guard #available(macOS 11.0, *), parts.count == 4, let size = Double(parts[2]), (1...128).contains(size),
+                      let image = NSImage(systemSymbolName: String(parts[1]), accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .regular)) else { return lookup(key) }
+                let color = colors[parts[3] == "gray" ? "secondary" : String(parts[3])].flatMap(NSColor.init(cgColor:)) ?? .gray
+                let tinted = NSImage(size: image.size, flipped: false) { rect in
+                    image.draw(in: rect)
+                    color.setFill()
+                    rect.fill(using: .sourceIn)
+                    return true
+                }
+                let result = rasterize(tinted, scale: 2)
+                symbols[key] = result
+                return result
+            }
+            return (name, theme)
+        }
+    }
+
+    static func rasterize(_ image: NSImage, scale: CGFloat) -> CGImage? {
+        let width = Int((image.size.width * scale).rounded(.up)), height = Int((image.size.height * scale).rounded(.up))
+        guard (1...1024).contains(width), (1...1024).contains(height),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: CGRect(origin: .zero, size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+
+    public static func exportedImageNames(in directory: URL) -> [String] {
+        LoomThemeArtifact.exportedImageNames(in: directory)
+    }
+}

@@ -13,6 +13,12 @@ final class FormatNumberIntegerTests: XCTestCase {
         XCTAssertEqual(digits(.int(999_999_999_999_999_999)), "999999999999999999")
     }
 
+    func testLargePowersOfTwoKeepEveryDigit() {
+        XCTAssertEqual(digits(.int(1 << 53)), "9007199254740992")
+        XCTAssertEqual(digits(.int(1 << 59)), "576460752303423488")
+        XCTAssertEqual(digits(.int(-1 << 59)), "576460752303423488")
+    }
+
     func testIntegersKeepTheDocumentedLimit() {
         for value in [1_000_000_000_000_000_000, -1_000_000_000_000_000_000, Int.max, Int.min] {
             XCTAssertEqual(LoomLibraries.standard.callPure("format.number", [.int(value)]), .null)

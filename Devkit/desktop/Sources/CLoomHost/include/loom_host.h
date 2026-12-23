@@ -127,6 +127,7 @@ typedef struct {
     int64_t position, end, minimum_seek, maximum_seek;
     bool next, previous;
 } LoomTransport;
+typedef struct { uint32_t connectivity, cost; bool known; } LoomNetwork;
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
@@ -140,6 +141,8 @@ void loom_dialog_cancel(uint32_t id);
 void loom_transport_observe(void (*_Nonnull event)(uint32_t kind, int64_t value));
 bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist);
 void loom_transport_clear(void);
+LoomNetwork loom_network_state(void);
+void loom_network_observe(void (*_Nonnull changed)(void));
 size_t loom_clipboard_size(uint32_t kind);
 bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
@@ -151,14 +154,25 @@ static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data,
 }
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
-bool loom_portal_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
+typedef struct { double value; bool known; } LoomReading;
+typedef struct {
+    double latitude, longitude, accuracy;
+    LoomReading altitude, speed, heading;
+    uint64_t seconds, microseconds;
+    bool dated;
+} LoomLocation;
+bool loom_portal_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text),
+                         void (*_Nonnull located)(const char *_Nonnull session, LoomLocation place));
 void loom_portal_text(const char *_Nonnull name, const char *_Nonnull text);
 void loom_portal_flag(const char *_Nonnull name, bool on);
 void loom_portal_path(const char *_Nonnull name, const char *_Nonnull path);
 void loom_portal_filter(const char *_Nonnull name);
 void loom_portal_rule(uint32_t kind, const char *_Nonnull pattern);
 void loom_portal_send(uint32_t id, const char *_Nonnull member, const char *_Nonnull parent, const char *_Nonnull title);
+void loom_portal_create_session(uint32_t id, const char *_Nonnull token, uint32_t accuracy);
+void loom_portal_start_session(uint32_t id, const char *_Nonnull session, const char *_Nonnull token);
 void loom_portal_close(const char *_Nonnull handle);
+void loom_portal_close_session(const char *_Nonnull session);
 bool loom_portal_open_uri(const char *_Nonnull uri);
 bool loom_portal_open_file(const char *_Nonnull path, bool reveal);
 bool loom_portal_show_items(const char *_Nonnull uris);

@@ -6,9 +6,8 @@ import QuartzCore
 
 final class TraceClockTests: XCTestCase {
     func testOriginIsOnTheUptimeClock() {
-        let origin = LoomTraceClock.origin
-        XCTAssertGreaterThan(origin, 0)
-        XCTAssertLessThanOrEqual(origin, Double(LoomTraceClock.uptimeNanoseconds()) / 1_000_000_000)
+        XCTAssertGreaterThan(LoomTraceClock.origin, 0)
+        XCTAssertLessThanOrEqual(LoomTraceClock.originNanoseconds, LoomTraceClock.uptimeNanoseconds())
     }
 
     #if canImport(QuartzCore)

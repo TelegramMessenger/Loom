@@ -15,6 +15,8 @@ mod lifecycle;
 mod media;
 #[cfg(target_os = "linux")]
 mod monitors;
+#[cfg(target_os = "windows")]
+mod network;
 mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;

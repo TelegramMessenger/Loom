@@ -16,4 +16,11 @@ static inline bool loom_gpui_glass_submit(uintptr_t commands, uintptr_t frame, C
                                   (LoomBytes){CFDataGetBytePtr(program), (size_t)CFDataGetLength(program)});
 }
 
+bool loom_gpui_glass_warm(const struct LoomCommandBuffer *commands, const struct LoomTexture *frame, LoomBytes program);
+static inline bool loom_gpui_glass_warm_submit(uintptr_t commands, uintptr_t frame, CFDataRef program) {
+    if (!commands || !frame || CFDataGetLength(program) < 32) return false;
+    return loom_gpui_glass_warm((const struct LoomCommandBuffer *)commands, (const struct LoomTexture *)frame,
+                                (LoomBytes){CFDataGetBytePtr(program), (size_t)CFDataGetLength(program)});
+}
+
 bool loom_gpui_v2_submit(LoomSurface surface, CFArrayRef parts, bool draws);

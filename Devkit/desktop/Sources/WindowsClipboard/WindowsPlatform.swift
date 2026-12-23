@@ -19,6 +19,7 @@ public final class WindowsPlatform: PlatformServicing {
     public let filePanels: PlatformFilePanels
     public let mediaControls: PlatformMediaControls
     public let input: PlatformInput
+    public let network: PlatformNetwork
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var cursor: PlatformCursor { base.cursor }
     public var haptics: PlatformHaptics { base.haptics }
@@ -46,10 +47,12 @@ public final class WindowsPlatform: PlatformServicing {
         screens = WindowsScreens()
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         mediaControls = WindowsMediaControls(host: HostMediaControls())
+        network = WindowsNetwork(source: HostNetwork())
         #else
         screens = base.screens
         filePanels = base.filePanels
         mediaControls = base.mediaControls
+        network = base.network
         #endif
     }
 

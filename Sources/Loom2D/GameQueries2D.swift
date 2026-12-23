@@ -41,12 +41,18 @@ extension P2World {
             if isOneWay && !oneWay { continue }
             guard var hit = castHit(cast, against: s, limit: limit) else { continue }
             if isOneWay {
-                if hit.normal.y > -0.5 { continue }
                 if hit.fraction == 0 {
-                    let bounds = shapeAABB(s, sims[sh.body].transform)
-                    guard d.y > 0, dot(d, hit.normal) < 0, from.y + inflate.y <= bounds.lower.y,
-                          from.x + halfSize.x > bounds.lower.x + sh.radius, from.x - halfSize.x < bounds.upper.x - sh.radius else { continue }
-                    hit.normal = V2(0, -1)
+                    guard d.y > 0 else { continue }
+                    if let normal = slopedOneWayNormal(s, halfSize: halfSize, radius: radius, from: from, translation: d) {
+                        hit.normal = normal
+                    } else {
+                        let bounds = shapeAABB(s, sims[sh.body].transform)
+                        guard hit.normal.y <= -0.5, dot(d, hit.normal) < 0, from.y + inflate.y <= bounds.lower.y,
+                              from.x + halfSize.x > bounds.lower.x + sh.radius, from.x - halfSize.x < bounds.upper.x - sh.radius else { continue }
+                        hit.normal = V2(0, -1)
+                    }
+                } else if hit.normal.y > -0.5 {
+                    continue
                 }
             }
             if ignoringSeparatingInitialHits && hit.fraction == 0 && dot(d, hit.normal) >= -1e-5 * move { continue }
@@ -55,6 +61,39 @@ extension P2World {
             if limit == 0 { break }
         }
         return best
+    }
+
+    private func slopedOneWayNormal(_ shape: Int32, halfSize: V2, radius: Float, from: V2, translation: V2) -> V2? {
+        let data = shapes[shape]
+        let count = Int(data.count)
+        guard count > 1 else { return nil }
+        let transform = sims[data.body].transform
+        let vertices = worldPoly(shape, P2Transform(q: transform.q))
+        let center = SIMD2<Double>(from) - SIMD2<Double>(transform.p)
+        let halfExtent = SIMD2<Double>(halfSize)
+        let combinedRadius = Double(radius) + Double(data.radius)
+        let approachTolerance = max(abs(translation.x), abs(translation.y)).ulp
+        var nearest = Double(p2LinearSlop)
+        var result: V2?
+        for i in 0..<count {
+            let a = SIMD2<Double>(vertices[i])
+            let edge = SIMD2<Double>(vertices[(i + 1) % count]) - a
+            guard edge.x > 0, edge.y != 0 else { continue }
+            let edgeLengthSquared = (edge * edge).sum()
+            let edgeLength = edgeLengthSquared.squareRoot()
+            let outward = SIMD2(edge.y, -edge.x)
+            let normal = V2(outward / edgeLength)
+            guard normal.y <= -0.5, dot(translation, normal) < -approachTolerance else { continue }
+            let corner = SIMD2(outward.x > 0 ? -halfExtent.x : halfExtent.x, halfExtent.y)
+            let relative = (center - a) + corner
+            let separation = ((relative * outward).sum() - combinedRadius * edgeLength) / edgeLength
+            guard separation >= 0, separation <= nearest else { continue }
+            let along = (relative * edge).sum()
+            guard along > 0, along < edgeLengthSquared else { continue }
+            nearest = separation
+            result = normal
+        }
+        return result
     }
 }
 

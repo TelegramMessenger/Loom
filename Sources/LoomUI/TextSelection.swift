@@ -51,10 +51,6 @@ extension TextBox {
         line.visualSpans(range, skipsTokens: truncationSource != nil)
     }
 
-    func runSpans(_ selection: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
-        line.runSpans(selection, skipsTokens: truncationSource != nil)
-    }
-
     func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false) -> [CGRect] {
         geometry.selectionRects(selection, maxY: maxY, overTiles: overTiles, stopsAfterSelection: key.host == nil, paintX: selectionGeometry?.paintX)
     }

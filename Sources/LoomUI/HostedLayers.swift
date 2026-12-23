@@ -27,6 +27,15 @@ public protocol LoomHostedHitShape: LoomHostedLayer {
     func takesPointer(at point: CGPoint) -> Bool
 }
 
+extension LoomView {
+    @inline(__always) static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool {
+        if e.kind == .media, let shape = (e.renderObject as? LoomLayer)?.hosted as? LoomHostedHitShape {
+            return shape.takesPointer(at: p)
+        }
+        return !e.style.roundHit || inHitCircle(e.frame.size, p)
+    }
+}
+
 public protocol LoomHostedMotionLayer: LoomHostedLayer {
     func resize(to size: CGSize, curve: LoomCurve?)
     func setShown(_ shown: Bool)

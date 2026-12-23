@@ -1,18 +1,22 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomGeometry
 
-extension LoomView {
-    static let hitPosed: UInt8 = 1
-    static let hitEscapes: UInt8 = 2
-    static let hitMovedChild: UInt8 = 4
-    static let hitPosedBelow: UInt8 = 8
-
-    @inline(__always) static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool {
-        if e.kind == .media, let shape = (e.renderObject as? LoomLayer)?.hosted as? LoomHostedHitShape {
-            return shape.takesPointer(at: p)
-        }
-        return !e.style.roundHit || inHitCircle(e.frame.size, p)
+extension CGRect {
+    func inset(by p: Insets) -> CGRect {
+        CGRect(x: minX + p.leading, y: minY + p.top, width: max(0, width - p.horizontal), height: max(0, height - p.vertical))
     }
+}
+
+protocol LoomHitPoseHost: AnyObject {
+    static func localPose(_ e: Element) -> LoomTransform3D?
+}
+
+extension LoomHitPoseHost {
+    static var hitPosed: UInt8 { 1 }
+    static var hitEscapes: UInt8 { 2 }
+    static var hitMovedChild: UInt8 { 4 }
+    static var hitPosedBelow: UInt8 { 8 }
 
     static func inHitCircle(_ size: CGSize, _ p: CGPoint) -> Bool {
         let radius = min(size.width, size.height) / 2, x = p.x - size.width / 2, y = p.y - size.height / 2
@@ -25,21 +29,21 @@ extension LoomView {
         case .divider, .image, .spinner, .svg, .media, .segments: box = box.inset(by: e.style.padding)
         default: break
         }
-        let anchor = Renderer.anchorPoint(e)
+        let anchor = e.style.transformAnchor
         return CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
     }
 
-    @inline(__always) static func isTranslation(_ t: CATransform3D) -> Bool {
+    @inline(__always) static func isTranslation(_ t: LoomTransform3D) -> Bool {
         t.m11 == 1 && t.m12 == 0 && t.m21 == 0 && t.m22 == 1 && t.m14 == 0 && t.m24 == 0 && t.m44 == 1
     }
 
     static func unpose(_ e: Element, _ p: CGPoint) -> CGPoint? {
-        guard let t = Renderer.localTransform(e, e.style, pose: true) else { return p }
+        guard let t = localPose(e) else { return p }
         if isTranslation(t) { return CGPoint(x: p.x - t.m41, y: p.y - t.m42) }
         return unposed(p, t, about: poseCenter(e))
     }
 
-    static func unposed(_ p: CGPoint, _ t: CATransform3D, about c: CGPoint) -> CGPoint? {
+    static func unposed(_ p: CGPoint, _ t: LoomTransform3D, about c: CGPoint) -> CGPoint? {
         if t.m14 == 0 && t.m24 == 0 && t.m44 == 1 {
             let det = t.m11 * t.m22 - t.m12 * t.m21
             guard det != 0, det.isFinite else { return nil }
@@ -51,8 +55,28 @@ extension LoomView {
         return q.x == -CGFloat.greatestFiniteMagnitude ? nil : q
     }
 
+    static func untransform(_ p: CGPoint, _ t: LoomTransform3D, _ frame: CGRect) -> CGPoint {
+        if t.m14 == 0 && t.m24 == 0 && t.m44 == 1 {
+            let det = t.m11 * t.m22 - t.m12 * t.m21
+            guard det != 0, det.isFinite else { return p }
+            let vx = p.x - frame.midX - t.m41, vy = p.y - frame.midY - t.m42
+            let ux = (vx * t.m22 - vy * t.m21) / det
+            let uy = (vy * t.m11 - vx * t.m12) / det
+            return CGPoint(x: frame.midX + ux, y: frame.midY + uy)
+        }
+        let sx = p.x - frame.midX, sy = p.y - frame.midY
+        let a = t.m11 - sx * t.m14, b = t.m21 - sx * t.m24, c = sx * t.m44 - t.m41
+        let d = t.m12 - sy * t.m14, e = t.m22 - sy * t.m24, f = sy * t.m44 - t.m42
+        let det = a * e - b * d
+        let outside = CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude)
+        guard det != 0, det.isFinite else { return outside }
+        let x = (c * e - b * f) / det, y = (a * f - c * d) / det
+        guard x * t.m14 + y * t.m24 + t.m44 > 0, x.isFinite, y.isFinite else { return outside }
+        return CGPoint(x: frame.midX + x, y: frame.midY + y)
+    }
+
     static func pose(_ e: Element) -> CGAffineTransform? {
-        guard e.hitFlags & hitPosed != 0, let t = Renderer.localTransform(e, e.style, pose: true) else { return nil }
+        guard e.hitFlags & hitPosed != 0, let t = localPose(e) else { return nil }
         if isTranslation(t) { return CGAffineTransform(translationX: t.m41, y: t.m42) }
         let c = poseCenter(e)
         let m = CGAffineTransform(a: t.m11, b: t.m12, c: t.m21, d: t.m22, tx: t.m41, ty: t.m42)
@@ -111,7 +135,7 @@ extension LoomView {
 
     func drawnFrameInRoot(_ e: Element) -> CGRect {
         var r = e.frame
-        if let t = LoomView.pose(e) { r = r.applying(t) }
+        if let t = Self.pose(e) { r = r.applying(t) }
         var child = e
         var p = e.parent
         while let x = p {
@@ -120,7 +144,7 @@ extension LoomView {
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
                 r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
-                if let t = LoomView.pose(x) { r = r.applying(t) }
+                if let t = Self.pose(x) { r = r.applying(t) }
             }
             p = x.parent
         }
@@ -150,8 +174,8 @@ extension LoomView {
             q = c
         }
         if e.kind.isTransparent { return q }
-        if e.hitFlags & LoomView.hitPosed != 0 {
-            guard let u = LoomView.unpose(e, q) else { return nil }
+        if e.hitFlags & Self.hitPosed != 0 {
+            guard let u = Self.unpose(e, q) else { return nil }
             q = u
         }
         return CGPoint(x: q.x - e.frame.minX, y: q.y - e.frame.minY)

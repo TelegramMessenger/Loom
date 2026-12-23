@@ -115,13 +115,3 @@ public protocol LoomParagraphText {
     func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor?
     func forEachDecorationRun(in range: NSRange, _ body: (NSRange, LoomDecorationRun) -> Void)
 }
-
-#if canImport(AppKit) && canImport(CoreText)
-import CoreText
-
-public typealias LoomShapedLine = CTLine
-public typealias LoomLineTruncation = CTLineTruncationType
-#else
-public typealias LoomShapedLine = LoomClusterLine
-public typealias LoomLineTruncation = LoomTextTruncation
-#endif

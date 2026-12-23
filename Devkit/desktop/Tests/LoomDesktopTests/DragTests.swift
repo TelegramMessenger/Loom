@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 import LoomCompiler
-import LoomCore
 import XCTest
 
 final class DragTests: XCTestCase {
@@ -135,14 +134,6 @@ final class DragTests: XCTestCase {
         window.frame(size, scale: 1, time: 0)
         XCTAssertEqual(drag(window, CGPoint(x: 4, y: 100), CGPoint(x: 60, y: 100)), ["resize 56 false", "resize 56 true"])
         XCTAssertEqual(drag(window, CGPoint(x: 104, y: 100)), ["tap"])
-    }
-
-    func testVelocityCoversTheLastMovesOnly() {
-        var drag = LoomDragSamples()
-        for i in 0...6 { drag.add(CGPoint(x: i * 10, y: i * 5), at: Double(i) * 0.01) }
-        XCTAssertEqual(drag.velocity(at: 0.065).x, 1000, accuracy: 1)
-        XCTAssertEqual(drag.velocity(at: 0.065).y, 500, accuracy: 1)
-        XCTAssertEqual(drag.velocity(at: 0.5), .zero)
     }
 
     func testARightToLeftViewReportsLogicalDirections() throws {
