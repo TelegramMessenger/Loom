@@ -585,6 +585,24 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertLessThan(w.position(bob).y, 5)
     }
 
+    func testJointHertzSetsHowFastAJointCloses() {
+        func gap(_ configure: (inout P3WorldDef) -> Void) -> Float {
+            let w = world()
+            w.def.gravity = .zero
+            configure(&w.def)
+            let a = w.createBody(P3BodyDef(type: .static))
+            let b = w.createBody(P3BodyDef(type: .dynamic))
+            w.addShape(b, .sphere(radius: 0.2))
+            w.createJoint(P3JointDef(type: .ball, bodyA: a, bodyB: b))
+            w.setTransform(b, position: V3(0.5, 0, 0), rotation: w.rotation(b))
+            run(w, 10)
+            return simd_length(w.position(b))
+        }
+        XCTAssertLessThan(gap { _ in }, 0.02)
+        XCTAssertGreaterThan(gap { $0.jointHertz = 2 }, 0.3)
+        XCTAssertLessThan(gap { $0.contactHertz = 2 }, 0.02)
+    }
+
     func testHingeLimitAndMotor() {
         let w = world()
         let anchor = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))

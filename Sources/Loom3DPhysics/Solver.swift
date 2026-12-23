@@ -491,7 +491,7 @@ extension P3World {
         let contactHertz = min(def.contactHertz, 0.25 * Float(substeps) / dt)
         let soft = P3Softness(hertz: contactHertz, zeta: def.contactDampingRatio, h: h)
         let staticSoft = P3Softness(hertz: 2 * contactHertz, zeta: def.contactDampingRatio, h: h)
-        let jointSoft = P3Softness(hertz: 2 * def.contactHertz, zeta: def.jointDampingRatio, h: h)
+        let jointSoft = P3Softness(hertz: def.jointHertz, zeta: def.jointDampingRatio, h: h)
 
         let st = states
         let sm = sims
