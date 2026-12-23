@@ -55,6 +55,25 @@ final class CaptureTreeTests: XCTestCase {
         XCTAssertEqual(copy.sublayers?.map(\.name), ["a", "b"])
     }
 
+    func testRestoringTwiceAfterReleasingTheSourceMakesIndependentTrees() throws {
+        weak var source: Layer?
+        func capture() throws -> LoomCaptureTree<Layer, String> {
+            let root = Layer("root", Layer("child"))
+            root.mask = Layer("mask")
+            source = root
+            return try XCTUnwrap(LoomCaptureTree(root, limit: nil) { $0.name })
+        }
+        let tree = try capture()
+        XCTAssertNil(source)
+        let first = tree.make { Layer($0) }
+        let second = tree.make { Layer($0) }
+        XCTAssertFalse(first === second)
+        XCTAssertFalse(first.mask === second.mask)
+        let child = try XCTUnwrap(second.sublayers?.first)
+        XCTAssertFalse(first.sublayers?.first === child)
+        XCTAssertTrue(child.superlayer === second)
+    }
+
     func testNestedStopPrecedesExclusionAndEndsEveryAncestor() throws {
         let stop = Layer("stop")
         stop.isHidden = true
