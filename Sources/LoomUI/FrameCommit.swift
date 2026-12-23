@@ -8,7 +8,7 @@ enum LoomFrameCommit {
     private static var hostWork: [() -> Void] = []
     private static var refreshesShaders = false
     private static var frameWork: [() -> Void] = []
-    private static var timedWork: [(due: CFTimeInterval, work: () -> Void)] = []
+    private static var timedWork = LoomTimedWorkQueue<() -> Void>()
     private static var retiredLayers: [CALayer] = []
     private static var frames = 0
     private static var drainScheduled = false
@@ -87,35 +87,23 @@ enum LoomFrameCommit {
             let start = animation.beginTime == 0 ? now : layer.convertTime(animation.beginTime, to: nil)
             due = max(due, start + animation.duration / Double(animation.speed))
         }
-        timedWork.append((due, work))
+        timedWork.append(work, due: due)
         return true
     }
 
     static func inNextFrame(_ work: @escaping () -> Void) -> Bool {
         guard frames > 0 else { return false }
-        let now = CACurrentMediaTime()
-        var index = timedWork.endIndex
-        while index > timedWork.startIndex, timedWork[index - 1].due > now { index -= 1 }
-        timedWork.insert((now, work), at: index)
+        timedWork.insert(work, at: CACurrentMediaTime())
         return true
     }
 
     static func runDueWork() {
         guard !timedWork.isEmpty else { return }
-        let now = CACurrentMediaTime()
-        var due: [() -> Void] = []
-        timedWork.removeAll { item in
-            guard item.due <= now else { return false }
-            due.append(item.work)
-            return true
-        }
-        for work in due { work() }
+        for work in timedWork.takeDue(at: CACurrentMediaTime()) { work() }
     }
 
     private static func scheduleTimedWork() {
-        let pending = timedWork
-        timedWork = []
-        for item in pending {
+        for item in timedWork.removeAll() {
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, item.due - CACurrentMediaTime()), execute: item.work)
         }
     }
