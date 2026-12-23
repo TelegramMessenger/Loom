@@ -30,7 +30,7 @@ extension LoomScreenResolver {
             return cached.ids
         }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideWatcher.isTemplate($0) && $0 != "components.loom" }
+        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideFileRules.isTemplate($0) && $0 != "components.loom" }
             .map { String($0.dropLast(".loom".count)) }
             .filter { catalog.isModule($0) }
             .sorted()

@@ -24,6 +24,11 @@ public enum LoomScreenOrigin: Equatable {
     }
 }
 
+protocol LoomPreludeLookup: AnyObject {
+    func refuse(_ id: String)
+    func lookup(id: String, bundled: Document, resolver: LoomScreenResolver) -> (Document, LoomScreenOrigin)?
+}
+
 extension LoomScreenResolver {
     public static func isValidScreenId(_ id: String) -> Bool { LoomScreenID.isValid(id) }
 }
@@ -97,7 +102,7 @@ public struct LoomScreenResolver {
     public var overrideTrust: LoomTrust = .user
     public var grantsAppAccess = false
     public var cache: LoomOverrideCompileCache?
-    public var userPrelude: LoomUserPrelude?
+    var preludeLookup: LoomPreludeLookup?
     public var baselineSource: ((String) -> URL?)?
 
     public var documentTrust: LoomTrust { grantsAppAccess ? .app : overrideTrust }
@@ -394,7 +399,7 @@ public struct LoomScreenResolver {
 
     public func resolve(id: String, bundled: Document) -> (Document, LoomScreenOrigin) {
         if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true {
-            userPrelude?.refuse(id)
+            preludeLookup?.refuse(id)
             return (bundled, .bundled)
         }
         guard let url = overrideURL(id: id) else {
@@ -408,7 +413,7 @@ public struct LoomScreenResolver {
                     return (candidate, .skin)
                 }
             }
-            return userPrelude?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled)
+            return preludeLookup?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled)
         }
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
