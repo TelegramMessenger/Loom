@@ -1,7 +1,6 @@
 #if DEBUG
 import Foundation
 import LoomCore
-import Security
 
 public enum DevInspectorCommand: String, CaseIterable {
     case ping, windows, record_start, record_stop, replay, step, shot, tree, screens, open, back, close, wait, click, key, type, scroll, fling, mock, stubs
@@ -105,10 +104,7 @@ public struct DevInspectorRequest {
 
 public enum DevInspectorToken {
     public static func generate() -> String {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
-            for i in bytes.indices { bytes[i] = UInt8.random(in: 0 ... 255) }
-        }
+        let bytes = (0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) }
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
