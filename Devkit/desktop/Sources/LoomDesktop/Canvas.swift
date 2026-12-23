@@ -47,6 +47,16 @@ struct Gradient {
     var stops: [(at: Double, ink: Ink)]
     var angle: Double
     var radial: (center: CGPoint, radius: CGSize)?
+
+    func cropped(from whole: Area, to part: Area) -> Gradient {
+        guard whole.rect != part.rect else { return self }
+        let radians = (angle - 90) * .pi / 180, x = cos(radians), y = sin(radians)
+        func span(_ area: Area) -> Double { abs(x) * area.width + abs(y) * area.height }
+        func start(_ area: Area) -> Double { (area.left + area.right) / 2 * x + (area.top + area.bottom) / 2 * y - span(area) / 2 }
+        var cropped = self
+        cropped.stops = stops.map { ((start(whole) + $0.at * span(whole) - start(part)) / span(part), $0.ink) }
+        return cropped
+    }
 }
 
 struct Canvas {
@@ -151,7 +161,7 @@ struct Canvas {
         }
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return }
-        if let g { gradient(g) }
+        if let g { gradient(g.cropped(from: t.area(rect), to: r)) }
         loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed,
                   Float(border * t.magnitude), borderInk.faded(alpha).packed)
     }
