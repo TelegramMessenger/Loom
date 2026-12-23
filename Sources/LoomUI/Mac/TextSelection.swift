@@ -48,7 +48,7 @@ extension TextBox {
     }
 
     func visualSpans(_ range: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
-        line.visualSpans(range, skipsTokens: truncationSource != nil)
+        line.leftToRightSpan(of: range, in: string).map { [$0] } ?? line.visualSpans(range, skipsTokens: truncationSource != nil)
     }
 
     func highlightSpans(_ range: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
