@@ -78,7 +78,7 @@ public enum LoomMenuNavigation {
     }
 
     public static func keyEquivalent(_ entries: [LoomMenuEntry], key: String) -> Int? {
-        entries.lastIndex(where: { $0.selectable && $0.key == key })
+        entries.lastIndex(where: { $0.selectable && $0.enabled && $0.key == key })
     }
 
     package struct ReturnKey {

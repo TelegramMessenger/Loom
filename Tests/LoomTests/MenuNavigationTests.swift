@@ -55,6 +55,9 @@ final class MenuNavigationTests: XCTestCase {
         XCTAssertEqual(LoomMenuNavigation.commandKey(characters: "с", fallback: "⌘C"), "⌘C")
         let entries = [LoomMenuEntry(title: "Copy", key: "⌘C"), LoomMenuEntry(title: "Copy link", key: "⌘C")]
         XCTAssertEqual(LoomMenuNavigation.keyEquivalent(entries, key: "⌘C"), 1)
+        let disabled = [entries[0], LoomMenuEntry(title: "Copy link", enabled: false, key: "⌘C")]
+        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(disabled, key: "⌘C"), 0)
+        XCTAssertNil(LoomMenuNavigation.keyEquivalent([disabled[1]], key: "⌘C"))
     }
 
     func testReturnMatchesTheFirstEnabledLeafAndNeverRepeatsAnExplicitAction() {
