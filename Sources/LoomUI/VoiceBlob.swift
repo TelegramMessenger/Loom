@@ -2,8 +2,9 @@ import AppKit
 import LoomCore
 
 @_spi(LoomBench) public enum SnapshotReplay {
-    static var time: Double?
-    static var pending: [(Double, () -> Void)] = []
+    static let queue = ReplayQueue()
+    static var time: Double? { queue.time }
+    static var now: Double { time ?? CACurrentMediaTime() }
 
     private static var savedRandom = VoiceBlobShape.random
     private static var savedClock = ScrollLayer.indicatorClock
@@ -13,28 +14,19 @@ import LoomCore
         savedRandom = VoiceBlobShape.random
         savedClock = ScrollLayer.indicatorClock
         savedSchedule = ScrollLayer.scheduleIndicatorWork
-        ScrollLayer.indicatorClock = { time ?? CACurrentMediaTime() }
-        ScrollLayer.scheduleIndicatorWork = { delay, work in
-            pending.append(((time ?? 0) + delay, work))
-        }
-        pending.removeAll()
-        time = 0
+        ScrollLayer.indicatorClock = { now }
+        ScrollLayer.scheduleIndicatorWork = { queue.schedule(after: $0, $1) }
+        queue.begin()
         VoiceBlobShape.random = LoomVoiceBlobRandom(seed: seed)
     }
 
-    public static func advance(_ now: Double) {
-        time = now
-        while let i = pending.indices.min(by: { pending[$0].0 < pending[$1].0 }), pending[i].0 <= now {
-            pending.remove(at: i).1()
-        }
-    }
+    public static func advance(_ now: Double) { queue.advance(to: now) }
 
     public static func end() {
         ScrollLayer.indicatorClock = savedClock
         ScrollLayer.scheduleIndicatorWork = savedSchedule
         VoiceBlobShape.random = savedRandom
-        time = nil
-        pending.removeAll()
+        queue.end()
     }
 }
 
@@ -118,9 +110,7 @@ final class VoiceBlobShape {
         a.fillMode = .both
         a.isRemovedOnCompletion = true
         if SnapshotReplay.time != nil {
-            SnapshotReplay.pending.append((begin + duration, { [weak self, generation] in
-                self?.cycleEnded(generation)
-            }))
+            SnapshotReplay.queue.schedule(at: begin + duration) { [weak self, generation] in self?.cycleEnded(generation) }
         } else {
             a.delegate = LoomAnimationCompletion { [weak self, generation] finished in
                 guard finished else { return }
@@ -134,7 +124,6 @@ final class VoiceBlobShape {
 }
 
 final class VoiceBlobLayer: LoomLayer {
-    static let segmentError: [(Int, CGFloat)] = [(2, 0.082), (3, 0.026), (4, 0.0104), (6, 0.0027), (8, 0.001)]
     static let bounceSettling: CFTimeInterval = {
         let a = CASpringAnimation()
         a.mass = CGFloat(LoomVoiceBlobSpring.appear.mass)
@@ -145,12 +134,9 @@ final class VoiceBlobLayer: LoomLayer {
 
     var blobs: [VoiceBlobShape] = []
     var configKey: Value = .null
-    var active = false
-    var audioLevel: CGFloat = 0
-    var level = LoomVoiceBlobLevel()
-    var springCenter: CGPoint = .zero
+    private(set) var playback = VoiceBlobPlayback()
+    var pivot = PixelPivot()
     let waves = CALayer()
-    var pending = false
 
     override func commonInit() {
         super.commonInit()
@@ -162,20 +148,13 @@ final class VoiceBlobLayer: LoomLayer {
 
     func reset() {
         for b in blobs {
-            b.stop(SnapshotReplay.time ?? CACurrentMediaTime())
+            b.stop(SnapshotReplay.now)
             b.container.removeFromSuperlayer()
         }
         waves.removeAllAnimations()
         blobs = []
         configKey = .null
-        active = false
-        pending = false
-        audioLevel = 0
-        level = LoomVoiceBlobLevel()
-    }
-
-    func presentationLevel(_ now: CFTimeInterval) -> CGFloat {
-        active ? level.current(at: now) : level.value
+        playback = VoiceBlobPlayback()
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -194,56 +173,34 @@ final class VoiceBlobLayer: LoomLayer {
             let fill = b.config.isCircle ? color : color.copy(alpha: color.alpha * b.config.opacity)
             if b.shape.fillColor != fill { b.shape.fillColor = fill }
         }
-        let now = SnapshotReplay.time ?? CACurrentMediaTime()
-        let normalized = LoomVoiceBlobLevel.normalized(s.value, max: s.maxValue)
-        if normalized != audioLevel {
-            audioLevel = normalized
-            for b in blobs { b.morph.hear(audioLevel) }
-            if active && !pending { retarget(now) }
+        let now = SnapshotReplay.now
+        if playback.hear(s.value, max: s.maxValue) {
+            for b in blobs { b.morph.hear(playback.heard) }
+            if playback.retarget(at: now) { applyLevel() }
         }
-        if s.animated != active {
+        if s.animated != playback.isActive {
             if s.animated { start(now) } else { stop(now) }
         }
     }
 
-    private func retarget(_ now: CFTimeInterval) {
-        let current = presentationLevel(now)
-        level = LoomVoiceBlobLevel(current, to: audioLevel, since: now)
-        applyLevel(now)
+    private func rest(_ blobs: [VoiceBlobShape], at level: CGFloat) {
+        for b in blobs {
+            b.shape.removeAnimation(forKey: VoiceBlobShape.levelKey)
+            let sc = b.config.scale(level)
+            b.shape.transform = CATransform3DMakeScale(sc, sc, 1)
+        }
     }
 
-    private func applyLevel(_ now: CFTimeInterval) {
-        let delta = level.target - level.value
-        let visible = blobs.filter(\.config.isVisible)
-        guard let settle = level.settling else {
-            for b in visible {
-                b.shape.removeAnimation(forKey: VoiceBlobShape.levelKey)
-                let sc = b.config.scale(level.target)
-                b.shape.transform = CATransform3DMakeScale(sc, sc, 1)
-            }
-            return
-        }
-        let amplitude = visible.map { ($0.config.maxScale - $0.config.minScale) * max(bounds.width, bounds.height) }.max() ?? 0
-        let reach = abs(delta) * amplitude
-        let segments = VoiceBlobLayer.segmentError.first { $0.1 * reach < 0.05 }?.0 ?? 8
-        let lambda = 60 * log(1 / Double(LoomVoiceBlobLevel.decay))
-        let a = lambda * settle / Double(segments)
-        let e = exp(-a)
-        let timing = CAMediaTimingFunction(controlPoints: 1.0 / 3, Float(a / (1 - e) / 3), 2.0 / 3, Float(1 - a * e / (1 - e) / 3))
-        let timings = [CAMediaTimingFunction](repeating: timing, count: segments)
-        var levels: [CGFloat] = []
-        levels.reserveCapacity(segments + 1)
-        var k: CGFloat = 1
-        for _ in 0 ... segments {
-            levels.append(level.value * k + level.target * (1 - k))
-            k *= CGFloat(e)
-        }
+    private func applyLevel() {
+        let level = playback.level, visible = blobs.filter(\.config.isVisible)
+        guard let track = VoiceBlobLevelTrack(level, configs: visible.map(\.config), size: bounds.size) else { return rest(visible, at: level.target) }
+        let timings = [CAMediaTimingFunction](repeating: track.timing.function, count: track.levels.count - 1)
         for b in visible {
             let anim = CAKeyframeAnimation(keyPath: "transform.scale")
-            anim.values = levels.map { NSNumber(value: Double(b.config.scale($0))) }
+            anim.values = track.levels.map { NSNumber(value: Double(b.config.scale($0))) }
             anim.timingFunctions = timings
             anim.calculationMode = .linear
-            anim.duration = settle
+            anim.duration = track.duration
             anim.fillMode = .both
             anim.isRemovedOnCompletion = true
             let sc = b.config.scale(level.target)
@@ -252,22 +209,11 @@ final class VoiceBlobLayer: LoomLayer {
         }
     }
 
-    private func freezeLevel(_ now: CFTimeInterval) {
-        let current = presentationLevel(now)
-        level = LoomVoiceBlobLevel(current, to: current, since: now)
-        for b in blobs where b.config.isVisible {
-            b.shape.removeAnimation(forKey: VoiceBlobShape.levelKey)
-            let sc = b.config.scale(current)
-            b.shape.transform = CATransform3DMakeScale(sc, sc, 1)
-        }
-    }
-
     private func start(_ now: CFTimeInterval) {
-        active = true
+        playback.start()
         if blobs.prefix(2).contains(where: \.config.isVisible) { spring(waves, .appear) }
-        pending = true
         if let time = SnapshotReplay.time {
-            SnapshotReplay.pending.append((time, { [weak self] in self?.flushStart() }))
+            SnapshotReplay.queue.schedule(at: time) { [weak self] in self?.flushStart() }
         } else {
             let flush = { [weak self] () -> Void in self?.flushStart() }
             if !LoomFrameCommit.inNextFrame(flush) { DispatchQueue.main.async(execute: flush) }
@@ -275,30 +221,16 @@ final class VoiceBlobLayer: LoomLayer {
     }
 
     private func flushStart() {
-        guard pending, active else { return }
-        pending = false
-        let now = SnapshotReplay.time ?? CACurrentMediaTime()
+        let now = SnapshotReplay.now
+        guard playback.flush(at: now) else { return }
         for b in blobs { b.start(now) }
-        level = LoomVoiceBlobLevel(level.value, to: audioLevel, since: now)
-        applyLevel(now)
+        applyLevel()
     }
 
     private func stop(_ now: CFTimeInterval) {
-        if pending {
-            pending = false
-            level = LoomVoiceBlobLevel(level.value, to: level.value, since: now)
-        } else {
-            freezeLevel(now)
-        }
-        active = false
+        if playback.stop(at: now) { rest(blobs.filter(\.config.isVisible), at: playback.level.value) }
         if blobs.prefix(2).contains(where: \.config.isVisible) { spring(waves, .disappear) }
         for b in blobs { b.stop(now) }
-    }
-
-    private func centered(_ s: CGFloat) -> CATransform3D {
-        var t = CATransform3DMakeTranslation(springCenter.x, springCenter.y, 0)
-        t = CATransform3DScale(t, s, s, 1)
-        return CATransform3DTranslate(t, -springCenter.x, -springCenter.y, 0)
     }
 
     private func spring(_ layer: CALayer, _ spring: LoomVoiceBlobSpring) {
@@ -309,8 +241,8 @@ final class VoiceBlobLayer: LoomLayer {
         a.duration = spring.duration ?? VoiceBlobLayer.bounceSettling
         a.initialVelocity = 0
         a.timingFunction = VoiceBlobShape.linear
-        a.fromValue = NSValue(caTransform3D: centered(spring.from))
-        a.toValue = NSValue(caTransform3D: centered(spring.to))
+        a.fromValue = NSValue(caTransform3D: CATransform3D(pivot.scaled(spring.from)))
+        a.toValue = NSValue(caTransform3D: CATransform3D(pivot.scaled(spring.to)))
         a.isRemovedOnCompletion = spring.duration == nil
         a.fillMode = .forwards
         a.speed = Float(a.duration / LoomVoiceBlobSpring.playback)
@@ -321,15 +253,15 @@ final class VoiceBlobLayer: LoomLayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let scale = max(1, contentsScale)
-        springCenter = CGPoint(x: floor(bounds.width / 2 * scale) / scale, y: floor(bounds.height / 2 * scale) / scale)
-        let now = SnapshotReplay.time ?? CACurrentMediaTime()
+        pivot = PixelPivot(size: bounds.size, scale: scale)
+        let now = SnapshotReplay.now
         waves.frame = bounds
         for b in blobs {
             b.container.contentsScale = scale
             b.shape.contentsScale = scale
             let changed = b.morph.size != bounds.size
             b.layout(bounds)
-            if changed && active && !pending { b.start(now) }
+            if changed && playback.isPlaying { b.start(now) }
         }
         CATransaction.commit()
     }
