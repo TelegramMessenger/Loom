@@ -87,10 +87,14 @@ struct StrokeDash {
 }
 
 extension VectorContent {
-    func steps(_ node: VectorNode, stroke: StrokeTrim?, dash: StrokeDash? = nil, _ visit: (VectorVerb, VectorStepPoints) -> Void) {
+    @discardableResult
+    func steps(_ node: VectorNode, stroke: StrokeTrim?, dash: StrokeDash? = nil, _ visit: (VectorVerb, VectorStepPoints) -> Void) -> Bool {
         let start = stroke?.start ?? 0, end = stroke?.end ?? 1
-        guard start < end else { return }
-        if start == 0 && end == 1 && dash == nil { return steps(node, visit) }
+        guard start < end else { return true }
+        if start == 0 && end == 1 && dash == nil {
+            steps(node, visit)
+            return true
+        }
 
         var edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)] = []
         edges.reserveCapacity(Int(node.verbCount))
@@ -174,7 +178,7 @@ extension VectorContent {
                     while position < limit {
                         let amount = min(pattern.remaining, limit - position)
                         let end = position + amount
-                        guard budget > 0, end > position else { return }
+                        guard budget > 0, end > position else { return false }
                         budget -= 1
                         if pattern.draws {
                             draw(edge, length: length, offset: offset, lower: position, upper: end, move: needsMove)
@@ -191,5 +195,6 @@ extension VectorContent {
             offset = next
             if offset > upper { break }
         }
+        return true
     }
 }

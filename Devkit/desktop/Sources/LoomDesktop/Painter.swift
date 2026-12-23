@@ -706,8 +706,13 @@ final class Painter {
         let lengths = (s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []).compactMap(\.asDouble)
         let phase = shown?.dashPhase ?? s.dash.fields?["phase"]?.asDouble ?? 0
         let dash = StrokeDash(lengths, phase: phase, scale: c.t.magnitude / inner.t.magnitude)
-        inner.trace(vector, node, stroke: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash)
-        if dash == nil {
+        let trim = shown?.pathStroke ?? StrokeTrim(s.stroke)
+        let complete = inner.trace(vector, node, stroke: trim, dash: dash)
+        if !complete {
+            loom_path_begin()
+            inner.trace(vector, node, stroke: trim)
+        }
+        if dash == nil || !complete {
             for length in lengths { loom_path_dash(Float(length * c.t.magnitude)) }
         }
         let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]

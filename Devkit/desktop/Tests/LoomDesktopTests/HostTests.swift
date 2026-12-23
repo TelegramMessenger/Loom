@@ -493,6 +493,19 @@ final class HostTests: XCTestCase {
         return commands
     }
 
+    func testPathStrokeDensePatternRequestsNativeFallback() throws {
+        let c = try LoomSVG.compile("""
+        <svg viewBox="0 0 1000 100"><path d="M0 0 H1000"/></svg>
+        """).vector.content
+        let node = try XCTUnwrap(c.nodes.first { !$0.group })
+        let dash = try XCTUnwrap(StrokeDash([0.01, 0.01], phase: 0.005, scale: 1))
+        let trim = StrokeTrim(start: 0.2, end: 0.8)
+        XCTAssertFalse(c.steps(node, stroke: trim, dash: dash) { _, _ in })
+        var xs: [Double] = []
+        XCTAssertTrue(c.steps(node, stroke: trim) { _, points in xs.append(points[0].x) })
+        XCTAssertEqual(xs, [200, 800])
+    }
+
     func testPathStrokePhaseRestartsAtContoursAndPreservesCorners() throws {
         let dash = try XCTUnwrap(StrokeDash([10, 5], phase: 3, scale: 1))
         let parts = try stroke("M0 0 H4 V16 M30 0 H50", .null, dash: dash)
