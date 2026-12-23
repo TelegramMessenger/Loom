@@ -74,8 +74,9 @@ fn measure(items: &[Record], range: Range<usize>, m: Transform) -> Rect {
             70 => {
                 let [dx, dy, blur] = floats(p, 0);
                 let content = measure(items, children, m);
-                let offset = point(Px(dx * m.sx), Px(dy * m.sy));
-                let shadow = (content + offset).dilate(Px(3. * blur * m.sx.max(m.sy)));
+                let offset = point(Px(m.sx * dx + m.kx * dy), Px(m.ky * dx + m.sy * dy));
+                let stretch = (m.sx.abs() + m.kx.abs()).max(m.ky.abs() + m.sy.abs());
+                let shadow = (content + offset).dilate(Px(3. * blur * stretch));
                 content.join(&shadow)
             }
             11 => measure(items, children, m.pre_concat(transform(p))),
