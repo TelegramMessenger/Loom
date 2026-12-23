@@ -338,6 +338,7 @@ impl Resources {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Record<'a> {
     pub op: u32,
     pub p: &'a [u8],
