@@ -3097,6 +3097,13 @@ struct Codegen {
     }
 
     private mutating func emitHostCall(_ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
+        let owner = String(name.prefix { $0 != "." })
+        let ownerIsValue = scope.lookupReference(owner) != nil || (scope.module == 0 && slots[owner] != nil)
+        if ownerIsValue, !(modules?.imports[scope.module] ?? file.imports).contains(owner) {
+            let function = String(name.dropFirst(owner.count + 1))
+            let isDeclared = userFunctions[modules?.symbol(function, module: scope.module) ?? function] != nil
+            throw Self.compileError("unknown function \(function) on \(owner)" + (isDeclared ? "; write \(function)(\(owner))" : ": a value takes only functions of the standard library, as in \(owner).upper()"), l)
+        }
         let index = try hostFunction(name, args.count, kind: .pure, l, module: scope.module)
         for a in args { try emitExpression(a, scope, &code) }
         code.append(.host(index, UInt8(clamping: args.count)))

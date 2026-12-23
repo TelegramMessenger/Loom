@@ -915,6 +915,9 @@ struct Parser {
                     next()
                     let fieldLocation = loc
                     next()
+                    guard !isSymbol("(") else {
+                        throw CompileError(message: "unknown function \(f): a value takes only functions of the standard library, as in name.upper()", line: fieldLocation.line, column: fieldLocation.column)
+                    }
                     if Parser.environmentFields.contains(f), case let .ident("env", identLocation) = e {
                         let slot = "env." + f
                         if !environmentSlots.contains(where: { $0.0 == slot }) { environmentSlots.append((slot, identLocation)) }
