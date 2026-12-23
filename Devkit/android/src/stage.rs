@@ -86,6 +86,12 @@ impl Stage {
             return;
         };
         if let Some(style) = stroke {
+            if let Some(dash) = &style.dash {
+                let Some(parts) = path.dash(dash, self.scale) else {
+                    return;
+                };
+                path = parts;
+            }
             let Some(outline) = path.stroke(&style, self.scale) else {
                 return;
             };
@@ -216,11 +222,15 @@ pub extern "C" fn loom_path_fill(color: u32, even_odd: bool) {
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
     stage(|s| {
+        let mut lengths = s.dash.clone();
+        if lengths.len() % 2 == 1 {
+            lengths.extend_from_within(..);
+        }
         let style = Stroke {
             width,
             line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
             line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
-            dash: StrokeDash::new(s.dash.clone(), 0.),
+            dash: StrokeDash::new(lengths, 0.),
             ..Default::default()
         };
         s.raster(color, FillRule::Winding, Some(style));
