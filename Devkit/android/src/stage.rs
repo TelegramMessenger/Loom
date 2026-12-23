@@ -53,6 +53,14 @@ impl Stage {
         if w == 0 || h == 0 || w > SIDE || h > SIDE || data.len() != w * h {
             return;
         }
+        let [left, top, right, floor] = self.clip();
+        if rect[0] >= right
+            || rect[1] >= floor
+            || rect[0] + rect[2] <= left
+            || rect[1] + rect[3] <= top
+        {
+            return;
+        }
         if x + w > SIDE {
             x = 0;
             y = bottom
