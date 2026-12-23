@@ -48,6 +48,7 @@ public enum LoomLiveResizeEvent {
 
 extension LoomView: LoomHitWalkHost {}
 extension LoomView: LoomScaledDocument {}
+extension LoomView: LoomSecretFieldHost {}
 
 public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, LoomHorizontalScrollConsumer {
     private var storedRuntime: LoomRuntime

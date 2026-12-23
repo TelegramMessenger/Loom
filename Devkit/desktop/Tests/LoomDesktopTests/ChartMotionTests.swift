@@ -19,6 +19,8 @@ final class ChartMotionTests: XCTestCase {
         state range = [0.0, 1.0]
         state visible = [\(names.indices.map { "\"y\($0)\"" }.joined(separator: ", "))]
         on narrow() { range = [0.0, 0.5] }
+        on widen() { range = [0.0, 1.0] }
+        on trim() { range = [0.0, 0.99995] }
         on raise() { series[1].values = [90.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0] }
         VStack(spacing: 0) {
             Chart(type: .\(type), series: series, x: days\(bound ? ", range: $range, visible: $visible" : "")\(chart)).height(250).fillWidth()
@@ -66,6 +68,65 @@ final class ChartMotionTests: XCTestCase {
         run(screen, frames: 60)
         XCTAssertEqual(try plot(screen).plane.range, 0...0.5)
         XCTAssertFalse(try chart(screen).isMoving)
+    }
+
+    func testARangeChangeBelowTheAnimationThresholdStillReachesItsTarget() throws {
+        let screen = try open()
+        _ = screen.runtime.handle("trim", [])
+        run(screen, frames: 1)
+        XCTAssertEqual(try plot(screen).plane.range, 0...0.99995)
+        XCTAssertFalse(try chart(screen).isMoving)
+    }
+
+    func testRetargetingStartsFromTheDisplayedRangeAndReducedMotionFinishesIt() throws {
+        let known = LoomStandardLibrary.reduceMotionOverride
+        defer { LoomStandardLibrary.reduceMotionOverride = known }
+        LoomStandardLibrary.reduceMotionOverride = false
+        let screen = try open()
+        _ = screen.runtime.handle("narrow", [])
+        run(screen, frames: 4)
+        let middle = try plot(screen).plane.range.upperBound
+        XCTAssertGreaterThan(middle, 0.5)
+        XCTAssertLessThan(middle, 1)
+        _ = screen.runtime.handle("widen", [])
+        run(screen, frames: 1)
+        let returning = try plot(screen).plane.range.upperBound
+        XCTAssertGreaterThan(returning, middle)
+        XCTAssertLessThan(returning, 1)
+        LoomStandardLibrary.reduceMotionOverride = true
+        run(screen, frames: 1)
+        XCTAssertEqual(try plot(screen).plane.range, 0...1)
+        XCTAssertFalse(try chart(screen).isMoving)
+    }
+
+    func testChangingOnlyTheRightAxisReplotsTheSecondSeries() throws {
+        func screen(dual: Bool) throws -> Screen {
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state dual = \(dual)
+            state series = [
+                ["id": "a", "name": "A", "color": "#34C759", "values": [0.0, 500.0, 1000.0]],
+                ["id": "b", "name": "B", "color": "#FF3B30", "values": [0.0, 100.0, 50.0]]
+            ]
+            on flip() { dual = !dual }
+            VStack { Chart(type: .line, series: series, x: [1.0, 2.0, 3.0], dualAxis: dual).height(250).fillWidth() }
+            """), title: "", size: size, state: [:])
+            screen.frame(size, scale: 2, time: 0)
+            return screen
+        }
+        for dual in [false, true] {
+            let current = try screen(dual: dual)
+            let before = try plot(current), expected = try plot(screen(dual: !dual))
+            XCTAssertEqual(before.plane.left, expected.plane.left)
+            XCTAssertNotEqual(before.plane.right, expected.plane.right)
+            XCTAssertNotEqual(before.shapes(hovered: nil).last?.path, expected.shapes(hovered: nil).last?.path)
+            _ = current.runtime.handle("flip", [])
+            run(current, frames: 1)
+            let changed = try plot(current)
+            XCTAssertEqual(changed.rightTicks, expected.rightTicks)
+            XCTAssertEqual(changed.plane.right, expected.plane.right)
+            XCTAssertEqual(changed.shapes(hovered: nil).map(\.path), expected.shapes(hovered: nil).map(\.path))
+            XCTAssertFalse(try chart(current).isMoving)
+        }
     }
 
     func testAHiddenSeriesFadesWhileTheScaleMoves() throws {

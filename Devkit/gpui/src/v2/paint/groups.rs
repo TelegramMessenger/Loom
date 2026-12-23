@@ -38,6 +38,15 @@ fn extent(area: Rect) -> (u32, u32) {
     (area.size.width.0 as u32, area.size.height.0 as u32)
 }
 
+fn shrink_to_fit((w, h): (u32, u32)) -> f32 {
+    let (w, h) = (crate::budget::padded(w), crate::budget::padded(h));
+    if dimensions(w, h).is_ok() {
+        return 1.;
+    }
+    let (w, h) = (w as f32, h as f32);
+    (MAX_GROUP_SIDE / w.max(h)).min((MAX_GROUP_PIXELS / (w * h)).sqrt())
+}
+
 fn path_bounds(item: &Record) -> Rect {
     let p = item.p;
     let margin = if word(p, 16) == 1 {
@@ -65,13 +74,6 @@ fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
     let mut total = Rect::default();
     let mut i = range.start;
     while i < range.end {
-        if let Records::List(list) = items
-            && let Some([x, y, w, h]) = list.leaf_rect(i)
-        {
-            total = total.join(&map(rect(x, y, w, h), m));
-            i += 1;
-            continue;
-        }
         let item = &items.at(i);
         let p = item.p;
         let children = i + 1..item.end;
@@ -111,6 +113,7 @@ fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v2::list::Content;
 
     #[test]
     fn a_turned_group_measures_its_shadow_where_it_is_cast() {
@@ -135,10 +138,10 @@ mod tests {
             let start = 8 + index * 4;
             quad[start..start + 4].copy_from_slice(&value.to_le_bytes());
         }
-        list.push(3, &quad, None, None, None, None).unwrap();
+        list.push(3, &quad, None, Content::Plain).unwrap();
         quad[52..56].copy_from_slice(&30f32.to_le_bytes());
         quad[68] = 255;
-        list.push(3, &quad, None, None, None, None).unwrap();
+        list.push(3, &quad, None, Content::Plain).unwrap();
         list.link(size(DevicePixels(100), DevicePixels(100)), 1.).unwrap();
 
         let inline = [list.record(0), list.record(1)];
@@ -176,6 +179,8 @@ fn apply(m: Transform, x: f32, y: f32) -> [f32; 2] {
     [m.sx * x + m.kx * y + m.tx, m.ky * x + m.sy * y + m.ty]
 }
 
+const MAX_GROUP_PIXELS: f32 = 33_000_000.;
+const MAX_GROUP_SIDE: f32 = 16_000.;
 const MAX_SHADOW_PIXELS: f32 = 8_388_608.;
 const MAX_SHADOW_SIDE: f32 = 8192.;
 /// Shadows with a smaller sigma are blurred at full size, pixel by pixel.
@@ -303,7 +308,15 @@ impl Painter<'_, '_> {
             children.start = item.split + 1;
             bounds = bounds.intersect(&measure(self.items, children.clone(), m));
         }
-        let source = cover(bounds.intersect(&map(state.clip, inverse)));
+        let mut source = cover(bounds.intersect(&map(state.clip, inverse)));
+        if item.op == 11 {
+            let fit = shrink_to_fit(extent(source));
+            if fit < 1. {
+                m = m.post_scale(fit, fit);
+                projection = projection.pre_scale(1. / fit, 1. / fit);
+                source = cover(source.map(|v| Px(v.0 * fit)));
+            }
+        }
         let dest = cover(map(source, projection).intersect(&state.clip));
         if source.is_empty() || dest.is_empty() {
             return Ok(());
@@ -680,8 +693,13 @@ impl Painter<'_, '_> {
                 let clip = state.shape(item);
                 state = state.with_content_mask(clip.bounds);
                 if clip.is_rounded() {
-                    if simple && state.shape(single).fits_inside_corners_of(&clip) {
-                        state.rounded = Some(clip);
+                    let cut = State { rounded: Some(clip), ..state };
+                    let bends_border = single.op == 3
+                        && scalar(single.p, 36) > 0.
+                        && word(single.p, 40) & 255 != 0
+                        && cut.shape(single).radii != state.shape(single).radii;
+                    if simple && !bends_border && state.shape(single).fits_inside_corners_of(&clip) {
+                        state = cut;
                     } else {
                         return self.isolate(scene, state, i);
                     }

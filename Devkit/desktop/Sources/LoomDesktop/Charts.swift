@@ -73,19 +73,19 @@ struct ChartPlot {
     var xTicks: [ChartXTick] = []
     let title: String
 
-    init(_ state: ChartState, _ scales: ChartScales, _ size: CGSize) {
-        let options = state.options, data = state.data, type = state.shownType, range = state.shownRange, motion = state.motion
+    init(_ state: ChartInteractionState, scale: CGFloat, size: CGSize) {
+        let options = state.options, data = state.data, type = state.type, viewport = state.viewport
         area = ChartHoverState.plotRect(in: CGRect(origin: .zero, size: size), header: options.header)
-        title = ChartHeaderLayout(options: options).title(data: data, range: range, type: type, pieDay: state.zoom.map { $0.data.x[$0.selectedIndex] })
-        leftTicks = scales.leftTicks
-        rightTicks = scales.rightTicks
-        plane = ChartPlane(data, type, size: area.size, scale: state.scale, range: range, left: motion.left, right: motion.right, weights: motion.weights)
+        title = ChartHeaderLayout(options: options).title(data: data, range: viewport.range, type: type, pieDay: state.pieZoom.map { $0.data.x[$0.selectedIndex] })
+        leftTicks = viewport.leftTicks
+        rightTicks = viewport.rightTicks
+        plane = ChartPlane(data, type, size: area.size, scale: scale, range: viewport.range, left: viewport.left, right: viewport.right, weights: state.motion.weights)
         guard type != .pie else {
-            slices = ChartPiePlot.slices(data: data, zoom: state.zoom, visible: state.mask, weights: motion.weights, range: range)
+            slices = state.pieSlices
             shapes = []
             return
         }
-        xTicks = ChartMath.horizontalTicks(x: data.x, plotWidth: area.width, sideInset: area.minX, xFormat: options.xFormat, stepInterval: data.stepInterval, range: range, type: type)
+        xTicks = ChartMath.horizontalTicks(x: data.x, plotWidth: area.width, sideInset: area.minX, xFormat: options.xFormat, stepInterval: data.stepInterval, range: viewport.range, type: type)
         shapes = data.isEmpty ? [] : plane.shapes(layout)
     }
 
@@ -101,38 +101,28 @@ struct ChartPlot {
 }
 
 final class ChartState {
-    private struct Aim: Equatable {
-        let height: CGFloat
-        let type: ChartType
-        let range: ClosedRange<Double>
-        let mask: [Bool]
-        let options: ChartOptions
-    }
-
-    private(set) var data = ChartData.empty
-    private(set) var type = ChartType.line
-    private(set) var options = ChartOptions()
-    private(set) var mask: [Bool] = []
-    private(set) var zoom: ChartPieZoom?
-    private(set) var motion = ChartMotion()
+    private var interaction = ChartInteractionState()
+    var data: ChartData { interaction.data }
+    var type: ChartType { interaction.chartType }
+    var options: ChartOptions { interaction.options }
+    var mask: [Bool] { interaction.visibleMask }
+    var zoom: ChartPieZoom? { interaction.pieZoom }
+    var motion: ChartMotion { interaction.motion }
     private(set) var isMoving = false
     var tooltip: CGRect?
-    var reducesMotion = false
+    var reducesMotion = false {
+        didSet { if oldValue != reducesMotion { needsAim = true } }
+    }
     var scale: CGFloat = 2
     var zoomOut = CGRect.zero
     private let cache = ChartDataCache(includeValues: true)
-    private var selection = ChartRangeSelection()
     private var givenRange = Value.null
     private var givenSeries = Value.null
-    private var pickedSeries: [String]?
     private var drag: ChartPreviewInteraction.Drag?
-    private var aim: (target: Aim, scales: ChartScales)?
-    private var height: CGFloat?
+    private var needsAim = true
     private var smallKey: ChartPreviewPlotKey<Bool>?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
-    private var pointer = ChartPointerState()
-    private var rendered = false
     private var jumps = false
     private var stepped = 0.0
     private var leaving: (state: ChartState, fade: ChartFade)?
@@ -148,62 +138,59 @@ final class ChartState {
         ChartSiblings.find(from: e, chartLayer: { $0 }, previewLayer: { $0 }, legendLayer: { $0 })
     }
 
-    var shownType: ChartType { zoom != nil ? .pie : options.style == .glassFill && type == .line ? .area : type }
-    var isZoomed: Bool { options.zoomed || zoom != nil }
-
-    var range: ClosedRange<Double> { zoom?.range ?? selection.range }
-    var shownRange: ClosedRange<Double> { motion.range ?? range }
-    private var animates: Bool { ChartInteractiveModel.animates(options, rendered: rendered, reduceMotion: reducesMotion) }
-    private var pie: ChartMotion.PieHover? {
-        shownType == .pie ? ChartMotion.PieHover(sliceCount: drawn?.plot.slices.count ?? 0, slice: pointer.pieSlice) : nil
-    }
+    var shownType: ChartType { interaction.type }
+    var isZoomed: Bool { interaction.isZoomed }
+    var range: ClosedRange<Double> { interaction.targetRange }
+    var shownRange: ClosedRange<Double> { interaction.range }
+    private var animates: Bool { interaction.animates(reduceMotion: reducesMotion) }
 
     private func sync(_ e: Element) {
         let s = e.style
         let data = cache.resolve(x: s.axisX, series: s.series), type = ChartType.parse(s.chartType), options = ChartOptions.parse(s.chartOptions)
         guard data != self.data || type != self.type || options != self.options || s.chartRange != givenRange || s.chartVisible != givenSeries else { return }
-        let previous = shownRange
-        let change = ChartInteractiveModel(data: self.data, type: self.type, options: self.options, nextData: data, nextType: type, nextOptions: options,
-                                           rendered: rendered, reduceMotion: reducesMotion, overrideIDs: &pickedSeries)
-        let previousPicture = change.reveal ? picture() : nil
+        let change = interaction.prepare(data: data, type: type, options: options, reduceMotion: reducesMotion)
+        if change.reveal { leave() }
         if change.changedData {
-            pointer.clear()
-            zoom = nil
+            _ = interaction.clearHover()
             drag = nil
-            aim = nil
             drawn = nil
+            smallKey = nil
         }
-        if change.changedData { smallKey = nil }
-        selection.configure(ChartRange.parse(s.chartRange, minRange: options.minRange), zoomed: options.zoomed, changedData: change.changedData)
-        (self.data, self.type, self.options, givenRange, givenSeries) = (data, type, options, s.chartRange, s.chartVisible)
-        mask = ChartInteractiveModel.visibility(givenSeries, overrideIDs: pickedSeries, series: data.series)
-        if let previousPicture { leaving = (previousPicture, ChartFade()) }
-        change.configureMotion(&motion, previous: previous, target: range, pie: zoom != nil)
+        (givenRange, givenSeries) = (s.chartRange, s.chartVisible)
+        interaction.configure(change, data: data, type: type, options: options, range: givenRange, visible: givenSeries)
+        needsAim = true
     }
 
     func select(_ range: ClosedRange<Double>, dragging: Bool = false) {
-        guard let change = ChartInteractiveModel.applyInteractiveRange(range, target: self.range, motion: &motion, pieZoom: &zoom, selection: &selection, dragging: dragging,
-                                                                       type: shownType, rendered: rendered, options: options, reduceMotion: reducesMotion) else { return }
+        guard let change = interaction.select(range, dragging: dragging, reduceMotion: reducesMotion) else { return }
+        if change.clearHover { _ = interaction.clearHover() }
         jumps = !change.animate
-        aim = nil
+        needsAim = true
     }
 
     func select(_ series: [String]) {
-        mask = ChartInteractiveModel.applyInteractiveVisible(series, overrideIDs: &pickedSeries, series: data.series)
+        interaction.pick(series)
+        needsAim = true
     }
 
     func show(_ zoom: ChartPieZoom?) {
-        pointer.clear()
-        motion.clearRange()
-        self.zoom = zoom
+        if let zoom {
+            interaction.openPie(zoom)
+        } else {
+            _ = interaction.clearHover()
+            interaction.closePie()
+        }
+        needsAim = true
         drawn = nil
         smallKey = nil
     }
 
     private func picture() -> ChartState {
         let picture = ChartState()
-        (picture.data, picture.type, picture.options, picture.mask, picture.zoom, picture.motion) = (data, type, options, mask, zoom, motion)
-        (picture.selection, picture.aim, picture.height, picture.drawn, picture.rendered) = (selection, aim, height, drawn, rendered)
+        picture.interaction = interaction
+        _ = picture.interaction.clearHover()
+        picture.needsAim = needsAim
+        picture.drawn = drawn
         return picture
     }
 
@@ -218,48 +205,43 @@ final class ChartState {
     }
 
     func plot(_ size: CGSize) -> ChartPlot {
-        let scales = aim(ChartHoverState.plotRect(in: CGRect(origin: .zero, size: size), header: options.header).height)
+        aim(ChartHoverState.plotRect(in: CGRect(origin: .zero, size: size), header: options.header).height)
         let key = ChartPlot.Key(size: size, scale: scale, type: shownType, range: shownRange, weights: motion.weights, left: motion.left, right: motion.right, mask: mask, options: options)
         if let drawn, drawn.key == key { return drawn.plot }
-        let plot = ChartPlot(self, scales, size)
+        if shownType == .pie { _ = interaction.cutPie() } else { interaction.dropPie() }
+        let plot = ChartPlot(interaction, scale: scale, size: size)
         drawn = (key, plot)
-        rendered = true
-        if let pie { motion.fitPie(to: pie) }
+        interaction.markRendered()
         return plot
     }
 
-    private func aim(_ height: CGFloat) -> ChartScales {
-        let target = Aim(height: height, type: shownType, range: range, mask: mask, options: options)
-        if let aim, aim.target == target { return aim.scales }
-        motion.aimWeights(visible: mask)
-        let scales = ChartScales(data: data, type: target.type, options: options, visible: mask, weights: motion.targetWeights, range: range, plotHeight: height)
-        motion.aimScales(left: scales.left.range, right: scales.right?.range)
-        if jumps || !animates || self.height != height { motion.settle() }
-        (jumps, self.height) = (false, height)
-        aim = (target, scales)
-        return scales
+    private func aim(_ height: CGFloat) {
+        guard needsAim || interaction.scaleHeight != height else { return }
+        let animate = !jumps && interaction.scaleHeight == height && animates
+        _ = interaction.aim(plotHeight: height, animate: animate)
+        jumps = false
+        needsAim = false
     }
 
     func frame(_ size: CGSize, at time: Double) -> ChartPlot {
         _ = plot(size)
-        if isMoving { motion.advance(by: time - stepped, toward: range, pie: pie) }
+        if isMoving { interaction.advance(by: time - stepped) }
         stepped = time
         return plot(size)
     }
 
     @discardableResult
     func hover(at point: CGPoint?, in plot: ChartPlot) -> Int? {
-        pointer.move(at: point, plotRect: plot.area, type: plot.plane.type, data: plot.plane.data, options: options, pieSlices: plot.slices,
-                     presentedRange: nil, effectiveRange: plot.plane.range)
-        if !animates { motion.settle(pie: pie) }
-        isMoving = motion.isMoving(toward: range, pie: pie)
-        return plot.plane.type == .pie ? pointer.pieSlice : pointer.index
+        _ = interaction.hover(at: point, plotRect: plot.area, presentedRange: plot.plane.range)
+        if !animates { interaction.settle() }
+        isMoving = interaction.isMoving
+        return plot.plane.type == .pie ? interaction.pointer.pieSlice : interaction.pointer.index
     }
 
     func click(at point: CGPoint, in size: CGSize) -> ChartClick {
         ChartPointerState.click(at: point, zoomOutButton: zoomOut, options: options, showsPie: zoom != nil, tooltipFrame: tooltip, data: data, type: shownType) { refreshes in
             if refreshes { hover(at: point, in: plot(size)) }
-            return pointer.index
+            return interaction.pointer.index
         }
     }
 

@@ -24,3 +24,27 @@ fn compressed_sounds_decode_to_the_same_tone() {
 fn a_video_without_sound_is_no_sound() {
     assert!(decode_sound(&fs::read("fixtures/sample.mp4").unwrap()).is_none());
 }
+
+#[test]
+fn a_wave_with_more_than_two_sides_or_double_precision_is_mixed_down() {
+    let wave = |kind: u16, channels: u16, sample: &[u8]| {
+        let (block, bits) = (channels * sample.len() as u16, sample.len() as u16 * 8);
+        let data = sample.repeat(usize::from(channels) * 4800);
+        let mut wave = b"RIFF".to_vec();
+        wave.extend((data.len() as u32 + 36).to_le_bytes());
+        wave.extend(b"WAVEfmt \x10\0\0\0");
+        wave.extend([kind, channels].map(u16::to_le_bytes).as_flattened());
+        wave.extend([SOUND_RATE, SOUND_RATE * u32::from(block)].map(u32::to_le_bytes).as_flattened());
+        wave.extend([block, bits].map(u16::to_le_bytes).as_flattened());
+        wave.extend(b"data");
+        wave.extend((data.len() as u32).to_le_bytes());
+        wave.extend(data);
+        wave
+    };
+    let (whole, double) = (8192i16.to_le_bytes(), 0.25f64.to_le_bytes());
+    for (kind, channels, sample) in [(1, 4, &whole[..]), (1, 6, &whole), (1, 6, &[0, 0, 32]), (3, 2, &double)] {
+        let samples = decode_sound(&wave(kind, channels, sample)).unwrap_or_else(|| panic!("{channels} sides of {} bytes", sample.len()));
+        assert_eq!(samples.len(), 9600);
+        assert!(samples.iter().all(|sample| (0.1..0.8).contains(sample)), "{channels} {:?}", &samples[..2]);
+    }
+}

@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import LoomAssetWire
 import LoomServiceSandbox
 
@@ -62,21 +61,6 @@ public final class LoomCMSVerifier: NSObject, NSXPCListenerDelegate, LoomCMSVeri
     }
 
     public static func verifySignature(_ signature: Data, digest: Data, certificate: Data) -> Bool {
-        guard LoomCMSVerifierInterface.acceptable(signature, digest: digest, certificate: certificate) else { return false }
-        var decoder: CMSDecoder?
-        guard CMSDecoderCreate(&decoder) == errSecSuccess, let decoder,
-              CMSDecoderUpdateMessage(decoder, Array(signature), signature.count) == errSecSuccess,
-              CMSDecoderFinalizeMessage(decoder) == errSecSuccess else { return false }
-        var count = 0
-        var content: CFData?
-        var signer: SecCertificate?
-        var trust: SecTrust?
-        var status = CMSSignerStatus.unsigned
-        return CMSDecoderGetNumSigners(decoder, &count) == errSecSuccess && count == 1 &&
-            CMSDecoderCopyContent(decoder, &content) == errSecSuccess && (content as Data?) == digest &&
-            CMSDecoderCopySignerStatus(decoder, 0, SecPolicyCreateBasicX509(), false, &status, &trust, nil) == errSecSuccess &&
-            status == .valid &&
-            CMSDecoderCopySignerCert(decoder, 0, &signer) == errSecSuccess &&
-            signer.map { SecCertificateCopyData($0) as Data } == certificate
+        LoomCMSSignature.verify(signature, digest: digest, certificate: certificate)
     }
 }

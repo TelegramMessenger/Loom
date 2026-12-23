@@ -33,6 +33,9 @@ try {
     $owned = New-Object System.Windows.Automation.PropertyCondition($element::ProcessIdProperty, $process.Id)
     $window = Wait-For { $element::RootElement.FindFirst('Children', $owned) } 'the window'
     $null = Wait-For { Get-State } 'the screen'
+    if ([Environment]::OSVersion.Version.Build -ge 26100 -and (Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id) AND Name = 'conhost.exe'")) {
+        throw 'a console opens next to the window'
+    }
     foreach ($node in Get-Node) { "$($node.Current.ControlType.ProgrammaticName) '$($node.Current.Name)' $($node.Current.BoundingRectangle)" }
     if (Get-Node | Where-Object { $_.Current.Name -like '*Nothing here*' }) { throw 'a view with the role none is exposed' }
     $line = (Wait-For { Find-Node $types::Text 'Read the rules' } 'the rules text').Current.BoundingRectangle

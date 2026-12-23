@@ -790,6 +790,36 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(half.frame.height, 60 - 40 * eased(0.5), accuracy: 1e-6)
     }
 
+    func testAPictureIsAskedForInItsLastSizeWhileItsViewResizes() throws {
+        let stage = try Stage(Self.turns + """
+        ZStack(alignment: .topLeading) {
+            Image("image").padding(h: 6, v: 2).frame(width: on ? 160 : 40, height: 40).id("box")
+            Media("media").padding(4).frame(width: 60, height: on ? 30 : 90)
+        }.fillWidth().fillHeight()
+        """)
+        var asked: [String: CGSize] = [:]
+        stage.painter.images.host = { name, size in
+            asked[name] = size
+            return HostPicture(id: 0)
+        }
+        func sizes(_ draw: () throws -> Void) rethrows -> [String: CGSize] {
+            asked = [:]
+            try draw()
+            return asked
+        }
+        for _ in 0..<2 {
+            let start = stage.painter.time + 1, before = sizes { stage.draw(start) }
+            XCTAssertEqual(before.count, 2)
+            let during = try [sizes { try stage.run("turn", start + 1) }] + [0.25, 0.5, 0.9].map { step in try sizes { try stage.paint(start + 1 + step) } }
+            let width = try stage.paint(start + 1.95).look.frame.width
+            XCTAssertTrue(width > 40 && width < 160)
+            let last = sizes { stage.draw(start + 3) }
+            XCTAssertNotEqual(before["image"], last["image"])
+            XCTAssertNotEqual(before["media"], last["media"])
+            for step in during { XCTAssertEqual(step, last) }
+        }
+    }
+
     func testAViewWithAMaskIsDrawnWhileAnUpdateMovesAnother() throws {
         let stage = try Stage(Self.turns + """
         ZStack(alignment: .topLeading) {

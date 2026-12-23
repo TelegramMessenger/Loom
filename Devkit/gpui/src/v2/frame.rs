@@ -1,5 +1,5 @@
 use super::*;
-use list::{List, Run};
+use list::{Content, List, Run};
 use gpui::{
     AtlasKey, AtlasTile, CornerCurve, FontId, GlyphId, Hsla, ImageId, Pixels, PlatformAtlas,
     RenderGlyphParams, RenderImageParams, rgba,
@@ -143,7 +143,7 @@ impl Drop for Texture {
 }
 
 thread_local! {
-    static NEXT_IMAGE: Cell<usize> = const { Cell::new(0) };
+    static NEXT_TILE: Cell<usize> = const { Cell::new(0) };
     static TIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -186,7 +186,7 @@ impl Texture {
         kept: Option<Kept>,
     ) -> Result<Rc<Self>> {
         let key = AtlasKey::Image(RenderImageParams {
-            image_id: ImageId(NEXT_IMAGE.replace(NEXT_IMAGE.get() + 1)),
+            image_id: ImageId(NEXT_TILE.replace(NEXT_TILE.get() + 1)),
             frame_index: 0,
         });
         let atlas = renderer.sprite_atlas().clone();
@@ -237,13 +237,13 @@ impl Texture {
         with_tight(bgra, stride, x, y, |bytes| Self::upload(renderer, size, bytes, kept))
     }
 
-    fn coverage(renderer: &MetalRenderer, id: u64, w: u32, h: u32, mask: &[u8]) -> Result<Rc<Self>> {
+    fn coverage(renderer: &MetalRenderer, w: u32, h: u32, mask: &[u8]) -> Result<Rc<Self>> {
         let size = dimensions(w, h)?;
         let len = w as usize * h as usize;
         ensure!(mask.len() == len.next_multiple_of(4), "invalid glyph size");
         let key = AtlasKey::Glyph(RenderGlyphParams {
-            font_id: FontId((id >> 32) as usize),
-            glyph_id: GlyphId(id as u32),
+            font_id: FontId(NEXT_TILE.replace(NEXT_TILE.get() + 1)),
+            glyph_id: GlyphId(0),
             font_size: Pixels::ZERO,
             subpixel_variant: Default::default(),
             scale_factor: 1.,
@@ -487,7 +487,7 @@ pub(super) fn read(
         };
         ensure!(pixels.len() == len - fields, "invalid pixel count");
         let (p, curve) = split_corner_curve(op, p)?;
-        let (mut image, mut path, mut text) = (None, None, None);
+        let mut content = Content::Plain;
         match (op, p.len()) {
             (KEEP, 16) => {
                 ensure!(list.sequence == wide(p, 0), "kept records of another frame");
@@ -512,14 +512,19 @@ pub(super) fn read(
             }
             (5, 68) => {
                 check_floats(&p[16..])?;
-                image = changes.images.lookup(&resources.images, p)?;
+                if let Some(image) = changes.images.lookup(&resources.images, p)? {
+                    content = Content::Image(image);
+                }
             }
             (6, len) if len >= 60 && len == 60 + 4 * word(p, 56) as usize => {
-                path = Some(changes.paths.lookup(&resources.paths, p)?);
+                content = Content::Path {
+                    commands: changes.paths.lookup(&resources.paths, p)?,
+                    local: None,
+                };
             }
             (21, 44) => {
                 check_floats(&p[16..])?;
-                text = Some(changes.texts.lookup(&resources.texts, p)?);
+                content = Content::Text(changes.texts.lookup(&resources.texts, p)?);
             }
             (69, 68) => {
                 check_floats(&p[..52])?;
@@ -566,7 +571,7 @@ pub(super) fn read(
                     if op == 22 {
                         Texture::bgra(renderer, w, h, w as usize * 4, pixels)
                     } else {
-                        Texture::coverage(renderer, wide(p, 0), w, h, pixels)
+                        Texture::coverage(renderer, w, h, pixels)
                     }
                 })?;
                 continue;
@@ -616,7 +621,7 @@ pub(super) fn read(
             }
             _ => bail!("invalid opcode {op} or record size {len}"),
         }
-        next.push(op, raw, curve, image, path, text)?;
+        next.push(op, raw, curve, content)?;
     }
     Ok(runs)
 }

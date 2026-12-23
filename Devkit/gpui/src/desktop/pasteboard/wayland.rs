@@ -1,6 +1,10 @@
 use super::{Changes, Clipboard};
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::LazyLock,
+};
 
-const OWN: &str = "application/x-loom-pasteboard";
+static OWN: LazyLock<String> = LazyLock::new(|| format!("application/x-loom-pasteboard-{:016x}", RandomState::new().hash_one(())));
 
 macro_rules! data_control {
     ($name:ident, $protocol:path, $manager_file:ident::$manager:ident, $device_file:ident::$device:ident, $source_file:ident::$source:ident, $offer_file:ident::$offer:ident) => {
@@ -60,7 +64,7 @@ macro_rules! data_control {
                 fn select(&self, offer: Option<$offer>) {
                     let found = formats(offer.as_ref());
                     let mut selection = locked(&self.selection);
-                    if found.iter().any(|format| format == OWN) {
+                    if found.iter().any(|format| *format == *OWN) {
                         return offer.iter().for_each($offer::destroy);
                     }
                     let old = mem::replace(&mut selection.foreign, offer);
@@ -165,7 +169,7 @@ macro_rules! data_control {
                     selection.own = (!contents.is_empty()).then(|| {
                         let formats: Vec<_> = contents.iter().map(|(format, _)| format.clone()).collect();
                         let source = self.manager.create_data_source(&self.queue, contents);
-                        formats.into_iter().chain([OWN.into()]).for_each(|format| source.offer(format));
+                        formats.into_iter().chain([OWN.clone()]).for_each(|format| source.offer(format));
                         source
                     });
                     self.device.set_selection(selection.own.as_ref());
@@ -212,4 +216,77 @@ data_control!(
 pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
     let connection = wayland_client::Connection::connect_to_env().ok()?;
     ext::connect(&connection, changes).or_else(|| wlr::connect(&connection, changes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use safer_ffi::prelude::char_p;
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+        thread,
+    };
+
+    const DEVICE_OFFER: u32 = 0xff00_0000;
+
+    fn text(text: &str) -> Vec<u8> {
+        let mut bytes = (text.len() as u32 + 1).to_ne_bytes().to_vec();
+        bytes.extend(text.as_bytes());
+        bytes.resize(4 + (text.len() + 4) / 4 * 4, 0);
+        bytes
+    }
+
+    fn event(object: u32, opcode: u32, arguments: &[u8]) -> Vec<u8> {
+        [&object.to_ne_bytes()[..], &((arguments.len() as u32 + 8) << 16 | opcode).to_ne_bytes(), arguments].concat()
+    }
+
+    fn compositor(mut client: UnixStream, offered: &[&str]) {
+        let (mut registry, mut binds) = (0, 0);
+        let mut header = [0; 8];
+        while client.read_exact(&mut header).is_ok() {
+            let [object, code] = [0, 4].map(|at| u32::from_ne_bytes(header[at..at + 4].try_into().unwrap()));
+            let mut body = vec![0; (code >> 16) as usize - 8];
+            client.read_exact(&mut body).unwrap();
+            let created = || u32::from_ne_bytes(body[..4].try_into().unwrap());
+            let answer = match (object, code & 0xffff) {
+                (1, 0) => event(created(), 0, &0u32.to_ne_bytes()),
+                (1, 1) => {
+                    registry = created();
+                    let global = |name: u32, interface| event(registry, 0, &[&name.to_ne_bytes()[..], &text(interface), &1u32.to_ne_bytes()].concat());
+                    [global(1, "wl_seat"), global(2, "ext_data_control_manager_v1")].concat()
+                }
+                (object, 0) if object == registry => {
+                    binds += 1;
+                    Vec::new()
+                }
+                (_, 1) if binds == 2 => {
+                    let device = created();
+                    let offer = DEVICE_OFFER.to_ne_bytes();
+                    let formats = offered.iter().flat_map(|format| event(DEVICE_OFFER, 0, &text(format)));
+                    [event(device, 0, &offer), formats.collect(), event(device, 1, &offer)].concat()
+                }
+                _ => Vec::new(),
+            };
+            if client.write_all(&answer).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn found<const N: usize>(offered: [&'static str; N]) -> Vec<String> {
+        extern "C" fn changed(_: char_p::Raw) {}
+        let (client, server) = UnixStream::pair().unwrap();
+        thread::spawn(move || compositor(server, &offered));
+        let connection = wayland_client::Connection::from_socket(client).unwrap();
+        ext::connect(&connection, Changes(changed)).unwrap().formats()
+    }
+
+    #[test]
+    fn a_copy_from_another_loom_program_is_seen() {
+        assert_eq!(found(["text/plain"]), ["text/plain"]);
+        assert!(found(["text/plain", OWN.as_str()]).is_empty());
+        let other = ["text/plain", "application/x-loom-pasteboard"];
+        assert_eq!(found(other), other);
+    }
 }

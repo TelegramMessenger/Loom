@@ -353,6 +353,7 @@ bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
 bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull description);
 void loom_taskbar_flash(uint32_t times);
+void loom_window_observe(void (*_Nonnull changed)(uint64_t window), void (*_Nonnull ending)(void));
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 bool loom_workspace_open(const char *_Nonnull path);
@@ -362,6 +363,8 @@ bool loom_workspace_recycle(uint32_t id, const char *_Nonnull paths, void (*_Non
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
+void loom_keyboard_observe(void (*_Nonnull changed)(void));
+void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
 void loom_displays_observe(void (*_Nonnull changed)(void));
 void loom_displays_list(void (*_Nonnull display)(const char *_Nonnull path, LoomDisplay display));
 bool loom_dialog_show(uint32_t id, bool save, uint64_t owner, uint32_t options, const char *_Nonnull title, const char *_Nonnull button,

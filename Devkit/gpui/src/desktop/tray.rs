@@ -39,6 +39,16 @@ struct Row {
     enabled: bool,
 }
 
+impl Row {
+    fn number(&self) -> i32 {
+        self.id << 1 | i32::from(self.checked)
+    }
+}
+
+fn published_id(number: i32) -> i32 {
+    number >> 1
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Content {
     id: String,
@@ -89,7 +99,7 @@ fn replace_str(dst: &mut String, src: &str) -> bool {
 
 impl Content {
     fn children(&self, parent: i32) -> impl Iterator<Item = &Row> {
-        self.rows.iter().filter(move |row| row.parent == parent)
+        self.rows.iter().filter(move |row| row.parent == published_id(parent))
     }
 
     fn properties(&self, id: i32) -> Option<Properties> {
@@ -100,7 +110,7 @@ impl Content {
             }
         };
         if id != 0 {
-            let row = self.rows.iter().find(|row| row.id == id)?;
+            let row = self.rows.iter().find(|row| row.number() == id)?;
             match &row.label {
                 None => insert("type", owned("separator")),
                 Some(label) => {
@@ -122,7 +132,7 @@ impl Content {
     fn layout(&self, parent: i32, depth: i32) -> Option<(i32, Properties, Vec<OwnedValue>)> {
         let own = self.properties(parent)?;
         let children = self.children(parent).filter(|_| depth != 0).filter_map(|row| {
-            let (id, properties, children) = self.layout(row.id, depth.saturating_sub(1).max(-1))?;
+            let (id, properties, children) = self.layout(row.number(), depth.saturating_sub(1).max(-1))?;
             let children: Vec<Value<'_>> = children.into_iter().map(Value::from).collect();
             Value::from(StructureBuilder::new().add_field(id).add_field(properties).add_field(children).build().ok()?).try_into().ok()
         });
@@ -242,7 +252,7 @@ impl Menu {
 
     fn get_group_properties(&self, ids: Vec<i32>, _property_names: Vec<String>) -> Vec<(i32, Properties)> {
         shown(|c| {
-            let ids = if ids.is_empty() { std::iter::once(0).chain(c.rows.iter().map(|row| row.id)).collect() } else { ids };
+            let ids = if ids.is_empty() { std::iter::once(0).chain(c.rows.iter().map(Row::number)).collect() } else { ids };
             ids.into_iter().take(COUNT_LIMIT + 1).filter_map(|id| Some((id, c.properties(id)?))).collect()
         })
         .unwrap_or_default()
@@ -254,7 +264,7 @@ impl Menu {
 
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
         if event_id == "clicked" {
-            send(PICKED, id);
+            send(PICKED, published_id(id));
         }
     }
 
@@ -262,7 +272,7 @@ impl Menu {
     fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
         for (id, name, _, _) in events.into_iter().take(COUNT_LIMIT) {
             if name == "clicked" {
-                send(PICKED, id);
+                send(PICKED, published_id(id));
             }
         }
         Vec::new()
@@ -439,15 +449,28 @@ mod tests {
     }
 
     #[test]
-    fn rows_have_the_ids_they_were_published_with() {
+    fn rows_are_found_by_their_numbers() {
         assert_eq!(names(0).unwrap(), ["children-display"]);
-        assert_eq!(names(7).unwrap(), ["enabled", "label", "toggle-state", "toggle-type"]);
-        assert_eq!(names(8).unwrap(), ["type"]);
-        assert_eq!(names(9).unwrap(), ["children-display", "enabled", "label"]);
-        assert_eq!(names(12).unwrap(), ["enabled", "label"]);
-        for id in [1, 10, -1, i32::MIN, i32::MAX] {
+        assert_eq!(names(15).unwrap(), ["enabled", "label", "toggle-state", "toggle-type"]);
+        assert_eq!(names(16).unwrap(), ["type"]);
+        assert_eq!(names(18).unwrap(), ["children-display", "enabled", "label"]);
+        assert_eq!(names(24).unwrap(), ["enabled", "label"]);
+        for id in [1, 7, 14, -1, i32::MIN, i32::MAX] {
             assert_eq!(names(id), None);
         }
+    }
+
+    #[test]
+    fn a_row_gets_a_new_number_when_its_check_mark_changes() {
+        let numbers = |checked: bool| {
+            let content = Content { rows: vec![row(7, 0, Some("Mute"), checked), row(8, 7, Some("1 hour"), false), row(9, 0, Some("Quit"), false)], ..Content::default() };
+            let (_, _, children) = content.layout(0, -1).unwrap();
+            children.into_iter().map(|child| <(i32, Properties, Vec<OwnedValue>)>::try_from(child).unwrap()).map(|(id, _, children)| (id, children.len())).collect::<Vec<_>>()
+        };
+        let (off, on) = (numbers(false), numbers(true));
+        assert_ne!(off[0].0, on[0].0);
+        assert_eq!((off[0].1, on[0].1, off[1]), (1, 1, on[1]));
+        assert_eq!([off[0].0, on[0].0, off[1].0].map(published_id), [7, 7, 9]);
     }
 
     #[test]
@@ -461,7 +484,7 @@ mod tests {
         assert_eq!(nested(0, 2).unwrap(), [0, 0, 1]);
         assert_eq!(nested(0, 1).unwrap(), [0, 0, 0]);
         assert!(nested(0, 0).unwrap().is_empty());
-        assert_eq!(nested(9, -1).unwrap(), [0]);
+        assert_eq!(nested(18, -1).unwrap(), [0]);
         assert_eq!(nested(1, -1), None);
     }
 
