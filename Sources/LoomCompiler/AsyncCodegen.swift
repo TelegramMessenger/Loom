@@ -503,7 +503,13 @@ extension Codegen {
                     ops += try compileLowered(pre + [.ifElse(pc, thenStmts, elseStmts)], scope, tail, ctx)
                     return ops
                 }
-                if !needsCPS(thenStmts) && !needsCPS(elseStmts) {
+                if let folded = try foldedBranch(cond, thenStmts, elseStmts, scope) {
+                    var branchCtx = ctx
+                    let leaves = needsCPS(folded)
+                    branchCtx.nextAction = leaves ? try compileTail(tail, scope, ctx) : -1
+                    ops += try compileCPSRaw(folded[...], Scope(parent: scope), branchCtx)
+                    if leaves { return ops }
+                } else if !needsCPS(thenStmts) && !needsCPS(elseStmts) {
                     var inlineCtx = ctx
                     inlineCtx.nextAction = -1
                     let tOps = try compileCPSRaw(thenStmts[...], Scope(parent: scope), inlineCtx)
