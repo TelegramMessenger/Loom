@@ -22,8 +22,7 @@ final class StepSliderBox {
 
 extension TextSystem {
     func stepSliderBox(_ e: Element) -> StepSliderBox {
-        let read = LoomStepOption.read(e.style.steps)
-        let key = StepSliderBox.Key(titles: read.titled ? read.options.map(\.title) : [], markers: LoomStepOption.markers(e.style.markers))
+        let key = StepSliderBox.Key(titles: e.style.stepsTitled ? LoomStepOption.read(e.style.steps).map(\.title) : [], markers: LoomStepOption.markers(e.style.markers))
         if let b = e.textLayout as? StepSliderBox, b.key == key { return b }
         func text(_ string: String, size: CGFloat) -> TextBox {
             box(for: TextKey(text: string, font: FontSpec(size: size), lineLimit: 1, align: .start, strike: false, underline: false))
@@ -92,14 +91,15 @@ final class StepSliderLayer: LoomLayer {
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
-        let read = LoomStepOption.read(e.style.steps)
+        let nextOptions = LoomStepOption.read(e.style.steps)
+        let nextTitled = e.style.stepsTitled
         let nextColors = (accent: theme.color(nil, default: "accent"), gray: theme.color(nil, default: "secondary"), text: theme.color(nil, default: "text"), card: theme.color(nil, default: "card"), border: theme.color(nil, default: "separator"))
         let nextBox = e.textLayout as? StepSliderBox
         let nextMirrored = e.style.flipsForRightToLeft
-        let changed = read.options != options || read.titled != titled || insets != e.style.padding || box !== nextBox || !sameColors(nextColors) || nextMirrored != mirrored
+        let changed = nextOptions != options || nextTitled != titled || insets != e.style.padding || box !== nextBox || !sameColors(nextColors) || nextMirrored != mirrored
         mirrored = nextMirrored
-        options = read.options
-        titled = read.titled
+        options = nextOptions
+        titled = nextTitled
         insets = e.style.padding
         box = nextBox
         colors = nextColors
@@ -144,9 +144,9 @@ final class StepSliderLayer: LoomLayer {
         grayLine.backgroundColor = colors.gray
         grayLine.position = CGPoint(x: g.lineEnd, y: g.lineY)
         thumb.borderColor = colors.border
-        sync(&squares, g.count)
-        sync(&dots, g.count)
-        for i in 0..<g.count {
+        sync(&squares, g.marks.count)
+        sync(&dots, g.marks.count)
+        for i in g.marks {
             squares[i].backgroundColor = colors.card
             squares[i].frame = g.squareRect(i)
             dots[i].frame = g.dotRect(i)

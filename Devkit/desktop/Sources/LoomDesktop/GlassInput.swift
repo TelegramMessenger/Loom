@@ -37,7 +37,7 @@ extension Screen {
 
     func liftStep(_ e: Element) {
         guard painter.glass.enabled, e.kind == .stepSlider, !e.style.disabled, !e.style.vertical else { return }
-        lens(e).lift(true, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
+        lens(e).lift(true, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
         stepping = e
     }
 
@@ -77,7 +77,7 @@ extension Screen {
         }
         if let e = stepping {
             stepping = nil
-            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
+            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
         }
         return releaseToggle(p, modifiers: modifiers)
     }
@@ -89,7 +89,7 @@ extension Screen {
         }
         if let e = segmenting { painter.glassControl(e)?.cancel() }
         if let e = stepping {
-            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
+            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
         }
         if painter.toggleDrag?.motion.isDragged == true { painter.pressed = nil }
         let dropped = dropToggle()

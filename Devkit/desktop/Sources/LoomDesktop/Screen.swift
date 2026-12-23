@@ -1502,7 +1502,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if e.kind == .stepSlider {
-            painter.stepChoice = StepChoice(element: e, position: painter.track(e).position(at: local.x), reported: reportedStep(e), host: hostStep(e))
+            painter.stepChoice = StepChoice(element: e, position: painter.track(e).position(atX: local.x), reported: reportedStep(e), host: hostStep(e))
             return loom_host_redraw()
         }
         let s = e.style, f = fraction(e, at: local), value = s.minValue + f * (s.maxValue - s.minValue)
@@ -3007,11 +3007,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return choice.reported
     }
 
-    private func hostStep(_ e: Element) -> Int { StepOption.index(currentValue(e.style), of: e.style.stepCount) }
+    private func hostStep(_ e: Element) -> Int { LoomStepSliderGeometry.index(of: currentValue(e.style), count: e.style.stepCount) }
 
     func shownStep(_ e: Element) -> Int {
         guard let choice = painter.stepChoice, choice.element === e else { return hostStep(e) }
-        return StepOption.index(Double(choice.position), of: e.style.stepCount)
+        return LoomStepSliderGeometry.index(of: Double(choice.position), count: e.style.stepCount)
     }
 
     private func settle(_ e: Element) {
@@ -3021,7 +3021,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func choose(_ step: Double, in e: Element, until: Double?) {
         guard e.style.stepCount > 0 else { return }
-        let index = StepOption.index(step, of: e.style.stepCount), old = reportedStep(e)
+        let index = LoomStepSliderGeometry.index(of: step, count: e.style.stepCount), old = reportedStep(e)
         painter.stepChoice = StepChoice(element: e, position: CGFloat(index), reported: index, host: hostStep(e), until: until)
         if index != old { change(e, .int(index)) }
     }

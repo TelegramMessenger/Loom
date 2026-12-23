@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 struct LoomStepSliderLabels: Equatable {
     enum Titles { case none, caption, steps }

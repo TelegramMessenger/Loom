@@ -721,7 +721,7 @@ final class GlassTests: XCTestCase {
         time = 0.5
         draw(screen, size)
         XCTAssertEqual(try lens().midX, 200, accuracy: 2)
-        XCTAssertGreaterThanOrEqual(try lens().width, Painter.liftedStepThumb.width)
+        XCTAssertGreaterThanOrEqual(try lens().width, LoomStepSliderGeometry.liftedThumbSize.width)
         screen.move(CGPoint(x: 300, y: 47), held: true)
         draw(screen, size)
         XCTAssertEqual(try lens().midX, 300, accuracy: 2)
