@@ -10,8 +10,9 @@ fn head(kind: u32, count: usize) -> Word {
     ((count as u32) << 2 | kind).to_le_bytes()
 }
 
-fn pack(frame: &[Word], before: Option<&[Word]>, limit: usize) -> Option<Box<[Word]>> {
+fn pack(frame: &[Word], before: Option<&[Word]>, limit: usize) -> Option<(Box<[Word]>, bool)> {
     let mut packed = Vec::new();
+    let mut has_keep = false;
     let (mut at, mut copied) = (0, 0);
     while at < frame.len() && packed.len() + at - copied < limit {
         let rest = &frame[at..];
@@ -25,6 +26,7 @@ fn pack(frame: &[Word], before: Option<&[Word]>, limit: usize) -> Option<Box<[Wo
         };
         let equal = || rest.iter().take_while(|&&word| word == rest[0]).count();
         let (kind, count) = if kept > 1 {
+            has_keep = true;
             (KEEP, kept)
         } else {
             (FILL, equal())
@@ -50,6 +52,7 @@ fn pack(frame: &[Word], before: Option<&[Word]>, limit: usize) -> Option<Box<[Wo
             return None;
         }
         packed.clear();
+        has_keep = false;
         copied = 0;
     }
     let tail = &frame[copied..];
@@ -57,7 +60,7 @@ fn pack(frame: &[Word], before: Option<&[Word]>, limit: usize) -> Option<Box<[Wo
         packed.push(head(COPY, tail.len()));
         packed.extend_from_slice(tail);
     }
-    Some(packed.into_boxed_slice())
+    Some((packed.into_boxed_slice(), has_keep))
 }
 
 fn unpack(mut packed: &[Word], mut out: &mut [Word]) {
@@ -80,7 +83,8 @@ fn unpack(mut packed: &[Word], mut out: &mut [Word]) {
 }
 
 struct Packed {
-    key: usize,
+    key: u16,
+    needs_clear: bool,
     words: Box<[Word]>,
 }
 
@@ -125,6 +129,7 @@ impl Frames {
         if self.full() || frame.len() != self.size.bytes {
             return None;
         }
+        let index = u16::try_from(self.len()).ok()?;
         prepare(&mut frame);
         let words = frame.as_chunks().0;
         let change = self.packed.last().and_then(|last| {
@@ -134,9 +139,10 @@ impl Frames {
             } else {
                 self.last.as_chunks().0
             };
-            let words = pack(words, Some(before), self.spare)?;
+            let (words, has_keep) = pack(words, Some(before), self.spare)?;
             Some(Packed {
-                key: last.key,
+                key: if has_keep { last.key } else { index },
+                needs_clear: false,
                 words,
             })
         });
@@ -144,10 +150,11 @@ impl Frames {
             self.spare -= change.words.len();
             change
         } else {
-            let words = pack(words, None, words.len())?;
+            let (words, needs_clear) = pack(words, None, words.len())?;
             self.spare = words.len();
             Packed {
-                key: self.len(),
+                key: index,
+                needs_clear,
                 words,
             }
         };
@@ -165,8 +172,11 @@ impl Frames {
     }
 
     pub(super) fn render(&self, index: usize, out: &mut [u8]) {
-        out.fill(0);
-        for packed in &self.packed[self.packed[index].key..=index] {
+        let frames = &self.packed[usize::from(self.packed[index].key)..=index];
+        if frames[0].needs_clear {
+            out.fill(0);
+        }
+        for packed in frames {
             unpack(&packed.words, out.as_chunks_mut().0);
         }
     }
@@ -222,6 +232,46 @@ mod tests {
     }
 
     #[test]
+    fn replay_starts_at_the_last_frame_that_replaces_every_pixel() {
+        let (a, b, c, clear) = (noise(1), noise(2), noise(3), [0; 4]);
+        let raw = [
+            [a, b, a, b, clear, clear, a, a, a, a, a, a],
+            [a, b, a, b, clear, clear, a, a, a, a, a, b],
+            [c; 12],
+            [b, c, c, c, c, c, c, c, c, c, c, c],
+        ];
+        let mut frames = Frames::new(Size::new(12, 1).unwrap());
+        for pixels in &raw {
+            frames
+                .push_premultiplied(pixels.as_flattened().to_vec())
+                .unwrap();
+        }
+        let frames = frames.finish();
+        assert!(frames.packed[0].needs_clear);
+        assert_eq!(frames.packed[1].key, 0);
+        assert!(!frames.packed[2].needs_clear);
+        assert_eq!(frames.packed[3].key, 2);
+        for index in [3, 1, 0, 2] {
+            let mut out = [0xa5; 48];
+            frames.render(index, &mut out);
+            assert_eq!(out, raw[index].as_flattened());
+        }
+    }
+
+    #[test]
+    fn falling_back_to_a_whole_frame_discards_the_clear_requirement() {
+        let pixels = [noise(1), [0; 4], [0; 4], noise(2)];
+        let mut frames = Frames::new(Size::new(4, 1).unwrap());
+        frames
+            .push_premultiplied(pixels.as_flattened().to_vec())
+            .unwrap();
+        assert!(!frames.packed[0].needs_clear);
+        let mut out = [0xa5; 16];
+        frames.render(0, &mut out);
+        assert_eq!(out, pixels.as_flattened());
+    }
+
+    #[test]
     fn every_frame_is_the_same_in_any_order_and_on_any_thread() {
         for pixel in [sticker, moving_part, |frame, at| {
             noise(at + frame * EDGE * EDGE)
@@ -272,7 +322,7 @@ mod tests {
             noise(if at % 64 < 3 { at + frame * 4096 } else { at })
         });
         for (index, packed) in frames.packed.iter().enumerate() {
-            let words: usize = frames.packed[packed.key..=index]
+            let words: usize = frames.packed[usize::from(packed.key)..=index]
                 .iter()
                 .map(|packed| packed.words.len())
                 .sum();
