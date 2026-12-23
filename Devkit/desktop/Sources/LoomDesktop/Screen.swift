@@ -3102,8 +3102,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 guard let named = s.onAccessibilityAction else { return }
                 runtime.perform(action: named, on: e, arguments: [.int(names[index].index)], directInput: true)
             } else if swipes.indices.contains(index - names.count) {
-                guard let action = s.onReveal else { return }
-                runtime.perform(action: action, on: e, arguments: [.string(swipes[index - names.count].id)], directInput: true)
+                guard let row = Access.swipeRow(e), let action = row.style.onReveal else { return }
+                runtime.perform(action: action, on: row, arguments: [.string(swipes[index - names.count].id)], directInput: true)
             } else {
                 let step = charts[index - names.count - swipes.count].step
                 if case let .series(series) = step { return legendTarget(e).toggle(index: series).map { showSeries($0, in: e) } ?? () }
