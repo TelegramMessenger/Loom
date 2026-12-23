@@ -92,4 +92,20 @@ final class CompletionCacheTests: XCTestCase {
         let afterRawString = "Text(\"\"\"\n\"\"\" )\nVSt"
         XCTAssertTrue(LoomCompletion.complete(afterRawString, cursor: afterRawString.utf16.count, data: data).items.contains { $0.label == "VStack" })
     }
+
+    func testCompletionWorksBelowAnUnclosedString() {
+        let data = LoomCompletionData()
+        for unclosed in [#"Text("Hello)"#, #"Text("Hello \(name)"#, #"Text("Hello \(name")"#] {
+            for ending in ["\n", "\r\n"] {
+                let source = "VStack {" + ending + unclosed + ending + "VSt"
+                let items = LoomCompletion.complete(source, cursor: source.utf16.count, data: data).items
+                XCTAssertTrue(items.contains { $0.label == "VStack" }, source)
+                XCTAssertFalse(LoomCompletion.isInString(source, at: source.utf16.count), source)
+            }
+        }
+        let typing = "Text(\"Hello\nText(\"VSt"
+        XCTAssertTrue(LoomCompletion.isInString(typing, at: typing.utf16.count))
+        let escaped = "Text(\"Hello\\\nVSt"
+        XCTAssertFalse(LoomCompletion.isInString(escaped, at: escaped.utf16.count))
+    }
 }
