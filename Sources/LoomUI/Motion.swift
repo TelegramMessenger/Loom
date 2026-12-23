@@ -502,14 +502,14 @@ extension Renderer {
     }
 
     func collectMatched(_ removed: [Element], retiring: Bool, exitsRetire: Bool = false) {
-        var found: [String: (CGRect, LoomLayer?)] = [:]
+        var found: [String: (CGRect, CGFloat, LoomLayer?)] = [:]
         swap(&found, &matched)
         found.removeAll(keepingCapacity: true)
         func visit(_ e: Element, _ retiring: Bool) {
             if !e.style.matchedGeometry.isEmpty, let l = e.renderObject as? LoomLayer, l.superlayer != nil {
                 let p = l.presentation() ?? l
                 let frame = (p.superlayer ?? l.superlayer!).convert(p.frame, to: root)
-                found[e.style.matchedGeometry] = (frame, retiring ? l : nil)
+                found[e.style.matchedGeometry] = (frame, l.shapedCorners ? e.style.cornerRadius : p.cornerRadius, retiring ? l : nil)
             }
             for child in e.children { visit(child, retiring) }
         }
@@ -522,11 +522,11 @@ extension Renderer {
     func moveMatched(_ e: Element, _ l: LoomLayer, host: CALayer) -> Bool {
         let id = e.style.matchedGeometry
         guard !id.isEmpty, !matched.isEmpty else { return false }
-        var all: [String: (CGRect, LoomLayer?)] = [:]
+        var all: [String: (CGRect, CGFloat, LoomLayer?)] = [:]
         swap(&all, &matched)
         let taken = all.removeValue(forKey: id)
         swap(&all, &matched)
-        guard let (from, old) = taken else { return false }
+        guard let (from, corner, old) = taken else { return false }
         if let old = old {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -548,6 +548,16 @@ extension Renderer {
         for gradient in Renderer.gradientLayers(l) {
             gradient.frame = CGRect(origin: .zero, size: start.size)
             LoomWallpaperFrame.set(gradient, l.bounds, curve: curve)
+        }
+        if corner != l.cornerRadius {
+            for layer in [l] + Renderer.gradientLayers(l) { layer.add(curve.animation(keyPath: "cornerRadius", from: corner), forKey: "loom.matched.cornerRadius") }
+        }
+        if let path = l.shadowPath {
+            let radius = min(corner, start.width / 2, start.height / 2)
+            l.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: start.size), cornerWidth: radius, cornerHeight: radius, transform: nil)
+            shapeCurve = curve
+            setShadowPath(l, path)
+            shapeCurve = nil
         }
         l.noteMatchedMove()
         if !revealShifts.isEmpty { followReveal(e, l) }

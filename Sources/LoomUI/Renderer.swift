@@ -192,7 +192,7 @@ final class Renderer {
     var slideCurve: LoomCurve?
     private var slideSerial = 0
     var walkingLifted = false
-    var matched: [String: (CGRect, LoomLayer?)] = [:]
+    var matched: [String: (CGRect, CGFloat, LoomLayer?)] = [:]
     var revealShifts: [ObjectIdentifier: CGFloat] = [:]
     private var initial = true
     private var reattaching = false
