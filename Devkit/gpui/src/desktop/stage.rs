@@ -971,18 +971,18 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
     let mut key = DefaultHasher::new();
     style.hash(&mut key);
     if let PathStyleKey::Stroke { .. } = style {
+        s.dash.len().hash(&mut key);
         for dash in &s.dash {
             f32::from(*dash).to_bits().hash(&mut key);
         }
     }
     for step in &s.steps {
-        let (kind, values) = match *step {
-            Step::Move(x, y) => (0u8, [x, y, 0., 0., 0., 0.]),
-            Step::Line(x, y) => (1, [x, y, 0., 0., 0., 0.]),
-            Step::Cubic(values) => (2, values),
-            Step::Close => (3, [0.; 6]),
-        };
-        (kind, values.map(f32::to_bits)).hash(&mut key);
+        match *step {
+            Step::Move(x, y) => (0u32, x.to_bits(), y.to_bits()).hash(&mut key),
+            Step::Line(x, y) => (1u32, x.to_bits(), y.to_bits()).hash(&mut key),
+            Step::Cubic(values) => (2u32, values.map(f32::to_bits)).hash(&mut key),
+            Step::Close => 3u32.hash(&mut key),
+        }
     }
     let key = key.finish();
     let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
