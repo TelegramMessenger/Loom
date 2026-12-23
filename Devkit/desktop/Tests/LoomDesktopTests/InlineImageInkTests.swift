@@ -16,7 +16,8 @@ final class InlineImageInkTests: XCTestCase {
                 ["text": "#", "image": "badge", "color": swap ? "accent" : "text"],
                 ["text": "#", "image": "badge", "color": swap ? "text" : "accent"],
                 ["text": "#", "emoji": "badge", "link": "open"],
-                ["text": "#", "image": "badge"]
+                ["text": "#", "image": "badge"],
+                ["text": "#", "image": "badge", "color": "#00000000"]
             ]).color(.red)
             Image("badge").frame(width: 16, height: 16)
         }
@@ -34,12 +35,12 @@ final class InlineImageInkTests: XCTestCase {
             return inks
         }
         let day = screen.type.palette
-        XCTAssertEqual(frame(0), ["text", "accent", "link", "red"].map { day.colors[$0] } + [nil])
+        XCTAssertEqual(frame(0), ["text", "accent", "link", "red"].map { day.colors[$0] } + [.some(.clear), nil])
         screen.runtime.set("swap", .bool(true))
-        XCTAssertEqual(frame(1), ["accent", "text", "link", "red"].map { day.colors[$0] } + [nil])
+        XCTAssertEqual(frame(1), ["accent", "text", "link", "red"].map { day.colors[$0] } + [.some(.clear), nil])
         screen.repaint(dark: true)
         let night = screen.type.palette
-        XCTAssertEqual(frame(2), ["accent", "text", "link", "red"].map { night.colors[$0] } + [nil])
+        XCTAssertEqual(frame(2), ["accent", "text", "link", "red"].map { night.colors[$0] } + [.some(.clear), nil])
     }
 
     func testSpoilerRevealFadesTheImageOnceAndKeepsItsTextSelectable() throws {
@@ -69,24 +70,28 @@ final class InlineImageInkTests: XCTestCase {
 
     func testHostCanTintOneUseOfAPictureAndDeclineTheOther() throws {
         let source = """
-        Text { Span("#").image("template").color("#33cc4480"); Span("#").image("photo").color(.red) }
+        Text { Span("#").image("template").color("#33cc4480"); Span("#").image("photo").color(.blue) }
         """
-        func shot(_ tint: @escaping (Canvas) -> Ink?) throws -> Data {
+        func shot(useFallback: Bool = false, _ tint: @escaping (Canvas) -> Ink?) throws -> Data {
             let stage = try PaintStage(source)
             let id = loom_image_create()
             defer { loom_image_close(id) }
             XCTAssertTrue(loom_image_show(id, 1, 1, [255, 0, 0, 128], 4))
+            var usedFallback = false
             stage.painter.images.host = { name, _ in
+                usedFallback = true
                 XCTAssertEqual(name, "photo")
                 return HostPicture(id: id)
             }
             stage.painter.art = { name, canvas, rect in
-                guard name == "template" else { return false }
-                return canvas.image(id, rect, picture: rect, Radii(), time: 0, tint: tint(canvas))
+                if name == "photo", useFallback { return false }
+                return canvas.image(id, rect, picture: rect, Radii(), time: 0, tint: name == "template" ? tint(canvas) : nil)
             }
-            return try stage.shot()
+            let image = try stage.shot()
+            XCTAssertEqual(usedFallback, useFallback)
+            return image
         }
-        let painted = try shot { $0.inlineInk }
+        let painted = try shot(useFallback: true) { $0.inlineInk }
         XCTAssertEqual(painted, try shot { _ in Ink(rgba: 0x33cc4480) })
         XCTAssertNotEqual(painted, try shot { _ in nil })
     }
