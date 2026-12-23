@@ -281,23 +281,14 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
 
     @discardableResult
     public static func present(_ content: NSView, size: NSSize, for window: NSWindow, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> NSView?)? = nil, morphSnapshot: (image: CGImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView? {
-        if options.contains(.preserveFocus) {
-            guard let parent = window.contentView else { return nil }
-            return present(content, size: size, in: parent, style: style, appear: appear, animated: animated, key: key, morphFrom: source, morphSnapshot: morphSnapshot, options: options)
-        }
-        let target = resolveWindowTarget?(window) ?? defaultWindowTarget(for: window, inset: style.inset)
-        guard let parent = target.parent ?? target.window.contentView else { return nil }
+        guard let target = ModalWindowRoute(window, preserveFocus: options.contains(.preserveFocus), inset: style.inset,
+            custom: { resolveWindowTarget?($0).map { ($0.window, $0.parent, $0.inset, $0.overlay) } },
+            redirect: { windowRedirect?($0) }, resolveOverlay: { LoomModalOverlayPresentation.resolve(for: $0) },
+            overlayWindow: \.window, redirectParent: { parentViewRedirect?($0) }, content: \.contentView) else { return nil }
         var style = style
         style.inset = target.inset
-        target.window.makeKeyAndOrderFront(nil)
-        return present(content, size: size, in: parent, style: style, appear: appear, animated: animated, key: key, morphFrom: source, morphSnapshot: morphSnapshot, options: options, overlay: target.overlay)
-    }
-
-    private static func defaultWindowTarget(for window: NSWindow, inset: CGFloat) -> WindowTarget {
-        let redirected = windowRedirect?(window) ?? window
-        let overlay = LoomModalOverlayPresentation.resolve(for: redirected)
-        let target = overlay?.window ?? redirected
-        return WindowTarget(window: target, parent: parentViewRedirect?(target), inset: inset, overlay: overlay)
+        if target.activate { target.window.makeKeyAndOrderFront(nil) }
+        return present(content, size: size, in: target.parent, style: style, appear: appear, animated: animated, key: key, morphFrom: source, morphSnapshot: morphSnapshot, options: options, overlay: target.overlay)
     }
 
     private static func present(_ content: NSView, size: NSSize, in parent: NSView, style: Style, appear: Appear, animated: Bool, key: String?, morphFrom source: (() -> NSView?)?, morphSnapshot: (image: CGImage, screenRect: CGRect)?, options: Options, overlay: LoomModalOverlayPresentation?) -> LoomModalView {

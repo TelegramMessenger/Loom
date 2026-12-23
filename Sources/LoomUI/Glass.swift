@@ -212,15 +212,15 @@ final class LoomGlass {
 }
 
 final class LoomRootLayer: CALayer {
-    var pinned = Set<ObjectIdentifier>()
+    var pinned = LoomPinnedLayers()
 
     func isPinned(_ layer: CALayer) -> Bool {
-        !pinned.isEmpty && pinned.contains(ObjectIdentifier(layer))
+        pinned.contains(layer)
     }
 
     override var sublayers: [CALayer]? {
         get { super.sublayers }
-        set { super.sublayers = pinned.isEmpty ? newValue : newValue?.filter { !isPinned($0) } }
+        set { super.sublayers = pinned.unpinned(newValue) }
     }
 
     override func addSublayer(_ layer: CALayer) {

@@ -141,6 +141,14 @@ extension CALayer: LoomAnimatedLayer {
     }
 }
 
+package enum LoomBackdropFilter {
+    package static func blend(named name: String) -> NSObject? { CIFilter(name: name) }
+
+    package static func colorControls(saturation: CGFloat, brightness: CGFloat) -> NSObject? {
+        CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness])
+    }
+}
+
 public enum LoomAlphaFilter {
     public static func morphology(_ radius: CGFloat) -> NSObject? {
         CIFilter(name: radius < 0 ? "CIMorphologyMinimum" : "CIMorphologyMaximum", parameters: [kCIInputRadiusKey: abs(radius)])
