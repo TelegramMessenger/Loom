@@ -882,12 +882,8 @@ final class Painter {
         c.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width * Self.fraction(e), height: rect.height), radii, palette.ink(e.style.tint ?? e.style.foreground, "accent"))
     }
 
-    static func spinnerArc(_ e: Element, side: Double) -> (radius: Double, width: Double, sweep: Double) {
+    static func progressArc(_ e: Element, side: Double) -> (radius: Double, width: Double, sweep: Double) {
         let s = e.style
-        if e.kind == .spinner {
-            let width = Double(s.lineWidth ?? 2)
-            return ((side - width) / 2, width, 1.6 * .pi)
-        }
         let width = s.lineWidth.map { Double($0) } ?? max(1.6, 2.25 * side / 50)
         let inset = Double(s.inset) + (s.lineWidth == nil ? 5 : 0)
         let fraction = max(0, min(1, s.progress ?? 0.8))
@@ -895,10 +891,13 @@ final class Painter {
     }
 
     private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        let arc = Self.spinnerArc(e, side: Double(min(rect.width, rect.height)))
+        if e.kind == .spinner {
+            spinnerFins(c, rect, palette.ink(DesktopSpinner.colorRef(e), "text"))
+            return
+        }
+        let arc = Self.progressArc(e, side: Double(min(rect.width, rect.height)))
         guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        let color = e.kind == .spinner ? e.style.tint ?? e.effectiveForeground : e.style.foreground ?? e.style.tint
-        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(color, "accent"))
+        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(e.style.foreground ?? e.style.tint, "accent"))
     }
 
     func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
