@@ -85,6 +85,32 @@ final class DocumentAudioTests: XCTestCase {
         XCTAssertEqual(screen.sound?.session.activeVoices, 0)
     }
 
+    func testAShortSoundIsHeardWhenTheOutputOpensOnTheSecondTry() throws {
+        device.isLate = true
+        let screen = try show("""
+        import audio
+        Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:blip") }
+        """)
+        tap(screen, at: CGPoint(x: 50, y: 50))
+        XCTAssertEqual(device.loudest(within: 0.6), 0)
+        device.isLate = false
+        device.mixer?.deviceLost()
+        XCTAssertGreaterThan(device.loudest(within: 0.6), 0.1)
+        XCTAssertEqual(screen.sound?.session.activeVoices, 0)
+        XCTAssertEqual(device.loudest(within: 0.3), 0)
+    }
+
+    func testASoundThatWasPlayingIsNotRepeatedByANewOutput() throws {
+        let screen = try show("""
+        import audio
+        Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:coin") }
+        """)
+        tap(screen, at: CGPoint(x: 50, y: 50))
+        XCTAssertGreaterThan(device.loudest(within: 0.05), 0.1)
+        device.mixer?.deviceLost()
+        XCTAssertEqual(device.loudest(within: 0.4), 0)
+    }
+
     func testTheNewRowIsHeardWhenTwoKeysArriveBetweenFrames() throws {
         let screen = try show("""
         state typed = 0
