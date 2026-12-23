@@ -1691,6 +1691,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func showMenu(_ e: Element, _ action: Int32, _ local: CGPoint, _ p: CGPoint) {
+        menuPoint = p
         var arguments: [Value] = []
         if e.style.menuPoint {
             let segment = e.kind == .segments ? painter.segmentFrames(of: e).firstIndex { local.x >= $0.minX && local.x < $0.maxX } : nil
