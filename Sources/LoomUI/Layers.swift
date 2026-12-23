@@ -123,6 +123,27 @@ class LoomMotionLayer: CALayer {
     }
 }
 
+extension CALayer: LoomPausableLayer {
+    var hasParentLayer: Bool { superlayer != nil }
+    var holdsAnimations: Bool { speed == 0 }
+    var animationNames: [String] { animationKeys() ?? [] }
+
+    func pausableAnimation(named name: String) -> LoomPausableAnimation? {
+        animation(forKey: name).map {
+            LoomPausableAnimation(repeatCount: $0.repeatCount, repeatDuration: $0.repeatDuration, isRemovedOnCompletion: $0.isRemovedOnCompletion)
+        }
+    }
+
+    func removeAnimation(named name: String) { removeAnimation(forKey: name) }
+
+    func forEachPausableChild(_ body: (LoomPausableLayer) -> Void) {
+        sublayers?.forEach(body)
+        if let mask { body(mask) }
+    }
+}
+
+extension LoomLayer: LoomPauseMarkedLayer {}
+
 class LoomLayer: LoomMotionLayer {
     private final var ownerLink: ElementLink?
     final var owner: Element? {
