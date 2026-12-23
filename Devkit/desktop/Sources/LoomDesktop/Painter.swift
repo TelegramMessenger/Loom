@@ -24,6 +24,7 @@ final class Painter {
     private(set) var screen = CGSize.zero
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
     var hovered: Element?
+    var focusRing: (() -> KeyboardFocus.Ring?)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
@@ -40,6 +41,7 @@ final class Painter {
     var menu: EditMenu?
     weak var leftPress: Element?
     var fades = PressFades()
+    var hostMenu: HostMenu?
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     let swipes: RowSwipes
@@ -101,8 +103,12 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
         if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn == turn } }
-        glass.end()
+        if let ring = focusRing?() {
+            canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
+        }
         if let menu { paint(menu, on: canvas) }
+        if let hostMenu { paint(hostMenu, over: root, on: canvas) }
+        glass.end()
         return wake
     }
 
@@ -246,8 +252,9 @@ final class Painter {
         if isGuarded, !showsGuarded { showsGuarded = area.touches(visible) }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         if let color = tilt?.color { c.fill(bounds, radii, color) }
-        if look.blur > 0 { loom_blur_begin() }
-        defer { if look.blur > 0 { _ = loom_blur_end(Float(look.blur * c.t.magnitude)) } }
+        let blurs = look.blur > 0 && !blursItself(e)
+        if blurs { loom_blur_begin() }
+        defer { if blurs { _ = loom_blur_end(Float(look.blur * c.t.magnitude)) } }
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
             for strip in strips {
@@ -276,7 +283,7 @@ final class Painter {
             paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
         case .custom: paintBorder = box(e, surface, bounds, radii, resting: resting, in: visible)
         }
-        if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible) }
+        if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown?.dividerInk) }
         if look.hasParticleOverlay {
             if look.bounded {
                 c.clipping(bounds, radii) { particleOverlay(e, $0, bounds) }
@@ -420,7 +427,7 @@ final class Painter {
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style
         return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Double(s.opacity), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), reduced: reducesMotion)
+                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), palette: palette, reduced: reducesMotion)
     }
 
     private static func stretches(_ e: Element) -> Bool {
@@ -475,7 +482,7 @@ final class Painter {
         }
         let stencil = s.mask.fields?["image"]?.asString.flatMap { images.picture($0) }
         let shader = e.kind == .rect && stencil == nil ? ShaderFill(s.shader) : nil
-        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette) : nil
+        let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette, shown: shown) : nil
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
@@ -493,8 +500,13 @@ final class Painter {
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
         let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
-        let backdrop = s.desktopBackdrop
-        if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
+        let backdrop = s.desktopBackdrop, isFlat = look == nil && !(e.kind == .segments && glassSegments(e) != nil), baked = isFlat && GlassLook.isBaked(backdrop)
+        if baked {
+            if let ink, stencil == nil { c.fill(bounds, radii, ink) }
+            BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
+        } else if backdrop != .null, isFlat {
+            surface(backdrop, c, bounds, radii)
+        }
         if let ink, let mask = s.mask.fields, let id = stencil {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
@@ -512,7 +524,7 @@ final class Painter {
             shimmer.paint(c, bounds, radii, at: time)
             if let next = shimmer.nextFrame(at: time), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
-            c.fill(bounds, radii, ink, gradient: gradient)
+            c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
         guard let sides else {
             guard border > 0 else { return nil }
@@ -569,11 +581,11 @@ final class Painter {
         return (base.mixed(coat.opaque(1), coat.a).opaque(dark ? 0.94 : 0.97), border ? line : nil)
     }
 
-    static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette) -> Gradient? {
+    static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Shown? = nil) -> Gradient? {
         guard case let .record(g) = value, case let .list(items)? = g["colors"], !items.isEmpty else { return nil }
-        var inks = items.map { palette.ink(ColorRef($0), "clear") }
+        var inks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
         if inks.count == 1 { inks.append(inks[0]) }
-        var places = (g["stops"] ?? g["locations"])?.asList?.compactMap(\.asDouble) ?? []
+        var places = shown?.gradientStops ?? (g["stops"] ?? g["locations"])?.asList?.compactMap(\.asDouble) ?? []
         if places.count != inks.count { places = inks.indices.map { Double($0) / Double(inks.count - 1) } }
         #if !os(Android)
         if g["type"]?.asString == "conic" {
@@ -656,7 +668,7 @@ final class Painter {
         loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }
 
-    private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area) {
+    private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ dividerInk: Ink?) {
         let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
@@ -667,7 +679,7 @@ final class Painter {
         case .svg:
             if let vector = s.vector { c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint)) }
         case .media: media(e, c, inner, radii)
-        case .divider: divider(e, c, inner)
+        case .divider: divider(e, c, inner, dividerInk)
         case .toggle: toggle(e, c, bounds)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c, bounds) }
         case .slider: slider(e, c, inner)
@@ -783,6 +795,11 @@ final class Painter {
         }
         Dust(rects, on: c, in: window).paint(c, palette.ink(e.effectiveForeground, "text").faded(1 - shown), time: dustTime)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
+    }
+
+    private func blursItself(_ e: Element) -> Bool {
+        guard e.kind == .image, case .bitmap = images.art(e.style.image) else { return false }
+        return !e.style.contentMode.hasPrefix("slice") && !e.style.contentMode.hasPrefix("nine")
     }
 
     private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
@@ -960,8 +977,8 @@ final class Painter {
         if loom_image_duration(id) > 0, loom_image_frame_count(id) > 1 { again(1.0 / 60) }
     }
 
-    private func divider(_ e: Element, _ c: Canvas, _ slot: CGRect) {
-        let ink = palette.ink(e.style.foreground ?? e.style.background, "separator")
+    private func divider(_ e: Element, _ c: Canvas, _ slot: CGRect, _ animated: Ink?) {
+        let ink = animated ?? palette.ink(e.style.foreground ?? e.style.background, "separator")
         let hair: CGFloat = 0.5
         if e.layoutParentKind == .hstack {
             c.fill(CGRect(x: slot.minX, y: slot.minY, width: min(slot.width, max(hair, slot.width >= 1 && e.style.width != nil ? slot.width : hair)), height: slot.height), ink)
