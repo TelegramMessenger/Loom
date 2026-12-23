@@ -342,6 +342,26 @@ final class LoomContextInkTests: XCTestCase {
         XCTAssertEqual(actual, expected)
     }
 
+    func testContextInkRefusesTextItCannotDraw() throws {
+        for source in [
+            "Text(\"**bold**\").markdown()",
+            "Text(\"`code`\").markdown(\"rich\")",
+            "Text { Span(\"styled\").color(.accent) }",
+            "Text(\"struck\").strikethrough()",
+            "Text(\"underlined\").underline()",
+            "VStack { Text(\"two short words\").font(size: 11).frame(width: 60) }",
+        ] {
+            let ink = LoomContextInk(document: try LoomCompiler.compile(source))
+            ink.prepare(state: [:], size: CGSize(width: 72, height: 200), theme: .light)
+            XCTAssertNil(ink.renderedImage(scale: 1), source)
+        }
+        for source in ["Text(\"[1]\").markdown()", "Text(\"a * b\").markdown(\"rich\")", "Text(\"plain\").frame(width: 60)"] {
+            let ink = LoomContextInk(document: try LoomCompiler.compile(source))
+            ink.prepare(state: [:], size: CGSize(width: 72, height: 200), theme: .light)
+            XCTAssertNotNil(ink.renderedImage(scale: 1), source)
+        }
+    }
+
     func testAsymmetricInsetStrokeAndCircleMatchAppKitInTheOriginalContext() throws {
         let accent = NSColor(srgbRed: 0.2, green: 0.5, blue: 0.8, alpha: 0.81)
         let document = try LoomCompiler.compile("""
