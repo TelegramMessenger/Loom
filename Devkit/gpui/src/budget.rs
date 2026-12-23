@@ -11,6 +11,36 @@ pub fn padded(extent: u32) -> u32 {
     extent.saturating_add(2 * GUTTER)
 }
 
+const PAGE_HEIGHTS: usize = (PAGE / SHORT_PAGE_HEIGHT).ilog2() as usize + 1;
+
+#[derive(Default)]
+pub struct ScratchLevel {
+    pub recent: [Option<usize>; 2],
+    available: [Vec<usize>; PAGE_HEIGHTS],
+}
+
+impl ScratchLevel {
+    fn bucket(height: u32) -> usize {
+        (height / SHORT_PAGE_HEIGHT).ilog2() as usize
+    }
+
+    pub fn add(&mut self, index: usize, height: u32) {
+        self.recent = [Some(index), self.recent[0]];
+        self.available[Self::bucket(height)].push(index);
+    }
+
+    pub fn take(&mut self, needed: u32) -> Option<usize> {
+        self.available[Self::bucket(needed)..].iter_mut().find_map(Vec::pop)
+    }
+
+    pub fn clear(&mut self) {
+        self.recent = [None; 2];
+        for pages in &mut self.available {
+            pages.clear();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ScratchShelf {
     pub needed: u32,
@@ -76,6 +106,26 @@ pub fn pixmap_bytes(width: u32, height: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scratch_levels_reuse_each_target_once_and_prefer_a_close_fit() {
+        let mut level = ScratchLevel::default();
+        level.add(0, 512);
+        level.add(3, 256);
+        level.add(6, 1024);
+        level.add(9, 512);
+        assert_eq!(level.recent, [Some(9), Some(6)]);
+        assert_eq!(level.take(2048), None);
+        assert_eq!(level.take(256), Some(3));
+        assert_eq!(level.take(512), Some(9));
+        assert_eq!(level.take(256), Some(0));
+        assert_eq!(level.take(512), Some(6));
+        assert_eq!(level.take(256), None);
+        level.add(10, 2048);
+        level.clear();
+        assert_eq!(level.recent, [None, None]);
+        assert_eq!(level.take(256), None);
+    }
 
     #[test]
     fn failed_wrap_leaves_room_for_a_narrow_slot() {

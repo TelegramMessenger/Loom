@@ -13,7 +13,7 @@ final class PaintTests: XCTestCase {
     private func painted(_ screen: Screen, at time: Double = 0) -> [String] {
         var log: [String] = []
         screen.draw { name, canvas, rect in
-            let corner = canvas.t.apply(rect.origin), width = Double(rect.width) * canvas.t.magnitude
+            let corner = canvas.place.apply(rect.origin), width = Double(rect.width) * canvas.place.magnitude
             log.append("\(name) at \(Int(corner.x.rounded())) \(Int(corner.y.rounded())) width \(Int(width.rounded())) alpha \(canvas.alpha)")
             return true
         }
@@ -112,6 +112,28 @@ final class PaintTests: XCTestCase {
         XCTAssertEqual(click(mirrored, 55, 60), ["front"])
         XCTAssertEqual(click(mirrored, 100, 60), ["back"])
         XCTAssertEqual(click(mirrored, 160, 60), [])
+    }
+
+    func testOnlyTheFrameOfAChildlessElementTakesTheClick() throws {
+        let screen = try open("""
+        state shown = false
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading) {
+                Rect().frame(width: 20, height: 20).offset(x: 60).onTap { emit("outside") }
+            }.frame(width: 40, height: 40).onTap { emit("around") }
+            VStack { }.frame(width: 10, height: 10).offset(y: 80).onTap { emit("empty") }
+            if shown { Rect().frame(width: 200, height: 200).onTap { emit("cover") } }
+        }.frame(width: 200, height: 200)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(click(screen, 70, 10), ["outside"])
+        XCTAssertEqual(click(screen, 50, 10), [])
+        XCTAssertEqual(click(screen, 30, 30), ["around"])
+        XCTAssertEqual(click(screen, 5, 85), ["empty"])
+        XCTAssertEqual(click(screen, 15, 85), [])
+        screen.show(["shown": .bool(true)])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(click(screen, 50, 10), ["cover"])
     }
 
     func testARaisedViewInABlockCoversLaterSiblings() throws {

@@ -162,7 +162,7 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
-    func testASecondDigitAfterZeroOrTenReplacesAndStays() throws {
+    func testASecondDigitAfterZeroFillsTheField() throws {
         let (w, view) = try make()
         let p = try picker(view)
         XCTAssertTrue(view.focusField(id: "t"))
@@ -170,8 +170,7 @@ final class TimePickerTests: XCTestCase {
         digit(4, p)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "seen"), time(4, 5))
-        XCTAssertEqual(p.focusedField, 0)
-        key(124, p)
+        XCTAssertEqual(p.focusedField, 1)
         digit(6, p)
         digit(8, p)
         view.updateNow()
@@ -331,7 +330,7 @@ final class TimePickerTests: XCTestCase {
         key(91, p)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "seen"), time(8, 2, 59))
-        XCTAssertEqual(p.focusedField, 0)
+        XCTAssertEqual(p.focusedField, 1)
         w.close()
     }
 

@@ -21,6 +21,13 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertTrue(platform.isolatedService(helper) === base.isolatedService(helper))
     }
 
+    func testTheUsageOfThisProcessComesFromTheKernel() throws {
+        let usage = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).processUsage
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/proc/self/stat"))
+        XCTAssertGreaterThan(try XCTUnwrap(usage.memoryBytes), 1 << 20)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(usage.cpuSeconds), 0)
+    }
+
     func testTheApplicationMakesATrayItemOnTheBus() throws {
         let base = Platform.current.application, tray = Tray()
         let application = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), status: tray).application

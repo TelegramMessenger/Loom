@@ -97,6 +97,11 @@ package struct LoomRunGlyph: Equatable {
     }
 }
 
+package protocol LoomClusteredRun {
+    var characterRange: NSRange { get }
+    var stringIndices: [Int] { get }
+}
+
 package protocol LoomGlyphRun {
     var isRightToLeft: Bool { get }
     var isToken: Bool { get }

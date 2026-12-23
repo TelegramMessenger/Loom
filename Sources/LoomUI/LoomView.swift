@@ -154,7 +154,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var nativesFollowPaintOrder = false
     public var nativeMovesFollowCurve = false
     public var nativeAppearanceSpringPivot: ((Element, NSView) -> CGPoint?)?
-    public var dragThreshold: CGFloat = 3
+    public var dragThreshold: CGFloat = LoomPressTravel.dragThreshold
     public var imageReleaseDelay: TimeInterval? = LoomView.defaultImageReleaseDelay {
         didSet { noteImageVisibility() }
     }
@@ -491,19 +491,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         weak var window: NSWindow?
         let checksWindowHit: Bool
         private let windowOrigin: CGPoint?
-        private let start: CGPoint
-        private var didDrag = false
+        private var travel: LoomPressTravel
+        private var windowMoved = false
         private var moveObserver: NSObjectProtocol?
 
         init(window: NSWindow?, start: CGPoint, checksWindowHit: Bool) {
             self.window = window
-            self.start = start
+            travel = LoomPressTravel(from: start)
             self.checksWindowHit = checksWindowHit
             windowOrigin = window?.frame.origin
             if let window {
                 moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
                     guard let self, self.window?.frame.origin != self.windowOrigin else { return }
-                    self.didDrag = true
+                    self.windowMoved = true
                 }
             }
         }
@@ -513,14 +513,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
 
         var hasDragged: Bool {
-            didDrag || window?.frame.origin != windowOrigin
+            travel.isDrag || windowMoved || window?.frame.origin != windowOrigin
         }
 
         func trackDrag(to point: CGPoint, threshold: CGFloat) {
-            guard !didDrag, point != start else { return }
-            let dx = point.x - start.x
-            let dy = point.y - start.y
-            didDrag = dx * dx + dy * dy >= threshold * threshold
+            travel.move(to: point, threshold: threshold)
         }
     }
 
@@ -2443,8 +2440,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             if !adoptedNativeIds.isEmpty { adoptedNativeIds.remove(id) }
             if let pressedBy {
-                pressedBy.views.add(control.view)
-                followPress(control.view, pressedBy, spring: nil)
+                pressedBy.views.insert(control.view)
+                followPress(control.view.layer, fallback: control.view.superview?.layer, pressedBy, spring: nil)
             }
             let keyframeMask = control.followsAncestorMotion && e.kind == .media ? LoomKeyframeGeometry.detachMask(from: control.view.layer) : nil
             if e.kind == .media {
@@ -3641,11 +3638,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                   let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
             if windowPress.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress) else { return }
-                let radius = 2 * self.renderer.interfaceScale
+                let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
                 guard NSPointInRect(windowPoint, tolerance) else { return }
             } else {
-                guard abs(self.pointer.x - self.pressPoint.x) <= 2, abs(self.pointer.y - self.pressPoint.y) <= 2 else { return }
+                guard LoomPressTravel.isStill(self.pointer, from: self.pressPoint) else { return }
             }
             self.firedLongPress = true
             self.armDragAfterLongPress(e)
@@ -6107,7 +6104,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             l.cancelTracking()
             return true
         }
-        if let hex = l.press(at: l.convert(p, from: content)) { nativeChanged(e, .string(hex)) }
+        nativeChanged(e, .string(l.press(at: l.convert(p, from: content))))
         return true
     }
 

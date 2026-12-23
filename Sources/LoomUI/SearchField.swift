@@ -38,7 +38,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
         }
         search.onCommand = { [weak self] selector in
             if self?.onCommand?(selector) == true { return true }
-            guard let self, LoomSearchFieldControlPlan.shouldSubmit(submits: self.submits, isSubmitCommand: LoomFieldCommand(selector) == .submit, hasHandler: self.onSubmit != nil), let onSubmit = self.onSubmit else { return false }
+            guard let self, LoomSearchFieldControlPlan.shouldSubmit(submits: self.submits, isSubmitCommand: LoomFieldCommand(NSStringFromSelector(selector)) == .submit, hasHandler: self.onSubmit != nil), let onSubmit = self.onSubmit else { return false }
             onSubmit(self.search.query)
             return true
         }
@@ -93,12 +93,10 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
     }
 
     private static func style(_ key: Key, _ theme: LoomTheme) -> LoomSearchField.Style {
-        let iconColor = key.icon ?? key.placeholder
         let imageScale = theme.resolvedImageScale(fallback: LoomSearchFieldControlPlan.defaultImageScale)
-        let themeImage = theme.images?("icon.searchField")
-        let searchImage = key.tint.map { tint in themeImage.flatMap { recolor($0, tint) } ?? glyph(.magnifier, color: tint, scale: imageScale) } ?? themeImage ?? glyph(.magnifier, color: iconColor, scale: imageScale)
-        let clearImage = theme.images?("icon.searchClear") ?? glyph(.clear, color: iconColor, scale: imageScale)
-        return LoomSearchField.Style(background: key.background, searchImage: searchImage, clearImage: clearImage, placeholder: key.title,
+        let icons = LoomSearchFieldIcons(tint: key.tint, gray: key.icon, placeholder: key.placeholder, themeImage: { theme.images?($0) },
+                                         recolor: recolor, glyph: { glyph($0, color: $1, scale: imageScale) })
+        return LoomSearchField.Style(background: key.background, searchImage: icons.search, clearImage: icons.clear, placeholder: key.title,
                                     textColor: key.text, placeholderColor: key.tint ?? key.placeholder, imageScale: imageScale)
     }
 

@@ -78,7 +78,6 @@ pub(super) struct Page {
     pub height: u32,
     owner: Option<usize>,
     pub texture: GpuTexture,
-    owns_texture: bool,
     pub scene: Scene,
     shelf: crate::budget::ScratchShelf,
 }
@@ -92,6 +91,7 @@ impl Page {
 #[derive(Default)]
 pub(in crate::v2) struct Cache {
     pub(super) pages: Vec<Page>,
+    levels: Vec<crate::budget::ScratchLevel>,
     pub(super) spare_scenes: Vec<Scene>,
     recycled: Vec<((u32, u32), GpuTexture)>,
     pub(super) lookup_key: Vec<u8>,
@@ -165,6 +165,10 @@ impl Cache {
     }
 
     pub(in crate::v2) fn begin(&mut self, reset: bool) {
+        self.pages.clear();
+        for level in &mut self.levels {
+            level.clear();
+        }
         self.retained.clear();
         self.retained_texts.clear();
         if reset {
@@ -286,7 +290,7 @@ impl Cache {
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
-            if page.owns_texture {
+            if page.owner.is_none() {
                 let fit = crate::budget::scratch_page_height(page.shelf.needed);
                 scratch_needed = scratch_needed.max(fit);
                 if page.height > fit {
@@ -371,32 +375,26 @@ impl Cache {
         if crate::budget::padded(w) > PAGE || padded_height > PAGE {
             return Ok(None);
         }
-        let last = self.pages.iter().rposition(|page| page.level == level);
-        if let Some(last) = last {
-            for index in (last.saturating_sub(1)..=last).rev() {
-                if self.pages[index].level != level {
-                    continue;
-                }
-                let Some((x, y)) = self.pages[index].alloc(w, h) else {
-                    continue;
-                };
-                if let Some(owner) = self.pages[index].owner {
-                    let needed = self.pages[index].shelf.needed;
-                    self.pages[owner].shelf.needed = self.pages[owner].shelf.needed.max(needed);
-                }
-                return Ok(Some((index, x, y)));
-            }
+        let depth = level as usize;
+        if depth >= self.levels.len() {
+            self.levels.resize_with(depth + 1, Default::default);
         }
-        let shared = if last.is_none() && level >= 2 {
-            self.pages
-                .iter()
-                .position(|page| page.level == level - 2 && page.height >= padded_height)
-        } else {
-            None
-        };
-        let owns_texture = shared.is_none();
+        for index in self.levels[depth].recent.into_iter().flatten() {
+            let Some((x, y)) = self.pages[index].alloc(w, h) else {
+                continue;
+            };
+            if let Some(owner) = self.pages[index].owner {
+                let needed = self.pages[index].shelf.needed;
+                self.pages[owner].shelf.needed = self.pages[owner].shelf.needed.max(needed);
+            }
+            return Ok(Some((index, x, y)));
+        }
         let needed = crate::budget::scratch_page_height(padded_height);
-        let (height, texture) = if let Some(index) = shared {
+        let owner = depth
+            .checked_sub(2)
+            .and_then(|source| self.levels[source].take(needed))
+            .map(|index| self.pages[index].owner.unwrap_or(index));
+        let (height, texture) = if let Some(index) = owner {
             let page = &self.pages[index];
             (page.height, Some(page.texture.clone()))
         } else {
@@ -411,9 +409,8 @@ impl Cache {
         let mut page = Page {
             level,
             height,
-            owner: shared,
+            owner,
             texture,
-            owns_texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
             shelf: Default::default(),
         };
@@ -421,6 +418,7 @@ impl Cache {
         if let Some(owner) = page.owner {
             self.pages[owner].shelf.needed = self.pages[owner].shelf.needed.max(page.shelf.needed);
         }
+        self.levels[depth].add(self.pages.len(), height);
         self.pages.push(page);
         Ok(Some((self.pages.len() - 1, x, y)))
     }

@@ -8,6 +8,7 @@ import LoomCore
 @_exported import protocol LoomCore.LoomHostLayer
 @_exported import protocol LoomCore.LoomHostWindow
 @_exported import enum LoomCore.LoomEventKind
+@_exported import enum LoomCore.LoomFieldCommand
 @_exported import struct LoomCore.LoomEventPhase
 @_exported import protocol LoomCore.LoomInputEvent
 @_exported import struct LoomCore.LoomModifierFlags
@@ -44,7 +45,7 @@ public extension LoomView {
     var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
 
     internal static func fieldKeyName(_ selector: Selector, event: LoomInputEvent?) -> String? {
-        LoomFieldCommand.keyName(selector) ?? event.flatMap { $0.keyCode == 53 ? "escape" : shortcutKeyName($0) }
+        LoomFieldCommand.keyName(NSStringFromSelector(selector)) ?? event.flatMap { $0.keyCode == 53 ? "escape" : shortcutKeyName($0) }
     }
 
     func announceLayoutChange(focusingFirst: Bool = false) {

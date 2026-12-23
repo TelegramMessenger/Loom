@@ -330,39 +330,40 @@ public final class GlassProgramBuilder {
         draw(.opacity, .mixFrag, [.frame, .texture(kept), .uniform(p)], .frame, area: area)
     }
 
-    private func pathPasses(_ outline: GlassProgramOutline, size: [Int], scale: Double, distances: (Double, Double), target: GlassProgramTarget,
+    private func pathPasses(_ outline: GlassProgramOutline, size: [Int], scale: Double, distances: (zero: Double, one: Double), target: GlassProgramTarget,
                             own: inout [GlassProgramTexture], inner: inout [GlassProgramStep]) -> Bool {
-        func add(_ w: Int, _ h: Int, _ f: GlassProgramFormat) -> Int {
-            own.append(GlassProgramTexture(width: w, height: h, format: f))
-            return own.count - 1
+        let plan = MetalGlassFieldPasses(steps: outline.localSteps, width: size[0], height: size[1])
+        let first = own.count, pixel = Float(1 / scale), thr = MetalGlassPathSDF.threshold
+        own += plan.images.map { image in
+            let seeds = image == .seeds || image == .spareSeeds
+            return GlassProgramTexture(width: size[0], height: size[1], format: seeds ? .rgba8Unorm : .r32Float)
         }
-        let distance = add(size[0], size[1], .r32Float)
-        if let segments = MetalGlassPathSDF.segments(outline.localSteps),
-           MetalGlassPathSDF.affordable(width: size[0], height: size[1], segments: segments.count / 4) {
-            let buffer = [Float(segments.count / 4), Float(1 / scale), 0, 0] + segments
-            inner.append(compute(.sdf, .pathCS, [.storage(GlassProgramBuilder.padded(buffer, (MetalGlassPathSDF.segmentLimit + 1) * 4)), .target],
-                                 .texture(distance, mip: 0), size))
-        } else {
+        var mask: [GlassProgramBinding] = []
+        if plan.floods {
             guard let coverage = outline.coverage?(size[0], size[1]), coverage.count == size[0] * size[1] else { return false }
-            let mask = GlassProgramBinding.image(pixels(size[0], size[1], .r8Unorm, coverage))
-            var from = add(size[0], size[1], .rgba8Unorm), to = add(size[0], size[1], .rgba8Unorm)
-            let thr = MetalGlassPathSDF.threshold
-            inner.append(compute(.flood, .floodInitCS, [.uniform([thr, 0, 0, 0]), .target, mask], .texture(from, mip: 0), size))
-            for jump in MetalGlassPathSDF.jumps(width: size[0], height: size[1]) {
-                inner.append(compute(.flood, .floodJumpCS, [.uniform([Float(jump), thr, 0, 0]), .target, mask, .texture(from)], .texture(to, mip: 0), size))
-                swap(&from, &to)
+            mask = [.image(pixels(size[0], size[1], .r8Unorm, coverage))]
+        }
+        func source(_ image: MetalGlassFieldPasses.Image) -> GlassProgramBinding { .texture(first + plan.index(image)) }
+        func into(_ image: MetalGlassFieldPasses.Image) -> GlassProgramTarget { .texture(first + plan.index(image), mip: 0) }
+        for pass in plan.passes {
+            switch pass {
+            case let .exact(segments):
+                let buffer = [Float(segments.count / 4), pixel, 0, 0] + segments
+                inner.append(compute(.sdf, .pathCS, [.storage(GlassProgramBuilder.padded(buffer, (MetalGlassPathSDF.segmentLimit + 1) * 4)), .target],
+                                     into(.distance), size))
+            case let .edges(target):
+                inner.append(compute(.flood, .floodInitCS, [.uniform([thr, 0, 0, 0]), .target] + mask, into(target), size))
+            case let .jump(jump, from, to):
+                inner.append(compute(.flood, .floodJumpCS, [.uniform([Float(jump), thr, 0, 0]), .target] + mask + [source(from)], into(to), size))
+            case let .nearest(from):
+                inner.append(compute(.flood, .floodFieldCS, [.uniform([thr, pixel, 0, 0]), .target] + mask + [source(from)], into(.distance), size))
+            case let .blur(parameters, from, to):
+                inner.append(compute(.sdf, .blurCS, [.uniform(GlassProgramBuilder.padded(parameters, 16)), .target, source(from)], into(to), size))
+            case .gradients:
+                inner.append(compute(.sdf, .gradientsCS, [.uniform(GlassProgramBuilder.padded([Float(distances.zero), Float(distances.one)], 16)), .target,
+                                                          source(.distance), source(.blurred)], target, size))
             }
-            inner.append(compute(.flood, .floodFieldCS, [.uniform([thr, Float(1 / scale), 0, 0]), .target, mask, .texture(from)],
-                                 .texture(distance, mip: 0), size))
         }
-        let across = add(size[0], size[1], .r32Float), blurred = add(size[0], size[1], .r32Float)
-        let sigma = Float(MetalGlassPathSDF.normalSigmaPixels)
-        for (from, into, dir) in [(distance, across, [Float(1), 0]), (across, blurred, [0, 1])] {
-            inner.append(compute(.sdf, .blurCS, [.uniform(GlassProgramBuilder.padded([dir[0], dir[1], sigma], 16)), .target, .texture(from)],
-                                 .texture(into, mip: 0), size))
-        }
-        inner.append(compute(.sdf, .gradientsCS, [.uniform(GlassProgramBuilder.padded([Float(distances.0), Float(distances.1)], 16)), .target,
-                                                  .texture(distance), .texture(blurred)], target, size))
         return true
     }
 
@@ -380,10 +381,9 @@ public final class GlassProgramBuilder {
     private func pathField(_ outline: GlassProgramOutline, dark: Bool, plan: MetalGlassPlan) -> GlassProgramField? {
         let scale = plan.scene.scale
         guard let (w, h) = MetalGlassPathSDF.pixelSize(width: outline.rect[2], height: outline.rect[3], scale: scale) else { return nil }
-        let m = min(outline.box[2], outline.box[3])
         var own = [GlassProgramTexture(width: w, height: h, format: .rgba16Float)]
         var inner: [GlassProgramStep] = []
-        guard pathPasses(outline, size: [w, h], scale: scale, distances: (MetalGlassPathSDF.margin(m: m, dark: dark), -m / 2),
+        guard pathPasses(outline, size: [w, h], scale: scale, distances: MetalGlassPathSDF.distances(side: min(outline.box[2], outline.box[3]), dark: dark),
                          target: .texture(0, mip: 0), own: &own, inner: &inner) else { return nil }
         inner.append(bordered(.texture(0), size: [w, h]))
         return field(plan, rect: outline.rect, size: [w, h], own: own, inner: inner)
@@ -391,40 +391,28 @@ public final class GlassProgramBuilder {
 
     private func groupField(_ group: [GlassProgramMember], rect: [Double], smoothness: Double, clamp: Double, plan: MetalGlassPlan) -> GlassProgramField? {
         let scale = plan.scene.scale
-        guard !group.isEmpty, MetalGlassPathSDF.usable([rect[0], rect[1] + rect[3]]),
-              let (w, h) = MetalGlassPathSDF.pixelSize(width: rect[2], height: rect[3], scale: scale) else { return nil }
-        let smallest = (group.map { m -> Double in
-            if case let .path(o) = m { return min(o.box[2], o.box[3]) }
-            return min(m.box[2], m.box[3])
-        }.min() ?? 0) / 2
-        let own = [GlassProgramTexture](repeating: GlassProgramTexture(width: w, height: h, format: .rgba16Float), count: 2)
-        var inner = [compute(.sdf, .clearCS, [.uniform(GlassProgramBuilder.padded([Float(clamp)], 16)), .target], .texture(0, mip: 0), [w, h])]
-        var from = 0, to = 1
-        for member in group {
-            let r = member.rect
-            guard MetalGlassPathSDF.usable([r[0], r[1] + r[3]]), let (pw, ph) = MetalGlassPathSDF.pixelSize(width: r[2], height: r[3], scale: scale) else { return nil }
-            let target = GlassProgramTexture(width: pw, height: ph, format: .rgba16Float)
-            let part: Int
-            switch member {
+        let members = group.map { (rect: CGRect(x: $0.rect[0], y: $0.rect[1], width: $0.rect[2], height: $0.rect[3]), shape: CGSize(width: $0.box[2], height: $0.box[3])) }
+        guard let union = MetalGlassFieldUnion(members, rect: CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]),
+                                               smoothness: smoothness, clamp: clamp, scale: scale) else { return nil }
+        let size = [union.width, union.height]
+        let own = [GlassProgramTexture](repeating: GlassProgramTexture(width: size[0], height: size[1], format: .rgba16Float), count: 2)
+        var inner = [compute(.sdf, .clearCS, [.uniform(GlassProgramBuilder.padded([Float(clamp)], 16)), .target], .texture(0, mip: 0), size)]
+        for (i, part) in union.parts.enumerated() {
+            var textures: [GlassProgramTexture] = []
+            var passes: [GlassProgramStep] = []
+            switch group[i] {
             case let .rounded(e, _):
-                let a = MetalGlassPacker.sdfArgs(e)
-                let origin = [Float(r[0] - e.frame[0] - e.frame[2] / 2), Float(r[1] + r[3] - e.frame[1] - e.frame[3] / 2), Float(1 / scale), 0]
-                let step = compute(.sdf, .roundedCS, [.uniform(GlassProgramBuilder.padded(origin + a.arg + a.arg2, 16)), .target], .image, [pw, ph])
-                part = image(target, .steps(textures: [], steps: [step]))
+                let values = MetalGlassPathSDF.roundedParameters(e, in: members[i].rect, pixel: Float(1 / scale))
+                passes = [compute(.sdf, .roundedCS, [.uniform(GlassProgramBuilder.padded(values, 16)), .target], .image, [part.width, part.height])]
             case let .path(o):
-                var textures: [GlassProgramTexture] = []
-                var passes: [GlassProgramStep] = []
-                guard pathPasses(o, size: [pw, ph], scale: scale, distances: (clamp, -smallest), target: .image, own: &textures, inner: &passes) else { return nil }
-                part = image(target, .steps(textures: textures, steps: passes))
+                guard pathPasses(o, size: [part.width, part.height], scale: scale, distances: union.distances, target: .image, own: &textures, inner: &passes) else { return nil }
             }
-            let x = Float(((r[0] - rect[0]) * scale).rounded())
-            let y = Float(((rect[1] + rect[3] - r[1] - r[3]) * scale).rounded())
-            inner.append(compute(.sdf, .unionCS, [.uniform(GlassProgramBuilder.padded([x, y, Float(smoothness), Float(clamp)], 16)), .target,
-                                                  .texture(from), .image(part)], .texture(to, mip: 0), [w, h]))
-            swap(&from, &to)
+            let made = image(GlassProgramTexture(width: part.width, height: part.height, format: .rgba16Float), .steps(textures: textures, steps: passes))
+            inner.append(compute(.sdf, .unionCS, [.uniform(GlassProgramBuilder.padded(part.parameters, 16)), .target, .texture(part.from), .image(made)],
+                                 .texture(part.into, mip: 0), size))
         }
-        inner.append(bordered(.texture(from), size: [w, h]))
-        return field(plan, rect: rect, size: [w, h], own: own, inner: inner)
+        inner.append(bordered(.texture(union.result), size: size))
+        return field(plan, rect: rect, size: size, own: own, inner: inner)
     }
 
     @discardableResult

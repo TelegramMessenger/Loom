@@ -33,11 +33,15 @@ public final class LoomColor: Hashable {
     }
 }
 
-public final class LoomColorSpace {
+public final class LoomColorSpace: Hashable {
     public static let sRGB = "kCGColorSpaceSRGB"
     public let name: String
 
     public init?(name: String) { self.name = name }
+
+    public static func == (lhs: LoomColorSpace, rhs: LoomColorSpace) -> Bool { lhs.name == rhs.name }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
 public final class LoomPixelImage {

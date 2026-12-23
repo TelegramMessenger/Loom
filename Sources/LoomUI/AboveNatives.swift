@@ -83,7 +83,7 @@ extension Renderer {
     }
 
     private struct PlaneTarget {
-        let plane: LoomRaisedView.Plane
+        let plane: LoomRaisedPlane
         let host: CALayer
         let anchor: LoomRaisedAnchor?
         var space: CALayer?
@@ -320,7 +320,7 @@ extension Renderer {
 }
 
 extension LoomView {
-    static let belowPlaneZ = LoomRaisedView.belowPlaneZ
+    static let belowPlaneZ = LoomRaisedPlane.belowZ
 
     public func mountedMediaDocument(for scroll: Element) -> LoomMediaDocumentView? {
         guard let container = mediaContainers[ObjectIdentifier(scroll)], container.superview === self else { return nil }

@@ -1,5 +1,4 @@
 import Foundation
-import CoreText
 import LoomCore
 
 struct LoomGlyphAtlas {
@@ -13,26 +12,6 @@ struct LoomGlyphAtlas {
         let hosted = box.key.host != nil
         return box.spoilers.isEmpty && box.images.isEmpty && box.backgrounds.isEmpty && box.quotes.isEmpty && box.emojis.isEmpty && box.hostDecoration == nil
             && box.hostLineFills.isEmpty && (hosted || (!box.underlined && !box.key.strike)) && box.legacyStrikes.isEmpty && !box.lines.isEmpty
-    }
-
-    private struct Cluster {
-        let line: Int
-        let run: CTRun
-        let range: CFRange
-        let location: Int
-        let style: Int
-        let ink: CGPoint
-        let pixels: (x: Int, y: Int, w: Int, h: Int)
-    }
-
-    private static func style(_ run: CTRun) -> Int {
-        let attributes = CTRunGetAttributes(run) as NSDictionary
-        var hash = 0
-        if let font = attributes[kCTFontAttributeName as String] { hash = Int(bitPattern: UInt(CFHash(font as CFTypeRef))) }
-        if let color = LoomCoreTextBackend.ink(attributes) {
-            hash = hash &* 31 &+ Int(bitPattern: UInt(CFHash(color as CFTypeRef)))
-        }
-        return hash
     }
 
     enum BuildResult {
@@ -54,48 +33,20 @@ struct LoomGlyphAtlas {
         let scale = max(1, rawScale)
         let at = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
         let smooth = box.smoothFonts(at: scale)
-        let pad = smooth ? 3 : 2
         guard let probe = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: LoomBitmap.bgra) else { return .failed }
         probe.textMatrix = .identity
-        let string = box.string
-        var clusters: [Cluster] = []
-        for (li, line) in box.lines.enumerated() {
-            if let range {
-                let lr = CTLineGetStringRange(line)
-                if lr.length > 0, lr.location + lr.length <= range.location || lr.location >= NSMaxRange(range) { continue }
-            }
-            let o = box.origins[li]
-            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let n = CTRunGetGlyphCount(run)
-                guard n > 0 else { continue }
-                if let range {
-                    let rr = CTRunGetStringRange(run)
-                    if rr.length > 0, rr.location + rr.length <= range.location || rr.location >= NSMaxRange(range) { continue }
-                }
-                let runStyle = style(run)
-                var indices = [CFIndex](repeating: 0, count: n)
-                CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
-                for cluster in LoomGlyphGroups(indices, in: string) {
-                    let glyphRange = CFRange(location: cluster.glyphs.lowerBound, length: cluster.glyphs.count)
-                    if let range, !NSLocationInRange(cluster.location, range) { continue }
-                    probe.textPosition = .zero
-                    let r = CTRunGetImageBounds(run, probe, glyphRange)
-                    guard !r.isNull, r.width > 0, r.height > 0, r.width.isFinite, r.height.isFinite else { continue }
-                    let x0 = Int(((at.x + o.x + r.minX) * scale).rounded(.down)) - pad
-                    let x1 = Int(((at.x + o.x + r.maxX) * scale).rounded(.up)) + pad
-                    let y0 = Int(((at.y + o.y - r.maxY) * scale).rounded(.down)) - pad
-                    let y1 = Int(((at.y + o.y - r.minY) * scale).rounded(.up)) + pad
-                    clusters.append(Cluster(line: li, run: run, range: glyphRange, location: cluster.location, style: runStyle, ink: CGPoint(x: at.x + o.x + r.minX, y: at.y + o.y - r.maxY), pixels: (x0, y0, x1 - x0, y1 - y0)))
-                    if clusters.count > limit { return .failed }
-                }
-            }
-        }
-        guard !clusters.isEmpty else { return .empty }
-        let packing = GlyphPacking(count: clusters.count, limit: Self.side) { (clusters[$0].pixels.w, clusters[$0].pixels.h) }
-        let cells = packing.cells, width = packing.width, height = packing.height
-        guard width > 0, height > 0, width <= LoomGlyphAtlas.side, height <= LoomGlyphAtlas.side, let bitmap = LoomBitmap(width: width, height: height, space: space) else { return .failed }
+        guard let plan = LoomTextAtlasPlan(lines: box.lines.map(\.characterRange), origins: box.origins, text: box.string, range: range, at: at, scale: scale,
+                                           smooth: smooth, limit: limit, side: Self.side,
+                                           runs: { box.lines[$0].glyphRuns },
+                                           style: { style(font: $0.font, ink: LoomCoreTextBackend.ink($0.attributes)) },
+                                           bounds: { run, glyphs in
+                                               probe.textPosition = .zero
+                                               return run.imageBounds(of: glyphs, in: probe)
+                                           }) else { return .failed }
+        guard !plan.clusters.isEmpty else { return .empty }
+        guard let bitmap = LoomBitmap(width: plan.width, height: plan.height, space: space) else { return .failed }
         let ctx = bitmap.context
-        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.translateBy(x: 0, y: CGFloat(plan.height))
         ctx.scaleBy(x: 1, y: -1)
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
@@ -106,64 +57,54 @@ struct LoomGlyphAtlas {
         ctx.setFillColor(color)
         ctx.setStrokeColor(color)
         let h = box.size.height
-        for (k, c) in clusters.enumerated() {
-            let cell = cells[k]
+        for c in plan.clusters {
             let o = box.origins[c.line]
             ctx.saveGState()
-            ctx.clip(to: CGRect(x: cell.x, y: cell.y, width: c.pixels.w, height: c.pixels.h))
-            ctx.translateBy(x: CGFloat(cell.x - c.pixels.x), y: CGFloat(cell.y - c.pixels.y))
+            ctx.clip(to: c.clip)
+            ctx.translateBy(x: c.shift.x, y: c.shift.y)
             ctx.scaleBy(x: scale, y: scale)
             if hosted {
                 ctx.translateBy(x: at.x, y: at.y)
                 ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-                box.drawHostRun(c.run, at: o, range: c.range, in: ctx)
+                box.drawHostRun(c.run, at: o, range: CFRange(location: c.glyphs.lowerBound, length: c.glyphs.count), in: ctx)
             } else {
                 ctx.translateBy(x: at.x, y: at.y + h)
                 ctx.scaleBy(x: 1, y: -1)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: o.x, y: h - o.y)
-                CTRunDraw(c.run, ctx, c.range)
+                c.run.draw(in: ctx, at: CGPoint(x: o.x, y: h - o.y), glyphs: c.glyphs)
             }
             ctx.restoreGState()
         }
         guard let image = bitmap.makeImage() else { return .failed }
-        let w = CGFloat(width), hh = CGFloat(height)
-        var glyphs: [TextMorphGlyph] = []
-        glyphs.reserveCapacity(clusters.count)
-        for (k, c) in clusters.enumerated() {
-            let cell = cells[k]
-            glyphs.append(TextMorphGlyph(
-                location: c.location,
-                line: c.line,
-                ink: c.ink,
-                frame: CGRect(x: CGFloat(c.pixels.x) / scale, y: CGFloat(c.pixels.y) / scale, width: CGFloat(c.pixels.w) / scale, height: CGFloat(c.pixels.h) / scale),
-                cell: CGRect(x: CGFloat(cell.x) / w, y: CGFloat(cell.y) / hh, width: CGFloat(c.pixels.w) / w, height: CGFloat(c.pixels.h) / hh),
-                style: c.style
-            ))
+        return .atlas(LoomGlyphAtlas(image: image, glyphs: plan.glyphs, at: at))
+    }
+
+    private static func style(font: LoomFont?, ink: Any?) -> Int {
+        var hash = 0
+        if let font { hash = Int(bitPattern: UInt(CFHash(font))) }
+        if let ink {
+            hash = hash &* 31 &+ Int(bitPattern: UInt(CFHash(ink as CFTypeRef)))
         }
-        return .atlas(LoomGlyphAtlas(image: image, glyphs: glyphs, at: at))
+        return hash
     }
 }
 
 typealias LoomGlyphOutlineCell = LoomGlyphOutline<CGPath>
-typealias LoomGlyphAtlasLayout = LoomGlyphAtlasPlan<CTLine, CGPath>
+typealias LoomGlyphAtlasLayout = LoomGlyphAtlasPlan<LoomShapedLine, CGPath>
 
 extension LoomGlyphOutline where Path == CGPath {
     init?(glyph: String, font: LoomFont, scale: CGFloat) {
         let label = LoomCoreTextBackend.Label(glyph, font: font)
         let advance = label.size.width
-        let line = label.line
         let path = CGMutablePath()
-        for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
-            let count = CTRunGetGlyphCount(run)
-            guard count > 0, let runFont = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] else { continue }
-            let ctFont = runFont as! CTFont
+        for run in label.line.glyphRuns {
+            let count = run.glyphCount
+            guard count > 0, let runFont = run.font else { continue }
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
-            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
-            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            run.read(&glyphs, &positions)
             for i in 0..<count {
-                if let outline = CTFontCreatePathForGlyph(ctFont, glyphs[i], nil) {
+                if let outline = runFont.outline(of: glyphs[i]) {
                     path.addPath(outline, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x - advance / 2, ty: -positions[i].y))
                 }
             }
@@ -173,7 +114,7 @@ extension LoomGlyphOutline where Path == CGPath {
     }
 }
 
-extension LoomGlyphAtlasPlan where Line == CTLine, Path == CGPath {
+extension LoomGlyphAtlasPlan where Line == LoomShapedLine, Path == CGPath {
     init?(outlines glyphs: [String], font: LoomFont, scale: CGFloat) {
         self.init(outlines: glyphs, scale: scale) { LoomGlyphOutlineCell(glyph: $0, font: font, scale: $1) }
     }
@@ -181,9 +122,8 @@ extension LoomGlyphAtlasPlan where Line == CTLine, Path == CGPath {
     init?(glyphs: [String], font: LoomFont, scale: CGFloat) {
         self.init(glyphs: glyphs, scale: scale) { glyph in
             let line = LoomCoreTextBackend.line(glyph, font: font, ink: .white)
-            var ascent: CGFloat = 0, descent: CGFloat = 0
-            let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-            return (line, advance, ascent, descent, CTLineGetImageBounds(line, nil))
+            let metrics = line.metrics
+            return (line, metrics.width, metrics.ascent, metrics.descent, line.imageBounds)
         }
     }
 
@@ -215,7 +155,7 @@ extension LoomGlyphAtlasPlan where Line == CTLine, Path == CGPath {
             let x = CGFloat(c * cellPixels.width + originPixels.x) / scale
             let y = CGFloat(pixelHeight - r * cellPixels.height - originPixels.y) / scale
             ctx.textPosition = CGPoint(x: x, y: y)
-            CTLineDraw(line, ctx)
+            line.draw(in: ctx)
         }
         return ctx.makeImage()
     }

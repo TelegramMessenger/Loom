@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 
 typealias LoomGlassSurface = IOSurface
@@ -358,33 +358,16 @@ final class LoomMetalGlassGroup {
         return (mapped, rect)
     }
 
-    private static var verdicts: [(path: CGPath, rect: CGRect, scale: Double, fill: Bool, verdict: Bool)] = []
-
-    private static func verdict(_ path: CGPath, rect: CGRect, scale: Double, fill: Bool, _ work: () -> Bool) -> Bool {
-        if let v = verdicts.first(where: { $0.rect == rect && $0.scale == scale && $0.fill == fill && $0.path == path }) { return v.verdict }
-        let v = work()
-        if verdicts.count >= 32 { verdicts.removeFirst() }
-        verdicts.append((path, rect, scale, fill, v))
-        return v
-    }
+    private static var verdicts = MetalGlassPathVerdicts<CGPath>()
 
     static func fillable(_ path: CGPath, scale: Double) -> Bool {
         guard #available(macOS 10.14, *) else { return true }
-        let box = path.boundingBoxOfPath
-        return verdict(path, rect: box, scale: scale, fill: true) {
-            LoomSurfaceValues.elementCount(path) <= MetalGlassPathSDF.elementLimit
-                && MetalGlassPathSDF.fillable(LoomMetalGlassPipelines.steps(path, rect: box), scale: scale)
-        }
+        return verdicts.fillable(path, box: path.boundingBoxOfPath, scale: scale, elements: LoomSurfaceValues.elementCount) { LoomMetalGlassPipelines.steps($0, rect: $1) }
     }
 
     static func buildable(_ path: CGPath, rect: CGRect, scale: Double) -> Bool {
-        guard #available(macOS 10.14, *), let size = MetalGlassPathSDF.pixelSize(width: Double(rect.width), height: Double(rect.height), scale: scale) else { return true }
-        return verdict(path, rect: rect, scale: scale, fill: false) {
-            guard LoomSurfaceValues.elementCount(path) <= MetalGlassPathSDF.elementLimit else { return false }
-            let steps = LoomMetalGlassPipelines.steps(path, rect: rect)
-            if let outline = MetalGlassPathSDF.segments(steps), MetalGlassPathSDF.affordable(width: size.width, height: size.height, segments: outline.count / 4) { return true }
-            return MetalGlassPathSDF.fillable(steps, scale: scale)
-        }
+        guard #available(macOS 10.14, *) else { return true }
+        return verdicts.buildable(path, rect: rect, scale: scale, elements: LoomSurfaceValues.elementCount) { LoomMetalGlassPipelines.steps($0, rect: $1) }
     }
 
     static func buildableGroup(_ glasses: [LoomMetalGlass], root: CALayer, live: Bool, layout: GlassSceneLayout, scale: Double) -> Bool {
@@ -1009,16 +992,15 @@ final class LoomMetalGlassPipelines {
         return t
     }
 
-    func lossyTexture(_ w: Int, _ h: Int, mips: Int) -> MTLTexture? {
-        let key = "lossy/\(w)x\(h)/\(mips)"
-        if let t = textures.value(key) { return t }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: mips > 1)
-        d.mipmapLevelCount = mips
+    func lossyTexture(_ plan: MetalGlassLossyTexture) -> MTLTexture? {
+        if let t = textures.value(plan.key) { return t }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: plan.width, height: plan.height, mipmapped: plan.mips > 1)
+        d.mipmapLevelCount = plan.mips
         d.usage = [.shaderRead, .renderTarget]
         d.storageMode = .private
-        if #available(macOS 12.5, *) { d.compressionType = .lossy }
+        if #available(macOS 12.5, *), device.supportsFamily(.apple8) { d.compressionType = .lossy }
         guard let t = device.makeTexture(descriptor: d) else { return nil }
-        _ = textures.insert(key, t, bytes: t.allocatedSize)
+        _ = textures.insert(plan.key, t, bytes: t.allocatedSize)
         return t
     }
 
@@ -1035,7 +1017,7 @@ final class LoomMetalGlassPipelines {
             pipelines[key] = p
             state = p
         }
-        guard let state, let back = compute("lg_lossy_cap_back"), let lossy = lossyTexture((w + 63) / 64 * 64, (h + 63) / 64 * 64, mips: 1) else { return false }
+        guard let state, let back = compute("lg_lossy_cap_back"), let lossy = lossyTexture(.capture(width: w, height: h)) else { return false }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = lossy
         rp.colorAttachments[0].loadAction = .dontCare
@@ -1175,20 +1157,57 @@ final class LoomMetalGlassPipelines {
         return ctx
     }
 
-    private func flood(_ path: CGPath, rect: CGRect, scale: Double, width w: Int, height h: Int, into dist: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> Bool {
-        guard let ctx = Self.coverageContext(path, rect: rect, scale: scale, width: w, height: h, bytesPerRow: 0) else { return false }
+    private func coverageTexture(_ path: CGPath, rect: CGRect, scale: Double, width w: Int, height h: Int) -> MTLTexture? {
+        guard let ctx = Self.coverageContext(path, rect: rect, scale: scale, width: w, height: h, bytesPerRow: 0), let data = ctx.data else { return nil }
         let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .a8Unorm, width: w, height: h, mipmapped: false)
         md.usage = .shaderRead
-        guard let data = ctx.data, let mask = device.makeTexture(descriptor: md),
-              var src = cached("field.seedA", w, h, .rg32Uint), var dst = cached("field.seedB", w, h, .rg32Uint) else { return false }
+        guard let mask = device.makeTexture(descriptor: md) else { return nil }
         mask.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow)
-        let thr = MetalGlassPathSDF.threshold
-        guard fieldPass(cb, "brim_init", into: src, textures: [mask], bytes: MetalGlassPathSDF.halves([thr])) else { return false }
-        for jump in MetalGlassPathSDF.jumps(width: w, height: h) {
-            guard fieldPass(cb, "brim_jump", into: dst, textures: [src, mask], bytes: MetalGlassPathSDF.halves([Float(jump), 0, thr])) else { return false }
-            swap(&src, &dst)
+        return mask
+    }
+
+    private func fieldImage(_ image: MetalGlassFieldPasses.Image, _ w: Int, _ h: Int) -> MTLTexture? {
+        switch image {
+        case .distance: cached("field.dist", w, h, .r32Float)
+        case .seeds: cached("field.seedA", w, h, .rg32Uint)
+        case .spareSeeds: cached("field.seedB", w, h, .rg32Uint)
+        case .across: cached("field.tmp", w, h, .r16Float)
+        case .blurred: cached("field.blur", w, h, .r16Float)
         }
-        return fieldPass(cb, "sdf_gen_field", into: dist, textures: [src, mask], floats: [thr, 0, Float(1 / scale), 0])
+    }
+
+    private func encodeField(_ path: CGPath, rect: CGRect, scale: Double, distances: (zero: Double, one: Double), into out: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> Bool {
+        let w = out.width, h = out.height, pixel = Float(1 / scale), thr = MetalGlassPathSDF.threshold
+        let plan = MetalGlassFieldPasses(steps: LoomMetalGlassPipelines.steps(path, rect: rect), width: w, height: h)
+        let images = plan.images.compactMap { fieldImage($0, w, h) }
+        guard images.count == plan.images.count else { return false }
+        var mask: [MTLTexture] = []
+        if plan.floods {
+            guard let coverage = coverageTexture(path, rect: rect, scale: scale, width: w, height: h) else { return false }
+            mask = [coverage]
+        }
+        func texture(_ image: MetalGlassFieldPasses.Image) -> MTLTexture { images[plan.index(image)] }
+        for pass in plan.passes {
+            let done: Bool
+            switch pass {
+            case let .exact(outline):
+                guard let buffer = device.makeBuffer(bytes: outline, length: outline.count * 4, options: .storageModeShared) else { return false }
+                done = fieldPass(cb, "sdf_gen_path", into: texture(.distance), textures: [], floats: [pixel, Float(outline.count / 4)], buffer: buffer)
+            case let .edges(target):
+                done = fieldPass(cb, "brim_init", into: texture(target), textures: mask, bytes: MetalGlassPathSDF.halves([thr]))
+            case let .jump(jump, source, target):
+                done = fieldPass(cb, "brim_jump", into: texture(target), textures: [texture(source)] + mask, bytes: MetalGlassPathSDF.halves([Float(jump), 0, thr]))
+            case let .nearest(source):
+                done = fieldPass(cb, "sdf_gen_field", into: texture(.distance), textures: [texture(source)] + mask, floats: [thr, 0, pixel, 0])
+            case let .blur(parameters, source, target):
+                done = fieldPass(cb, "sdf_gen_blur", into: texture(target), textures: [texture(source)], floats: parameters)
+            case .gradients:
+                done = fieldPass(cb, "sdf_gen_gradients", into: out, textures: [texture(.distance), texture(.blurred)],
+                                 floats: [1, 0, 1, 0, Float(distances.zero), Float(distances.one)])
+            }
+            guard done else { return false }
+        }
+        return true
     }
 
     func field(_ path: CGPath, rect: CGRect, scale: Double, distances: (zero: Double, one: Double)? = nil, dark: Bool = false, commandBuffer cb: MTLCommandBuffer) -> MTLTexture? {
@@ -1198,53 +1217,43 @@ final class LoomMetalGlassPipelines {
         let od = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
         od.usage = [.shaderRead, .renderTarget]
         od.storageMode = .private
-        guard let out = device.makeTexture(descriptor: od), let dist = cached("field.dist", w, h, .r32Float),
-              let tmp = cached("field.tmp", w, h, .r16Float), let blurred = cached("field.blur", w, h, .r16Float) else { return nil }
-        if let outline = MetalGlassPathSDF.segments(LoomMetalGlassPipelines.steps(path, rect: rect)), plan.allowsAnalyticPath(segmentCount: outline.count / 4),
-           let buffer = device.makeBuffer(bytes: outline, length: outline.count * 4, options: .storageModeShared) {
-            guard fieldPass(cb, "sdf_gen_path", into: dist, textures: [], floats: [Float(1 / scale), Float(outline.count / 4)], buffer: buffer) else { return nil }
-        } else if !flood(path, rect: rect, scale: scale, width: w, height: h, into: dist, commandBuffer: cb) {
-            return nil
-        }
-        let sigma = Float(MetalGlassPathSDF.normalSigmaPixels)
-        guard fieldPass(cb, "sdf_gen_blur", into: tmp, textures: [dist], floats: [1, 0, sigma]),
-              fieldPass(cb, "sdf_gen_blur", into: blurred, textures: [tmp], floats: [0, 1, sigma]),
-              fieldPass(cb, "sdf_gen_gradients", into: out, textures: [dist, blurred], floats: [1, 0, 1, 0, Float(plan.distances.zero), Float(plan.distances.one)]) else { return nil }
+        guard let out = device.makeTexture(descriptor: od),
+              encodeField(path, rect: rect, scale: scale, distances: plan.distances, into: out, commandBuffer: cb) else { return nil }
         let held = fields.values.joined().reduce((count: 0, pixels: 0)) { ($0.count + 1, $0.pixels + $1.texture.width * $1.texture.height) }
         if plan.shouldClearCache(heldFields: held.count, heldPixels: held.pixels) { fields.removeAll() }
         fields[plan.cacheKey, default: []].append((path, out))
         return out
     }
 
-    private func roundedField(_ e: MetalGlassElement, index: Int, rect: CGRect, scale: Double, commandBuffer cb: MTLCommandBuffer) -> MTLTexture? {
-        guard let (w, h) = MetalGlassPathSDF.pixelSize(width: Double(rect.width), height: Double(rect.height), scale: scale), let out = cached("group.rounded.\(index)", w, h, .rgba16Float) else { return nil }
-        let a = MetalGlassPacker.sdfArgs(e)
-        let origin = [Float(Double(rect.minX) - e.frame[0] - e.frame[2] / 2), Float(Double(rect.maxY) - e.frame[1] - e.frame[3] / 2), Float(scale), 0]
-        return fieldPass(cb, "loom_sdf_rounded_frag", into: out, textures: [], floats: origin + a.arg + a.arg2) ? out : nil
-    }
-
     func groupField(_ group: [(path: CGPath, rect: CGRect, rounded: MetalGlassElement?)], rect: CGRect, smoothness: Double, clamp: Double, scale: Double,
                     commandBuffer cb: MTLCommandBuffer) -> MTLTexture? {
-        guard MetalGlassPathSDF.usable([Double(rect.minX), Double(rect.maxY)]), let (w, h) = MetalGlassPathSDF.pixelSize(width: Double(rect.width), height: Double(rect.height), scale: scale), var src = cached("group.a", w, h, .rgba16Float), var dst = cached("group.b", w, h, .rgba16Float) else { return nil }
-        let inner = (group.map { Double(min($0.path.boundingBoxOfPath.width, $0.path.boundingBoxOfPath.height)) }.min() ?? 0) / 2
-        var parts: [(field: MTLTexture, x: Int, y: Int)] = []
-        for e in group {
-            guard let f = e.rounded.map({ roundedField($0, index: parts.count, rect: e.rect, scale: scale, commandBuffer: cb) }) ?? field(e.path, rect: e.rect, scale: scale, distances: (clamp, -inner), commandBuffer: cb) else { return nil }
-            guard MetalGlassPathSDF.usable([Double(e.rect.minX), Double(e.rect.maxY)]) else { return nil }
-            parts.append((f, Int((Double(e.rect.minX - rect.minX) * scale).rounded()), Int((Double(rect.maxY - e.rect.maxY) * scale).rounded())))
+        guard let union = MetalGlassFieldUnion(group.map { ($0.rect, $0.path.boundingBoxOfPath.size) }, rect: rect, smoothness: smoothness, clamp: clamp, scale: scale),
+              let a = cached("group.a", union.width, union.height, .rgba16Float), let b = cached("group.b", union.width, union.height, .rgba16Float) else { return nil }
+        var fields: [MTLTexture] = []
+        for (member, part) in zip(group, union.parts) {
+            let made: MTLTexture?
+            if let element = member.rounded {
+                made = cached("group.rounded.\(fields.count)", part.width, part.height, .rgba16Float)
+                let values = MetalGlassPathSDF.roundedParameters(element, in: member.rect, pixel: Float(scale))
+                if let made, !fieldPass(cb, "loom_sdf_rounded_frag", into: made, textures: [], floats: values) { return nil }
+            } else {
+                made = field(member.path, rect: member.rect, scale: scale, distances: union.distances, commandBuffer: cb)
+            }
+            guard let made else { return nil }
+            fields.append(made)
         }
         let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = src
+        rp.colorAttachments[0].texture = a
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].clearColor = MTLClearColor(red: clamp, green: 0, blue: 0, alpha: 0)
         rp.colorAttachments[0].storeAction = .store
         guard let clear = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         clear.endEncoding()
-        for p in parts {
-            guard fieldPass(cb, "sdf_group_union", into: dst, textures: [src, p.field], floats: [Float(p.x), Float(p.y), Float(smoothness), Float(clamp)]) else { return nil }
-            swap(&src, &dst)
+        let sides = [a, b]
+        for (field, part) in zip(fields, union.parts) {
+            guard fieldPass(cb, "sdf_group_union", into: sides[part.into], textures: [sides[part.from], field], floats: part.parameters) else { return nil }
         }
-        return src
+        return sides[union.result]
     }
 
     private func fieldPass(_ cb: MTLCommandBuffer, _ fragment: String, into t: MTLTexture, textures: [MTLTexture], bytes: [UInt8]? = nil, floats: [Float]? = nil, buffer: MTLBuffer? = nil) -> Bool {
@@ -1609,7 +1618,7 @@ final class LoomMetalGlassPipelines {
             enc.setBytes(p, length: p.count * 4, index: 0)
             dispatch(enc, size.width, size.height)
         }
-        let lossy = plan.compressesLevels(ro) ? lossyTexture(stored[0], stored[1], mips: plan.mips) : nil
+        let lossy = plan.compressesLevels(ro) ? lossyTexture(MetalGlassLossyTexture(width: stored[0], height: stored[1], mips: plan.mips)) : nil
         var open: MTLComputeCommandEncoder? = enc
         if let lossy {
             enc.endEncoding()
@@ -1778,15 +1787,6 @@ extension Renderer {
     }
 
     private func watchMetalGlass() {
-        if metalGlass.observers.isEmpty {
-            let center = NotificationCenter.default
-            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
-                metalGlass.observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                    guard let self, let w = note.object as? NSWindow, w === self.hostView?.owningWindow else { return }
-                    self.refreshMetalGlassKeyState()
-                })
-            }
-        }
         guard metalGlass.stopFrames == nil, !LoomMetalGlass.stills, let view = hostView as? LoomView else { return }
         metalGlass.stopFrames = view.loomFrames(maxFps: 60) { [weak self] _ in
             guard let self else { return }
@@ -1807,12 +1807,8 @@ extension Renderer {
         metalGlass.stopFrames = nil
     }
 
-    var metalGlassKeyWindow: Bool {
-        guard let w = hostView?.appKitView?.window else { return true }
-        return w.isKeyWindow || w.isMainWindow
-    }
-
-    private func refreshMetalGlassKeyState() {
+    func refreshMetalGlassKeyState() {
+        guard !metalGlass.isEmpty, !LoomMetalGlass.stills else { return }
         metalGlass.follow(keyWindow: metalGlassKeyWindow)
         scheduleMetalGlass()
     }
@@ -1833,7 +1829,7 @@ extension Renderer {
     }
 
     func metalGlassSpace(still: Bool) -> LoomMetalGlassSpace {
-        LoomMetalGlassSpace.of(LoomMetalGlass.workingSpace ?? (still ? nil : hostView?.appKitView?.window?.colorSpace?.cgColorSpace))
+        LoomMetalGlassSpace.of(LoomMetalGlass.workingSpace ?? (still ? nil : windowColorSpace))
     }
 
     func drawMetalControl(_ c: LoomGlassSegmentedControl?) {

@@ -234,14 +234,14 @@ final class TextRoll {
             let span = line.visualSpans(NSRange(location: d.index, length: 1))[0]
             let finalAdvance = span.upperBound - span.lowerBound
             let (font, cacheIndex, variants) = source.variants(at: d.index, through: min(steps, 9))
-            let advances = variants.map { LoomDrawnLine($0).width }
+            let advances = variants.map { LoomDrawnLine($0).extent.width }
             let widest = max(finalAdvance, advances.max() ?? 0)
             let glyphMinX = pen + span.lowerBound
             let center = glyphMinX + finalAdvance / 2
             let minX = floor(center - widest / 2) - 2
             let maxX = ceil(center + widest / 2) + 2
             let frame = CGRect(x: minX, y: window.minY, width: maxX - minX, height: window.height)
-            let mid = baseline - (font.map(LoomDrawnLine.capHeight(of:)) ?? LoomDrawnLine(line).ascent / 2) / 2
+            let mid = baseline - (font.map(LoomDrawnLine.capHeight(of:)) ?? LoomDrawnLine(line).extent.ascent / 2) / 2
             let height = font.map(LoomDrawnLine.height(of:)) ?? window.height
             var cells: [CALayer] = []
             cells.reserveCapacity(steps + 1)
@@ -382,6 +382,7 @@ final class LoomRippleLayer: CALayer {
         CATransaction.setDisableActions(true)
         ripple.frame = bounds
         ripple.cornerRadius = host.cornerRadius
+        ripple.loomCopyCornerCurve(from: host)
         ripple.maskedCorners = host.maskedCorners
         ripple.masksToBounds = true
         ripple.wave.frame = CGRect(x: waveRect.origin.x, y: waveRect.origin.y, width: waveRect.size.width, height: waveRect.size.height)
@@ -391,6 +392,7 @@ final class LoomRippleLayer: CALayer {
         let layers = host.sublayers ?? []
         let index = layers.firstIndex { !Renderer.isUnderlay($0) } ?? layers.count
         host.insertSublayer(ripple, at: UInt32(index))
+        (host as? LoomLayer)?.hasRipples = true
         let grow = CABasicAnimation(keyPath: "transform.scale")
         grow.fromValue = 0.0
         grow.toValue = 1.0

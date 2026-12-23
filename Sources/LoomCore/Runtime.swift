@@ -620,10 +620,10 @@ public final class Element {
         body(&s)
         swap(&s, &storedStyle)
     }
-    var storedChildren: [Element] = []
+    @usableFromInline var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
     public internal(set) var children: [Element] {
-        get { storedChildren }
+        @inlinable get { storedChildren }
         set { storedChildren = newValue }
     }
     public internal(set) var parent: Element? {
@@ -634,7 +634,7 @@ public final class Element {
     var storedDirty: Dirty = [.created]
     private var storedBits: UInt8 = Element.touchedBit
     private var measuredRange = MeasureWidthRange.exact
-    var storedStyleStamp: UInt32 = 0
+    @usableFromInline var storedStyleStamp: UInt32 = 0
     public internal(set) var key: Value {
         get { storedKey }
         set {
@@ -706,7 +706,7 @@ public final class Element {
     public var rightToLeft: Bool { storedDirection & Element.directionRTL != 0 }
     public var mirroredInParent: Bool { storedDirection & Element.directionMirrored != 0 }
     public internal(set) var styleStamp: UInt32 {
-        get { storedStyleStamp }
+        @inlinable get { storedStyleStamp }
         set {
             storedStyleStamp = newValue
             textMeasureWidth = .nan
@@ -718,9 +718,9 @@ public final class Element {
         set { storedHitFlags = newValue }
     }
 
-    private var storedFrame = CGRect.zero
+    @usableFromInline var storedFrame = CGRect.zero
     public internal(set) var frame: CGRect {
-        get { storedFrame }
+        @inlinable get { storedFrame }
         set { storedFrame = newValue }
     }
     private var measuredProposal = CGSize.zero
@@ -757,7 +757,7 @@ public final class Element {
         get { storedTextStamp }
         set { storedTextStamp = newValue }
     }
-    var storedRenderObject: AnyObject?
+    @usableFromInline var storedRenderObject: AnyObject?
     var storedTextLayout: AnyObject?
     public var dirty: Dirty {
         get { storedDirty }
@@ -794,7 +794,7 @@ public final class Element {
         set { storedCullPlain = newValue }
     }
     public var renderObject: AnyObject? {
-        get { storedRenderObject }
+        @inlinable get { storedRenderObject }
         set { storedRenderObject = newValue }
     }
     public var textLayout: AnyObject? {

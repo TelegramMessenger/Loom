@@ -1,5 +1,5 @@
 import XCTest
-import LoomCore
+@testable import LoomCore
 @testable import LoomUI
 
 final class ControlStateTests: XCTestCase {
@@ -38,8 +38,7 @@ final class ControlStateTests: XCTestCase {
             .record(["image": .string("moon"), "label": .string("Night")]),
             .string("Auto")
         ]))
-        XCTAssertTrue(steps.titled)
-        XCTAssertEqual(steps.options, [
+        XCTAssertEqual(steps, [
             LoomStepOption(title: "", image: "moon", label: "Night"),
             LoomStepOption(title: "Auto", image: "", label: "Auto")
         ])

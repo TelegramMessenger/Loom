@@ -16,15 +16,13 @@ enum LoomSurfaceValues {
 
     static func number(_ v: Value, _ names: String..., default d: CGFloat) -> CGFloat {
         guard case let .record(r) = v else { return d }
-        for n in names { if let x = r[n]?.asDouble { return CGFloat(x) } }
+        for n in names { if let x = r[n]?.asCoordinate { return x } }
         return d
     }
 }
 
 enum LoomSurfaceStyle {
     enum Sampling: String { case nearest, linear, trilinear }
-    enum LineCap: String { case round, square, butt }
-    enum LineJoin: String { case round, bevel, miter }
     enum Blend: Equatable {
         case named(String)
         case filter(String)
@@ -60,8 +58,4 @@ enum LoomSurfaceStyle {
         if name.hasPrefix("source") { return .filter("CI\(base)Compositing") }
         return .filter("CI\(base)BlendMode")
     }
-
-    static func lineCap(_ s: String) -> LineCap { LineCap(rawValue: s) ?? .butt }
-
-    static func lineJoin(_ s: String) -> LineJoin { LineJoin(rawValue: s) ?? .miter }
 }

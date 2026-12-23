@@ -1,7 +1,6 @@
 import XCTest
-import simd
-import CoreGraphics
-import ImageIO
+import LoomSIMD
+import LoomUI
 import LoomModelPayload
 import Loom3D
 @testable import LoomGLTF
@@ -72,19 +71,10 @@ final class GLTFImportTests: XCTestCase {
     }
 
     func testSharedMaterialImageKeepsFactorsAndExternalResolverBehavior() throws {
-        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-                                             bytesPerRow: 4, space: colorSpace,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(red: 0, green: 0.5, blue: 0.25, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-        let png = NSMutableData()
-        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png as CFMutableData, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
-        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let png = Data(try XCTUnwrap(LoomPortablePNG.encodeRGBA(width: 1, height: 1, pixels: [0, 128, 64, 255])))
 
         var w = triangleWriter()
-        let texture = w.image(png: png as Data)
+        let texture = w.image(png: png)
         w.textures.append(["source": 0])
         w.materials = [
             ["pbrMetallicRoughness": ["metallicRoughnessTexture": ["index": texture]]],
@@ -109,7 +99,7 @@ final class GLTFImportTests: XCTestCase {
         options.resolveURI = { filename in
             XCTAssertEqual(filename, "surface.png")
             resolutions += 1
-            return png as Data
+            return png
         }
         let external = try GLTFImporter.payload(from: w.glb(), options: options)
         XCTAssertEqual(external.encoded(), payload.encoded())

@@ -29,27 +29,59 @@ impl Shape {
 }
 
 pub fn reduce(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool) -> (u32, u32, Vec<u8>) {
-    let shrink = |side: u32| ((u64::from(side) * u64::from(SOURCE_SIDE) / u64::from(size.0.max(size.1).max(SOURCE_SIDE))) as u32).max(1);
+    reduce_to(SOURCE_SIDE, source, size, premultiplied)
+}
+
+pub fn reduce_to(most: u32, source: &[[u8; 4]], size: (u32, u32), premultiplied: bool) -> (u32, u32, Vec<u8>) {
+    if size.0 > 0 && size.1 > 0 && size.0.max(size.1) <= most {
+        let pixels = &source[..size.0 as usize * size.1 as usize];
+        let out = if premultiplied {
+            pixels.as_flattened().to_vec()
+        } else {
+            pixels.iter().map(|pixel| {
+                let a = u32::from(pixel[3]);
+                let channel = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+                [channel(pixel[0]), channel(pixel[1]), channel(pixel[2]), pixel[3]]
+            }).collect::<Vec<_>>().into_flattened()
+        };
+        return (size.0, size.1, out);
+    }
+    if premultiplied { reduce_pixels::<true>(most, source, size) } else { reduce_pixels::<false>(most, source, size) }
+}
+
+fn reduce_pixels<const PREMULTIPLIED: bool>(most: u32, source: &[[u8; 4]], size: (u32, u32)) -> (u32, u32, Vec<u8>) {
+    let shrink = |side: u32| ((u64::from(side) * u64::from(most) / u64::from(size.0.max(size.1).max(most))) as u32).max(1);
     let (width, height) = (shrink(size.0), shrink(size.1));
     let span = |index: u32, count: u32, side: u32| {
         let at = |i: u32| (u64::from(i) * u64::from(side) / u64::from(count)) as usize;
         at(index)..at(index + 1)
     };
+    let columns: Vec<_> = (0..width).map(|x| span(x, width, size.0)).collect();
     let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+    let mut sums = vec![[0_u32; 4]; width as usize];
     for y in 0..height {
-        for x in 0..width {
-            let (mut sum, mut count) = ([0_u32; 4], 0);
-            for row in span(y, height, size.1) {
-                for pixel in &source[row * size.0 as usize..][span(x, width, size.0)] {
-                    let alpha = u32::from(pixel[3]);
-                    let weight = if premultiplied { 255 } else { alpha };
-                    for (total, channel) in sum.iter_mut().zip(&pixel[..3]) {
-                        *total += (u32::from(*channel) * weight + 127) / 255;
+        let rows = span(y, height, size.1);
+        sums.fill([0; 4]);
+        for row in rows.clone() {
+            let pixels = &source[row * size.0 as usize..];
+            for (column, sum) in columns.iter().zip(&mut sums) {
+                for pixel in &pixels[column.clone()] {
+                    if PREMULTIPLIED {
+                        for (total, channel) in sum.iter_mut().zip(pixel) {
+                            *total += u32::from(*channel);
+                        }
+                    } else {
+                        let alpha = u32::from(pixel[3]);
+                        for (total, channel) in sum.iter_mut().zip(&pixel[..3]) {
+                            *total += (u32::from(*channel) * alpha + 127) / 255;
+                        }
+                        sum[3] += alpha;
                     }
-                    sum[3] += alpha;
-                    count += 1;
                 }
             }
+        }
+        for (sum, column) in sums.iter().zip(&columns) {
+            let count = rows.len() as u32 * column.len() as u32;
             out.extend(sum.map(|total| ((total + count / 2) / count.max(1)) as u8));
         }
     }
@@ -205,6 +237,34 @@ mod tests {
         for scale in [0.5, 1.03, 2., 2.7] {
             assert_eq!(Shape::new([380. * scale; 2], [-10. * scale, 0., 400. * scale, 380. * scale], 44. * scale), shape);
         }
+    }
+
+    #[test]
+    fn unscaled_images_keep_only_the_requested_pixels() {
+        let source = [[255, 100, 0, 128], [3, 5, 7, 0], [1, 2, 3, 4]];
+        assert_eq!(reduce(&source, (2, 1), true), (2, 1, vec![255, 100, 0, 128, 3, 5, 7, 0]));
+        assert_eq!(reduce(&source, (2, 1), false), (2, 1, vec![128, 50, 0, 128, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn odd_dimensions_keep_the_last_block_and_alpha_rounding() {
+        let source: Vec<_> = (0..513 * 2).map(|i| {
+            if i % 513 == 512 { [0, 0, 0, 0] } else if i < 513 { [100, 0, 50, 128] } else { [0, 50, 60, 64] }
+        }).collect();
+        for (premultiplied, interior, edge) in [(true, [50, 25, 55, 96], [25, 13, 28, 48]), (false, [25, 7, 20, 96], [13, 3, 10, 48])] {
+            let (width, height, result) = reduce(&source, (513, 2), premultiplied);
+            assert_eq!((width, height, result.len()), (512, 1, 512 * 4));
+            assert!(result[..511 * 4].as_chunks::<4>().0.iter().all(|pixel| *pixel == interior));
+            assert_eq!(result[511 * 4..], edge);
+        }
+    }
+
+    #[test]
+    fn requested_reduction_limit_controls_both_paths() {
+        let source = [[255, 0, 0, 128], [0, 200, 0, 128], [0, 0, 100, 255], [0, 0, 0, 0]];
+        assert_eq!(reduce_to(2, &source, (2, 2), true), (2, 2, source.as_flattened().to_vec()));
+        assert_eq!(reduce_to(1, &source, (2, 2), true), (1, 1, vec![64, 50, 25, 128]));
+        assert_eq!(reduce_to(1, &source, (2, 2), false), (1, 1, vec![32, 25, 25, 128]));
     }
 
     #[test]

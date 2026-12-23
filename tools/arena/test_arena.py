@@ -2,7 +2,10 @@ import copy
 import importlib.machinery
 import importlib.util
 import json
+import os
 import pathlib
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -294,6 +297,22 @@ class Records(unittest.TestCase):
             self.win("a#1", 9, 8)
 
 
+class Table(unittest.TestCase):
+    def test_redirected_table_uses_utf8(self):
+        with tempfile.TemporaryDirectory() as name:
+            records = pathlib.Path(name) / "records.json"
+            records.write_text(json.dumps({"benches": {"fling": {"windows": {"commits": {
+                "median": 3, "p95": 3, "noise": 0, "round": 1, "won": []
+            }}}}}), encoding="utf-8")
+            command = [sys.executable, "-B", str(HOME / "arena"), "table", "fling", "--records", str(records)]
+            reference = subprocess.run(command, env={**os.environ, "PYTHONIOENCODING": "utf-8"}, capture_output=True, check=True)
+            result = subprocess.run(command, env={**os.environ, "PYTHONIOENCODING": "cp1251"}, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+            self.assertEqual(result.stdout, reference.stdout)
+            self.assertIn("goal ≤ 1".encode("utf-8"), result.stdout)
+            self.assertIn("–".encode("utf-8"), result.stdout)
+
+
 class Files(unittest.TestCase):
     def test_desktop_duel_rejects_a_shared_executable(self):
         options = types.SimpleNamespace(backend="desktop", base="base", head="head")
@@ -314,7 +333,17 @@ class Files(unittest.TestCase):
             for name in ("a.one.loom", "a.two.loom", "a.two.test.loom"):
                 (folder / name).touch()
             found = arena.Suite(root).screens({"screens": ["a.one@full state", "a.two", "a.gone"]})
-            self.assertEqual(found, [f"{folder}/a.one.loom@full state", f"{folder}/a.two.loom"])
+            self.assertEqual(found, [f"{folder / 'a.one.loom'}@full state", str(folder / "a.two.loom")])
+
+    def test_screens_skip_the_loom_package(self):
+        with tempfile.TemporaryDirectory() as root:
+            packages = pathlib.Path(root).resolve() / "packages"
+            for package in ("Loom", "LoomChat"):
+                folder = packages / package / "Sources/Shared/Loom"
+                folder.mkdir(parents=True)
+                (folder / f"{package}.loom").touch()
+            found = arena.Suite(root).screens({"screens": ["Loom", "LoomChat"]})
+            self.assertEqual(found, [str(packages / "LoomChat/Sources/Shared/Loom/LoomChat.loom")])
 
     def test_every_recorded_bench_exists(self):
         if (HOME / "records.json").exists():

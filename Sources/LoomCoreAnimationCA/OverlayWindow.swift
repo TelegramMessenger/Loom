@@ -188,7 +188,9 @@ package extension LoomHost {
     var isPlaced: Bool { appKitView?.superview != nil }
 
     func place(at origin: CGPoint) {
-        if frame.origin != origin { appKitView?.setFrameOrigin(origin) }
+        guard frame.origin != origin else { return }
+        guard let view = appKitView else { return frame.origin = origin }
+        view.setFrameOrigin(origin)
     }
 
     var hostIsFlipped: Bool { appKitView?.isFlipped ?? false }

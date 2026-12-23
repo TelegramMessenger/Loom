@@ -19,8 +19,18 @@ extension NSView: LoomKeyframeTarget {
         if let layer { LoomKeyframeMirroring.remove(from: layer) }
     }
 }
+extension NSView: LoomFocusHost {}
 extension NSWindow: LoomHostWindow {
     public var focusTarget: LoomFocusTarget? { firstResponder }
+}
+extension NSView: LoomFollowingView {}
+package extension LoomHostWindow {
+    var focusedHost: LoomFocusHost? {
+        if let editor = focusTarget as? NSTextView, editor.isFieldEditor { return editor.delegate as? NSView }
+        return focusTarget as? NSView
+    }
+
+    func focus(_ host: LoomFocusHost) -> Bool { (self as? NSWindow)?.makeFirstResponder(host.appKitView) ?? false }
 }
 extension CALayer: LoomHostLayer {}
 
@@ -164,6 +174,46 @@ package final class LoomNativeContainerView: NSView {
     }
 }
 
+public protocol LoomStageDropTarget: AnyObject {
+    func enter(_ sender: NSDraggingInfo)
+    func updateDrop(at location: NSPoint)
+    func performDrop(at location: NSPoint) -> Bool
+    func endDrop()
+}
+
+open class LoomStageView: NSView {
+    public weak var dropTarget: LoomStageDropTarget?
+
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        autoresizesSubviews = false
+    }
+
+    public required init?(coder: NSCoder) { nil }
+
+    public override var isFlipped: Bool { true }
+    public override var wantsDefaultClipping: Bool { false }
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { dropTarget != nil || super.acceptsFirstMouse(for: event) }
+
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let dropTarget else { return [] }
+        dropTarget.enter(sender)
+        return .copy
+    }
+
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let dropTarget else { return [] }
+        dropTarget.updateDrop(at: sender.draggingLocation)
+        return .copy
+    }
+
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropTarget?.performDrop(at: sender.draggingLocation) ?? false }
+    public override func draggingExited(_ sender: NSDraggingInfo?) { dropTarget?.endDrop() }
+    public override func draggingEnded(_ sender: NSDraggingInfo?) { dropTarget?.endDrop() }
+}
+
 open class LoomLayerSlot {
     package let slotView: LoomNativeContainerView
     public var view: NSView { slotView }
@@ -294,13 +344,20 @@ public enum LoomMotionPreferences {
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 
-    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction) {
-        guard duration > 0, let view = appKitView else { self.frame = frame; return }
-        NSAnimationContext.runAnimationGroup { context in
+    internal var drawsSystemMaterial: Bool { self is NSVisualEffectView }
+
+    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, implicitly: Bool = false, completion: (() -> Void)? = nil) {
+        guard duration > 0, let view = appKitView else {
+            self.frame = frame
+            completion?()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = timing
+            if implicitly { context.allowsImplicitAnimation = true }
             view.animator().frame = frame
-        }
+        }, completionHandler: completion)
     }
 
     func postLayoutChange(focusing element: Any? = nil) {
@@ -320,6 +377,35 @@ public extension LoomHost {
         }
         return anchor
     }
+}
+
+package enum LoomLayerHost {
+    package static func make(frame: CGRect) -> (view: LoomHost, layer: CALayer)? {
+        let view = NSView(frame: frame)
+        view.wantsLayer = true
+        return view.layer.map { (view, $0) }
+    }
+}
+
+package extension LoomHost {
+    var parentHost: LoomHost? { appKitView?.superview }
+    var visibleBounds: CGRect { appKitView?.visibleRect ?? .null }
+
+    func addHost(_ host: LoomHost) {
+        if let view = host.appKitView { appKitView?.addSubview(view) }
+    }
+
+    func layoutNow() { appKitView?.layoutSubtreeIfNeeded() }
+
+    func pinSize() -> () -> Void {
+        guard let view = appKitView else { return {} }
+        let mask = view.autoresizingMask
+        view.autoresizingMask = []
+        return { view.autoresizingMask = mask }
+    }
+
+    func rect(_ rect: CGRect, from host: LoomHost) -> CGRect { appKitView?.convert(rect, from: host.appKitView) ?? rect }
+    func point(_ point: CGPoint, from host: LoomHost) -> CGPoint { appKitView?.convert(point, from: host.appKitView) ?? point }
 }
 
 public extension LoomInputEvent {

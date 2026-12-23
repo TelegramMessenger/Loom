@@ -1,14 +1,16 @@
 mod conic;
-mod soft;
+mod drawing;
+pub(super) mod soft;
 
 use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
     glass::{Glass, loom_glass_supported},
-    media, shader, text,
+    media, pointer, shader, text,
+    turn::Turned,
 };
 use gpui::{
-    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
+    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
     linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
@@ -59,6 +61,7 @@ enum Shape {
     Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
     Pattern(Box<Pattern>),
     Backdrop(Box<Backdrop>),
+    Turned(Rc<Turned>),
 }
 
 #[derive(Clone)]
@@ -102,6 +105,7 @@ struct Frame {
 #[derive(Default)]
 struct Stage {
     conics: conic::Cache,
+    drawings: drawing::Drawings,
     layers: soft::Layers,
     scale: f32,
     frame: Frame,
@@ -232,7 +236,7 @@ pub fn end() -> Scene {
             }
         }
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
-        Scene { frame, cursor: s.cursor }
+        Scene { frame, cursor: pointer::show(s.cursor) }
     })
 }
 
@@ -243,6 +247,7 @@ pub fn reset() {
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
     stage(|s| {
         s.conics.sweep(|data| cx.drop_image(data, Some(window)));
+        s.drawings.sweep(|data| cx.drop_image(data, Some(window)));
         s.layers.sweep(|data| cx.drop_image(data, Some(window)));
     });
 }
@@ -525,13 +530,7 @@ impl Item {
 
 impl Scene {
     pub fn paint(&self, window: &mut Window) {
-        window.set_window_cursor_style(match self.cursor {
-            1 => CursorStyle::PointingHand,
-            2 => CursorStyle::IBeam,
-            3 => CursorStyle::ResizeLeftRight,
-            4 => CursorStyle::ResizeUpDown,
-            _ => CursorStyle::Arrow,
-        });
+        window.set_window_cursor_style(pointer::style(self.cursor));
         let all = self.items();
         let items = match all {
             [background, next, ..] if next.covers(background) => &all[1..],
@@ -591,6 +590,7 @@ impl Shape {
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
+            Shape::Turned(turned) => turned.paint(window),
             Shape::Blend(blend, bounds, radii, fill) => {
                 let bounds = keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);

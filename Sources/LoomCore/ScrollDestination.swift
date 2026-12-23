@@ -7,6 +7,10 @@ public struct LoomScrollDestination {
 }
 
 public extension LoomScrollRequest {
+    func destination(from element: Element) -> LoomScrollDestination? {
+        destination(from: element, frame: LoomFocusTraversal.absoluteFrame)
+    }
+
     func destination(from element: Element, frame: (Element) -> CGRect) -> LoomScrollDestination? {
         switch target {
         case let .offset(offset):

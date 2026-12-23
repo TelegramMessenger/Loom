@@ -21,6 +21,27 @@ public struct LoomPageMetrics: Equatable {
     }
 }
 
+public struct LoomPage<View> {
+    public let view: View
+    public let backdrop: View
+    public var metrics: LoomPageMetrics
+    public var opaque: Bool { metrics.opaque }
+
+    public init(view: View, backdrop: View, opaque: Bool) {
+        self.view = view
+        self.backdrop = backdrop
+        self.metrics = LoomPageMetrics(opaque: opaque)
+    }
+}
+
+extension LoomPage where View: LoomHost {
+    var hosted: LoomPage<LoomHost> {
+        var page = LoomPage<LoomHost>(view: view, backdrop: backdrop, opaque: opaque)
+        page.metrics = metrics
+        return page
+    }
+}
+
 public struct LoomStageGeometry: Equatable {
     public var width: CGFloat
     public var exitX: CGFloat
@@ -42,6 +63,51 @@ public struct LoomStageGeometry: Equatable {
 
     public func scaled(_ base: TimeInterval) -> TimeInterval {
         base * Double(layout.dimension("durationScale"))
+    }
+}
+
+struct LoomTransitionStaging: Equatable {
+    enum Page { case incoming, outgoing }
+
+    struct Fade: Equatable {
+        let page: Page
+        let opacity: Float
+        let duration: TimeInterval
+    }
+
+    let incomingBackdrop: Float?
+    let outgoingBackdrop: Float?
+    let fade: Fade
+    private let isPush: Bool
+
+    init(isPush: Bool, interactive: Bool, duration: TimeInterval) {
+        self.isPush = isPush
+        incomingBackdrop = interactive ? nil : isPush ? 0 : 1
+        outgoingBackdrop = interactive ? nil : 1
+        fade = Fade(page: isPush ? .incoming : .outgoing, opacity: isPush ? 1 : 0, duration: duration / 3)
+    }
+
+    func parksBeforeAttach(isAttached: Bool) -> Bool { isPush && !isAttached }
+}
+
+struct LoomPageFrameChange: Equatable {
+    enum Step: Equatable {
+        case keep
+        case place
+        case animate
+    }
+
+    let slidesFrom: CGFloat?
+    let growsFrom: CGRect?
+
+    static func step(from current: CGRect, to target: CGRect, animated: Bool, hasLayer: Bool) -> Step {
+        guard current != target else { return .keep }
+        return animated && hasLayer ? .animate : .place
+    }
+
+    init(shownY: CGFloat, shownBounds: CGRect, placedY: CGFloat, placedBounds: CGRect) {
+        slidesFrom = shownY == placedY ? nil : shownY
+        growsFrom = shownBounds.size == placedBounds.size ? nil : shownBounds
     }
 }
 

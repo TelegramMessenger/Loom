@@ -1,9 +1,8 @@
 use crate::effects::Packet;
 use gpui::{
-    Background, ContentMask, FillOptions, FillRule, PaintedPath, PathStyle, ScaledPixels,
-    linear_color_stop, linear_gradient, point, px, rgba,
+    Background, ContentMask, FillOptions, FillRule, PaintedPath, PathStyle, ScaledPixels, point, px,
+    rgba,
 };
-use std::f32::consts::{FRAC_PI_2, TAU};
 use tiny_skia_path::{
     LineCap, LineJoin, Path, PathBuilder, PathSegment, Point, Stroke, StrokeDash, Transform,
 };
@@ -309,73 +308,6 @@ fn fill(
         bounds: mask.bounds.map(|v| px(v.0)),
     };
     Some(PaintedPath::new(builder.build().ok()?, 1., clip, background))
-}
-
-/// Builds round-capped arcs of one circle filled with a vertical gradient over
-/// the circle's box, or None for an invalid ring.
-pub(crate) fn ring(
-    ring: &[u8],
-    matrix: Transform,
-    alpha: f32,
-    mask: ContentMask<ScaledPixels>,
-) -> Option<Option<PaintedPath>> {
-    let mut input = Packet(ring);
-    let (x, y) = (input.scalar()?, input.scalar()?);
-    let (w, h) = (input.scalar()?, input.scalar()?);
-    let (radius, width) = (input.scalar()?, input.scalar()?);
-    let (top, bottom) = (input.word()?, input.word()?);
-    let count = input.word()?;
-    if radius <= 0. || width <= 0. {
-        return Some(None);
-    }
-    let center = Point::from_xy(x + w / 2., y + h / 2.);
-    let mut path = PathBuilder::new();
-    for _ in 0..count {
-        let (start, length) = (input.scalar()?, input.scalar()?.clamp(0., TAU));
-        let pieces = (length / FRAC_PI_2).ceil();
-        let step = length / pieces.max(1.);
-        let reach = radius * 4. / 3. * (step / 4.).tan();
-        for i in 0..pieces as u32 {
-            let from = start + step * i as f32;
-            let ((s0, c0), (s1, c1)) = (from.sin_cos(), (from + step).sin_cos());
-            let a = center + Point::from_xy(radius * c0, radius * s0);
-            let b = center + Point::from_xy(radius * c1, radius * s1);
-            if i == 0 {
-                path.move_to(a.x, a.y);
-            }
-            path.cubic_to(
-                a.x - reach * s0,
-                a.y + reach * c0,
-                b.x + reach * s1,
-                b.y - reach * c1,
-                b.x,
-                b.y,
-            );
-        }
-    }
-    let Some(path) = path.finish() else {
-        return Some(None);
-    };
-    let scale = matrix.sx.hypot(matrix.ky).max(matrix.kx.hypot(matrix.sy));
-    let stroke = Stroke {
-        width,
-        line_cap: LineCap::Round,
-        ..Default::default()
-    };
-    let Some(path) = path.stroke(&stroke, scale.clamp(1., 64.)) else {
-        return Some(None);
-    };
-    let path = path.transform(matrix)?;
-    let mut ends = [Point::from_xy(x, y), Point::from_xy(x, y + h)];
-    matrix.map_points(&mut ends);
-    let bounds = path.compute_tight_bounds()?;
-    let at = |end: Point| (end.y - bounds.top()) / bounds.height();
-    let background = linear_gradient(
-        180.,
-        linear_color_stop(rgba(top), at(ends[0])),
-        linear_color_stop(rgba(bottom), at(ends[1])),
-    );
-    fill(&path, FillRule::NonZero, mask, background.opacity(alpha)).map(Some)
 }
 
 /// Builds the tiles of a path, or None for an invalid one. Nothing to paint

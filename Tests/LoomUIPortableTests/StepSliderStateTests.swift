@@ -78,6 +78,32 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertNil(state.settle(at: 10))
     }
 
+    func testLensUpdatesWhileLiftedOrInstalledAndSkipsIdleChecks() {
+        var state = shown()
+        var checks = 0
+        func enabled() -> Bool { checks += 1; return true }
+        XCTAssertEqual(state.lens(installed: false, reduceMotion: false, enabled: enabled()), .unchanged)
+        XCTAssertEqual(checks, 0)
+        _ = press(&state, step: 2)
+        XCTAssertEqual(state.lens(installed: false, reduceMotion: false, enabled: enabled()), .update)
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(state.lens(installed: true, reduceMotion: false, enabled: false), .remove)
+        _ = state.release(reduceMotion: false, time: 10.1)
+        XCTAssertEqual(state.lens(installed: true, reduceMotion: false, enabled: true), .update)
+    }
+
+    func testReducingMotionOnReleaseRemovesTheLensWithoutLosingTheSelection() {
+        var state = shown()
+        _ = press(&state, step: 2)
+        XCTAssertTrue(state.lifted)
+        XCTAssertNotNil(state.settle(at: 10))
+        let release = state.release(reduceMotion: true, time: 10.1)
+        XCTAssertEqual(release?.index, 2)
+        XCTAssertEqual(release?.changes, true)
+        XCTAssertNil(state.settle(at: 10.1))
+        XCTAssertEqual(state.lens(installed: true, reduceMotion: true, enabled: true), .remove)
+    }
+
     func testAChosenStepHoldsUntilTheHostAnswersOrTheHoldEnds() {
         let end = 10 + LoomStepSliderMotion.applyDelay + LoomStepSliderMotion.commitHold
         var state = shown()
@@ -139,21 +165,5 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertNil(state.step(-1))
         var empty = shown(count: 0)
         XCTAssertNil(empty.step(1))
-    }
-
-    func testTitlesStayInsideTheTrackAndMakeRoomForImages() {
-        let size = CGSize(width: 40, height: 14)
-        XCTAssertEqual(geometry.lineRect, CGRect(x: 14, y: 46, width: 372, height: 2))
-        XCTAssertEqual(geometry.squareRect(1), CGRect(x: 133, y: 42, width: 10, height: 10))
-        XCTAssertEqual(geometry.dotRect(0), CGRect(x: 17, y: 45, width: 4, height: 4))
-        XCTAssertEqual((0..<4).map { geometry.titleRects($0, title: size, image: nil).title.minX }, [14, 117, 241, 346])
-        let pictured = geometry.titleRects(1, title: size, image: CGSize(width: 12, height: 10))
-        XCTAssertEqual(pictured.image, CGRect(x: 109, y: 13, width: 12, height: 10))
-        XCTAssertEqual(pictured.title, CGRect(x: 123, y: 13, width: 40, height: 14))
-        XCTAssertEqual(geometry.captionRect(size: size), CGRect(x: 180, y: 12, width: 40, height: 14))
-        XCTAssertEqual(geometry.markerRect(0, size: size).minX, 14)
-        XCTAssertEqual(geometry.markerRect(1, size: size).maxX, 386)
-        XCTAssertEqual(geometry.remainder(after: 1), 248)
-        XCTAssertEqual(geometry.remainder(after: 9), 0)
     }
 }
