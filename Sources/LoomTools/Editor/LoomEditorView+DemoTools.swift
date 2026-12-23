@@ -545,3 +545,23 @@ private protocol DemoAccessibilityNode: AnyObject {
 
 extension NSView: DemoAccessibilityNode {}
 extension NSAccessibilityElement: DemoAccessibilityNode {}
+
+extension DemoArtifacts {
+    static func compare(_ current: CGImage, golden: CGImage) throws -> PixelDifference {
+        func rgba(_ image: CGImage) -> Data? {
+            let width = image.width, height = image.height
+            guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 16_777_216,
+                  let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let bytes = context.makeImage()?.dataProvider?.data, CFDataGetLength(bytes) == width * height * 4 else { return nil }
+            return bytes as Data
+        }
+        guard current.width == golden.width, current.height == golden.height else {
+            throw LoomToolError("Different pixel dimensions (\(current.width)×\(current.height) vs \(golden.width)×\(golden.height))")
+        }
+        guard let actual = rgba(current), let expected = rgba(golden) else { throw LoomToolError("Unable to read snapshot pixels") }
+        return try comparePixels(actual, golden: expected)
+    }
+}
