@@ -68,6 +68,44 @@ struct Gradient {
 }
 
 struct Canvas {
+    static func collapsedDashes(_ pattern: [Double]) -> [Double] {
+        let expanded = pattern.count % 2 == 0 ? pattern : pattern + pattern
+        var runs: [(kind: Int, length: Double)] = []
+        for (index, value) in expanded.enumerated() {
+            let length = max(0, value)
+            guard length.isFinite else { continue }
+            if length == 0, index > 0, index < expanded.count - 1 { continue }
+            if length != 0, runs.last?.kind == index % 2 {
+                runs[runs.count - 1].length += length
+            } else {
+                runs.append((index % 2, length))
+            }
+        }
+        var out = runs.map(\.length)
+        if out.count % 2 != 0 { out.append(0) }
+        return out
+    }
+
+    static func dashes(_ pattern: [Double], phase: Double = 0) -> [Double] {
+        let lengths = collapsedDashes(pattern)
+        let total = lengths.reduce(0, +)
+        guard phase.isFinite, total > 0 else { return lengths }
+        var start = phase.truncatingRemainder(dividingBy: total)
+        if start < 0 { start += total }
+        guard start != 0 else { return lengths }
+        var index = 0
+        while index + 1 < lengths.count, start >= lengths[index] {
+            start -= lengths[index]
+            index += 1
+        }
+        var out = [lengths[index] - start] + Array(lengths[(index + 1)...]) + Array(lengths[..<index]) + [start]
+        if out.first == 0 { out.removeFirst() }
+        if out.last == 0 { out.removeLast() }
+        if index % 2 != 0 { out.insert(0, at: 0) }
+        if out.count % 2 != 0 { out.append(0) }
+        return out
+    }
+
     var t = Affine()
     var alpha = 1.0
     var pressFactor = 1.0
@@ -139,7 +177,7 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
-    func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
+    func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: (pattern: [Double], phase: Double) = ([], 0)) {
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
         guard blend == nil || border == 0 else {
             var plain = self
@@ -172,7 +210,7 @@ struct Canvas {
             return
         }
         let ink = (ink ?? .clear).faded(alpha)
-        let dashed = border > 0 && dash.contains { $0 > 0 }
+        let dashed = border > 0 && dash.pattern.contains { $0 > 0 }
         guard t.isStraight && !dashed else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
@@ -181,7 +219,7 @@ struct Canvas {
             }
             if border > 0 {
                 outline(rect.insetBy(dx: CGFloat(border / 2), dy: CGFloat(border / 2)), radii.map { max(0, $0 - border / 2) })
-                for length in dash { loom_path_dash(Float(length * t.magnitude)) }
+                for length in Canvas.dashes(dash.pattern, phase: dash.phase) { loom_path_dash(Float(length * t.magnitude)) }
                 loom_path_stroke(borderInk.faded(alpha).packed, Float(border * t.magnitude), 0, 0)
             }
             return

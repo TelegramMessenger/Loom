@@ -534,7 +534,8 @@ final class Painter {
                 return length
             }
             guard let dash = Self.borderIntervals(pattern) else { return nil }
-            return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
+            let phase = s.dash.fields?["phase"]?.asDouble ?? 0
+            return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: (pattern: dash, phase: phase)) }
         }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
         func side(_ name: String, within space: CGFloat) -> CGFloat {
@@ -695,8 +696,9 @@ final class Painter {
         guard border > 0 else { return }
         loom_path_begin()
         inner.trace(vector, node, stroke: s.stroke)
-        let dash = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? []
-        for length in dash.compactMap(\.asDouble) { loom_path_dash(Float(length * c.t.magnitude)) }
+        let dash = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []
+        let phase = s.dash.fields?["phase"]?.asDouble ?? 0
+        for length in Canvas.dashes(dash.compactMap(\.asDouble), phase: phase) { loom_path_dash(Float(length * c.t.magnitude)) }
         let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]
         loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }
