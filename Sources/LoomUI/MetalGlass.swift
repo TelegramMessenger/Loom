@@ -922,7 +922,8 @@ final class LoomMetalGlassBoard {
     var controls: [ObjectIdentifier: LoomGlassSegmentedControl] = [:]
     var scheduled = false
     var stopFrames: (() -> Void)?
-    var idleFrames = 0
+    var watch = MetalGlassFrameWatch()
+    var idleFrames: Int { watch.idleFrames }
     var busy = false
     var observers: [NSObjectProtocol] = []
     private(set) var passes = 0
@@ -977,8 +978,7 @@ final class LoomMetalGlassPipelines {
     private var computes: [String: MTLComputePipelineState] = [:]
     private(set) var textures = LoomTextureCache<MTLTexture>(floor: 16 << 20)
     static var idleRelease = 3.0
-    private var lastSubmit = 0.0
-    private var releaseScheduled = false
+    private var release = MetalGlassTextureRelease()
     private var renderer: CARenderer?
     private var rendererSpace: CGColorSpace?
     private(set) var fields: [String: [(path: CGPath, texture: MTLTexture)]] = [:]
@@ -1194,8 +1194,7 @@ final class LoomMetalGlassPipelines {
             }
         }
         cb.commit()
-        lastSubmit = CACurrentMediaTime()
-        scheduleRelease(after: LoomMetalGlassPipelines.idleRelease)
+        if let delay = release.used(at: CACurrentMediaTime(), delay: LoomMetalGlassPipelines.idleRelease) { scheduleRelease(after: delay) }
         return serial
     }
 
@@ -1206,14 +1205,10 @@ final class LoomMetalGlassPipelines {
     }
 
     private func scheduleRelease(after delay: Double) {
-        guard !releaseScheduled else { return }
-        releaseScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
-            self.releaseScheduled = false
-            let quiet = CACurrentMediaTime() - self.lastSubmit
-            if quiet < LoomMetalGlassPipelines.idleRelease {
-                self.scheduleRelease(after: LoomMetalGlassPipelines.idleRelease - quiet)
+            if let rest = self.release.waited(until: CACurrentMediaTime(), delay: LoomMetalGlassPipelines.idleRelease) {
+                self.scheduleRelease(after: rest)
             } else {
                 self.releaseIdle()
             }
@@ -1857,21 +1852,7 @@ extension Renderer {
         guard let m = l.surface?.metalGlass else { return }
         let t = LoomMetalGlass.clock?() ?? LoomScreenFrames.shared.hostTime()
         let grid = LoomMetalGlass.clock == nil ? LoomScreenFrames.shared.frameGrid : LoomMetalGlass.frameGrid
-        if tracking {
-            if var pr = m.press, pr.pressed {
-                pr.drag(to: p, time: t)
-                m.press = pr
-            } else {
-                var pr = m.press ?? MetalGlassPress(width: Double(l.bounds.width), height: Double(l.bounds.height))
-                pr.frameGrid = grid
-                pr.press(at: p, time: t)
-                m.press = pr
-            }
-        } else if var pr = m.press {
-            pr.frameGrid = grid
-            pr.endPress(at: pr.pointer, time: t)
-            m.press = pr
-        }
+        m.press = MetalGlassPress.moved(m.press, to: p, tracking: tracking, size: l.bounds.size, grid: grid, time: t)
         if m.restTransform == nil { m.restTransform = l.transform }
         tickMetalPress(m, layer: l)
         guard m.pressLink == nil, !LoomMetalGlass.stills else { return }
@@ -1886,21 +1867,15 @@ extension Renderer {
     func tickMetalPress(_ m: LoomMetalGlass, layer l: LoomLayer) {
         let now = LoomMetalGlass.clock?() ?? LoomScreenFrames.shared.modelTime
         let grid = LoomMetalGlass.clock == nil ? LoomScreenFrames.shared.frameGrid : LoomMetalGlass.frameGrid
-        if let grid, grid.live { m.press?.follow(grid) }
-        let period = grid?.period ?? 1.0 / 160
-        let st = m.press?.state(at: now + period) ?? .rest
-        let s = CGFloat(st.scale)
-        let off = CGPoint(x: (0.5 - l.anchorPoint.x) * l.bounds.width, y: (0.5 - l.anchorPoint.y) * l.bounds.height)
-        let about = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-off.x, -off.y, 0), CATransform3DMakeScale(s, s, 1)),
-                                        CATransform3DMakeTranslation(off.x, off.y, 0))
+        let st = m.press?.shown(at: now, grid: grid)
         let base = m.restTransform ?? l.transform
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        l.transform = st.active ? CATransform3DConcat(about, base) : base
+        l.transform = st.map { CATransform3D($0.transform(size: l.bounds.size, anchor: l.anchorPoint, rest: LoomTransform3D(base))) } ?? base
         CATransaction.commit()
-        m.pressState = st.active ? st : nil
+        m.pressState = st
         m.group?.dirty = true
-        if !st.active {
+        if st == nil {
             m.pressLink?.invalidate()
             m.pressLink = nil
             m.press = nil
@@ -1952,16 +1927,11 @@ extension Renderer {
     }
 
     private func watchTick() {
-        do {
-            guard metalGlass.stopFrames != nil else { return }
-            let drawn = drawMetalGlass(still: false)
-            self.metalGlass.idleFrames = drawn > 0 || self.metalGlass.busy ? 0 : self.metalGlass.idleFrames + 1
-            if self.metalGlass.idleFrames > 30 {
-                self.metalGlass.idleFrames = 0
-                self.metalGlass.stopFrames?()
-                self.metalGlass.stopFrames = nil
-            }
-        }
+        guard metalGlass.stopFrames != nil else { return }
+        let drawn = drawMetalGlass(still: false)
+        guard metalGlass.watch.rests(drawn: drawn, busy: metalGlass.busy) else { return }
+        metalGlass.stopFrames?()
+        metalGlass.stopFrames = nil
     }
 
     var metalGlassKeyWindow: Bool {
