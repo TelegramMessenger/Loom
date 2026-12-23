@@ -493,8 +493,13 @@ final class Painter {
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
         let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
-        let backdrop = s.desktopBackdrop
-        if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
+        let backdrop = s.desktopBackdrop, isFlat = look == nil && !(e.kind == .segments && glassSegments(e) != nil), baked = isFlat && GlassLook.isBaked(backdrop)
+        if baked {
+            if let ink, stencil == nil { c.fill(bounds, radii, ink) }
+            BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
+        } else if backdrop != .null, isFlat {
+            surface(backdrop, c, bounds, radii)
+        }
         if let ink, let mask = s.mask.fields, let id = stencil {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
@@ -512,7 +517,7 @@ final class Painter {
             shimmer.paint(c, bounds, radii, at: time)
             if let next = shimmer.nextFrame(at: time), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
-            c.fill(bounds, radii, ink, gradient: gradient)
+            c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
         guard let sides else {
             guard border > 0 else { return nil }
