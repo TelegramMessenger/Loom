@@ -564,6 +564,15 @@ impl Item {
     }
 }
 
+fn clip_run_end(items: &[Item], start: usize) -> usize {
+    let clip = items[start].clip;
+    let mut end = start + 1;
+    while end < items.len() && items[end].clip == clip {
+        end += 1;
+    }
+    end
+}
+
 impl Scene {
     pub fn paint(&self, window: &mut Window) {
         window.set_window_cursor_style(pointer::style(self.cursor));
@@ -574,17 +583,27 @@ impl Scene {
         };
         let stops = self.stops();
         group::begin_frame();
-        for item in items {
-            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| match item.curve {
-                CornerCurve::Circular => item.shape.paint(stops, window),
-                curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window)),
+        let mut last_text: Option<(u32, Rc<text::Block>)> = None;
+        let mut i = 0;
+        while i < items.len() {
+            let end = clip_run_end(items, i);
+            let clip = items[i].clip;
+            let run = &items[i..end];
+            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                for item in run {
+                    match item.curve {
+                        CornerCurve::Circular => item.shape.paint(stops, window, &mut last_text),
+                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, &mut last_text)),
+                    }
+                }
             });
+            i = end;
         }
     }
 }
 
 impl Shape {
-    fn paint(&self, stops: &[Stop], window: &mut Window) {
+    fn paint(&self, stops: &[Stop], window: &mut Window, last_text: &mut Option<(u32, Rc<text::Block>)>) {
         match self {
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
@@ -628,7 +647,10 @@ impl Shape {
                 });
             }
             Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
-                if let Some(block) = text::block(*id) {
+                if last_text.as_ref().is_none_or(|(cached_id, _)| *cached_id != *id) {
+                    *last_text = text::block(*id).map(|block| (*id, block));
+                }
+                if let Some((_, block)) = last_text.as_ref() {
                     block.paint(*line as usize, *x, *baseline, *scale, *opacity, *ink, window);
                 }
             }
@@ -1545,6 +1567,26 @@ mod speck_tests {
         let window = cx.open_window(size(px(80.), px(60.)), |_, cx| cx.new(|_| Shown(scene))).unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
+    }
+
+    #[test]
+    fn clip_run_end_groups_adjacent_equal_clips() {
+        let a = rect(0., 0., 100., 100.);
+        let b = rect(10., 10., 40., 40.);
+        let make = |clip| Item {
+            clip,
+            shape: Shape::Quad(clip, Corners::default(), Fill::Solid(rgba(0xffffffff).into()), Edges::default(), rgba(0).into()),
+            curve: CornerCurve::Circular,
+        };
+        let items = vec![make(a), make(a), make(b), make(b), make(b), make(a)];
+        let mut runs = Vec::new();
+        let mut i = 0;
+        while i < items.len() {
+            let end = clip_run_end(&items, i);
+            runs.push((i..end, items[i].clip));
+            i = end;
+        }
+        assert_eq!(runs, vec![(0..2, a), (2..5, b), (5..6, a)]);
     }
 
     #[test]
