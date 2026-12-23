@@ -16,6 +16,7 @@ struct GLTFNode {
     var s: GF3
     var weights: [Float]?
     var instances: GLTFInstances?
+    var worldOrientation = 1
 }
 
 struct GLTFSkin {
@@ -86,7 +87,7 @@ struct GLTFDocument {
             let primitives = try J.list(meshesJSON[meshIndex], "primitives", max: limits.maxMeshes, what: "primitives")
             let instances = nodes[n].instances
             let copies = instances?.count ?? 1
-            var transforms: [GM4] = []
+            var transforms: [GLTFBakeTransform] = []
             for (pi, p) in primitives.enumerated() {
                 let what = "mesh \(meshIndex) primitive \(pi)"
                 guard var mesh = try primitive(p, node: n, meshIndex: meshIndex, what: what, copies: copies) else { continue }
@@ -187,6 +188,7 @@ struct GLTFDocument {
             let local = GLTFMath.tqs(nodes[n].t, nodes[n].r, nodes[n].s)
             let p = parent[n]
             global[n] = p >= 0 ? global[p] * local : local
+            nodes[n].worldOrientation = (p >= 0 ? nodes[p].worldOrientation : 1) * GLTFMath.orientation(nodes[n].s)
             if p >= 0 {
                 depth[n] = depth[p] + 1
                 guard depth[n] <= options.maxNodeDepth else { throw GLTFError.limitExceeded("node hierarchy is deeper than \(options.maxNodeDepth)") }
@@ -313,18 +315,21 @@ struct GLTFDocument {
         return -1
     }
 
-    private func bindTransform(for node: Int) -> GM4 {
+    private func bindTransform(for node: Int) -> GLTFBakeTransform {
+        let world = (global[node], nodes[node].worldOrientation)
         let rigid = rigidJoint(for: node)
-        guard rigid >= 0 else { return global[node] }
+        guard rigid >= 0 else { return world }
         let joint = joints[rigid].node
-        guard GLTFMath.finiteInverse(global[joint]) == nil else { return global[node] }
+        guard GLTFMath.finiteInverse(global[joint]) == nil else { return world }
         var transform = matrix_identity_float4x4
+        var orientation = 1
         var n = node
         while n != joint {
+            orientation *= GLTFMath.orientation(nodes[n].s)
             transform = GLTFMath.tqs(nodes[n].t, nodes[n].r, nodes[n].s) * transform
             n = parent[n]
         }
-        return GLTFMath.translation(global[joint].columns.3) * transform
+        return (GLTFMath.translation(global[joint].columns.3) * transform, orientation)
     }
 
     private mutating func primitive(_ p: JObject, node: Int, meshIndex: Int, what: String, copies: Int) throws -> ModelPreviewPayload.Mesh? {
@@ -372,7 +377,7 @@ struct GLTFDocument {
 
         var jointIndices: [UInt16] = []
         var jointWeights: [Float] = []
-        let transform: GM4?
+        let transform: GLTFBakeTransform?
         if let skin = nodes[node].skin, !skinJointMap[skin].isEmpty,
            let j0 = try J.optionalIndex(attributes, "JOINTS_0", below: accessorCount, what: what),
            let w0 = try J.optionalIndex(attributes, "WEIGHTS_0", below: accessorCount, what: what) {
@@ -414,12 +419,12 @@ struct GLTFDocument {
         return pow(abs(det), 1.0 / 3.0)
     }
 
-    private func bake(_ mesh: inout ModelPreviewPayload.Mesh, transform: GM4?, what: String) throws {
+    private func bake(_ mesh: inout ModelPreviewPayload.Mesh, transform: GLTFBakeTransform?, what: String) throws {
         if let m = transform {
             GLTFMath.bake(m, positions: &mesh.positions, normals: &mesh.normals, indices: &mesh.indices)
         }
         if !mesh.cards.isEmpty {
-            let scale = transform.map(Self.cardScale) ?? 1.0
+            let scale = transform.map { Self.cardScale($0.matrix) } ?? 1.0
             let limit = Double(ModelPreviewPayload.maxCardOffset)
             mesh.cards = mesh.cards.map { Float(min(max(Double($0) * scale, -limit), limit)) }
         }
