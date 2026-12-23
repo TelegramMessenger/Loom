@@ -856,6 +856,17 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(events.joined().contains("secret"))
     }
 
+    func testARightToLeftViewReportsLogicalScrollValues() throws {
+        for (modifier, expected) in [("", "-5 3 150 50"), (".flipsForRightToLeft()", "-5 3 150 50"), (".layoutDirection(.leftToRight)", "5 3 50 50")] {
+            let screen = try open("Rect().frame(width: 200, height: 100)\(modifier).onScroll { emit(\"scroll\", dx, dy, x, y) }", rightToLeft: true)
+            var events: [String] = []
+            screen.emitted = { events.append($1.map(\.text).joined(separator: " ")); return true }
+            screen.frame(size, scale: 1, time: 0)
+            screen.scroll(point, dx: 5, dy: 3, precise: true)
+            XCTAssertEqual(events, [expected], modifier)
+        }
+    }
+
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
         let screen = try open("""
         state showKnob = true

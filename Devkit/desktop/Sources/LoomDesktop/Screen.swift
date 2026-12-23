@@ -1222,7 +1222,7 @@ final class Screen: LoomRuntimeDelegate {
         if let child = child(p), child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) { return true }
         if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) { return true }
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
-            runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
+            runtime.perform(action: action, on: e, arguments: [.double(e.rightToLeft ? -dx : dx), .double(dy), .string("changed"), .bool(false), .double(logicalX(local.x, in: e)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
             hoverAfterScroll(p)
             return true
         }
@@ -1303,7 +1303,7 @@ final class Screen: LoomRuntimeDelegate {
         defer { if over { (pinched, pinchedChild) = (nil, nil) } }
         if let child = pinchedChild { return child.pinch(child.local(p), by: magnification, phase) }
         guard let e = pinched, let action = e.style.onMagnify, let local = window(e).inverse?.apply(p) else { return }
-        runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(over), .double(Double(local.x)), .double(Double(local.y)), .bool(phase == .cancelled)])
+        runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(over), .double(logicalX(local.x, in: e)), .double(Double(local.y)), .bool(phase == .cancelled)])
         loom_host_redraw()
     }
 
@@ -1376,6 +1376,10 @@ final class Screen: LoomRuntimeDelegate {
             parent = x.parent
         }
         return pose
+    }
+
+    private func logicalX(_ x: CGFloat, in e: Element) -> Double {
+        Double(e.rightToLeft && !window(e).isMirrored ? e.frame.width - x : x)
     }
 
     private func focus(_ e: Element?, notify: Bool = true) {

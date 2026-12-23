@@ -6,8 +6,8 @@ final class PinchTests: XCTestCase {
     private let size = CGSize(width: 200, height: 200)
     private var events: [String] = []
 
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.emitted = { name, args in
             self.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
@@ -28,6 +28,19 @@ final class PinchTests: XCTestCase {
         screen.pinch(CGPoint(x: 20, y: 120), by: 0, .cancelled)
         screen.pinch(CGPoint(x: 20, y: 120), by: 0.5, .changed)
         XCTAssertEqual(events, ["top 0 false 20 90 false", "top 0.5 false 20 120 false", "top 0 true 20 120 true"])
+    }
+
+    func testARightToLeftViewReportsTheLogicalPositionOfAPinch() throws {
+        let view = "Rect().frame(width: 200, height: 200).onMagnify { emit(\"pinch\", x, y) }", flips = ".flipsForRightToLeft()"
+        let logical = ["pinch 180 90", "pinch 170 90"], physical = ["pinch 20 90", "pinch 30 90"]
+        for (source, expected) in [(view, logical), (view + flips, logical), ("ZStack { \(view) }" + flips, logical), (view + ".layoutDirection(.leftToRight)", physical)] {
+            let screen = try open(source, rightToLeft: true)
+            screen.frame(size, scale: 1, time: 0)
+            screen.pinch(CGPoint(x: 20, y: 90), by: 0, .began)
+            screen.pinch(CGPoint(x: 30, y: 90), by: 0.5, .changed)
+            XCTAssertEqual(events, expected, source)
+            events = []
+        }
     }
 
     func testAPinchFollowsTheDraggedViewUntilThePinchEnds() throws {
