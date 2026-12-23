@@ -460,6 +460,11 @@ extension Codegen {
         }
     }
 
+    func inferredLocalType(_ value: ExprAST, mutable: Bool, _ scope: Scope) -> LoomType {
+        let type = typeOf(value, scope)
+        return mutable && type == .null ? .unknown : type
+    }
+
     func genericBindings(_ types: FunctionTypes, parameters: [String], arguments: [ExprAST], scope: Scope, loc: Location?, depth: Int = 0) throws -> [String: LoomType] {
         var bindings: [String: LoomType] = [:]
         func bind(_ pattern: LoomType, _ actual: LoomType) throws {

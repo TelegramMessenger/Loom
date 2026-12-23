@@ -673,6 +673,24 @@ final class CompilerDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testAVarThatStartsAsNilCanHoldATypedValueLater() throws {
+        for loop in ["if found { name = \"Ada\" }", "for item in [\"Bo\", \"Ada\"] { name = item }"] {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            state title: string = ""
+            state found = true
+            on go() {
+                var name = nil
+                \(loop)
+                title = name
+            }
+            Text(title)
+            """))
+            XCTAssertTrue(runtime.handle("go"))
+            XCTAssertEqual(runtime.value(of: "title"), .string("Ada"), loop)
+        }
+        XCTAssertEqual(compileError("state title: string = \"\"\nButton(\"Go\") {\n    let name = nil\n    title = name\n}")?.message, "expected string, got nil")
+    }
+
     func testNullDefaultIsRejectedForNonOptionalType() {
         let error = compileError("""
         func caption(note: string) -> string = note
