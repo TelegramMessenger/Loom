@@ -118,7 +118,7 @@ final class DeformablePhysicsTests: XCTestCase {
         """)
         let plugin = try XCTUnwrap(view.plugin(LoomPhysicsPlugin.self))
         plugin.tick(1 / 60)
-        let frame = try XCTUnwrap(plugin.deformables.first?.drawing.path).boundingBox
+        let frame = try XCTUnwrap(plugin.deformables.first?.layers.drawing.path).boundingBox
         let x = Double(frame.midX), y = Double(frame.midY)
         XCTAssertEqual(plugin.query("p2d.regionQuery", [.double(x - 1), .double(y - 1), .double(x + 1), .double(y + 1)]), .list([.string("soft")]))
         XCTAssertEqual(plugin.query("p2d.regionQuery", [.double(x + 1), .double(y + 1), .double(x - 1), .double(y - 1)]), .list([.string("soft")]))
@@ -175,8 +175,8 @@ final class DeformablePhysicsTests: XCTestCase {
             plugin.tick(1 / 60)
             let model = try XCTUnwrap(plugin.deformables.first)
             released = model
-            drawing = model.drawing
-            XCTAssertNotNil(model.clipping.path)
+            drawing = model.layers.drawing
+            XCTAssertNotNil(model.layers.clipping.path)
         }
         XCTAssertNil(released)
         CATransaction.flush()
