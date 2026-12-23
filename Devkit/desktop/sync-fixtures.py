@@ -261,6 +261,7 @@ def fresh(folder):
 
 def localized_lines(lines, text):
     words = set(re.findall(r"[\w.]+", text))
+    words |= {word.removesuffix("_other") for word in words}
     kept = []
     for line in lines:
         match = re.match(r'\s*"([^"]+)"\s*=\s*"', line)
