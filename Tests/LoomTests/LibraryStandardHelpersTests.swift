@@ -347,12 +347,12 @@ final class LibraryStandardHelpersTests: XCTestCase {
                 let clock = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + now, hour: 18)))
                 return LoomStandardLibrary.namingNearDay(date, writtenAs: written.string(from: date), in: full.string(from: date), now: clock, locale: full.locale, timeZone: zone)
             }
-            XCTAssertTrue(try shown(0, now: 0).hasPrefix("Today"), "\(name) \(try shown(0, now: 0))")
-            XCTAssertTrue(try shown(1, now: 0).hasPrefix("Tomorrow"), "\(name) \(try shown(1, now: 0))")
-            XCTAssertTrue(try shown(-1, now: 0).hasPrefix("Yesterday"), "\(name) \(try shown(-1, now: 0))")
-            XCTAssertTrue(try shown(0, now: 1).hasPrefix("Yesterday"), "\(name) \(try shown(0, now: 1))")
-            XCTAssertTrue(try shown(1, now: 1).hasPrefix("Today"), "\(name) \(try shown(1, now: 1))")
-            XCTAssertFalse(try shown(3, now: 0).contains("day"), "\(name) \(try shown(3, now: 0))")
+            XCTAssertTrue(try shown(0, now: 0).hasPrefix("Today"), name)
+            XCTAssertTrue(try shown(1, now: 0).hasPrefix("Tomorrow"), name)
+            XCTAssertTrue(try shown(-1, now: 0).hasPrefix("Yesterday"), name)
+            XCTAssertTrue(try shown(0, now: 1).hasPrefix("Yesterday"), name)
+            XCTAssertTrue(try shown(1, now: 1).hasPrefix("Today"), name)
+            XCTAssertFalse(try shown(3, now: 0).contains("day"), name)
         }
     }
     #endif
