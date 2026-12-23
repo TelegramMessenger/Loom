@@ -3494,3 +3494,45 @@ fn offscreen_primitives_and_text_are_culled_by_clip() {
     assert_eq!(s.scene.shadows.len(), 1);
     assert_eq!(s.scene.monochrome_sprites.len(), 1);
 }
+
+#[test]
+fn a_square_border_inside_a_rounded_clip_stays_straight() {
+    let mut list = List::new();
+    list.push(7, &[0, 0, F(60.), F(60.), F(20.), F(20.), F(20.), F(20.)]);
+    list.push(3, &[0, 0, F(60.), F(60.), 0, 0, 0, 0, WHITE, F(6.), RED, 0, 0, 0, 0, 0]);
+    list.push(8, &[]);
+    let pixels = surface(60, 60).read(&list.finish()).unwrap();
+    check(&pixels, 60, 30, 2, [255, 0, 0, 255]);
+    check(&pixels, 60, 8, 8, [255; 4]);
+}
+
+#[test]
+fn a_glyph_registered_again_before_a_paint_keeps_its_tile() {
+    let shown = |text: u32| {
+        let mut list = List::new();
+        list.push(17, &[1, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE]);
+        list.push(19, &[text, 0, 1, 0, 1, 1, 0, F(0.), F(0.), WHITE]);
+        list.push(21, &[text, 0, 1, 0, F(8.), F(8.), F(4.), F(4.), F(4.), F(4.), F(1.)]);
+        list.finish()
+    };
+    let mut s = surface(32, 32);
+    s.read(&shown(1)).unwrap();
+    let mut gone = List::new();
+    gone.push(20, &[1, 0, 1, 0]);
+    gone.push(18, &[1, 0, 1, 0]);
+    s.stage(&[&gone.finish()]).unwrap();
+    let pixels = s.read(&shown(2)).unwrap();
+    check(&pixels, 32, 10, 10, [255; 4]);
+}
+
+#[test]
+fn a_squashed_tall_group_does_not_refuse_the_frame() {
+    let mut list = List::new();
+    list.push(11, &[F(1.), 0, 0, F(0.003), 0, 0]);
+    list.quad([0., 0., 64., 20000.], RED);
+    list.quad([0., 0., 64., 20000.], RED);
+    list.push(12, &[]);
+    let pixels = surface(64, 64).read(&list.finish()).unwrap();
+    check(&pixels, 64, 62, 57, [255, 0, 0, 255]);
+    check(&pixels, 64, 62, 62, [0; 4]);
+}

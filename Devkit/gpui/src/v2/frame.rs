@@ -130,7 +130,7 @@ impl Drop for Texture {
 }
 
 thread_local! {
-    static NEXT_IMAGE: Cell<usize> = const { Cell::new(0) };
+    static NEXT_TILE: Cell<usize> = const { Cell::new(0) };
     static TIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -173,7 +173,7 @@ impl Texture {
         kept: Option<Kept>,
     ) -> Result<Rc<Self>> {
         let key = AtlasKey::Image(RenderImageParams {
-            image_id: ImageId(NEXT_IMAGE.replace(NEXT_IMAGE.get() + 1)),
+            image_id: ImageId(NEXT_TILE.replace(NEXT_TILE.get() + 1)),
             frame_index: 0,
         });
         let atlas = renderer.sprite_atlas().clone();
@@ -233,13 +233,13 @@ impl Texture {
         with_tight(bgra, stride, x, y, |bytes| Self::upload(renderer, size, bytes, kept))
     }
 
-    fn coverage(renderer: &MetalRenderer, id: u64, w: u32, h: u32, mask: &[u8]) -> Result<Rc<Self>> {
+    fn coverage(renderer: &MetalRenderer, w: u32, h: u32, mask: &[u8]) -> Result<Rc<Self>> {
         let size = dimensions(w, h)?;
         let len = w as usize * h as usize;
         ensure!(mask.len() == len.next_multiple_of(4), "invalid glyph size");
         let key = AtlasKey::Glyph(RenderGlyphParams {
-            font_id: FontId((id >> 32) as usize),
-            glyph_id: GlyphId(id as u32),
+            font_id: FontId(NEXT_TILE.replace(NEXT_TILE.get() + 1)),
+            glyph_id: GlyphId(0),
             font_size: Pixels::ZERO,
             subpixel_variant: Default::default(),
             scale_factor: 1.,
@@ -561,7 +561,7 @@ pub(super) fn read(
                     if op == 22 {
                         Texture::bgra(renderer, w, h, w as usize * 4, pixels)
                     } else {
-                        Texture::coverage(renderer, wide(p, 0), w, h, pixels)
+                        Texture::coverage(renderer, w, h, pixels)
                     }
                 })?;
                 continue;
