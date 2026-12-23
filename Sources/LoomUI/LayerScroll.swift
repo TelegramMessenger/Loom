@@ -38,6 +38,7 @@ final class LoomLayerScrollMotion {
     var trackpad: ScrollTrackpadGestureModel?
     weak var trackpadElement: Element?
     weak var touchedScroll: Element?
+    weak var movedUnderPointer: Element?
     var trackpadGestureEnded = false
     var trackpadDirty = false
     private weak var wheeled: Element?
@@ -82,6 +83,7 @@ final class LoomLayerScrollMotion {
     }
 
     func wheel(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+        defer { refreshHover() }
         if LoomGlideTrace.enabled { traceInput(event) }
         if event.eventPhase.isEmpty, event.eventMomentum.isEmpty { touchedScroll = nil }
         if absorbSystemMomentum(event) { return true }
@@ -225,6 +227,7 @@ final class LoomLayerScrollMotion {
         view.scrollMotionStep = true
         view.scrollByUser(e, by: dy)
         view.scrollMotionStep = false
+        movedUnderPointer = e
         (e.renderObject as? ScrollLayer)?.flashIndicator()
     }
 
@@ -273,7 +276,14 @@ final class LoomLayerScrollMotion {
         LoomFrameCommit.tick(active: active) { tickStep(dt) }
     }
 
+    private func refreshHover() {
+        guard let e = movedUnderPointer else { return }
+        movedUnderPointer = nil
+        view?.refreshHover(scrolled: e)
+    }
+
     private func tickStep(_ dt: Double) {
+        defer { refreshHover() }
         let paced = pendingStep
         let traced = LoomGlideTrace.enabled
         let began = traced ? LoomHostClock.now : 0

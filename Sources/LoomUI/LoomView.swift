@@ -3811,9 +3811,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let e = e { applyStateBackground(e, pressed: pressed === e) }
     }
 
-    private func updateHover(_ p: CGPoint?) {
+    private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
         renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
-        if runtime.hoverHandlers { updateHoverHandler(p) }
+        if runtime.hoverHandlers { updateHoverHandler(p, scrolled: scroll) }
         if runtime.scrubHandlers { updateScrubHover(p) }
         updateStateHover(p)
         updateSegmentsHover(p)
@@ -3833,30 +3833,30 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let layer, let p { layer.hover(at: layer.convert(p, from: content)) }
     }
 
-    private func refreshStripHover(_ strip: Element) {
-        guard runtime.hoverHandlers, let point = hoverWindowPoint,
+    func refreshHover(scrolled scroll: Element) {
+        guard let point = hoverWindowPoint,
               tracksPointerInActiveApp ? Self.appIsActive() : window?.isKeyWindow != false,
               pointerLockState == nil, !Self.primaryButtonDown(), !isHiddenOrHasHiddenAncestor, !isCoveredByViewAbove(at: point) else { return }
         let local = convert(point, from: nil)
         withPointerHits(at: local) {
-            if horizontalScroll(at: local) === strip { updateHoverHandler(local, scrolled: strip) }
+            if hit(runtime.root, local, { $0 === scroll }) != nil { updateHover(local, scrolled: scroll) }
         }
     }
 
-    private func updateHoverHandler(_ p: CGPoint?, scrolled strip: Element? = nil) {
+    private func updateHoverHandler(_ p: CGPoint?, scrolled scroll: Element? = nil) {
         let found = p.flatMap { hit(runtime.root, $0, { $0.style.onHover != nil && !$0.style.disabled }) }
         let e = found?.0
         guard hoverHandler !== e else {
-            if let e, let local = found?.1, e.style.hoverPoint, strip == nil || local != lastHoverPoint, let action = e.style.onHover {
+            if let e, let local = found?.1, e.style.hoverPoint, scroll == nil || local != lastHoverPoint, let action = e.style.onHover {
                 runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, local))
             }
             return
         }
         if let old = hoverHandler, let action = old.style.onHover {
-            hoverHandler = strip == nil ? e : nil
+            hoverHandler = scroll == nil ? e : nil
             runtime.perform(action: action, on: old, arguments: hoverArguments(old, false, p.map { hoverLocal(old, $0) }))
-            if let strip {
-                if hoverHandler == nil { refreshStripHover(strip) }
+            if let scroll {
+                if hoverHandler == nil { refreshHover(scrolled: scroll) }
                 return
             }
         } else {
@@ -4998,7 +4998,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard shouldScroll?(event) ?? true else { return }
             let previous = strip.scrollOffset.x
             scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
-            if strip.scrollOffset.x != previous { refreshStripHover(strip) }
+            if strip.scrollOffset.x != previous { refreshHover(scrolled: strip) }
             return
         }
         if !releasedStripEvents.isEmpty {
