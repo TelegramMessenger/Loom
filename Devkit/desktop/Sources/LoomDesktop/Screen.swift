@@ -1372,7 +1372,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.selection = nil
         guard placed.covers(local) else { return false }
         let unit: TextSelection.Unit = clicks < 2 ? .character : clicks == 2 ? e.style.selectWhole ? .whole : .word : .paragraph
-        painter.selection = TextSelection(e, placed.text, at: placed.offset(local, under: clicks > 1), by: unit)
+        let link = unit == .word ? type.marks(e, at: local, slop: 1).first { $0.link != nil } : nil
+        painter.selection = link.map { TextSelection(e, placed.text, placed.span(of: $0), by: .word) }
+            ?? TextSelection(e, placed.text, at: placed.offset(local, under: clicks > 1), by: unit)
         selectingText = true
         if clicks > 1 { pressedLink = nil }
         return clicks > 1
@@ -1717,9 +1719,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let selection = painter.selection, selection.element === e, !selection.range.isEmpty, selection.text == placed.text {
             range = selection.range
         } else if let link {
-            let parts = link.start < link.end ? placed.content.marks.filter { $0.link == link.link } : []
-            let end = parts.reduce(link.end) { $1.start == $0 ? $1.end : $0 }
-            range = parts.reversed().reduce(link.start) { $1.end == $0 ? $1.start : $0 }..<end
+            range = placed.span(of: link)
         } else if copiesAnywhere(e) {
             let word = TextSelection.span(placed.text, placed.offset(local, under: true), .word)
             range = placed.covers(local) && !TextSelection.part(placed.text, word).allSatisfy(\.isWhitespace) ? word : nil
