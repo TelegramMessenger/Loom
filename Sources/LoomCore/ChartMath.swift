@@ -725,7 +725,10 @@ public enum ChartMath {
         if abs(value - value.rounded()) < 1e-6 && abs(value) < 9e15 {
             return formatGroupedInteger(Int64(value.rounded()))
         }
-        return trimFraction(value, digits: 2)
+        let text = trimFraction(value, digits: 2)
+        let whole = text.prefix { $0 != "." }
+        guard abs(value) >= 999, abs(value) < 9e15, let integer = Int64(whole) else { return text }
+        return formatGroupedInteger(integer) + text[whole.endIndex...]
     }
 
     public static func formatCurrencyDetail(_ value: Double, currency: String) -> String {
