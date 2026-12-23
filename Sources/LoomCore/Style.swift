@@ -3179,10 +3179,10 @@ public struct Style: Hashable {
                 if aboveNativesInScroll { aboveNativesInScroll = false }
             }
         case .belowNatives: belowNatives = v.isTruthy
-        case .scrollIndicators: scrollIndicators = v.isTruthy
+        case .scrollIndicators: scrollIndicators = v == .null || v.isTruthy
         case .bendsBottom: bendsBottom = v.isTruthy
         case .yieldsToControls: yieldsToControls = v.isTruthy
-        case .takesFocus: declinesFocus = !v.isTruthy
+        case .takesFocus: declinesFocus = v != .null && !v.isTruthy
         case .dragThreshold: dragThreshold = Style.finite(v).map { max(0, $0) }
         case .longPressDelay: longPressDelay = Style.finite(v).map { min(10, max(0, Double($0))) }
         case .focusable: skipsTab = v != .null && !v.isTruthy
