@@ -286,6 +286,73 @@ final class NavGridTests: XCTestCase {
         XCTAssertFalse(crosses(1.25))
     }
 
+    func testOverlappingDirtyRegionsAreRebuiltTogether() {
+        let g = LoomNavGrid(originX: 0, originZ: 0, sizeX: 128, sizeZ: 128, cell: 1)!
+        let shapes = (0..<16).map { i in box(16.5 + Float(i % 4) * 2, 16.5 + Float(i / 4) * 2, 1, 1) }
+        let moved = shapes.map { box($0.x + 1, $0.z, 1, 1) }
+        g.update(blocked: shapes, open: [])
+        let original = g.clearance
+        XCTAssertEqual(g.update(blocked: moved, open: []), 306)
+        let fresh = LoomNavGrid(originX: 0, originZ: 0, sizeX: 128, sizeZ: 128, cell: 1)!
+        fresh.update(blocked: moved, open: [])
+        XCTAssertEqual(g.clearance, fresh.clearance)
+        XCTAssertEqual(g.update(blocked: shapes, open: []), 306)
+        XCTAssertEqual(g.clearance, original)
+
+        let small = LoomNavGrid(originX: 0, originZ: 0, sizeX: 64, sizeZ: 64, cell: 1)!
+        small.update(blocked: shapes, open: [])
+        XCTAssertEqual(small.update(blocked: moved, open: []), 4096)
+
+        let separated = [box(10.5, 10.5, 1, 1), box(100.5, 100.5, 1, 1)]
+        let shifted = separated.map { box($0.x + 1, $0.z, 1, 1) }
+        g.update(blocked: separated, open: [])
+        XCTAssertEqual(g.update(blocked: shifted, open: []), 264)
+        let reference = LoomNavGrid(originX: 0, originZ: 0, sizeX: 128, sizeZ: 128, cell: 1)!
+        reference.update(blocked: shifted, open: [])
+        XCTAssertEqual(g.clearance, reference.clearance)
+    }
+
+    func testDirtyRegionMergingDoesNotAddUnchangedCells() {
+        let g = LoomNavGrid(originX: 0, originZ: 0, sizeX: 128, sizeZ: 128, cell: 1)!
+        let stationary = Array(repeating: box(0.5, 14.5, 1, 1), count: 32)
+        let removed = [box(5.5, 5.5, 10, 10), box(9.5, 9.5, 10, 10)]
+        g.update(blocked: [], open: stationary + removed)
+        let work = g.work
+        XCTAssertEqual(g.update(blocked: [], open: stationary), 242)
+        XCTAssertEqual(g.work, work)
+        let fresh = LoomNavGrid(originX: 0, originZ: 0, sizeX: 128, sizeZ: 128, cell: 1)!
+        fresh.update(blocked: [], open: stationary)
+        XCTAssertEqual(g.clearance, fresh.clearance)
+
+        let shapes = (0..<16).map { i in box(8.5 + Float(i % 4) * 30, 8.5 + Float(i / 4) * 30, 1, 1) }
+        let displaced = shapes.map { box($0.x + 14, $0.z + 14, 1, 1) }
+        g.update(blocked: shapes, open: [])
+        XCTAssertEqual(g.update(blocked: displaced, open: []), 3872)
+        let reference = LoomNavGrid(originX: 0, originZ: 0, sizeX: 128, sizeZ: 128, cell: 1)!
+        reference.update(blocked: displaced, open: [])
+        XCTAssertEqual(g.clearance, reference.clearance)
+    }
+
+    func testMergedDirtyRegionsMatchMixedClippedUpdates() {
+        let g = LoomNavGrid(originX: 0, originZ: 0, sizeX: 32, sizeZ: 32, cell: 1)!
+        let oldBlocked = [box(1.5, 4.5, 1, 1), box(4.5, 4.5, 3, 1)]
+        let newBlocked = [box(2.5, 4.5, 1, 1), box(5.5, 4.5, 3, 1)]
+        let oldOpen = [box(2.5, 4.5, 5, 1)]
+        let newOpen = [box(3.5, 4.5, 5, 1)]
+        g.update(blocked: oldBlocked, open: oldOpen)
+        _ = g.reachable(from: [0.5, 4.5], to: [10.5, 4.5], radius: 0.25)
+        g.update(blocked: newBlocked, open: newOpen)
+        let fresh = LoomNavGrid(originX: 0, originZ: 0, sizeX: 32, sizeZ: 32, cell: 1)!
+        fresh.update(blocked: newBlocked, open: newOpen)
+        XCTAssertEqual(g.clearance, fresh.clearance)
+        for radius: Float in [0, 0.25, 0.5] {
+            XCTAssertEqual(g.reachable(from: [0.5, 4.5], to: [10.5, 4.5], radius: radius),
+                           fresh.reachable(from: [0.5, 4.5], to: [10.5, 4.5], radius: radius))
+            XCTAssertEqual(g.path(from: [0.5, 4.5], to: [10.5, 4.5], radius: radius),
+                           fresh.path(from: [0.5, 4.5], to: [10.5, 4.5], radius: radius))
+        }
+    }
+
     func testFarmTimings() {
         var random = Random(state: 11)
         var shapes: [LoomNavShape] = []

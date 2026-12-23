@@ -327,7 +327,11 @@ public final class LoomNavGrid {
                 full = true
             } else {
                 dirty = (changedBlocked.map { cells($0, pad: cap) } + changedOpen.map { cells($0, pad: 0) }).filter { !$0.isEmpty }
-                if dirty.reduce(0, { $0 + $1.count }) > cellCount / 2 { full = true }
+                if dirty.reduce(0, { $0 + $1.count }) > cellCount / 2 {
+                    full = true
+                } else {
+                    Self.mergeDirtyRects(&dirty)
+                }
             }
         }
         blocked = nextBlocked
@@ -342,6 +346,37 @@ public final class LoomNavGrid {
         version += 1
         lastUpdatedCells = updated
         return updated
+    }
+
+    private static func mergeDirtyRects(_ rects: inout [LoomNavCellRect]) {
+        guard rects.count > 1 else { return }
+        if rects.count > 2 {
+            rects.sort { ($0.j0, $0.i0, $0.j1, $0.i1) < ($1.j0, $1.i0, $1.j1, $1.i1) }
+        }
+        var count = 0
+        for read in rects.indices {
+            var next = rects[read]
+            var i = 0
+            while i < count {
+                let prior = rects[i]
+                if next.i0 <= prior.i1 && prior.i0 <= next.i1 && next.j0 <= prior.j1 && prior.j0 <= next.j1 {
+                    let joined = LoomNavCellRect(i0: min(next.i0, prior.i0), j0: min(next.j0, prior.j0),
+                                                 i1: max(next.i1, prior.i1), j1: max(next.j1, prior.j1))
+                    let overlap = next.intersection(prior)
+                    if joined.count == next.count + prior.count - overlap.count {
+                        next = joined
+                        count -= 1
+                        rects[i] = rects[count]
+                        i = 0
+                        continue
+                    }
+                }
+                i += 1
+            }
+            rects[count] = next
+            count += 1
+        }
+        rects.removeLast(rects.count - count)
     }
 
     static func changed(_ old: [LoomNavShape], _ new: [LoomNavShape]) -> [LoomNavShape] {
