@@ -1,6 +1,5 @@
 import AppKit
 import Metal
-import CoreImage
 import LoomSIMD
 import LoomCore
 import LoomUI
