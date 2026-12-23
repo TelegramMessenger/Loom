@@ -4049,10 +4049,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var toggleEscape: Any?
     private var toggleResign: [NSObjectProtocol] = []
 
+    func opensMenu(_ e: Element) -> Bool { e.style.onMenu != nil && !e.style.disabled }
+
     func menuTarget(_ e: Element) -> Element? {
         var p: Element? = e
         while let x = p {
-            if x.style.onMenu != nil { return x }
+            if opensMenu(x) { return x }
             p = x.parent
         }
         return nil
