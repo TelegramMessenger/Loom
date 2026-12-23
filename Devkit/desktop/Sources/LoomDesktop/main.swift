@@ -38,10 +38,11 @@ extension Desktop {
         let base = screenURL.deletingLastPathComponent().deletingLastPathComponent()
         let screens = try DemoScreens.list(base)
         let made = try Screen(options, state: ["screens": DemoScreens.value(screens)])
+        let cache = Screen.Cache()
         made.emitted = { [weak made] name, args in
             guard let made, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
             do {
-                try show(Screen(Options([screens[index].file.path])), from: made)
+                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made)
             } catch {
                 Log.warn("\(error)")
                 made.show(["problem": .string("\(error)")])
@@ -62,6 +63,15 @@ do {
         print(report.summary)
         exit(report.failed == 0 ? 0 : 1)
     }
+    if options.inspect, let screen = options.screen {
+        let elements = try DesktopDocumentTests.inspect(screen, options: options)
+        if options.question != nil {
+            print(try DesktopDocumentTests.jsonString(elements))
+        } else {
+            print(LoomElementInspector.describeTree(elements))
+        }
+        exit(0)
+    }
     if let predicate = options.query, let screen = options.screen {
         let payload = try DesktopDocumentTests.query(screen, predicate: predicate, options: options)
         print(try DesktopDocumentTests.jsonString(payload))
@@ -78,6 +88,16 @@ do {
         print((["Recorded \(journal.entries.count) entries in \(output.path)"] + errors.prefix(8)).joined(separator: "\n"))
         exit(0)
     }
+    if options.profile, let screen = options.screen {
+        let report = try DesktopDocumentTests.profile(screen, options: options)
+        print(report.summary(top: options.top ?? 15, unavailableReason: "hardware instruction counters are only available on macOS"))
+        exit(0)
+    }
+    if options.budget, let screen = options.screen {
+        let report = try DesktopDocumentTests.budget(screen, options: options)
+        print(try DesktopDocumentTests.jsonString(report))
+        exit(report["passed"] as? Bool == true ? 0 : 1)
+    }
     #endif
     #if os(macOS)
     ReducedMotion.install()
@@ -87,8 +107,10 @@ do {
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
     #if os(Linux)
     LinuxPlatform.install()
+    Desktop.running = LinuxPlatform.run
     #else
     WindowsPlatform.install()
+    Desktop.running = WindowsPlatform.run
     loom_host_attend { WindowsPlatform.drain() }
     #endif
     if options.followsSystem { Desktop.followSystem() }
@@ -98,14 +120,12 @@ do {
         }
         Log.warn("displays: " + describe())
         Desktop.displays = Platform.current.screens.observeParameters { Log.warn("displays changed: " + describe()) }
-        #if os(Linux)
         let input = Platform.current.input
         func listLanguages(_: Notification? = nil) {
             Log.warn("keyboard: \(input.keyboardLanguage ?? "unknown") of \(input.keyboardLanguages.joined(separator: ", "))")
         }
         listLanguages()
         _ = NotificationCenter.default.addObserver(forName: input.keyboardSelectionDidChange, object: nil, queue: nil, using: listLanguages)
-        #endif
         #if os(Windows)
         Desktop.network = Platform.current.network.observePath(on: .main) { Log.warn("network: connected \($0.isConnected), metered \($0.isMetered)") }
         #endif

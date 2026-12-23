@@ -7,6 +7,7 @@ public final class LoomLayoutSession {
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
+    public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
     private var asked: LoomCurve?
     private let visibleRowsOnly: Bool
@@ -129,6 +130,7 @@ public final class LoomLayoutSession {
     private func flush() -> UpdateResult {
         let result = runtime.flush()
         if result.animation > asked?.duration ?? 0 { asked = LoomUpdateChange.curve(result.animationCurve, duration: result.animation) }
+        flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: nil, structuralDuration: structuralAnimation).duration)
         return result
     }
 
@@ -515,6 +517,7 @@ private extension Element {
             i += 1
         }
         guard !sorted else { return }
+        revise()
         storedChildren = storedChildren.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
     }
 }

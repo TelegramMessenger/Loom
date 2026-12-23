@@ -113,6 +113,10 @@ impl Layers {
         self.open.last().map(|capture| capture.start)
     }
 
+    pub(super) fn is_open(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     pub(super) fn shift(&mut self, start: usize) {
         let first = self.drawn.partition_point(|drawn| drawn.item < start);
         for drawn in &mut self.drawn[first..] {
