@@ -28,6 +28,23 @@ final class NumericTextTests: XCTestCase {
         XCTAssertEqual(output, expected)
     }
 
+    func testWholeResultsPrintWithoutAFractionOrAnExponent() throws {
+        let source = #"""
+        state supply = 3000000000000000
+        VStack {
+            Text("\(supply * 1.5)")
+            Text("\(supply * 7.5)")
+            Text("\(0 - supply * 1.5)")
+            Text("\(supply * 0.25)")
+            Text("\(2.5)")
+        }
+        """#
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        XCTAssertEqual(runtime.root.children.map(\.style.text), ["4500000000000000", "22500000000000000", "-4500000000000000", "750000000000000", "2.5"])
+        XCTAssertEqual(Value.double(1e19).text, "\(1e19)")
+        XCTAssertEqual(Value.double(-0.0).text, "0")
+    }
+
     func testNumericTextKeepsLengthAndIntBounds() throws {
         let limit32 = String(repeating: "0", count: 31) + "1"
         let limit64 = String(repeating: "0", count: 63) + "1"
