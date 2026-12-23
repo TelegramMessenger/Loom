@@ -321,6 +321,27 @@ final class LoomContextInkTests: XCTestCase {
         XCTAssertEqual(actual, expected)
     }
 
+    func testContextInkTextInheritsTheForegroundOfItsContainer() throws {
+        let accent = NSColor(srgbRed: 0.2, green: 0.5, blue: 0.8, alpha: 1)
+        let document = try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            Text("Hi").font(.body).offset(x: 4, y: 6)
+        }.fillWidth().fillHeight().color(.testAccent)
+        """)
+        var theme = LoomTheme.light
+        theme.colors["testAccent"] = accent.cgColor
+        let font = theme.font(FontSpec(style: "body"))
+        let ink = LoomContextInk(document: document)
+        ink.prepare(state: [:], size: CGSize(width: 72, height: 40), theme: theme)
+        let expected = try pixels(scale: 2) { _ in
+            NSAttributedString(string: "Hi", attributes: [.font: font, .foregroundColor: accent]).draw(at: CGPoint(x: 4, y: 6))
+        }
+        let actual = try pixels(scale: 2) { context in
+            XCTAssertTrue(ink.draw(in: context, dirtyRect: CGRect(x: 0, y: 0, width: 72, height: 40)))
+        }
+        XCTAssertEqual(actual, expected)
+    }
+
     func testAsymmetricInsetStrokeAndCircleMatchAppKitInTheOriginalContext() throws {
         let accent = NSColor(srgbRed: 0.2, green: 0.5, blue: 0.8, alpha: 0.81)
         let document = try LoomCompiler.compile("""
