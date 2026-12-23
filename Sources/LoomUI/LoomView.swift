@@ -377,10 +377,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var nativeParagraphText: LoomCoreTextBackend.Label?
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphText != nil }
     public var pointerCursor: ((CGPoint) -> NSCursor?)?
-    private var scrollLatched = false
-    private weak var latchedStrip: Element?
-    private var stripUndecided = false
-    var bufferedStripEvents: [NSEvent] = []
+    private var stripWheel = LoomStripWheel<NSEvent>()
+    var bufferedStripEvents: [NSEvent] { stripWheel.buffered }
     var releasedStripEvents: [NSEvent] = []
     private var segmentsWheel = LoomSegmentsWheel<NSEvent>()
     private weak var stripsChecked: LoomRuntime?
@@ -4758,7 +4756,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func scrollWheelPastSegments(_ event: NSEvent, at p: CGPoint) {
-        if let strip = horizontalTarget(event, at: p) {
+        if let strip = stripWheel.target(of: event, releasing: &releasedStripEvents, strip: { horizontalScroll(at: p) }) {
             guard shouldScroll?(event) ?? true else { return }
             let previous = strip.scrollOffset.x
             scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
@@ -5852,55 +5850,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         return stale.indices(in: fe, pinned: pinned, retained: retained, selected: selectedRow, limit: limit)
-    }
-
-    private func horizontalTarget(_ event: NSEvent, at p: CGPoint) -> Element? {
-        let phase = event.phase, momentum = event.momentumPhase
-        if phase.contains(.began) || phase.contains(.mayBegin) {
-            let continuing = stripUndecided && phase.contains(.began) && !bufferedStripEvents.isEmpty
-            scrollLatched = true
-            latchedStrip = horizontalScroll(at: p)
-            stripUndecided = latchedStrip?.style.stripWheel == true
-            if !continuing || !stripUndecided { bufferedStripEvents.removeAll() }
-            releasedStripEvents.removeAll()
-            return decideStrip(event)
-        }
-        if phase.isEmpty && momentum.isEmpty {
-            scrollLatched = false
-            latchedStrip = nil
-            stripUndecided = false
-            bufferedStripEvents.removeAll()
-            return horizontalScroll(at: p).flatMap { stripTakes(event, $0) }
-        }
-        guard scrollLatched else { return horizontalScroll(at: p).flatMap { stripTakes(event, $0) } }
-        let strip = decideStrip(event)
-        if momentum.contains(.ended) || phase.contains(.cancelled) { scrollLatched = false; latchedStrip = nil; stripUndecided = false; bufferedStripEvents.removeAll() }
-        guard let e = strip, e.rendered, e.contentSize.width > e.frame.width else { return nil }
-        return e
-    }
-
-    private func decideStrip(_ event: NSEvent) -> Element? {
-        guard let strip = latchedStrip else { return nil }
-        guard stripUndecided else { return strip }
-        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
-        guard dx != 0 || dy != 0 else {
-            bufferedStripEvents.append(event)
-            return strip
-        }
-        stripUndecided = false
-        guard abs(dx) > abs(dy) else {
-            latchedStrip = nil
-            releasedStripEvents = bufferedStripEvents
-            bufferedStripEvents.removeAll()
-            return nil
-        }
-        bufferedStripEvents.removeAll()
-        return strip
-    }
-
-    private func stripTakes(_ event: NSEvent, _ strip: Element) -> Element? {
-        guard strip.style.stripWheel else { return strip }
-        return abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? strip : nil
     }
 
     func horizontalScroll(at p: CGPoint) -> Element? {
