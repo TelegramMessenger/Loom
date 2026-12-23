@@ -700,12 +700,12 @@ impl Cache {
         &mut self,
         item: &Record,
         m: Transform,
-        reach: f32,
+        sigma: f32,
         find: impl FnOnce() -> slice::Outline,
     ) -> Rc<slice::Outline> {
         let key = &mut self.outline_key;
         key.clear();
-        for v in [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty, reach] {
+        for v in [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty, sigma] {
             key.extend(v.to_le_bytes());
         }
         key.extend_from_slice(&item.p[16..]);
@@ -987,8 +987,8 @@ mod tests {
         };
         let scale = Transform::from_scale;
         let mut found = 0;
-        let mut look = |cache: &mut Cache, item: Record, m: Transform, reach: f32| {
-            cache.outline(&item, m, reach, || {
+        let mut look = |cache: &mut Cache, item: Record, m: Transform, sigma: f32| {
+            cache.outline(&item, m, sigma, || {
                 found += 1;
                 slice::Outline {
                     bounds: rect(found as f32, 0., 1., 1.),
