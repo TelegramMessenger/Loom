@@ -30,6 +30,12 @@ public struct LoomElementSource {
     }
 
     func node(_ id: String) throws -> Node {
+        let found = nodes(id)
+        guard found.count == 1 else { throw problem("Expected one literal id \(id), found \(found.count)") }
+        return found[0]
+    }
+
+    func nodes(_ id: String) -> [Node] {
         var found = [Node]()
         func walk(_ views: [ViewAST]) {
             for view in views {
@@ -51,8 +57,7 @@ public struct LoomElementSource {
         }
         walk(file.roots)
         for component in file.components.values { walk(component.body) }
-        guard found.count == 1 else { throw problem("Expected one literal id \(id), found \(found.count)") }
-        return found[0]
+        return found
     }
 
     func problem(_ message: String) -> CompileError { CompileError(message: message, line: 1, column: 1) }

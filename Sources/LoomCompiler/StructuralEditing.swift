@@ -183,6 +183,7 @@ extension LoomElementSource {
         case "extract":
             let name = try identifier(field("component"))
             guard file.components[name] == nil else { throw problem("Duplicate component") }
+            guard nodes("@" + name).isEmpty else { throw problem("The document already uses a view named " + name) }
             let component = ["component " + name + "() {", "    " + reindent(target, to: "    "), "}", "", ""].joined(separator: lineEnding)
             let result = try replace([(range, name + "()")])
             guard let start = file.roots.compactMap({ item -> Int? in

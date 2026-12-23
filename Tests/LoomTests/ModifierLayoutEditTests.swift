@@ -164,6 +164,15 @@ final class ModifierLayoutEditTests: XCTestCase {
         }
     }
 
+    func testExtractingKeepsOtherViewsOfTheDocument() throws {
+        let source = "VStack { Divider(); if true { Text(\"a\").id(\"t\") } }"
+        for name in ["Divider", "Text"] {
+            XCTAssertThrowsError(try LoomElementSource.edit(source, ["op": "extract", "element": "t", "component": name]))
+        }
+        let result = try LoomElementSource.edit(source, ["op": "extract", "element": "t", "component": "Badge"])
+        XCTAssertEqual(try LoomCompiler.compile(result), try LoomCompiler.compile(source))
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))
