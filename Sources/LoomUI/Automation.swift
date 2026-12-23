@@ -9,39 +9,12 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func findTappable(_ query: String) -> Element? {
-        let q = query.lowercased()
-        let matches = elements(where: { $0.style.id == query || (!$0.style.secure && $0.style.secretField.isEmpty && !$0.style.text.isEmpty && $0.style.text.lowercased().contains(q)) }, limit: 64)
-        for m in matches where !isConcealed(m) {
-            var e: Element? = m
-            while let x = e {
-                if isInteractive(x) { return x }
-                e = x.parent
-            }
-            var found: Element?
-            func visit(_ e: Element) {
-                guard found == nil else { return }
-                guard !e.style.hidden, e.style.opacity > 0 else { return }
-                if isInteractive(e) { found = e; return }
-                e.children.forEach(visit)
-            }
-            visit(m)
-            if let f = found { return f }
-        }
-        return nil
-    }
-
-    private func isConcealed(_ element: Element) -> Bool {
-        var current: Element? = element
-        while let x = current {
-            if x.style.hidden || x.style.opacity <= 0 { return true }
-            current = x.parent
-        }
-        return false
+        AutomationInspectionPolicy.findTappable(in: runtime.root, query: query, isInteractive: isInteractive)
     }
 
     @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] {
         var rows = agentTree(limit: 5001, details: true, tokens: 64000, analysis: true)
-        if rows.count == 5001 { rows.removeLast(); rows[4999]["more"] = true }
+        AutomationInspectionPolicy.markTruncated(&rows, limit: 5001)
         return rows
     }
 
@@ -52,7 +25,7 @@ extension LoomView {
     @_spi(LoomTools) public func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) -> [[String: Any]] {
         var out: [[String: Any]] = []
         let redactor = runtime.redactor()
-        var remaining = analysis ? 8 << 20 : min(64000, max(256, tokens)) * 3
+        var remaining = AutomationInspectionPolicy.tokenBudget(tokens: tokens, analysis: analysis)
         var found = false
         func visit(_ e: Element, _ depth: Int, _ path: String, _ inside: Bool) {
             guard out.count < limit, remaining > 0, details || !e.style.hidden else { return }
@@ -61,9 +34,9 @@ extension LoomView {
             let shown = selected && !e.kind.isTransparent
             if shown {
                 let f = drawnFrameInRoot(e)
-                func clamp(_ v: CGFloat) -> Int { v.isFinite ? Int(max(-1_000_000, min(1_000_000, v))) : 0 }
+                let clamp = AutomationInspectionPolicy.clampCoordinate
                 var item: [String: Any] = ["kind": "\(e.kind)", "depth": depth, "frame": [clamp(f.minX), clamp(f.minY), clamp(f.width), clamp(f.height)]]
-                if e.style.secure || !e.style.secretField.isEmpty || !e.style.secretText.isEmpty {
+                if AutomationInspectionPolicy.isSecure(e) {
                     item["secure"] = true
                     if !e.style.text.isEmpty { item["text"] = LoomRuntime.redacted }
                 } else {
@@ -311,15 +284,7 @@ extension LoomView {
 
 extension LoomView {
     @_spi(LoomTools) public func automationVisible(_ element: Element) -> Bool {
-        var frame = drawnFrameInRoot(element).intersection(bounds)
-        var ancestor: Element? = element
-        while let current = ancestor {
-            if current.style.hidden || current.style.opacity <= 0 { return false }
-            if current !== element && (current.kind.isScroll || current.style.clip) {
-                frame = frame.intersection(drawnFrameInRoot(current))
-            }
-            ancestor = current.parent
-        }
+        let frame = AutomationInspectionPolicy.clippedFrame(element, bounds: bounds, drawnFrameInRoot: drawnFrameInRoot)
         return !frame.isNull && !frame.isEmpty
     }
 
@@ -334,7 +299,7 @@ extension LoomView {
             ancestor = current.parent
         }
         let frame = drawnFrameInRoot(element)
-        func describe(_ r: CGRect) -> String { "x \(Int(r.minX)), y \(Int(r.minY)), \(Int(r.width))×\(Int(r.height))" }
+        let describe = AutomationInspectionPolicy.describeRect
         if frame.isEmpty { return "it has no size (\(describe(frame)))" }
         if frame.intersection(bounds).isEmpty {
             return "it is outside the \(Int(bounds.width))×\(Int(bounds.height)) viewport (\(describe(frame))); scroll to it with scroll(…) or set width and height in the mock file"
@@ -449,5 +414,208 @@ extension LoomView {
             }
         }
         return count(content)
+    }
+}
+
+public struct AssistantDropTarget {
+    public let id: String
+    public let zone: AssistantContextZone
+    public let chipLabel: String
+    public let title: String
+    public let symbol: String
+    public let highlightRectInWindow: NSRect
+    public let cornerRadius: CGFloat
+    public weak var view: NSView?
+    public weak var window: NSWindow?
+    public let conversationKey: String?
+    public let contextSummary: () -> String?
+    public let metadata: [String: String]
+
+    public var chipTitle: String {
+        AssistantContextPolicy.chipTitle(chipLabel)
+    }
+
+    public var highlightRectInScreen: NSRect? {
+        guard let window, !highlightRectInWindow.isEmpty else { return nil }
+        return window.convertToScreen(highlightRectInWindow)
+    }
+
+    public init(
+        id: String,
+        zone: AssistantContextZone,
+        chipLabel: String,
+        title: String,
+        symbol: String? = nil,
+        highlightRectInWindow: NSRect,
+        cornerRadius: CGFloat = 10,
+        view: NSView?,
+        window: NSWindow? = nil,
+        conversationKey: String? = nil,
+        metadata: [String: String] = [:],
+        contextSummary: @escaping () -> String?
+    ) {
+        self.id = id
+        self.zone = zone
+        self.chipLabel = chipLabel
+        self.title = title
+        self.symbol = AssistantContextPolicy.defaultSymbol(symbol, for: zone)
+        self.highlightRectInWindow = highlightRectInWindow
+        self.cornerRadius = cornerRadius
+        self.view = view
+        self.window = window ?? view?.window
+        self.conversationKey = conversationKey
+        self.metadata = metadata
+        self.contextSummary = contextSummary
+    }
+}
+
+public protocol AssistantContextProviding: AnyObject {
+    func assistantContextTarget(atWindowPoint point: NSPoint) -> AssistantDropTarget?
+    func assistantDefaultContextTarget() -> AssistantDropTarget?
+}
+
+public extension AssistantContextProviding {
+    func assistantDefaultContextTarget() -> AssistantDropTarget? {
+        nil
+    }
+}
+
+public final class AssistantContextAttachmentBox: NSObject {
+    weak var provider: (any AssistantContextProviding)?
+
+    init(_ provider: any AssistantContextProviding) {
+        self.provider = provider
+    }
+}
+
+private var assistantContextProviderAssociationKey: UInt8 = 0
+
+public extension NSView {
+    var assistantContextProvider: (any AssistantContextProviding)? {
+        get {
+            (objc_getAssociatedObject(self, &assistantContextProviderAssociationKey) as? AssistantContextAttachmentBox)?.provider
+        }
+        set {
+            objc_setAssociatedObject(
+                self,
+                &assistantContextProviderAssociationKey,
+                newValue.map(AssistantContextAttachmentBox.init),
+                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            )
+        }
+    }
+}
+
+public enum AssistantContextResolver {
+    public static var windowProviders: [(NSWindow, NSPoint) -> AssistantDropTarget?] = []
+
+    public static func resolve(in window: NSWindow, atWindowPoint point: NSPoint) -> AssistantDropTarget? {
+        if let content = window.contentView {
+            let hitPoint = content.superview.map { $0.convert(point, from: nil) } ?? content.convert(point, from: nil)
+            var current = content.hitTest(hitPoint)
+            while let view = current {
+                if let provider = view as? AssistantContextProviding,
+                   let target = provider.assistantContextTarget(atWindowPoint: point) {
+                    return target
+                }
+                if let attached = view.assistantContextProvider,
+                   let target = attached.assistantContextTarget(atWindowPoint: point) {
+                    return target
+                }
+                if let responder = view.nextResponder as? AssistantContextProviding,
+                   let target = responder.assistantContextTarget(atWindowPoint: point) {
+                    return target
+                }
+                current = view.superview
+            }
+            if let target = resolveInSubtree(content, atWindowPoint: point) {
+                return target
+            }
+        }
+        if let provider = window as? AssistantContextProviding,
+           let target = provider.assistantContextTarget(atWindowPoint: point) {
+            return target
+        }
+        if let provider = window.windowController as? AssistantContextProviding,
+           let target = provider.assistantContextTarget(atWindowPoint: point) {
+            return target
+        }
+        if let provider = window.contentViewController as? AssistantContextProviding,
+           let target = provider.assistantContextTarget(atWindowPoint: point) {
+            return target
+        }
+        if let content = window.contentView, let provider = content as? AssistantContextProviding,
+           let target = provider.assistantContextTarget(atWindowPoint: point) {
+            return target
+        }
+        for provider in windowProviders {
+            if let target = provider(window, point) {
+                return target
+            }
+        }
+        return nil
+    }
+
+    private static func resolveInSubtree(_ view: NSView, atWindowPoint point: NSPoint) -> AssistantDropTarget? {
+        guard !view.isHidden, AssistantContextPolicy.isVisibleAlpha(view.alphaValue) else { return nil }
+        let local = view.convert(point, from: nil)
+        guard view.bounds.contains(local) else { return nil }
+        for child in view.subviews.reversed() {
+            if let found = resolveInSubtree(child, atWindowPoint: point) {
+                return found
+            }
+        }
+        if let provider = view as? AssistantContextProviding,
+           let target = provider.assistantContextTarget(atWindowPoint: point) {
+            return target
+        }
+        if let attached = view.assistantContextProvider,
+           let target = attached.assistantContextTarget(atWindowPoint: point) {
+            return target
+        }
+        return nil
+    }
+}
+
+extension LoomScreenReport {
+    static func isSecureInput(_ view: NSView) -> Bool {
+        if view is NSSecureTextField {
+            return true
+        }
+        if let field = view as? NSTextField, field.cell is NSSecureTextFieldCell {
+            return true
+        }
+        if let input = view as? NSTextView, let owner = input.delegate as? NSView, owner !== input, isSecureInput(owner) {
+            return true
+        }
+        return view.accessibilitySubrole() == .secureTextField
+    }
+
+    public static func visibleTexts(in root: NSView, skipping: [NSView] = [], limit: Int = 120) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        func walk(_ view: NSView) {
+            guard result.count < limit, !view.isHidden, AssistantContextPolicy.isVisibleAlpha(view.alphaValue), !skipping.contains(where: { $0 === view }), view.convert(view.bounds, to: root).intersects(root.bounds) else {
+                return
+            }
+            guard !isSecureInput(view) else {
+                return
+            }
+            var text: String?
+            if let label = view as? LoomAttributedText {
+                text = label.displayedText
+            } else if let loom = view as? LoomView, loom.trust == .app,
+                      let state = loom.runtime.document.meta["agentVisibleTextState"]?.asString {
+                text = loom.runtime.value(of: state)?.asString
+            } else if let field = view as? NSTextField {
+                text = field.stringValue
+            } else if let input = view as? NSTextView {
+                text = input.string
+            }
+            AssistantContextPolicy.appendVisibleText(text, into: &result, seen: &seen, limit: limit)
+            view.subviews.forEach(walk)
+        }
+        walk(root)
+        return result
     }
 }

@@ -294,18 +294,10 @@ final class ChartLayer: LoomLayer {
         }
         let pr = plotRect()
         if effectiveType == .pie {
-            let center = CGPoint(x: pr.width * 0.5, y: pr.height * 0.5)
-            let radius = min(pr.width, pr.height) / 2
-            let local = CGPoint(x: point.x - pr.minX, y: point.y - pr.minY)
-            let slice = ChartMath.hitTestPie(point: local, center: center, radius: radius, slices: cachedPieSlices)
-            if slice != hoveredPieSlice {
-                hoveredPieSlice = slice
+            if let hover = ChartPieHoverPolicy.change(at: point, plotRect: pr, slices: cachedPieSlices, current: hoveredPieSlice) {
+                hoveredPieSlice = hover.slice
                 hoveredIndex = nil
-                if options.animated && !ChartLayer.reduceMotion() {
-                    startTicking()
-                } else {
-                    motion.snapPie(to: ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: slice))
-                }
+                updatePieMotion(hover)
                 renderPlotAndOverlay(plotRect: pr)
             }
             return
@@ -329,6 +321,14 @@ final class ChartLayer: LoomLayer {
         }
     }
 
+    private func updatePieMotion(_ hover: ChartMotion.PieHover) {
+        if ChartPieHoverPolicy.shouldTick(animated: options.animated, reduceMotion: ChartLayer.reduceMotion()) {
+            startTicking()
+        } else {
+            motion.snapPie(to: hover)
+        }
+    }
+
     private func clearHover() {
         let hadHover = hoveredIndex != nil || hoveredPieSlice != nil
         hoveredIndex = nil
@@ -342,11 +342,9 @@ final class ChartLayer: LoomLayer {
         lastTooltipKey = nil
         CATransaction.commit()
         let pr = plotRect()
-        if effectiveType == .bars || effectiveType == .stackedBars || effectiveType == .pie {
-            if effectiveType == .pie && options.animated && !ChartLayer.reduceMotion() {
-                startTicking()
-            } else if effectiveType == .pie {
-                motion.snapPie(to: ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
+        if ChartHoverClearPolicy.redrawPlot(effectiveType) {
+            if effectiveType == .pie {
+                updatePieMotion(ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
             }
             renderPlot(plotRect: pr)
         }
@@ -431,12 +429,14 @@ final class ChartLayer: LoomLayer {
         }
         motion.aimScales(left: scales.left.range, right: scales.right?.range)
 
-        if !animate || !hasRenderedOnce {
+        switch ChartMotionTickPolicy.sync(animate: animate, hasRenderedOnce: hasRenderedOnce,
+                                          isMoving: motion.isMoving(toward: targetRange, pie: pieHover)) {
+        case .settle:
             motion.settle()
             stopTicking()
-        } else if motion.isMoving(toward: targetRange, pie: pieHover) {
+        case .startTicking:
             startTicking()
-        } else {
+        case .snap:
             snapAnimations()
         }
     }
@@ -466,8 +466,8 @@ final class ChartLayer: LoomLayer {
     func stepAnimation(now: CFTimeInterval) {
         let elapsed = now - lastFrameTime
         lastFrameTime = now
-        motion.advance(by: elapsed, toward: targetRange, pie: pieHover)
-        if !motion.isMoving(toward: targetRange, pie: pieHover) { stopTicking() }
+        let shouldStop = ChartMotionTickPolicy.step(&motion, elapsed: elapsed, toward: targetRange, pie: pieHover)
+        if shouldStop { stopTicking() }
         renderNow()
     }
 
