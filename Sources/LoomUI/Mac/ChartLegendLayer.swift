@@ -116,7 +116,8 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
             chip.sheen.masksToBounds = true
 
             let textColor = active ? LoomTheme.rgb(0xFFFFFF) : color
-            let title = active ? "✓ " + s.name : s.name
+            let fitted = ChartLegendLayout.fittedTitle(s.name, width: bounds.width, measureTextWidth: Self.measureTitle)
+            let title = active ? "✓ " + fitted : fitted
             if let img = ChartTextCache.label(title, size: 14, weight: .medium, color: textColor, scale: scale, space: rasterSpace) {
                 chip.label.contents = img.image
                 chip.label.contentsScale = scale

@@ -409,6 +409,17 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(layout(199).height, 68)
     }
 
+    func testLegendLongChipStaysInsideItsWrappingRow() {
+        let width: CGFloat = 120
+        let layout = ChartLegendLayout.frames(width: width, titles: ["Very long series", "Short"]) {
+            $0 == "Very long series" ? 280 : 26
+        }
+        XCTAssertEqual(layout.frames.count, 2)
+        XCTAssertLessThanOrEqual(layout.frames[0].maxX, width - ChartLegendLayout.sidePadding)
+        XCTAssertLessThanOrEqual(layout.frames[1].maxX, width - ChartLegendLayout.sidePadding)
+        XCTAssertEqual(layout.height, 68)
+    }
+
     func testLegendLayoutAndSkeletonHeight() {
         let single = ChartLegendLayout.frames(width: 360, titles: ["Only"])
         XCTAssertEqual(single.height, 0)

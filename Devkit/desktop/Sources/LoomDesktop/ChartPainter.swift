@@ -297,7 +297,8 @@ extension Painter {
                 let sheen = Gradient(stops: [(0, Ink(1, 1, 1, 0.24)), (0.6, Ink(1, 1, 1, 0)), (1, Ink(1, 1, 1, 0))], angle: 180)
                 c.fill(chip.insetBy(dx: 1, dy: 1), Radii(radius - 1), nil, gradient: sheen)
             }
-            put(type.line(on ? "✓ " + series.name : series.name, Typesetter.chip, on ? Ink(1, 1, 1) : ink), c, centered: chip)
+            let name = ChartLegendLayout.fittedTitle(series.name, width: bounds.width) { type.line($0, Typesetter.chip, Ink(0, 0, 0)).size.width }
+            put(type.line(on ? "✓ " + name : name, Typesetter.chip, on ? Ink(1, 1, 1) : ink), c, centered: chip)
         }
     }
 }

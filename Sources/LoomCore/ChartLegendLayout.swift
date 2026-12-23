@@ -26,6 +26,29 @@ public enum ChartLegendLayout {
         return out
     }
 
+    public static func fittedTitle(
+        _ title: String,
+        width: CGFloat,
+        measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
+    ) -> String {
+        let available = width - sidePadding * 2 - itemTextPadding
+        guard measureTextWidth(title) > available else { return title }
+        let ellipsis = "…"
+        guard measureTextWidth(ellipsis) <= available else { return "" }
+        var low = 0
+        var high = title.count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            let candidate = String(title.prefix(middle)) + ellipsis
+            if measureTextWidth(candidate) <= available {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return String(title.prefix(low)) + ellipsis
+    }
+
     public static func frames(
         width: CGFloat,
         titles: [String],
@@ -37,8 +60,10 @@ public enum ChartLegendLayout {
         var x = sidePadding
         var y: CGFloat = 0
         let maxX = width - sidePadding
+        let rowWidth = max(0, maxX - sidePadding)
         for title in titles {
-            let itemW = ceil(measureTextWidth(title) + itemTextPadding)
+            let fitted = fittedTitle(title, width: width, measureTextWidth: measureTextWidth)
+            let itemW = min(ceil(measureTextWidth(fitted) + itemTextPadding), rowWidth)
             if x > sidePadding && x + itemW > maxX {
                 x = sidePadding
                 y += itemHeight + itemSpacing
