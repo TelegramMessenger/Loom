@@ -2,6 +2,28 @@
 import XCTest
 
 final class ClipTests: XCTestCase {
+    func testANestedRoundedClipKeepsTheCornersItSharesWithTheOuterOne() {
+        var canvas = Canvas()
+        canvas.clip = (CGRect(x: 0, y: 0, width: 200, height: 100), Radii(20))
+        var expected = Radii(4)
+        expected.tl = 20
+        expected.bl = 20
+        canvas.clipping(CGRect(x: 0, y: 0, width: 100, height: 100), Radii(4)) { inner in
+            XCTAssertEqual(inner.clip?.radii, expected)
+        }
+    }
+
+    func testANestedRoundedClipStaysSquareWhereTheOuterOneCutsIt() {
+        var canvas = Canvas(), top = Radii()
+        top.tl = 20
+        top.tr = 20
+        canvas.clip = (CGRect(x: 0, y: 0, width: 200, height: 100), top)
+        canvas.clipping(CGRect(x: 0, y: 0, width: 200, height: 300), Radii(12)) { inner in
+            XCTAssertEqual(inner.clip?.rect, CGRect(x: 0, y: 0, width: 200, height: 100))
+            XCTAssertEqual(inner.clip?.radii, top)
+        }
+    }
+
     func testARoundedClipCutsAChildOnlyWhereItReachesACorner() {
         var canvas = Canvas()
         canvas.clip = (CGRect(x: 0, y: 0, width: 200, height: 100), Radii(12))
