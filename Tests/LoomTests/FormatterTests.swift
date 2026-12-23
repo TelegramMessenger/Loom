@@ -80,6 +80,42 @@ final class FormatterTests: XCTestCase {
         XCTAssertEqual(LoomFormatter.format(formatted), formatted)
     }
 
+    func testWrappedExpressionsAreIndentedOnce() {
+        let formatted = """
+        func width(kind) =
+            kind == "wide" ? 320
+            : kind == "narrow" ? 160
+            : 240
+        on add(item) {
+            if isReady &&
+                item.price > 0 {
+                items = items
+                    + [item]
+            }
+            total +=
+                price({
+                    ...item,
+                    count: 1
+                })
+        }
+        VStack {
+            let isReady = count(items) > 1 &&
+                // set by the host
+                isLoaded &&
+                !isBusy
+            let names = map(items, item =>
+                item.name)
+            Text(isReady
+                ? "ready"
+                : "loading")
+        }
+        """
+        let flat = formatted.split(separator: "\n").map { $0.drop { $0 == " " } }.joined(separator: "\n")
+        XCTAssertEqual(LoomFormatter.format(flat), formatted)
+        XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+        XCTAssertEqual(LoomFormatter.format("on a { x =\n1 } on b {\ny = 2\n}"), "on a { x =\n        1 } on b {\n    y = 2\n}")
+    }
+
     func testFormattingPreservesOrdinaryMultilineStringValues() throws {
         let source = #"""
         VStack {

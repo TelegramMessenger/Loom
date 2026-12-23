@@ -1,6 +1,8 @@
 import Foundation
 
 public enum LoomFormatter {
+    private static let wrappingSymbols: Set<String> = ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??", "?", ":", "=", "+=", "-=", "*=", "=>", "->"]
+
     public static func format(_ source: String, indent: String = "    ") -> String {
         format(source, indent: indent, trackingLine: 1).text
     }
@@ -14,14 +16,18 @@ public enum LoomFormatter {
         var verbatimIndex = 0
         var tokenIndex = 0
         var level = 0
-        var openLevels: [Int] = []
+        var statementLevel = 0
+        var open: [(level: Int, isBlock: Bool)] = []
         func passTokens(until end: Int) {
             while tokenIndex < tokens.count, tokens[tokenIndex].loc.offset < end {
                 switch tokens[tokenIndex].kind {
-                case .symbol("{"), .symbol("("), .symbol("["):
-                    openLevels.append(level)
+                case .symbol("{"):
+                    if open.last?.isBlock != false { level = min(level, statementLevel) }
+                    open.append((level, true))
+                case .symbol("("), .symbol("["):
+                    open.append((level, false))
                 case .symbol("}"), .symbol(")"), .symbol("]"):
-                    level = min(level, openLevels.popLast() ?? 0)
+                    level = min(level, open.popLast()?.level ?? 0)
                 default:
                     break
                 }
@@ -58,15 +64,17 @@ public enum LoomFormatter {
             }
             let opensMultilineString = verbatimIndex < verbatim.count && verbatim[verbatimIndex].lowerBound < lineEnd
             let trimmed = opensMultilineString ? String(raw.drop(while: \.isWhitespace)) : raw.trimmingCharacters(in: .whitespaces)
-            level = openLevels.last.map { $0 + 1 } ?? 0
+            level = open.last.map { $0.level + 1 } ?? 0
+            statementLevel = level
             if tokenIndex < tokens.count {
                 switch tokens[tokenIndex].kind {
                 case .symbol("}"), .symbol(")"), .symbol("]"):
-                    if tokens[tokenIndex].loc.offset < lineEnd { level = openLevels.last ?? 0 }
+                    if tokens[tokenIndex].loc.offset < lineEnd { level = open.last?.level ?? 0 }
                 case .symbol("."), .symbol("?."):
                     if tokenIndex > 0, endsExpression(tokens[tokenIndex - 1]) { level += 1 }
+                    statementLevel = level
                 default:
-                    break
+                    if open.last?.isBlock != false, continuesExpression(tokens, at: tokenIndex) { level += 1 }
                 }
             }
             if trimmed.isEmpty {
@@ -91,5 +99,12 @@ public enum LoomFormatter {
         case .ident, .number, .string, .symbol(")"), .symbol("]"), .symbol("}"): return true
         default: return false
         }
+    }
+
+    private static func continuesExpression(_ tokens: [Token], at index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let deciding = endsExpression(tokens[index - 1]) ? tokens[index] : tokens[index - 1]
+        guard case let .symbol(symbol) = deciding.kind else { return false }
+        return wrappingSymbols.contains(symbol)
     }
 }
