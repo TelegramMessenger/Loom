@@ -1061,8 +1061,10 @@ final class FlightTests: XCTestCase {
         let next = try Self.document("ZStack { }")
         try Desktop.show(next, from: scene.window)
         present(0.4)
+        present(0.9)
         XCTAssertFalse(input.launchFlight("send"), "another document fills the window")
         XCTAssertTrue(Desktop.close(next))
+        present(1)
         XCTAssertTrue(input.launchFlight("send"))
     }
 

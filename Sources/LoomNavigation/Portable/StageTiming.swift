@@ -36,8 +36,7 @@ public struct LoomStageTiming: Hashable {
     }
 
     static func navigation(duration: TimeInterval) -> LoomAnimationTiming.Kind {
-        let plan = NavigationLayout.spring(duration: duration)
-        return .spring(mass: 3, stiffness: Double(plan.stiffness), damping: Double(plan.damping), springDuration: plan.duration)
+        NavigationLayout.timing(duration: duration).kind
     }
 }
 

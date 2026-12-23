@@ -4,6 +4,7 @@ import LoomCore
 
 struct CardMotion {
     struct Pose: Equatable {
+        var x = 0.0
         var y = 0.0
         var opacity = 1.0
 
@@ -69,7 +70,8 @@ extension Painter {
     }
 
     func host(_ child: Painter, isBelow: Bool, in rect: CGRect, _ shift: Affine, on canvas: Canvas) {
-        child.lift = lift + (isBelow ? 0 : poses["card"]?.y ?? 0)
+        let pose = isBelow ? poses["below"] : poses["card"] ?? poses["page"]
+        child.drift = CGPoint(x: drift.x + CGFloat(pose?.x ?? 0), y: drift.y + CGFloat(pose?.y ?? 0))
         child.holdsMenus = !isBelow && (holdsMenus || !departures.isEmpty)
         guard child.holdsMenus else { return }
         heldMenus.append {
