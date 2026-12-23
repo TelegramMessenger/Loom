@@ -55,6 +55,9 @@ struct ShaderArguments {
 
 final class ShaderTime {
     private var last: Double?
+    private var configuration = Value.null
+    private var spec: LoomShaderClock?
+    private var clock: LoomShaderClockState?
     private(set) var seconds = 0.0
 
     static func of(_ e: Element) -> ShaderTime {
@@ -64,11 +67,32 @@ final class ShaderTime {
         return made
     }
 
-    func pause() { last = nil }
-
-    func advance(to now: Double) {
-        seconds += max(0, now - (last ?? now))
-        last = now
+    func sample(_ value: Value, running: Bool, in painter: Painter, start: Double = -.infinity, end: Double = .infinity) -> Bool {
+        guard running else {
+            last = nil
+            return false
+        }
+        if configuration != value {
+            configuration = value
+            spec = LoomShaderClock(value)
+            if spec == nil || spec?.name != clock?.name || spec?.anchor != nil { clock = nil }
+        }
+        guard let spec else {
+            seconds += max(0, painter.time - (last ?? painter.time))
+            last = painter.time
+            return seconds < end
+        }
+        last = nil
+        if let anchor = spec.anchor {
+            seconds = anchor.time(at: painter.media)
+            return seconds < end || anchor.hasPendingTransition(at: painter.media)
+        }
+        let clock = self.clock ?? LoomShaderClockState.make(spec, view: painter)
+        self.clock = clock
+        seconds = clock.sample(spec, at: painter.time, frame: painter.turn)
+        guard spec.speed != 0 else { return false }
+        if spec.speed < 0 ? seconds >= start : seconds < end { return true }
+        return clock.isBoosting(at: painter.time)
     }
 }
 
@@ -200,13 +224,13 @@ extension Painter {
     func fill(_ shader: ShaderFill, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader, !c.t.area(bounds).shared(visible).isEmpty else { return false }
         let animated = shader != .gradient && !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
-        if animated { time.advance(to: self.time) } else { time.pause() }
+        let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600))
         let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette)
         guard let raster = shader.raster else {
             ShaderBlob(arguments).paint(c, bounds, radii, at: seconds)
-            return animated
+            return moving
         }
-        return !c.shader(raster, arguments, at: seconds, bounds, radii) || animated
+        return !c.shader(raster, arguments, at: seconds, bounds, radii) || moving
     }
 }

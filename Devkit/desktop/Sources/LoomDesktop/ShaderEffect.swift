@@ -80,6 +80,7 @@ struct EffectShade {
     private let reach: Double
     private let starts: [Float]
     private let columns: Int
+    private let start: Double
     private let end: Double
     private let passes: [LoomShaderPass]
 
@@ -107,6 +108,7 @@ struct EffectShade {
         self.visible = Self.area(area, visible, reach)
         starts = []
         columns = 0
+        start = -.infinity
         end = .infinity
         passes = []
     }
@@ -136,6 +138,7 @@ struct EffectShade {
         self.starts = starts
         self.columns = columns
         let step = Double(arguments.values[1].x)
+        start = effect == .mosaic ? Double(starts.min() ?? 0) : -.infinity
         end = effect == .mosaic ? Double(starts.max() ?? 0) + 2 * (step == 0 ? 0.08 : step) : .infinity
     }
 
@@ -144,7 +147,8 @@ struct EffectShade {
     }
 
     func finish(_ e: Element, in painter: Painter) -> Bool {
-        let seconds = moves ? painter.effectSeconds(e, running: animated) : 0
+        let clock = moves ? painter.effectTime(e, running: animated, start: start, end: end) : nil
+        let seconds = clock?.seconds ?? 0, moving = clock?.moving ?? false
         for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
         for pass in passes {
             let band = pass.within ?? .zero
@@ -155,7 +159,7 @@ struct EffectShade {
             Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(size.width), Float(size.height),
             starts, starts.count, UInt32(columns)
         )
-        return animated && seconds < end
+        return moving
     }
 }
 
@@ -169,12 +173,14 @@ final class EffectClock {
 }
 
 extension Painter {
-    fileprivate func effectSeconds(_ e: Element, running: Bool) -> Double {
+    fileprivate func effectTime(_ e: Element, running: Bool, start: Double, end: Double) -> (seconds: Double, moving: Bool)? {
         let id = ObjectIdentifier(e), known = effectClocks[id].flatMap { $0.owner === e ? $0 : nil }
-        guard running || known != nil else { return 0 }
+        guard running || known != nil else { return nil }
         let clock = known ?? EffectClock(e)
         effectClocks[id] = clock
-        if running { clock.time.advance(to: time) } else { clock.time.pause() }
-        return clock.time.seconds
+        let value: Value
+        if case let .record(fields) = e.style.shader { value = fields["clock"] ?? .null } else { value = .null }
+        let moving = clock.time.sample(value, running: running, in: self, start: start, end: end)
+        return (clock.time.seconds, moving)
     }
 }

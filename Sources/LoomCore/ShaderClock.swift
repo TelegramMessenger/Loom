@@ -1,15 +1,14 @@
 import Foundation
-import LoomCore
 
-struct LoomShaderClock {
-    let speed: Double
+public struct LoomShaderClock {
+    public let speed: Double
     let boost: Double
     let boostCurve: LoomCurve?
     let key: Value
-    let name: String?
-    let anchor: Anchor?
+    public let name: String?
+    public let anchor: Anchor?
 
-    struct Anchor: Equatable {
+    public struct Anchor: Equatable {
         let since: Double
         let from: Double
         let to: Double?
@@ -31,7 +30,11 @@ struct LoomShaderClock {
             }
         }
 
-        func time(at now: Double) -> Double {
+        public func hasPendingTransition(at now: Double) -> Bool {
+            curve.map { now - since < $0.duration } ?? false
+        }
+
+        public func time(at now: Double) -> Double {
             let elapsed = max(0, now - since)
             guard let to, let curve else { return from + elapsed }
             guard elapsed < curve.duration else { return to + (elapsed - curve.duration) }
@@ -39,7 +42,7 @@ struct LoomShaderClock {
         }
     }
 
-    init?(_ value: Value) {
+    public init?(_ value: Value) {
         guard case let .record(r) = value else { return nil }
         let speed = r["speed"]?.asDouble ?? 1
         guard speed.isFinite else { return nil }
@@ -60,7 +63,7 @@ struct LoomShaderClock {
     }
 }
 
-final class LoomShaderClockState {
+public final class LoomShaderClockState {
     private final class Weak {
         weak var state: LoomShaderClockState?
         init(_ state: LoomShaderClockState) { self.state = state }
@@ -68,23 +71,24 @@ final class LoomShaderClockState {
 
     private static var shared: [String: Weak] = [:]
 
-    private(set) var spec: LoomShaderClock
+    public private(set) var spec: LoomShaderClock
     private var phase = 0.0
     private var last: Double?
+    private var lastFrame: Int?
     private var kickAt: Double?
     private var key: Value
-    var name: String? { spec.name }
+    public var name: String? { spec.name }
 
     private init(_ spec: LoomShaderClock) {
         self.spec = spec
         key = spec.key
     }
 
-    static func make(_ spec: LoomShaderClock, view: AnyObject?, now: Double) -> LoomShaderClockState {
+    public static func make(_ spec: LoomShaderClock, view: AnyObject?, now: Double? = nil) -> LoomShaderClockState {
         guard let name = spec.name, let view else { return LoomShaderClockState(spec) }
         let id = "\(ObjectIdentifier(view).hashValue):\(name)"
         if let existing = shared[id]?.state {
-            existing.set(spec, now: now)
+            if let now { existing.set(spec, now: now) }
             return existing
         }
         if shared.count > 64 { shared = shared.filter { $0.value.state != nil } }
@@ -93,7 +97,7 @@ final class LoomShaderClockState {
         return made
     }
 
-    func set(_ next: LoomShaderClock, now: Double) {
+    public func set(_ next: LoomShaderClock, now: Double) {
         if next.key != key {
             _ = advance(to: now)
             kickAt = now
@@ -102,7 +106,21 @@ final class LoomShaderClockState {
         spec = next
     }
 
-    func advance(to now: Double) -> Double {
+    public func sample(_ next: LoomShaderClock, at now: Double, frame: Int) -> Double {
+        if let lastFrame, frame != lastFrame && frame != lastFrame &+ 1 { last = nil }
+        _ = advance(to: now)
+        set(next, now: now)
+        lastFrame = frame
+        if next.speed == 0 { last = nil }
+        return phase
+    }
+
+    public func isBoosting(at now: Double) -> Bool {
+        guard let kickAt, let curve = spec.boostCurve, spec.boost != 0 else { return false }
+        return now - kickAt < curve.duration
+    }
+
+    public func advance(to now: Double) -> Double {
         defer { last = max(last ?? now, now) }
         guard let last else { return phase }
         let dt = min(0.1, now - last)
