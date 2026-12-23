@@ -438,3 +438,21 @@ public final class LoomNavigationStage: NSView {
         layer.add(animation, forKey: key)
     }
 }
+
+extension LoomSwipeTracker {
+    public init?(_ event: NSEvent, inverted: Bool) {
+        guard event.type == .scrollWheel, event.phase == .began, Self.begins(scrollingDeltaX: event.scrollingDeltaX, scrollingDeltaY: event.scrollingDeltaY) else { return nil }
+        self.init(fingerDelta: Self.fingerDelta(scrollingDeltaX: event.scrollingDeltaX, inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft), at: event.timestamp)
+    }
+
+    public func advanced(by event: NSEvent?, inverted: Bool, width: CGFloat, flings: Bool) -> Self? {
+        guard let event, event.type == .scrollWheel else { return aborted }
+        if event.phase == .ended || event.phase == .cancelled {
+            return ending(width: width, at: event.timestamp, cancelled: event.phase == .cancelled, flings: flings)
+        }
+        guard event.phase == .changed else { return nil }
+        var result = self
+        result.track(fingerDelta: Self.fingerDelta(scrollingDeltaX: event.scrollingDeltaX, inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft), at: event.timestamp)
+        return result
+    }
+}
