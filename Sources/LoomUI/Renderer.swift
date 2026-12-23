@@ -3787,7 +3787,7 @@ final class Renderer {
     }
 
     func applyTransform(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
-        if let c = composer, let t = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil) {
+        if let c = composer, let t = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil).map({ CATransform3D($0) }) {
             LoomView.notePose(e, !CATransform3DIsIdentity(t))
             if !CATransform3DEqualToTransform(l.transform, t) {
                 let animating = l.animating

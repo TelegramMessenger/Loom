@@ -122,7 +122,7 @@ extension LoomView {
     }
 
     public func composedTransform(_ e: Element, from plugin: LoomViewPlugin, _ t: CATransform3D) -> CATransform3D {
-        composer?.compose(e, from: plugin, t) ?? t
+        composer.map { CATransform3D($0.compose(e, from: plugin, LoomTransform3D(t))) } ?? t
     }
 
     public func pluginMovedLayers() {
@@ -164,7 +164,7 @@ extension LoomView {
 
     public func refreshTransform(_ e: Element) {
         guard let l = e.renderObject as? CALayer else { return }
-        let t = composer?.transform(e, e.style, curve: nil) ?? localTransform(e)
+        let t = composer?.transform(e, e.style, curve: nil).map { CATransform3D($0) } ?? localTransform(e)
         LoomView.notePose(e, !CATransform3DIsIdentity(t))
         if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
     }

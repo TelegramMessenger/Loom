@@ -3494,7 +3494,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if e.style.hidden { return nil }
         var p = p
         if let t = composer?.hitTransform(e) {
-            p = LoomView.untransform(p, LoomTransform3D(t), e.frame)
+            p = LoomView.untransform(p, t, e.frame)
         } else if e.hitFlags & LoomView.hitPosed != 0, !e.kind.isTransparent {
             guard let q = LoomView.unpose(e, p) else { return nil }
             p = q

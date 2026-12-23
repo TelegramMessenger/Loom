@@ -1,22 +1,21 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 final class LoomTransformComposer {
-    struct Tween {
-        var from: CATransform3D
-        var to: CATransform3D
-        var start: Double
-        var curve: LoomCurve
+    private struct Entry {
+        let tween: LoomTransformTween
         weak var element: Element?
     }
 
     weak var view: LoomView?
     let transformers: [LoomViewPlugin]
     let hitters: [LoomViewPlugin]
-    private var tweens: [ObjectIdentifier: Tween] = [:]
-    private var lastLocal: [ObjectIdentifier: CATransform3D] = [:]
+    private var tweens: [ObjectIdentifier: Entry] = [:]
+    private var lastLocal: [ObjectIdentifier: LoomTransform3D] = [:]
     private var stopFrames: (() -> Void)?
-    static var now: () -> Double = { CACurrentMediaTime() }
+    static var now: () -> Double = { ProcessInfo.processInfo.systemUptime }
 
     init(view: LoomView, transformers: [LoomViewPlugin], hitters: [LoomViewPlugin]) {
         self.view = view
@@ -37,45 +36,49 @@ final class LoomTransformComposer {
 
     func hasTween(for id: ObjectIdentifier) -> Bool { tweens[id] != nil }
 
-    private func contributions(_ e: Element, replacing plugin: LoomViewPlugin?, with own: CATransform3D?) -> (CATransform3D, Bool)? {
-        var acc: CATransform3D?
+    private func contributions(_ e: Element, replacing plugin: LoomViewPlugin?, with own: LoomTransform3D?) -> (LoomTransform3D, Bool)? {
+        var acc: LoomTransform3D?
         var owns = false
         for p in transformers {
-            let t = p === plugin ? own : p.transform(for: e)
+            let t = p === plugin ? own : p.transform(for: e).map { LoomTransform3D($0) }
             guard let t else { continue }
-            acc = acc.map { CATransform3DConcat($0, t) } ?? t
+            acc = acc.map { $0.concatenating(t) } ?? t
             if p.ownsPose { owns = true }
         }
         return acc.map { ($0, owns) }
     }
 
-    private func local(_ e: Element, _ s: ElementStyle, owns: Bool) -> CATransform3D {
-        if !tweens.isEmpty, let t = tweens[ObjectIdentifier(e)] { return value(t, at: LoomTransformComposer.now()) }
-        return Renderer.localTransform(e, s, pose: !owns) ?? CATransform3DIdentity
+    private func pose(_ e: Element, _ s: ElementStyle, own: Bool) -> LoomTransform3D {
+        Renderer.localTransform(e, s, pose: own).map { LoomTransform3D($0) } ?? .identity
     }
 
-    func transform(_ e: Element, _ s: ElementStyle, curve: LoomCurve?) -> CATransform3D? {
+    private func local(_ e: Element, _ s: ElementStyle, owns: Bool) -> LoomTransform3D {
+        if !tweens.isEmpty, let t = tweens[ObjectIdentifier(e)] { return t.tween.value(at: LoomTransformComposer.now()) }
+        return pose(e, s, own: !owns)
+    }
+
+    func transform(_ e: Element, _ s: ElementStyle, curve: LoomCurve?) -> LoomTransform3D? {
         let contributed = contributions(e, replacing: nil, with: nil)
         let id = ObjectIdentifier(e)
         guard s.animation > 0 || curve != nil else {
             guard let (c, owns) = contributed else { return nil }
-            let target = Renderer.localTransform(e, s, pose: !owns) ?? CATransform3DIdentity
-            return CATransform3DIsIdentity(target) ? c : CATransform3DConcat(target, c)
+            let target = pose(e, s, own: !owns)
+            return target.isIdentity ? c : target.concatenating(c)
         }
-        let target = Renderer.localTransform(e, s, pose: !(contributed?.1 ?? (s.body != .null))) ?? CATransform3DIdentity
+        let target = pose(e, s, own: !(contributed?.1 ?? (s.body != .null)))
         let now = LoomTransformComposer.now()
-        if contributed != nil, let curve, curve.duration + curve.delay > 0, let last = lastLocal[id], !CATransform3DEqualToTransform(last, target) {
-            let from = tweens[id].map { value($0, at: now) } ?? last
-            tweens[id] = Tween(from: from, to: target, start: now, curve: curve, element: e)
+        if contributed != nil, let curve, curve.duration + curve.delay > 0, let last = lastLocal[id], last != target {
+            let from = tweens[id].map { $0.tween.value(at: now) } ?? last
+            tweens[id] = Entry(tween: LoomTransformTween(from: from, to: target, start: now, curve: curve), element: e)
             startClock()
         }
         lastLocal[id] = target
         guard let (c, _) = contributed else { return nil }
-        let shown = tweens[id].map { value($0, at: now) } ?? target
-        return CATransform3DIsIdentity(shown) ? c : CATransform3DConcat(shown, c)
+        let shown = tweens[id].map { $0.tween.value(at: now) } ?? target
+        return shown.isIdentity ? c : shown.concatenating(c)
     }
 
-    func compose(_ e: Element, from plugin: LoomViewPlugin, _ t: CATransform3D) -> CATransform3D {
+    func compose(_ e: Element, from plugin: LoomViewPlugin, _ t: LoomTransform3D) -> LoomTransform3D {
         var c = t
         var owns = plugin.ownsPose
         if transformers.count > 1, let (all, o) = contributions(e, replacing: plugin, with: t) {
@@ -83,7 +86,7 @@ final class LoomTransformComposer {
             owns = o
         }
         let l = local(e, e.style, owns: owns)
-        return CATransform3DIsIdentity(l) ? c : CATransform3DConcat(l, c)
+        return l.isIdentity ? c : l.concatenating(c)
     }
 
     func contentTransform(_ e: Element) -> CGAffineTransform? {
@@ -91,23 +94,23 @@ final class LoomTransformComposer {
         return nil
     }
 
-    func hitTransform(_ e: Element) -> CATransform3D? {
+    func hitTransform(_ e: Element) -> LoomTransform3D? {
         if hitters.count == 1 {
             let p = hitters[0]
-            guard let c = p.hitTransform(for: e) else { return nil }
+            guard let c = p.hitTransform(for: e).map({ LoomTransform3D($0) }) else { return nil }
             let l = local(e, e.style, owns: p.ownsPose)
-            return CATransform3DIsIdentity(l) ? c : CATransform3DConcat(l, c)
+            return l.isIdentity ? c : l.concatenating(c)
         }
-        var acc: CATransform3D?
+        var acc: LoomTransform3D?
         var owns = false
         for p in hitters {
-            guard let t = p.hitTransform(for: e) else { continue }
-            acc = acc.map { CATransform3DConcat($0, t) } ?? t
+            guard let t = p.hitTransform(for: e).map({ LoomTransform3D($0) }) else { continue }
+            acc = acc.map { $0.concatenating(t) } ?? t
             if p.ownsPose { owns = true }
         }
         guard let c = acc else { return nil }
         let l = local(e, e.style, owns: owns)
-        return CATransform3DIsIdentity(l) ? c : CATransform3DConcat(l, c)
+        return l.isIdentity ? c : l.concatenating(c)
     }
 
     private func startClock() {
@@ -117,43 +120,23 @@ final class LoomTransformComposer {
 
     func frame() {
         let now = LoomTransformComposer.now()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         var done: [ObjectIdentifier] = []
         for (id, t) in tweens {
             guard let e = t.element else { done.append(id); continue }
-            let finished = now >= t.start + t.curve.delay + t.curve.duration
+            let finished = t.tween.hasEnded(at: now)
             if finished { done.append(id) }
-            guard let l = e.renderObject as? CALayer, let (c, _) = contributions(e, replacing: nil, with: nil) else { continue }
-            let shown = finished ? t.to : value(t, at: now)
-            let full = CATransform3DIsIdentity(shown) ? c : CATransform3DConcat(shown, c)
-            if !CATransform3DEqualToTransform(l.transform, full) { l.transform = full }
+            guard let l = e.renderObject as? LoomLayer, let (c, _) = contributions(e, replacing: nil, with: nil) else { continue }
+            let shown = finished ? t.tween.to : t.tween.value(at: now)
+            let full = shown.isIdentity ? c : shown.concatenating(c)
+            if LoomTransform3D(l.transform) != full { l.transform = .init(full) }
         }
         for id in done { tweens[id] = nil }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if tweens.isEmpty {
             stopFrames?()
             stopFrames = nil
         }
-    }
-
-    func value(_ t: Tween, at now: Double) -> CATransform3D {
-        let k = CGFloat(LoomTransformComposer.progress(t.curve, now - t.start))
-        if k >= 1 { return t.to }
-        return LoomTransformComposer.mix(t.from, t.to, k)
-    }
-
-    static func mix(_ a: CATransform3D, _ b: CATransform3D, _ k: CGFloat) -> CATransform3D {
-        func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * k }
-        return CATransform3D(
-            m11: m(a.m11, b.m11), m12: m(a.m12, b.m12), m13: m(a.m13, b.m13), m14: m(a.m14, b.m14),
-            m21: m(a.m21, b.m21), m22: m(a.m22, b.m22), m23: m(a.m23, b.m23), m24: m(a.m24, b.m24),
-            m31: m(a.m31, b.m31), m32: m(a.m32, b.m32), m33: m(a.m33, b.m33), m34: m(a.m34, b.m34),
-            m41: m(a.m41, b.m41), m42: m(a.m42, b.m42), m43: m(a.m43, b.m43), m44: m(a.m44, b.m44))
-    }
-
-    static func progress(_ c: LoomCurve, _ elapsed: Double) -> Double {
-        c.progress(at: elapsed)
     }
 
     static func bezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double) -> Double {
