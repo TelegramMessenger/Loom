@@ -773,6 +773,13 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(module?.items.last?.insertTemplate, "parts.title")
     }
 
+    func testCompletionOffersEnumCasesAfterAnAssignment() {
+        let source = "enum Mode { idle, busy }\nstate mode: Mode = .idle\nButton(\"Go\") { mode = . }"
+        let cursor = (source as NSString).range(of: ". }").location + 1
+        let items = LoomCompletion.complete(source, cursor: cursor, data: LoomCompletionData()).items
+        XCTAssertEqual(items.map(\.label), ["idle", "busy"])
+    }
+
     func testFormattingEncodingAndExtremeInputsAreBounded() throws {
         let document = try compile("""
         state words = split("a,,b", ",")
