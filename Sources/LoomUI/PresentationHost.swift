@@ -31,24 +31,11 @@ public final class LoomPresentationHost: NSView {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         let inParent = CGPoint(x: local.x + element.frame.minX, y: local.y + element.frame.minY)
-        if Renderer.foregroundHit(element, inParent) { return owner }
+        if LoomView.foregroundHit(element, inParent) { return owner }
         if let hit = owner.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil), hit !== self { return hit }
         return nil
     }
     public override func isAccessibilityElement() -> Bool { false }
-}
-
-extension Renderer {
-    static func foregroundHit(_ e: Element, _ p: CGPoint) -> Bool {
-        let s = e.style
-        if s.hidden || s.hitThrough { return false }
-        if s.aboveNatives { return paintedHit(e, p) }
-        if e.kind.isTransparent { return e.children.contains { foregroundHit($0, p) } }
-        let f = e.frame
-        if s.clip && !f.contains(p) { return false }
-        let inner = CGPoint(x: p.x - f.minX - (e.kind.isScroll ? -e.scrollOffset.x : 0), y: p.y - f.minY - (e.kind.isScroll ? -e.scrollOffset.y : 0))
-        return e.children.contains { foregroundHit($0, inner) }
-    }
 }
 
 final class LoomHostedPresentation {
