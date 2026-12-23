@@ -476,6 +476,35 @@ final class BoxModelTests: XCTestCase {
         }
     }
 
+    func testViewsThatSpanABaselineRowDoNotMoveItsText() throws {
+        let row = """
+        Text("12").font(size: 20).id("number")
+        Divider().id("divider")
+        Text("members").font(size: 10).id("label")
+        Rect().frame(width: 3).fillHeight().id("bar")
+        Rect().frame(width: 3).id("line")
+        """
+        let nested = """
+        HStack(alignment: .firstBaseline) {
+            HStack(alignment: .firstBaseline) { Rect().frame(width: 3).fillHeight(); \(row) }.id("row")
+            Text("online").font(size: 20).id("outer")
+        }
+        """
+        for rows in ["HStack(alignment: .firstBaseline) { \(row) }.id(\"row\")", nested] {
+            let root = try layout("VStack(alignment: .leading) { \(rows) }", CGSize(width: 400, height: 100), measurer: BaselineMeasurer())
+            XCTAssertEqual(find(root, "row").frame.height, 25, rows)
+            XCTAssertEqual(find(root, "number").frame.minY, 0, rows)
+            XCTAssertEqual(find(root, "label").frame.minY, 10, rows)
+            for id in ["divider", "bar", "line"] {
+                XCTAssertEqual(find(root, id).frame.minY, 0, "\(id) \(rows)")
+                XCTAssertEqual(find(root, id).frame.height, 25, "\(id) \(rows)")
+            }
+        }
+        let root = try layout("VStack { \(nested) }", CGSize(width: 400, height: 100), measurer: BaselineMeasurer())
+        XCTAssertEqual(find(root, "row").frame.minY, 0)
+        XCTAssertEqual(find(root, "outer").frame.minY, 0)
+    }
+
     func testLineHeightInheritsLikeFont() throws {
         let rt = LoomRuntime(document: try LoomCompiler.compile("VStack { Text(\"a\").id(\"a\"); Text(\"b\").lineHeight(points: 20).id(\"b\") }.font(size: 14).lineHeight(1.3)"))
         _ = rt.flush()

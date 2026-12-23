@@ -654,6 +654,24 @@ public final class LayoutEngine {
         return s.height?.isFinite == true || s.heightPercent != nil || s.maxHeight != nil
     }
 
+    private func sharesBaseline(_ c: Element) -> Bool {
+        guard c.storedStyle.alignSelfValue == nil else { return false }
+        guard c.storedStyle.maxHeight != .infinity else { return holdsText(c) }
+        switch c.kind {
+        case .divider: return limitsCross(c, vertical: false)
+        case .rect, .particles: return limitsCross(c, vertical: false) || c.storedStyle.aspect != nil
+        default: return true
+        }
+    }
+
+    private func holdsText(_ e: Element) -> Bool {
+        switch e.kind {
+        case .text, .textField: return true
+        case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits: return e.layoutChildren.contains(where: holdsText)
+        default: return false
+        }
+    }
+
     private func isFlexible(_ c: Element, vertical: Bool) -> Bool {
         if isFixedSpacer(c, vertical: vertical) { return false }
         if c.kind == .spacer || c.storedStyle.grow > 0 { return true }
@@ -729,7 +747,7 @@ public final class LayoutEngine {
         case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits:
             let children = e.layoutChildren
             let rowBaseline = (e.kind == .hstack || e.kind == .hlist || e.kind == .button) && e.baselineAligned
-            guard var c = (rowBaseline ? children.first(where: { $0.storedStyle.alignSelfValue == nil }) : nil) ?? children.first else { return nil }
+            guard var c = (rowBaseline ? children.first(where: sharesBaseline) : nil) ?? children.first else { return nil }
             var childSize = c.measured
             let inner = CGSize(width: max(0, size.width - (margin?.horizontal ?? 0) - e.storedStyle.padding.horizontal),
                                height: max(0, size.height - (margin?.vertical ?? 0) - e.storedStyle.padding.vertical))
@@ -757,7 +775,7 @@ public final class LayoutEngine {
             if e.kind == .list || e.kind == .fits { return top + b }
             if rowBaseline {
                 var ascent = max(0, b)
-                for x in children where x !== c && x.storedStyle.alignSelfValue == nil {
+                for x in children where x !== c && sharesBaseline(x) {
                     if x.kind == .circle, x.storedStyle.height?.isFinite != true,
                        e.kind == .hlist || !inner.width.isFinite || !isFlexible(x, vertical: false) {
                         let width = e.kind == .hlist ? .infinity : percentMain(x, vertical: false, inner.width)
@@ -799,10 +817,10 @@ public final class LayoutEngine {
             sizes = Array(scratch.sizes.prefix(children.count))
             baselineSlots?[key] = sizes
         }
-        let first = children.firstIndex { $0.storedStyle.alignSelfValue == nil } ?? 0
+        let first = children.firstIndex(where: sharesBaseline) ?? 0
         guard let baseline = firstBaseline(children[first], sizes[first], depth: depth + 1) else { return nil }
         var ascent = max(0, baseline)
-        for i in children.indices where i != first && children[i].storedStyle.alignSelfValue == nil {
+        for i in children.indices where i != first && sharesBaseline(children[i]) {
             let size = sizes[i]
             ascent = max(ascent, firstBaseline(children[i], size, depth: depth + 1) ?? size.height)
         }
@@ -1729,7 +1747,7 @@ public final class LayoutEngine {
                 for idx in 0..<children.count { baselines[idx] = 0 }
             }
             var descent: CGFloat = 0
-            for (i, c) in children.enumerated() where c.storedStyle.alignSelfValue == nil {
+            for (i, c) in children.enumerated() where sharesBaseline(c) {
                 baselines[i] = firstBaseline(c, sizes[i], depth: 0) ?? sizes[i].height
                 ascent = max(ascent, baselines[i])
                 descent = max(descent, sizes[i].height - baselines[i])
@@ -1769,7 +1787,7 @@ public final class LayoutEngine {
                     let r = CGRect(x: origin.x + x, y: origin.y + pos, width: s.width, height: s.height)
                     if !LayoutEngine.settled(c, r) { self.place(c, r) }
                     pos += s.height + gap
-                } else if hasBaselines, c.storedStyle.alignSelfValue == nil {
+                } else if hasBaselines, sharesBaseline(c) {
                     self.place(c, CGRect(x: origin.x + pos, y: origin.y + ascent - baselines[i - 1], width: s.width, height: s.height))
                     pos += s.width + gap
                 } else {
