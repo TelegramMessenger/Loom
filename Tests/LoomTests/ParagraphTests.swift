@@ -202,5 +202,21 @@ final class ParagraphTests: XCTestCase {
         XCTAssertTrue(limited.truncated)
         XCTAssertEqual(limited.lines[0].line.glyphs.last?.isToken, true)
     }
+
+    func testRulesCoverRightToLeftTextOnTheLastAllowedLine() {
+        var struck = LoomClusterStyle(font: font, color: .black)
+        struck.strikethrough = true
+        var options = LoomParagraphOptions()
+        options.lineLimit = 1
+        func rules(_ runs: [LoomClusterText.Run], width: CGFloat) -> [CGRect] {
+            let text = LoomClusterText(runs, shaper: shaper)
+            return LoomParagraph(text, shaped: text, hasDecorations: true).shape(width: width, options: options).decorations.map(\.frame)
+        }
+        let plain = LoomClusterStyle(font: font, color: .black)
+        XCTAssertEqual(rules([.init("שלום", style: struck)], width: 200), [CGRect(x: 0, y: 0, width: 40, height: 9)])
+        XCTAssertEqual(rules([.init("שלום ", style: plain), .init("עולם", style: struck)], width: 200), [CGRect(x: 0, y: 0, width: 40, height: 9)])
+        XCTAssertEqual(rules([.init("שלום עולם", style: struck)], width: 60), [CGRect(x: 0, y: 0, width: 60, height: 9)])
+        XCTAssertEqual(rules([.init("one ", style: plain), .init("two three", style: struck)], width: 80), [CGRect(x: 40, y: 0, width: 40, height: 9)])
+    }
     #endif
 }
