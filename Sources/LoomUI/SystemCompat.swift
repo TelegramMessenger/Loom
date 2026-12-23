@@ -227,3 +227,76 @@ extension MTLCommandBuffer {
         return gpuEndTime - gpuStartTime
     }
 }
+
+
+private struct IconTintKey: Hashable {
+    let source: ObjectIdentifier
+    let color: CGColor
+    let width: CGFloat
+    let height: CGFloat
+    let scale: CGFloat
+    let flipX: Bool
+    let flipY: Bool
+}
+
+private let iconTintsLock = NSLock()
+private let iconTintsCache = LoomImageCache<IconTintKey>(byteLimit: 1024 * 1024, countLimit: 64)
+
+public extension WindowColorSpace {
+    static func apply(to window: NSWindow) {
+        if usesSRGB { window.colorSpace = .sRGB }
+    }
+}
+
+public typealias UIImage = NSImage
+
+public extension NSImage {
+    var _cgImage: CGImage? {
+        cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    convenience init(cgImage: CGImage, scale: CGFloat, orientation: CGImagePropertyOrientation) {
+        self.init(cgImage: cgImage, size: cgImage.systemSize)
+    }
+}
+
+extension NSImage {
+    func precomposed(_ color: CGColor? = nil, flipVertical: Bool = false, flipHorizontal: Bool = false, scale: CGFloat = System.backingScale, zoom: CGFloat = 1) -> CGImage {
+        var rect = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
+        let scale = scale.isZero ? System.backingScale : scale
+        guard let image = cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return CGContext.bitmap(size: rect.size, scale: scale, clear: true).makeImage()!
+        }
+        let key = color.flatMap { color -> IconTintKey? in
+            guard zoom == 1, size.width <= 64, size.height <= 64 else { return nil }
+            return IconTintKey(source: ObjectIdentifier(image), color: color, width: size.width, height: size.height, scale: scale, flipX: flipHorizontal, flipY: flipVertical)
+        }
+        if let key {
+            iconTintsLock.lock()
+            let cached = iconTintsCache.get(key, owner: image) ?? nil
+            iconTintsLock.unlock()
+            if let cached { return cached }
+        }
+        let result: CGImage
+        if let color, !flipVertical, !flipHorizontal, zoom == 1, CGFloat(image.width) == size.width * scale, CGFloat(image.height) == size.height * scale {
+            result = LoomImageTransform.tinted(image, color: color, space: deviceColorSpace)
+        } else {
+            let context = CGContext.bitmap(size: rect.size, scale: scale, clear: true)
+            context.withFlippedContext(horizontal: flipHorizontal, vertical: flipVertical) { ctx in
+                ctx.interpolationQuality = .high
+                guard let color else { ctx.draw(image, in: rect); return }
+                let mask = CGRect(origin: .zero, size: ctx.size)
+                ctx.clip(to: mask, mask: image)
+                ctx.setFillColor(color)
+                ctx.fill(mask)
+            }
+            result = context.makeImage()!
+        }
+        if let key, result.bytesPerRow * result.height <= 64 * 1024 {
+            iconTintsLock.lock()
+            iconTintsCache.set(key, result, owner: image)
+            iconTintsLock.unlock()
+        }
+        return result
+    }
+}
