@@ -177,7 +177,7 @@ struct Canvas {
             }
             if border > 0 {
                 outline(rect.insetBy(dx: CGFloat(border / 2), dy: CGFloat(border / 2)), radii.map { max(0, $0 - border / 2) })
-                for length in dash where length > 0 { loom_path_dash(Float(length * t.magnitude)) }
+                for length in dash { loom_path_dash(Float(length * t.magnitude)) }
                 loom_path_stroke(borderInk.faded(alpha).packed, Float(border * t.magnitude), 0, 0)
             }
             return

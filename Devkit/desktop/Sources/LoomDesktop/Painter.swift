@@ -514,16 +514,29 @@ final class Painter {
         }
         guard let sides else {
             guard border > 0 else { return nil }
-            let dash = (s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []).compactMap(\.asDouble)
+            let values = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []
+            let pattern = values.compactMap { value -> Double? in
+                guard let length = value.asDouble, length.isFinite, length >= 0 else { return nil }
+                return length
+            }
+            guard let dash = Self.borderIntervals(pattern) else { return nil }
             return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
         }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        func side(_ name: String) -> CGFloat { CGFloat(max(0, sides[name]?.asDouble ?? 0)) }
+        func side(_ name: String, within space: CGFloat) -> CGFloat {
+            min(space, max(0, CGFloat(sides[name]?.asDouble ?? 0)))
+        }
+        let top = side("top", within: bounds.height)
+        let bottom = side("bottom", within: bounds.height - top)
+        let leading = side("leading", within: bounds.width)
+        let trailing = side("trailing", within: bounds.width - leading)
+        let middle = bounds.height - top - bottom
         let paintSides: (Canvas) -> Void = { canvas in
-            canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: side("top")), line)
-            canvas.fill(CGRect(x: 0, y: bounds.height - side("bottom"), width: bounds.width, height: side("bottom")), line)
-            canvas.fill(CGRect(x: 0, y: 0, width: side("leading"), height: bounds.height), line)
-            canvas.fill(CGRect(x: bounds.width - side("trailing"), y: 0, width: side("trailing"), height: bounds.height), line)
+            if top > 0 { canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: top), line) }
+            if bottom > 0 { canvas.fill(CGRect(x: 0, y: bounds.height - bottom, width: bounds.width, height: bottom), line) }
+            guard middle > 0 else { return }
+            if leading > 0 { canvas.fill(CGRect(x: 0, y: top, width: leading, height: middle), line) }
+            if trailing > 0 { canvas.fill(CGRect(x: bounds.width - trailing, y: top, width: trailing, height: middle), line) }
         }
         return {
             if !radii.isZero, e.style.clip {
@@ -532,6 +545,26 @@ final class Painter {
                 paintSides(c)
             }
         }
+    }
+
+    static func borderIntervals(_ pattern: [Double]) -> [Double]? {
+        guard pattern.contains(0) else { return pattern }
+        var intervals: [Double] = []
+        for _ in 0..<(pattern.count.isMultiple(of: 2) ? 1 : 2) {
+            for length in pattern {
+                if intervals.count >= 2, intervals.last == 0 {
+                    intervals.removeLast()
+                    intervals[intervals.count - 1] += length
+                } else {
+                    intervals.append(length)
+                }
+            }
+        }
+        if intervals.count == 2 {
+            if intervals[1] == 0 { return [] }
+            if intervals[0] == 0 { return nil }
+        }
+        return intervals
     }
 
     func surface(_ value: Value, _ c: Canvas, _ bounds: CGRect, _ own: Radii) {
