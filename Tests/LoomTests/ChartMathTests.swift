@@ -420,6 +420,18 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(layout.height, 68)
     }
 
+    func testLegendReusesTheWidthOfTheFittedTitle() {
+        var measured: [String] = []
+        let layout = ChartLegendLayout.frames(width: 112, titles: ["abcdef", "AB"]) { title in
+            measured.append(title)
+            return CGFloat(title.count) * 10
+        }
+        XCTAssertEqual(measured.filter { $0 == "abc…" }.count, 1)
+        XCTAssertEqual(measured.filter { $0 == "AB" }.count, 1)
+        XCTAssertEqual(layout.frames.map(\.width), [80, 60])
+        XCTAssertEqual(layout.height, 68)
+    }
+
     func testLegendLayoutAndSkeletonHeight() {
         let single = ChartLegendLayout.frames(width: 360, titles: ["Only"])
         XCTAssertEqual(single.height, 0)

@@ -31,22 +31,35 @@ public enum ChartLegendLayout {
         width: CGFloat,
         measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
     ) -> String {
+        measuredTitle(title, width: width, measureTextWidth: measureTextWidth).text
+    }
+
+    private static func measuredTitle(
+        _ title: String,
+        width: CGFloat,
+        measureTextWidth: (String) -> CGFloat
+    ) -> (text: String, width: CGFloat) {
         let available = width - sidePadding * 2 - itemTextPadding
-        guard measureTextWidth(title) > available else { return title }
+        let fullWidth = measureTextWidth(title)
+        guard fullWidth > available else { return (title, fullWidth) }
         let ellipsis = "…"
-        guard measureTextWidth(ellipsis) <= available else { return "" }
+        let ellipsisWidth = measureTextWidth(ellipsis)
+        guard ellipsisWidth <= available else { return ("", 0) }
+        var best = (ellipsis, ellipsisWidth)
         var low = 0
         var high = title.count
         while low < high {
             let middle = (low + high + 1) / 2
             let candidate = String(title.prefix(middle)) + ellipsis
-            if measureTextWidth(candidate) <= available {
+            let measured = measureTextWidth(candidate)
+            if measured <= available {
+                best = (candidate, measured)
                 low = middle
             } else {
                 high = middle - 1
             }
         }
-        return String(title.prefix(low)) + ellipsis
+        return best
     }
 
     public static func frames(
@@ -62,8 +75,8 @@ public enum ChartLegendLayout {
         let maxX = width - sidePadding
         let rowWidth = max(0, maxX - sidePadding)
         for title in titles {
-            let fitted = fittedTitle(title, width: width, measureTextWidth: measureTextWidth)
-            let itemW = min(ceil(measureTextWidth(fitted) + itemTextPadding), rowWidth)
+            let fitted = measuredTitle(title, width: width, measureTextWidth: measureTextWidth)
+            let itemW = min(ceil(fitted.width + itemTextPadding), rowWidth)
             if x > sidePadding && x + itemW > maxX {
                 x = sidePadding
                 y += itemHeight + itemSpacing
