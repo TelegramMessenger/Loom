@@ -198,7 +198,14 @@ public struct LoomSegmentsState {
         choice.followedPosition = nil
     }
 
+    public static func documentReplacesPress(overlapping: Bool, tracking: Bool, selected: Int?, next: Int?) -> Bool {
+        overlapping && tracking && selected != next
+    }
+
     public mutating func apply(index: Int?, position next: Double?, count: Int, resets: Bool, clears: Bool = false) -> Change {
+        if Self.documentReplacesPress(overlapping: layout.overlapping, tracking: isTracking, selected: selectedIndex, next: index) {
+            _ = cancel()
+        }
         guard tracking == nil else { return .layout(.immediate) }
         switch choice.update(to: index, position: next, shown: position, count: count, overlapping: layout.overlapping || clears, contentChanged: resets) {
         case .keep:
