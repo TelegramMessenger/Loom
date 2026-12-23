@@ -45,11 +45,14 @@ public final class WindowsPlatform: PlatformServicing {
     public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
-         secrets: PlatformSecrets? = nil) {
+         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil) {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
         self.notifications = notifications ?? base.notifications
-        input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
+        input = idle.map { [base] in
+            HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
+                      selectionDidChange: keyboard?.keyboardSelectionDidChange)
+        } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         application = items == nil && appearance == nil && taskbar == nil ? base.application
             : WindowsHostApplication(base: base.application, makeStatusItem: items?.make, appearance: appearance, taskbar: taskbar)
@@ -137,7 +140,8 @@ public final class WindowsPlatform: PlatformServicing {
         let notifications = HostToastBus.connect(app: app, name: name).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
-                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app))
+                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app),
+                                       keyboard: HostKeyboard.connect())
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

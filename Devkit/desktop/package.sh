@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 
 features=capture
 [[ "${LOOM_HOST_CAPTURE:-1}" == 0 ]] && features=desktop
+export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
 out=dist/LoomDesktop
 
 case "$(uname -s)" in
