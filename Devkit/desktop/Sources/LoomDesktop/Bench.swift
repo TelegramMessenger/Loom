@@ -78,6 +78,9 @@ final class Bench: SceneStage {
             if footprints.count > SettledMemory.frames { finish(report) }
         }
         let start = ContinuousClock.now
+        #if os(Linux)
+        pictures.deliverPhotos()
+        #endif
         if (0..<frames).contains(index) {
             scenario.step(self, index)
             spent.append((.now - start) / .milliseconds(1))

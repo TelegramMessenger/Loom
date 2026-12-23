@@ -155,6 +155,14 @@ python3 Tests/selection/check.py dist/LoomDesktop
 ./LoomDesktop --bench chat-fling-live --frames 240 --json out.json
 ```
 
+On Linux, check that the grid paints a resized photo. The command exits with status 0 at the first image paint or 1 if the scene finishes without one. Run it from the packaged directory. Leave out the debugger for timing.
+
+```sh
+xvfb-run -a -s '-screen 0 1920x1440x24' gdb -nx -batch \
+    -ex 'set breakpoint pending on' -ex 'set $_hit_bpnum = 0' -ex 'break loom_image_paint' \
+    -ex run -ex 'quit $_hit_bpnum != 1' --args ./LoomDesktop --bench media-grid-fling --frames 12 --json /dev/null
+```
+
 Surface lifetime is covered without a desktop session. Resize updates the surface and keeps coverage. A minimized window skips redraws until it is restored at the same size. Losing the surface, closing, and opening again resets text and image counts, and the last close leaves zero live surfaces:
 
 ```sh
