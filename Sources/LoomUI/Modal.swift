@@ -337,25 +337,29 @@ public final class LoomModalView: LoomPresentationSlot {
                 modal.close()
             }
         }
-        let implicitMorph = !passive && style.anchor == nil && morphSnapshot == nil
-        var source = source ?? (implicitMorph ? LoomModalMorphContext.current : nil)
-        if implicitMorph, source == nil, let owner = LoomModalMorphContext.consumeOwner() {
-            source = { [weak owner] in owner }
-        }
-        var snapshot = source == nil ? morphSnapshot : nil
-        if implicitMorph, source == nil, animated, appear == .bottomToCenter, !style.fullScreen, !options.contains(.contentBelowBackground), !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), let pending = LoomModalMorphContext.consumeSnapshot() {
-            snapshot = (pending.image, pending.screenRect)
-        }
-        let prepared = options.contains(.contentBelowBackground) ? nil : source.flatMap { LoomModalView.prepareMorphImage($0, parent: parent, animated: animated, style: style) }
+        let start = ModalMorphStart(
+            source: source,
+            snapshot: morphSnapshot,
+            searches: !passive && style.anchor == nil,
+            current: LoomModalMorphContext.current,
+            owner: LoomModalMorphContext.consumeOwner().map { owner in { [weak owner] in owner } },
+            pending: growsFromSnapshot(appear, animated: animated, style: style, options: options) ? LoomModalMorphContext.consumeSnapshot().map { ($0.image, $0.screenRect) } : nil
+        )
+        let prepared = options.contains(.contentBelowBackground) ? nil : start.source.flatMap { LoomModalView.prepareMorphImage($0, parent: parent, animated: animated, style: style) }
         let modal = LoomModalView(content: content, size: size, parent: parent, style: style, options: options)
         modal.key = key
         modal.overlayPresentation = overlay
-        modal.morphSource = source
+        modal.morphSource = start.source
         modal.preparedSource = prepared?.view
         modal.preparedImage = prepared?.image
-        modal.morphSnapshot = snapshot
+        modal.morphSnapshot = start.snapshot
         modal.show(in: parent, appear: appear, animated: animated)
         return modal
+    }
+
+    private static func growsFromSnapshot(_ appear: Appear, animated: Bool, style: Style, options: Options) -> Bool {
+        ModalOpening.growsFromSnapshot(rises: appear == .bottomToCenter, animated: animated, fullScreen: style.fullScreen,
+                                       contentBelow: options.contains(.contentBelowBackground), reducesMotion: reduceMotion() || LoomModalMorph.reduceMotion())
     }
 
     public func isPresented(in window: NSWindow) -> Bool {
@@ -419,7 +423,7 @@ public final class LoomModalView: LoomPresentationSlot {
         let source = morphCandidate()
         if let source {
             startOpenMorph(from: source)
-        } else if let snapshot = morphSnapshot, animated, appear == .bottomToCenter, !style.fullScreen, !contentBelow, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), let window {
+        } else if let snapshot = morphSnapshot, LoomModalView.growsFromSnapshot(appear, animated: animated, style: style, options: options), let window {
             startSnapshotMorph(snapshot, in: window)
         } else if animated, !LoomModalView.reduceMotion() {
             switch appear {
