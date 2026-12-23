@@ -911,6 +911,15 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_kerned_letter_edge_returns_that_letter() {
+        let system = system();
+        let spans = [Span { range: 0..12, style: style(400., 10.) }];
+        let line = Shaper { system: &system, text: "iiiiiiWWWWWW", spans: &spans }.shape(0..12);
+        let found: Vec<_> = (0..=12).map(|byte| line.index(line.x(byte))).collect();
+        assert_eq!(found, (0..=12).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn only_a_color_change_inside_a_glyph_splits_the_text() {
         let system = system();
         let text = "Ty met 👩\u{200d}👩\u{200d}👧 there";
