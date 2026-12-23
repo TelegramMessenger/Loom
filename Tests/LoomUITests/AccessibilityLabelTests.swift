@@ -100,4 +100,31 @@ final class AccessibilityLabelTests: XCTestCase {
         XCTAssertEqual(row.accessibilityValue() as? String, "Done")
         XCTAssertNil(row.accessibilityChildren())
     }
+
+    private func elements(_ source: String) throws -> (LoomView, [LoomAccessibilityElement]) {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        addTeardownBlock { window.close() }
+        window.contentView = view
+        view.updateNow()
+        return (view, (view.accessibilityChildren() ?? []).compactMap { $0 as? LoomAccessibilityElement })
+    }
+
+    func testVoiceOverOffersTheSwipeActionsOfARow() throws {
+        for (row, names) in [("", ["Pin", "Mute", "Delete"]), (".onTap { }.accessibilityAction(\"Mute\") { log = log + [\"own\"] }", ["Pin", "Delete", "Mute"])] {
+            let (view, items) = try elements("""
+            state log = []
+            HStack { Text("Anna"); Spacer() }.fillWidth()\(row)
+                .reveal(leading: [["id": "pin", "title": "Pin"]], trailing: [["id": "mute", "title": "Mute"], ["id": "delete", "title": "Delete"]]) { log = log + [action] }
+            """)
+            let actions = items.first?.accessibilityCustomActions() ?? []
+            XCTAssertEqual(actions.map(\.name), names, row)
+            XCTAssertEqual(actions.first?.handler?(), true, row)
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("pin")]), row)
+        }
+    }
 }
