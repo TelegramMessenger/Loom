@@ -412,7 +412,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalDismissing {
             for animation in entrance.container { LoomModalView.play(animation, on: containerView.layer) }
             if let animation = entrance.effect { LoomModalView.play(animation, on: effect?.layer) }
             if entrance.grows, let layer = containerView.layer {
-                LoomModalView.scaleSpring(layer, from: 0.5, size: containerView.frame.size, scale: LoomModalView.scale(view), duration: 0.35)
+                LoomModalView.grow(layer, size: containerView.frame.size, scale: LoomModalView.scale(view))
             }
         }
         if dimColor != nil {
@@ -765,35 +765,19 @@ public final class LoomModalView: LoomPresentationSlot, ModalDismissing {
         layer.add(animation, forKey: keyPath)
     }
 
-    private static func play(_ animation: ModalLayerAnimation, on layer: CALayer?, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
-        let path: String, from: Any, to: Any
-        switch animation.change {
-        case let .opacity(start, end): (path, from, to) = ("opacity", start, end)
-        case let .position(start, end): (path, from, to) = ("position", NSValue(point: start), NSValue(point: end))
-        case let .scaleX(start, end): (path, from, to) = ("transform.scale.x", start, end)
-        case let .scaleY(start, end): (path, from, to) = ("transform.scale.y", start, end)
-        }
-        add(layer, path, from: from, to: to, duration: animation.duration, spring: animation.springs, removeOnCompletion: removeOnCompletion, completion: completion)
+    fileprivate static func add(_ layer: CALayer?, _ track: ModalLayerTrack, duration: CFTimeInterval, spring: Bool = false, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        add(layer, track.keyPath, from: track.from.layerValue, to: track.to.layerValue, duration: duration, spring: spring, removeOnCompletion: removeOnCompletion, completion: completion)
     }
 
-    static func scaleSpring(_ layer: CALayer, from: CGFloat, size: NSSize, scale: CGFloat, duration: CFTimeInterval) {
-        let a = CASpringAnimation(keyPath: "transform")
-        a.mass = 5
-        a.stiffness = 900
-        a.damping = 88
-        a.initialVelocity = 0
-        a.duration = a.settlingDuration
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        let cx = floor(size.width / 2 * scale) / scale, cy = floor(size.height / 2 * scale) / scale
-        func transform(_ s: CGFloat) -> CATransform3D {
-            CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), s, s, 1), -cx, -cy, 0)
-        }
-        a.fromValue = NSValue(caTransform3D: transform(from))
-        a.toValue = NSValue(caTransform3D: transform(1))
-        a.isRemovedOnCompletion = true
-        a.fillMode = .forwards
-        a.speed = Float(a.duration / duration)
-        layer.add(a, forKey: "transform")
+    private static func play(_ animation: ModalLayerAnimation, on layer: CALayer?, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        add(layer, animation.change.track, duration: animation.duration, spring: animation.springs, removeOnCompletion: removeOnCompletion, completion: completion)
+    }
+
+    static func grow(_ layer: CALayer, size: CGSize, scale: CGFloat) {
+        let growth = ModalGrowth(size: size, scale: scale), spring = ModalGrowth.spring
+        LoomBlobLayers.animateSpring(on: layer, mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping,
+                                     duration: LoomBlobLayers.settlingDuration(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping),
+                                     playback: ModalGrowth.duration, from: growth.from, to: growth.to, removeOnCompletion: true)
     }
 
     static func change(_ view: NSView, to frame: NSRect, duration: CFTimeInterval?) {
@@ -820,11 +804,16 @@ private struct ModalLayer: ModalMotionLayer {
     func stop(_ key: ModalMotionKey) { layer.removeAnimation(forKey: key.rawValue) }
 
     func animate(_ track: ModalMotionTrack, duration: Double) {
-        let path = track.key.rawValue
-        switch track {
-        case let .position(from, to): LoomModalView.add(layer, path, from: NSValue(point: from), to: NSValue(point: to), duration: duration)
-        case let .bounds(from, to): LoomModalView.add(layer, path, from: NSValue(rect: from), to: NSValue(rect: to), duration: duration)
-        case let .height(from, to): LoomModalView.add(layer, path, from: from, to: to, duration: duration)
+        LoomModalView.add(layer, track.layerTrack, duration: duration)
+    }
+}
+
+private extension ModalTrackValue {
+    var layerValue: Any {
+        switch self {
+        case let .number(value): return value
+        case let .point(value): return NSValue(point: value)
+        case let .rect(value): return NSValue(rect: value)
         }
     }
 }
