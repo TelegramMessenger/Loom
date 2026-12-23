@@ -299,20 +299,36 @@ final class GPUIMirror {
     func children(of state: GPUILayerState) -> [GPUILayerState] {
         guard state.needsChildren else { return state.children }
         state.needsChildren = false
-        let sublayers = state.layer.sublayers ?? []
+        let sublayers = ContiguousArray(state.layer.sublayers ?? [])
         let old = state.children
         let change = GPUIListChange(from: old.lazy.map { $0.parent === state ? ObjectIdentifier($0.layer) : nil },
                                     to: sublayers.lazy.map { Optional(ObjectIdentifier($0)) })
         guard change.head < old.count || change.head < sublayers.count else { return old }
         let new = sublayers[change.head ..< sublayers.count - change.tail], gone = change.head ..< old.count - change.tail
-        let added = new.map { self.state(for: $0, parent: state) }
+        var position = gone.lowerBound
+        var removed: [GPUILayerState] = []
+        var lookedUp = Set<ObjectIdentifier>()
+        var added: [GPUILayerState] = []
+        added.reserveCapacity(new.count)
+        for layer in new {
+            while position < gone.upperBound, old[position].layer !== layer, old[position].layer.superlayer !== state.layer {
+                removed.append(old[position])
+                position += 1
+            }
+            let matches = position < gone.upperBound && old[position].layer === layer
+            if matches, old[position].parent === state {
+                added.append(old[position])
+            } else {
+                lookedUp.insert(ObjectIdentifier(layer))
+                added.append(self.state(for: layer, parent: state))
+            }
+            if matches { position += 1 }
+        }
+        removed += old[position ..< gone.upperBound].filter { !lookedUp.contains(ObjectIdentifier($0.layer)) }
         state.children.replaceSubrange(gone, with: added)
         state.checksBlend = true
         state.checksOrder = true
-        if !gone.isEmpty {
-            let kept = Set(new.map(ObjectIdentifier.init))
-            for child in old[gone] where !kept.contains(ObjectIdentifier(child.layer)) { drop(child, from: state) }
-        }
+        for child in removed { drop(child, from: state) }
         return state.children
     }
 

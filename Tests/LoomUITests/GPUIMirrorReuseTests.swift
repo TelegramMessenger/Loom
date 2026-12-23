@@ -353,6 +353,54 @@ final class GPUIMirrorReuseTests: XCTestCase {
         }
     }
 
+    func testSeveralChildChangesInOneFrameMatchAFreshWalk() {
+        for seed in 1 ... 8 {
+            var generator = Seeded(state: UInt64(seed) &* 32_452_843)
+            func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
+            let root = makeRoot(), mirror = GPUIMirror()
+            let columns = (0 ..< 2).map { box(CGRect(x: $0 * 100, y: 0, width: 100, height: 160), nil, in: root) }
+            var made = 0
+            func row(in column: CALayer) {
+                made += 1
+                let row = box(CGRect(x: 4, y: made * 7 % 150, width: 80, height: 12), color(CGFloat(made % 5) / 4, CGFloat(made % 3) / 2, 1), in: column)
+                box(CGRect(x: 2, y: 2, width: 20, height: 6), color(1, CGFloat(made % 7) / 6, 0), in: row)
+            }
+            for column in columns { for _ in 0 ..< 12 { row(in: column) } }
+            check(mirror, root, "seed \(seed) start")
+            for step in 0 ..< 60 {
+                for _ in 0 ... pick(6) {
+                    let column = columns[pick(2)], other = columns[pick(2)], rows = column.sublayers ?? []
+                    switch pick(6) {
+                    case 0: rows.prefix(1 + pick(3)).forEach { $0.removeFromSuperlayer() }
+                    case 1: for _ in 0 ... pick(3) { row(in: column) }
+                    case 2: if !rows.isEmpty { other.insertSublayer(rows[pick(min(3, rows.count))], at: UInt32(pick(3))) }
+                    case 3: column.sublayers = rows.shuffled(using: &generator)
+                    case 4: if !rows.isEmpty { rows[pick(rows.count)].sublayers?.first?.backgroundColor = color(0, CGFloat(pick(5)) / 4, 0) }
+                    default: column.isHidden.toggle()
+                    }
+                }
+                check(mirror, root, "seed \(seed) step \(step)")
+            }
+        }
+    }
+
+    func testRowsRemovedWhileOthersJoinAreReleased() {
+        let root = makeRoot(), mirror = GPUIMirror()
+        weak var replaced: CALayer?
+        weak var last: CALayer?
+        autoreleasepool {
+            let rows = (0 ..< 5).map { box(CGRect(x: 0, y: $0 * 20, width: 90, height: 18), color(1, 0, 0), in: root) }
+            (replaced, last) = (rows[1], rows[4])
+            check(mirror, root, "start")
+            root.replaceSublayer(rows[1], with: box(CGRect(x: 0, y: 20, width: 90, height: 18), color(0, 0, 1), in: root))
+            rows[4].removeFromSuperlayer()
+            check(mirror, root, "changed")
+        }
+        autoreleasepool { for step in 0 ..< 3 { check(mirror, root, "after \(step)") } }
+        XCTAssertNil(replaced)
+        XCTAssertNil(last)
+    }
+
     func testAStillTreeIsNotWalkedAndAChangeVisitsOnlyItsPath() {
         let root = makeRoot()
         var leaves: [CALayer] = []
