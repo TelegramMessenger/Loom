@@ -1,6 +1,5 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
-import IOSurface
 
 struct GPUIPictureWork: Equatable {
     var count = 0
@@ -145,8 +144,8 @@ final class GPUIMirrorResources {
         }
     }
 
-    static let maximumSide = 8192
-    static let maximumPixels = 33_554_432
+    static let maximumSide = GPUIRasterSize.maximumSide
+    static let maximumPixels = GPUIRasterSize.maximumPixels
     static let maximumCommands = 100_000
     static let retainedFrames: UInt64 = 2
     static let spareBytes = 8 << 20
@@ -459,24 +458,20 @@ final class GPUIMirrorResources {
 
     private func raster(_ contents: GPUILayerContents, of layer: CALayer) -> Shown? {
         let object = contents.value, key = Key.object(ObjectIdentifier(object))
-        let surface = object as? IOSurface
+        let surface = contents.surface
         let known = known(key, object)
         let redrawsInPlace = surface == nil && !(object is NSImage)
         let isNew = redrawsInPlace && !contents.isRastered
-        let generation = surface.map { UInt64($0.seed) + 1 } ?? (known?.resource.generation ?? 0) + (isNew || known == nil ? 1 : 0)
+        let generation = surface?.generation ?? (known?.resource.generation ?? 0) + (isNew || known == nil ? 1 : 0)
         contents.isRastered = true
         if let known, known.resource.generation == generation {
             known.lastFrame = frame
             return shown(known)
         }
         let started = CACurrentMediaTime()
-        let scale = max(1, layer.contentsScale)
-        let points = (object as? NSImage)?.size ?? layer.bounds.size
-        let pixels = surface.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: points.width * scale, height: points.height * scale)
-        guard pixels.width > 0, pixels.height > 0, pixels.width.isFinite, pixels.height.isFinite else { return nil }
-        let fit = min(1, CGFloat(Self.maximumSide) / max(pixels.width, pixels.height), (CGFloat(Self.maximumPixels) / (pixels.width * pixels.height)).squareRoot())
-        let width = max(1, Int((pixels.width * fit).rounded(fit < 1 ? .down : .up)))
-        let height = max(1, Int((pixels.height * fit).rounded(fit < 1 ? .down : .up)))
+        let points = surface?.pixels ?? (object as? NSImage)?.size ?? layer.bounds.size
+        guard let raster = GPUIRasterSize(readback: points, scale: surface == nil ? layer.contentsScale : 1) else { return nil }
+        let width = raster.width, height = raster.height
         let size = CGSize(width: width, height: height)
         let draws = redrawsInPlace ? (layer as? WaveformLayer)?.draws ?? (layer as? WaveformPlayedLayer)?.draws : nil
         if let draws, let known, known.waveform === layer, known.draws == draws, known.size == size {
@@ -523,12 +518,10 @@ final class GPUIMirrorResources {
         if let data = stored(image) {
             return GPUIImageUpload(resource: resource, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow, bgra: data)
         }
-        let scale = min(1, CGFloat(maximumSide) / CGFloat(max(image.width, image.height)),
-                        (CGFloat(maximumPixels) / (CGFloat(image.width) * CGFloat(image.height))).squareRoot())
-        let width = max(1, Int(CGFloat(image.width) * scale))
-        let height = max(1, Int(CGFloat(image.height) * scale))
+        let raster = GPUIRasterSize(width: image.width, height: image.height)
+        let width = raster.width, height = raster.height
         guard let context = context(width, height) else { return nil }
-        context.interpolationQuality = scale < 1 ? .high : .none
+        context.interpolationQuality = raster.fit < 1 ? .high : .none
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let data = context.makeImage()?.dataProvider?.data as Data?, data.count >= width * height * 4 else { return nil }
