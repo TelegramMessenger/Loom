@@ -103,6 +103,12 @@ package protocol LoomGlyphRun {
     var glyphs: [LoomRunGlyph] { get }
 }
 
+extension LoomLineGeometry {
+    package func offsets(of range: NSRange, in text: NSString) -> (start: CGFloat, end: CGFloat) {
+        (caret(at: range.location).primary, caret(at: NSMaxRange(range)).primary)
+    }
+}
+
 public protocol LoomLineBreaking {
     func suggestedCount(at start: Int, width: CGFloat) -> Int
     func clusterEnd(at start: Int, width: CGFloat) -> Int

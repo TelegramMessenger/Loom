@@ -207,8 +207,9 @@ final class TextBox {
                 }
             }
             guard p > r1.location else { return width }
-            let x0 = lines[i + 1].caret(at: r1.location).primary
-            let x1 = lines[i + 1].caret(at: p).primary
+            let next = lines[i + 1]
+            if next.mixesDirections, let first = next.directionRuns.first(where: { $0.range.location == r1.location })?.extent, first.minX >= 1 { return width }
+            let (x0, x1) = next.offsets(of: NSRange(location: r1.location, length: p - r1.location), in: string)
             guard abs(x0) < 0.5, x1 > x0 else { return width }
             let lineFull = lines[i].metrics.width
             let needed = floor(lineFull + (x1 - x0) - 2)
@@ -343,7 +344,7 @@ final class TextBox {
             for (n, extent) in zip(pending, line.glyphExtents(of: pending.map { ranges[$0] })) {
                 let start = ranges[n].location, end = NSMaxRange(ranges[n])
                 var secondary: CGFloat = 0
-                if truncated || (extent?.minX ?? 0) <= 0 {
+                if extent == nil || lineRange.location != start, truncated || (extent?.minX ?? 0) <= 0 {
                     let caret = line.caret(at: start)
                     if lineRange.location != start, caret.primary == 0 { continue }
                     secondary = caret.secondary
@@ -403,7 +404,7 @@ final class TextBox {
         case block([CGRect])
     }
 
-    func backgroundFigures() -> [(figure: BackgroundFigure, color: CGColor)] {
+    func backgroundFigures(within visible: ClosedRange<CGFloat>? = nil) -> [(figure: BackgroundFigure, color: CGColor)] {
         guard !backgrounds.isEmpty else { return [] }
         var figures: [(figure: BackgroundFigure, color: CGColor)] = []
         let ends = backgroundLineEnds()
@@ -440,6 +441,7 @@ final class TextBox {
                     figures.append((.rounded(rect, radius: rect.height / 2), bg.color))
                     continue
                 }
+                if let visible, o.y + bg.descent + 1 < visible.lowerBound || o.y - bg.ascent - 1 > visible.upperBound { continue }
                 let part = NSRange(location: lo, length: hi - lo)
                 let spans = bg.pad == 0 ? highlightSpans(part, in: line) : visualSpans(part, in: line)
                 let x0 = o.x + spans[0].lowerBound - (lo == bg.range.location ? bg.pad : 0)

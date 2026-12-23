@@ -154,7 +154,7 @@ extension TextBox {
         if !quotes.isEmpty || !backgrounds.isEmpty {
             let fills = LoomTextFills(onEmptyCanvas: onEmptyCanvas && selection == nil)
             drawQuotes(in: ctx, fills: fills)
-            drawBackgrounds(in: ctx, fills: fills)
+            drawBackgrounds(in: ctx, fills: fills, within: visible)
         }
         let restore = !isolated || !images.isEmpty
         if restore { ctx.saveGState() }
@@ -393,8 +393,8 @@ extension TextBox {
         }
     }
 
-    func drawBackgrounds(in ctx: CGContext, fills: LoomTextFills = LoomTextFills()) {
-        for (figure, color) in backgroundFigures() { figure.fill(color, fills: fills, in: ctx) }
+    func drawBackgrounds(in ctx: CGContext, fills: LoomTextFills = LoomTextFills(), within visible: ClosedRange<CGFloat>? = nil) {
+        for (figure, color) in backgroundFigures(within: visible) { figure.fill(color, fills: fills, in: ctx) }
     }
 
     static func fillBlock(_ rects: [CGRect], color: CGColor, in ctx: CGContext) {
