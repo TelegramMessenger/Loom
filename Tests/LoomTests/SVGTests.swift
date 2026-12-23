@@ -639,6 +639,18 @@ final class SVGTests: XCTestCase {
         XCTAssertThrowsError(try vector("   "))
     }
 
+    func testNamespacePrefixesAreResolved() throws {
+        let (c, warnings) = try vector("""
+        <ns0:svg xmlns:ns0="http://www.w3.org/2000/svg" xmlns:ns1="http://www.w3.org/1999/xlink" xmlns:x="urn:other" viewBox="0 0 9 9">
+          <ns0:defs><ns0:rect id="r" width="4" height="4"/></ns0:defs>
+          <ns0:g fill="red"><ns0:use ns1:href="#r"/></ns0:g>
+          <x:rect width="9" height="9"/>
+        </ns0:svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.fill), [.color(0xff00_00ff)])
+        XCTAssertEqual(warnings, [])
+    }
+
     func testAttributeValuesReadLineBreaksAsSpaces() throws {
         for lineBreak in ["\n", "\r\n", "\t"] {
             let (c, warnings) = try vector("""

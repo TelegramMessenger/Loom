@@ -56,6 +56,8 @@ struct XMLReader {
     let maxDepth: Int
     var i = 0
     var elements = 0
+    var prefixes: Set<Substring> = ["svg"]
+    var linkPrefix: Substring = "xlink"
 
     init(bytes: [UInt8], maxElements: Int, maxDepth: Int) {
         self.bytes = bytes
@@ -139,11 +141,11 @@ struct XMLReader {
                 i += 2
                 let n = try name()
                 try skip(past: ">")
-                guard stack.count > 1, stack.last?.name == XMLReader.local(n) else { throw SVGError(message: "mismatched </\(n)>") }
+                guard stack.count > 1, stack.last?.name == local(n) else { throw SVGError(message: "mismatched </\(n)>") }
                 stack.removeLast()
             } else {
                 i += 1
-                let n = XMLReader.local(try name())
+                let n = try name()
                 var attrs: [String: String] = [:]
                 var closed = false
                 while true {
@@ -169,7 +171,8 @@ struct XMLReader {
                 }
                 elements += 1
                 guard elements <= maxElements else { throw SVGError(message: "more than \(maxElements) elements") }
-                let e = XMLElement(name: n, attrs: attrs)
+                declareNamespaces(&attrs)
+                let e = XMLElement(name: local(n), attrs: attrs)
                 if let parent = stack.last {
                     e.parent = parent
                     parent.children.append(e)
@@ -187,9 +190,17 @@ struct XMLReader {
         return root
     }
 
-    static func local(_ name: String) -> String {
-        if name.hasPrefix("svg:") { return String(name.dropFirst(4)) }
-        return name
+    private mutating func declareNamespaces(_ attrs: inout [String: String]) {
+        for (key, value) in attrs where key.hasPrefix("xmlns:") {
+            if value == "http://www.w3.org/2000/svg" { prefixes.insert(key.dropFirst(6)) }
+            if value == "http://www.w3.org/1999/xlink" { linkPrefix = key.dropFirst(6) }
+        }
+        if linkPrefix != "xlink", let link = attrs["\(linkPrefix):href"] { attrs["xlink:href"] = link }
+    }
+
+    func local(_ name: String) -> String {
+        guard let colon = name.firstIndex(of: ":"), prefixes.contains(name[..<colon]) else { return name }
+        return String(name[name.index(after: colon)...])
     }
 
     static func normalizeSpace(_ raw: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
