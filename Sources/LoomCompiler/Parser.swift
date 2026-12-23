@@ -1,5 +1,36 @@
 import LoomCore
 
+extension Lexer {
+    mutating func documentTokens() throws -> [Token] {
+        do {
+            let document = try tokens()
+            if let unclosedComment { try checkDocument(document, before: unclosedComment) }
+            return document
+        } catch let error as CompileError where unclosedComment == nil {
+            let end = Location(line: line, column: col, offset: u16)
+            var parser = Parser(produced + [Token(kind: .eof, loc: end)])
+            guard !spanningStrings.isEmpty, let failure = parser.fileFailure(), (failure.line, failure.column) < (end.line, end.column) else { throw error }
+            guard let unclosed = spanningStrings.last(where: { ($0.line, $0.column) <= (failure.line, failure.column) }) else { throw failure }
+            throw CompileError(message: "unterminated string", line: unclosed.line, column: unclosed.column)
+        }
+    }
+
+    private mutating func checkDocument(_ document: [Token], before comment: Location) throws {
+        var parser = Parser(document)
+        let isHidden: Bool
+        do {
+            let file = try parser.file()
+            isHidden = file.roots.isEmpty && !file.isModule
+        } catch let failure as CompileError {
+            isHidden = (failure.line, failure.column) >= (comment.line, comment.column)
+        }
+        guard !isHidden else { throw CompileError(message: "unterminated comment", line: comment.line, column: comment.column) }
+        var warning = CompileError(message: "this /* has no */, so the rest of the document is a comment", line: comment.line, column: comment.column)
+        warning.strict = true
+        warnings.append(warning)
+    }
+}
+
 struct Parser {
     var tokens: [Token]
     var p = 0
@@ -59,6 +90,15 @@ struct Parser {
         guard case let .ident(s) = tok.kind else { throw error("expected identifier") }
         next()
         return s
+    }
+
+    mutating func fileFailure() -> CompileError? {
+        do {
+            _ = try file()
+            return nil
+        } catch {
+            return error as? CompileError
+        }
     }
 
     mutating func file(allowingComponentOverrides: Bool = false) throws -> FileAST {

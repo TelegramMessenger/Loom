@@ -144,6 +144,8 @@ struct Lexer {
     var comments: [(Int, Int)] = []
     var produced: [Token] = []
     var warnings: [CompileError] = []
+    private(set) var spanningStrings: [Location] = []
+    private(set) var unclosedComment: Location?
     private(set) var restartPoints: [RestartPoint]?
     private var lastRestartOffset: Int?
     private let skipsInvalidCharacters: Bool
@@ -469,6 +471,7 @@ struct Lexer {
                     }
                     s.append(ch)
                     advance()
+                    if ch == "\n" || ch == "\r\n", spanningStrings.last?.offset != loc.offset { spanningStrings.append(loc) }
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, interpolations: interpolations))
             } else {
@@ -523,6 +526,7 @@ struct Lexer {
             }
             if chars[i + 1] == "*" {
                 let start = u16
+                let opening = Location(line: line, column: col, offset: u16)
                 advance(); advance()
                 while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { advance() }
                 if i + 1 < chars.count {
@@ -530,6 +534,7 @@ struct Lexer {
                 } else {
                     if i < chars.count { advance() }
                     restartPoints = nil
+                    unclosedComment = opening
                 }
                 comments.append((start, u16))
                 continue

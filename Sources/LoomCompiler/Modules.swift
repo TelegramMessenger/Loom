@@ -329,7 +329,7 @@ extension ActionFuncAST {
 extension FileAST {
     static func parseModule(_ source: String) throws -> FileAST {
         var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
-        var parser = Parser(try lexer.tokens())
+        var parser = Parser(try lexer.documentTokens())
         let file = try parser.file()
         guard file.isModule else { throw ModuleFailure("modules may declare types, enums, components, functions and let constants") }
         return file

@@ -138,7 +138,7 @@ public enum LoomCompiler {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
         var lexer = Lexer(source)
-        let tokens = try lexer.tokens()
+        let tokens = try lexer.documentTokens()
         var parser = Parser(tokens, recordsViewSpans: includesSourceMap)
         var file = try parser.file()
         let sourceIsModule = file.isModule
