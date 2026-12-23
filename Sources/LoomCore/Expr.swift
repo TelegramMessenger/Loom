@@ -72,6 +72,8 @@ public enum Builtin: UInt8, CaseIterable {
         case "pow": return .pow
         case "sqrt": return .sqrt
         case "random": return .random
+        case "$mergeRecord": return .mergeRecord
+        case "$removeAt": return .removeAt
         default: return standardNames[name]
         }
     }
