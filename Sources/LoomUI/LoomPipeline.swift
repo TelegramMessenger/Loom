@@ -49,7 +49,7 @@ final class LoomPipeline {
         let emphasized = document.nodes.contains { node in
             node.kind == .text && node.props.contains { $0.key == .fontWeight || $0.key == .font }
         }
-        shapingQueue.async { LoomCoreTextBackend.prepareGlyphDrawing(emphasized: emphasized) }
+        shapingQueue.async { TextSystem.prepareGlyphDrawing(emphasized: emphasized) }
     }
 
     var scale: CGFloat { renderer.scale }

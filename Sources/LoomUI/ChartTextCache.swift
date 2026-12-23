@@ -110,7 +110,7 @@ enum ChartTextCache {
         let f = font(size: size, weight: weight)
         let line = LoomCoreTextBackend.line(text, font: f)
         let w = ceil(LoomTypesetter.lineWidth(line))
-        if widths.count > 1024 { widths.removeAll(keepingCapacity: true) }
+        if LoomChartTextCachePlan.shouldEvict(count: widths.count) { widths.removeAll(keepingCapacity: true) }
         widths[wk] = w
         return w
     }
@@ -126,13 +126,13 @@ enum ChartTextCache {
         rounded: Bool = false
     ) -> (image: CGImage, size: CGSize)? {
         guard !text.isEmpty else { return nil }
-        let s = max(1, scale)
+        let s = LoomChartTextCachePlan.clampedScale(scale)
         let key = Key(
             text: text,
-            sizeTenths: Int((size * 10).rounded()) + (rounded ? 10000 : 0),
+            sizeTenths: LoomChartTextCachePlan.sizeTenths(size: size, rounded: rounded),
             weightRaw: weightCode(weight),
             color: color,
-            scaleTenths: Int((s * 10).rounded()),
+            scaleTenths: LoomChartTextCachePlan.scaleTenths(scale: s),
             currencyIcon: currencyIcon,
             space: space
         )
@@ -145,9 +145,8 @@ enum ChartTextCache {
         var leading: CGFloat = 0
         let rawW = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
         let layout = ChartAxisLabelLayout(textSize: CGSize(width: rawW, height: ascent + descent), hasIcon: !currencyIcon.isEmpty)
-        let pw = Int(ceil(layout.size.width * s))
-        let ph = Int(ceil(layout.size.height * s))
-        guard pw > 0, ph > 0, let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
+        guard let (pw, ph) = LoomChartTextCachePlan.pixelDimensions(layoutSize: layout.size, scale: s),
+              let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context
         ctx.translateBy(x: 0, y: CGFloat(ph))
         ctx.scaleBy(x: s, y: -s)
@@ -157,11 +156,11 @@ enum ChartTextCache {
         if !currencyIcon.isEmpty {
             drawCurrencyIcon(currencyIcon, in: ctx, origin: layout.iconOrigin, color: color)
         }
-        draw(line, in: ctx, at: CGPoint(x: layout.textX, y: ceil(ascent) + 0.5))
+        draw(line, in: ctx, at: CGPoint(x: layout.textX, y: LoomChartTextCachePlan.baselineY(ascent: ascent)))
 
         guard let img = bitmap.makeImage() else { return nil }
         let out = (img, layout.size)
-        if images.count > 1024 { images.removeAll(keepingCapacity: true) }
+        if LoomChartTextCachePlan.shouldEvict(count: images.count) { images.removeAll(keepingCapacity: true) }
         images[key] = out
         return out
     }
