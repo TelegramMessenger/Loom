@@ -223,6 +223,13 @@ extension Codegen {
             default: break
             }
         }
+        if case let .call(name, arguments, _) = expression,
+           let callback = closureBody(name, arguments, scope, depth: depth) {
+            try locating(in: callback.scope.module) {
+                try requireType(callback.expression, expected, scope: callback.scope, loc: callback.site, depth: depth + 1)
+            }
+            return
+        }
         switch (expected, expression) {
         case (.optional, .literal(.null)): return
         case (.optional, let .ternary(_, yes, no)):
@@ -418,6 +425,9 @@ extension Codegen {
             default: return a == b ? a : .unknown
             }
         case let .call(name, arguments, _):
+            if let callback = closureBody(name, arguments, scope, depth: depth) {
+                return typeOf(callback.expression, callback.scope, depth: depth + 1)
+            }
             if let (enumeration, member) = enumConstructor(name, scope) {
                 if member == "from" { return .optional(.named(enumeration)) }
                 if file.types[enumeration]?.payloads[member] != nil { return .named(enumeration) }

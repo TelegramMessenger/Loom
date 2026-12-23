@@ -244,5 +244,6 @@ VStack {
 ```
 
 - A `let` can name a closure in a view or an action; a pure function takes one through a parameter annotated `fn`. Closures cannot be stored in state, returned, emitted or passed to host libraries.
+- When a function takes an `fn` parameter, its declared return type is checked at each call using the inferred type arguments and the supplied closure. Values with an unknown type stay dynamic.
 - A pure function can have up to eight type parameters, inferred at the call site: `func identity<T>(x: T) -> T = x`.
 - `Enum.case(value)` builds a case with one typed payload, and `match(value, Enum.case, payload => expr, fallback)` reads it.

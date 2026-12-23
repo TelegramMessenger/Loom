@@ -3014,7 +3014,18 @@ struct Codegen {
         }
     }
 
-    private mutating func callRoute(_ name: String, _ args: [ExprAST], _ scope: Scope) -> CallRoute {
+    func closureBody(_ name: String, _ args: [ExprAST], _ scope: Scope, depth: Int) -> (expression: ExprAST, scope: Scope, site: Location)? {
+        guard scope.lookupParam(name) != nil, case let .closure(.lambda(parameters, body, site), origin) = callRoute(name, args, scope),
+              parameters.count == args.count else { return nil }
+        let frame = Scope(parent: origin)
+        for (parameter, argument) in zip(parameters, args) {
+            frame.bindLocal(parameter)
+            frame.localTypes[parameter] = typeOf(argument, scope, depth: depth + 1)
+        }
+        return (body, frame, site)
+    }
+
+    private func callRoute(_ name: String, _ args: [ExprAST], _ scope: Scope) -> CallRoute {
         if name == "cubicBezier" { return .cubicBezier }
         if let (enumeration, member) = enumConstructor(name, scope) { return .enumConstructor(enumeration, member) }
         if name == "match" && userFunctions[name] == nil { return .match }
