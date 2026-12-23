@@ -159,6 +159,7 @@ struct Parser {
             } else if isIdent("title") && !isSymbol("(", at: 1) {
                 next()
                 guard case let .string(s) = tok.kind else { throw error("expected title string") }
+                guard tok.interpolations.isEmpty else { throw error("title is plain text and cannot hold \\(…)") }
                 f.title = s
                 next()
             } else if isIdent("state") || isIdent("let") || isIdent("var") {
@@ -645,7 +646,7 @@ struct Parser {
             let word = isIdent("send") ? "send" : "emit"
             next()
             try expect("(")
-            guard case let .string(name) = tok.kind else {
+            guard case let .string(name) = tok.kind, tok.interpolations.isEmpty else {
                 throw error(word == "send" ? "send(…) is emit(…), which needs an event name as a string literal first: send(\"name\", …); name a function of your own something else" : "emit needs an event name as a string literal first: emit(\"name\", value, …); the name cannot be a variable")
             }
             next()

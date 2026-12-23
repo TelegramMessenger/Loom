@@ -87,6 +87,19 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "count"), .int(8))
     }
 
+    func testEventNamesAndTitlesWithInterpolationsAreErrors() throws {
+        for word in ["emit", "send"] {
+            let error = compileError("state id = 1\nButton(\"Open\") { \(word)(\"open-\\(id)\", id) }")
+            XCTAssertEqual(error?.line, 2, word)
+            XCTAssertEqual(error?.column, 23, word)
+            XCTAssertTrue(error?.message.contains("needs an event name as a string literal") == true, "\(String(describing: error))")
+        }
+        let title = compileError("state unread = 3\ntitle \"Chats \\(unread)\"\nText(\"\")")
+        XCTAssertEqual(title?.line, 2)
+        XCTAssertEqual(title?.message, "title is plain text and cannot hold \\(…)")
+        XCTAssertNil(compileError("title \"Chats\"\nButton(\"Open\") { emit(\"open\", \"id-\\(1)\") }"))
+    }
+
     func testTypedRecordPresenceKeepsDeterministicDiagnostics() throws {
         let declaration = "type Reading { zeta: int, b: int?, alpha: int, kept: int }\n"
         func source(_ fields: String) -> String {
