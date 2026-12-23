@@ -72,7 +72,11 @@ final class ImageLoadsTests: XCTestCase {
     }
 
     private func image(_ width: Int) -> LoomPixelImage {
-        LoomPixelImage(width: width, height: 1, bytesPerRow: width * 4, pixels: [UInt8](repeating: 255, count: width * 4))!
+        #if canImport(CoreGraphics)
+        return CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        #else
+        return LoomPixelImage(width: width, height: 1, bytesPerRow: width * 4, pixels: [UInt8](repeating: 255, count: width * 4))!
+        #endif
     }
 
     func testEqualRequestsShareOneLoadThatStopsWithTheLastOfThem() {
