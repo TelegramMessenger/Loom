@@ -9,7 +9,7 @@ extension Lexer {
         } catch let error as CompileError where unclosedComment == nil {
             let end = Location(line: line, column: col, offset: u16)
             var parser = Parser(produced + [Token(kind: .eof, loc: end)])
-            guard !spanningStrings.isEmpty, let failure = parser.fileFailure(), (failure.line, failure.column) < (end.line, end.column) else { throw error }
+            guard !spanningStrings.isEmpty, let failure = parser.fileFailure(), !parser.foundUnclosedBrace, (failure.line, failure.column) < (end.line, end.column) else { throw error }
             guard let unclosed = spanningStrings.last(where: { ($0.line, $0.column) <= (failure.line, failure.column) }) else { throw failure }
             throw CompileError(message: "unterminated string", line: unclosed.line, column: unclosed.column)
         }
@@ -22,7 +22,7 @@ extension Lexer {
             let file = try parser.file()
             isHidden = file.roots.isEmpty && !file.isModule
         } catch let failure as CompileError {
-            isHidden = (failure.line, failure.column) >= (comment.line, comment.column)
+            isHidden = parser.foundUnclosedBrace || (failure.line, failure.column) >= (comment.line, comment.column)
         }
         guard !isHidden else { throw CompileError(message: "unterminated comment", line: comment.line, column: comment.column) }
         var warning = CompileError(message: "this /* has no */, so the rest of the document is a comment", line: comment.line, column: comment.column)
@@ -48,6 +48,7 @@ struct Parser {
     static let maxReturnChain = 1024
     var returnChain = 0
     var returnChainTooLong = false
+    var foundUnclosedBrace = false
     static let gameAssetKeywords: Set<String> = ["pixels", "tilemap", "spritesheet"]
     static let maxConditionalChain = 1024
     var conditionalChain = 0
@@ -256,6 +257,7 @@ struct Parser {
                 }
                 f.components[name] = ComponentAST(name: name, params: params, body: try viewBlock(), paramTypes: annotations, loc: declaration)
             } else {
+                guard !isSymbol("}") else { throw surplusBrace() }
                 f.roots.append(try view())
             }
         }
@@ -344,6 +346,7 @@ struct Parser {
             do {
                 actionBody = try actionBlock()
             } catch let failure as CompileError {
+                if foundUnclosedBrace { throw failure }
                 actionFailure = failure
             }
             if let stmts = actionBody {
@@ -490,7 +493,7 @@ struct Parser {
         try expect("{")
         var out: [ViewAST] = []
         while !isSymbol("}") {
-            guard tok.kind != .eof else { throw error("unexpected end of file, expected '}'") }
+            try checkBlockContinues()
             out.append(try view())
         }
         next()
@@ -628,7 +631,7 @@ struct Parser {
         try expect("{")
         var out: [StmtAST] = []
         while !isSymbol("}") {
-            guard tok.kind != .eof else { throw error("unexpected end of file in action") }
+            try checkBlockContinues()
             out.append(try statement())
         }
         next()
