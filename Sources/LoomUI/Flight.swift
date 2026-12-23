@@ -250,7 +250,7 @@ public enum LoomFlights {
                 }
                 let group = CAAnimationGroup()
                 group.animations = dropAnimations(record.launch.drop)
-                group.duration = record.launch.drop.duration
+                group.duration = max(record.launch.drop.duration, record.launch.drop.fadeDuration)
                 group.fillMode = .forwards
                 group.isRemovedOnCompletion = false
                 parked.add(group, forKey: dropKey)
