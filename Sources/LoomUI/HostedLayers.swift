@@ -45,12 +45,9 @@ final class NativePlayback {
 extension Renderer {
     func hostMedia(_ e: Element, _ l: LoomLayer) {
         let key = e.style.image
-        if l.hostedKey != key, l.hosted is LoomHostedPlaybackLayer, let old = l.hostedKey,
-           let previous = LoomMediaSource(old), let next = LoomMediaSource(key),
-           LoomHostedLayersPlan.shouldReusePlaybackKey(previousIdentity: previous.identity, nextIdentity: next.identity) {
-            l.hostedKey = key
-        }
-        if l.hostedKey != key {
+        let change = LoomHostedLayersPlan.sourceChange(from: l.hostedKey, to: key, isPlayback: l.hosted is LoomHostedPlaybackLayer)
+        if change == .keepsPlayer { l.hostedKey = key }
+        if change == .replaces {
             stopHosted(l)
             if let old = l.hosted?.layer, old.superlayer === l {
                 if l.surface?.sampling.isEmpty == false { LoomSurfaceValues.applySampling("", to: old) }
