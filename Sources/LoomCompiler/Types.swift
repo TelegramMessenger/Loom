@@ -240,6 +240,23 @@ extension Codegen {
                 try requireType(expression, element, scope: scope, loc: loc, depth: depth + 1)
             }
             return
+        case let (.dictionary(key, element), .call("mergeRecord", arguments, _)):
+            let elements = [element, element.unwrapped]
+            for argument in arguments {
+                if case let .record(fields) = argument {
+                    for (_, value) in fields { try requireType(value, element, scope: scope, loc: loc, depth: depth + 1) }
+                    continue
+                }
+                let baseType = typeOf(argument, scope, depth: depth + 1).unwrapped
+                let matches: Bool
+                if case let .record(fields)? = declaration(baseType) {
+                    matches = fields.values.allSatisfy { field in elements.contains { compatible(field, with: $0) } }
+                } else {
+                    matches = elements.contains { compatible(baseType, with: .dictionary(key, $0)) } || [.null, .named("record"), .named("value"), .named("any")].contains(baseType)
+                }
+                guard matches else { throw error("expected \(expected), got \(baseType.description(beside: expected))", loc) }
+            }
+            return
         case (_, let .ternary(_, yes, no)):
             try requireType(yes, expected, scope: scope, loc: loc, depth: depth + 1)
             try requireType(no, expected, scope: scope, loc: loc, depth: depth + 1)
