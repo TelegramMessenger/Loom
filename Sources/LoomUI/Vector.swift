@@ -559,37 +559,17 @@ struct VectorLayerBuilder {
 
     mutating func gradient(_ index: Int, user box: CGRect, t: CGAffineTransform, extent: CGRect, mask: CAShapeLayer, alpha: CGFloat, into target: CALayer) {
         let g = c.gradients[index]
-        var units = CGAffineTransform.identity
-        if !g.userSpace {
-            guard box.width > 0, box.height > 0 else { return }
-            units = CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY)
-        }
-        let space = c.transform(g.transform).concatenating(units).concatenating(t)
-        let det = space.a * space.d - space.b * space.c
-        guard abs(det) > 1e-12, !extent.isNull, extent.width.isFinite else { return }
-        let local = extent.insetBy(dx: -1, dy: -1).applying(space.inverted())
-        let side = max(local.width, local.height)
-        guard side > 0, side.isFinite else { return }
-        let region = CGRect(x: local.midX - side / 2, y: local.midY - side / 2, width: side, height: side)
-        let k = max(abs(det).squareRoot(), 1e-6)
+        guard let place = VectorGradientPlacement(g, in: c, box: box, extent: extent, transform: t) else { return }
         let layer = VectorGradientLayer()
         layer.anchorPoint = .zero
-        layer.bounds = CGRect(x: 0, y: 0, width: side * k, height: side * k)
+        layer.bounds = place.bounds
         layer.position = .zero
-        layer.setAffineTransform(CGAffineTransform(scaleX: 1 / k, y: 1 / k).concatenating(CGAffineTransform(translationX: region.minX, y: region.minY)).concatenating(space))
-        let co = g.coords.map { CGFloat($0) }
-        func unit(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - region.minX) / side, y: (y - region.minY) / side) }
+        layer.setAffineTransform(place.transform)
         layer.colors = g.colors.map { tinted(LoomVectorRender.color($0)) }
         layer.locations = g.offsets.map { NSNumber(value: $0) }
-        if g.radial {
-            layer.type = .radial
-            layer.startPoint = unit(co[0], co[1])
-            layer.endPoint = unit(co[0] + co[2], co[1] + co[2])
-        } else {
-            layer.type = .axial
-            layer.startPoint = unit(co[0], co[1])
-            layer.endPoint = unit(co[2], co[3])
-        }
+        layer.type = g.radial ? .radial : .axial
+        layer.startPoint = place.start
+        layer.endPoint = place.end
         let holder = plain()
         holder.opacity = Float(alpha)
         holder.mask = mask
