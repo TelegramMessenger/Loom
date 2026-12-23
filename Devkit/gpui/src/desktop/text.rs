@@ -230,21 +230,35 @@ impl Shaper<'_> {
     }
 
     fn cuts_word(&self, index: usize) -> bool {
-        if !self.text[..index].ends_with(joins) || !self.text[index..].starts_with(joins) {
-            return false;
-        }
+        self.text[..index].ends_with(joins) && self.text[index..].starts_with(joins) && self.same_shaping_style(index)
+    }
+
+    fn same_shaping_style(&self, index: usize) -> bool {
         let [a, b] = [index - 1, index].map(|i| &self.spans[self.spans.partition_point(|s| s.range.end <= i)].style);
         a.font == b.font && a.size == b.size && a.kern == b.kern && a.attachment.is_none() && b.attachment.is_none()
     }
 
     fn letter_before(&self, index: usize) -> &str {
+        if !self.cuts_word(index) {
+            return "";
+        }
         let mut start = index;
-        let letters = self.text[..index].char_indices().rev().take(8).filter(|(_, c)| !is_mark(*c));
-        for (i, c) in letters.take(2) {
-            if !joins(c) || !self.cuts_word(start) {
+        for (i, c) in self.text[..index].char_indices().rev().take(8) {
+            let end = i + c.len_utf8();
+            if end != index && !self.same_shaping_style(end) {
                 break;
             }
+            if is_mark(c) {
+                continue;
+            }
+            if !joins(c) {
+                break;
+            }
+            let has_letter = start != index;
             start = i;
+            if has_letter {
+                break;
+            }
         }
         &self.text[start..index]
     }
@@ -1301,6 +1315,22 @@ mod tests {
         let shaper = Shaper { system: &system, text, spans: &spans };
         assert_eq!(shaper.letter_before(cut), "ل");
         assert_eq!(shaper.letter_before(split), "");
+    }
+
+    #[test]
+    fn vowel_marks_do_not_hide_a_font_change_in_the_joining_context() {
+        let system = system();
+        let text = "سَلا";
+        let cut = "سَل".len();
+        let split = "س".len();
+        for (weight, expected) in [(400., "سَل"), (700., "ل")] {
+            let spans = [
+                Span { range: 0..split, style: style(weight, 0.) },
+                Span { range: split..text.len(), style: style(400., 0.) },
+            ];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            assert_eq!(shaper.letter_before(cut), expected);
+        }
     }
 
     #[test]
