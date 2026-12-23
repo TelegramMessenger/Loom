@@ -213,6 +213,9 @@ extension Codegen {
 
     func requireType(_ expression: ExprAST, _ expected: LoomType, scope: Scope, loc: Location?, depth: Int = 0) throws {
         guard depth < 128 else { throw error("typed expression is too deeply nested", loc) }
+        if case let .ident(name, _) = expression, let original = loweredExpressions[name], !compatible(typeOf(expression, scope), with: expected) {
+            return try requireType(original, expected, scope: scope, loc: loc, depth: depth + 1)
+        }
         if unrolling > 0, Self.projects(expression) {
             let (literal, origin) = resolved(expression, scope, members: true)
             switch literal {
