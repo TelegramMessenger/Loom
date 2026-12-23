@@ -60,6 +60,17 @@ final class ChildDocumentTests: XCTestCase {
         XCTAssertEqual(try makeParent(trust: .user, childTrust: .app).childView(id: "card")?.trust, .user)
     }
 
+    func testReassigningTheSameDocumentsPreservesChildState() throws {
+        let view = try makeParent()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        XCTAssertTrue(child.runtime.handle("bump", [.int(5)]))
+        let documents = view.childDocuments
+        view.childDocuments = documents
+        view.updateNow()
+        XCTAssertTrue(view.childView(id: "card") === child)
+        XCTAssertEqual(child.runtime.value(of: "taps"), .int(5))
+    }
+
     func testReplacingAChildDocumentShowsTheNewOne() throws {
         let view = try makeParent()
         let old = try XCTUnwrap(view.childView(id: "card"))

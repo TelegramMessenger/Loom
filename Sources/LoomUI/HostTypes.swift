@@ -73,6 +73,24 @@ public enum LoomFieldCommand: Equatable {
     }
 }
 
+extension LoomView {
+    func makeChildDocumentHost(drawsOutsideFrame: Bool) -> LoomHost {
+        let view = NSView()
+        frame = view.bounds
+        autoresizingMask = [.width, .height]
+        view.addSubview(self)
+        if drawsOutsideFrame, #available(macOS 14.0, *) {
+            view.clipsToBounds = false
+            clipsToBounds = false
+        }
+        return view
+    }
+}
+
+extension LoomNativeControl {
+    func removeHostedView() { view.removeFromSuperview() }
+}
+
 public protocol LoomHostProvider: LoomNativeControl {
     var nativeHost: LoomHost { get }
 }
