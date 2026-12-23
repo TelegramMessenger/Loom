@@ -19,9 +19,9 @@ public enum LoomLayerScrolling {
     static let glideRampStart: Double = 0.1
     static let glideRampStep: Double = 0.1
 
-    @_spi(LoomTools) public static func wheelDistance(_ event: LoomInputEvent, strip: Element? = nil) -> CGFloat {
+    @_spi(LoomTools) public static func wheelDistance(_ event: LoomInputEvent, strip: Element? = nil, sideways: Bool? = nil) -> CGFloat {
         var delta = event.scrollingDeltaY
-        if let strip, strip.style.stripWheel || strip.style.pager || delta == 0 { delta = event.scrollingDeltaX }
+        if let strip, strip.style.stripWheel || strip.style.pager || delta == 0 || sideways ?? (abs(event.scrollingDeltaX) > abs(delta)) { delta = event.scrollingDeltaX }
         return -(event.hasPreciseScrollingDeltas ? delta : delta * (strip == nil ? lineScroll : stripLineScroll))
     }
 }

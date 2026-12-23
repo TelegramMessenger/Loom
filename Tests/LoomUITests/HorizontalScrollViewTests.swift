@@ -162,12 +162,14 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertEqual(page.scrollOffset.y, 0)
     }
 
-    func testHorizontalDeltasMoveTheStripAndVerticalWinsWhenBothAreSet() throws {
+    func testHorizontalDeltasMoveTheStripAndTheLongerWinsWhenBothAreSet() throws {
         let (view, _, strip) = try make()
         view.scrollWheel(with: wheel(dx: -30), at: onStrip)
         XCTAssertEqual(strip.scrollOffset.x, 30)
-        view.scrollWheel(with: wheel(dy: -10, dx: 50), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 40)
+        view.scrollWheel(with: wheel(dy: -10, dx: 20), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 10)
+        view.scrollWheel(with: wheel(dy: -50, dx: 20), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 60)
     }
 
     func testOutsideTheStripTheListScrolls() throws {

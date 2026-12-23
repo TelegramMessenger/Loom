@@ -6,12 +6,16 @@ struct LoomStripWheel<Event: LoomInputEvent> {
     private weak var strip: Element?
     private var isLatched = false
     private var isUndecided = false
+    private var travel = CGSize.zero
+
+    var isSideways: Bool? { isLatched && travel != .zero ? travel.width > travel.height : nil }
 
     mutating func target(of event: Event, releasing released: inout [Event], strip find: () -> Element?) -> Element? {
         let phase = event.eventPhase, momentum = event.eventMomentum
         if phase.contains(.began) || phase.contains(.mayBegin) {
             let continues = isUndecided && phase.contains(.began) && !buffered.isEmpty
             isLatched = true
+            travel = .zero
             strip = find()
             isUndecided = strip?.style.stripWheel == true
             if !continues || !isUndecided { buffered.removeAll() }
@@ -27,6 +31,8 @@ struct LoomStripWheel<Event: LoomInputEvent> {
     }
 
     private mutating func decide(_ event: Event, releasing released: inout [Event]) -> Element? {
+        travel.width += abs(event.scrollingDeltaX)
+        travel.height += abs(event.scrollingDeltaY)
         guard let strip else { return nil }
         guard isUndecided else { return strip }
         guard event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else {

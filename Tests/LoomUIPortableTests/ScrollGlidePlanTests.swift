@@ -54,6 +54,17 @@ final class ScrollGlidePlanTests: XCTestCase {
         XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -7), strip: nil), 0)
     }
 
+    func testAPlainStripFollowsTheLongerDelta() {
+        let strip = Element(node: 0, kind: .hscroll, scope: .empty)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -20, dy: 3), strip: strip), 20)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -3, dy: -20), strip: strip), 20)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dy: -20), strip: strip), 20)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -20), strip: strip), 20)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -20, dy: 3), strip: strip, sideways: false), -3)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -3, dy: 20), strip: strip, sideways: true), 3)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -5), strip: strip, sideways: false), 5)
+    }
+
     func testATrackingBlendFadesLinearly() {
         let blend = LoomTrackingBlend(from: 10, begin: 1, duration: 0.5)
         XCTAssertEqual(blend.remaining(at: 0), 10)

@@ -52,6 +52,8 @@ public struct ScrollRouter: Equatable, Sendable {
     public var lastEventTime: Double?
     public let gestureTimeout: Double
     private var claimed = false
+    private var travelX = 0.0
+    private var travelY = 0.0
 
     public init(gestureTimeout: Double = 0.25) {
         self.gestureTimeout = (gestureTimeout.isFinite && gestureTimeout > 0) ? gestureTimeout : 0.25
@@ -94,6 +96,8 @@ public struct ScrollRouter: Equatable, Sendable {
 
         let withinGesture = precise && continues(at: time)
         claimed = false
+        travelX = (withinGesture ? travelX : 0) + abs(safeDX)
+        travelY = (withinGesture ? travelY : 0) + abs(safeDY)
 
         let captured = withinGesture ? ownerID : nil
         let strip: ScrollTarget?
@@ -137,7 +141,7 @@ public struct ScrollRouter: Equatable, Sendable {
         }
 
         let candidateIndices = matchingIndices.filter { $0 >= startIdx }
-        let horizontalDelta = redirect && safeDY != 0 ? safeDY : safeDX
+        let horizontalDelta = redirect && safeDY != 0 && travelY >= travelX ? safeDY : safeDX
         var remaining = axis == .horizontal ? -horizontalDelta : -safeDY
         var steps: [ScrollStep] = []
 

@@ -19,8 +19,8 @@ final class StripWheelTests: XCTestCase {
 
     private let onStrip = CGPoint(x: 150, y: 330)
 
-    private func make() throws -> (LoomView, Element, Element) {
-        let view = LoomView(document: try LoomCompiler.compile(StripWheelTests.source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+    private func make(_ source: String = StripWheelTests.source) throws -> (LoomView, Element, Element) {
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.updateNow()
         let page = try XCTUnwrap(view.firstScroll())
         return (view, page, try XCTUnwrap(view.element(id: "strip")))
@@ -60,6 +60,25 @@ final class StripWheelTests: XCTestCase {
         view.scrollWheel(with: wheel(dx: -30, phase: 2), at: onStrip)
         XCTAssertEqual(strip.scrollOffset.x, 60)
         XCTAssertEqual(page.scrollOffset.y, before)
+    }
+
+    func testAPlainStripFollowsASlantedSwipeWithoutTurningBack() throws {
+        let (view, page, strip) = try make(Self.source.replacingOccurrences(of: ", wheel: \"horizontal\"", with: ""))
+        XCTAssertFalse(strip.style.stripWheel)
+        view.scrollWheel(with: wheel(phase: 1), at: onStrip)
+        view.scrollWheel(with: wheel(dy: 2, dx: -30, phase: 2), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 30)
+        view.scrollWheel(with: wheel(dy: -3, dx: -40, phase: 2), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 70)
+        view.scrollWheel(with: wheel(dy: 4, dx: -2, phase: 2), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 72)
+        view.scrollWheel(with: wheel(phase: 4), at: onStrip)
+        view.scrollWheel(with: wheel(dy: 2, dx: -10, momentum: 2), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 82)
+        view.scrollWheel(with: wheel(momentum: 3), at: onStrip)
+        view.scrollWheel(with: wheel(dy: -20), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 102)
+        XCTAssertEqual(page.scrollOffset.y, 0)
     }
 
     func testScrollObserversSeeStripScrollsOnlyWhenTheyAskForThem() throws {

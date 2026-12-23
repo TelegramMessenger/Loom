@@ -81,7 +81,10 @@ private func checkDefaultStripWheel() -> CaseResult {
     r.checkApprox(wheel.steps.first?.newOffset ?? -1, 40, "wheel moves the strip")
     strip.offset = 40
     let diagonal = router.route(chain: [strip], dx: 50, dy: -10, precise: true, time: 1)
-    r.checkApprox(diagonal.steps.first?.newOffset ?? -1, 50, "vertical delta takes precedence")
+    r.checkApprox(diagonal.steps.first?.newOffset ?? -1, 0, "the longer delta moves the strip")
+    strip.offset = 50
+    let drift = router.route(chain: [strip], dx: -2, dy: 4, precise: true, time: 1.005)
+    r.checkApprox(drift.steps.first?.newOffset ?? -1, 52, "a vertical drift late in the swipe does not turn it back")
     strip.offset = 50
     let edge = router.route(chain: [strip, list], dx: 0, dy: -70, precise: true, time: 1.01)
     r.check(edge.steps.count == 1 && edge.steps.first?.newOffset == 80, "no spill into the list")

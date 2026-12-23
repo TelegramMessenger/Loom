@@ -4620,7 +4620,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let strip = stripWheel.target(of: event, releasing: &releasedStripEvents, strip: { horizontalScroll(at: p) }) {
             guard shouldScroll?(event) ?? true else { return }
             let previous = strip.scrollOffset.x
-            scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
+            scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip, sideways: stripWheel.isSideways))
             if strip.scrollOffset.x != previous { refreshHover(scrolled: strip) }
             return
         }

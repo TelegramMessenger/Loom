@@ -101,6 +101,22 @@ final class StripWheelRouteTests: XCTestCase {
         XCTAssertTrue(wheel.buffered.isEmpty)
     }
 
+    func testAGestureOverAPlainStripKeepsTheAxisItHasTravelledFurthest() throws {
+        let plain = try strip("")
+        _ = send(InputEventStub(phase: .began), to: plain)
+        _ = send(InputEventStub(dx: -12, dy: 2, phase: .changed), to: nil)
+        XCTAssertEqual(wheel.isSideways, true)
+        _ = send(InputEventStub(dx: -1, dy: 3, phase: .changed), to: nil)
+        XCTAssertEqual(wheel.isSideways, true)
+        _ = send(InputEventStub(dx: -1, dy: 2, momentum: .changed), to: nil)
+        XCTAssertEqual(wheel.isSideways, true)
+        _ = send(InputEventStub(phase: .began), to: plain)
+        _ = send(InputEventStub(dx: -1, dy: 9, phase: .changed), to: nil)
+        XCTAssertEqual(wheel.isSideways, false)
+        _ = send(InputEventStub(dx: -9, dy: 1), to: plain)
+        XCTAssertNil(wheel.isSideways)
+    }
+
     func testAGestureThatStartedBesideAStripNeverReachesIt() throws {
         let strip = try strip()
         XCTAssertNil(send(InputEventStub(dx: 9, phase: .began), to: nil))
