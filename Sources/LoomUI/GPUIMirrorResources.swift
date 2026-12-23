@@ -115,6 +115,7 @@ final class GPUIMirrorResources {
         private var ended: Set<ObjectIdentifier> = []
         private var jobs: [Conversion] = []
         private var weight = 0
+        var isEmpty: Bool { jobs.isEmpty }
         var isFull: Bool { weight >= GPUIMirrorResources.batchPixels }
 
         func add(_ job: Conversion) {
@@ -404,6 +405,7 @@ final class GPUIMirrorResources {
     }
 
     private func startAhead() {
+        guard !ahead.isEmpty else { return }
         ahead.start(on: Self.workers)
         ahead = Batch()
     }
@@ -553,19 +555,18 @@ final class GPUIMirrorResources {
 
     func register(in sink: GPUIDisplaySink) {
         if frame % Self.gatheredFrames == 0 { startAhead() }
-        needed = Batch()
-        let jobs = conversions
-        let started = CACurrentMediaTime()
-        conversions.removeAll(keepingCapacity: true)
-        for job in jobs.reversed() { job.run() }
-        var converted = 0
-        for job in jobs {
-            guard let upload = job.finish() else { continue }
-            converted += upload.bgra.count
-            ready.append((job.entry, upload))
-        }
-        if !jobs.isEmpty {
-            work.conversions.count += jobs.count - 1
+        if !needed.isEmpty { needed = Batch() }
+        if !conversions.isEmpty {
+            let started = CACurrentMediaTime()
+            for job in conversions.reversed() { job.run() }
+            var converted = 0
+            for job in conversions {
+                guard let upload = job.finish() else { continue }
+                converted += upload.bgra.count
+                ready.append((job.entry, upload))
+            }
+            work.conversions.count += conversions.count - 1
+            conversions.removeAll(keepingCapacity: true)
             work.conversions.add(converted, since: started)
         }
         for (entry, upload) in ready {

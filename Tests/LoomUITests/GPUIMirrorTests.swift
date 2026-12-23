@@ -508,6 +508,24 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.images.map(\.resource), [first.resource])
     }
 
+    func testConversionQueuePreservesUploadOrderAcrossIdleFrames() throws {
+        let resources = GPUIMirrorResources()
+        let layer = box(0, 0, 40, 40)
+        var expected: [GPUIResource] = []
+        for count in [0, 0, 0, 0, 1, 0, 5, 0, 2] {
+            resources.beginFrame()
+            for index in 0 ..< count {
+                let source = try image(4 + index, 4)
+                let shown = try XCTUnwrap(resources.picture(source, in: layer))
+                expected.append(shown.resource)
+            }
+            resources.register(in: sink)
+            XCTAssertEqual(sink.uploads.map(\.resource), expected)
+            XCTAssertEqual(resources.work.conversions.count, expected.count)
+            XCTAssertEqual(resources.work.conversions.bytes, sink.uploads.reduce(0) { $0 + $1.bgra.count })
+        }
+    }
+
     func testResetReleasesAnUnusedPreparedImage() throws {
         let resources = GPUIMirrorResources()
         weak var held: CGImage?
