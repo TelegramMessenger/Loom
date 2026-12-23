@@ -268,10 +268,9 @@ public final class LoomNavigationStage: NSView {
 
     @discardableResult
     public func layoutHeaders(_ headers: [Header], x: CGFloat, width: CGFloat, place: (NSView, NSRect) -> Void) -> CGFloat {
-        var reserved: CGFloat = 0
-        var bottom: CGFloat = 0
+        var rows = LoomHeaderRows()
         for header in headers {
-            let top = max(reserved, bottom)
+            let top = rows.add(height: header.height, realHeight: header.realHeight)
             let dismissal = header.view.layer?.animation(forKey: Self.positionKey)?.delegate as? AnimationCompletion
             dismissal?.completion = nil
             if header.view.superview !== self {
@@ -281,24 +280,19 @@ public final class LoomNavigationStage: NSView {
             if let dismissal, header.view.layer?.animation(forKey: Self.positionKey)?.delegate === dismissal {
                 header.view.layer?.removeAnimation(forKey: Self.positionKey)
             }
-            bottom = top + header.realHeight
-            reserved += header.height
         }
-        return max(0, bottom - reserved)
+        return rows.overflow
     }
 
     public static func dismissHeader(_ view: NSView, height: CGFloat, animated: Bool) {
         let motion = headerMotion
-        guard animated, motion.duration > 0, let layer = view.layer else {
+        guard animated, motion.duration > 0, let layer = view.layer,
+              let travel = LoomHeaderRows.dismissal(top: view.frame.minY, height: height) else {
             view.removeFromSuperview()
             return
         }
         let from = layer.position
-        let to = NSPoint(x: from.x, y: from.y - height - view.frame.minY)
-        guard from != to else {
-            view.removeFromSuperview()
-            return
-        }
+        let to = NSPoint(x: from.x, y: from.y - travel)
         let animation = CABasicAnimation(keyPath: "position")
         animation.fromValue = NSValue(point: from)
         animation.toValue = NSValue(point: to)
@@ -376,30 +370,29 @@ public final class LoomNavigationStage: NSView {
             completion?(true)
             return
         }
-        let moving = layer.animation(forKey: positionKey) != nil
-        let from = moving ? layer.presentation()?.frame.minX ?? origin.x : origin.x
-        guard let plan = LoomBasicAnimation(from: Double(from), to: Double(x), duration: duration, animated: animated) else {
-            if moving && (!animated || !duration.isFinite || duration <= 0 || target != origin) {
-                layer.removeAnimation(forKey: positionKey)
-            }
-            view.setFrameOrigin(target)
+        let change = LoomStageChange(from: Double(origin.x), to: Double(x), running: layer.animation(forKey: positionKey) != nil,
+                                     shown: layer.presentation().map { Double($0.frame.minX) }, duration: duration, animated: animated)
+        if case .stop = change { layer.removeAnimation(forKey: positionKey) }
+        view.setFrameOrigin(target)
+        guard case let .run(plan) = change else {
             completion?(true)
             return
         }
         let offset = NSPoint(x: CGFloat(plan.from - plan.to), y: 0)
-        view.setFrameOrigin(target)
         animate(layer, key: positionKey, from: NSValue(point: offset), to: NSValue(point: .zero), duration: plan.duration, curve: curve, timing: timing, additive: true, completion: completion)
     }
 
     public static func fade(_ view: NSView, to value: Float, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, timing: CAMediaTimingFunction? = nil) {
         guard value.isFinite, let layer = view.layer else { return }
         let target = min(1, max(0, value))
-        let moving = layer.animation(forKey: opacityKey) != nil
-        let from = moving ? layer.presentation()?.opacity ?? layer.opacity : layer.opacity
-        if let plan = LoomBasicAnimation(from: Double(from), to: Double(target), duration: duration, animated: animated) {
+        switch LoomStageChange(from: Double(layer.opacity), to: Double(target), running: layer.animation(forKey: opacityKey) != nil,
+                               shown: layer.presentation().map { Double($0.opacity) }, duration: duration, animated: animated) {
+        case let .run(plan):
             animate(layer, key: opacityKey, from: Float(plan.from), to: Float(plan.to), duration: plan.duration, curve: curve, timing: timing)
-        } else if moving && (!animated || !duration.isFinite || duration <= 0 || target != layer.opacity) {
+        case .stop:
             layer.removeAnimation(forKey: opacityKey)
+        case .keep:
+            break
         }
         layer.opacity = target
     }
