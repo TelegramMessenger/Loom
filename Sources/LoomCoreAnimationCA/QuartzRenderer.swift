@@ -41,7 +41,7 @@ public final class LoomQuartzRenderer {
         targets.setObject(Binding(target), forKey: layer)
         owners.setObject(layer, forKey: target)
         layer.synchronizeRenderer {
-            withoutActions {
+            LoomLayerTransaction.still {
                 let state = layer.presentation
                 target.position = CGPoint(x: state.positionX, y: state.positionY)
                 guard layer.isAttached, targets.object(forKey: layer)?.target === target else { return }
@@ -61,7 +61,7 @@ public final class LoomQuartzRenderer {
 
     public func render(_ updates: [LoomAnimationUpdate]) {
         guard !updates.isEmpty else { return }
-        withoutActions {
+        LoomLayerTransaction.still {
             var lastLayer: LoomAnimationLayer?
             var lastBinding: Binding?
             var lastBindingRevision = bindingRevision
@@ -81,11 +81,16 @@ public final class LoomQuartzRenderer {
             }
         }
     }
+}
 
-    private func withoutActions(_ body: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        body()
-    }
+public enum LoomLayerTransaction {
+    private static let scope = LoomTransactionScope(begin: { CATransaction.begin() }, disableActions: disableActions, commit: commit)
+
+    public static func begin(animated: Bool = true) { scope.begin(animated: animated) }
+    public static func commit() { CATransaction.commit() }
+    public static func flush() { CATransaction.flush() }
+    public static func disableActions() { CATransaction.setDisableActions(true) }
+    public static func joinRunLoopCommit() { CATransaction.setValue(true, forKey: "loom.frame") }
+    public static func onCompletion(_ block: @escaping () -> Void) { CATransaction.setCompletionBlock(block) }
+    public static func still(_ changes: () -> Void) { scope.still(changes) }
 }

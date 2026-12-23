@@ -262,6 +262,12 @@ struct NumberScanner {
         while i < b.count, XMLReader.isSpace(b[i]) { i += 1 }
     }
 
+    mutating func consume(_ byte: UInt8) -> Bool {
+        guard !atEnd, b[i] == byte else { return false }
+        i += 1
+        return true
+    }
+
     func isDigit(_ k: Int) -> Bool { k < b.count && b[k] >= 0x30 && b[k] <= 0x39 }
 
     mutating func number() -> Double? {
@@ -304,14 +310,6 @@ struct NumberScanner {
         }
         guard let v = Double(String(decoding: b[start..<k], as: UTF8.self)), v.isFinite else { return nil }
         return v
-    }
-
-    mutating func unit(in units: [(String, Double)]) -> Double {
-        for (name, scale) in units where b[i...].starts(with: name.utf8) {
-            i += name.utf8.count
-            return scale
-        }
-        return 1
     }
 
     mutating func flag() -> Bool? {
@@ -415,11 +413,10 @@ struct SVGBuilder {
     mutating func build(_ root: XMLElement) throws {
         collectIds(root)
         try applyStyleSheets(root)
-        let box = SVGBuilder.numbers(root.attrs["viewBox"] ?? "")
         let w = rootLength(root, "width")
         let h = rootLength(root, "height")
         var vb: [Double]
-        if box.count == 4, box[2] > 0, box[3] > 0 {
+        if let box = SVGBuilder.viewBox(root.attrs["viewBox"]) {
             vb = box
         } else {
             if root.attrs["viewBox"] != nil { warn("viewBox ignored: it needs four numbers with a positive size") }
@@ -446,8 +443,13 @@ struct SVGBuilder {
     }
 
     mutating func props(_ e: XMLElement) -> [String: String] {
-        guard let style = e.attrs["style"], !style.isEmpty else { return e.attrs }
+        styledProperties(e).attributes
+    }
+
+    private mutating func styledProperties(_ e: XMLElement) -> (attributes: [String: String], inlineTransform: CGAffineTransform?) {
+        guard let style = e.attrs["style"], !style.isEmpty else { return (e.attrs, nil) }
         var out = e.attrs
+        var inlineTransform: CGAffineTransform?
         var important: Set<String> = []
         let declarations = SVGStyleSheet.inlineDeclarations(SVGStyleSheet.withoutComments(Array(style.utf8)))
         for decl in declarations {
@@ -459,10 +461,16 @@ struct SVGBuilder {
                 warn("unknown paint \(value.prefix(32))")
                 continue
             }
-            if isImportant { important.insert(key) } else if important.contains(key) { continue }
-            out[key] = value
+            if !isImportant && important.contains(key) { continue }
+            if key == "transform" {
+                guard let t = SVGBuilder.parseTransform(value, inline: true) else { continue }
+                inlineTransform = t
+            } else {
+                out[key] = value
+            }
+            if isImportant { important.insert(key) }
         }
-        return out
+        return (out, inlineTransform)
     }
 
     mutating func inherit(_ parent: SVGStyle, _ p: [String: String]) -> SVGStyle {
@@ -631,6 +639,29 @@ struct SVGBuilder {
         var out: [Double] = []
         while let n = scanner.number() { out.append(n) }
         return out
+    }
+
+    private static func viewBox(_ raw: String?) -> [Double]? {
+        guard let raw else { return nil }
+        var scanner = NumberScanner(raw)
+        scanner.skipSpace()
+        var values: [Double] = []
+        for index in 0..<4 {
+            if index > 0 {
+                let start = scanner.i
+                scanner.skipSpace()
+                if scanner.consume(UInt8(ascii: ",")) {
+                    scanner.skipSpace()
+                } else if scanner.i == start {
+                    return nil
+                }
+            }
+            guard let value = scanner.numberHere() else { return nil }
+            values.append(value)
+        }
+        scanner.skipSpace()
+        guard scanner.atEnd, values[2] > 0, values[3] > 0 else { return nil }
+        return values
     }
 
     static func aspect(_ raw: String?) -> (UInt8, Bool) {
@@ -847,20 +878,19 @@ struct SVGBuilder {
         return out
     }()
 
-    private static let transformUnits: [(String, Double)] = lengthUnits + [("deg", 1), ("grad", 0.9), ("rad", 180 / .pi), ("turn", 360)]
+    private static let angleUnits: [(String, Double)] = [("deg", 1), ("grad", 0.9), ("rad", 180 / .pi), ("turn", 360)]
 
     static func transform(_ raw: String?) -> CGAffineTransform {
-        guard let raw = raw, !raw.isEmpty else { return .identity }
+        guard let raw else { return .identity }
+        return parseTransform(raw, inline: false) ?? .identity
+    }
+
+    private static func parseTransform(_ raw: String, inline: Bool) -> CGAffineTransform? {
+        if inline && raw.lowercased() == "none" { return .identity }
         var scanner = NumberScanner(raw)
         var result = CGAffineTransform.identity
 
-        func consume(_ byte: UInt8) -> Bool {
-            guard scanner.i < scanner.b.count, scanner.b[scanner.i] == byte else { return false }
-            scanner.i += 1
-            return true
-        }
-
-        func transformName() -> String? {
+        func identifier() -> String? {
             let start = scanner.i
             while scanner.i < scanner.b.count {
                 let byte = scanner.b[scanner.i]
@@ -871,24 +901,46 @@ struct SVGBuilder {
             return String(decoding: scanner.b[start..<scanner.i], as: UTF8.self)
         }
 
-        func arguments() -> [CGFloat]? {
+        func arguments(for name: String) -> [CGFloat]? {
             var values: [CGFloat] = []
             scanner.skipSpace()
-            if consume(UInt8(ascii: ")")) { return values }
+            if scanner.consume(UInt8(ascii: ")")) { return values }
             while true {
                 guard let value = scanner.numberHere() else { return nil }
-                values.append(CGFloat(value * scanner.unit(in: transformUnits)))
+                if let suffix = identifier()?.lowercased() {
+                    let units: [(String, Double)]
+                    switch name {
+                    case "translate", "translateX", "translateY": units = lengthUnits
+                    case "rotate": units = values.isEmpty ? angleUnits : lengthUnits
+                    case "skewX", "skewY": units = angleUnits
+                    default: return nil
+                    }
+                    guard let factor = units.first(where: { $0.0 == suffix })?.1 else { return nil }
+                    values.append(CGFloat(value * factor))
+                } else {
+                    values.append(CGFloat(value))
+                }
                 scanner.skipSpace()
-                if consume(UInt8(ascii: ")")) { return values }
-                if consume(UInt8(ascii: ",")) { scanner.skipSpace() }
+                if scanner.consume(UInt8(ascii: ")")) { return values }
+                if scanner.consume(UInt8(ascii: ",")) { scanner.skipSpace() }
             }
         }
 
         scanner.skipSpace()
+        guard !scanner.atEnd else { return nil }
         while !scanner.atEnd {
-            guard let name = transformName() else { return .identity }
-            scanner.skipSpace()
-            guard consume(UInt8(ascii: "(")), let arguments = arguments() else { return .identity }
+            guard var name = identifier() else { return nil }
+            if inline {
+                name = name.lowercased()
+                switch name {
+                case "skewx", "skewy", "translatex", "translatey", "scalex", "scaley":
+                    name = name.dropLast() + name.suffix(1).uppercased()
+                default: break
+                }
+            } else {
+                scanner.skipSpace()
+            }
+            guard scanner.consume(UInt8(ascii: "(")), let arguments = arguments(for: name) else { return nil }
 
             var t = CGAffineTransform.identity
             switch name {
@@ -918,21 +970,21 @@ struct SVGBuilder {
             case "skewY" where arguments.count == 1:
                 t = CGAffineTransform(a: 1, b: tan(arguments[0] * .pi / 180), c: 0, d: 1, tx: 0, ty: 0)
             default:
-                return .identity
+                return nil
             }
             result = t.concatenating(result)
 
             scanner.skipSpace()
-            if consume(UInt8(ascii: ",")) {
+            if scanner.consume(UInt8(ascii: ",")) {
                 scanner.skipSpace()
-                guard !scanner.atEnd else { return .identity }
+                guard !scanner.atEnd else { return nil }
             }
         }
         return result
     }
 
-    mutating func transform(_ p: [String: String]) -> CGAffineTransform {
-        let t = SVGBuilder.transform(p["transform"])
+    mutating func transform(_ p: [String: String], inline: CGAffineTransform?) -> CGAffineTransform {
+        let t = inline ?? SVGBuilder.transform(p["transform"])
         guard !t.isIdentity, let raw = p["transform-origin"], let origin = transformOrigin(raw) else { return t }
         if let box = p["transform-box"]?.trimmingCharacters(in: .whitespaces).lowercased(), box != "view-box" {
             warn("transform-origin is ignored with transform-box \(box.prefix(32))")
@@ -1001,11 +1053,11 @@ struct SVGBuilder {
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
         try spendVisit()
-        let p = props(e)
+        let (p, inlineTransform) = styledProperties(e)
         scanUnsafe(e.attrs)
         if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { return }
         let style = inherit(parentStyle, p)
-        let local = transform(p).concatenating(extra)
+        let local = transform(p, inline: inlineTransform).concatenating(extra)
         let opacity = SVGBuilder.fraction(p["opacity"] ?? "1") ?? 1
         let clip = try clipReference(p["clip-path"])
         let clipsToBox = clip >= 0 && !c.clips[Int(clip)].userSpace
@@ -1116,13 +1168,12 @@ struct SVGBuilder {
     mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform? {
         let x = p["x"].flatMap { length($0, axis: 0) } ?? 0
         let y = p["y"].flatMap { length($0, axis: 1) } ?? 0
-        let box = SVGBuilder.numbers(e.attrs["viewBox"] ?? "")
         let vw = p["width"].flatMap { length($0, axis: 0) } ?? Double(viewport.width)
         let vh = p["height"].flatMap { length($0, axis: 1) } ?? Double(viewport.height)
         guard vw != 0, vh != 0 else { return nil }
         viewport = CGSize(width: vw, height: vh)
         var t = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y))
-        if box.count == 4, box[2] > 0, box[3] > 0, vw > 0, vh > 0 {
+        if vw > 0, vh > 0, let box = SVGBuilder.viewBox(e.attrs["viewBox"]) {
             let (align, slice) = SVGBuilder.aspect(e.attrs["preserveAspectRatio"])
             let fit = SVGBuilder.fit(viewBox: CGRect(x: box[0], y: box[1], width: box[2], height: box[3]), into: CGSize(width: vw, height: vh), align: align, slice: slice)
             t = fit.concatenating(t)
@@ -1163,17 +1214,20 @@ struct SVGBuilder {
         let outer = viewport
         defer { viewport = outer }
         if target.name == "symbol" || target.name == "svg" {
-            var geometry = props(target).filter {
+            let (properties, inlineTransform) = styledProperties(target)
+            var geometry = properties.filter {
                 $0.key == "width" || $0.key == "height" || (target.name == "svg" && ($0.key == "x" || $0.key == "y"))
             }
             geometry.merge(p.filter { $0.key == "width" || $0.key == "height" }) { $1 }
+            let local = transform(properties, inline: inlineTransform)
             guard let fit = nestedViewport(target, geometry) else { return }
-            content = fit
+            content = fit.concatenating(local)
             g.children = target.children
-            var attrs = target.attrs
+            var attrs = properties
+            attrs["style"] = nil
             attrs["transform"] = nil
             attrs["viewBox"] = nil
-            if target.name == "symbol" { attrs["style", default: ""] += ";display:inline !important" }
+            if target.name == "symbol" { attrs["display"] = "inline" }
             g.attrs = attrs
         } else {
             g.children = [target]
@@ -1246,7 +1300,17 @@ struct SVGBuilder {
         case "repeat": g.spread = 2
         default: g.spread = 0
         }
-        let gt = SVGBuilder.transform(attr("gradientTransform"))
+        var gt = CGAffineTransform.identity
+        for link in links {
+            if let t = styledProperties(link).inlineTransform {
+                gt = t
+                break
+            }
+            if let raw = link.attrs["gradientTransform"] {
+                gt = SVGBuilder.transform(raw)
+                break
+            }
+        }
         func coord(_ name: String, _ fallback: Double, axis: Int) -> Float {
             guard let v = attr(name) else { return Float(fallback) }
             if g.userSpace { return Float(length(v, axis: axis) ?? fallback) }
@@ -1310,7 +1374,9 @@ struct SVGBuilder {
         guard c.clips.count < limits.maxClips else { throw SVGError(message: "more than \(limits.maxClips) clip paths") }
         var k = VectorClip()
         k.userSpace = userSpace
-        k.transform = addTransform(transform(target.attrs))
+        let (properties, inlineTransform) = styledProperties(target)
+        let local = transform(properties, inline: inlineTransform)
+        k.transform = addTransform(local)
         k.start = Int32(c.clipNodes.count)
         let base = inheritedStyle(target)
         let outer = viewport
@@ -1328,10 +1394,10 @@ struct SVGBuilder {
         guard depth < 8 else { return }
         for e in list {
             try spendVisit()
-            let p = props(e)
+            let (p, inlineTransform) = styledProperties(e)
             if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { continue }
             let s = inherit(style, p)
-            let t = transform(p).concatenating(pending)
+            let t = transform(p, inline: inlineTransform).concatenating(pending)
             switch e.name {
             case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
                 guard s.visible else { continue }

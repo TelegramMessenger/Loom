@@ -742,6 +742,123 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("rotate(1.5707963267948966rad)").b, 1, accuracy: 0.0001)
     }
 
+    func testTransformUnitsMatchTheArgument() {
+        for invalid in [
+            "rotate(90px)", "rotate(90 2deg 3)", "rotate(90 2 3rad)",
+            "translate(10deg 20)", "translate(10 1turn)", "skewX(3mm)", "skewY(1em)",
+            "scale(2px)", "scale(1 2rad)", "matrix(1 0 0 1 2px 3)", "matrix(2deg 0 0 1 0 0)"
+        ] {
+            XCTAssertEqual(SVGBuilder.transform("translate(3) \(invalid)"), .identity, invalid)
+        }
+        XCTAssertEqual(SVGBuilder.transform("rotate(0.25turn 1in 2em)"), SVGBuilder.transform("rotate(90 96 32)"))
+    }
+
+    func testInlineTransformCaseAndFunctionBoundaries() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 120 100">
+          <rect width="1" height="1" style="transform: translate(1IN, 2eM)"/>
+          <rect width="1" height="1" style="transform: RoTaTe(100GrAd)"/>
+          <rect width="1" height="1" style="transform: translate(7px)scale(3)"/>
+          <rect width="1" height="1" style="transform: skewx(45DEG)"/>
+        </svg>
+        """)
+        let matrices = c.nodes.map { c.transform($0.transform) }
+        guard matrices.count == 4 else { return XCTFail("Missing transformed shapes") }
+        XCTAssertEqual(matrices[0], CGAffineTransform(translationX: 96, y: 32))
+        XCTAssertEqual(matrices[1].b, 1, accuracy: 0.00001)
+        XCTAssertEqual(matrices[2], CGAffineTransform(a: 3, b: 0, c: 0, d: 3, tx: 7, ty: 0))
+        XCTAssertEqual(matrices[3].c, 1, accuracy: 0.00001)
+    }
+
+    func testInvalidInlineTransformKeepsEarlierDeclaration() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 20 20">
+          <rect width="1" height="1" transform="translate(6)" style="transform: rotate(9px)"/>
+          <rect width="1" height="1" style="transform: scale(2); transform: translate(4px) scale(3deg) !important"/>
+          <rect width="1" height="1" style="transform: rotate(1px) !important; transform: translate(8px)"/>
+          <rect width="1" height="1" transform="scale(3)" style="transform: none"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map { c.transform($0.transform) }, [
+            CGAffineTransform(translationX: 6, y: 0), CGAffineTransform(scaleX: 2, y: 2),
+            CGAffineTransform(translationX: 8, y: 0), .identity
+        ])
+    }
+
+    func testAxisTransformsKeepOriginAndCompactArguments() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 100 40">
+          <rect width="3" height="4" style="transform-origin: 50% 25%; transform: SCALEX(2)scaleY(3)"/>
+          <rect width="3" height="4" style="transform: translateX(1IN)translateY(-2px); transform: translateY(1deg)"/>
+          <rect width="3" height="4" transform="translate(4-5)scale(2)" style="transform: scaleX(2px)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map { c.transform($0.transform) }, [
+            CGAffineTransform(a: 2, b: 0, c: 0, d: 3, tx: -50, ty: -20),
+            CGAffineTransform(translationX: 96, y: -2),
+            CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 4, ty: -5)
+        ])
+    }
+
+    func testClipPathUsesItsInlineTransformOnce() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 20 20">
+          <clipPath id="a" transform="scale(2)" style="transform: translate(3px, 4px)">
+            <rect width="5" height="5" transform="scale(3)"/>
+          </clipPath>
+          <rect width="20" height="20" clip-path="url(#a)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.clips.map { c.transform($0.transform) }, [CGAffineTransform(translationX: 3, y: 4)])
+        XCTAssertEqual(c.clipNodes.map { c.transform($0.transform) }, [CGAffineTransform(scaleX: 3, y: 3)])
+    }
+
+    func testGradientTransformResolvesOnTheRightLink() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 20 20">
+          <linearGradient id="base" gradientTransform="scale(4)" style="transform: translate(3px)">
+            <stop offset="0"/><stop offset="1" stop-color="red"/>
+          </linearGradient>
+          <linearGradient id="copy" href="#base"/>
+          <linearGradient id="local" href="#base" gradientTransform="scale(2)"/>
+          <radialGradient id="reset" href="#base" style="transform: none"/>
+          <rect width="1" height="1" fill="url(#copy)"/>
+          <rect width="1" height="1" fill="url(#local)"/>
+          <rect width="1" height="1" fill="url(#reset)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.gradients.map { c.transform($0.transform) }, [
+            CGAffineTransform(translationX: 3, y: 0), CGAffineTransform(scaleX: 2, y: 2), .identity
+        ])
+    }
+
+    func testUseAppliesReferencedSVGTransformOutsideItsViewBox() throws {
+        for transform in ["transform='translate(3 4)'", "style='transform: translate(3px, 4px)'"] {
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 100 100">
+              <defs><svg id="tile" viewBox="0 0 10 10" \(transform)><rect width="1" height="1"/></svg></defs>
+              <use href="#tile" x="5" y="6" width="20" height="20"/>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.map { c.transform($0.transform) }, [CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 8, ty: 10)], transform)
+        }
+    }
+
+    func testViewBoxRequiresFourCompleteNumbers() throws {
+        for box in ["0 0 10 10px", "0 0 10 10 extra", "0,,0 10 10", "0 0 10 10,", "0-1 10 10"] {
+            let (c, warnings) = try vector("<svg width='40' height='20' viewBox='\(box)'><rect width='1' height='1'/></svg>")
+            XCTAssertEqual(c.viewBox, [0, 0, 40, 20], box)
+            XCTAssertTrue(warnings.contains { $0.contains("viewBox ignored") }, box)
+        }
+        let (c, _) = try vector("""
+        <svg viewBox=" -5, +2  1e2 , 100 ">
+          <svg width="40" height="40" viewBox="0 0 10 10px"><rect width="1" height="1"/></svg>
+        </svg>
+        """)
+        XCTAssertEqual(c.viewBox, [-5, 2, 100, 100])
+        XCTAssertEqual(c.nodes.map { c.transform($0.transform) }, [.identity])
+    }
+
     func testPreserveAspectRatioAcceptsXMLWhitespace() throws {
         for separator in [" ", "\t", "\n", "\r", "\r\n", "&#x9;", "&#xA;", "&#xD;", "&#xD;&#xA;"] {
             let (content, _) = try vector("<svg preserveAspectRatio='xMinYMax\(separator)slice'><rect width='1' height='1'/></svg>")
