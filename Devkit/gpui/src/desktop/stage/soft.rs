@@ -993,6 +993,12 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     }
     let data = match s.layers.held.get_mut(key.as_slice()) {
         Some(held) => {
+            if let (Effect::Shade(shade, ..), Some(len)) = (&effect, content_len)
+                && shade.moves_in_steps()
+                && let Some(canvas) = s.layers.canvases.get_mut(&key[..len])
+            {
+                canvas.used = true;
+            }
             held.painted = true;
             held.image.clone()
         }
@@ -2056,6 +2062,40 @@ mod tests {
         start();
         sweep();
         assert_eq!((held(), STAGE.with_borrow(|s| s.layers.canvases.len())), (0, 0));
+        reset();
+    }
+
+    #[test]
+    fn noise_is_drawn_once_for_each_step_of_its_grain() {
+        let _guard = exclusive();
+        let frame = |index: usize| {
+            start();
+            loom_effect_begin(100., 100., 40., 40., 0.);
+            square(100., 100.);
+            loom_quad(110., 110., 20., 20., 5., 5., 5., 5., 0x20c04080, 0., 0);
+            assert!(effect(3, index as f32 / 60., [100., 100., 40., 40.], &[[0.5, 0., 0., 0.]]));
+            sweep();
+            let content = STAGE.with_borrow(|s| s.layers.canvases.values().map(|canvas| canvas.map.data().as_ptr()).collect::<Vec<_>>());
+            (content, images().pop().unwrap().1)
+        };
+        let expected: Vec<_> = (1..60).map(|index| {
+            reset();
+            frame(index).1.as_bytes(0).unwrap().to_vec()
+        }).collect();
+        reset();
+        let content = frame(1).0;
+        assert_eq!(content.len(), 1);
+        let mut shown: Vec<Arc<RenderImage>> = Vec::new();
+        for (index, expected) in (1..60).zip(&expected) {
+            let (known, image) = frame(index);
+            assert_eq!(known, content);
+            assert!(image.as_bytes(0) == Some(expected.as_slice()), "frame {index}");
+            if shown.last().is_none_or(|last| !Arc::ptr_eq(last, &image)) {
+                shown.push(image);
+            }
+        }
+        assert_eq!(shown.len(), 24);
+        assert!(shown.windows(2).all(|pair| pair[0].as_bytes(0) != pair[1].as_bytes(0)));
         reset();
     }
 
