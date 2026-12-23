@@ -198,6 +198,23 @@ final class CharacterRigTests: XCTestCase {
         }
     }
 
+    func testResumingAStoppedClipContinuesWhereItPaused() throws {
+        let (v, p) = try view("""
+            Model("rig.glb").play("idle").stop(paused).id("hero")
+        """, states: "state paused = false")
+        for _ in 0 ..< 30 { p.tick(1 / 60) }
+        let player = try XCTUnwrap(p.scene.node("hero")?.animPlayer)
+        let played = player.time
+        XCTAssertGreaterThan(played, 0.2)
+        for paused in [true, false] {
+            v.runtime.set("paused", .bool(paused))
+            v.updateNow()
+            p.scene.update()
+            XCTAssertEqual(player.playing, !paused)
+            XCTAssertEqual(player.time, played, accuracy: 1e-5)
+        }
+    }
+
     func testLocomotionGoesIdleFacesMotionAndFiresFootsteps() throws {
         let (v, p) = try view("""
             Model("rig.glb").position([x, 0, 0]).play("idle").locomotion(walk: "walk", idle: "idle", face: true).footIK(["foot_L", "foot_R"]).id("hero")
