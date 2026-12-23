@@ -38,6 +38,8 @@ mod network;
 #[cfg(target_os = "linux")]
 mod parent;
 mod passes;
+#[cfg(target_os = "linux")]
+mod pasteboard;
 mod pinch;
 mod pointer;
 #[cfg(target_os = "linux")]

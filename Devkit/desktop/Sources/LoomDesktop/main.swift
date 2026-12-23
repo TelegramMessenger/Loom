@@ -112,13 +112,18 @@ do {
     #endif
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
     Screen.beep = { Platform.current.sounds.beep() }
+    #if os(Linux)
+    let copy = LinuxPlatform.copyThroughPasteboard()
+    #else
+    let copy: ((String) -> Bool)? = WindowsPlatform.copy
     #endif
-    #if os(Windows) && LOOM_PLATFORM_SERVICES
-    Screen.copy = WindowsPlatform.copy
-    loom_host_on_paste {
-        guard let screen = Desktop.screen, screen.editing,
-              let text = Platform.current.pasteboard.string(forType: .string) else { return }
-        screen.paste(text)
+    if let copy {
+        Screen.copy = copy
+        loom_host_on_paste {
+            guard let screen = Desktop.screen, screen.editing,
+                  let text = Platform.current.pasteboard.string(forType: .string) else { return }
+            screen.paste(text)
+        }
     }
     #endif
     #if os(Linux) || os(Windows)

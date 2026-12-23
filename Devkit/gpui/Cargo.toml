@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-desktop = ["dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_segmenter", "dep:image", "dep:log", "dep:loom_media", "dep:png", "dep:raw-window-handle", "dep:resvg", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
+desktop = ["dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_segmenter", "dep:image", "dep:log", "dep:loom_media", "dep:png", "dep:raw-window-handle", "dep:resvg", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
 demo = []
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support", "gpui_platform/text-system"]
 
@@ -30,8 +30,9 @@ raw-window-handle = { version = "0.6", optional = true }
 resvg = { version = "0.51", default-features = false, optional = true }
 serde = { version = "1", optional = true }
 wayland-client = { version = "0.31", optional = true }
-wayland-protocols = { version = "0.32", features = ["client", "unstable"], optional = true }
-x11rb = { version = "0.13", features = ["randr", "resource_manager", "screensaver", "xkb"], optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"], optional = true }
+wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
+x11rb = { version = "0.13", features = ["randr", "resource_manager", "screensaver", "xfixes", "xkb"], optional = true }
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]

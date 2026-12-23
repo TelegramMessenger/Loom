@@ -527,6 +527,24 @@ static inline void loom_secrets_give(const uint8_t *_Nonnull data, size_t length
 static inline bool loom_secrets_take(size_t index, uint8_t *_Nonnull data, size_t length) {
     return loom_secrets_read(index, (LoomSecretBuffer){data, length});
 }
+typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPasteboardBytes;
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomPasteboardBuffer;
+bool loom_pasteboard_connect(void (*_Nonnull changed)(const char *_Nonnull formats));
+void loom_pasteboard_formats(void (*_Nonnull found)(const char *_Nonnull formats));
+void loom_pasteboard_add(const char *_Nonnull format, LoomPasteboardBytes bytes);
+bool loom_pasteboard_offer(void);
+int64_t loom_pasteboard_read(const char *_Nonnull format, size_t limit);
+int64_t loom_pasteboard_png(uint32_t width, uint32_t height, LoomPasteboardBytes bytes);
+bool loom_pasteboard_result(LoomPasteboardBuffer bytes);
+static inline void loom_pasteboard_give(const char *_Nonnull format, const uint8_t *_Nonnull data, size_t length) {
+    loom_pasteboard_add(format, (LoomPasteboardBytes){data, length});
+}
+static inline int64_t loom_pasteboard_encode(uint32_t width, uint32_t height, const uint8_t *_Nonnull data, size_t length) {
+    return loom_pasteboard_png(width, height, (LoomPasteboardBytes){data, length});
+}
+static inline bool loom_pasteboard_take(uint8_t *_Nonnull data, size_t length) {
+    return loom_pasteboard_result((LoomPasteboardBuffer){data, length});
+}
 #endif
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
