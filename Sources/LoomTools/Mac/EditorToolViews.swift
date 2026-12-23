@@ -81,6 +81,7 @@ final class DemoToolPane: NSView {
         separator.layer?.backgroundColor = EditorDesign.separator(dark: dark).cgColor
         let bg = EditorDesign.editorBackground(dark: dark)
         output.backgroundColor = bg
+        output.textColor = EditorDesign.text(dark: dark)
         scroll.backgroundColor = bg
     }
 
