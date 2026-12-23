@@ -1,12 +1,19 @@
 import Foundation
 import LoomCore
 
+protocol LoomOpeningPressSource: AnyObject {
+    var openingPressWindow: LoomHostWindow? { get }
+    var openingPressInput: LoomInputHost { get }
+    func openingPressDidPresent()
+    func openingPressDidFinish(at screenPoint: CGPoint?)
+}
+
 final class LoomOpeningPress {
     private static var dispatching: LoomOpeningPress?
     private static var tracking: LoomOpeningPress?
 
     let event: LoomInputEvent
-    private weak var source: LoomView?
+    private weak var source: LoomOpeningPressSource?
     private weak var window: LoomHostWindow?
     private let start: CGPoint
     private var dragged = false
@@ -15,20 +22,20 @@ final class LoomOpeningPress {
     private var deactivation: LoomEventMonitor?
     var onRelease: ((CGPoint, Bool) -> Void)?
 
-    private init(event: LoomInputEvent, source: LoomView, window: LoomHostWindow) {
+    private init(event: LoomInputEvent, source: LoomOpeningPressSource, window: LoomHostWindow) {
         self.event = event
         self.source = source
         self.window = window
         self.start = window.convertPoint(toScreen: event.locationInWindow)
     }
 
-    static func dispatch(_ event: LoomInputEvent, from source: LoomView, activate: () -> Void) {
+    static func dispatch(_ event: LoomInputEvent, from source: LoomOpeningPressSource, activate: () -> Void) {
         let previous = dispatching
         tracking?.finish(at: nil)
-        let press = source.window.map { LoomOpeningPress(event: event, source: source, window: $0) }
+        let press = source.openingPressWindow.map { LoomOpeningPress(event: event, source: source, window: $0) }
         tracking = press
         dispatching = press
-        press?.install()
+        press?.install(source.openingPressInput)
         defer { dispatching = previous }
         activate()
     }
@@ -40,21 +47,21 @@ final class LoomOpeningPress {
         return nil
     }
 
-    static func event(for source: LoomView) -> LoomInputEvent? {
-        guard let press = tracking, press.source === source, press.window === source.window else { return nil }
+    static func event(for source: LoomOpeningPressSource) -> LoomInputEvent? {
+        guard let press = tracking, press.source === source, press.window === source.openingPressWindow else { return nil }
         return press.event
     }
 
-    static func consume(_ event: LoomInputEvent, from source: LoomView) -> Bool {
+    static func consume(_ event: LoomInputEvent, from source: LoomOpeningPressSource) -> Bool {
         guard let press = tracking, press.source === source else { return false }
         return press.consume(event)
     }
 
-    private func install() {
-        monitor = LoomView.input.monitor([.primaryDown, .primaryDragged, .primaryUp]) { [weak self] event in
+    private func install(_ input: LoomInputHost) {
+        monitor = input.monitor([.primaryDown, .primaryDragged, .primaryUp]) { [weak self] event in
             self?.consume(event) == true
         }
-        deactivation = LoomView.input.onDeactivation { [weak self] in self?.finish(at: nil) }
+        deactivation = input.onDeactivation { [weak self] in self?.finish(at: nil) }
     }
 
     func protect() {
@@ -101,11 +108,5 @@ final class LoomOpeningPress {
         onRelease = nil
         if isProtected { source?.openingPressDidFinish(at: point) }
         if let point { release?(point, dragged) }
-    }
-}
-
-public extension LoomView {
-    static func protectOpeningPress(in window: LoomHostWindow?) {
-        LoomOpeningPress.current(in: window)?.protect()
     }
 }
