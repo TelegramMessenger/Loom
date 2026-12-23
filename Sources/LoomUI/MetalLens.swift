@@ -196,7 +196,7 @@ final class LoomMetalLens {
                 l.frame = everything
                 l.bounds.origin = everything.origin
             }
-            fill.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+            fill.backgroundColor = CGColor(colorSpace: LoomRasterSpace.sRGB, components: [1, 1, 1, 1])
             for layer in layers { shape.addSublayer(layer) }
             fill.mask = shape
             return fill
