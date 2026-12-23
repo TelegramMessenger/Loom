@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 
 pub const SOUND_RATE: u32 = 48_000;
 const MAX_FRAMES: usize = SOUND_RATE as usize * 180;
+const FULL_LEVEL_MONO: &str = "volume='if(eq(nb_channels,1),sqrt(2),1)'";
 
 pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
     if data.is_empty() || data.len() > MAX_INPUT {
@@ -23,6 +24,7 @@ pub fn decode_sound(data: &[u8]) -> Option<Vec<f32>> {
         .arg("-i")
         .arg(input.path())
         .args(["-map", "0:a:0", "-map_metadata", "-1"])
+        .args(["-af", FULL_LEVEL_MONO])
         .args(["-ac", "2", "-ar", &SOUND_RATE.to_string()])
         .args(["-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
     let (samples, _) = process::run(

@@ -48,3 +48,12 @@ fn a_wave_with_more_than_two_sides_or_double_precision_is_mixed_down() {
         assert!(samples.iter().all(|sample| (0.1..0.8).contains(sample)), "{channels} {:?}", &samples[..2]);
     }
 }
+
+#[test]
+fn a_sound_with_one_side_keeps_its_level_on_both_sides() {
+    for name in ["tone.flac", "tone.aiff", "tone.caf"] {
+        let samples = decode_sound(&fs::read(format!("fixtures/{name}")).unwrap()).expect(name);
+        let peak = samples.iter().fold(0f32, |peak, sample| peak.max(sample.abs()));
+        assert!((0.49..0.51).contains(&peak), "{name} {peak}");
+    }
+}
