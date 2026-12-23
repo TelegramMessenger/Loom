@@ -1171,20 +1171,27 @@ final class AnimationTests: XCTestCase {
     func testAStructuralUpdateDoesNotAnimateBordersAndShadows() throws {
         let stage = try listStage(1, """
         state on = false
+        state more = false
         ZStack(alignment: .topLeading) { VStack(spacing: 0) {
             if on { Rect().frame(width: 40, height: 20) }
-            Rect().frame(width: 40, height: 20).border("#000000", top: on ? 8 : 4).shadow(color: "#000000", radius: on ? 12 : 4, x: 0, y: 0, opacity: on ? 0.75 : 0.25).id("box")
-            Path(on ? "M0 0 L40 0" : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: on ? 1 : 0.25).frame(width: 40, height: 40).id("line")
+            if more { Rect().frame(width: 40, height: 20) }
+            Rect().frame(width: 40, height: 20).border("#000000", top: more ? 12 : on ? 8 : 4).shadow(color: "#000000", radius: more ? 20 : on ? 12 : 4, x: 0, y: 0, opacity: more ? 1 : on ? 0.75 : 0.25).id("box")
+            Path(more ? "M0 0 L80 0" : on ? "M0 0 L40 0" : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: more ? 0.5 : on ? 1 : 0.25).frame(width: 40, height: 40).id("line")
         } }.fillWidth().fillHeight()
         """)
-        XCTAssertNotNil(stage.draw(1, ["on": .bool(true)]))
-        let look = try stage.paint(1.5).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
-        XCTAssertEqual(look.frame.minY, 20 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual([look.sides.top, look.shadow?.radius], [8, 12])
-        XCTAssertEqual(look.shadow?.opacity, 0.75)
-        XCTAssertEqual(line.frame.minY, 20 + 20 * eased(0.5), accuracy: 1e-6)
-        XCTAssertNil(line.pathFrame)
-        XCTAssertNil(line.pathStroke)
+        var from = 0.0
+        let updates: [(String, Double, Double, CGFloat, CGFloat, Float)] = [("on", 1, 20, 8, 12, 0.75), ("more", 1.5, 40, 12, 20, 1)]
+        for (name, time, to, side, radius, opacity) in updates {
+            XCTAssertNotNil(stage.draw(time, [name: .bool(true)]))
+            let look = try stage.paint(time + 0.25).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
+            XCTAssertEqual(Double(look.frame.minY), from + (to - from) * eased(0.25), accuracy: 1e-6)
+            XCTAssertEqual(look.sides.top, side)
+            XCTAssertEqual(look.shadow?.radius, radius)
+            XCTAssertEqual(look.shadow?.opacity, opacity)
+            XCTAssertNil(line.pathFrame)
+            XCTAssertNil(line.pathStroke)
+            from = to * eased(0.5)
+        }
     }
 
     func testAReturningViewStartsInPlaceInAStructuralUpdate() throws {
