@@ -291,11 +291,9 @@ struct Access {
     }
 
     private func prefix(_ nodes: inout [Node]) {
-        let named = nodes.indices.filter { ![.text, .link, .group].contains(nodes[$0].role) && nodes[$0].part == 0 && !nodes[$0].label.isEmpty }
-        let counts = Dictionary(named.map { (nodes[$0].label, 1) }, uniquingKeysWith: +)
-        for i in named where i > 0 && counts[nodes[i].label, default: 0] > 1 && nodes[i - 1].role == .text {
-            nodes[i].label = "\(nodes[i - 1].label), \(nodes[i].label)"
-        }
+        let controls = nodes.indices.filter { ![.text, .link, .group].contains(nodes[$0].role) && nodes[$0].part == 0 }
+        let headings = LoomSpokenHeadings.find(for: controls, isText: { nodes[$0].role == .text }, label: { nodes[$0].label }, text: { nodes[$0].label })
+        for (index, heading) in headings { nodes[index].label = "\(heading), \(nodes[index].label)" }
     }
 }
 
