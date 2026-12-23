@@ -7924,8 +7924,8 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
 
     func localized(_ key: String) -> String { inner?.localized(key) ?? key }
 
-    var loomLocale: Locale { inner?.loomLocale ?? .current }
-    var loomTimeZone: TimeZone { inner?.loomTimeZone ?? .current }
+    var loomLocale: Locale { inner?.loomLocale ?? LoomEnvironmentDefaults.locale }
+    var loomTimeZone: TimeZone { inner?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone }
     func formatted(_ key: String, _ args: [Value]) -> String? { inner?.formatted(key, args) }
 
     var imageSizes: ((String) -> CGSize?)?

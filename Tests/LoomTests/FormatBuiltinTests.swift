@@ -309,6 +309,20 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "hour"), .int(19))
     }
 
+    func testProcessEnvironmentVariablesApplyWithoutAnEnvironmentObject() throws {
+        setenv("LOOM_LOCALE", "de", 1)
+        setenv("LOOM_TIMEZONE", "Asia/Tokyo", 1)
+        defer {
+            unsetenv("LOOM_LOCALE")
+            unsetenv("LOOM_TIMEZONE")
+        }
+        let doc = try LoomCompiler.compile("state out = nil\nstate hour = nil\non run { out = formatUnits(1234567, 3)\nhour = dateParts(1710498030).hour }\nText(\"\")")
+        let runtime = LoomRuntime(document: doc)
+        _ = runtime.handle("run")
+        XCTAssertEqual(runtime.value(of: "out"), .string("1.234,567"))
+        XCTAssertEqual(runtime.value(of: "hour"), .int(19))
+    }
+
     func testSystemClockLocaleIsIndependentOfTheDocumentLocale() {
         for includeDate in [true, false] {
             let clock = LoomStandardLibrary.clockFormatter(includeDate: includeDate, environment: ["LOOM_CLOCK_LOCALE": "en_AU", "LOOM_LOCALE": "en_US"])
