@@ -24,7 +24,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var fixture: Fixture?
     private var openedSession: LoomLayoutSession?
     private var session: LoomLayoutSession { openedSession ?? open() }
-    private let scrollActions = ScrollActions()
+    let scrollActions = ScrollActions()
     let overlayEffects = OverlayEffects()
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     let document: Document
@@ -558,6 +558,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if !themeListeners.isEmpty { root = layout(in: size) }
         }
         painter.tabs?.sync(self)
+        if let pins = painter.rowPins {
+            pins.update(self)
+            root = runtime.root
+        }
         let swiping = painter.swipes.update(root: root)
         if parent == nil {
             GlassHost.size = size
@@ -627,10 +631,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
+        if parent == nil, pinsLag { painter.again(0) }
         let due = clock.next.map { max(0, $0 - time) }
-        if let next = [wake, due, swiping || scrolling || !slides.isEmpty || elasticEdge?.isHeld == false ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
+        if let next = [painter.wake, due, swiping || scrolling || !slides.isEmpty || elasticEdge?.isHeld == false ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
         if let paced = painter.paced { loom_host_pace(paced) }
     }
+
+    var pinsLag: Bool { painter.rowPins?.lags == true || nested.values.contains(where: \.pinsLag) }
 
     var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
 
@@ -716,7 +723,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if look.oneSided, Turn(e).facesAway { return nil }
         let frame = e.frame, side = painter.cubes.rest(e), local: CGPoint
         if let side, !side.shows(side.pose(frame)) { return nil }
-        if side != nil || painter.swipes.swipe(e) != nil || look.moves(e) {
+        if side != nil || painter.swipes.swipe(e) != nil || painter.rowPins?.shift(of: e) != nil || look.moves(e) {
             guard let back = painter.pose(e).inverse else { return nil }
             local = back.apply(p)
         } else {

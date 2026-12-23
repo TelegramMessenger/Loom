@@ -60,7 +60,7 @@ public struct LoomRowPinSpec: Equatable {
     }
 }
 
-public struct LoomPinRows {
+public struct LoomPinRows: Equatable {
     public let offsets: [CGFloat]
     public let heights: [CGFloat]
     public let origin: CGFloat
@@ -79,6 +79,13 @@ public struct LoomPinRows {
 
     func bottom(of row: Int) -> CGFloat? {
         offsets.indices.contains(row) && heights.indices.contains(row) ? offsets[row] + heights[row] : nil
+    }
+
+    public func keepsRow(of old: LoomPinRows, from top: CGFloat, to bottom: CGFloat, movedBy way: CGFloat) -> Bool {
+        guard let seen = old.rows(from: top, to: bottom) else { return false }
+        return old.indices.contains { key, row in
+            seen.contains(row) && index(of: key).map { abs(origin + offsets[$0] - old.origin - old.offsets[row] - way) < 0.01 } == true
+        }
     }
 
     public func rows(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? {
