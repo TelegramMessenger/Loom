@@ -142,7 +142,8 @@ struct ChartPlot {
         }
         guard !data.isEmpty, area.insetBy(dx: -8, dy: 0).contains(p) else { return nil }
         return ChartMath.hitTestCartesian(x: data.x, range: plane.range, normalizedX: Double((p.x - area.minX) / area.width), stepInterval: data.stepInterval,
-                                          stepMidpointOffset: plane.type == .step && plane.right != nil, leadingInterval: ChartPlane.leading(data, plane.type))?.index
+                                          stepMidpointOffset: plane.type == .bars || plane.type == .stackedBars || (plane.type == .step && plane.right != nil),
+                                          leadingInterval: ChartPlane.leading(data, plane.type))?.index
     }
 }
 

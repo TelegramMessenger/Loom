@@ -506,7 +506,7 @@ final class ChartRendererTests: XCTestCase {
             chart.applyInteractiveRange(0...0.6, dragging: true)
             let middle = CGPoint(x: plot.midX, y: plot.midY)
             guard case let .zoom(_, index) = chart.click(at: middle) else { return XCTFail("Expected a visible point in \(type)") }
-            XCTAssertEqual(index, type == "step" ? 50 : 29, type)
+            XCTAssertEqual(index, type == "step" ? 50 : 30, type)
         }
     }
 

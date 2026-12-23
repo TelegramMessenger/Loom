@@ -155,6 +155,17 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(events, ["zoom 1704412800 4"])
     }
 
+    func testClickingAnyPartOfABarZoomsIntoThatBar() throws {
+        for type in ["bars", "stackedBars"] {
+            let screen = try open(type: type, count: 7, chart: ["zoomable: true"])
+            for index in 0..<7 {
+                for part in [0.1, 0.4, 0.6, 0.9] { tap(screen, CGPoint(x: 16 + 368 * (Double(index) + part) / 7, y: 100)) }
+                XCTAssertEqual(events, [String](repeating: "zoom \(1_704_067_200 + index * 86_400) \(index)", count: 4), type)
+                events = []
+            }
+        }
+    }
+
     func testDraggingAcrossTheChartDoesNotZoom() throws {
         let screen = try open(chart: ["zoomable: true"])
         drag(screen, from: CGPoint(x: 100, y: 100), through: [CGPoint(x: 200, y: 100), CGPoint(x: 300, y: 100)])
