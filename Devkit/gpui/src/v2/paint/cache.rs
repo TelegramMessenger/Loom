@@ -89,13 +89,15 @@ pub(super) struct Page {
 impl Page {
     fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
         let (w, h) = (w + 2 * GUTTER, h + 2 * GUTTER);
-        if self.x + w > PAGE {
-            self.y += self.shelf;
+        let wrap = self.x + w > PAGE;
+        let y = if wrap { self.y + self.shelf } else { self.y };
+        if w > PAGE || y + h > self.height {
+            return None;
+        }
+        if wrap {
+            self.y = y;
             self.x = 0;
             self.shelf = 0;
-        }
-        if self.x + w > PAGE || self.y + h > self.height {
-            return None;
         }
         let at = (self.x + GUTTER, self.y + GUTTER);
         self.x += w;
@@ -351,14 +353,20 @@ impl Cache {
             return Ok(None);
         }
         let last = self.pages.iter().rposition(|page| page.level == level);
-        if let Some(index) = last
-            && let Some((x, y)) = self.pages[index].alloc(w, h)
-        {
-            if let Some(owner) = self.pages[index].owner {
-                let needed = self.pages[index].needed;
-                self.pages[owner].needed = self.pages[owner].needed.max(needed);
+        if let Some(last) = last {
+            for index in (last.saturating_sub(1)..=last).rev() {
+                if self.pages[index].level != level {
+                    continue;
+                }
+                let Some((x, y)) = self.pages[index].alloc(w, h) else {
+                    continue;
+                };
+                if let Some(owner) = self.pages[index].owner {
+                    let needed = self.pages[index].needed;
+                    self.pages[owner].needed = self.pages[owner].needed.max(needed);
+                }
+                return Ok(Some((index, x, y)));
             }
-            return Ok(Some((index, x, y)));
         }
         let shared = if last.is_none() && level >= 2 {
             self.pages
