@@ -297,6 +297,14 @@ struct DocumentSymbols {
             return true
         }
 
+        func startsLoopKey(at index: Int) -> Bool {
+            guard tokens[index].kind == .ident("key") || tokens[index].kind == .ident("id") else { return false }
+            switch tokens[index - 1].kind {
+            case .ident, .number, .string, .symbol(")"), .symbol("]"): return true
+            default: return false
+            }
+        }
+
         var i = 0
         while i < tokens.count {
             let tok = tokens[i]
@@ -536,12 +544,17 @@ struct DocumentSymbols {
                     }
                 }
                 var braceJ = j
-                while braceJ < tokens.count && tokens[braceJ].kind != .symbol("{") { braceJ += 1 }
-                if braceJ < tokens.count {
-                    let bStart = tokens[braceJ].loc.offset
-                    locals.append(LocalInfo(name: itemName, typeName: elemType, range: tokenRange(tokens[i + 1]), scopeStart: bStart, scopeEnd: ns.length))
+                var keyStart: Int?
+                while braceJ < tokens.count && tokens[braceJ].kind != .symbol("{") {
+                    if keyStart == nil, braceJ > j + 1, startsLoopKey(at: braceJ) { keyStart = tokens[braceJ].end }
+                    braceJ += 1
+                }
+                let bodyStart = braceJ < tokens.count ? tokens[braceJ].loc.offset : nil
+                for (start, end) in [(keyStart, bodyStart ?? ns.length), (bodyStart, ns.length)] {
+                    guard let start else { continue }
+                    locals.append(LocalInfo(name: itemName, typeName: elemType, range: tokenRange(tokens[i + 1]), scopeStart: start, scopeEnd: end))
                     if let idxName {
-                        locals.append(LocalInfo(name: idxName, typeName: "int", range: tokenRange(tokens[i + 3]), scopeStart: bStart, scopeEnd: ns.length))
+                        locals.append(LocalInfo(name: idxName, typeName: "int", range: tokenRange(tokens[i + 3]), scopeStart: start, scopeEnd: end))
                     }
                 }
             }
