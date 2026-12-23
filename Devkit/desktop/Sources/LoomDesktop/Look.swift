@@ -37,6 +37,7 @@ final class Look {
     let clips: Bool
     let guarded: Bool
     let bounded: Bool
+    let blend: Blend?
     let opacity: Double
     let padding: Insets
     let blur: Double
@@ -55,7 +56,9 @@ final class Look {
         stamp = e.styleStamp
         self.palette = generation
         hidden = s.hidden
-        skipped = s.hidden || s.maskContent
+        let blending = s.blend
+        blend = blending.isEmpty ? nil : Blend(blending)
+        skipped = s.hidden || s.maskContent || Blend.cuts(blending)
         groups = s.glassGroup >= 0
         draws = Self.draws(e.kind)
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty

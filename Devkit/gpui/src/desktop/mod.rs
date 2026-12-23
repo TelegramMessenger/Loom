@@ -11,6 +11,7 @@ mod clipboard;
 mod dialogs;
 #[cfg(target_os = "windows")]
 mod displays;
+mod blend;
 mod drops;
 mod blur;
 mod field;
