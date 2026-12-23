@@ -298,7 +298,7 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
             setValue(attractor.radius, forKeyPath: "emitterBehaviors.fingerAttractor.radius")
             setValue(attractor.falloff, forKeyPath: "emitterBehaviors.fingerAttractor.falloff")
             cuts.invalidate()
-            if animatedFor == nil, size.width > 0 { wander(size) }
+            if animatedFor != size, size.width > 0 { wander(size) }
         }
     }
 
