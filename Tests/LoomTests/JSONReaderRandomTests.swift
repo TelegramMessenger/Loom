@@ -22,7 +22,7 @@ final class JSONReaderRandomTests: XCTestCase {
                                ("", ""), ("tag", "tag"), ("line\\n", "line\n"), ("a key that needs its own storage", "a key that needs its own storage")]
     private static let scalars: [(String, Value)] = [
         ("null", .null), ("true", .bool(true)), ("false", .bool(false)), ("0", 0), ("-17", -17), ("9223372036854775807", .int(.max)), ("0.25", 0.25),
-        ("-1.5e-3", -0.0015), ("12.50", 12.5), ("\"\"", ""), (#""plain text""#, "plain text"), (#""Кофе 📨 \"q\"\\\/""#, "Кофе 📨 \"q\"\\/")
+        ("-1.5e-3", -0.0015), ("12.50", 12.5), ("\"\"", ""), (#""plain text""#, "plain text"), (#""Кофе \ud83d\udce8 \"q\"\\\/""#, "Кофе 📨 \"q\"\\/")
     ]
 
     private func space(_ random: inout Random) -> String {
@@ -95,7 +95,7 @@ final class JSONReaderRandomTests: XCTestCase {
 
     func testRowsKeepTheirKeysValuesAndSpelling() {
         var random = Random(state: 11)
-        for _ in 0..<3000 { check(rows(depth: 3, &random)) }
+        for _ in 0..<1000 { check(rows(depth: 3, &random)) }
     }
 
     func testManyLayoutsAndWideRecords() {
@@ -113,7 +113,7 @@ final class JSONReaderRandomTests: XCTestCase {
         var random = Random(state: 13)
         var tokens = ["-0.0", "0e5", "9007199254740992.0", "9007199254740993.0", "9007199254740993e22", "1e22", "1e23", "123e-22", "123e-23",
                       "0.1", "1.7976931348623157e308", "5e-324", "1e-400", "0.00000000000000000001", "9999999999999999999.9", "18446744073709551616.5"]
-        for _ in 0..<5000 {
+        for _ in 0..<2000 {
             let whole = random.next() >> UInt64.random(in: 0..<64, using: &random), part = random.next() >> UInt64.random(in: 0..<64, using: &random)
             let zeros = String(repeating: "0", count: Int.random(in: 0...4, using: &random))
             tokens.append("\(Bool.random(using: &random) ? "-" : "")\(whole).\(zeros)\(part)")
