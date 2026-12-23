@@ -20,7 +20,10 @@ final class TabGroupTests: XCTestCase {
         group = ["selected": index, "reorder": group.reorder, "hidden": group.hidden]
     }
     on tabRepeat(index) { log = log + "r" + str(index) + ";" }
-    on tabReorder(from, to) { log = log + "m" + str(from) + str(to) + ";" }
+    on tabReorder(from, to) {
+        log = log + "m" + str(from) + str(to) + ";"
+        emit("reorder", from, to)
+    }
     ZStack(alignment: .topLeading) {
         if shown {
             ZStack(alignment: .topLeading) {
@@ -108,6 +111,9 @@ final class TabGroupTests: XCTestCase {
         screen.runtime.set("tabs", .list(["a", "b", "c", "d", "e"].map(Value.string)))
         XCTAssertEqual(try marker(screen, at: 1), LoomTabGroupLayout(size: CGSize(width: 400, height: 48), count: 5, scale: 2).itemFrames[3])
         XCTAssertNil(screen.painter.wake)
+        let gliding = try open("on fewer() { withAnimation(1) { tabs = [\"a\", \"b\"] } }\n" + Self.bar)
+        _ = gliding.runtime.handle("fewer", [])
+        XCTAssertEqual(try marker(gliding, at: 1), CGRect(x: 4, y: 4, width: 196, height: 40))
     }
 
     func testTabsBesideTheirSlotAreDrawnInIt() throws {
@@ -161,9 +167,9 @@ final class TabGroupTests: XCTestCase {
         XCTAssertNil(screen.painter.wake)
         drag(screen, item(2))
         drag(screen, item(2))
-        release(screen, CGPoint(x: item(2).x, y: 99))
-        XCTAssertEqual(log(screen), "p0a;p1;p2;s2d;p-1a;")
-        XCTAssertEqual(try marker(screen, at: 2), slot(2))
+        release(screen, CGPoint(x: item(3).x, y: 99))
+        XCTAssertEqual(log(screen), "p0a;p1;p2;p3;s3d;p-1a;")
+        XCTAssertEqual(try marker(screen, at: 2), slot(3))
     }
 
     func testThePressedTabGrowsAndTheMarkerRises() throws {
@@ -181,13 +187,13 @@ final class TabGroupTests: XCTestCase {
         XCTAssertGreaterThan(early.width, tab.width)
         XCTAssertLessThan(early.width, grown.width)
         XCTAssertEqual(try marker(screen, at: 1), slot(1).insetBy(dx: -8, dy: -8))
-        XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plate, 1)
+        XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plates.map(\.opacity), [1, 0])
         XCTAssertEqual(try XCTUnwrap(drawn["b"]).minX, grown.minX, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(drawn["b"]).height, grown.height, accuracy: 1e-9)
         XCTAssertNil(screen.painter.wake)
         release(screen, item(1))
         XCTAssertEqual(try marker(screen, at: 2), slot(1))
-        XCTAssertEqual(screen.painter.tabs?.marker(at: 2).plate, 0)
+        XCTAssertEqual(screen.painter.tabs?.marker(at: 2).plates.map(\.opacity), [0, 0])
         XCTAssertEqual(drawn["b"], tab)
         XCTAssertNil(screen.painter.wake)
     }
@@ -197,7 +203,7 @@ final class TabGroupTests: XCTestCase {
             let screen = try open()
             press(screen, item(2))
             XCTAssertEqual(try marker(screen, at: 1), slot(2))
-            XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plate, 0)
+            XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plates.map(\.opacity), [0, 0])
             release(screen, item(2))
             XCTAssertEqual(log(screen), "p2;s2;p-1a;")
         }
@@ -210,7 +216,7 @@ final class TabGroupTests: XCTestCase {
         screen.frame(size, scale: 2, time: 1)
         try still {
             XCTAssertEqual(try marker(screen, at: 1), slot(0))
-            XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plate, 0)
+            XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plates.map(\.opacity), [0, 0])
             XCTAssertNil(screen.painter.wake)
         }
         release(screen, item(2))
@@ -273,6 +279,262 @@ final class TabGroupTests: XCTestCase {
         XCTAssertEqual(log(screen), "")
         click(screen, CGPoint(x: 21, y: 34))
         XCTAssertEqual(log(screen), "p0a;r0;p-1a;")
+    }
+
+    private var order: [String] = []
+    private var drawn: [String: CGRect] = [:]
+
+    private func movable(_ selected: Int = 0, adopts: Bool = true, rightToLeft: Bool = false) throws -> Screen {
+        let screen = try open(Self.bar.replacingOccurrences(of: "Rect().frame(width: 98", with: "Image(tabs[i]).frame(width: 98"), state: ["group": group(selected, reorder: true)], rightToLeft: rightToLeft)
+        screen.painter.art = { name, canvas, rect in
+            self.order.append(name)
+            self.drawn[name] = canvas.t.bounds(rect).offsetBy(dx: -20, dy: -10)
+            return true
+        }
+        screen.emitted = { [weak screen] name, args in
+            guard adopts, let screen, let from = args.first?.asInt, let to = args.last?.asInt, var tabs = screen.runtime.value(of: "tabs")?.asList else { return true }
+            let selected = tabs[screen.runtime.value(of: "group")?.fields?["selected"]?.asInt ?? 0]
+            tabs.insert(tabs.remove(at: from), at: to)
+            screen.runtime.set("tabs", .list(tabs))
+            screen.runtime.set("group", self.group(tabs.firstIndex(of: selected) ?? 0, reorder: true))
+            return true
+        }
+        return screen
+    }
+
+    private func frame(_ screen: Screen, at time: Double) {
+        (order, drawn) = ([], [:])
+        screen.frame(size, scale: 2, time: time)
+    }
+
+    private func lift(_ screen: Screen, _ index: Int, to p: CGPoint) {
+        press(screen, item(index))
+        frame(screen, at: 1)
+        drag(screen, p)
+    }
+
+    private func slots(_ names: String) -> [String: CGRect] { Dictionary(uniqueKeysWithValues: names.enumerated().map { (String($1), slot($0)) }) }
+
+    func testAHeldTabFollowsThePointerAndMovesWhenItLands() throws {
+        let screen = try movable()
+        lift(screen, 0, to: CGPoint(x: item(1).x + 30, y: 34))
+        frame(screen, at: 1.1)
+        XCTAssertEqual(drawn["a"], slot(1).offsetBy(dx: 30, dy: 0))
+        XCTAssertEqual(order, ["b", "c", "d", "a"])
+        XCTAssertNotNil(screen.painter.wake)
+        let passed = LoomCurve(kind: .timing("easeOut"), duration: 0.22, delay: 0).progress(at: 0.1)
+        XCTAssertEqual(try XCTUnwrap(drawn["b"]).minX, 4 + 98 * (1 - passed), accuracy: 1e-6)
+        var marker = try XCTUnwrap(screen.painter.tabs).marker(at: 1.1)
+        XCTAssertEqual(marker.pill, 0)
+        XCTAssertEqual(marker.plates.map(\.opacity), [0, 1])
+        XCTAssertEqual(marker.plates[1].frame, slot(1).offsetBy(dx: 30, dy: 0).insetBy(dx: -8, dy: -8))
+        XCTAssertEqual(marker.plates[1].radius, 28)
+        frame(screen, at: 2)
+        XCTAssertEqual(drawn["b"], slot(0))
+        XCTAssertNil(screen.painter.wake)
+        XCTAssertEqual(log(screen), "p0a;p-1;")
+
+        release(screen, CGPoint(x: item(1).x + 30, y: 34))
+        XCTAssertEqual(log(screen), "p0a;p-1;m01;")
+        frame(screen, at: 2)
+        XCTAssertEqual(drawn, slots("bacd").merging(["a": slot(1).offsetBy(dx: 30, dy: 0)]) { $1 })
+        XCTAssertEqual(order.last, "a")
+        frame(screen, at: 2.1)
+        marker = try XCTUnwrap(screen.painter.tabs).marker(at: 2.1)
+        XCTAssertEqual(try XCTUnwrap(drawn["a"]).minX, 4 + 98 + 30 * (1 - passed), accuracy: 1e-6)
+        XCTAssertEqual(marker.pill, passed, accuracy: 1e-6)
+        XCTAssertEqual(marker.plates[1].opacity, 1 - passed, accuracy: 1e-6)
+        frame(screen, at: 2.3)
+        XCTAssertEqual(drawn, slots("bacd"))
+        XCTAssertEqual(order, ["b", "a", "c", "d"])
+        XCTAssertEqual(try self.marker(screen, at: 2.3), slot(1))
+        XCTAssertNil(screen.painter.wake)
+    }
+
+    func testTheMarkerStaysWithTheSelectedTab() throws {
+        let screen = try movable(1)
+        lift(screen, 0, to: item(2))
+        release(screen, item(2))
+        XCTAssertEqual(log(screen), "p0a;p-1;m02;")
+        XCTAssertEqual(try marker(screen, at: 3), slot(0))
+        frame(screen, at: 3)
+        XCTAssertEqual(drawn, slots("bcad"))
+    }
+
+    func testARefusedOrderSettlesBack() throws {
+        let screen = try movable(adopts: false)
+        lift(screen, 0, to: item(2))
+        release(screen, item(2))
+        frame(screen, at: 3)
+        XCTAssertEqual(drawn, slots("abcd"))
+        XCTAssertEqual(try marker(screen, at: 3.5), slot(0))
+        XCTAssertNil(screen.painter.wake)
+    }
+
+    func testAShortHoldOrAFixedOrderSelects() throws {
+        let quick = try movable()
+        press(quick, item(0))
+        frame(quick, at: 0.25)
+        drag(quick, item(2))
+        release(quick, item(2))
+        XCTAssertEqual(log(quick), "p0a;p2;s2d;p-1a;")
+        let fixed = try open()
+        press(fixed, item(0))
+        fixed.frame(size, scale: 2, time: 1)
+        drag(fixed, item(2))
+        release(fixed, item(2))
+        XCTAssertEqual(log(fixed), "p0a;p2;s2d;p-1a;")
+    }
+
+    func testAReorderEndsFarOutsideOrByEscapeWithoutAMove() throws {
+        let hold = TabGroup.holdHand
+        defer { TabGroup.holdHand = hold }
+        var held: [Bool] = []
+        TabGroup.holdHand = { held.append($0) }
+        let far = CGPoint(x: item(2).x, y: 10 + 48 + 21), near = CGPoint(x: far.x, y: far.y - 2)
+        let ends: [(String, (Screen) -> Void)] = [("", { self.release($0, far) }), ("", { _ = $0.takes("escape", modifiers: 0) }), ("m02;", { self.release($0, near) })]
+        for (moves, end) in ends {
+            held = []
+            let screen = try movable()
+            lift(screen, 0, to: item(2))
+            XCTAssertEqual(held, [true])
+            end(screen)
+            XCTAssertEqual(held, [true, false])
+            release(screen, item(2))
+            XCTAssertEqual(log(screen), "p0a;p-1;" + moves)
+            frame(screen, at: 3)
+            XCTAssertEqual(drawn, slots(moves.isEmpty ? "abcd" : "bcad"))
+            XCTAssertEqual(try marker(screen, at: 3), slot(moves.isEmpty ? 0 : 2))
+        }
+        held = []
+        try { lift(try movable(), 0, to: item(2)) }()
+        XCTAssertEqual(held, [true, false])
+    }
+
+    func testATabThatReturnsToItsSlotReportsNoMove() throws {
+        let screen = try movable()
+        lift(screen, 1, to: item(2))
+        drag(screen, item(1))
+        release(screen, item(1))
+        XCTAssertEqual(log(screen), "p1a;p-1;")
+    }
+
+    func testRightToLeftTabsMoveTowardsThePointer() throws {
+        let screen = try movable(rightToLeft: true)
+        lift(screen, 0, to: item(2))
+        release(screen, item(2))
+        XCTAssertEqual(log(screen), "p3a;p-1;m31;")
+        frame(screen, at: 3)
+        XCTAssertEqual(drawn, slots("cbda"))
+    }
+
+    func testReducedMotionReordersWithoutAPlate() throws {
+        try still {
+            let screen = try movable()
+            lift(screen, 0, to: item(2))
+            frame(screen, at: 1)
+            XCTAssertEqual(drawn, slots("bcad"))
+            let marker = try XCTUnwrap(screen.painter.tabs).marker(at: 1)
+            XCTAssertEqual(marker.frame, slot(2))
+            XCTAssertEqual(marker.pill, 1)
+            XCTAssertEqual(marker.plates.map(\.opacity), [0, 0])
+            XCTAssertNil(screen.painter.wake)
+        }
+    }
+
+    private func shot(_ source: String, dark: Bool, _ steps: [Options.Step] = [], onTestClock: Bool = false, then: (Screen) throws -> Void = { _ in }) throws -> Data {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["group": group(1, reorder: true)])
+        if dark { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var options = try Options(["tabs.loom", "--shot", file.path, "--scale", "2"])
+        options.steps = steps
+        if onTestClock { Desktop.draw = { screen.frame(self.size, scale: $0, time: Desktop.ahead) } }
+        defer { Desktop.draw = nil }
+        XCTAssertTrue(try Desktop.run(screen, options))
+        try then(screen)
+        return try Data(contentsOf: file)
+    }
+
+    func testTheMarkerHasTheLookOfTheMac() throws {
+        let tile = "Rect().fill(\"#00c000\").frame(width: 98, height: 20)", bar = Self.bar.replacingOccurrences(of: "Rect().frame(", with: "ZStack { \(tile) }.frame(")
+        XCTAssertNotEqual(bar, Self.bar)
+        func plain(_ marker: String, _ tiles: [(x: Int, scale: Double)]) -> String {
+            let tiles = tiles.map { "\(tile).scale(\($0.scale)).offset(x: \($0.x), y: 24)" }.joined(separator: "\n")
+            return "state group = nil\nZStack(alignment: .topLeading) {\n\(marker)\n\(tiles)\n}.fillWidth().fillHeight()"
+        }
+        func pill(_ frame: CGRect) -> String {
+            "Rect().fill(color(.text, opacity: DARK ? 0.12 : 0.08)).frame(width: \(frame.width), height: \(frame.height)).cornerRadius(\(frame.height / 2), curve: \"continuous\").offset(x: \(frame.minX), y: \(frame.minY))"
+        }
+        func plate(_ frame: CGRect, opacity: Double = 1) -> String {
+            "ZStack { }.frame(width: \(frame.width), height: \(frame.height)).background(color(.card, opacity: 0.85)).cornerRadius(28, curve: \"continuous\").border(color(.text, opacity: 0.1), width: 0.5).shadow(color: .black, radius: 10, x: 0, y: 2, opacity: 0.2, path: false).opacity(\(opacity)).offset(x: \(frame.minX), y: \(frame.minY))"
+        }
+        let marker = slot(1).offsetBy(dx: 20, dy: 10), lifted = marker.insetBy(dx: -8, dy: -8), moved = lifted.offsetBy(dx: 98, dy: 0)
+        let resting = [24, 122, 220, 318], press = Options.Step.mouse(1, item(1).x, 34)
+        let states: [(String, [Options.Step], String)] = [
+            ("rest", [], plain(pill(marker), resting.map { ($0, 1) })),
+            ("pressed", [press, .wait(1)], plain(pill(lifted) + "\n" + plate(lifted), resting.map { ($0, $0 == 122 ? 1.15 : 1) })),
+            ("moving", [press, .wait(1), .mouse(3, item(2).x, 34), .wait(1)], plain(plate(moved), [(24, 1), (122, 1), (318, 1), (220, 1)])),
+        ]
+        for dark in [false, true] {
+            var shots: Set<Data> = []
+            for (name, steps, twin) in states {
+                let shown = try shot(bar, dark: dark, steps)
+                XCTAssertEqual(shown, try shot(twin.replacingOccurrences(of: "DARK", with: "\(dark)"), dark: dark), "\(name) \(dark)")
+                shots.insert(shown)
+            }
+            XCTAssertEqual(shots.count, 3)
+        }
+        var twin = ""
+        let landing = try shot(bar, dark: false, [press, .wait(1), .mouse(3, item(1).x + 5, 34), .wait(1), .mouse(2, item(1).x + 5, 34), .wait(0.1)], onTestClock: true) { screen in
+            let now = Desktop.ahead, tabs = try XCTUnwrap(screen.painter.tabs), marker = tabs.marker(at: now), window = marker.plates.map { $0.frame.offsetBy(dx: 20, dy: 10) }
+            let shown = try ["a", "c", "d", "b"].map { tab in
+                let e = try XCTUnwrap(screen.element(withId: "tabs.item." + tab)), pose = tabs.pose(of: e, at: now)?.pose ?? TabGroupPoses.Pose()
+                return "\(tile).scale(\(pose.scale)).offset(x: \(e.frame.minX + 20 + pose.offset), y: 24)"
+            }
+            XCTAssertEqual(marker.pill, 1 - marker.plates[1].opacity, accuracy: 0.001)
+            XCTAssertEqual(marker.plates[1].opacity, 0.35, accuracy: 0.25)
+            twin = "state group = nil\nZStack(alignment: .topLeading) {\n" + pill(window[0]).replacingOccurrences(of: "DARK ? 0.12 : 0.08", with: "\(0.08 * marker.pill)") + "\n" + plate(window[1], opacity: marker.plates[1].opacity) + "\n" + shown.joined(separator: "\n") + "\n}.fillWidth().fillHeight()"
+        }
+        XCTAssertEqual(landing, try shot(twin, dark: false))
+        for container in ["", ".id(\"tabs.items\").margin(leading: 6)"] {
+            let other = bar.replacingOccurrences(of: ".id(\"tabs.items\")", with: container)
+            XCTAssertNotEqual(other, bar)
+            XCTAssertEqual(try shot(other, dark: false), try shot(bar, dark: false), container)
+        }
+    }
+
+    func testTheMarkerGoesAlongOnceWhenAnUpdateMovesTheBar() throws {
+        let glide = "state far = false\non glide() { withAnimation(1) { far = true } }\n", place = "margin(leading: far ? 60 : 20, top: 10)", tile = "Rect().fill(\"#00c000\").frame(width: 98, height: 20)"
+        let bar = glide + Self.bar.replacingOccurrences(of: "Rect().frame(", with: "ZStack { \(tile) }.frame(").replacingOccurrences(of: "margin(leading: 20, top: 10)", with: place)
+        let twin = glide + """
+        state group = nil
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Rect().fill(color(.text, opacity: 0.08)).frame(width: 98, height: 40).cornerRadius(20, curve: "continuous").offset(x: 102, y: 4)
+                for i in range(4) { \(tile).margin(leading: 4 + i * 98, top: 14) }
+            }.frame(width: 400, height: 48).\(place)
+        }.fillWidth().fillHeight()
+        """
+        var shots: Set<Data> = []
+        for steps in [[], [Options.Step.handle("glide", []), .wait(0.4)], [.handle("glide", []), .wait(2)]] {
+            let shown = try shot(bar, dark: false, steps, onTestClock: true)
+            XCTAssertEqual(shown, try shot(twin, dark: false, steps, onTestClock: true))
+            shots.insert(shown)
+        }
+        XCTAssertEqual(shots.count, 3)
+    }
+
+    func testCopiesOfABarShareItsOneMarker() throws {
+        func copied(_ source: String) throws -> (Data, Data) {
+            let group = ".id(\"tabs\").frame(width: 400, height: 48)", copies = source.replacingOccurrences(of: group, with: group + ".replicate(count: 2, y: 40)")
+            XCTAssertNotEqual(copies, source)
+            return (try shot(copies, dark: false), try shot(source, dark: false))
+        }
+        let (bars, bar) = try copied(Self.bar.replacingOccurrences(of: ".id(\"tabs.items\")", with: ""))
+        XCTAssertEqual(bars, bar)
+        let (lists, list) = try copied(Self.bar)
+        XCTAssertNotEqual(lists, list)
     }
 
     func testAScreenReaderSeesTheTabsAndPressesTheirOwnHandlers() throws {

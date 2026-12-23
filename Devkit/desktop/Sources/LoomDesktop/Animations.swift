@@ -150,6 +150,8 @@ struct Track<Value: Blended> {
     }
 
     var running: Bool { start != nil }
+
+    func moves(at time: Double) -> Bool { start.map { time - $0.time < $0.curve.delay + $0.curve.duration } ?? false }
 }
 
 extension Track where Value == CGPoint {

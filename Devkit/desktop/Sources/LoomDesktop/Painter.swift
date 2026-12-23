@@ -347,6 +347,7 @@ final class Painter {
         }
         defer {
             for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas, slid: animations.scrolled.slide.y), visible) }
+            if let tab = tabs?.pickup, tab.layoutParent === e { draw(tab, look(tab), canvas, visible, raised: true) }
         }
         guard usesBlend, e.children.contains(where: { look($0).cuts }) else {
             for (child, look) in shownChildren(e) { draw(child, look, canvas, visible) }
@@ -387,7 +388,7 @@ final class Painter {
     private var blurDepth = 0
     private var maskOwner: Element?
 
-    func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
+    func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         let canvas = shaken(e, canvas)
@@ -400,6 +401,7 @@ final class Painter {
             if (look.clips || leaf) && !c.t.area(bounds).touches(visible, within: 60) { return }
             return paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
         }
+        if !raised, let tabs, tabs.pickup === e { return }
         if let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
         let shown = animated(e), swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time)
         if tab?.moves == true { again(1.0 / 60) }

@@ -1102,8 +1102,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func finishReorder() {
         guard painter.reorder?.drag.isLanding == true else { return _ = cancelReorder() }
         landRow()
-        _ = session.layout(in: size)
+        layOut()
     }
+
+    func layOut() { _ = session.layout(in: size) }
 
     private func checkReorder() {
         guard let reorder = painter.reorder else { return }
