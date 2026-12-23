@@ -73,6 +73,19 @@ final class Character3DTests: XCTestCase {
         XCTAssertEqual(p.query("g3d.grounded", [.string("floor")]), .null)
     }
 
+    func testCharacterRidesARisingPlatform() throws {
+        let p = try make("""
+        import g3d
+        Scene3D {
+            Mesh(.box).size([3, 0.2, 3]).position([0, 0.1, 0]).body3d(.kinematic, velocity: [0, 1, 0]).id("lift")
+            Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 1.2, 0]).body3d(.character).id("rider")
+        }.frame(height: 300)
+        """)
+        run(p, 2)
+        XCTAssertEqual(pos(p, "rider").y - pos(p, "lift").y, 1.02, accuracy: 0.05)
+        XCTAssertEqual(p.query("g3d.grounded", [.string("rider")]), .bool(true))
+    }
+
     func testCharacterWithLayerJumpsFromStanding() throws {
         let p = try make("""
         import g3d
