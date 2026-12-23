@@ -29,6 +29,8 @@ final class Painter {
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
+    weak var leftPress: Element?
+    var fades = PressFades()
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     let swipes: RowSwipes
@@ -60,6 +62,7 @@ final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
         presses.removeSettled(at: time)
+        fades.update(pressed: pressLook, at: time)
         animations.begin(at: time, size: size)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
@@ -173,7 +176,7 @@ final class Painter {
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
         var beside = c
-        if pressed === e, PressScales.dims(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
+        dim(e, &c)
         guard c.alpha > 0.001 else { return }
         let frame = shown?.frame ?? e.frame
         if shown != nil || swipe != nil || look.moves(e) {
@@ -292,7 +295,7 @@ final class Painter {
 
     private func fill(_ e: Element) -> Tone {
         let s = e.style
-        if s.pathData.isEmpty, pressed === e, let press = s.pressColor { return Tone(color: press, ink: palette.ink(press, "highlight"), state: true) }
+        if s.pathData.isEmpty, pressLook === e, let press = s.pressColor { return Tone(color: press, ink: palette.ink(press, "highlight"), state: true) }
         if s.pathData.isEmpty, let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
         switch e.kind {
         case .circle, .rect: return Tone(color: s.background ?? s.foreground, ink: palette.ink(s.background ?? s.foreground))
@@ -594,7 +597,7 @@ final class Painter {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
-            if pressed != nil, below(pressed, e) {
+            if pressLook != nil, below(pressLook, e) {
                 if !s.pressImage.isEmpty { name = s.pressImage }
                 tint = palette.ink(s.pressTint) ?? tint
             } else if let target = target(e), let hovered, below(target, hovered) {

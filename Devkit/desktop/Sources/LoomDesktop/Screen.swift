@@ -581,6 +581,11 @@ final class Screen: LoomRuntimeDelegate {
         if let e = painter.presses.target {
             if held { painter.presses.track(inside: hit(p, { $0 === e }) != nil, at: clock.now) } else { painter.presses.end(at: clock.now) }
         }
+        if !held {
+            painter.pressed = nil
+        } else if let e = painter.pressed {
+            painter.leftPress = hit(p) { $0 === e } == nil ? e : nil
+        }
         hover(p)
     }
 
@@ -739,6 +744,7 @@ final class Screen: LoomRuntimeDelegate {
         hoveredChild = nil
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
+        painter.leftPress = painter.pressed
         painter.swipes.lift(cancelled: true)
         hover(nil)
     }
@@ -782,6 +788,7 @@ final class Screen: LoomRuntimeDelegate {
         #endif
         cancelLongPress()
         buttonPressCancelled = false
+        (painter.pressed, painter.leftPress) = (nil, nil)
         painter.presses.end(at: clock.now)
         release(at: pressedPoint)
         pressedPoint = p

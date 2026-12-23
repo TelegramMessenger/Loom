@@ -21,6 +21,7 @@ final class PressDimmingTests: XCTestCase {
             return true
         }
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 0)
         screen.frame(size, scale: 1, time: 1)
         return try XCTUnwrap(alphas.last)
     }
