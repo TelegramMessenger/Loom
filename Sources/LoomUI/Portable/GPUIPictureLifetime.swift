@@ -64,7 +64,8 @@ struct GPUIPictureLifetime {
     static let loopBytes = 16 << 20
     static let loopFrames: UInt64 = 600
     static let loopSweep: UInt64 = 16
-    static let preparedFrames: UInt64 = 120
+    static let preparedBytes = 16 << 20
+    static let preparedFrames: UInt64 = 32
 
     private(set) var loopedBytes = 0
 
@@ -99,6 +100,18 @@ struct GPUIPictureLifetime {
 
     static func endsLoop(_ picture: GPUIPictureUse, at frame: UInt64, isAlive: Bool) -> Bool {
         frame - picture.lastFrame >= loopFrames || !isAlive && !picture.named
+    }
+
+    static func preparedSurplus<Key>(_ entries: [(key: Key, bytes: Int, lastFrame: UInt64)], extraBytes: Int = 0) -> [Key] {
+        var bytes = entries.reduce(extraBytes) { $0 + $1.bytes }
+        guard bytes > preparedBytes else { return [] }
+        var oldest: [Key] = []
+        for entry in entries.sorted(by: { $0.lastFrame < $1.lastFrame }) {
+            oldest.append(entry.key)
+            bytes -= entry.bytes
+            if bytes <= preparedBytes { break }
+        }
+        return oldest
     }
 
     static func sweepsPrepared(at frame: UInt64) -> Bool { frame % (preparedFrames / 4) == 0 }

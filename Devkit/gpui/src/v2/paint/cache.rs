@@ -245,30 +245,50 @@ impl Cache {
         self.make_room(0, self.frame);
     }
 
-    fn make_room(&mut self, bytes: usize, before: u64) {
-        let budget = self.pool_budget();
-        while self.pool_bytes + bytes > budget {
-            let Some(size) = self
-                .pool
-                .iter()
-                .filter_map(|(&size, textures)| {
-                    let (_, returned) = textures.first()?;
-                    (*returned < before)
-                        .then_some((*returned, std::cmp::Reverse(texture_bytes(size)), size))
-                })
-                .min()
-                .map(|(_, _, size)| size)
-            else {
-                break;
-            };
-            if let Some(textures) = self.pool.get_mut(&size) {
-                textures.remove(0);
-                if textures.is_empty() {
-                    self.pool.remove(&size);
-                }
+    fn evict_oldest_pool_entry(&mut self, max_frame: Option<u64>) -> bool {
+        let Some(size) = crate::budget::oldest_pool_target(
+            self.pool.iter().map(|(size, textures)| (size, textures.as_slice())),
+            max_frame,
+        ) else {
+            return false;
+        };
+        let bytes = texture_bytes(size);
+        if let Some(textures) = self.pool.get_mut(&size) {
+            textures.remove(0);
+            if textures.is_empty() {
+                self.pool.remove(&size);
             }
-            self.pool_bytes = self.pool_bytes.saturating_sub(texture_bytes(size));
         }
+        self.pool_bytes = self.pool_bytes.saturating_sub(bytes);
+        true
+    }
+
+    fn reclaimable_pool_bytes(&self, before: u64) -> usize {
+        self.pool
+            .iter()
+            .map(|(&entry_size, textures)| {
+                textures
+                    .iter()
+                    .take_while(|(_, returned)| *returned < before)
+                    .count()
+                    * texture_bytes(entry_size)
+            })
+            .sum()
+    }
+
+    fn make_room(&mut self, bytes: usize, before: u64) {
+        let max_frame = if before == u64::MAX {
+            None
+        } else {
+            let Some(limit) = before.checked_sub(1) else {
+                return;
+            };
+            Some(limit)
+        };
+        let budget = self.pool_budget();
+        while self.pool_bytes.saturating_add(bytes) > budget
+            && self.evict_oldest_pool_entry(max_frame)
+        {}
     }
 
     pub(in crate::v2) fn begin(&mut self, reset: bool) {
@@ -471,12 +491,19 @@ impl Cache {
 
     fn return_target(&mut self, size: (u32, u32), texture: Option<GpuTexture>, drawn: bool) {
         let bytes = texture_bytes(size);
-        let mut budget = self.pool_budget();
-        if drawn {
-            self.make_room(bytes, self.frame);
-            budget *= 2;
+        let budget = self.pool_budget();
+        let cap = if drawn { budget.saturating_mul(2) } else { budget };
+        if bytes > cap {
+            return;
         }
-        if self.pool_bytes + bytes <= budget {
+        if self.pool_bytes.saturating_add(bytes) > budget {
+            let needed = self.pool_bytes.saturating_add(bytes).saturating_sub(cap);
+            if needed > 0 && self.reclaimable_pool_bytes(self.frame) < needed {
+                return;
+            }
+            self.make_room(bytes, self.frame);
+        }
+        if self.pool_bytes.saturating_add(bytes) <= cap {
             self.pool_bytes += bytes;
             crate::budget::return_target(self.pool.entry(size).or_default(), texture, self.frame);
         }
@@ -762,9 +789,61 @@ impl Cache {
             usage: FrameUse::new(has_gradient),
         };
         let bytes = Self::layer_size(&layer);
-        if self.layer_bytes + bytes > self.layer_budget() {
+        let budget = self.layer_budget();
+        if bytes > budget {
             self.transient.push(layer);
             return;
+        }
+        let replacing = self.layers.get(key.as_slice()).map_or(0, Self::layer_size);
+        let needed = self
+            .layer_bytes
+            .saturating_sub(replacing)
+            .saturating_add(bytes)
+            .saturating_sub(budget);
+        if needed > 0 {
+            let reclaimable: usize = self
+                .layers
+                .iter()
+                .filter(|(candidate, entry)| {
+                    !entry.usage.used && candidate.as_slice() != key.as_slice()
+                })
+                .map(|(_, entry)| Self::layer_size(entry))
+                .sum();
+            if reclaimable < needed {
+                self.transient.push(layer);
+                return;
+            }
+            while self
+                .layer_bytes
+                .saturating_sub(replacing)
+                .saturating_add(bytes)
+                > budget
+            {
+                let Some(victim) = self
+                    .layers
+                    .iter()
+                    .filter(|(candidate, entry)| {
+                        !entry.usage.used && candidate.as_slice() != key.as_slice()
+                    })
+                    .min_by_key(|(_, entry)| {
+                        (entry.first, std::cmp::Reverse(Self::layer_size(entry)))
+                    })
+                    .map(|(candidate, _)| candidate.clone())
+                else {
+                    self.transient.push(layer);
+                    return;
+                };
+                if let Some(evicted) = self.layers.remove(victim.as_slice()) {
+                    self.layer_bytes -= Self::layer_size(&evicted);
+                    let frame = self.frame;
+                    let in_use = |known: &SizedTarget| {
+                        known.target == evicted.size && known.last == frame
+                    };
+                    if !evicted.rounded || self.sized.iter().any(in_use) {
+                        self.transient.push(evicted);
+                    }
+                }
+            }
         }
         self.layer_bytes += bytes;
         if let Some(old) = self.layers.insert(key, layer) {
@@ -1224,5 +1303,82 @@ mod tests {
         assert_eq!(cache.layer_budget(), crate::budget::MIN_LAYER_BUDGET);
         assert_eq!(cache.pool_budget(), crate::budget::MIN_POOL_BUDGET);
         assert_eq!(cache.pool_bytes, 3 * full_bytes);
+    }
+
+    #[test]
+    fn return_target_evicts_older_frames_before_dropping_active_target() {
+        let mut cache = Cache::default();
+        cache.set_viewport(1520, 2720);
+        let full = (PAGE, PAGE);
+        let medium = (PAGE, 1024);
+        let short = (PAGE, crate::budget::SHORT_PAGE_HEIGHT);
+        let full_bytes = texture_bytes(full);
+        let medium_bytes = texture_bytes(medium);
+        let short_bytes = texture_bytes(short);
+
+        cache.frame = 1;
+        cache.return_target(short, None, false);
+        cache.frame = 2;
+        cache.return_target(full, None, false);
+        cache.frame = 3;
+        cache.return_target(full, None, false);
+        cache.frame = 4;
+        cache.return_target(medium, None, false);
+        assert_eq!(cache.pool_bytes, short_bytes + 2 * full_bytes + medium_bytes);
+
+        cache.frame = 5;
+        cache.return_target(full, None, false);
+        assert!(!cache.pool.contains_key(&short));
+        assert_eq!(
+            cache.pool.get(&full).unwrap().iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            [3, 5]
+        );
+        assert_eq!(
+            cache.pool.get(&medium).unwrap().iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            [4]
+        );
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + medium_bytes);
+
+        cache.return_target(medium, None, false);
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + 2 * medium_bytes);
+
+        cache.return_target(full, None, false);
+        assert_eq!(
+            cache.pool.get(&full).unwrap().iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            [5, 5]
+        );
+        assert_eq!(
+            cache.pool.get(&medium).unwrap().iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            [4, 5]
+        );
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + 2 * medium_bytes);
+
+        cache.return_target(full, None, false);
+        assert_eq!(
+            cache.pool.get(&medium).unwrap().iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            [4, 5]
+        );
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + 2 * medium_bytes);
+
+        cache.return_target(medium, None, false);
+        assert_eq!(
+            cache.pool.get(&medium).unwrap().iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            [5, 5]
+        );
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + 2 * medium_bytes);
+
+        cache.return_target(short, None, false);
+        assert!(!cache.pool.contains_key(&short));
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + 2 * medium_bytes);
+
+        cache.return_target((PAGE * 2, PAGE * 2), None, false);
+        assert_eq!(cache.pool_bytes, 2 * full_bytes + 2 * medium_bytes);
+
+        cache.return_target(full, None, true);
+        assert_eq!(cache.pool_bytes, 3 * full_bytes + 2 * medium_bytes);
+
+        cache.frame = 6;
+        cache.return_target((PAGE * 3, PAGE * 3), None, true);
+        assert_eq!(cache.pool_bytes, 3 * full_bytes + 2 * medium_bytes);
     }
 }

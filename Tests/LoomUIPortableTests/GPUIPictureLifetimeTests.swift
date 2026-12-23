@@ -107,13 +107,28 @@ final class GPUIPictureLifetimeTests: XCTestCase {
         XCTAssertEqual((1...48).filter { Lifetime.sweepsLoops(at: $0) }, [16, 32, 48])
     }
 
-    func testPicturesPreparedInVainAreReleasedWithin150Frames() {
-        XCTAssertFalse(Lifetime.endsPrepared(since: 10, at: 129))
-        XCTAssertTrue(Lifetime.endsPrepared(since: 10, at: 130))
-        XCTAssertEqual((1...120).filter { Lifetime.sweepsPrepared(at: $0) }, [30, 60, 90, 120])
-        for prepared in UInt64(1)...60 {
-            let released = (prepared...400).first { Lifetime.sweepsPrepared(at: $0) && Lifetime.endsPrepared(since: prepared, at: $0) }
-            XCTAssertLessThan((released ?? 400) - prepared, 150)
+    func testTheOldestPreparedPicturesLeaveUntilTheRestFits() {
+        func surplus(_ frames: [UInt64], _ bytes: Int, extraBytes: Int = 0) -> [Int] {
+            Lifetime.preparedSurplus(frames.enumerated().map { (key: $0.offset, bytes: bytes, lastFrame: $0.element) }, extraBytes: extraBytes)
+        }
+        XCTAssertEqual(surplus([9, 5, 7, 6], 4 * megabyte), [])
+        XCTAssertEqual(surplus([9, 5, 7, 6, 8], 4 * megabyte), [1])
+        XCTAssertEqual(surplus([9, 5, 7, 6, 8, 4], 4 * megabyte), [5, 1])
+        XCTAssertEqual(surplus([9, 5, 7, 6], 4 * megabyte, extraBytes: 4 * megabyte), [1])
+        XCTAssertEqual(surplus([9, 5, 7, 6], 4 * megabyte, extraBytes: 8 * megabyte), [1, 3])
+        XCTAssertEqual(surplus([3, 2, 1], 17 * megabyte), [2, 1, 0])
+        XCTAssertEqual(surplus([], 4 * megabyte), [])
+        XCTAssertEqual(surplus([], 20 * megabyte), [])
+        XCTAssertEqual(Lifetime.preparedBytes, 16 * megabyte)
+    }
+
+    func testPicturesPreparedInVainAreReleasedWithin40Frames() {
+        XCTAssertFalse(Lifetime.endsPrepared(since: 10, at: 41))
+        XCTAssertTrue(Lifetime.endsPrepared(since: 10, at: 42))
+        XCTAssertEqual((1...32).filter { Lifetime.sweepsPrepared(at: $0) }, [8, 16, 24, 32])
+        for prepared in UInt64(1)...32 {
+            let released = (prepared...100).first { Lifetime.sweepsPrepared(at: $0) && Lifetime.endsPrepared(since: prepared, at: $0) }
+            XCTAssertLessThan((released ?? 100) - prepared, 40)
         }
     }
 }

@@ -190,6 +190,21 @@ pub fn oversized_scratch_bytes(allocated: u32, padded_height: u32) -> usize {
     }
 }
 
+pub(crate) fn oldest_pool_target<'a, T: 'a>(
+    pool: impl Iterator<Item = (&'a (u32, u32), &'a [(Option<T>, u64)])>,
+    max_frame: Option<u64>,
+) -> Option<(u32, u32)> {
+    pool.filter_map(|(&size, textures)| {
+        let first = textures.first()?;
+        if max_frame.is_some_and(|limit| first.1 > limit) {
+            return None;
+        }
+        Some((first.1, std::cmp::Reverse(pixmap_bytes(size.0, size.1)), size))
+    })
+    .min()
+    .map(|(_, _, size)| size)
+}
+
 pub fn pixmap_bytes(width: u32, height: u32) -> usize {
     width as usize * height as usize * 4
 }
@@ -474,5 +489,30 @@ mod tests {
         let five_k = pixmap_bytes(5120, 2880);
         assert!(layer_budget(5120, 2880) >= 3 * five_k);
         assert!(pool_budget(5120, 2880) >= 2 * five_k);
+    }
+
+    #[test]
+    fn oldest_pool_target_orders_by_frame_then_largest_size_and_respects_limit() {
+        let empty: Vec<((u32, u32), Vec<(Option<u8>, u64)>)> = Vec::new();
+        assert_eq!(oldest_pool_target(empty.iter().map(|(k, v)| (k, v.as_slice())), None), None);
+
+        let entries: Vec<((u32, u32), Vec<(Option<u8>, u64)>)> = vec![
+            ((PAGE, 256), vec![(None, 2), (None, 5)]),
+            ((PAGE, 1024), vec![(None, 2)]),
+            ((PAGE, PAGE), vec![(None, 4)]),
+            ((PAGE, 512), vec![]),
+        ];
+        let iter = || entries.iter().map(|(k, v)| (k, v.as_slice()));
+        assert_eq!(oldest_pool_target(iter(), None), Some((PAGE, 1024)));
+        assert_eq!(oldest_pool_target(iter(), Some(1)), None);
+        assert_eq!(oldest_pool_target(iter(), Some(2)), Some((PAGE, 1024)));
+        assert_eq!(oldest_pool_target(iter(), Some(4)), Some((PAGE, 1024)));
+
+        let newer: Vec<((u32, u32), Vec<(Option<u8>, u64)>)> = vec![
+            ((PAGE, PAGE), vec![(None, 5)]),
+            ((PAGE, 512), vec![(None, 5)]),
+        ];
+        assert_eq!(oldest_pool_target(newer.iter().map(|(k, v)| (k, v.as_slice())), Some(4)), None);
+        assert_eq!(oldest_pool_target(newer.iter().map(|(k, v)| (k, v.as_slice())), None), Some((PAGE, PAGE)));
     }
 }

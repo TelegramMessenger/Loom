@@ -155,6 +155,7 @@ final class GPUIMirrorResources {
     static let loopBytes = GPUIPictureLifetime.loopBytes
     static let loopFrames = GPUIPictureLifetime.loopFrames
     static let loopSweep = GPUIPictureLifetime.loopSweep
+    static let preparedBytes = GPUIPictureLifetime.preparedBytes
     static let quickFrames: UInt64 = 16
     static let spareGlyphs = 2048
     static let batchPixels = 16_384
@@ -363,7 +364,10 @@ final class GPUIMirrorResources {
     @discardableResult
     func prepare(_ image: CGImage, replacing old: GPUIResource? = nil) -> GPUIResource? {
         let key = Key.of(image)
-        if let conversion = prepared[key] { return conversion.entry.resource }
+        if let conversion = prepared[key] {
+            conversion.entry.lastFrame = frame
+            return conversion.entry.resource
+        }
         if let entry = old.flatMap(installed), let last = entry.preparedAs {
             prepared[last] = nil
             remove(entry)
@@ -372,6 +376,15 @@ final class GPUIMirrorResources {
         entry.preparedAs = key
         let conversion = Conversion(entry: entry, image: image)
         prepared[key] = conversion
+        let existing = prepared.compactMap { candidate, conversion -> (key: Key, bytes: Int, lastFrame: UInt64)? in
+            guard candidate != key else { return nil }
+            return (key: candidate, bytes: conversion.entry.bytes, lastFrame: conversion.entry.lastFrame)
+        }
+        for evicted in GPUIPictureLifetime.preparedSurplus(existing, extraBytes: entry.bytes) {
+            if let dropped = prepared.removeValue(forKey: evicted) {
+                remove(dropped.entry)
+            }
+        }
         ahead.add(conversion)
         if ahead.isFull { startAhead() }
         return entry.resource
