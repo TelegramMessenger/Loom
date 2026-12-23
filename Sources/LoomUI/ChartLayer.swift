@@ -54,10 +54,7 @@ final class ChartLayer: LoomLayer {
     private var leftTickLayers: [CALayer] = []
     private var rightTickLayers: [CALayer] = []
     private var xTickLayers: [CALayer] = []
-    private var xTickIndices: [Int] = []
-    private var xTickImages: [Int: (image: CGImage, size: CGSize)] = [:]
-    private var xTickStyle: XTickStyle?
-    private var lastYAxisKey: YAxisKey?
+    private var axes = ChartAxesState<CGColorSpace, (image: CGImage, size: CGSize)>()
     private let plotLayer = CALayer()
     private var seriesShapes: [CAShapeLayer] = []
     private var areaGradients: [CAGradientLayer] = []
@@ -79,38 +76,9 @@ final class ChartLayer: LoomLayer {
         ChartPlotViewport(range: effectiveRange, left: motion.left, right: motion.right, leftTicks: leftTicks, rightTicks: rightTicks)
     }
     private var lastPlotKey: ChartPlotKey?
-    private var lastAxesKey: AxesKey?
     private var lastTooltipKey: TooltipKey?
     private(set) var plotRedraws = 0
-    private(set) var axesRedraws = 0
-
-    private struct AxesKey: Equatable {
-        let plotRect: CGRect
-        let range: ClosedRange<Double>
-        let style: XTickStyle
-    }
-
-    private struct XTickStyle: Equatable {
-        let format: ChartXFormat
-        let themeIdentity: Int
-        let space: CGColorSpace
-        let scale: CGFloat
-    }
-
-    private struct YAxisKey: Equatable {
-        let plotRect: CGRect
-        let left: ClosedRange<Double>
-        let right: ClosedRange<Double>?
-        let leftTicks: [ChartYTick]
-        let rightTicks: [ChartYTick]
-        let type: ChartType
-        let dualAxis: Bool
-        let leftVisible: Bool
-        let themeIdentity: Int
-        let space: CGColorSpace
-        let scale: CGFloat
-        let currency: String
-    }
+    var axesRedraws: Int { axes.redraws }
 
     override func commonInit() {
         super.commonInit()
@@ -171,10 +139,9 @@ final class ChartLayer: LoomLayer {
         invalidatePlot()
         plotGeometry = ChartPlotGeometry()
         lastPlotKey = nil
-        invalidateAxes()
+        axes = ChartAxesState()
         lastTooltipKey = nil
         plotRedraws = 0
-        axesRedraws = 0
         for s in seriesShapes { s.removeFromSuperlayer() }
         seriesShapes.removeAll()
         for gradient in areaGradients { gradient.removeFromSuperlayer() }
@@ -233,7 +200,7 @@ final class ChartLayer: LoomLayer {
             pieZoom = nil
             clearHover()
             lastTooltipKey = nil
-            invalidateAxes()
+            axes.invalidate()
             lastPlotKey = nil
             invalidatePlot()
             plotGeometry = ChartPlotGeometry()
@@ -295,18 +262,10 @@ final class ChartLayer: LoomLayer {
         }
         let pr = plotRect()
         if effectiveType == .pie {
-            let center = CGPoint(x: pr.width * 0.5, y: pr.height * 0.5)
-            let radius = min(pr.width, pr.height) / 2
-            let local = CGPoint(x: point.x - pr.minX, y: point.y - pr.minY)
-            let slice = ChartMath.hitTestPie(point: local, center: center, radius: radius, slices: cachedPieSlices)
-            if slice != hoveredPieSlice {
-                hoveredPieSlice = slice
+            if let hover = ChartPieHoverPolicy.change(at: point, plotRect: pr, slices: cachedPieSlices, current: hoveredPieSlice) {
+                hoveredPieSlice = hover.slice
                 hoveredIndex = nil
-                if options.animated && !ChartLayer.reduceMotion() {
-                    startTicking()
-                } else {
-                    motion.snapPie(to: ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: slice))
-                }
+                updatePieMotion(hover)
                 renderPlotAndOverlay(plotRect: pr)
             }
             return
@@ -330,6 +289,14 @@ final class ChartLayer: LoomLayer {
         }
     }
 
+    private func updatePieMotion(_ hover: ChartMotion.PieHover) {
+        if ChartPieHoverPolicy.shouldTick(animated: options.animated, reduceMotion: ChartLayer.reduceMotion()) {
+            startTicking()
+        } else {
+            motion.snapPie(to: hover)
+        }
+    }
+
     private func clearHover() {
         let hadHover = hoveredIndex != nil || hoveredPieSlice != nil
         hoveredIndex = nil
@@ -343,11 +310,9 @@ final class ChartLayer: LoomLayer {
         lastTooltipKey = nil
         CATransaction.commit()
         let pr = plotRect()
-        if effectiveType == .bars || effectiveType == .stackedBars || effectiveType == .pie {
-            if effectiveType == .pie && options.animated && !ChartLayer.reduceMotion() {
-                startTicking()
-            } else if effectiveType == .pie {
-                motion.snapPie(to: ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
+        if ChartHoverClearPolicy.redrawPlot(effectiveType) {
+            if effectiveType == .pie {
+                updatePieMotion(ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
             }
             renderPlot(plotRect: pr)
         }
@@ -432,12 +397,14 @@ final class ChartLayer: LoomLayer {
         }
         motion.aimScales(left: scales.left.range, right: scales.right?.range)
 
-        if !animate || !hasRenderedOnce {
+        switch ChartMotionTickPolicy.sync(animate: animate, hasRenderedOnce: hasRenderedOnce,
+                                          isMoving: motion.isMoving(toward: targetRange, pie: pieHover)) {
+        case .settle:
             motion.settle()
             stopTicking()
-        } else if motion.isMoving(toward: targetRange, pie: pieHover) {
+        case .startTicking:
             startTicking()
-        } else {
+        case .snap:
             snapAnimations()
         }
     }
@@ -467,8 +434,8 @@ final class ChartLayer: LoomLayer {
     func stepAnimation(now: CFTimeInterval) {
         let elapsed = now - lastFrameTime
         lastFrameTime = now
-        motion.advance(by: elapsed, toward: targetRange, pie: pieHover)
-        if !motion.isMoving(toward: targetRange, pie: pieHover) { stopTicking() }
+        let shouldStop = ChartMotionTickPolicy.step(&motion, elapsed: elapsed, toward: targetRange, pie: pieHover)
+        if shouldStop { stopTicking() }
         renderNow()
     }
 
@@ -637,56 +604,32 @@ final class ChartLayer: LoomLayer {
         return (button, label)
     }
 
-    private func invalidateAxes() {
-        lastAxesKey = nil
-        lastYAxisKey = nil
-        xTickImages.removeAll(keepingCapacity: true)
-    }
-
     private func renderAxes(plotRect pr: CGRect, viewport: ChartPlotViewport) {
-        let type = effectiveType
-        if type == .pie {
-            guard lastAxesKey != nil || lastYAxisKey != nil else { return }
-            invalidateAxes()
+        let scale = max(1, contentsScale)
+        switch axes.update(data: data, type: effectiveType, options: options, visible: visibleMask, viewport: viewport,
+                           plotRect: pr, themeIdentity: theme.identity, space: rasterSpace, scale: scale) {
+        case .none:
+            return
+        case .hide:
             baselineLayer.isHidden = true
             for layers in [gridLayers, leftTickLayers, rightTickLayers, xTickLayers] {
                 for layer in layers { layer.isHidden = true }
             }
-            return
+        case let .draw(vertical, labelFormat):
+            if let vertical { updateYAxis(vertical) }
+            if let labelFormat { updateXAxis(plotRect: pr, range: viewport.range, format: labelFormat, scale: scale) }
         }
+    }
 
-        let scale = max(1, contentsScale)
-        let format = ChartMath.resolvedXFormat(options.xFormat, x: data.x, stepInterval: data.stepInterval)
-        let style = XTickStyle(format: format, themeIdentity: theme.identity, space: rasterSpace, scale: scale)
-        if style != xTickStyle {
-            xTickStyle = style
-            xTickImages.removeAll(keepingCapacity: true)
-        }
-        let xKey = AxesKey(plotRect: pr, range: viewport.range, style: style)
-        let yKey = YAxisKey(plotRect: pr, left: viewport.left, right: viewport.right, leftTicks: viewport.leftTicks,
-                           rightTicks: viewport.rightTicks, type: type, dualAxis: options.dualAxis,
-                           leftVisible: visibleMask.first ?? true, themeIdentity: theme.identity, space: rasterSpace, scale: scale, currency: options.currency)
-        guard xKey != lastAxesKey || yKey != lastYAxisKey else { return }
-        axesRedraws += 1
-        if yKey != lastYAxisKey {
-            lastYAxisKey = yKey
-            updateYAxis(yKey)
-        }
-        guard xKey != lastAxesKey else { return }
-        lastAxesKey = xKey
-
-        ChartMath.horizontalTickIndices(x: data.x, plotWidth: pr.width, sideInset: pr.minX, format: format,
-                                        stepInterval: data.stepInterval, range: viewport.range, type: type, into: &xTickIndices)
-
-        ensurePool(&xTickLayers, count: xTickIndices.count, parent: axesLayer)
+    private func updateXAxis(plotRect pr: CGRect, range: ClosedRange<Double>, format: ChartXFormat, scale: CGFloat) {
+        ensurePool(&xTickLayers, count: axes.ticks.count, parent: axesLayer)
         var usedCount = 0
-        for index in xTickIndices {
+        for index in axes.ticks {
             let value = data.x[index]
-            let image = xTickImages[index] ?? ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular,
-                                                                 color: palette.secondary, scale: scale, space: rasterSpace)
+            let image = axes.label(at: index) ?? ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular,
+                                                                      color: palette.secondary, scale: scale, space: rasterSpace)
             guard let image else { continue }
-            if xTickImages.count >= 128 { xTickImages.removeAll(keepingCapacity: true) }
-            xTickImages[index] = image
+            axes.keep(image, at: index)
             let layer = xTickLayers[usedCount]
             layer.isHidden = false
             layer.contents = image.image
@@ -695,7 +638,7 @@ final class ChartLayer: LoomLayer {
                 value: value,
                 plotXMin: plotXMin,
                 xMax: data.xMax,
-                visibleRange: viewport.range,
+                visibleRange: range,
                 plotRect: pr,
                 labelSize: image.size
             )
@@ -704,7 +647,7 @@ final class ChartLayer: LoomLayer {
         for i in usedCount..<xTickLayers.count { xTickLayers[i].isHidden = true }
     }
 
-    private func updateYAxis(_ axis: YAxisKey) {
+    private func updateYAxis(_ axis: ChartVerticalAxis<CGColorSpace>) {
         let pr = axis.plotRect
         let paint = ChartAxisPaint(type: axis.type, dualAxis: axis.dualAxis, seriesCount: seriesColors.count)
         let gridColor = palette[paint.grid]
@@ -963,12 +906,11 @@ final class ChartLayer: LoomLayer {
         if type == .pie {
             hoverLineLayer?.isHidden = true
             for b in bulletLayers { b.isHidden = true }
-            guard let sliceIdx = hoveredPieSlice, cachedPieSlices.indices.contains(sliceIdx) else {
+            guard let target = ChartTooltipTarget(slice: hoveredPieSlice, in: cachedPieSlices, plotRect: pr) else {
                 tooltipLayer?.isHidden = true
                 return
             }
-            let slice = cachedPieSlices[sliceIdx]
-            renderTooltip(index: slice.seriesIndex, pieSum: slice.sum, anchorX: pr.width / 4, plotRect: pr)
+            renderTooltip(target, plotRect: pr)
             return
         }
 
@@ -1013,7 +955,7 @@ final class ChartLayer: LoomLayer {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        renderTooltip(index: overlay.hoveredIndex, anchorX: pr.minX + overlay.x, plotRect: pr)
+        renderTooltip(ChartTooltipTarget(overlay, plotRect: pr), plotRect: pr)
     }
 
     private func makeHoverLine(plotRect: CGRect) -> CALayer {
@@ -1030,11 +972,11 @@ final class ChartLayer: LoomLayer {
         return line
     }
 
-    private func renderTooltip(index: Int, pieSum: Double = 0, anchorX: CGFloat, plotRect pr: CGRect) {
+    private func renderTooltip(_ target: ChartTooltipTarget, plotRect pr: CGRect) {
         let scale = max(1, contentsScale)
         let tKey = TooltipKey(
-            index: index,
-            pieSum: pieSum,
+            index: target.index,
+            pieSum: target.pieSum,
             type: effectiveType,
             zoomable: options.zoomable || (effectiveType == .percent && options.zoomToPie),
             zoomed: isEffectivelyZoomed,
@@ -1065,8 +1007,7 @@ final class ChartLayer: LoomLayer {
         }
         tip.isHidden = tip.contents == nil
         guard !tip.isHidden else { return }
-        let x = ChartTooltipLayout.originX(anchor: anchorX, width: size.width, containerWidth: bounds.width)
-        tip.frame = CGRect(x: floor(x * scale) / scale, y: pr.minY + 5, width: size.width, height: size.height)
+        tip.frame = target.frame(size: size, plotRect: pr, containerWidth: bounds.width, scale: scale)
     }
 
     private func drawTooltipBitmap(_ key: TooltipKey) -> (image: CGImage, size: CGSize)? {
@@ -1077,16 +1018,10 @@ final class ChartLayer: LoomLayer {
         let isGlass = options.style.isGlass
         let rowFont = ChartTextCache.font(size: 12, weight: .regular)
         let valueFont = isGlass ? LoomFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold) : ChartTextCache.font(size: 12, weight: .bold)
-        let rowColor = isGlass ? palette.text.copy(alpha: 0.75) ?? palette.text : palette.secondary
-        let titleColor = isGlass ? palette.text : palette.secondary
-
-        func valueWidth(_ text: String) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: valueFont]).width)
+        let drawing = ChartTooltipDrawing(content, glass: isGlass) { text, bold in
+            bold ? ceil((text as NSString).size(withAttributes: [.font: valueFont]).width) : ChartTextCache.measureWidth(text, size: 12, weight: .regular)
         }
-        let valueWidths = content.rows.map { valueWidth($0.value) }
-        let layout = ChartTooltipLayout(content, glass: isGlass, titleWidth: valueWidth(content.title),
-                                        labelWidths: content.rows.map { ChartTextCache.measureWidth($0.label, size: 12, weight: .regular) },
-                                        valueWidths: valueWidths)
+        let layout = drawing.layout
         let width = layout.size.width
         let height = layout.size.height
 
@@ -1107,34 +1042,21 @@ final class ChartLayer: LoomLayer {
         ctx.addPath(bgPath)
         ctx.strokePath()
 
-        func drawText(_ s: String, font: LoomFont, color: CGColor, x: CGFloat, y: CGFloat) {
-            ChartTextCache.draw(s, font: font, color: color, in: ctx, at: CGPoint(x: x, y: y))
-        }
-
-        let titleBaseline = layout.titleY + ChartTooltipLayout.baseline
-        if !content.title.isEmpty {
-            drawText(content.title, font: valueFont, color: titleColor, x: layout.titleX, y: titleBaseline)
-        }
-        if content.showsArrow {
-            drawText("›", font: valueFont, color: palette.secondary, x: layout.arrowX, y: titleBaseline)
-        }
-        for (index, row) in content.rows.enumerated() {
-            let y = layout.rowY(index)
-            let baseline = y + ChartTooltipLayout.baseline
-            let color: CGColor
-            switch row.tone {
-            case let .series(series): color = palette.seriesColor(data.series[series], index: series, theme: theme)
-            case .text: color = palette.text
+        func color(_ ink: ChartTooltipDrawing.Ink) -> CGColor {
+            switch ink {
+            case .text: return palette.text
+            case .softText: return palette.text.copy(alpha: 0.75) ?? palette.text
+            case .secondary: return palette.secondary
+            case let .series(series): return palette.seriesColor(data.series[series], index: series, theme: theme)
             }
-            if !row.share.isEmpty {
-                drawText(row.share, font: valueFont, color: rowColor, x: layout.shareTrailing - valueWidth(row.share), y: baseline)
+        }
+        for mark in drawing.marks {
+            switch mark {
+            case let .text(text, bold, ink, baseline):
+                ChartTextCache.draw(text, font: bold ? valueFont : rowFont, color: color(ink), in: ctx, at: baseline)
+            case let .currency(currency, ink, origin):
+                ChartTextCache.drawCurrencyIcon(currency, in: ctx, origin: origin, color: color(ink))
             }
-            drawText(row.label, font: rowFont, color: rowColor, x: layout.labelX, y: baseline)
-            let valueX = layout.valueTrailing - valueWidths[index]
-            if !row.currency.isEmpty {
-                ChartTextCache.drawCurrencyIcon(row.currency, in: ctx, origin: CGPoint(x: valueX - ChartTooltipLayout.currencyAdvance, y: y + 4), color: color)
-            }
-            drawText(row.value, font: valueFont, color: color, x: valueX, y: baseline)
         }
         guard let image = bitmap.makeImage() else { return nil }
         return (image, layout.size)

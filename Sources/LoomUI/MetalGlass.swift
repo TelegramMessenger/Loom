@@ -677,11 +677,9 @@ extension LoomMetalGlassGroup.Plan {
 
 @available(macOS 10.14, *)
 final class LoomMetalGlassBatch {
-    private struct Entry {
+    private struct Glass {
         let group: LoomMetalGlassGroup
         let plan: LoomMetalGlassGroup.Plan
-        let below: [Int]
-        let clip: [Int]?
         var content: (key: Int, active: Bool, stale: Bool)?
     }
 
@@ -691,9 +689,8 @@ final class LoomMetalGlassBatch {
     private let background: CGColor
     private let space: LoomMetalGlassSpace
     private let skipped: Set<ObjectIdentifier>
-    private var entries: [Entry] = []
+    private var layout = MetalGlassBatchLayout<Glass>()
     private var index: [ObjectIdentifier: Int] = [:]
-    private var foreign: [CGRect] = []
     private var planned = false
     private var shared: (texture: MTLTexture, origin: [Int])?
     private var made: MTLCommandBuffer?
@@ -711,7 +708,6 @@ final class LoomMetalGlassBatch {
         self.space = space
         self.skipped = skipped
         let owners = Dictionary(groups.compactMap { g in g.owner.map { (ObjectIdentifier($0), g) } }, uniquingKeysWith: { a, _ in a })
-        var painted: [CGRect] = []
         var remaining = owners.count
         func visit(_ l: CALayer, _ clip: CGRect) {
             for c in l.sublayers ?? [] {
@@ -722,41 +718,23 @@ final class LoomMetalGlassBatch {
                 let inner = c.masksToBounds ? clip.intersection(frame) : clip
                 if let g {
                     remaining -= 1
-                    add(g, painted, inner)
+                    add(g, inner)
                 }
-                if !entries.isEmpty || g != nil, paints {
-                    let reach = LoomMetalGlassBatch.reach(c)
-                    let area = frame.insetBy(dx: -reach, dy: -reach).intersection(clip)
-                    if !area.isNull { painted.append(area) }
-                }
+                if !layout.members.isEmpty || g != nil, paints { layout.paint(frame, reach: LoomMetalGlassBatch.reach(c), clip: clip) }
                 visit(c, inner)
             }
         }
         visit(root, .infinite)
-        guard entries.count > 1 else { return nil }
+        guard layout.members.count > 1 else { return nil }
     }
 
-    private func add(_ g: LoomMetalGlassGroup, _ painted: [CGRect], _ clip: CGRect) {
+    private func add(_ g: LoomMetalGlassGroup, _ clip: CGRect) {
         guard let plan = g.plan(root: root, scale: scale, live: true, gamma: space.gamma) else { return }
-        let bounds = pixels(clip)
-        guard plan.lensed == nil, let owner = g.owner, LoomMetalGlassBatch.plain(from: owner, to: root), !g.masksOutput, clip.isInfinite || bounds != nil,
-              !painted.contains(where: { $0.intersects(plan.canvas) }), !foreign.contains(where: { $0.intersects(plan.canvas) }) else {
-            let area = plan.canvas.intersection(clip)
-            if !area.isNull { foreign.append(area) }
-            return
-        }
-        let below = entries.indices.filter { entries[$0].plan.canvas.intersects(plan.canvas) }
-        index[ObjectIdentifier(g)] = entries.count
-        entries.append(Entry(group: g, plan: plan, below: below, clip: bounds))
+        let plain = g.owner.map { LoomMetalGlassBatch.plain(from: $0, to: root) } ?? false
+        guard layout.add(Glass(group: g, plan: plan), canvas: plan.canvas, origin: plan.originPixels, width: plan.width, height: plan.height,
+                         clip: clip, scale: scale, apart: plan.lensed != nil || !plain || g.masksOutput) else { return }
+        index[ObjectIdentifier(g)] = layout.members.count - 1
         outputs.insert(ObjectIdentifier(g.output))
-    }
-
-    private func pixels(_ clip: CGRect) -> [Int]? {
-        guard !clip.isInfinite else { return nil }
-        guard !clip.isNull else { return [0, 0, 0, 0] }
-        let edges = [clip.minX, clip.minY, clip.maxX, clip.maxY].map { $0 * scale }
-        guard edges.allSatisfy({ abs($0) < 1e6 && abs($0 - $0.rounded()) < 1e-3 }) else { return nil }
-        return edges.map { Int($0.rounded()) }
     }
 
     static func paints(_ l: CALayer) -> Bool {
@@ -787,14 +765,14 @@ final class LoomMetalGlassBatch {
 
     func contains(_ g: LoomMetalGlassGroup) -> Bool { index[ObjectIdentifier(g)] != nil }
 
-    func plan(_ g: LoomMetalGlassGroup) -> LoomMetalGlassGroup.Plan? { index[ObjectIdentifier(g)].map { entries[$0].plan } }
+    func plan(_ g: LoomMetalGlassGroup) -> LoomMetalGlassGroup.Plan? { index[ObjectIdentifier(g)].map { layout.members[$0].glass.plan } }
 
     func hashGlassesBelow(_ g: LoomMetalGlassGroup, into h: inout Hasher) {
         guard let i = index[ObjectIdentifier(g)] else { return }
-        for j in entries[i].below {
-            h.combine(ObjectIdentifier(entries[j].group))
-            h.combine(entries[j].group.draws)
-            h.combine(entries[j].clip)
+        for j in layout.members[i].below {
+            h.combine(ObjectIdentifier(layout.members[j].glass.group))
+            h.combine(layout.members[j].glass.group.draws)
+            h.combine(layout.members[j].clip)
         }
     }
 
@@ -809,20 +787,20 @@ final class LoomMetalGlassBatch {
     func content(_ g: LoomMetalGlassGroup) -> (key: Int, active: Bool, stale: Bool)? { index[ObjectIdentifier(g)].map(content(at:)) }
 
     private func content(at i: Int) -> (key: Int, active: Bool, stale: Bool) {
-        if let known = entries[i].content { return known }
-        let g = entries[i].group
+        if let known = layout.members[i].glass.content { return known }
+        let g = layout.members[i].glass.group
         var h = Hasher()
-        let active = g.hash(root: root, plan: entries[i].plan, skipped: skipped.union(outputs), into: &h)
+        let active = g.hash(root: root, plan: layout.members[i].glass.plan, skipped: skipped.union(outputs), into: &h)
         h.combine(space.name)
         let key = h.finalize()
         let made = (key: key, active: active, stale: active || g.dirty || g.contentKey != key || g.output.contents == nil)
-        entries[i].content = made
+        layout.members[i].glass.content = made
         return made
     }
 
     func backdrop(_ g: LoomMetalGlassGroup) -> MTLTexture? {
         guard let i = index[ObjectIdentifier(g)], let cb = commandBuffer else { return nil }
-        let plan = entries[i].plan
+        let plan = layout.members[i].glass.plan
         if !planned { capture() }
         let out: MTLTexture
         if let shared, let cropped = pipelines.crop(cb, from: shared.texture, at: [plan.originPixels[0] - shared.origin[0], plan.originPixels[1] - shared.origin[1]],
@@ -832,32 +810,25 @@ final class LoomMetalGlassBatch {
             guard let own = capture([plan.originPixels[0], plan.originPixels[1], plan.width, plan.height], owner: g) else { return nil }
             out = own
         }
-        let below = entries[i].below.compactMap { j in
-            entries[j].group.latest.map { l in
-                (texture: l.texture, x: l.origin[0] - plan.originPixels[0], y: l.origin[1] - plan.originPixels[1],
-                 clip: entries[j].clip.map { [$0[0] - plan.originPixels[0], $0[1] - plan.originPixels[1], $0[2] - plan.originPixels[0], $0[3] - plan.originPixels[1]] })
-            }
+        let below = layout.members[i].below.compactMap { j in
+            layout.members[j].glass.group.latest.map { l in (texture: l.texture, place: layout.placement(of: j, drawnAt: l.origin, in: i)) }
         }
         return below.isEmpty || pipelines.over(cb, below, onto: out) ? out : nil
     }
 
     private func capture() {
         planned = true
-        var stale = Set<Int>(), box = [Int.max, Int.max, 0, 0], sum = 0
-        for i in entries.indices where content(at: i).stale || entries[i].below.contains(where: stale.contains) {
-            let p = entries[i].plan
-            stale.insert(i)
-            box = [min(box[0], p.originPixels[0]), min(box[1], p.originPixels[1]), max(box[2], p.originPixels[0] + p.width), max(box[3], p.originPixels[1] + p.height)]
-            sum += p.width * p.height
+        var stale = MetalGlassSharedCapture()
+        for i in layout.members.indices {
+            let isStale = content(at: i).stale
+            stale.add(i, of: layout, isStale: isStale)
         }
-        let width = box[2] - box[0], height = box[3] - box[1]
-        guard stale.count > 1, width <= 8192, height <= 8192, width * height <= sum * 3 / 2,
-              let texture = capture([box[0], box[1], width, height], owner: root) else { return }
-        shared = (texture, [box[0], box[1]])
+        guard let area = stale.area, let texture = capture(area, owner: root) else { return }
+        shared = (texture, [area[0], area[1]])
     }
 
     private func capture(_ px: [Int], owner: AnyObject) -> MTLTexture? {
-        guard let first = entries.first, let stop = first.group.owner else { return nil }
+        guard let first = layout.members.first?.glass, let stop = first.group.owner else { return nil }
         let k = CGFloat(first.plan.root.scale)
         let area = CGRect(x: CGFloat(px[0]) / k, y: CGFloat(px[1]) / k, width: CGFloat(px[2]) / k, height: CGFloat(px[3]) / k)
         let limit = LoomLayerCopyLimit(stop: stop, skipped: skipped, clip: area)
@@ -1497,17 +1468,15 @@ final class LoomMetalGlassPipelines {
         return out
     }
 
-    func over(_ cb: MTLCommandBuffer, _ glasses: [(texture: MTLTexture, x: Int, y: Int, clip: [Int]?)], onto out: MTLTexture) -> Bool {
+    func over(_ cb: MTLCommandBuffer, _ glasses: [(texture: MTLTexture, place: MetalGlassPlacement)], onto out: MTLTexture) -> Bool {
         guard let state = pipeline("gc_vert", "loom_glass_over_frag", out.pixelFormat, blend: true), let enc = pass(cb, target: out, load: true) else { return false }
         let c = gcC(CGSize(width: out.width, height: out.height))
         enc.setRenderPipelineState(state)
         enc.setVertexBytes(c, length: c.count * 4, index: 1)
         for g in glasses {
-            let c = g.clip ?? [Int.min, Int.min, Int.max, Int.max]
-            let x0 = max(0, g.x, c[0]), y0 = max(0, g.y, c[1]), x1 = min(out.width, g.x + g.texture.width, c[2]), y1 = min(out.height, g.y + g.texture.height, c[3])
-            guard x1 > x0, y1 > y0 else { continue }
-            let at = [Int32(g.x), Int32(g.y)]
-            enc.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+            guard let r = g.place.scissor(width: g.texture.width, height: g.texture.height, canvasWidth: out.width, canvasHeight: out.height) else { continue }
+            let at = [Int32(g.place.x), Int32(g.place.y)]
+            enc.setScissorRect(MTLScissorRect(x: r.x, y: r.y, width: r.width, height: r.height))
             enc.setFragmentBytes(at, length: 8, index: 0)
             enc.setFragmentTexture(g.texture, index: 0)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)

@@ -62,8 +62,8 @@ final class HitThroughTests: XCTestCase {
         var raised: Element?
         view.runtime.root.forEachDescendant { if $0.style.id == "raised" { raised = $0 } }
         let root = try XCTUnwrap(raised)
-        XCTAssertTrue(Renderer.paintedHit(root, CGPoint(x: 50, y: 20)))
-        XCTAssertFalse(Renderer.paintedHit(root, CGPoint(x: 170, y: 20)))
+        XCTAssertTrue(LoomView.paintedHit(root, CGPoint(x: 50, y: 20)))
+        XCTAssertFalse(LoomView.paintedHit(root, CGPoint(x: 170, y: 20)))
     }
 
     func testAHitThroughViewAndItsSubtreeLetClicksReachTheViewBelow() throws {
@@ -99,7 +99,7 @@ final class HitThroughTests: XCTestCase {
             var found: Element?
             view.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
             let element = try XCTUnwrap(found)
-            XCTAssertTrue(Renderer.paintedHit(element, CGPoint(x: element.frame.midX, y: element.frame.midY)), id)
+            XCTAssertTrue(LoomView.paintedHit(element, CGPoint(x: element.frame.midX, y: element.frame.midY)), id)
         }
     }
 

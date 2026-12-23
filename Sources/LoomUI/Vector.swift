@@ -340,39 +340,11 @@ enum LoomVectorRender {
                 }
                 return
             }
-            let area = ctx.boundingBoxOfClipPath
-            let corners = [CGPoint(x: area.minX, y: area.minY), CGPoint(x: area.maxX, y: area.minY), CGPoint(x: area.minX, y: area.maxY), CGPoint(x: area.maxX, y: area.maxY)]
-            var t0: CGFloat, t1: CGFloat
+            guard let spread = VectorGradientSpread(g, covering: ctx.boundingBoxOfClipPath), let repeated = LoomVectorRender.gradient(spread.offsets, spread.colors) else { return }
             if g.radial {
-                guard k[2] > 0 else { return }
-                t0 = 0
-                t1 = corners.map { hypot($0.x - k[0], $0.y - k[1]) / k[2] }.max() ?? 1
+                ctx.drawRadialGradient(repeated, startCenter: spread.start, startRadius: 0, endCenter: spread.end, endRadius: spread.radius, options: extend)
             } else {
-                let dx = k[2] - k[0], dy = k[3] - k[1], len2 = dx * dx + dy * dy
-                guard len2 > 0 else { return }
-                let ts = corners.map { (($0.x - k[0]) * dx + ($0.y - k[1]) * dy) / len2 }
-                t0 = ts.min() ?? 0
-                t1 = ts.max() ?? 1
-            }
-            let k0 = Int(floor(max(-256, t0))), k1 = max(k0 + 1, Int(ceil(min(256, t1))))
-            var stops = Array(zip(g.offsets, g.colors))
-            if let first = stops.first, first.0 > 0 { stops.insert((0, first.1), at: 0) }
-            if let last = stops.last, last.0 < 1 { stops.append((1, last.1)) }
-            var offsets: [Float] = [], colors: [UInt32] = []
-            for period in k0..<k1 {
-                let reflected = g.spread == 1 && period & 1 != 0
-                for stop in reflected ? stops.reversed() : stops {
-                    let o = reflected ? 1 - stop.0 : stop.0
-                    offsets.append(Float(CGFloat(period - k0) + CGFloat(o)) / Float(k1 - k0))
-                    colors.append(stop.1)
-                }
-            }
-            guard let repeated = LoomVectorRender.gradient(offsets, colors) else { return }
-            if g.radial {
-                ctx.drawRadialGradient(repeated, startCenter: CGPoint(x: k[0], y: k[1]), startRadius: 0, endCenter: CGPoint(x: k[0], y: k[1]), endRadius: k[2] * CGFloat(k1), options: extend)
-            } else {
-                let dx = k[2] - k[0], dy = k[3] - k[1]
-                ctx.drawLinearGradient(repeated, start: CGPoint(x: k[0] + dx * CGFloat(k0), y: k[1] + dy * CGFloat(k0)), end: CGPoint(x: k[0] + dx * CGFloat(k1), y: k[1] + dy * CGFloat(k1)), options: extend)
+                ctx.drawLinearGradient(repeated, start: spread.start, end: spread.end, options: extend)
             }
         }
     }
@@ -559,37 +531,17 @@ struct VectorLayerBuilder {
 
     mutating func gradient(_ index: Int, user box: CGRect, t: CGAffineTransform, extent: CGRect, mask: CAShapeLayer, alpha: CGFloat, into target: CALayer) {
         let g = c.gradients[index]
-        var units = CGAffineTransform.identity
-        if !g.userSpace {
-            guard box.width > 0, box.height > 0 else { return }
-            units = CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY)
-        }
-        let space = c.transform(g.transform).concatenating(units).concatenating(t)
-        let det = space.a * space.d - space.b * space.c
-        guard abs(det) > 1e-12, !extent.isNull, extent.width.isFinite else { return }
-        let local = extent.insetBy(dx: -1, dy: -1).applying(space.inverted())
-        let side = max(local.width, local.height)
-        guard side > 0, side.isFinite else { return }
-        let region = CGRect(x: local.midX - side / 2, y: local.midY - side / 2, width: side, height: side)
-        let k = max(abs(det).squareRoot(), 1e-6)
+        guard let place = VectorGradientPlacement(g, in: c, box: box, extent: extent, transform: t) else { return }
         let layer = VectorGradientLayer()
         layer.anchorPoint = .zero
-        layer.bounds = CGRect(x: 0, y: 0, width: side * k, height: side * k)
+        layer.bounds = place.bounds
         layer.position = .zero
-        layer.setAffineTransform(CGAffineTransform(scaleX: 1 / k, y: 1 / k).concatenating(CGAffineTransform(translationX: region.minX, y: region.minY)).concatenating(space))
-        let co = g.coords.map { CGFloat($0) }
-        func unit(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - region.minX) / side, y: (y - region.minY) / side) }
+        layer.setAffineTransform(place.transform)
         layer.colors = g.colors.map { tinted(LoomVectorRender.color($0)) }
         layer.locations = g.offsets.map { NSNumber(value: $0) }
-        if g.radial {
-            layer.type = .radial
-            layer.startPoint = unit(co[0], co[1])
-            layer.endPoint = unit(co[0] + co[2], co[1] + co[2])
-        } else {
-            layer.type = .axial
-            layer.startPoint = unit(co[0], co[1])
-            layer.endPoint = unit(co[2], co[3])
-        }
+        layer.type = g.radial ? .radial : .axial
+        layer.startPoint = place.start
+        layer.endPoint = place.end
         let holder = plain()
         holder.opacity = Float(alpha)
         holder.mask = mask

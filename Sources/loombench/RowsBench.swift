@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCompiler
 import LoomUI
@@ -119,9 +119,7 @@ private func benchMedian(_ xs: [Double]) -> Double {
 }
 
 func rowsBench(count: Int, iterations: Int, variant: String) {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
-    let size = NSSize(width: 420, height: 900)
+    let size = CGSize(width: 420, height: 900)
     let derived = variant.hasPrefix("let")
     let detail = """
             VStack(spacing: 2, alignment: .leading) {
@@ -141,18 +139,17 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
     print("variant \(derived ? "let (rows derived in the document)" : "inline (rows straight from the slot)")\(variant.hasSuffix("heavy") ? ", heavy rows" : "")")
     let records = (0..<count).map { rowsBenchRecord(key: $0, revision: 0) }
 
-    func makeView() -> (NSWindow, LoomView) {
-        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: document, theme: .light, frame: NSRect(origin: .zero, size: size), trust: .app)
-        window.contentView = view
+    func makeView() -> (LoomOffscreenWindow, LoomView) {
+        let window = LoomOffscreenWindow(size: size)
+        let view = LoomView(document: document, theme: .light, frame: CGRect(origin: .zero, size: size), trust: .app)
+        window.host(view)
         view.runtime.rowHeightHint = { _, row in
             guard case let .record(r) = row, let h = r["height"]?.asDouble else { return nil }
             return CGFloat(h)
         }
-        window.orderFrontRegardless()
+        window.show()
         view.updateNow()
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         return (window, view)
     }
 
@@ -164,15 +161,15 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
         let (window, view) = makeView()
         let evaluations = view.runtime.stats.evaluations
         let measures = view.metrics.measures
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         let i0 = instructions()
-        let t0 = CACurrentMediaTime()
+        let t0 = LoomHostClock.now
         view.runtime.set("rows", .list(records))
         view.updateNow()
-        let t1 = CACurrentMediaTime()
+        let t1 = LoomHostClock.now
         populateInstructions.append(instructions() - i0)
-        CATransaction.commit()
-        let t2 = CACurrentMediaTime()
+        LoomLayerTransaction.commit()
+        let t2 = LoomHostClock.now
         populate.append((t1 - t0) * 1000)
         populateCommit.append((t2 - t1) * 1000)
         populateFlush.append(view.metrics.lastFlush)
@@ -192,7 +189,7 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
     let (window, view) = makeView()
     view.runtime.set("rows", .list(records))
     view.updateNow()
-    CATransaction.flush()
+    LoomLayerTransaction.flush()
     let idleBefore = view.metrics
     RunLoop.current.run(until: Date().addingTimeInterval(1))
     let idle = view.metrics
@@ -209,14 +206,14 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
             for i in indices() { next[i] = rowsBenchRecord(key: i, revision: revision) }
             let e0 = view.runtime.stats.evaluations
             let r0 = view.runtime.stats.rowUpdates
-            CATransaction.begin()
+            LoomLayerTransaction.begin()
             let i0 = instructions()
-            let t0 = CACurrentMediaTime()
+            let t0 = LoomHostClock.now
             view.runtime.set("rows", .list(next))
             view.updateNow()
-            let t1 = CACurrentMediaTime()
+            let t1 = LoomHostClock.now
             counts.append(instructions() - i0)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             times.append((t1 - t0) * 1000)
             flush.append(view.metrics.lastFlush)
             layout.append(view.metrics.lastLayout)
@@ -231,29 +228,29 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
                      count, label, m, m * 1000 / Double(count), benchMedian(flush), benchMedian(layout), benchMedian(render), evaluations, rowUpdates))
     }
     if ProcessInfo.processInfo.environment["LOOM_ROWS_LOOP"] == "populate" {
-        let started = CACurrentMediaTime()
-        while CACurrentMediaTime() - started < 8 {
+        let started = LoomHostClock.now
+        while LoomHostClock.now - started < 8 {
             let (window, view) = makeView()
-            CATransaction.begin()
+            LoomLayerTransaction.begin()
             view.runtime.set("rows", .list(records))
             view.updateNow()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             window.close()
         }
         exit(0)
     }
     if let loop = ProcessInfo.processInfo.environment["LOOM_ROWS_LOOP"] {
         let index = loop == "visible" ? 2 : count / 2
-        let started = CACurrentMediaTime()
+        let started = LoomHostClock.now
         var revision = 1
-        while CACurrentMediaTime() - started < 8 {
+        while LoomHostClock.now - started < 8 {
             var next = current.map { $0 }
             next[index] = rowsBenchRecord(key: index, revision: revision)
             revision += 1
-            CATransaction.begin()
+            LoomLayerTransaction.begin()
             view.runtime.set("rows", .list(next))
             view.updateNow()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             current = next
         }
         exit(0)

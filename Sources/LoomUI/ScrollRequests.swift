@@ -45,37 +45,9 @@ extension LoomView {
         if runtime.hasPagers, let page = target.hiddenPage, page.awaitsLayout || layoutEngine.holdsLayout(in: page) {
             layoutEngine.layOutHiddenPages(around: target) { layOutHeldChanges() }
         }
-        switch request.target {
-        case let .offset(offset):
-            guard target.kind.isScroll else { return }
-            scrollAxis(target, to: target.leadingScrollOffset(offset), animated: request.animated)
-        case let .by(delta):
-            guard target.kind.isScroll else { return }
-            let current = target.kind == .hscroll ? target.leadingScrollOffset(target.scrollOffset.x) : target.scrollOffset.y
-            scrollAxis(target, to: target.leadingScrollOffset(current + delta), animated: request.animated)
-        case let .reveal(gap): revealRow(target, gap: gap, animated: request.animated)
-        case let .anchor(anchor, offset):
-            if target.kind.isScroll {
-                scrollToEdge(target, anchor: anchor, animated: request.animated)
-            } else {
-                scrollToElement(target, anchor: anchor, offset: offset, animated: request.animated)
-            }
-        }
-    }
-
-    private func revealRow(_ row: Element, gap: CGFloat, animated: Bool) {
-        var ancestor = row.layoutParent
-        while let parent = ancestor, parent.kind != .scroll { ancestor = parent.layoutParent }
-        guard let scroll = ancestor,
-              let target = LoomScrollTargeting.revealRowOffset(
-                rowFrame: absoluteFrame(row),
-                viewportFrame: absoluteFrame(scroll),
-                scrollOffsetY: scroll.scrollOffset.y,
-                insetTop: scroll.contentInsetTop,
-                insetBottom: scroll.contentInsetBottom,
-                gap: gap
-              ) else { return }
-        scrollAxis(scroll, to: target, animated: animated)
+        guard let destination = request.destination(from: target, frame: { absoluteFrame($0) }) else { return }
+        scrollAxis(destination.scroll, to: destination.offset, animated: request.animated)
+        if destination.sticksToBottom { destination.scroll.sticksToBottom = true }
     }
 
     func scrollAxis(_ scroll: Element, to offset: CGFloat, animated: Bool) {
@@ -93,35 +65,5 @@ extension LoomView {
         } else {
             self.scroll(scroll, toOffset: offset, animated: animated)
         }
-    }
-
-    private func scrollToEdge(_ scroll: Element, anchor: String, animated: Bool) {
-        let end = LoomScrollTargeting.isEndAnchor(anchor)
-        if scroll.kind == .hscroll {
-            scrollAxis(scroll, to: scroll.leadingScrollOffset(end ? max(0, scroll.contentSize.width - scroll.frame.width) : 0), animated: animated)
-        } else {
-            scrollAxis(scroll, to: end ? scroll.maxScrollOffset : 0, animated: animated)
-            if end { scroll.sticksToBottom = true }
-        }
-    }
-
-    private func scrollToElement(_ e: Element, anchor: String, offset: CGFloat, animated: Bool) {
-        var p = e.layoutParent
-        while let x = p, !x.kind.isScroll { p = x.layoutParent }
-        guard let scroll = p,
-              let target = LoomScrollTargeting.elementTargetOffset(
-                elementFrame: absoluteFrame(e),
-                viewportFrame: absoluteFrame(scroll),
-                scrollOffset: scroll.scrollOffset,
-                viewportSize: scroll.frame.size,
-                insetTop: scroll.contentInsetTop,
-                insetBottom: scroll.contentInsetBottom,
-                horizontal: scroll.kind == .hscroll,
-                rightToLeft: scroll.rightToLeft,
-                isPager: scroll.isPager,
-                anchor: anchor,
-                offset: offset
-              ) else { return }
-        scrollAxis(scroll, to: target, animated: animated)
     }
 }

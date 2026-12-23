@@ -227,10 +227,7 @@ extension Renderer {
         if k.sampled, let rest = sampleKeyframes(e, l, k) { k = rest }
         let limits = self.limits
         let scrubbed = e.style.scrub != nil
-        let begin = scrubbed ? 1e-6 : 0
-        let delay = scrubbed ? 0 : min(k.delay, limits.duration)
-        let duration = min(k.duration, limits.duration)
-        let globalStart = CACurrentMediaTime() + delay
+        let playback = LoomKeyframePlayback(k, maximumDuration: limits.duration, maximumRepeats: limits.repeats, scrubbed: scrubbed, now: CACurrentMediaTime())
         let timing = LoomKeyframeTiming(k)
         let keyTimes = k.times?.map { NSNumber(value: $0) }
         func make(_ path: String, _ values: [Any], additive: Bool = false, track: String? = nil, sampled: [Double]? = nil) -> CAAnimation {
@@ -245,28 +242,22 @@ extension Renderer {
                 a.timingFunctions = timing.functions(for: track, values: values.count)
             }
             a.isAdditive = additive
-            a.duration = duration
-            a.repeatCount = scrubbed ? 0 : min(k.repeatCount, limits.repeats)
-            a.autoreverses = k.autoreverse && !scrubbed
-            if a.repeatCount == .infinity { a.isRemovedOnCompletion = false }
-            if scrubbed {
-                a.isRemovedOnCompletion = false
+            a.duration = playback.duration
+            a.repeatCount = playback.repeatCount
+            a.autoreverses = playback.autoreverses
+            a.timeOffset = playback.timeOffset
+            if playback.staysInstalled { a.isRemovedOnCompletion = false }
+            switch playback.begin {
+            case .atOnce: break
+            case let .held(time):
                 a.fillMode = .both
+                a.beginTime = time
+            case let .hostTime(time, delay, fillsBefore):
+                a.beginTime = l.convertTime(time, from: nil) + delay
+                if fillsBefore { a.fillMode = .backwards }
+            case let .afterCommit(delay): return LoomCurve.afterCommit(a, delay: delay, layer: l)
             }
-            if begin > 0 { a.beginTime = begin }
-            if k.offset > 0, !scrubbed { a.timeOffset = k.offset }
-            if let since = k.since, !scrubbed {
-                a.beginTime = l.convertTime(since, from: nil) + delay
-                a.fillMode = .backwards
-                return a
-            }
-            if k.globalPhase, !scrubbed {
-                let period = duration * (k.autoreverse ? 2 : 1)
-                a.beginTime = l.convertTime(globalStart, from: nil)
-                a.timeOffset = (period > 0 ? fmod(globalStart, period) : 0) + k.offset
-                return a
-            }
-            return delay > 0 ? LoomCurve.afterCommit(a, delay: delay, layer: l) : a
+            return a
         }
         let anchored = e.style.anchor != .null
         var shapes: [CAShapeLayer]?
