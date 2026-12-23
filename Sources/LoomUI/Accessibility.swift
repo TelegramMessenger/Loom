@@ -213,7 +213,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard rowProxy != false else { return }
         super.setAccessibilityFocused(focused)
         guard focused, !isDetachedVisibleRowProxy, let view = view, let element = element else { return }
-        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil {
+        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil || view.textField(for: element)?.isEnabled == true {
             view.focus(element)
             return
         }
@@ -254,7 +254,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
             view.openLink(element, target)
             return true
         }
-        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil {
+        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil || view.textField(for: element) != nil {
             view.focus(element)
             return true
         }
