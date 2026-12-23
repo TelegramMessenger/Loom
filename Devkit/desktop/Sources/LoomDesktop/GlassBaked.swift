@@ -5,11 +5,8 @@ struct BakedGlass {
     let key: LoomBakedGlassKey
 
     init(_ backdrop: Value, _ palette: Palette, corner: Double = 0, size: CGSize, scale: Double = GlassHost.scale) {
-        let fields = backdrop.fields ?? [:], dark = GlassLook.appearance(backdrop, palette)
-        func number(_ name: String) -> Double? { fields[name]?.asDouble.flatMap { $0.isNaN ? nil : $0 } }
-        func flag(_ name: String) -> Bool { fields[name].map { $0 == .null || $0.isTruthy } ?? true }
-        let share = max(0, min(1, number("tintAlpha") ?? 0.3))
-        let tint = fields["tint"].flatMap { $0 == .null ? nil : GlassLook.tint($0, palette, alpha: fields["customTint"]?.isTruthy == true ? nil : number("tintAlpha")) }
+        let dark = GlassLook.appearance(backdrop, palette), spec = LoomGlassSpecPolicy(backdrop, cornerRadius: CGFloat(corner), backgroundLightness: dark ? 0 : 1)
+        let share = spec.untintedAlpha, tint = spec.tint(in: palette)
         let fill: [CGFloat]
         if dark, tint == nil {
             fill = LoomBakedGlassKey.darkFill(alpha: CGFloat(share))
@@ -17,8 +14,7 @@ struct BakedGlass {
             let ink = tint ?? palette.ink(.token("card"), "card").opaque(share)
             fill = LoomBakedGlassKey.mix([ink.r, ink.g, ink.b, ink.a].map { CGFloat($0) }, dark: dark)
         }
-        let radius = number("radius") ?? number("cornerRadius") ?? (corner > 0 ? corner : 16)
-        key = LoomBakedGlassKey(dark: dark, fill: fill, radius: LoomBakedGlassKey.radius(CGFloat(radius), in: size), scale: CGFloat(scale), shadow: flag("shadow"), border: flag("border"))
+        key = LoomBakedGlassKey(dark: dark, fill: fill, radius: LoomBakedGlassKey.radius(spec.radius, in: size), scale: CGFloat(scale), shadow: spec.shadow, border: spec.border)
     }
 
     private var fill: Ink { Ink(Double(key.fill[0]), Double(key.fill[1]), Double(key.fill[2]), Double(key.fill[3])) }

@@ -669,39 +669,6 @@ final class Painter {
         return intervals
     }
 
-    func surface(_ value: Value, _ c: Canvas, _ bounds: CGRect, _ own: Radii) {
-        let fields = value.fields ?? [:]
-        var radii = own
-        if radii.isZero, let radius = (fields["radius"] ?? fields["cornerRadius"])?.asDouble { radii = Radii(radius).clamped(bounds.size) }
-        guard value.asString == "glass" || fields["material"]?.text == "glass" || fields["tint"] != nil else {
-            c.fill(bounds, radii, palette.ink(.token("elevatedBackground"), "card").faded(0.9))
-            return
-        }
-        let coat = panel(fields)
-        if fields["shadow"]?.isTruthy ?? true { c.shadow(bounds, radii, dx: 0, dy: 1, blur: 6, Ink(0, 0, 0, 0.12)) }
-        c.fill(bounds, radii, coat.fill, border: coat.line == nil ? 0 : 0.5, borderInk: coat.line ?? Ink.clear)
-    }
-
-    func panel(_ fields: [String: Value]) -> (fill: Ink, line: Ink?) {
-        flatPanels += 1
-        let look = fields["appearance"]?.text
-        let dark = look == "dark" || (look != "light" && palette.isDark)
-        let alpha = fields["tintAlpha"]?.asDouble
-        let tint: Ink
-        if let parts = fields["tint"]?.asList?.compactMap(\.asDouble), parts.count >= 3 {
-            tint = Ink(parts[0], parts[1], parts[2], parts.count > 3 ? parts[3] : 1)
-        } else if let named = fields["tint"], named != .null {
-            tint = palette.ink(ColorRef(named), "card")
-        } else {
-            tint = palette.ink(.token("card"), "card").opaque(0.3)
-        }
-        let coat = alpha.map(tint.opaque) ?? tint
-        let base = dark ? Ink(0.17, 0.17, 0.18) : Ink(1, 1, 1)
-        let border = fields["border"]?.isTruthy ?? true
-        let line = dark ? Ink(1, 1, 1, 0.12) : Ink(0, 0, 0, 0.06)
-        return (base.mixed(coat.opaque(1), coat.a).opaque(dark ? 0.94 : 0.97), border ? line : nil)
-    }
-
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Shown? = nil) -> Gradient? {
         guard case let .record(g) = value, case let .list(items)? = g["colors"], !items.isEmpty else { return nil }
         var inks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
