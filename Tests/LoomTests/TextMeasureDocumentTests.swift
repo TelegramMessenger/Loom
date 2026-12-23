@@ -6,6 +6,21 @@ import LoomTools
 import XCTest
 
 final class TextMeasureDocumentTests: XCTestCase {
+    func testOutlineCentresInkUsingTheNativeAdvanceIncludingTrailingSpaces() throws {
+        let font = LoomFont.monospacedSystemFont(ofSize: 17.5, weight: .regular)
+        func advance(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        for text in ["8", "8   ", "office", "e\u{301}", "مرحبا", "A🙂"] {
+            XCTAssertEqual(LoomTypesetter.Text(text, font: font).size.width, advance(text), accuracy: 0.0001, text)
+        }
+        let plain = try XCTUnwrap(LoomTextMeasure.outline("8", font: font, scale: 2))
+        let padded = try XCTUnwrap(LoomTextMeasure.outline("8   ", font: font, scale: 2))
+        let shift = (advance("8   ") - advance("8")) / 2
+        XCTAssertGreaterThan(shift, 0)
+        XCTAssertEqual(padded.path.boundingBoxOfPath.minX, plain.path.boundingBoxOfPath.minX - shift, accuracy: 0.0001)
+    }
+
     func testEvictionKeepsRecentMeasurementsAndCoalescesConcurrentMisses() {
         var cache = LoomTextMeasure.MeasureCache<String, [Double]>(limit: 2)
         cache.insert([1], for: "a")
