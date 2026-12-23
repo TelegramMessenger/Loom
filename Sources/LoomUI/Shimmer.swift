@@ -62,22 +62,6 @@ final class LoomShimmerOutsideLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-struct LoomShimmerSweep: Equatable {
-    var area: CGSize
-    var origin: CGPoint
-    var band: CGFloat
-    var duration: Double
-    var isStatic: Bool
-    var vertical: Bool
-}
-
-struct LoomShimmerMotion: Hashable {
-    var travel: CGFloat
-    var duration: Double
-    var isStatic: Bool
-    var vertical: Bool
-}
-
 struct LoomShimmerCornerKey: Hashable {
     var radius: CGFloat
     var scale: CGFloat
@@ -145,16 +129,12 @@ enum LoomShimmer {
     }
 
     static func layout(_ band: LoomShimmerBandLayer, _ sweep: LoomShimmerSweep) {
-        let size = sweep.band
-        let frame = sweep.vertical
-            ? CGRect(x: -sweep.origin.x, y: -sweep.origin.y - size, width: sweep.area.width, height: size)
-            : CGRect(x: -sweep.origin.x - size, y: -sweep.origin.y, width: size, height: sweep.area.height)
+        let frame = sweep.frame
         if band.frame != frame { band.frame = frame }
         guard band.sweep != sweep || band.animation(forKey: animationKey) == nil else { return }
         band.sweep = sweep
         band.removeAnimation(forKey: animationKey)
-        let travel = (sweep.vertical ? sweep.area.height : sweep.area.width) + size
-        band.add(animation(LoomShimmerMotion(travel: travel, duration: sweep.duration, isStatic: sweep.isStatic, vertical: sweep.vertical)), forKey: animationKey)
+        band.add(animation(sweep.motion), forKey: animationKey)
     }
 
     static func animation(_ m: LoomShimmerMotion) -> CAAnimation {

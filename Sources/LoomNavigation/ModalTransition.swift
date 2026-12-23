@@ -310,7 +310,7 @@ public final class LoomModalTransition {
 
         var keyTimes: [NSNumber] = []
         var positions: [Any] = []
-        var bounds: [Any] = []
+        var bounds: [NSValue] = []
         var radii: [Any] = []
         var maskPaths: [Any] = []
         var shadowPaths: [Any] = []
@@ -325,36 +325,24 @@ public final class LoomModalTransition {
         var contentOpacities: [Any] = []
         var borderWidths: [Any] = []
         var backgroundColors: [CGColor] = []
-        var samples: [Value] = []
-        samples.reserveCapacity(count)
-        for index in 0 ..< count {
-            let fraction = Double(index) / Double(count - 1)
-            let (rect, sizeFraction) = segment.sample(at: fraction)
-            let width = rect.width
-            let height = rect.height
-            var coverage = Value.null
-            if let liveControl {
-                let center = liveControl.host.convert(NSMakePoint(rect.midX, rect.midY), from: self.host)
-                let offset = NSMakePoint(center.x - liveControlFrame.midX, center.y - liveControlFrame.midY)
-                liveControlOffsets.append(NSValue(point: offset))
-                let visible = viewport.intersection(liveControlFrame.offsetBy(dx: offset.x, dy: offset.y))
-                coverage = .double(landingArea > 0 ? visible.width * visible.height / landingArea : 1)
-            }
-            samples.append(.list([.double(width), .double(height), .double(sizeFraction), coverage]))
+        let frames = segment.morphFrames(count: count, contentSize: contentSize, contentAnchor: contentAnchor, hasControl: hasControl,
+                                         controlCornerRadius: controlCornerRadius, cornerRadius: cornerRadius,
+                                         backgroundAlpha: backgroundColor?.alpha, borderWidth: borderWidth) { fraction, rect in
             keyTimes.append(NSNumber(value: fraction))
-            positions.append(NSValue(point: NSMakePoint(rect.minX + bubbleAnchor.x * width, rect.minY + bubbleAnchor.y * height)))
+            positions.append(NSValue(point: NSMakePoint(rect.minX + bubbleAnchor.x * rect.width, rect.minY + bubbleAnchor.y * rect.height)))
+            bounds.append(NSValue(rect: CGRect(origin: .zero, size: rect.size)))
+            guard let liveControl else { return nil }
+            let center = liveControl.host.convert(NSMakePoint(rect.midX, rect.midY), from: self.host)
+            let offset = NSMakePoint(center.x - liveControlFrame.midX, center.y - liveControlFrame.midY)
+            liveControlOffsets.append(NSValue(point: offset))
+            let visible = viewport.intersection(liveControlFrame.offsetBy(dx: offset.x, dy: offset.y))
+            return landingArea > 0 ? visible.width * visible.height / landingArea : 1
         }
-        let metrics: Value = .record(["cw": .double(contentSize.width), "ch": .double(contentSize.height),
-            "mw": .double(modal.width), "mh": .double(modal.height), "control": .bool(hasControl),
-            "start": .double(controlCornerRadius), "end": .double(cornerRadius),
-            "transparent": .bool(backgroundColor?.alpha == 0), "border": .double(borderWidth),
-            "shadow": .double(NavigationLayout.metrics.dimension("shadow") * (backgroundColor?.alpha ?? 1)),
-            "ax": .double(contentAnchor.x), "ay": .double(contentAnchor.y)])
-        let frames = NavigationLayout.evaluate("morph", [.list(samples), metrics])["frames"]!.asList!
         for (index, value) in frames.enumerated() {
-            guard case let .record(frame) = value, case let .list(sample) = samples[index] else { preconditionFailure() }
-            let width = CGFloat(sample[0].asFiniteDouble!)
-            let height = CGFloat(sample[1].asFiniteDouble!)
+            guard case let .record(frame) = value else { preconditionFailure() }
+            let boundsRect = bounds[index].rectValue
+            let width = boundsRect.width
+            let height = boundsRect.height
             let radius = frame.dimension("radius")
             let paperAlpha = frame.dimension("paper")
             if let dimColor {
@@ -362,9 +350,6 @@ public final class LoomModalTransition {
             }
             let controlWidth = min(control.width, width)
             let controlHeight = min(control.height, height)
-            let boundsRect = NSMakeRect(0, 0, width, height)
-
-            bounds.append(NSValue(rect: boundsRect))
             if perCorner {
                 let square = frame.dimension("square")
                 let bottomLeft = controlCorners.contains(.layerMinXMinYCorner) ? radius : square
@@ -397,10 +382,10 @@ public final class LoomModalTransition {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         bubble.position = (positions.last as? NSValue)?.pointValue ?? NSMakePoint(end.midX, end.midY)
-        bubble.bounds = (bounds.last as? NSValue)?.rectValue ?? NSMakeRect(0, 0, end.width, end.height)
+        bubble.bounds = bounds.last?.rectValue ?? NSMakeRect(0, 0, end.width, end.height)
         if perCorner {
             bubble.cornerRadius = 0
-            maskLayer.bounds = (bounds.last as? NSValue)?.rectValue ?? NSMakeRect(0, 0, end.width, end.height)
+            maskLayer.bounds = bounds.last?.rectValue ?? NSMakeRect(0, 0, end.width, end.height)
             maskLayer.path = maskPaths.last.map { $0 as! CGPath }
             bubble.mask = maskLayer
         } else {

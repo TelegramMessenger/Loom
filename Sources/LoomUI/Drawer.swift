@@ -104,11 +104,12 @@ public final class LoomDrawer {
 
     public var bounds: NSRect { view.bounds }
 
-    public var panelWidth: CGFloat { min(maximumPanelWidth, max(0, bounds.width - minimumGap)) }
-
-    public var panelFrame: CGRect {
-        CGRect(x: rightToLeft ? bounds.width - panelWidth : 0, y: 0, width: panelWidth, height: bounds.height)
+    private var geometry: DrawerGeometry {
+        DrawerGeometry(size: bounds.size, maximumPanelWidth: maximumPanelWidth, minimumGap: minimumGap, rightToLeft: rightToLeft)
     }
+
+    public var panelWidth: CGFloat { geometry.panelWidth }
+    public var panelFrame: CGRect { geometry.panelFrame }
 
     private func render() {
         view.runtime.set("view", .record(["panels": .list([.string("panel:\(slot)")])]))
@@ -206,7 +207,7 @@ public final class LoomDrawer {
         let duration = LoomDrawer.reducesMotion() ? 0 : motion.duration
         let slide = entering ? motion.enter : motion.exit
         let scrim = entering ? motion.scrimEnter : motion.scrimExit
-        let offset = (rightToLeft ? 1 : -1) * panelWidth
+        let offset = geometry.closedOffset
         let closed = NSColor.black.withAlphaComponent(0).cgColor
         let open = NSColor.black.withAlphaComponent(scrimOpacity).cgColor
         content.wantsLayer = true

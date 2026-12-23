@@ -2,25 +2,8 @@ import AppKit
 import LoomCore
 
 final class PieChartLayer: LoomLayer {
-    struct Item: Equatable {
-        var id: String
-        var count: Int
-        var color: CGColor
-        var badge: LoomCoreTextBackend.Label?
-        var particle: CGImage?
-    }
-
-    struct Model: Equatable {
-        var items: [Item] = []
-        var text = ""
-        var stroke: CGColor?
-        var strokeWidth: CGFloat = 1
-        var textColor: CGColor?
-        var labelColor: CGColor?
-        var tooltipTint: CGColor?
-        var dark = false
-        var particleScale: CGFloat = 2
-    }
+    typealias Model = PieChartModel<CGColor, LoomCoreTextBackend.Label, CGImage>
+    typealias Item = Model.Item
 
     final class Section: CALayer {
         let shape = CAShapeLayer()
@@ -156,7 +139,6 @@ final class PieChartLayer: LoomLayer {
     }
 
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "path": NSNull(), "colors": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "fillColor": NSNull()]
-    static let initialAngle: CGFloat = .pi / 3
 
     private let chart = CALayer()
     let total = CounterLayer()
@@ -231,23 +213,14 @@ final class PieChartLayer: LoomLayer {
         redraw()
     }
 
-    struct Count: Equatable {
-        var value: Int
-        var time: CGFloat
-    }
-
     static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     static let countRate: CFTimeInterval = 60
 
-    private(set) var counting: [String: Count] = [:]
+    private(set) var counting: [String: Model.Count] = [:]
     private var countStart: CFTimeInterval = 0
     private var countSteps = 0
     private var countGeneration = 0
     private var stopFrames: (() -> Void)?
-
-    func shown(_ item: Item) -> Int {
-        counting[item.id]?.value ?? item.count
-    }
 
     var isCounting: Bool { !counting.isEmpty }
 
@@ -256,49 +229,12 @@ final class PieChartLayer: LoomLayer {
             counting = [:]
             return
         }
-        let animated = started
-        var updated = counting
-        let old = Dictionary(previous.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for item in model.items {
-            if let prev = old[item.id] {
-                guard prev != item else { continue }
-                if let c = updated[item.id] {
-                    updated[item.id] = Count(value: c.value, time: 0)
-                } else if animated {
-                    updated[item.id] = Count(value: prev.count, time: 0)
-                }
-            } else if animated {
-                updated[item.id] = Count(value: 0, time: 0)
-            }
-        }
-        if previous.items.isEmpty, !model.items.isEmpty {
-            let average = model.items.reduce(0) { $0 + CGFloat($1.count) } / CGFloat(model.items.count)
-            let mean = Int(min(9.2e18, average))
-            for item in model.items { updated[item.id] = Count(value: mean, time: 0) }
-        }
-        let valid = Set(model.items.map { $0.id })
-        counting = updated.filter { valid.contains($0.key) }
+        counting = model.counts(from: previous, counting: counting, animated: started)
         guard !counting.isEmpty else { return }
         countStart = convertTime(CACurrentMediaTime(), from: nil)
         countSteps = 1
-        stepCount()
+        model.stepCount(&counting)
         if !counting.isEmpty { startTicking() }
-    }
-
-    private func stepCount() {
-        let targets = Dictionary(model.items.map { ($0.id, $0.count) }, uniquingKeysWith: { a, _ in a })
-        for (key, value) in counting {
-            guard let target = targets[key] else { continue }
-            let d = CGFloat(target - value.value)
-            let time = value.time + 0.016 / 3
-            let result = d * PieChartLayer.easeInOut(time)
-            let current = Int(result < 0 ? floor(result) : ceil(result))
-            if current == 0 {
-                counting[key] = nil
-            } else {
-                counting[key] = Count(value: value.value + current, time: time)
-            }
-        }
     }
 
     func tick(at time: CFTimeInterval) {
@@ -307,7 +243,7 @@ final class PieChartLayer: LoomLayer {
             let due = 1 + Int(((time - countStart) * PieChartLayer.countRate + 0.0001).rounded(.down))
             if due > countSteps {
                 while countSteps < due, !counting.isEmpty {
-                    stepCount()
+                    model.stepCount(&counting)
                     countSteps += 1
                 }
                 changed = true
@@ -365,10 +301,6 @@ final class PieChartLayer: LoomLayer {
     }
 
     var isTicking: Bool { stopFrames != nil }
-
-    static func easeInOut(_ x: CGFloat) -> CGFloat {
-        CGFloat(LoomPieChartSimulation.easeInOut(Double(x)))
-    }
 
     deinit {
         stopFrames?()
@@ -459,13 +391,13 @@ final class PieChartLayer: LoomLayer {
         return (outSel, outRad, result.count)
     }
 
+    private func slice(_ id: String) -> LoomPieChartSimulation.SliceRange? {
+        guard let key = sections[id]?.key else { return nil }
+        return .init(id: id, start: Double(key.start), end: Double(key.end))
+    }
+
     func item(at point: CGPoint) -> Item? {
-        let slices: [LoomPieChartSimulation.SliceRange] = model.items.compactMap { item in
-            guard let slice = sections[item.id]?.key else { return nil }
-            return LoomPieChartSimulation.SliceRange(id: item.id, start: Double(slice.start), end: Double(slice.end))
-        }
-        guard let id = LoomPieChartSimulation.hitSliceId(point: point, size: bounds.size, strokeWidth: Double(model.strokeWidth), slices: slices) else { return nil }
-        return model.items.first { $0.id == id }
+        model.item(at: point, size: bounds.size, slice: slice)
     }
 
     var particlesFrozen = false {
@@ -480,7 +412,7 @@ final class PieChartLayer: LoomLayer {
 
     func click(at point: CGPoint) -> String? {
         hoverPoint = nil
-        let id = item(at: point)?.id
+        let id = model.click(at: point, size: bounds.size, slice: slice)
         hideTooltip()
         return id
     }
@@ -524,16 +456,8 @@ final class PieChartLayer: LoomLayer {
     private var leaving: Tooltip?
 
     func tooltipOrigin(_ id: String) -> CGPoint? {
-        let size = bounds.size
-        let side = min(size.width, size.height)
-        let diagramRadius = side / 2 - model.strokeWidth - 8 - 5
-        let fraction = CGFloat.pi / 4
-        let offset = diagramRadius / 2 + diagramRadius / 2 * (1 - fraction) + 15
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        guard let slice = sections[id]?.key else { return nil }
-        let angle = (slice.start + slice.end) / 2
-        let vector = CGPoint(x: cos(angle), y: sin(angle))
-        return CGPoint(x: floor(vector.x * offset + center.x + vector.x * 5), y: floor(vector.y * offset + center.y + vector.y * 5))
+        guard let range = slice(id) else { return nil }
+        return PieChartLayout(size: bounds.size, strokeWidth: model.strokeWidth).tooltipOrigin(range)
     }
 
     private func updateTooltip(animated: Bool) {
@@ -593,21 +517,20 @@ final class PieChartLayer: LoomLayer {
     }
 
     private func layoutSections(size: CGSize, scale: CGFloat, time: CFTimeInterval? = nil, force: Bool = false) {
-        let center = CGPoint(x: 100, y: 100)
+        let layout = PieChartLayout(size: size, strokeWidth: model.strokeWidth)
+        let center = layout.center
         let chartFrame = CGRect(x: size.width / 2 - 100, y: size.height / 2 - 100, width: 200, height: 200)
-        let side = min(size.width, size.height)
-        let innerRadius = side / 5
-        let baseRadius = side / 2 - model.strokeWidth - 8
+        let innerRadius = layout.innerRadius
         var visibleCount = 0
         var total: CGFloat = 0
         for item in model.items {
-            let c = shown(item)
+            let c = model.shown(item, counting: counting)
             if c > 0 {
                 visibleCount += 1
                 total += CGFloat(c)
             }
         }
-        var start = PieChartLayer.initialAngle
+        var start = PieChartLayout.initialAngle
         let stroke = model.stroke ?? CGColor(gray: 1, alpha: 1)
         let labelColor = model.labelColor ?? CGColor(gray: 1, alpha: 1)
         let now = time ?? convertTime(CACurrentMediaTime(), from: nil)
@@ -615,12 +538,6 @@ final class PieChartLayer: LoomLayer {
         let frame = hoverFrame(at: now)
         shownHoverFrame = frame
         let n = hoverIds.count
-        let fontFraction = min(CGFloat.pi / 4, 1)
-        func radius(_ index: Int) -> CGFloat {
-            var r = baseRadius
-            if visibleCount > 1, index < n { r -= 5 * hoverRad[frame * n + index] }
-            return max(innerRadius, r)
-        }
         func paths(_ start: CGFloat, _ end: CGFloat, _ r: CGFloat) -> (CGPath, CGPath) {
             let path = CGMutablePath()
             path.addArc(center: center, radius: r, startAngle: start, endAngle: end, clockwise: false)
@@ -632,14 +549,8 @@ final class PieChartLayer: LoomLayer {
             strokePath.closeSubpath()
             return (path, strokePath)
         }
-        func label(_ middle: CGFloat, _ r: CGFloat) -> (CGFloat, CGPoint) {
-            let fontSize = (4 + (r / 7 - 4) * fontFraction).rounded(.down)
-            let diagramRadius = r - 5
-            let offset = diagramRadius / 2 + diagramRadius / 2 * (1 - fontFraction) + 15
-            return (fontSize, CGPoint(x: center.x + cos(middle) * offset, y: center.y + sin(middle) * offset))
-        }
         if total > 0 {
-            for (index, item) in model.items.enumerated() where shown(item) > 0 {
+            for (index, item) in model.items.enumerated() where model.shown(item, counting: counting) > 0 {
                 let section: Section
                 if let current = sections[item.id] {
                     section = current
@@ -649,10 +560,11 @@ final class PieChartLayer: LoomLayer {
                     chart.addSublayer(section)
                 }
                 if section.frame != chartFrame { section.frame = chartFrame }
-                let fraction = CGFloat(shown(item)) / total
+                let value = model.shown(item, counting: counting)
+                let fraction = CGFloat(value) / total
                 let end = start + 2 * .pi * fraction
                 let middle = (start + end) / 2
-                let r = radius(index)
+                let r = layout.radius(index, visibleCount: visibleCount, hover: hoverRad, frame: frame, count: n)
                 let key = Section.Key(start: start, end: end, radius: r, inner: innerRadius, strokeWidth: model.strokeWidth, color: item.color, stroke: stroke, scale: scale)
                 if section.key == key, !force {
                     start = end
@@ -664,14 +576,14 @@ final class PieChartLayer: LoomLayer {
                     section.update(color: item.color, size: chartFrame.size, path: path, strokePath: strokePath, strokeColor: stroke, strokeWidth: model.strokeWidth, scale: scale)
                 }
                 section.updateParticles(item.particle, imageScale: model.particleScale, frozen: particlesFrozen || PieChartLayer.reduceMotion())
-                let (fontSize, labelCenter) = label(middle, r)
-                let text = fraction >= 0.04 && fraction != 1 ? "\(Int(CGFloat(shown(item)) * 100 / total))%" : nil
+                let (fontSize, labelCenter) = layout.label(middle, r)
+                let text = layout.percentage(value, total: total)
                 section.updateLabel(text, fontSize: fontSize, color: labelColor, center: labelCenter, scale: scale, space: rasterSpace)
                 start = end
             }
         }
         if (total > 0 ? visibleCount : 0) != sections.count {
-            let valid = Set(total > 0 ? model.items.filter { shown($0) > 0 }.map { $0.id } : [])
+            let valid = Set(total > 0 ? model.items.filter { model.shown($0, counting: counting) > 0 }.map { $0.id } : [])
             for (id, s) in sections where !valid.contains(id) {
                 s.removeFromSuperlayer()
                 sections[id] = nil
@@ -699,68 +611,20 @@ final class PieChartLayer: LoomLayer {
     }
 }
 
-enum PieChartParticles {
-    struct Life {
-        var velocity: CGFloat
-        var alpha: Float
-        var scale: CGFloat
-        var duration: CFTimeInterval { CFTimeInterval((110 - start) / velocity) }
-        var start: CGFloat { 0.4 * 105 }
-    }
-
-    struct Track {
-        var direction: CGPoint
-        var cycle: [Life]
-    }
-
-    static let count = 24
-    static let instances = 8
-    static let lives = 8
-    static let delay: CFTimeInterval = 0.37
-    static let lead: CFTimeInterval = 997
-
-    struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9e3779b97f4a7c15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
-            z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
-            return z ^ (z >> 31)
-        }
-    }
-
-    static let tracks: [Track] = {
-        var g = Seeded(state: 0x5049_4543_4841_5254)
-        return (0..<count / instances).map { i in
-            let angle = CGFloat(i) / CGFloat(count) * .pi * 2
-            let cycle = (0..<lives).map { _ in
-                Life(velocity: CGFloat.random(in: 20.0 ..< 40.0, using: &g), alpha: Float(CGFloat.random(in: 0.1 ..< 0.4, using: &g)), scale: CGFloat.random(in: 0.5 ... 1.0, using: &g) * 0.22)
-            }
-            return Track(direction: CGPoint(x: cos(angle), y: sin(angle)), cycle: cycle)
-        }
-    }()
-
-    static func point(_ track: Track, _ offset: CGFloat) -> NSValue {
-        NSValue(point: CGPoint(x: 100 + track.direction.x * offset, y: 100 + track.direction.y * offset))
-    }
-
+extension PieChartParticles {
     static func animate(_ layer: CALayer, _ track: Track, begin: CFTimeInterval) {
         guard let first = track.cycle.first else { return }
-        layer.position = point(track, first.start).pointValue
+        layer.position = track.point(first.start)
         layer.opacity = first.alpha
         layer.transform = CATransform3DMakeScale(first.scale, first.scale, 1)
-        let total = track.cycle.reduce(0) { $0 + $1.duration }
         var positions: [NSValue] = [], positionTimes: [NSNumber] = []
         var alphas: [NSNumber] = [], scales: [NSValue] = [], times: [NSNumber] = []
-        var t: CFTimeInterval = 0
-        for life in track.cycle {
-            positions += [point(track, life.start), point(track, 110)]
-            positionTimes += [NSNumber(value: t / total), NSNumber(value: (t + life.duration) / total)]
+        let total = track.frames { life, start, end, from, to in
+            positions += [NSValue(point: start), NSValue(point: end)]
+            positionTimes += [NSNumber(value: from), NSNumber(value: to)]
             alphas.append(NSNumber(value: life.alpha))
             scales.append(NSValue(caTransform3D: CATransform3DMakeScale(life.scale, life.scale, 1)))
-            times.append(NSNumber(value: t / total))
-            t += life.duration
+            times.append(NSNumber(value: from))
         }
         times.append(1)
         let path = CAKeyframeAnimation(keyPath: "position")
