@@ -961,6 +961,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if e.kind == .colorPicker {
+            gesture = nil
             guard !e.style.disabled else { return }
             drag = e
             return change(e, .string(ColorPicker.of(e).press(local, in: e.frame.size)))

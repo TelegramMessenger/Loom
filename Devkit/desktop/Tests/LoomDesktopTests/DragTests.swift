@@ -93,6 +93,22 @@ final class DragTests: XCTestCase {
         XCTAssertEqual(drag(screen, CGPoint(x: 100, y: 100)), ["tab 1"])
     }
 
+    func testAColorPickerInsideADragViewKeepsThePointer() throws {
+        for disabled in [false, true] {
+            let screen = try open("""
+            VStack(spacing: 0) {
+                VStack { ColorPicker(color: "#2481cc").frame(width: 200, height: 122).disabled(\(disabled)).onChange { emit("color") } }
+                    .onDrag { emit("drag") }.onMagnify { emit("pinch", "picker") }
+                Rect().frame(width: 200, height: 78).onMagnify { emit("pinch", "rect") }
+            }
+            """)
+            XCTAssertEqual(Set(drag(screen, CGPoint(x: 60, y: 60), CGPoint(x: 100, y: 80))), disabled ? [] : ["color"])
+            events = []
+            screen.pinch(CGPoint(x: 100, y: 160), by: 0, .began)
+            XCTAssertEqual(events, ["pinch rect"])
+        }
+    }
+
     func testATooltipStaysAwayDuringADrag() throws {
         let screen = try open("""
         Rect().frame(width: 200, height: 200).tooltip("Tip").onTap { emit("tap") }.onDrag { emit("drag") }
