@@ -75,6 +75,30 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes[3].value, "12")
     }
 
+    func testPagerDoesNotOfferOrEditAnInactiveField() throws {
+        let screen = try open("""
+        state page = 0
+        state name = "Ann"
+        Pager(selection: $page) {
+            VStack { TextField("First", text: $name) }
+            VStack { TextField("Second") }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["First"])
+        let first = try XCTUnwrap(screen.accessNodes().first { $0.label == "First" })
+        screen.change(0) { $0.set("page", .int(1)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Second"])
+        screen.perform(first, .focus, value: .nan, text: "")
+        XCTAssertFalse(screen.editing)
+        try perform(screen, "Second", .focus)
+        screen.perform(first, .edit, value: .nan, text: "Bob")
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Second")
+        screen.change(0) { $0.set("page", .int(0)) }
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(screen.accessNodes().first?.value, "Ann")
+    }
+
     func testControlsReportAndTakeValues() throws {
         let screen = try open("""
         state volume = 40

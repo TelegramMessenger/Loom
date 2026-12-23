@@ -12,69 +12,20 @@ extension LoomView {
     }
 
     func focusables(keeping kept: Element? = nil) -> [Element] {
-        var out: [Element] = []
-        func visit(_ e: Element) {
-            if e.style.hidden { return }
-            let field = e.kind == .textField || e.kind.isFieldInput
-            if e === kept || !e.style.disabled && (field || isInteractive(e)) {
-                out.append(e)
-                if !e.style.disabled, e.kind == .button || e.style.onTap != nil { return }
-            }
-            if e.kind == .fits {
-                if let chosen = e.chosenAlternative { visit(chosen) }
-            } else if e.isPager {
-                if let selected = selectedFocusPage(in: e) { visit(selected) }
-            } else {
-                e.children.forEach(visit)
-            }
-        }
-        visit(runtime.root)
-        return runtime.hasTabOptOuts ? out.filter { !skipsTab($0) } : out
-    }
-
-    private func skipsTab(_ e: Element) -> Bool {
-        var current: Element? = e
-        while let x = current {
-            if x.style.skipsTab { return true }
-            current = x.parent
-        }
-        return false
-    }
-
-    private func selectedFocusPage(in pager: Element) -> Element? {
-        let pages = pager.layoutChildren
-        return pages.isEmpty ? nil : pages[pager.selectedPage]
+        LoomFocusTraversal.order(in: runtime, keeping: kept, isInteractive: isInteractive)
     }
 
     func clearFocusOutsideSelection() {
-        guard var element = focused else { return }
-        while let parent = element.layoutParent {
-            if parent.kind == .fits && parent.chosenAlternative !== element ||
-                parent.isPager && selectedFocusPage(in: parent) !== element {
-                focus(nil)
-                return
-            }
-            element = parent
-        }
+        if let focused, !LoomFocusTraversal.isSelected(focused) { focus(nil) }
     }
 
     public func absoluteFrame(_ e: Element) -> CGRect {
-        var r = e.frame
-        var p = e.layoutParent
-        while let x = p {
-            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
-            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            p = x.layoutParent
-        }
-        return r
+        LoomFocusTraversal.absoluteFrame(e)
     }
 
     public func moveFocus(forward: Bool) {
         let items = focusables(keeping: focused)
-        guard !items.isEmpty else { return }
-        var index = items.firstIndex { $0 === focused } ?? (forward ? -1 : items.count)
-        index = (index + (forward ? 1 : -1) + items.count) % items.count
-        focus(items[index])
+        if let next = LoomFocusTraversal.next(in: items, after: focused, forward: forward) { focus(next) }
     }
 
     public func focus(_ e: Element?) {
@@ -113,20 +64,9 @@ extension LoomView {
 
     func revealFocused() {
         guard let e = focused else { return }
-        var parent = e.layoutParent
-        while let ancestor = parent {
-            if ancestor.kind.isScroll {
-                let frame = absoluteFrame(e)
-                let viewport = absoluteFrame(ancestor)
-                if ancestor.kind == .hscroll {
-                    if frame.minX < viewport.minX { scroll(ancestor, byX: frame.minX - viewport.minX - 8) }
-                    else if frame.maxX > viewport.maxX { scroll(ancestor, byX: frame.maxX - viewport.maxX + 8) }
-                } else {
-                    if frame.minY < viewport.minY { scroll(ancestor, by: frame.minY - viewport.minY - 8) }
-                    else if frame.maxY > viewport.maxY { scroll(ancestor, by: frame.maxY - viewport.maxY + 8) }
-                }
-            }
-            parent = ancestor.layoutParent
+        LoomFocusTraversal.reveal(e) { ancestor, delta in
+            if ancestor.kind == .hscroll { scroll(ancestor, byX: delta) }
+            else { scroll(ancestor, by: delta) }
         }
         drawFocusRing(around: e)
     }
@@ -142,25 +82,13 @@ extension LoomView {
 
     func placeFocusRing() {
         guard focusRing.superlayer != nil, let e = focused else { return }
-        let frame = absoluteFrame(e)
-        var ring = frame.insetBy(dx: -3, dy: -3)
-        let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
-        var visible = isAttached(e) && !sequence(first: e, next: { $0.parent }).contains { $0.style.hidden }
-        var current = e.layoutParent
-        while visible, let ancestor = current {
-            if ancestor.kind.isScroll {
-                let viewport = absoluteFrame(ancestor)
-                visible = viewport.intersects(frame)
-                ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
-            }
-            current = ancestor.layoutParent
-        }
+        let ring = LoomFocusTraversal.ring(around: e, in: runtime)
         LoomLayerTransaction.begin(animated: false)
-        if visible {
-            focusRing.frame = ring
-            focusRing.cornerRadius = radius
+        if let ring {
+            focusRing.frame = ring.frame
+            focusRing.cornerRadius = ring.radius
         }
-        focusRing.isHidden = !visible
+        focusRing.isHidden = ring == nil
         LoomLayerTransaction.commit()
     }
 }

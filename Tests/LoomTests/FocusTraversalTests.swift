@@ -1,0 +1,112 @@
+import LoomCompiler
+@testable import LoomCore
+import LoomGeometry
+import XCTest
+
+final class FocusTraversalTests: XCTestCase {
+    private let size = CGSize(width: 300, height: 200)
+
+    private func session(_ source: String) throws -> LoomLayoutSession {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedMeasurer())
+        _ = session.layout(in: size)
+        return session
+    }
+
+    private func order(_ runtime: LoomRuntime, keeping element: Element? = nil) -> [Element] {
+        LoomFocusTraversal.order(in: runtime, keeping: element) { $0.kind == .button || $0.style.onTap != nil }
+    }
+
+    func testPagerUsesTheSelectedPageEvenThroughARepeatingGroup() throws {
+        let session = try session("""
+        state page = 0
+        VStack {
+            TextField("Before").id("before")
+            Pager(selection: $page) {
+                for i in range(2) { VStack { TextField("Edit").id("field\\(i)") } }
+            }.frame(height: 80)
+            Button("After") {}.id("after")
+        }
+        """)
+        let runtime = session.runtime
+        let first = order(runtime)
+        XCTAssertEqual(first.map { $0.style.id }, ["before", "field0", "after"])
+        let field = try XCTUnwrap(first.first { $0.style.id == "field0" })
+        XCTAssertTrue(LoomFocusTraversal.isVisible(field, in: runtime, forTab: true))
+        runtime.set("page", .int(1))
+        _ = session.layout(in: size)
+        XCTAssertFalse(LoomFocusTraversal.isSelected(field))
+        XCTAssertFalse(LoomFocusTraversal.isVisible(field, in: runtime, forTab: false))
+        let second = order(runtime, keeping: field)
+        XCTAssertEqual(second.map { $0.style.id }, ["before", "field1", "after"])
+        XCTAssertTrue(LoomFocusTraversal.next(in: second, after: field, forward: false) === second.last)
+        XCTAssertTrue(LoomFocusTraversal.next(in: second, after: second.last, forward: true) === second.first)
+        XCTAssertTrue(LoomFocusTraversal.next(in: second, after: second.first, forward: false) === second.last)
+        XCTAssertNil(LoomFocusTraversal.next(in: [], after: nil, forward: true))
+    }
+
+    func testFocusedFieldUsesItsOwnIdOrTheNearestNamedAncestor() throws {
+        let session = try session("""
+        VStack {
+            VStack {
+                TextField("First")
+                TextField("Second").id("input")
+            }.id("group")
+        }.id("outer")
+        """)
+        let fields = order(session.runtime)
+        XCTAssertEqual(fields.map { LoomFocusTraversal.fieldId($0) }, ["group", "input"])
+    }
+
+    func testAlternativeSelectionAndTabOptOutAreIndependent() throws {
+        let session = try session("""
+        state include = true
+        ViewThatFits {
+            VStack { TextField("Wide").id("wide") }.frame(minWidth: 500)
+            VStack { TextField("Narrow").id("narrow") }.focusable(include)
+        }
+        """)
+        let runtime = session.runtime
+        let narrow = try XCTUnwrap(order(runtime).first)
+        XCTAssertEqual(narrow.style.id, "narrow")
+        runtime.set("include", .bool(false))
+        _ = session.layout(in: size)
+        XCTAssertTrue(order(runtime, keeping: narrow).isEmpty)
+        XCTAssertFalse(LoomFocusTraversal.isVisible(narrow, in: runtime, forTab: true))
+        XCTAssertTrue(LoomFocusTraversal.isVisible(narrow, in: runtime, forTab: false))
+        _ = session.layout(in: CGSize(width: 600, height: 200))
+        XCTAssertFalse(LoomFocusTraversal.isSelected(narrow))
+        XCTAssertFalse(LoomFocusTraversal.isVisible(narrow, in: runtime, forTab: false))
+        XCTAssertEqual(order(runtime).map { $0.style.id }, ["wide"])
+    }
+
+    func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
+        let session = try session("""
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 220)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Rect().frame(height: 160)
+                        Button("Nested") {}.frame(height: 32)
+                        Rect().frame(height: 160)
+                    }.fillWidth()
+                }.frame(height: 96).id("inner")
+                Rect().frame(height: 400)
+            }.fillWidth()
+        }.id("outer")
+        """)
+        let runtime = session.runtime
+        let button = try XCTUnwrap(order(runtime).first)
+        XCTAssertNil(LoomFocusTraversal.ring(around: button, in: runtime))
+        var moved: [String] = []
+        LoomFocusTraversal.reveal(button) { parent, delta in
+            moved.append(parent.style.id)
+            parent.scrollOffset.y += delta
+        }
+        XCTAssertEqual(moved, ["inner", "outer"])
+        let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: button, in: runtime))
+        XCTAssertEqual(ring.frame.maxY, LoomFocusTraversal.absoluteFrame(runtime.root).maxY - 5)
+        XCTAssertEqual(ring.frame.height, 38)
+        XCTAssertGreaterThanOrEqual(ring.radius, 4)
+    }
+}

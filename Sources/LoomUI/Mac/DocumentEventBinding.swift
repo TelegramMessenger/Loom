@@ -1,6 +1,31 @@
 import AppKit
 import LoomCore
 
+extension LoomView {
+    func observeFocusedField(_ window: NSWindow?) {
+        focusedFieldObservation = nil
+        guard let window, runtime.document.slot(named: LoomView.focusedFieldSlot) != nil else { return }
+        focusedFieldObservation = window.observe(\.firstResponder, options: []) { [weak self] _, _ in
+            if Thread.isMainThread { self?.publishFocusedField() } else { DispatchQueue.main.async { self?.publishFocusedField() } }
+        }
+        publishFocusedField()
+    }
+
+    var respondingInputElement: Element? {
+        guard let first = window?.firstResponder else { return nil }
+        if let field = (first as? LoomKeyFieldResponder)?.field, field.view === self, let e = field.owner { return e }
+        let firstView = first as? NSView
+        for (id, n) in natives {
+            guard let input = n as? LoomNativeTextInput, let e = renderer.controls[id], e.kind == .textField || e.kind.isFieldInput else { continue }
+            if input.responder === first || firstView?.isDescendant(of: input.view) == true { return e }
+        }
+        for (id, field) in fields where field === first || field.currentEditor() === first {
+            if let e = renderer.controls[id] { return e }
+        }
+        return nil
+    }
+}
+
 extension LoomView: DocumentEventHost {
     var documentEventTime: Double { CACurrentMediaTime() }
 

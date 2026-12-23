@@ -3127,12 +3127,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func fieldId(_ e: Element) -> String? {
-        var x: Element? = e
-        while let c = x {
-            if !c.style.id.isEmpty { return c.style.id }
-            x = c.parent
-        }
-        return nil
+        LoomFocusTraversal.fieldId(e)
     }
 
     public func passEvent() {

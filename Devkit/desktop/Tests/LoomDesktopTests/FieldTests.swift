@@ -160,6 +160,45 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Middle")
     }
 
+    func testFocusOnlyVisitsTheSelectedPagerPage() throws {
+        let document = try LoomCompiler.compile("""
+        state page = 0
+        on check() { emit("current", focusedField) }
+        Pager(selection: $page) {
+            VStack { TextField("First").id("first") }
+            VStack { TextField("Second").id("second") }
+        }
+        """)
+        let size = CGSize(width: 300, height: 200)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var current: String?
+        screen.emitted = { _, args in
+            current = args.first?.text
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertFalse(screen.hasMultipleFields)
+        XCTAssertFalse(screen.focus(on: "second"))
+        XCTAssertTrue(screen.focus(on: "first"))
+        screen.key("tab", modifiers: 0)
+        screen.send("check")
+        XCTAssertEqual(current, "first")
+        screen.key("tab", modifiers: 1)
+        screen.send("check")
+        XCTAssertEqual(current, "first")
+
+        screen.change(0) { $0.set("page", .int(1)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertFalse(screen.editing)
+        screen.send("check")
+        XCTAssertEqual(current, "")
+        XCTAssertFalse(screen.focus(on: "first"))
+        XCTAssertTrue(screen.focus(on: "second"))
+        screen.key("tab", modifiers: 1)
+        screen.send("check")
+        XCTAssertEqual(current, "second")
+    }
+
     func testFocusLeavesAnInactiveAlternative() throws {
         let document = try LoomCompiler.compile("""
         ViewThatFits {

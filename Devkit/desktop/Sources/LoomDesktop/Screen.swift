@@ -1335,9 +1335,7 @@ final class Screen: LoomRuntimeDelegate {
             return Field($0, texts: painter.texts, session: Self.sessions, since: clock.now)
         }
         if let e, let slot = focusedFieldSlot {
-            var owner: Element? = e
-            while let field = owner, field.style.id.isEmpty { owner = field.parent }
-            runtime.set(slot: slot, .string(owner?.style.id ?? ""))
+            runtime.set(slot: slot, .string(LoomFocusTraversal.fieldId(e) ?? ""))
         }
         if let e, KeyEntry.holds(e) { report(e, KeyEntry.focus(true), directInput: false) }
         if let e, let action = e.style.onFocus { runtime.perform(action: action, on: e, arguments: [.bool(true), .bool(true), .bool(true)]) }
@@ -1412,14 +1410,8 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func fieldIsVisible(_ e: Element?, forTab: Bool = false) -> Bool {
-        guard var child = e else { return false }
-        while !child.style.hidden {
-            if forTab && child.style.skipsTab { return false }
-            if child === runtime.root { return true }
-            guard let parent = child.parent, parent.hostsChosenAlternative(child) else { return false }
-            child = parent
-        }
-        return false
+        guard let e else { return false }
+        return LoomFocusTraversal.isVisible(e, in: runtime, forTab: forTab)
     }
 
     private func forEachVisibleField(forTab: Bool = false, _ body: (Element) -> Void) {
@@ -1902,9 +1894,8 @@ final class Screen: LoomRuntimeDelegate {
         var fields: [Element] = []
         session.realizeAllRows(containing: Field.kinds)
         forEachVisibleField(forTab: true) { if !$0.style.disabled || $0 === painter.field?.element { fields.append($0) } }
-        guard !fields.isEmpty else { return }
-        let at = fields.firstIndex { $0 === painter.field?.element }
-        focus(fields[((at ?? (back ? 0 : -1)) + (back ? -1 : 1) + fields.count) % fields.count])
+        guard let next = LoomFocusTraversal.next(in: fields, after: painter.field?.element, forward: !back) else { return }
+        focus(next)
         unrevealed = painter.field?.element
         if selectAll, let field = painter.field, let e = field.element, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
     }
@@ -1921,7 +1912,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func perform(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         let e = node.element, s = e.style
-        guard e.parent != nil || e === runtime.root, !s.hidden, !isBusy(e) else { return }
+        guard LoomFocusTraversal.isVisible(e, in: runtime, forTab: false), !isBusy(e) else { return }
         loom_host_redraw()
         if action == .reveal { return reveal(e) }
         if let link = node.link, action == .press {

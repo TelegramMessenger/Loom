@@ -121,6 +121,11 @@ struct Access {
             if node.link == nil, Self.linked(rich) { found.append(contentsOf: links(e)) }
             guard s.accessibilityRole.hasSuffix("WithChildren") else { return }
         }
+        if e.isPager {
+            let pages = e.layoutChildren
+            if !pages.isEmpty { visit(pages[e.selectedPage], &found) }
+            return
+        }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, &found) }
     }
 
