@@ -5933,7 +5933,6 @@ public final class LoomRuntime {
 
     private func remove(_ e: Element) {
         _ = removeCounting(e)
-        if !parkedLazyRows.isEmpty { discardNestedParkedLazyRows(e) }
     }
 
     private func removeCounting(_ e: Element) -> Int {
