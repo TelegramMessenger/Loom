@@ -608,6 +608,17 @@ pub fn loom_host_run(
 }
 
 #[cfg(feature = "capture")]
+thread_local! {
+    static CUT: std::cell::Cell<Option<[u32; 4]>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_cut(x: u32, y: u32, width: u32, height: u32) {
+    CUT.set(Some([x, y, width, height]));
+}
+
+#[cfg(feature = "capture")]
 #[ffi_export]
 pub fn loom_host_capture(
     path: char_p::Ref<'_>,
@@ -621,6 +632,7 @@ pub fn loom_host_capture(
     step: extern "C" fn(u32) -> bool,
 ) -> bool {
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
+    CUT.set(None);
     let result = (|| -> gpui::Result<()> {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
@@ -668,7 +680,15 @@ pub fn loom_host_capture(
         for p in pixels.chunks_exact_mut(4) {
             p.swap(0, 2);
         }
-        image::save_buffer(path.to_str(), &pixels, extent.width.0 as u32, extent.height.0 as u32, image::ColorType::Rgba8)?;
+        let (width, height) = (extent.width.0 as u32, extent.height.0 as u32);
+        let Some([x, y, w, h]) = CUT.take() else {
+            image::save_buffer(path.to_str(), &pixels, width, height, image::ColorType::Rgba8)?;
+            return Ok(());
+        };
+        if w > 0 && h > 0 {
+            let whole = image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| std::io::Error::other("a frame without all of its pixels"))?;
+            image::imageops::crop_imm(&whole, x, y, w, h).to_image().save(path.to_str())?;
+        }
         Ok(())
     })();
     surface::recycle();

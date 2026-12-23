@@ -4,6 +4,7 @@ import Foundation
 enum Desktop {
     static var screen: Screen?
     static var steps: [Options.Step] = []
+    static var element: String?
     static var ahead = 0.0
     static var back: (() -> Bool)?
     static var draw: ((Double) -> Void)?
@@ -13,6 +14,7 @@ enum Desktop {
     static func run(_ screen: Screen, _ options: Options) throws -> Bool {
         Desktop.screen = screen
         steps = options.steps
+        element = options.element
         let width = Float(screen.initialSize.width), height = Float(screen.initialSize.height)
         listen()
         GlassHost.capturing = options.shot != nil
@@ -23,7 +25,10 @@ enum Desktop {
             problem = nil
             let captured = loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                          { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
-                guard Int(index) < Desktop.steps.count else { return false }
+                guard Int(index) < Desktop.steps.count else {
+                    cutPicture()
+                    return false
+                }
                 perform(Desktop.steps[Int(index)])
                 return true
             })
@@ -103,6 +108,17 @@ func listen() {
 }
 
 #if LOOM_CAPTURE
+func cutPicture() {
+    guard let id = Desktop.element, let screen = Desktop.screen else { return }
+    do {
+        let cut = try screen.elementCut(id, scale: GlassHost.scale)
+        loom_host_cut(UInt32(cut.x), UInt32(cut.y), UInt32(cut.width), UInt32(cut.height))
+    } catch {
+        loom_host_cut(0, 0, 0, 0)
+        Desktop.problem = Desktop.problem ?? error
+    }
+}
+
 func perform(_ step: Options.Step) {
     func press(_ x: Double, _ y: Double, _ secondary: Bool) {
         for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary, 1) }
