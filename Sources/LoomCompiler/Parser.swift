@@ -289,6 +289,9 @@ struct Parser {
                 let pureBlock = try parsePureFunctionBlock()
                 if !pureBlock.bindings.isEmpty { f.funcBindings[name] = pureBlock.bindings }
                 f.functions.append((name, params, pureBlock.body, l))
+                if !pureBlock.bindings.isEmpty, generics.isEmpty, let stmts = actionReading(endingIn: pureBlock.body, from: savedP) {
+                    f.actionReadings[name] = ActionFuncAST(name: name, params: params, body: stmts, isAsync: false, loc: l)
+                }
                 return
             } catch let failure as CompileError {
                 if returnChainTooLong { throw failure }
@@ -331,6 +334,18 @@ struct Parser {
         }
         try expect("=")
         f.functions.append((name, params, try expr(), l))
+    }
+
+    private mutating func actionReading(endingIn result: ExprAST, from start: Int) -> [StmtAST]? {
+        guard case let .call(callee, _, _) = result, Builtin.named(callee) == nil, EachOp.named(callee) == nil else { return nil }
+        let end = p, savedDepth = depth, savedWarningCount = warnings.count
+        defer {
+            p = end
+            depth = savedDepth
+            warnings.removeLast(warnings.count - savedWarningCount)
+        }
+        p = start
+        return try? actionBlock()
     }
 
     static func furthest(_ failures: [CompileError]) -> CompileError {
@@ -739,7 +754,7 @@ struct Parser {
                 let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &awaited)
                 try expect(")")
                 guard index != nil || field != nil else { return .remove(name, e, l) }
-                return Parser.after(awaited, Parser.store(name, index, field, .call("removeAt", [Parser.read(name, index, field, l, fieldLocation), e], l), l))
+                return Parser.after(awaited, Parser.store(name, index, field, .call("$removeAt", [Parser.read(name, index, field, l, fieldLocation), e], l), l))
             default:
                 throw error("unknown mutation .\(method)(): \(target) takes = value, += value, -= value, *= value, .toggle(), .append(value) or .remove(at: index)")
             }
@@ -970,7 +985,9 @@ struct Parser {
         let (form, l) = primaryForm()
         switch form {
         case let .number(v, isInt):
+            let exact = tok.integer
             next()
+            if isInt, let exact { return .literal(.int(exact)) }
             return .literal(isInt && v < 9e15 ? .int(Int(v)) : .double(v))
         case let .string(s): return try stringLiteral(s, l)
         case .qualifiedCall: return try qualifiedCallExpression(l)
@@ -1138,7 +1155,7 @@ struct Parser {
         next()
         if !spreadParts.isEmpty {
             if !fields.isEmpty { spreadParts.append(.record(fields)) }
-            return .call("mergeRecord", spreadParts, l)
+            return .call("$mergeRecord", spreadParts, l)
         }
         if !fields.isEmpty { return .record(fields) }
         return .list(items)
@@ -1168,7 +1185,7 @@ struct Parser {
         next()
         if !fields.isEmpty { parts.append(.record(fields)) }
         guard !parts.isEmpty, parts.count <= 16 else { throw error("record spread needs 1…16 segments") }
-        return .call("mergeRecord", parts, l)
+        return .call("$mergeRecord", parts, l)
     }
 
     func isMethodCall() -> Bool {

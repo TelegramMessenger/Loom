@@ -65,7 +65,7 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         let input = "0, 007, 999999999999999, 1000000000000000, 9007199254740993, 1_024, 12.5, 05%, 7%3"
         let values: [Value] = [
             .int(0), .int(7), .int(999999999999999), .int(1000000000000000),
-            .double(9007199254740992), .int(1024), .double(12.5), .string("05%"), .int(1)
+            .int(9007199254740993), .int(1024), .double(12.5), .string("05%"), .int(1)
         ]
         for prefix in ["", "/*🦆*/" + String(repeating: " ", count: 600), "/*" + String(repeating: "🦆", count: 130) + "*/"] {
             let source = prefix + "state numbers = [" + input + "]\nText(42)"
@@ -115,6 +115,7 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         XCTAssertEqual(LoomFixtureExpression.describe(.string("hi")), "\"hi\"")
         XCTAssertEqual(LoomFixtureExpression.describe(.int(42)), "42")
         XCTAssertEqual(LoomFixtureExpression.describe(.bool(true)), "true")
+        XCTAssertEqual(try LoomFixtureExpression.parse("[...meta]").source, "mergeRecord(meta)")
 
         let longList = Value.list((0..<10).map { .int($0) })
         XCTAssertEqual(LoomFixtureExpression.describe(longList), "[0, 1, 2, 3, 4, 5, 6, 7, … 10 items]")

@@ -39,6 +39,7 @@ final class Look {
     let bounded: Bool
     let opacity: Double
     let padding: Insets
+    let blur: Double
     let surface: Surface
     private let posed: Bool
     private let rounded: Bool
@@ -61,6 +62,7 @@ final class Look {
         bounded = s.clip || scrolls
         opacity = Double(s.opacity)
         padding = s.padding
+        blur = e.kind == .image ? min(200, max(0, Double(s.blur))) : 0
         surface = Self.surface(e, palette)
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
         rounded = s.cornerRadius != 0 || s.corners != .null
@@ -76,7 +78,7 @@ final class Look {
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.desktopBackdrop == .null,
-              s.borderSides == .null, s.dash == .null, s.mask == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+              s.borderSides == .null, s.dash == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
