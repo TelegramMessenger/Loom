@@ -90,8 +90,9 @@ final class GPUIGlyph {
     convenience init?(_ figure: GPUIFigureKey) {
         let area = figure.rects.reduce(CGRect.null) { $0.union($1) }
         guard !area.isNull, !area.isEmpty, !area.isInfinite else { return nil }
-        let left = Int((area.minX * figure.scale).rounded(.down)) - 1, top = Int((area.minY * figure.scale).rounded(.down)) - 1
-        let wide = Int((area.maxX * figure.scale).rounded(.up)) + 1 - left, tall = Int((area.maxY * figure.scale).rounded(.up)) + 1 - top
+        let across = InkPixelSpan(from: area.minX * figure.scale, to: area.maxX * figure.scale, pad: 1)
+        let down = InkPixelSpan(from: area.minY * figure.scale, to: area.maxY * figure.scale, pad: 1)
+        let left = across.start, top = down.start, wide = across.length, tall = down.length
         self.init(width: wide, height: tall, left: left, top: top, colored: false, reusable: true) { context in
             context.translateBy(x: CGFloat(-left), y: CGFloat(tall + top))
             if let visible = figure.visible { context.clip(to: CGRect(x: visible.minX, y: -visible.maxY, width: visible.width, height: visible.height)) }
