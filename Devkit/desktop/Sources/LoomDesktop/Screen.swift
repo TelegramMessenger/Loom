@@ -1697,7 +1697,7 @@ final class Screen: LoomRuntimeDelegate {
             return finishImeEdit(field, LoomFieldEditResult(selectionChanged: true))
         }
         func erase(_ before: Int, _ after: Int) -> Bool {
-            finishImeEdit(field, selection.isEmpty ? field.editor.deleteSurroundingText(beforeUTF16: before, afterUTF16: after, session: session)
+            finishImeEdit(field, selection.isEmpty ? field.editor.deleteSurroundingText(beforeUTF16: before, afterUTF16: after, keepingComposition: false, session: session)
                 : field.editor.commitText("", newCursorPosition: 1, session: session))
         }
         switch action {

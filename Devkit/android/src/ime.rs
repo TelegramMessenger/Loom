@@ -382,11 +382,15 @@ fn adjust_composing_for_delete(shared: &mut ImeShared, del_start: usize, del_end
 }
 
 fn apply_shadow_delete(shared: &mut ImeShared, before: usize, after: usize, code_points: bool) {
+    let (lo, hi) = selected_range(shared);
+    let (start, end) = composing_span(shared).unwrap_or((lo, hi));
+    delete_around_shadow(shared, (lo.min(start), hi.max(end)), before, after, code_points);
+}
+
+fn delete_around_shadow(shared: &mut ImeShared, (lo, hi): (usize, usize), before: usize, after: usize, code_points: bool) {
     if before == 0 && after == 0 {
         return;
     }
-    let lo = shared.sel_start.min(shared.sel_end);
-    let hi = shared.sel_start.max(shared.sel_end);
     let (lo_b, lo_u16) = snap_cluster_byte(&shared.text, lo, false);
     let (hi_b, hi_u16) = snap_cluster_byte(&shared.text, hi, true);
     let total_u16 = utf16_len(&shared.text);
@@ -454,8 +458,8 @@ fn perform_action_shadow(shared: &mut ImeShared, action: u32) {
     let (lo, hi) = selected_range(shared);
     match action {
         101 | 102 if lo < hi => replace_range_shadow(shared, lo, hi, "", 1, false),
-        101 => apply_shadow_delete(shared, 1, 0, false),
-        102 => apply_shadow_delete(shared, 0, 1, false),
+        101 => delete_around_shadow(shared, (lo, hi), 1, 0, false),
+        102 => delete_around_shadow(shared, (lo, hi), 0, 1, false),
         2..=4 | 6 | 100 => {
             finish_composing_shadow(shared);
             if action == 100 && (shared.flags & 1) != 0 && (shared.flags & 8) == 0 {
