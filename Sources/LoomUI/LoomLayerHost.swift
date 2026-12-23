@@ -342,16 +342,17 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
             pipeline.retheme(next, runtime: runtime, keepsLayout: false)
             return
         }
-        if next.sameFonts(old), next.imageScale == old.imageScale, next.compactSegmentStyle == old.compactSegmentStyle, next.colorFilter == old.colorFilter {
+        switch LoomThemeChange(from: old, to: next).step(sameIdentity: next.identity == old.identity) {
+        case .recolor, .redraw:
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let result = pipeline.recolor(next, root: runtime.root)
             CATransaction.commit()
             if result.reshaped > 0 { update(force: true) }
-            return
+        case let .rebuild(keepsLayout):
+            pipeline.retheme(next, runtime: runtime, keepsLayout: keepsLayout)
+            update(force: true)
         }
-        pipeline.retheme(next, runtime: runtime, keepsLayout: next.nativeFonts == old.nativeFonts && next.fontFamily == old.fontFamily && next.compactSegmentStyle == old.compactSegmentStyle)
-        update(force: true)
     }
 
     private func syncPlayback() {

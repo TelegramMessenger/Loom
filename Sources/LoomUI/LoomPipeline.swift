@@ -118,3 +118,11 @@ final class LoomPipeline {
         }
     }
 }
+
+extension LoomThemeChange {
+    init(from old: LoomTheme, to next: LoomTheme) {
+        self.init(sameFonts: next.sameFonts(old), sameFontFamily: next.nativeFonts == old.nativeFonts && next.fontFamily == old.fontFamily,
+                  sameImageScale: next.imageScale == old.imageScale, sameSegments: next.compactSegmentStyle == old.compactSegmentStyle,
+                  sameFilter: next.colorFilter == old.colorFilter)
+    }
+}

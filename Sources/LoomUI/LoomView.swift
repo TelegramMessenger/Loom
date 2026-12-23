@@ -802,7 +802,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             update(force: true)
             return
         }
-        let sameCompactSegments = next.compactSegmentStyle == old.compactSegmentStyle
         let resizedImages = textSystem.themedImagesResized(under: next)
         let readsImageSizes = runtime.readsImageSizes
         if !force, resizedImages.isEmpty, !readsImageSizes {
@@ -818,25 +817,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if readsImageSizes { runtime.refreshEnvironment() }
         }
         for element in resizedImages { element.invalidateLayout() }
-        let onlyColorsDiffer = next.sameFonts(old) && next.imageScale == old.imageScale && sameCompactSegments && next.colorFilter == old.colorFilter
-        if !force, onlyColorsDiffer {
+        let change = LoomThemeChange(from: old, to: next)
+        switch change.step(sameIdentity: next.identity == old.identity, force: force, rebuilds: rebuilds) {
+        case .recolor:
             themeStats.recolored += 1
             if recolor() || !resizedImages.isEmpty { update(force: true) }
-            return
-        }
-        themeStats.full += 1
-        if !rebuilds, onlyColorsDiffer, next.identity != old.identity {
+        case .redraw:
+            themeStats.full += 1
             forgetWarmRanges()
             _ = recolor()
             update(force: true)
-            return
+        case let .rebuild(keepsLayout):
+            themeStats.full += 1
+            let wasRescaling = renderer.rescaling
+            renderer.rescaling = wasRescaling || !change.sameImageScale
+            defer { renderer.rescaling = wasRescaling }
+            pipeline.retheme(next, runtime: runtime, keepsLayout: keepsLayout, beforeRenderer: forgetWarmRanges)
+            content.backgroundColor = next.colorOrNil(.token(backgroundToken))
+            update(force: true)
         }
-        let wasRescaling = renderer.rescaling
-        renderer.rescaling = wasRescaling || next.imageScale != old.imageScale
-        defer { renderer.rescaling = wasRescaling }
-        pipeline.retheme(next, runtime: runtime, keepsLayout: next.nativeFonts == old.nativeFonts && next.fontFamily == old.fontFamily && sameCompactSegments, beforeRenderer: forgetWarmRanges)
-        content.backgroundColor = next.colorOrNil(.token(backgroundToken))
-        update(force: true)
     }
 
     func forceFullRender() {
