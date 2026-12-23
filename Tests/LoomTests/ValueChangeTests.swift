@@ -101,6 +101,23 @@ final class ValueChangeTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "log"), .list([.string("b"), .string("b")]))
     }
 
+    func testAWatcherNestedInARemovedSubtreeDoesNotRun() throws {
+        let rt = try runtime("""
+        state selected = 1
+        state runs = 0
+        state items = [["id": 1]]
+        VStack {
+            if selected > 0 {
+                for item in items key item.id {
+                    HStack { Text("x").onChange(of: selected == item.id) { runs += 1 } }
+                }
+            }
+        }
+        """)
+        set(rt, "selected", .int(0))
+        XCTAssertEqual(rt.value(of: "runs"), .int(0))
+    }
+
     func testAWatcherInALazyRowFollowsItsItem() throws {
         let rt = try runtime("""
         state items = [["id": 1, "n": 0], ["id": 2, "n": 0]]
