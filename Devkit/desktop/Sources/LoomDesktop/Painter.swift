@@ -47,6 +47,7 @@ final class Painter {
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
     var changingNodes: [Bool] = []
+    var nativeControls: Set<NodeKind> = []
     private var turn = 0
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
@@ -215,7 +216,7 @@ final class Painter {
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
-        if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
+        if (look.clips || leaf) && !area.touches(visible, within: 60 + 3 * look.blur * c.t.magnitude) { return }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         if let color = tilt?.color { c.fill(bounds, radii, color) }
         let paintBorder: (() -> Void)?
@@ -397,7 +398,7 @@ final class Painter {
         if s.pathData.isEmpty, let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
         switch e.kind {
         case .circle, .rect: return Tone(color: s.background ?? s.foreground, ink: palette.ink(s.background ?? s.foreground))
-        case .textField: return Tone(color: s.background, ink: palette.ink(s.background, "surface"))
+        case .textField: return Tone(color: s.background, ink: nativeControls.contains(.textField) ? palette.ink(s.background) : palette.ink(s.background, "surface"))
         case .searchField: return Tone(color: s.background, ink: palette.ink(s.background, "searchField"))
         case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: return Tone()
         default: return Tone(color: s.background, ink: palette.ink(s.background))
@@ -593,7 +594,8 @@ final class Painter {
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
-        case .pieChart, .fireTimer: ring(e, c, inner)
+        case .pieChart: pieChart(e, c, bounds)
+        case .fireTimer: ring(e, c, inner)
         case .waveform: waveform(e, c, inner)
         case .storyRing: stories(e, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
@@ -660,7 +662,7 @@ final class Painter {
         again(1.0 / 60)
     }
 
-    private func draw(_ glyph: LoomCounterRoll.Glyph, of placed: Typesetter.Placed, _ c: Canvas) {
+    func draw(_ glyph: LoomCounterRoll.Glyph, of placed: Typesetter.Placed, _ c: Canvas) {
         guard var span = placed.content.spans.first, let baseline = placed.block.baselines.first else { return }
         span.text = glyph.text
         let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1, lineHeight: placed.content.lineHeight))
@@ -673,7 +675,7 @@ final class Painter {
 
     private static let capHeight = 0.7
 
-    private func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas) {
+    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas) {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         c.text(block, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
         dust(e, c, placed.content, block, placed.origin, placed.width)
@@ -727,10 +729,10 @@ final class Painter {
     func image(_ e: Element, _ face: ShownContent.Face, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let s = e.style, name = face.name, tint = face.tint
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
-        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint)
+        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint, blur: look(e).blur)
     }
 
-    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?) {
+    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?, blur: Double = 0) {
         if art?(name, c, rect) == true { return }
         switch images.art(name) {
         case let .vector(vector, icon)?:
@@ -749,9 +751,10 @@ final class Painter {
             c.vector(vector, placed, current: current, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
         case let .bitmap(id, scale)?:
             let size = CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale)
+            let soft = blur > 0 && !mode.hasPrefix("slice") && !mode.hasPrefix("nine") && c.blurred(id, rect, picture: Self.placed(size, in: rect, mode: mode), radius: blur, time: time, tint: tint)
             if mode.hasPrefix("slice") || mode.hasPrefix("nine"), size.width > 0 {
                 slices(id, size, mode, c, rect, tint)
-            } else if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
+            } else if !soft, !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
                 placeholder(name, c, rect, radii)
             }
             if loom_image_duration(id) > 0 { again(1.0 / 60) }
