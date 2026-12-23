@@ -107,16 +107,20 @@ final class ScrollActions {
         guard let root = session.runtime.root else { return nil }
         func match(_ node: Element) -> Element? {
             if node.style.id == id { return node }
-            for child in node.children {
+            for child in node.children where node.hostsChosenAlternative(child) {
                 if let target = match(child) { return target }
             }
             return nil
         }
         if let element = match(root) { return element }
-        guard let row = session.runtime.realizeRow(withId: id) else { return nil }
-        session.keptElements.append(row)
-        _ = session.layout(in: size)
-        return match(row)
+        var row: Element?
+        while let created = session.runtime.realizeRow(withId: id, in: row) {
+            session.keptElements.append(created)
+            _ = session.layout(in: size)
+            if let element = match(root) { return element }
+            row = created
+        }
+        return nil
     }
 
     private func position(_ e: Element) -> CGFloat {

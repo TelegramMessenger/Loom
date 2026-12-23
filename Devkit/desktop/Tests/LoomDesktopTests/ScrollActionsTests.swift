@@ -153,6 +153,33 @@ final class ScrollActionsTests: XCTestCase {
         }
     }
 
+    func testAnActionScrollsTheShownAlternativeOfViewThatFits() throws {
+        for container in ["VStack", "List"] {
+            let feed = "ScrollView { \(container)(spacing: 0) { for i in range(40) key i { Rect().frame(height: 30).id(\"row-\\(i)\") } } }"
+            for width in [180, 600] as [CGFloat] {
+                let screen = try open("""
+                ViewThatFits {
+                    \(feed).frame(minWidth: 400).id("feed")
+                    \(feed).id("feed")
+                }
+                on move() { scroll.toOffset("feed", 60, false) }
+                on last() { scroll.to("row-39", "bottom", false) }
+                """)
+                let window = CGSize(width: width, height: 100)
+                screen.frame(window, scale: 1, time: 0.5)
+                var feeds: [Element] = []
+                screen.runtime.root.forEachDescendant { if $0.style.id == "feed" { feeds.append($0) } }
+                XCTAssertEqual(feeds.count, 2)
+                let shown = try XCTUnwrap(feeds.first { !$0.isInactiveAlternative })
+                for (i, step) in [("move", 60), ("last", 1100)].enumerated() {
+                    XCTAssertTrue(screen.runtime.handle(step.0, []))
+                    screen.frame(window, scale: 1, time: Double(i + 1))
+                    XCTAssertEqual(shown.scrollOffset.y, CGFloat(step.1), accuracy: 1, "\(container) in \(width) points")
+                }
+            }
+        }
+    }
+
     func testOffsetsRevealAndEdges() throws {
         let screen = try open("""
         ScrollView { VStack(spacing: 0) {
