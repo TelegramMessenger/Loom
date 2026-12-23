@@ -1484,6 +1484,9 @@ struct Codegen {
         if let slots = inner.componentSlots, let name = slots.unused.sorted().first(where: { unrolling == 0 || !Codegen.declaresSlot($0, in: comp.body) }) {
             throw error("unknown slot \(name) for \(comp.name)", slots.bindings[name]?.loc ?? loc)
         }
+        if inner.componentSlots?.losesContent == true, !Codegen.declaresSlot("content", in: comp.body) {
+            reportLostInput("\(comp.name) has no `content`, so the views in this { … } are never shown. Write content in \(comp.name) where they belong, or fill one of its slots with slot name { … }", at: loc, scope: scope)
+        }
         if !modifiers.isEmpty {
             if out.count != 1 {
                 out = [add(Node(kind: .vstack, children: out))]

@@ -10,6 +10,7 @@ final class ComponentSlots {
     let scope: Scope
     let bindings: [String: Binding]
     var unused: Set<String>
+    var losesContent = false
 
     init(_ children: [ViewAST], scope: Scope, loc: Location) throws {
         self.scope = scope
@@ -38,6 +39,7 @@ final class ComponentSlots {
                 throw CompileError(message: "use either trailing content or an explicit content slot", line: loc.line, column: loc.column)
             }
             bindings["content"] = Binding(parameters: [], body: content, loc: loc)
+            losesContent = content.contains { if case .content = $0 { false } else { true } }
         }
         self.bindings = bindings
     }
@@ -56,6 +58,7 @@ extension Codegen {
             return try views(fallback, scope)
         }
         slots.unused.remove(name)
+        if name == "content" { slots.losesContent = false }
         guard binding.parameters.count == arguments.count else {
             throw Self.located(error("slot \(name) takes \(arguments.count) parameters", binding.loc), in: slots.scope.module, of: modules)
         }
