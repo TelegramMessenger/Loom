@@ -216,3 +216,55 @@ extension LoomGlyphAtlasPlan where Line == CTLine, Path == CGPath {
         return ctx.makeImage()
     }
 }
+
+#if (DEBUG || LOOM_BENCH) && os(macOS)
+struct GPUIGlyphFont: Hashable {
+    fileprivate let native: CTFont
+
+    var size: CGFloat { CTFontGetSize(native) }
+    var isColored: Bool { CTFontGetSymbolicTraits(native).contains(.traitColorGlyphs) }
+
+    func box(_ glyph: CGGlyph) -> CGRect {
+        var glyph = glyph
+        var box = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(native, .horizontal, &glyph, &box, 1)
+        return box
+    }
+
+    func draw(_ glyphs: [CGGlyph], at positions: [CGPoint], in context: CGContext) {
+        CTFontDrawGlyphs(native, glyphs, positions, glyphs.count, context)
+    }
+}
+
+struct GPUIGlyphRun {
+    private static let fontKey = kCTFontAttributeName as NSString
+    private static let delegateKey = kCTRunDelegateAttributeName as NSString
+    private static let contextKey = kCTForegroundColorFromContextAttributeName as NSString
+
+    private let native: CTRun
+    let count: Int
+    let attributes: NSDictionary
+
+    static func drawn(in line: CTLine) -> [GPUIGlyphRun] {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).compactMap { run in
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { return nil }
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            return attributes[delegateKey] == nil ? GPUIGlyphRun(native: run, count: count, attributes: attributes) : nil
+        }
+    }
+
+    var isUpright: Bool { CTRunGetTextMatrix(native).isIdentity }
+    var takesContextColor: Bool { (attributes[Self.contextKey] as? Bool) == true }
+
+    var font: GPUIGlyphFont? {
+        guard let value = attributes[Self.fontKey], CFGetTypeID(value as CFTypeRef) == CTFontGetTypeID() else { return nil }
+        return GPUIGlyphFont(native: value as! CTFont)
+    }
+
+    func read(_ glyphs: inout [CGGlyph], _ positions: inout [CGPoint]) {
+        CTRunGetGlyphs(native, CFRange(location: 0, length: count), &glyphs)
+        CTRunGetPositions(native, CFRange(location: 0, length: count), &positions)
+    }
+}
+#endif
