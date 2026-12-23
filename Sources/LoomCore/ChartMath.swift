@@ -799,17 +799,6 @@ public enum ChartMath {
         indices.removeAll(keepingCapacity: true)
         guard let first = x.first, let last = x.last, plotWidth > 0, stepInterval > 0 else { return }
         let daily = format == .day || format == .timeOfDay
-        let scaleInterval: Double
-        if type == .line || type == .area {
-            switch format {
-            case .day, .auto: scaleInterval = 86_400
-            case .hour: scaleInterval = 3_600
-            case .minutes5: scaleInterval = 300
-            case .timeOfDay: scaleInterval = stepInterval
-            }
-        } else {
-            scaleInterval = stepInterval
-        }
 
         let start = first - (type.usesTrailingBuckets ? stepInterval : 0)
         let span = last - start
@@ -817,7 +806,9 @@ public enum ChartMath {
         let upper = start + range.upperBound * span
         let visibleSpan = upper - lower
         let maxLabels = Double(plotWidth) / (daily ? 50 : 40)
-        let targetStride = max(visibleSpan / scaleInterval / maxLabels, visibleSpan / stepInterval / Double(plotWidth))
+        let visibleSamples = samplePosition(of: upper, in: x, stepInterval: stepInterval)
+            - samplePosition(of: lower, in: x, stepInterval: stepInterval)
+        let targetStride = visibleSamples / maxLabels
         var stride = 1
         while Double(stride) < targetStride && stride < x.count {
             stride *= 2
@@ -834,6 +825,13 @@ public enum ChartMath {
             if value > upper + bleed { break }
             index += stride
         }
+    }
+
+    private static func samplePosition(of value: Double, in x: [Double], stepInterval: Double) -> Double {
+        let next = lowerBound(x, target: value)
+        guard next > 0 else { return (value - x[0]) / stepInterval }
+        guard next < x.count else { return Double(x.count - 1) }
+        return Double(next) - (x[next] - value) / (x[next] - x[next - 1])
     }
 
     public static func formatXLabel(_ xValue: Double, format: ChartXFormat) -> String {

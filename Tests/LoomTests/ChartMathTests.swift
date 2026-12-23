@@ -344,6 +344,29 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.formatRangeTitle(x: hours, range: 0...1, xFormat: .timeOfDay, stepInterval: 1), "")
     }
 
+    func testLineLabelsKeepTheirSpacingForEverySampleInterval() {
+        let start = 1_704_067_200.0
+        let intervals: [(seconds: Double, count: Int)] = [
+            (30 * 86_400, 24), (7 * 86_400, 52), (86_400, 60), (43_200, 60), (21_600, 60), (1_800, 96), (60, 240), (1, 120)
+        ]
+        for (seconds, count) in intervals {
+            let x = (0..<count).map { start + Double($0) * seconds }
+            for type in [ChartType.line, .area, .stackedArea] {
+                let ticks = ChartMath.horizontalTicks(x: x, plotWidth: 360, xFormat: .auto, stepInterval: seconds, range: 0...1, type: type)
+                XCTAssertTrue((4...9).contains(ticks.count), "\(type) \(seconds): \(ticks.count)")
+            }
+        }
+    }
+
+    func testLabelsFollowTheSamplesAfterAnUnusualFirstInterval() {
+        let start = 1_704_067_200.0
+        let x = [start - 3 * 86_400] + (0..<59).map { start + Double($0) * 86_400 }
+        for type in [ChartType.line, .bars] {
+            let ticks = ChartMath.horizontalTicks(x: x, plotWidth: 360, xFormat: .day, stepInterval: 3 * 86_400, range: 0...1, type: type)
+            XCTAssertEqual(ticks.map(\.index), [11, 27, 43, 59], "\(type)")
+        }
+    }
+
     func testDateFormattingUsesGraphUICalendarAndDateStyles() {
         let timestamp = 1_704_196_800.0
         let date = Date(timeIntervalSince1970: timestamp)
