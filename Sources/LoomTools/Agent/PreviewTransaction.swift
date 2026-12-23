@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 @_spi(LoomTools) import LoomUI
 
@@ -8,7 +8,7 @@ public struct LoomPreviewCheck {
     public let milliseconds: Double
 
     public init(_ view: LoomView, started: Double) {
-        milliseconds = (CACurrentMediaTime() - started) * 1000
+        milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
         rows = view.inspectionRows()
         issues = LoomElementIndex(rows).validate(safeArea: view.bounds, dark: view.theme.isDark)
     }
@@ -20,7 +20,7 @@ public struct LoomPreviewCheck {
             try autoreleasepool {
                 let frames = try samples.map { document, makeContext -> LoomPreviewCheck in
                     let context = makeContext(theme)
-                    let start = CACurrentMediaTime()
+                    let start = ProcessInfo.processInfo.systemUptime
                     let session = try LoomDeveloperSession(document, context: context, registry: context.libraries, scenario: LoomScenario(), diagnostics: nil, recordCalls: false, trust: .user)
                     return LoomPreviewCheck(session.view, started: start)
                 }
@@ -63,7 +63,7 @@ extension LoomAgentTools {
 
     func preview(_ document: Document, _ scenario: LoomScenario, _ dark: Bool) throws -> LoomPreviewCheck {
         let context = previewContext(dark)
-        let started = CACurrentMediaTime()
+        let started = ProcessInfo.processInfo.systemUptime
         let session = try LoomDeveloperSession(document, context: context, registry: host.overrideLibraries, scenario: scenario,
                                                diagnostics: nil, recordCalls: true, trust: host.overrideTrust)
         try session.playScenario()

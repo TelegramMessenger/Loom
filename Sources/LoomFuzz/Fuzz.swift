@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomSIMD
 import LoomCore
 import LoomCompiler
@@ -448,7 +448,7 @@ public enum LoomFuzz {
     }
 
     public static func exercise(_ doc: Document, _ rng: inout LoomFuzzRng, trust: LoomTrust = .untrusted) {
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 480), trust: trust)
+        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 320, height: 480), trust: trust)
         view.updateNow()
         let sizes = [CGSize(width: 0, height: 0), CGSize(width: 1, height: 1), CGSize(width: 320, height: 480), CGSize(width: 2400, height: 300), CGSize(width: 37.5, height: 999.25), CGSize(width: 90, height: 4000)]
         for _ in 0..<(4 + rng.below(12)) {

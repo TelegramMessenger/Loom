@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 @_spi(Benchmark) import Loom2D
 import LoomCompiler
 import LoomCore
@@ -28,7 +28,7 @@ enum PluginGameBench {
     static func run(seconds: Int, crowd: Bool) {
         Loom2D.install()
         guard let doc = try? LoomCompiler.compile(source) else { print("compile failed"); return }
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 800, height: 400), trust: .user, rendersInitially: false)
+        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 800, height: 400), trust: .user, rendersInitially: false)
         view.effectBudget = .pluginGame
         guard let p = view.plugin(LoomPhysicsPlugin.self) else { print("no physics"); return }
         p.isFocused = { _ in true }

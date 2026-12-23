@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -371,7 +371,7 @@ final class LoomDeveloperSession {
     init(_ document: Document, context: LoomUIContext, registry: LoomLibraries, scenario: LoomScenario,
          diagnostics: LoomDiagnostics?, recordCalls: Bool, trust: LoomTrust = .app, frame overrideFrame: CGRect? = nil,
          profiler: LoomProfiler? = nil, trace: LoomRecording? = nil, willOpen: () -> Void = {}) throws {
-        let start = CACurrentMediaTime()
+        let start = ProcessInfo.processInfo.systemUptime
         self.scenario = scenario
         mocks = LoomMockSession(recordCalls: recordCalls)
         var context = context
@@ -405,7 +405,7 @@ final class LoomDeveloperSession {
         }
         try trace?.attach(view)
         view.runtime.activateSources()
-        prepareMs = (CACurrentMediaTime() - start) * 1000
+        prepareMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
         view.updateNow()
     }
 

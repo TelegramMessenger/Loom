@@ -1,5 +1,4 @@
-import AppKit
-import ImageIO
+import Foundation
 import LoomCore
 import LoomUI
 
@@ -10,12 +9,12 @@ public struct LoomGalleryPage {
     public let summary: String
     public let source: String
     public let modules: [String: String]
-    public var images: [String: CGImage]
+    public var images: [String: LoomPixelImage]
     public var path: String?
 
     public var isMessageFinder: Bool { id == "game-message-finder" || source.contains("\nimport finder\n") }
 
-    public init(id: String, section: String = "", title: String, summary: String, source: String, modules: [String: String] = [:], images: [String: CGImage] = [:], path: String? = nil) {
+    public init(id: String, section: String = "", title: String, summary: String, source: String, modules: [String: String] = [:], images: [String: LoomPixelImage] = [:], path: String? = nil) {
         self.id = id
         self.section = section
         self.title = title
@@ -62,7 +61,7 @@ public enum LoomGallery {
 
     public static let messageFinderMaskName = "demo.message-finder.mask"
 
-    private static func messageFinderTheme(_ theme: LoomTheme, mask: CGImage?) -> LoomTheme {
+    private static func messageFinderTheme(_ theme: LoomTheme, mask: LoomPixelImage?) -> LoomTheme {
         var result = theme
         result.images = { name in name == messageFinderMaskName ? mask : theme.images?(name) }
         return result
