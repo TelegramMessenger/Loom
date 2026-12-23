@@ -75,8 +75,9 @@ struct Access {
 
         var id: UInt64 { UInt64(UInt(bitPattern: ObjectIdentifier(element))) }
 
-        var waiting: Node {
+        func waiting(_ loading: String) -> Node {
             var node = self
+            if on == nil, range == nil, element.isInteractive, !Field.takes(element), !value.hasSuffix(loading) { node.value += value.isEmpty ? loading : ", " + loading }
             node.enabled = false
             node.allowed = []
             node.names = []
@@ -128,7 +129,8 @@ struct Access {
         let start = found.count
         defer {
             if s.busy {
-                for i in start..<found.count { found[i] = found[i].waiting }
+                let loading = strings["VoiceOver.Common.Loading"] ?? "Loading"
+                for i in start..<found.count { found[i] = found[i].waiting(loading) }
             }
         }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
