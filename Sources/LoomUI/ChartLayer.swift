@@ -13,10 +13,6 @@ final class ChartLayer: LoomLayer {
         }
     }
 
-    private static let topInset: CGFloat = 40
-    private static let bottomInset: CGFloat = 35
-    private static let sideInset: CGFloat = 16
-    private static let zoomOutRectHeight: CGFloat = 26
     private static let plotQueue = DispatchQueue(label: "loom.chart-plot", qos: .userInteractive)
 
     private let dataCache = ChartDataCache()
@@ -372,7 +368,7 @@ final class ChartLayer: LoomLayer {
     }
 
     func hover(at point: CGPoint?) {
-        guard let point, !options.loading, options.error.isEmpty, !data.isEmpty else {
+        guard let point, ChartHoverState.canHover(options: options, data: data) else {
             clearHover()
             return
         }
@@ -395,23 +391,14 @@ final class ChartLayer: LoomLayer {
             return
         }
 
-        guard pr.insetBy(dx: -8, dy: 0).contains(point) else {
+        guard let hit = ChartHoverState.cartesian(at: point, plotRect: pr, type: effectiveType) else {
             clearHover()
             return
         }
-        let normX = pr.width > 0 ? Double((point.x - pr.minX) / pr.width) : 0
-        let stepOffset = effectiveType == .step && options.dualAxis
-        let redrawsBars = effectiveType == .bars || effectiveType == .stackedBars
+        let redrawsBars = hit.redrawsBars
         let displayed = redrawsBars ? nil : presentedViewport
-        let hit = ChartMath.hitTestCartesian(
-            x: data.x,
-            range: displayed?.range ?? effectiveRange,
-            normalizedX: normX,
-            stepInterval: data.stepInterval,
-            stepMidpointOffset: stepOffset,
-            leadingInterval: leadingInterval
-        )
-        let newIndex = hit?.index
+        let newIndex = hit.index(data: data, range: displayed?.range ?? effectiveRange,
+                                 stepMidpointOffset: effectiveType == .step && options.dualAxis, leadingInterval: leadingInterval)
         if newIndex != hoveredIndex {
             hoveredIndex = newIndex
             hoveredPieSlice = nil
@@ -499,14 +486,7 @@ final class ChartLayer: LoomLayer {
     }
 
     func plotRect() -> CGRect {
-        let top: CGFloat = options.header ? ChartLayer.topInset : 12
-        let bottom = ChartLayer.bottomInset
-        return CGRect(
-            x: ChartLayer.sideInset,
-            y: top,
-            width: max(1, bounds.width - ChartLayer.sideInset * 2),
-            height: max(1, bounds.height - top - bottom)
-        )
+        ChartHoverState.plotRect(in: bounds, header: options.header)
     }
 
     private func animateTransition() {
@@ -629,11 +609,11 @@ final class ChartLayer: LoomLayer {
 
         let pr = plotRect()
         if axisScaleHeight != pr.height { syncTargets(animate: false) }
-        headerLayer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ChartLayer.topInset)
+        headerLayer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ChartHeaderLayout.height)
         axesLayer.frame = bounds
-        let plotClip = pr.insetBy(dx: -ChartLayer.sideInset, dy: -1)
+        let plotClip = pr.insetBy(dx: -ChartHoverState.sideInset, dy: -1)
         plotLayer.frame = plotClip
-        plotLayer.bounds.origin = CGPoint(x: -ChartLayer.sideInset, y: -1)
+        plotLayer.bounds.origin = CGPoint(x: -ChartHoverState.sideInset, y: -1)
         overlayLayer?.frame = pr
 
         renderPlot(plotRect: pr)
@@ -695,21 +675,8 @@ final class ChartLayer: LoomLayer {
 
     private func renderHeaderTitle(range: ClosedRange<Double>, scale: CGFloat) {
         titleLaidOut = true
-        let titleText: String
-        if !options.title.isEmpty {
-            titleText = options.title
-        } else if let zoom = pieZoom {
-            titleText = ChartMath.formatDayTitle(zoom.data.x[zoom.selectedIndex])
-        } else {
-            titleText = ChartMath.formatRangeTitle(
-                x: data.x,
-                range: range,
-                xFormat: options.xFormat,
-                stepInterval: data.stepInterval,
-                type: effectiveType,
-                dualAxis: options.dualAxis
-            )
-        }
+        let titleText = ChartHeaderLayout(options: options).title(data: data, range: range, type: effectiveType,
+                                                                  pieDay: pieZoom.map { $0.data.x[$0.selectedIndex] })
 
         if let rendered = ChartTextCache.label(titleText, size: 14, weight: .bold, color: palette.text, scale: scale, space: rasterSpace) {
             let titleLayer = self.titleLayer ?? CALayer()
@@ -721,9 +688,7 @@ final class ChartLayer: LoomLayer {
             titleLayer.isHidden = false
             titleLayer.contents = rendered.image
             titleLayer.contentsScale = scale
-            let x = floor((bounds.width - rendered.size.width) * 0.5)
-            let y = floor((ChartLayer.topInset - rendered.size.height) * 0.5) - 1
-            titleLayer.frame = CGRect(x: x, y: y, width: rendered.size.width, height: rendered.size.height)
+            titleLayer.frame = ChartHeaderLayout.titleFrame(width: bounds.width, size: rendered.size)
         } else {
             titleLayer?.isHidden = true
         }
@@ -749,23 +714,21 @@ final class ChartLayer: LoomLayer {
             headerLayer.setNeedsLayout()
         }
         if isEffectivelyZoomed {
-            let label = "‹ " + options.strings.zoomOut
-            let textColor = options.style.isGlass ? palette.text : palette.accent
+            let header = ChartHeaderLayout(options: options)
+            let label = header.zoomLabel
+            let textColor = header.glass ? palette.text : palette.accent
             if let rendered = ChartTextCache.label(label, size: 12, weight: .semibold, color: textColor, scale: scale, space: rasterSpace) {
                 let (zoomOutLayer, zoomOutTextLayer) = zoomOutLayers ?? makeZoomOutLayers()
                 zoomOutLayer.isHidden = false
-                let padH: CGFloat = 10
-                let w = rendered.size.width + padH * 2
-                let h = ChartLayer.zoomOutRectHeight
-                let frame = CGRect(x: 12, y: floor((ChartLayer.topInset - h) * 0.5), width: w, height: h)
-                zoomOutButtonFrame = frame
-                zoomOutLayer.frame = frame
-                zoomOutLayer.backgroundColor = options.style.isGlass ? palette.zoomOutBackground : nil
-                zoomOutLayer.borderColor = options.style.isGlass ? palette.zoomOutBorder : nil
-                zoomOutLayer.borderWidth = options.style.isGlass ? 1 : 0
+                let frames = ChartHeaderLayout.zoomFrames(size: rendered.size)
+                zoomOutButtonFrame = frames.button
+                zoomOutLayer.frame = frames.button
+                zoomOutLayer.backgroundColor = header.glass ? palette.zoomOutBackground : nil
+                zoomOutLayer.borderColor = header.glass ? palette.zoomOutBorder : nil
+                zoomOutLayer.borderWidth = header.borderWidth
                 zoomOutTextLayer.contents = rendered.image
                 zoomOutTextLayer.contentsScale = scale
-                zoomOutTextLayer.frame = CGRect(x: padH, y: floor((h - rendered.size.height) * 0.5), width: rendered.size.width, height: rendered.size.height)
+                zoomOutTextLayer.frame = frames.label
             }
         } else {
             zoomOutLayers?.button.isHidden = true
@@ -776,7 +739,7 @@ final class ChartLayer: LoomLayer {
     private func makeZoomOutLayers() -> (button: CALayer, label: CALayer) {
         let button = CALayer()
         button.delegate = LoomActionlessDelegate.shared
-        button.cornerRadius = 13
+        button.cornerRadius = ChartHeaderLayout.buttonHeight / 2
         let label = CALayer()
         label.delegate = LoomActionlessDelegate.shared
         button.addSublayer(label)
@@ -1369,7 +1332,7 @@ final class ChartLayer: LoomLayer {
 final class ChartSkeletonLayer: CALayer {
     private let shimmer = CAGradientLayer()
     private let maskShape = CAShapeLayer()
-    private var lastKey: (Int, Int, Int, Bool, Bool)?
+    private var lastKey: ChartSkeletonLayout?
 
     override init() {
         super.init()
@@ -1390,8 +1353,8 @@ final class ChartSkeletonLayer: CALayer {
     required init?(coder: NSCoder) { nil }
 
     func configure(seriesCount: Int, palette: ChartPalette, animated: Bool) {
-        let key = (Int(bounds.width.rounded()), Int(bounds.height.rounded()), seriesCount, palette.isDark, animated)
-        guard lastKey == nil || lastKey! != key else { return }
+        let key = ChartSkeletonLayout(size: bounds.size, seriesCount: seriesCount, isDark: palette.isDark, animated: animated)
+        guard lastKey != key else { return }
         lastKey = key
 
         shimmer.frame = bounds
@@ -1399,33 +1362,8 @@ final class ChartSkeletonLayer: CALayer {
         shimmer.colors = [palette.skeletonBase, palette.skeletonShine, palette.skeletonBase]
 
         let path = CGMutablePath()
-        let side: CGFloat = 16
-        let w = max(40, bounds.width - side * 2)
-        path.addRoundedRect(in: CGRect(x: floor((bounds.width - 140) * 0.5), y: 14, width: 140, height: 14), cornerWidth: 7, cornerHeight: 7)
-
-        let barCount = 16
-        let barGap: CGFloat = 6
-        let barW = max(4, (w - barGap * CGFloat(barCount - 1)) / CGFloat(barCount))
-        let plotTop: CGFloat = 52
-        let plotH: CGFloat = 162
-        let heights: [CGFloat] = [0.32, 0.52, 0.44, 0.72, 0.61, 0.85, 0.54, 0.68, 0.92, 0.64, 0.48, 0.77, 0.58, 0.83, 0.69, 0.45]
-        for i in 0..<barCount {
-            let bh = plotH * heights[i % heights.count]
-            let bx = side + CGFloat(i) * (barW + barGap)
-            let by = plotTop + (plotH - bh)
-            path.addRoundedRect(in: CGRect(x: bx, y: by, width: barW, height: bh), cornerWidth: 4, cornerHeight: 4)
-        }
-        path.addRoundedRect(in: CGRect(x: side, y: 251, width: w, height: 46), cornerWidth: 9, cornerHeight: 9)
-
-        if seriesCount > 1 {
-            let titles = [String](repeating: "Series", count: seriesCount)
-            let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles) { title in
-                ChartTextCache.measureWidth(title, size: 14, weight: .medium)
-            }
-            for f in layout.frames {
-                let shifted = f.offsetBy(dx: 0, dy: ChartLegendLayout.baseCardContentHeight)
-                path.addRoundedRect(in: shifted, cornerWidth: 15, cornerHeight: 15)
-            }
+        key.roundedRects(width: bounds.width, measureTextWidth: { ChartTextCache.measureWidth($0, size: 14, weight: .medium) }) { rect, radius in
+            path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
         }
         maskShape.path = path
         maskShape.fillColor = LoomTheme.rgb(0xFFFFFF)

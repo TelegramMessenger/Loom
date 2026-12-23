@@ -2,10 +2,7 @@ import AppKit
 import LoomCore
 
 final class ChartPreviewLayer: LoomLayer {
-    private static let sideInset: CGFloat = 16
-    private static let verticalInset: CGFloat = 1
     private static let handleHitRadius: CGFloat = 25
-    private static let handlePadding: CGFloat = 5
 
     enum DragMode {
         case lowerHandle(offset: Double)
@@ -194,12 +191,7 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     private func previewRect() -> CGRect {
-        CGRect(
-            x: ChartPreviewLayer.sideInset,
-            y: ChartPreviewLayer.verticalInset,
-            width: max(1, bounds.width - ChartPreviewLayer.sideInset * 2),
-            height: max(1, bounds.height - ChartPreviewLayer.verticalInset * 2)
-        )
+        ChartPreviewLayout.previewRect(in: bounds)
     }
 
     private func renderNow() {
@@ -210,8 +202,8 @@ final class ChartPreviewLayer: LoomLayer {
 
         let pr = previewRect()
         clipLayer.frame = pr
-        clipLayer.cornerRadius = options.style.isGlass ? 9 : 6
-        frameLayer.cornerRadius = options.style.isGlass ? 9 : 6
+        clipLayer.cornerRadius = ChartPreviewLayout.cornerRadius(style: options.style)
+        frameLayer.cornerRadius = clipLayer.cornerRadius
         renderMiniPlot(rect: pr)
         updateChromeStyle()
         layoutSelectionChrome()
@@ -219,7 +211,6 @@ final class ChartPreviewLayer: LoomLayer {
 
     private func renderMiniPlot(rect pr: CGRect) {
         let data = pieData ?? self.data
-        let chartType: ChartType = isPieZoomed ? .stackedBars : self.chartType
         let series = data.series
         guard !data.isEmpty, pr.width > 1, pr.height > 1 else {
             miniPlotLayer.contents = nil
@@ -233,8 +224,8 @@ final class ChartPreviewLayer: LoomLayer {
         lastMiniKey = key
         miniRedraws += 1
 
-        let type: ChartType = chartType == .pie ? .percent : chartType == .bars ? .stackedBars : chartType
-        let weights = series.indices.map { $0 < visibleMask.count && !visibleMask[$0] ? 0.0 : 1.0 }
+        let (type, weights) = ChartPreviewLayout.miniPlotPlan(type: chartType, isPieZoomed: isPieZoomed,
+                                                             seriesCount: series.count, visibleMask: visibleMask)
         let yBounds = ChartMath.visibleYRange(data: data, type: type, visible: visibleMask, weights: weights, window: 0..<data.count, dualAxis: options.dualAxis)
         let colors = series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
         let input = ChartPlotInput(data: data, type: type, size: pr.size, scale: scale, range: 0...1,
@@ -260,7 +251,7 @@ final class ChartPreviewLayer: LoomLayer {
         guard key != lastHandleKey else { return }
         lastHandleKey = key
 
-        let padding = Self.handlePadding
+        let padding = ChartPreviewLayout.handlePadding
         let width = Int(ceil((size.width + 2 * padding) * scale))
         let height = Int(ceil((size.height + 2 * padding) * scale))
         guard let bitmap = LoomBitmap(width: width, height: height, space: rasterSpace) else { return }
@@ -297,24 +288,13 @@ final class ChartPreviewLayer: LoomLayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        let pr = previewRect()
-        let selMin = CGFloat(range.lowerBound) * pr.width
-        let selMax = CGFloat(range.upperBound) * pr.width
-        let selW = max(0, selMax - selMin)
-        let tintInset: CGFloat = 10
-        leftTintLayer.frame = CGRect(x: 0, y: 0, width: selMin + tintInset, height: pr.height)
-        rightTintLayer.frame = CGRect(x: selMax - tintInset, y: 0, width: pr.width - selMax + tintInset, height: pr.height)
-        frameLayer.frame = CGRect(x: pr.minX + selMin, y: pr.minY, width: selW, height: pr.height)
-
-        let isGlass = options.style.isGlass
-        let handleWidth: CGFloat = isGlass ? 8 : 2
-        let handleHeight: CGFloat = isGlass ? max(0, pr.height - 8) : 16
-        let handleY = floor((pr.height - handleHeight) * 0.5)
-        let size = CGSize(width: handleWidth, height: handleHeight)
-        updateHandleImage(size: size)
-        let padding = Self.handlePadding
-        leftHandleLayer.frame = CGRect(origin: CGPoint(x: 4, y: handleY), size: size).insetBy(dx: -padding, dy: -padding)
-        rightHandleLayer.frame = CGRect(origin: CGPoint(x: selW - 4 - handleWidth, y: handleY), size: size).insetBy(dx: -padding, dy: -padding)
+        let chrome = ChartPreviewLayout.selectionChrome(in: previewRect(), range: range, style: options.style)
+        leftTintLayer.frame = chrome.leftTintFrame
+        rightTintLayer.frame = chrome.rightTintFrame
+        frameLayer.frame = chrome.frameRect
+        updateHandleImage(size: chrome.handleSize)
+        leftHandleLayer.frame = chrome.leftHandleFrame
+        rightHandleLayer.frame = chrome.rightHandleFrame
     }
 
     private func hitsLowerHandle(_ x: CGFloat, _ selMinX: CGFloat, _ selMaxX: CGFloat) -> Bool {

@@ -112,4 +112,29 @@ extension LoomDocumentModal {
             handOver(index, args)
         }
     }
+
+    static func relativeFrame(_ frame: CGRect?, container: @autoclosure () -> CGRect, missing: @autoclosure () -> CGRect) -> CGRect {
+        guard let frame else { return missing() }
+        let origin = container()
+        return frame.offsetBy(dx: -origin.minX, dy: -origin.minY)
+    }
+
+    static func apply(_ values: [String: Value], to runtime: LoomRuntime) -> Bool {
+        var changed = false
+        for (key, value) in values where runtime.value(of: key) != value {
+            runtime.set(key, value)
+            changed = true
+        }
+        return changed
+    }
+
+    enum MediaSlot {
+        case content, footer
+
+        init?(_ name: String) {
+            if name.hasPrefix("modal:content") { self = .content }
+            else if name == "modal:footerView" { self = .footer }
+            else { return nil }
+        }
+    }
 }

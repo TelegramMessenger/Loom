@@ -1,6 +1,5 @@
 import AppKit
 import LoomGeometry
-import QuartzCore
 import LoomCore
 @_exported import struct LoomCore.LoomMenuEntry
 @_exported import enum LoomCore.LoomMenuNavigation
@@ -489,14 +488,11 @@ public enum LoomMenuLayout {
 
     public static func measure(_ view: LoomView, maxHeight: CGFloat, screenHeight: CGFloat, entries: [LoomMenuEntry] = []) -> CGSize {
         let natural = naturalSize(view)
-        let limit = entries.reduce(min(maxHeight, screenHeight - 200)) { limit, entry in
-            guard let cap = entry.menuHeightLimit, cap > 0 else { return limit }
-            return min(limit, cap)
+        let sizing = LoomMenuSizing(natural: natural, minWidth: minWidth, maxHeight: maxHeight, screenHeight: screenHeight, entries: entries)
+        if let scrolls = view.runtime.value(of: "scrolls"), scrolls.isTruthy != sizing.scrolls {
+            view.runtime.set("scrolls", .bool(sizing.scrolls))
         }
-        if let scrolls = view.runtime.value(of: "scrolls"), scrolls.isTruthy != (natural.height > limit) {
-            view.runtime.set("scrolls", .bool(natural.height > limit))
-        }
-        let size = CGSize(width: max(minWidth, natural.width), height: min(natural.height, limit))
+        let size = sizing.size
         view.frame = NSRect(origin: .zero, size: size)
         view.updateNow()
         return size
@@ -1000,30 +996,22 @@ public final class LoomMenuPresenter {
         guard !isClosed else { return }
         let entries = LoomMenuEntry.purify(entries)
         for (index, level) in levels.enumerated() where level.source === source {
-            if entries.isEmpty, index > 0 {
-                dismiss(from: index)
-                return
+            let plan = LoomMenuSubtree.update(entries: entries, previous: level.entries, index: index,
+                childRow: levels.dropFirst(index + 1).first?.parentRow, selected: level.selected, hovered: level.hovered)
+            if let start = plan.dismissFrom {
+                dismiss(from: start)
+                if start == index { return }
             }
-            if index + 1 < levels.count, let row = levels[index + 1].parentRow,
-               row >= entries.count || !entries[row].opensSubmenu(titled: level.entries[row].title, from: level.entries[row].source) {
-                dismiss(from: index + 1)
-            }
-            let gained = { (row: Int?) -> Int? in
-                guard let row, row < entries.count, entries[row].hasSubmenu, entries[row].enabled else { return nil }
-                return row < level.entries.count && level.entries[row].hasSubmenu ? nil : row
-            }
-            let gainedSelected = gained(level.selected)
-            let gainedHovered = gained(level.hovered)
             entriesRevision &+= 1
             for affected in levels.dropFirst(index) where affected.hoverTimer != nil { arm(affected, nil) }
             level.entries = entries
-            if let selected = level.selected, selected >= entries.count || !entries[selected].selectable { select(level, nil) }
-            if let hovered = level.hovered, hovered >= entries.count { hover(level, nil) }
+            if plan.clearSelection { select(level, nil) }
+            if plan.clearHover { hover(level, nil) }
             level.content.runtime.set("items", .list(entries.map { $0.data }))
             resize(level, at: index)
-            if let row = gainedSelected, level.selected == row {
+            if let row = plan.gainedSelected, level.selected == row {
                 presentSubmenu(from: level, row: row)
-            } else if let row = gainedHovered, level.submenuTimer == nil {
+            } else if let row = plan.gainedHovered, level.submenuTimer == nil {
                 level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
                     guard let self, let level, !self.isClosed, self.row(in: level, at: NSEvent.mouseLocation) == row else { return }
                     self.presentSubmenu(from: level, row: row)
@@ -1038,21 +1026,8 @@ public final class LoomMenuPresenter {
         let entries = LoomMenuEntry.purify(entries)
         guard !entries.isEmpty else { return false }
         var found = false
-        for level in levels where LoomMenuPresenter.replaceSubmenu(&level.entries, source: source, with: entries) {
+        for level in levels where LoomMenuSubtree.replaceSubmenu(&level.entries, source: source, with: entries) {
             found = true
-        }
-        return found
-    }
-
-    private static func replaceSubmenu(_ list: inout [LoomMenuEntry], source: AnyObject, with entries: [LoomMenuEntry]) -> Bool {
-        var found = false
-        for index in list.indices {
-            if list[index].source === source {
-                list[index].submenu = entries
-                found = true
-            } else if !list[index].submenu.isEmpty, replaceSubmenu(&list[index].submenu, source: source, with: entries) {
-                found = true
-            }
         }
         return found
     }
@@ -1353,24 +1328,16 @@ public final class LoomMenuPresenter {
     }
 
     private func path(_ level: Level, row: Int) -> [Int] {
-        var path: [Int] = []
-        var current: Level? = level
-        var index = row
-        while let l = current {
-            path.insert(index, at: 0)
-            guard let parent = l.parentRow, let at = levels.firstIndex(where: { $0 === l }), at > 0 else { break }
-            index = parent
-            current = levels[at - 1]
-        }
-        return path
+        guard let index = levels.firstIndex(where: { $0 === level }) else { return [row] }
+        return LoomMenuSubtree.path(levels: levels[...index].lazy.map(\.parentRow), row: row)
     }
 
     func arm(_ level: Level, _ row: Int?) {
-        guard level.hoverArmed != row else { return }
+        guard let action = LoomMenuSubtree.arm(row, current: level.hoverArmed, entries: level.entries, handlesHover: onHover != nil) else { return }
         level.hoverArmed = row
         level.hoverTimer?.invalidate()
         level.hoverTimer = nil
-        guard let row, onHover != nil, row >= 0, row < level.entries.count, level.entries[row].hovers, level.entries[row].selectable, level.entries[row].enabled else { return }
+        guard case let .schedule(row) = action else { return }
         level.hoverTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.hoverDelay, repeats: false) { [weak self, weak level] _ in
             guard let self, let level, !self.isClosed, level.hoverArmed == row, self.levels.contains(where: { $0 === level }) else { return }
             level.hoverTimer = nil
@@ -1396,18 +1363,9 @@ public final class LoomMenuPresenter {
         }
         collect(content.runtime.root)
 
-        var hovered: Int?
-        var highlighted: Int?
-        for index in entries.indices where entries[index].selectable {
-            guard let element = elements["menu.\(index)"] else { continue }
-            let rect = content.rect(of: element)
-            if hovered == nil, rect.contains(point) { hovered = index }
-            if includingHighlight, highlighted == nil, rect.insetBy(dx: 5, dy: 1).contains(point) {
-                highlighted = index
-            }
-            if hovered != nil, !includingHighlight || highlighted != nil { break }
-        }
-        return (hovered, highlighted)
+        return LoomMenuSubtree.pointerRows(rects: { index in
+            elements["menu.\(index)"].map { content.rect(of: $0) }
+        }, entries: entries, at: point, includingHighlight: includingHighlight)
     }
 
     private func pointerRows(in level: Level, at screenPoint: NSPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
@@ -1470,10 +1428,11 @@ public final class LoomMenuPresenter {
     }
 
     private func dismiss(from index: Int) {
-        guard index > 0, index < levels.count else { return }
+        guard let clearSelection = LoomMenuSubtree.dismiss(from: index, count: levels.count,
+            parentSelection: levels[index - 1].selected, parentRow: levels[index].parentRow) else { return }
         let removed = levels[index...]
         levels.removeSubrange(index...)
-        if let parent = levels.last, let row = removed.first?.parentRow, parent.selected == row { select(parent, nil) }
+        if clearSelection, let parent = levels.last { select(parent, nil) }
         for level in removed {
             release(level)
             level.surface.dismiss { [weak self] in self?.fitHost() }

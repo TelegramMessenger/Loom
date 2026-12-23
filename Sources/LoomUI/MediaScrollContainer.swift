@@ -63,7 +63,7 @@ final class LoomMediaScrollContainer: NSView {
         }
 
         func pruneRaised(live: Bool) {
-            guard let v = raised, !live, (v.content.sublayers ?? []).isEmpty else { return }
+            guard let v = raised, LoomMediaScrollPolicy.pruneRaisedDecision(live: live, empty: v.content.sublayers?.isEmpty != false) else { return }
             v.removeFromSuperview()
             raised = nil
         }
@@ -113,9 +113,7 @@ final class LoomMediaScrollContainer: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     var raisedBounds: CGRect {
-        var area = document.bounds
-        area.size.height = max(area.height, bounds.height)
-        return area
+        LoomMediaScrollGeometry.raisedBounds(documentBounds: document.bounds, containerBounds: bounds)
     }
 
     private var visibleMask: CALayer?
@@ -126,9 +124,9 @@ final class LoomMediaScrollContainer: NSView {
         document.raised?.fit(document.bounds)
     }
 
-    func clip(toVisible visible: CGRect?) {
+    func clip(to geometry: LoomMediaScrollGeometry) {
         guard let layer else { return }
-        guard let visible, !visible.contains(layer.bounds) else {
+        guard let visible = geometry.visibleClipMask(in: layer.bounds) else {
             if layer.mask != nil { layer.mask = nil }
             visibleMask = nil
             return
@@ -138,7 +136,7 @@ final class LoomMediaScrollContainer: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.backgroundColor = CGColor(gray: 0, alpha: 1)
-        mask.frame = visible.isNull ? .zero : visible
+        mask.frame = visible
         if layer.mask !== mask { layer.mask = mask }
         CATransaction.commit()
     }
@@ -151,29 +149,18 @@ extension LoomView {
     }
 
     func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>) -> (view: LoomMediaScrollContainer, content: CALayer)? {
-        guard e.kind == .media || hostedViewsFollowScroll else { return nil }
-        var p = e.parent
-        while let x = p {
-            if x.kind == .scroll {
-                guard let s = x.renderObject as? ScrollLayer, !s.horizontal, s.superlayer != nil else { return nil }
-                let id = ObjectIdentifier(x)
-                if placed.contains(id), let c = mediaContainers[id] {
-                    guard (mediaFollowsScroll && e.kind == .media) || hostedViewsFollowScroll else { return nil }
-                    return (c, s.content)
-                }
-                guard (mediaFollowsScroll && e.kind == .media) || hostedViewsFollowScroll else { return nil }
-                let container = mediaContainer(scroll: x, layer: s)
-                if !placed.contains(id) {
-                    placed.insert(id)
-                    container.place(frame: mediaContainerFrame(x), content: s.content)
-                    applyContainerScale(container, scroll: x)
-                    clipMediaContainer(container, scroll: s)
-                }
-                return (container, s.content)
-            }
-            p = x.parent
+        guard let (x, s) = LoomMediaScrollPolicy.container(for: e, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll, layer: {
+            ($0.renderObject as? ScrollLayer).map { ($0, $0.horizontal, $0.superlayer != nil) }
+        }) else { return nil }
+        let id = ObjectIdentifier(x)
+        if placed.contains(id), let c = mediaContainers[id] { return (c, s.content) }
+        let container = mediaContainer(scroll: x, layer: s)
+        if placed.insert(id).inserted {
+            container.place(frame: mediaContainerFrame(x), content: s.content)
+            applyContainerScale(container, scroll: x)
+            clipMediaContainer(container, scroll: s)
         }
-        return nil
+        return (container, s.content)
     }
 }
 
@@ -181,16 +168,16 @@ extension LoomView {
     func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: CALayer) {
         guard let containerLayer = container.layer else { return }
         let space = containerLayer.superlayer == nil ? scroll : containerLayer
-        var visible: CGRect?
+        var geometry = LoomMediaScrollGeometry()
         var ancestor = scroll.superlayer
         while let layer = ancestor, layer !== renderer.root.superlayer {
             if layer.masksToBounds {
                 let rect = layer.convert(layer.bounds, to: space)
-                visible = visible.map { $0.intersection(rect) } ?? rect
+                geometry.clip(to: rect)
             }
             ancestor = layer.superlayer
         }
-        container.clip(toVisible: visible)
+        container.clip(to: geometry)
     }
 
     func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {

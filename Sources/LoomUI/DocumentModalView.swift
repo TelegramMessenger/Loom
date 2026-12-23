@@ -125,13 +125,13 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
     }
 
     public var pageFrame: NSRect {
-        guard let element = loomView.element(id: "modal.page") else { return clipFrame }
-        return loomView.layoutFrame(of: element).offsetBy(dx: -containerFrame.minX, dy: -containerFrame.minY)
+        LoomDocumentModal.relativeFrame(loomView.element(id: "modal.page").map { loomView.layoutFrame(of: $0) },
+                                        container: containerFrame, missing: clipFrame)
     }
 
     public var clipFrame: NSRect {
-        guard let element = loomView.element(id: "modal.content") else { return containerHost.bounds }
-        return loomView.layoutFrame(of: element).offsetBy(dx: -containerFrame.minX, dy: -containerFrame.minY)
+        LoomDocumentModal.relativeFrame(loomView.element(id: "modal.content").map { loomView.layoutFrame(of: $0) },
+                                        container: containerFrame, missing: containerHost.bounds)
     }
 
     @discardableResult
@@ -167,12 +167,7 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
     }
 
     public func set(_ values: [String: Value], animation: (duration: Double, curve: LoomCurve?)? = nil) {
-        var changed = false
-        for (key, value) in values where loomView.runtime.value(of: key) != value {
-            loomView.runtime.set(key, value)
-            changed = true
-        }
-        guard changed else { return }
+        guard LoomDocumentModal.apply(values, to: loomView.runtime) else { return }
         LoomDocumentModalView.joinRunLoopCommit()
         if let animation { loomView.runtime.animateNextFlush(animation.duration, curve: animation.curve) }
         loomView.updateNow()
@@ -248,11 +243,10 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
     }
 
     private func makeMedia(_ element: Element) -> LoomNativeControl? {
-        let name = element.style.image
-        if name.hasPrefix("modal:content") {
-            return contentControl
+        switch LoomDocumentModal.MediaSlot(element.style.image) {
+        case .content: return contentControl
+        case .footer: return footerView.map(HostedControl.init(view:))
+        case nil: return nil
         }
-        guard name == "modal:footerView" else { return nil }
-        return footerView.map(HostedControl.init(view:))
     }
 }
