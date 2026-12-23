@@ -81,6 +81,30 @@ void loom_path_dash(float length);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
 void loom_cursor(uint32_t kind);
+void loom_cursor_ask(uint32_t kind);
+void loom_cursor_hold(uint32_t kind);
+void loom_cursor_release(void);
+enum {
+    LOOM_CURSOR_ARROW = 0,
+    LOOM_CURSOR_POINTING_HAND,
+    LOOM_CURSOR_I_BEAM,
+    LOOM_CURSOR_RESIZE_LEFT_RIGHT,
+    LOOM_CURSOR_RESIZE_UP_DOWN,
+    LOOM_CURSOR_OPEN_HAND,
+    LOOM_CURSOR_CLOSED_HAND,
+    LOOM_CURSOR_CROSSHAIR,
+    LOOM_CURSOR_NOT_ALLOWED,
+    LOOM_CURSOR_DRAG_COPY,
+    LOOM_CURSOR_CONTEXTUAL_MENU,
+    LOOM_CURSOR_RESIZE_NWSE,
+    LOOM_CURSOR_RESIZE_NESW,
+    LOOM_CURSOR_RESIZE_LEFT,
+    LOOM_CURSOR_RESIZE_RIGHT,
+    LOOM_CURSOR_RESIZE_UP,
+    LOOM_CURSOR_RESIZE_DOWN,
+    LOOM_CURSOR_I_BEAM_VERTICAL,
+    LOOM_CURSOR_DRAG_LINK,
+};
 
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomGlassProgram;
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomMaskBuffer;
