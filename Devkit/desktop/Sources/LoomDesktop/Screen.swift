@@ -5,6 +5,7 @@ import LoomCore
 
 final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var session = open()
+    private let scrollActions = ScrollActions()
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     private let document: Document
     private let state: [String: Value]
@@ -184,7 +185,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func open() -> LoomLayoutSession {
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
-        let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: libraries, trust: .app, visibleRowsOnly: true,
+        let installed = scrollActions.install(in: libraries, for: document)
+        let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
@@ -250,6 +252,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if parent == nil { GlassSetting.report() }
         var root = session.layout(in: size)
+        let scrolling = scrollActions.update(self, session: session, size: size, time: time)
         if followBar() { root = session.layout(in: size) }
         if let e = unrevealed {
             unrevealed = nil
@@ -318,7 +321,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if parent == nil { describe() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
-        if let next = [wake, due, swiping ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
+        if let next = [wake, due, swiping || scrolling ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
 
     private var keptElements: [Element] {
@@ -1546,7 +1549,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    func apply(_ step: ScrollStep, to e: Element) {
+    func apply(_ step: ScrollStep, to e: Element, fromAction: Bool = false) {
+        if !fromAction { scrollActions.cancel(e) }
         if step.axis == .vertical {
             e.scrollOffset.y = CGFloat(step.newOffset)
             e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
