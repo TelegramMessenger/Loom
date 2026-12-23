@@ -1212,13 +1212,14 @@ final class Renderer {
         CATransaction.setCompletionBlock { Renderer.finishRetirementInFrame(l, masks: masks) }
         l.add(o, forKey: "retire")
         let name = side.name
+        let own = Renderer.scale(of: l), shown = Renderer.scale(of: l.presentation() ?? l)
         if name == "softShrink" || name == "nativeSoftShrink" {
-            let scale = Renderer.softScaleAnimation(from: 1, to: side.scale ?? 0.1, duration: duration)
+            let scale = Renderer.softScaleAnimation(from: shown, to: (side.scale ?? 0.1) * own, duration: duration)
             scale.fillMode = .forwards
             scale.isRemovedOnCompletion = false
             l.add(scale, forKey: "retireScale")
         } else if name == "shrink" || name == "springShrink" {
-            let scale = Renderer.scaleAnimation(from: 1, to: side.scale ?? 0.2, spring: name == "springShrink", duration: duration, timing: timing)
+            let scale = Renderer.scaleAnimation(from: shown, to: (side.scale ?? 0.2) * own, spring: name == "springShrink", duration: duration, timing: timing)
             scale.fillMode = .forwards
             scale.isRemovedOnCompletion = false
             l.add(scale, forKey: "retireScale")
@@ -3239,7 +3240,7 @@ final class Renderer {
             }
             return
         }
-        let tracks = LoomEntranceTrack.tracks(side, duration: duration, curve: e.style.animationCurve, animation: animation,
+        let tracks = LoomEntranceTrack.tracks(side, duration: duration, curve: e.style.animationCurve, animation: animation, scale: Renderer.scale(of: l),
                                               outside: LoomEntranceTrack.outside(l.frame, containerWidth: l.superlayer?.bounds.width, mirrored: e.mirroredInParent))
         for (key, track) in zip(["appear", "appearOpacity"], tracks) { l.add(Renderer.entrance(track, timing: timing), forKey: key) }
     }
