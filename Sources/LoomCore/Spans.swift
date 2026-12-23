@@ -765,7 +765,12 @@ public enum LoomRichMarkdown {
                 runs.append(run)
             }
         }
-        func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c }
+        func isKeycap(at i: Int) -> Bool {
+            guard s[i] == star, i + 1 < s.count else { return false }
+            let enclosing = s[i + 1] == 0xFE0F ? i + 2 : i + 1
+            return enclosing < s.count && s[enclosing] == 0x20E3
+        }
+        func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c && !isKeycap(at: i + 1) }
         func isSpace(at i: Int) -> Bool { i < 0 || i >= s.count || Unicode.Scalar(s[i])?.properties.isWhitespace == true }
         func isEscapable(_ unit: UInt16) -> Bool {
             if inLinkLabel {
@@ -785,7 +790,7 @@ public enum LoomRichMarkdown {
                 if s[j] == tick, let close = codeEnd(at: j) { j = close + 1; continue }
                 if s[j] == open, let link = links[j] { j = link.end + 1; continue }
                 if closing, marker.count == 1, pair(star, at: j) { j += 2; continue }
-                if s[j..<j + marker.count].elementsEqual(marker), !closing || !isSpace(at: j - 1) { return j }
+                if s[j..<j + marker.count].elementsEqual(marker), !isKeycap(at: j + marker.count - 1), !closing || !isSpace(at: j - 1) { return j }
                 j += 1
             }
             return nil
@@ -830,7 +835,7 @@ public enum LoomRichMarkdown {
                 i += 2
                 continue
             }
-            if c == star {
+            if c == star, !isKeycap(at: i) {
                 if toggles([star], at: i, isOpen: italic) { italic.toggle() } else { emit(s[i...i], style()) }
                 i += 1
                 continue

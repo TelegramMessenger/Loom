@@ -65,6 +65,22 @@ final class MarkdownMarkerTests: XCTestCase {
         }
     }
 
+    func testKeycapAsterisksAreNotFormattingMarkers() {
+        let keycap = "*\u{FE0F}\u{20E3}"
+        for source in ["\(keycap)100\(keycap)", "dial \(keycap)\(keycap)21#", "*\u{20E3} or *\u{20E3}", "*\(keycap) x"] {
+            let rich = LoomRichMarkdown.parse(source)
+            XCTAssertEqual(Array(rich.string.utf16), Array(source.utf16), source)
+            XCTAssertTrue(rich.runs.allSatisfy { !$0.italic && $0.weight == nil }, source)
+        }
+        let italic = LoomRichMarkdown.parse("*press \(keycap) now* please")
+        XCTAssertEqual(Array(italic.string.utf16), Array("press \(keycap) now please".utf16))
+        XCTAssertEqual(italic.runs.filter(\.italic).map(\.range), [NSRange(location: 0, length: 13)])
+        let bold = LoomRichMarkdown.parse("**\(keycap)** and *\(keycap)*")
+        XCTAssertEqual(Array(bold.string.utf16), Array("\(keycap) and \(keycap)".utf16))
+        XCTAssertEqual(bold.runs.filter { $0.weight == "bold" }.map(\.range), [NSRange(location: 0, length: 3)])
+        XCTAssertEqual(bold.runs.filter(\.italic).map(\.range), [NSRange(location: 8, length: 3)])
+    }
+
     func testUnmatchedBracketsKeepLaterSpoilersHidden() {
         for marker in ["[", "[a](", "`", "]", ")"] {
             for count in [1, 9, 2_000] {
