@@ -405,17 +405,10 @@ extension Renderer {
                                                          inset: text.inset, align: text.align, space: text.rasterSpace)
         if color == nil, let kept = text.trackFrames, kept.texts == values, kept.signature == signature { return kept.images }
         let ink = color ?? text.color
-        var drawn: [String: Any] = [:]
-        let images: [Any] = values.map { value in
-            let string = value.asString ?? ""
-            if let known = drawn[string] { return known }
-            let key = TextSystem.key(text: string, like: e)
-            let image = system.box(for: key, width: text.bounds.width).flatMap { box in
+        let images = LoomKeyframes.pictures(of: values) { string in
+            system.box(for: TextSystem.key(text: string, like: e), width: text.bounds.width).flatMap { box in
                 TextRasterizer.shared.frame(box, color: ink, size: text.bounds.size, scale: text.contentsScale, inset: text.inset, align: text.align, space: text.rasterSpace)
             }
-            let frame: Any = image.map { $0 as Any } ?? NSNull()
-            drawn[string] = frame
-            return frame
         }
         if color != nil { return images }
         text.trackFrames = TextLayer.TrackFrames(texts: values, signature: signature, images: images)
