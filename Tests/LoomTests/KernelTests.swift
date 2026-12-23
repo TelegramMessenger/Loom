@@ -292,4 +292,58 @@ final class KernelTests: XCTestCase {
         }
         XCTAssertEqual(rt.value(of: "total")?.asDouble, expected)
     }
+
+    func testKernelChargesLoopResultsLikeTheInterpreter() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = 0
+        state rows = map(range(600), i => ["tags": range(200), "name": "a name that is longer than thirty-two bytes"])
+        func with(list, x) = list + [x]
+        on r1(n) { out = count(reduce(range(n), [], (s, i) => s + [i])) }
+        on r2(n) { out = count(reduce(range(n), "", (s, i) => s + "0123456789abcdef0123456789abcdef")) }
+        on r3(n) { out = count(reduce(range(n), [], (s, i) => with(s, i))) }
+        on r4(n) { out = count(map(slice(rows, 0, n), r => r.tags)) }
+        on r5(n) { out = count(slice(rows, 0, n), r => r.tags) }
+        on r6(n) { out = count(sum(range(n), i => rows[i % 600].name)) }
+        on r7(n) { out = count(map(range(n), i => [i, i, i, i, i, i, i, i])) }
+        on r8(n) { out = count(minBy(slice(rows, 0, n), r => r.tags)) }
+        VStack { Text("steps") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        var compared = 0
+        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
+            for speculate in [true, false] {
+                guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
+                for n in [10, 100, 300, 420, 440, 460, 520, 600, 1500, 3000, 6000, 9000, 12_000] {
+                    let expected = VM.eval(doc.exprs[index], slots: rt.slots, locals: [.int(n)], env: nil, program: doc.exprs)
+                    var steps = 0
+                    guard let result = kernel.run(rt.slots, ValueBuffer([.int(n)]), nil, doc.exprs, &steps) else { continue }
+                    compared += 1
+                    XCTAssertEqual(result, expected, "expr \(index) n \(n)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(compared, 30)
+    }
+
+    func testAccumulatedListStaysOverTheStepLimitWhenTheExpressionGetsHot() throws {
+        let doc = try LoomCompiler.compile("""
+        state n = 0
+        state out = 0
+        on collect(n) { out = reduce(range(n), [], (list, i) => list + [i]) }
+        VStack { Text("steps") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .user)
+        _ = rt.flush()
+        func overTheLimit(_ step: String) {
+            rt.handle("collect", [.int(600)])
+            XCTAssertEqual(rt.value(of: "out"), .list([.int(0)]), step)
+            XCTAssertEqual(rt.lastActionError, "expression instruction limit", step)
+        }
+        rt.handle("collect", [.int(1)])
+        overTheLimit("cold")
+        for _ in 0..<20 { rt.handle("collect", [.int(1)]) }
+        XCTAssertGreaterThan(rt.compiledKernelCount, 0)
+        overTheLimit("hot")
+    }
 }
