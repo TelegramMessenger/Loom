@@ -377,7 +377,7 @@ final class Painter {
     }
 
     private func compose(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        guard let shadow = shadow(e, shown), shadow.followsContent, shadow.ink.a > 0 else {
+        guard look.hasShadowStyle, let shadow = shadow(e, shown), shadow.followsContent, shadow.ink.a > 0 else {
             return draw(e, look, shown, c, bounds, radii, resting: resting, visible)
         }
         c.shaded(dx: shadow.dx, dy: shadow.dy, radius: shadow.radius, shadow.ink) {
@@ -404,7 +404,7 @@ final class Painter {
                 for shade in shades.reversed() where shade.finish(e, in: self) { again(1.0 / 60) }
             }
         }
-        let hasMask = usesMask && e.style.mask != .null
+        let hasMask = usesMask && look.hasMask
         if hasMask, let strips = maskStrips(e, c, bounds) {
             if c.t.area(bounds).touches(visible) { again(1.0 / 60) }
             for strip in strips {
@@ -433,15 +433,16 @@ final class Painter {
 
     private func paint(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
         let leaf = !e.hasChildren
-        let paintBorder: (() -> Void)?
+        var paintBorder: (() -> Void)?
+        var plainBorder: (width: Double, ink: Ink)?
         var surface = c
         surface.blend = c.frame == nil ? look.blend : nil
         switch look.surface {
         case _ where shown != nil: paintBorder = box(e, surface, bounds, radii, shown, resting: resting, in: visible)
-        case .none: paintBorder = nil
+        case .none: break
         case let .plain(ink, border, line):
             surface.fill(bounds, radii, ink)
-            paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
+            if border > 0 { plainBorder = (border, line) }
         case .custom: paintBorder = box(e, surface, bounds, radii, resting: resting, in: visible)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown) }
@@ -470,7 +471,7 @@ final class Painter {
                     drawChildren(e, inner, source ? area : visible.shared(area))
                     animations.carried = carried
                 }
-                if e.kind == .scroll, e.style.bendsBottom, !e.isPager, blurDepth == 0,
+                if e.kind == .scroll, look.bendsBottom, !e.isPager, blurDepth == 0,
                    let bend = ScrollBend(bounds.size, c, look.clips ? c.rounding(bounds, radii) : c.clips) {
                     func bent(_ clipped: Canvas) {
                         if !bend.edge.shared(visible).isEmpty {
@@ -507,13 +508,13 @@ final class Painter {
                 } else {
                     descend(c, visible)
                 }
-                paintBorder?()
+                if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { paintBorder?() }
                 if scrolls { scroller(e, c) }
                 return
             }
             drawChildren(e, c, visible)
         }
-        paintBorder?()
+        if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { paintBorder?() }
     }
 
     private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
