@@ -371,13 +371,14 @@ extension Renderer {
         guard hostView?.layer is LoomRootLayer else { return }
         let size = l.bounds.size
         let cornerRadius = e.style.cornerRadius
-        if let slot = l.surface?.hostedGlass, slot.group?.owner?.blends == true,
-           slot.generation == themeGeneration, slot.cornerRadius == cornerRadius, slot.backdrop == v {
+        if let slot = l.surface?.hostedGlass,
+           LoomHostedGlassPoolPolicy.canSkip(blends: slot.group?.owner?.blends == true, sameGeneration: slot.generation == themeGeneration,
+                                             sameRadius: slot.cornerRadius == cornerRadius, sameBackdrop: slot.backdrop == v) {
             slot.size = size
             return
         }
         let spec = Renderer.glassSpec(v, e, theme: theme)
-        let key = (spec.appearance ?? "") + (spec.forceBlur ? "#blur" : "")
+        let key = LoomHostedGlassPoolPolicy.poolKey(appearance: spec.appearance, forceBlur: spec.forceBlur)
         let surface = l.surfaceIfNeeded()
         let isNewMember = surface.hostedGlass == nil
         var replaced: LoomHostedGlassSlot?
@@ -392,9 +393,9 @@ extension Renderer {
         let slot: LoomHostedGlassSlot
         if let existing = surface.hostedGlass, replaced == nil {
             slot = existing
-        } else if LoomSurfaceValues.field(v, "reuse") != .bool(false),
-                  var list = hostedGlassPool[key], !list.isEmpty {
-            let match = list.lastIndex { $0.spec == spec } ?? list.lastIndex { $0.spec?.tint == spec.tint } ?? list.count - 1
+        } else if LoomHostedGlassPoolPolicy.allowsReuse(LoomSurfaceValues.field(v, "reuse")),
+                  var list = hostedGlassPool[key],
+                  let match = LoomHostedGlassPoolPolicy.reuseIndex(in: list, matchesSpec: { $0.spec == spec }, matchesTint: { $0.spec?.tint == spec.tint }) {
             let reused = list.remove(at: match)
             hostedGlassPool[key] = list.isEmpty ? nil : list
             slot = reused
@@ -407,7 +408,8 @@ extension Renderer {
         slot.backdrop = v
         slot.cornerRadius = cornerRadius
         if isNewMember { observeBlendingGlassChange(e, structureChanged: true) }
-        if isNewMember, glassMotionPassStart != nil, composer == nil, nearestBlendingGlassGroup(e) != nil {
+        if LoomHostedGlassPoolPolicy.shouldQueue(newMember: isNewMember, motionPass: glassMotionPassStart != nil,
+                                                 composing: composer != nil, inGroup: nearestBlendingGlassGroup(e) != nil) {
             slot.owner = l
             pendingBlendingGlass.append((l, slot, spec))
             return
@@ -425,8 +427,10 @@ extension Renderer {
         if let tier {
             slot.owner = l
             let blends = tier.owner?.blends == true
-            if (!blends && slot.size != size) || slot.spec != spec || slot.generation != themeGeneration {
-                slot.glass.update(spec, size: size, transition: nil, layout: blends ? .deferred : .grouped)
+            if LoomHostedGlassPoolPolicy.needsUpdate(blends: blends, resized: slot.size != size, specChanged: slot.spec != spec,
+                                                     generationChanged: slot.generation != themeGeneration) {
+                let layout: LoomHostedGlassLayout = LoomHostedGlassPoolPolicy.groupLayout(blends: blends, deferred: .deferred, grouped: .grouped)
+                slot.glass.update(spec, size: size, transition: nil, layout: layout)
                 slot.spec = spec
                 slot.generation = themeGeneration
                 slot.refreshPlacement = blends
@@ -444,18 +448,18 @@ extension Renderer {
         }
         let clip = LoomSurfaceValues.field(v, "clip")?.isTruthy == true
         if hl.masksToBounds != clip { hl.masksToBounds = clip }
-        let radius = clip ? min(spec.radius, min(size.width, size.height) / 2) : 0
+        let radius = LoomHostedGlassPoolPolicy.clipRadius(spec.radius, size: size, clip: clip)
         if hl.cornerRadius != radius { hl.cornerRadius = radius }
         if clip, #available(macOS 10.15, *), hl.cornerCurve != .continuous { hl.cornerCurve = .continuous }
         let resized = slot.size != size
         if resized {
             slot.resizeWrapper(size)
         }
-        if resized || slot.spec != spec || slot.generation != themeGeneration {
+        if LoomHostedGlassPoolPolicy.needsUpdate(blends: false, resized: resized, specChanged: slot.spec != spec,
+                                                 generationChanged: slot.generation != themeGeneration) {
             let morphs = resized && slot.size != .zero && l.animating
             if morphs, !e.style.pathData.isEmpty, let curve = l.curve {
-                let current = slot.heldSize ?? slot.size
-                let held = CGSize(width: max(current.width, size.width), height: max(current.height, size.height))
+                let held = LoomHostedGlassPoolPolicy.heldSize(current: slot.heldSize ?? slot.size, target: size)
                 slot.glass.update(spec, size: held, transition: nil)
                 slot.heldSize = held == size ? nil : held
                 if held != size { settleHeldGlass(slot, owner: l, after: curve.delay + curve.duration) }
@@ -467,22 +471,22 @@ extension Renderer {
             slot.size = size
             slot.generation = themeGeneration
         }
-        if case let .record(r) = e.style.mask, let name = r["image"]?.text, let image = theme.images?(name) {
+        switch LoomHostedGlassPoolPolicy.mask(e.style.mask, images: theme.images, hasPath: !e.style.pathData.isEmpty) {
+        case let .image(image):
             let mask = hl.mask.flatMap { $0 is LoomGlassOutlineMask ? nil : $0 } ?? CALayer()
             mask.frame = CGRect(origin: .zero, size: size)
             mask.contents = image
             if hl.mask !== mask { hl.mask = mask }
-        } else if !e.style.pathData.isEmpty {
+        case .outline:
             shapeGlass(hl, l, e)
-        } else if hl.mask != nil {
-            hl.mask = nil
+        case .none:
+            if hl.mask != nil { hl.mask = nil }
         }
         CATransaction.commit()
     }
 
     private func settleHeldGlass(_ slot: LoomHostedGlassSlot, owner l: LoomLayer, after delay: Double) {
-        slot.settleGeneration &+= 1
-        let generation = slot.settleGeneration
+        let generation = LoomHostedGlassPoolPolicy.advanceSettlement(&slot.settleGeneration)
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) { [weak slot, weak l] in
             guard let slot, let l, slot.settleGeneration == generation, slot.owner === l, slot.heldSize != nil, let spec = slot.spec else { return }
             slot.heldSize = nil
@@ -505,15 +509,16 @@ extension Renderer {
             if target.mask is LoomGlassOutlineMask { target.mask = nil }
             return
         }
-        var shift = target.isGeometryFlipped
-            ? CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: offset, ty: target.bounds.height - offset)
-            : CGAffineTransform(translationX: offset, y: offset)
+        let shiftValues = LoomHostedGlassPoolPolicy.shift(offset: offset, flipped: target.isGeometryFlipped, height: target.bounds.height)
+        var shift = CGAffineTransform(a: 1, b: 0, c: 0, d: shiftValues.scaleY, tx: shiftValues.x, ty: shiftValues.y)
         let path = outline.copy(using: &shift) ?? outline
         let mask = target.mask as? LoomGlassOutlineMask ?? LoomGlassOutlineMask()
         let frame = CGRect(origin: .zero, size: target.bounds.size)
         if mask.frame != frame { mask.frame = frame }
-        if l.animating, !l.geometryOnly, let curve = l.curve, let old = (mask.presentation() ?? mask).path, old != path,
-           LoomSurfaceValues.elementCount(old) == LoomSurfaceValues.elementCount(path) {
+        if let (curve, old) = LoomHostedGlassPoolPolicy.outlineAnimation(
+            animating: l.animating, geometryOnly: l.geometryOnly, curve: l.curve,
+            previous: (mask.presentation() ?? mask).path, path: path, elementCount: LoomSurfaceValues.elementCount
+        ) {
             mask.add(curve.animation(keyPath: "path", from: old), forKey: "path")
         }
         if mask.path != path { mask.path = path }
@@ -530,9 +535,9 @@ extension Renderer {
         slot.size = .zero
         slot.generation = -1
         slot.heldSize = nil
-        slot.settleGeneration &+= 1
-        guard LoomSurfaceValues.field(slot.backdrop, "reuse") != .bool(false),
-              (hostedGlassPool[slot.poolKey]?.count ?? 0) < 8 else { return }
+        LoomHostedGlassPoolPolicy.advanceSettlement(&slot.settleGeneration)
+        guard LoomHostedGlassPoolPolicy.canRecycle(reuse: LoomSurfaceValues.field(slot.backdrop, "reuse"),
+                                                  count: hostedGlassPool[slot.poolKey]?.count ?? 0) else { return }
         hostedGlassPool[slot.poolKey, default: []].append(slot)
     }
 
