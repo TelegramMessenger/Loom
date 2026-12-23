@@ -199,6 +199,44 @@ final class ScrollActionsTests: XCTestCase {
         }
     }
 
+    func testEveryStepOfARepeatedScrollCounts() throws {
+        let screen = try open("""
+        ScrollView { Rect().frame(height: 2000) }.id("list")
+        on down() { scroll.by("list", 100) }
+        on back() { scroll.by("list", -50, false) }
+        """)
+        let list = try XCTUnwrap(find(screen, "list"))
+        for step in 0..<4 {
+            let time = 1 + Double(step) / 5
+            XCTAssertTrue(screen.runtime.handle("down", []))
+            screen.frame(size, scale: 1, time: time)
+            screen.frame(size, scale: 1, time: time + 0.1)
+        }
+        XCTAssertLessThan(list.scrollOffset.y, 399)
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(list.scrollOffset.y, 400, accuracy: 1)
+        XCTAssertTrue(screen.runtime.handle("down", []))
+        screen.frame(size, scale: 1, time: 3)
+        screen.frame(size, scale: 1, time: 3.1)
+        XCTAssertTrue(screen.runtime.handle("back", []))
+        screen.frame(size, scale: 1, time: 3.2)
+        XCTAssertEqual(list.scrollOffset.y, 450, accuracy: 1)
+    }
+
+    func testEveryStepOfARepeatedScrollCountsFromTheLeadingEdge() throws {
+        let screen = try open("""
+        ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")
+        on next() { scroll.by("strip", 100) }
+        """, rtl: true)
+        let strip = try XCTUnwrap(find(screen, "strip"))
+        for step in 0..<2 {
+            XCTAssertTrue(screen.runtime.handle("next", []))
+            screen.frame(size, scale: 1, time: 1 + Double(step) / 10)
+        }
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(strip.scrollOffset.x, 620, accuracy: 1)
+    }
+
     func testHorizontalOffsetsAreMeasuredFromTheLeadingEdge() throws {
         let screen = try open("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")

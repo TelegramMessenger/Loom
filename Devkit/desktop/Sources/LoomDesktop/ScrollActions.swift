@@ -47,7 +47,7 @@ final class ScrollActions {
         for request in pending {
             guard let target = find(request.id, session, size),
                   !sequence(first: target, next: { $0.parent }).contains(where: { $0.style.hidden }),
-                  let destination = request.destination(from: target),
+                  let destination = request.destination(from: target, goal: goal(target)),
                   destination.offset.isFinite else { continue }
             let scroll = destination.scroll
             screen.endGlide()
@@ -125,6 +125,12 @@ final class ScrollActions {
 
     private func position(_ e: Element) -> CGFloat {
         e.kind == .hscroll ? e.scrollOffset.x : e.scrollOffset.y
+    }
+
+    private func goal(_ scroll: Element) -> CGFloat? {
+        guard let motion = motions[ObjectIdentifier(scroll)], motion.scroll === scroll,
+              let target = motion.target, target.style.id == motion.request.id else { return nil }
+        return revisedOffset(motion.request, target, scroll) ?? motion.to
     }
 
     private func clamp(_ e: Element, _ value: CGFloat) -> CGFloat {
