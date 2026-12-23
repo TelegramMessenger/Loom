@@ -2748,8 +2748,9 @@ public final class LoomRuntime {
 
     public func set(_ name: String, _ value: Value, animation: Double) {
         guard let s = document.slot(named: name) else { return }
+        let previous = pendingAnimation
         if animation > 0 { pendingAnimation = max(pendingAnimation, animation) }
-        set(slot: s, value)
+        if !set(slot: s, value), !hasPendingChanges { pendingAnimation = previous }
     }
 
     public func animateNextFlush(_ duration: Double, curve: LoomCurve? = nil) {
