@@ -372,6 +372,23 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testPathLengthScalesTheDashes() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 100 100" stroke="red" stroke-dasharray="75 25" stroke-dashoffset="25">
+          <circle cx="50" cy="50" r="40" pathLength="100"/>
+          <path d="M0 0H200M0 9V109Q50 109 100 109Z" pathLength="50" stroke-dasharray="10"/>
+          <path d="M0 0H200" pathLength="0"/>
+        </svg>
+        """)
+        let circle = 2 * Float.pi * 40
+        for (value, expected) in zip(c.dashes, [circle * 0.75, circle * 0.25]) { XCTAssertEqual(value, expected, accuracy: 0.05) }
+        XCTAssertEqual(c.nodes[0].dashOffset, circle * 0.25, accuracy: 0.05)
+        let outline = Float(400 + 100 * 2.0.squareRoot())
+        for value in c.dashes[2..<4] { XCTAssertEqual(value, outline / 5, accuracy: 0.05) }
+        XCTAssertEqual(Array(c.dashes[4...]), [75, 25])
+        XCTAssertEqual(c.nodes[2].dashOffset, 25)
+    }
+
     func testInvalidDashArraysKeepTheInheritedDash() throws {
         let (content, warnings) = try vector("""
         <svg viewBox="0 0 20 20">

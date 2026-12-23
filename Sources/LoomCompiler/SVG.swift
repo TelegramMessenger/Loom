@@ -1021,13 +1021,21 @@ struct SVGBuilder {
             if !style.dash.isEmpty, !n.stroke.isNone {
                 n.dashStart = Int32(c.dashes.count)
                 n.dashCount = Int32(style.dash.count)
-                c.dashes += style.dash
+                let scale = dashScale(e, n, style)
+                c.dashes += style.dash.map { $0 * scale }
+                n.dashOffset = style.dashOffset * scale
             }
-            n.dashOffset = style.dashOffset
             c.nodes.append(n)
         default:
             if !e.name.contains(":") { warn("<\(e.name)> is not supported and is ignored") }
         }
+    }
+
+    func dashScale(_ e: XMLElement, _ n: VectorNode, _ style: SVGStyle) -> Float {
+        guard let authored = e.attrs["pathLength"].flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), authored > 0 else { return 1 }
+        let scale = Float(c.outlineLength(n) / authored)
+        let longest = (style.dash + [abs(style.dashOffset)]).max() ?? 0
+        return scale > 0 && longest * scale < 1e7 ? scale : 1
     }
 
     mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform? {
@@ -1533,5 +1541,37 @@ struct PathSink {
             cubic(c1.0, c1.1, c2.0, c2.1, end.0, end.1)
             a = b
         }
+    }
+}
+
+private extension VectorContent {
+    func outlineLength(_ n: VectorNode) -> Double {
+        var total = 0.0
+        var start = SIMD2<Double>.zero, last = start
+        var next = Int(n.pointStart)
+        func distance(_ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double { hypot(a.x - b.x, a.y - b.y) }
+        for index in Int(n.verbStart)..<Int(n.verbStart + n.verbCount) {
+            guard let verb = VectorVerb(rawValue: verbs[index]) else { continue }
+            let p = (0..<verb.pointCount).map { SIMD2(Double(points[next + $0 * 2]), Double(points[next + $0 * 2 + 1])) }
+            next += p.count * 2
+            let origin = last
+            last = p.last ?? start
+            switch verb {
+            case .move: start = last
+            case .line, .close: total += distance(origin, last)
+            case .quad, .cubic:
+                let steps = 64
+                var from = origin
+                for step in 1...steps {
+                    let t = Double(step) / Double(steps), u = 1 - t
+                    let first = u * origin + t * p[0], second = u * p[0] + t * p[1]
+                    var to = u * first + t * second
+                    if verb == .cubic { to = u * to + t * (u * second + t * (u * p[1] + t * p[2])) }
+                    total += distance(from, to)
+                    from = to
+                }
+            }
+        }
+        return total
     }
 }
