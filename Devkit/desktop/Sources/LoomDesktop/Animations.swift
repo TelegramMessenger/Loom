@@ -844,6 +844,7 @@ final class Animations {
         }
         guard let motion = motion(of: e) ?? left(e, look) else { return present(track(e, look), look) }
         keep(motion)
+        motion.rest = nil
         guard lag == 0 else { return present(motion, motion.look(look, at: time)) }
         let tail = trail(e, time)
         let lands = still || tracking, own = s.animation > 0

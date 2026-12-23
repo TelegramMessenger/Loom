@@ -1061,6 +1061,24 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try stage.paint(3).wake)
     }
 
+    func testAMovingViewTurnsBackFromWhereItIs() throws {
+        let stage = try Stage("""
+        state open = false
+        ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 20, height: open ? 100 : 0)
+            Rect().fill("#ff0000").frame(width: 40, height: 40).animation(duration: 1, curve: "linear").id("box")
+        } }.fillWidth().fillHeight()
+        """)
+        for time in [0.0, 1] { XCTAssertNil(stage.draw(time)) }
+        stage.draw(2, ["open": .bool(true)])
+        XCTAssertEqual(try stage.paint(2.5).look.frame.minY, 50, accuracy: 0.001)
+        XCTAssertNotNil(stage.draw(2.5, ["open": .bool(false)]))
+        XCTAssertEqual(try stage.paint(3).look.frame.minY, 25, accuracy: 0.001)
+        XCTAssertNil(try stage.paint(4).wake)
+        stage.draw(5, ["open": .bool(true)])
+        XCTAssertEqual(try stage.paint(5.5).look.frame.minY, 50, accuracy: 0.001)
+    }
+
     func testClicksAndScreenReadersUseTheFinalPlaceAtOnce() throws {
         let screen = try Screen(document: LoomCompiler.compile(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).margin(leading: on ? 100 : 0).accessibilityLabel(\"box\").onTap { withAnimation(1) { on = !on } } }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 200, height: 100), state: [:])
         let box = { screen.accessNodes().first { $0.label == "box" }?.frame.minX }
