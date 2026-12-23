@@ -26,6 +26,18 @@ final class TextDirectionTests: XCTestCase {
         XCTAssertEqual(try rightToLeft("12 more"), false)
     }
 
+    func testEditingParagraphsUseTheOriginalUTF8OffsetsAcrossHardBreaks() {
+        for separator in ["\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let first = "A🧭", hebrew = "שלום", neutral = "...", last = "English"
+            let text = [first, hebrew, neutral, last, ""].joined(separator: separator)
+            let second = first.utf8.count + separator.utf8.count
+            let third = second + hebrew.utf8.count + separator.utf8.count
+            let fourth = third + neutral.utf8.count + separator.utf8.count
+            let starts = [0, second, second + "ש".utf8.count, third, fourth, text.utf8.count]
+            XCTAssertEqual(LoomTextDirection.lines(text, starts: starts), [false, true, true, true, false, false], separator.debugDescription)
+        }
+    }
+
     func testTheFirstLetterOrMarkDecides() {
         XCTAssertTrue(LoomTextDirection.isRightToLeft("\u{05D0} more"))
         XCTAssertFalse(LoomTextDirection.isRightToLeft("more \u{05D0}"))
