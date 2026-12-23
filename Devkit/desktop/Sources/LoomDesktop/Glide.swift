@@ -44,7 +44,6 @@ extension Screen {
     func cancelScroll() {
         endScrollGesture(.cancelled)
         scrollRouter.reset()
-        titleWheel = TitleWheel()
         endGlide()
         painter.swipes.lift(cancelled: true)
         for id in Array(pageSwipes.keys) { settlePage(id, cancelled: true) }
@@ -53,8 +52,6 @@ extension Screen {
 
     func liftScroll() -> Bool {
         if nested.values.contains(where: { $0.lift() }) { return true }
-        if let (p, dx, dy) = titleWheel.lift() { scroll(p, dx: dx, dy: dy, precise: true, isHeldBack: true) }
-        titleWheel = TitleWheel()
         let pages = Array(pageSwipes.keys), still = glideOwner != nil && reducesMotion
         for id in pages { settlePage(id) }
         scrollRouter.reset()

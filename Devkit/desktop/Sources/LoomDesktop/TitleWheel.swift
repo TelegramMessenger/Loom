@@ -7,6 +7,8 @@ struct TitleWheel {
     private var point = CGPoint.zero
     private var time = 0.0
 
+    var isTracking: Bool { element != nil }
+
     mutating func move(_ e: Element, dx: Double, dy: Double, at p: CGPoint, time now: Double, timeout: Double) -> LoomWheelAxis.Move? {
         if element !== e || now < time || now - time > timeout { (element, wheel) = (e, LoomWheelAxis()) }
         (point, time) = (p, now)
