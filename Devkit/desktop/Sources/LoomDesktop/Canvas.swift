@@ -80,6 +80,11 @@ struct Canvas {
     var fade = 1.0
     var mixing: Element?
     var viewport: Affine?
+    #if os(Android)
+    var supportsBlendCapture = false
+    #else
+    var supportsBlendCapture = true
+    #endif
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -446,7 +451,7 @@ struct Canvas {
     }
 
     func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
-        guard t.isStraight, frame == nil, loom_fade_begin() else { return false }
+        guard supportsBlendCapture, t.isStraight, frame == nil, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
