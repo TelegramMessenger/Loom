@@ -602,7 +602,8 @@ public struct LoomDeveloperCommand {
             if sources[issue.file] == nil { sources[issue.file] = (try? String(contentsOfFile: issue.file, encoding: .utf8)) ?? "" }
             return sources[issue.file].flatMap { CompileError.excerpt($0, line: line, column: column) }
         }
-        let lines = issues.prefix(12).map { issue in
+        let ranked = issues.filter { $0.severity == "error" } + issues.filter { $0.severity != "error" }
+        let lines = ranked.prefix(12).map { issue in
             excerpt(issue).map { issue.formattedLine + "\n" + $0.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n") } ?? issue.formattedLine
         }
         let errors = issues.filter { $0.severity == "error" }.count
