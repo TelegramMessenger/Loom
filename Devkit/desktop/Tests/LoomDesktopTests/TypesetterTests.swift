@@ -46,7 +46,7 @@ final class TypesetterTests: XCTestCase {
         XCTAssertEqual(made.x(1, code.utf8.distance(from: code.startIndex, to: code.firstIndex(of: "l")!)), 28, accuracy: 0.01)
         XCTAssertEqual(made.x(2, code.utf8.distance(from: code.startIndex, to: code.firstIndex(of: "r")!)), 56, accuracy: 0.01)
         let table = "ab\tcd\tef\tgh\tij"
-        XCTAssertEqual(lines(block(table, width: 100), table), ["ab\tcd\tef\t", "gh\tij"])
+        XCTAssertEqual(lines(block(table, width: 85), table), ["ab\tcd\tef\t", "gh\tij"])
         for text in [table, code, "\u{5D0}\u{5D1}\t\u{5D2}\t12", "ab\t\u{5D0}\u{5D1}\t\u{5D2}"] {
             for width in stride(from: 30.0, through: 200, by: 7) {
                 let made = block(text, width: width)

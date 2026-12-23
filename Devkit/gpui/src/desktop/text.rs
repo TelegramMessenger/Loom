@@ -405,12 +405,15 @@ impl<'a> Shaper<'a> {
             Some(layout) => Cluster::all(layout, &s.text, s.rtl).iter().map(|c| (s.start + c.index, c.right - c.left)).collect(),
             None => vec![(s.start, s.width)],
         }).collect();
+        let mut gaps: Vec<_> = logical.iter().flat_map(|s| s.gaps.iter().map(|gap| (s.start + gap.end, gap.width))).collect();
+        gaps.sort_by_key(|(end, _)| *end);
         let mut x = before;
         let mut grown = vec![];
         for (i, &(index, mut width)) in clusters.iter().enumerate() {
             if is_tab(index) {
                 let word: f32 = clusters[i + 1..].iter().take_while(|(index, _)| !is_tab(*index)).map(|(_, width)| width).sum();
-                let gap: f32 = logical.iter().flat_map(|s| s.gaps.iter().filter(|gap| s.start + gap.end == index + 1)).map(|gap| gap.width).sum();
+                let own = gaps.partition_point(|(end, _)| *end <= index);
+                let gap: f32 = gaps[own..].iter().take_while(|(end, _)| *end == index + 1).map(|(_, width)| width).sum();
                 let space = tab_advance(x, word, rtl) + gap;
                 grown.push((index, space - width));
                 width = space;
@@ -1088,15 +1091,21 @@ impl Segment {
         let own = |index: usize| grown.partition_point(|(tab, _)| *tab < index);
         let grown = &grown[own(self.start)..own(self.start + self.len)];
         let Some(layout) = self.layout.as_ref().filter(|_| !grown.is_empty()) else { return };
+        let sums: Vec<f64> = std::iter::once(0.).chain(grown.iter().scan(0., |sum, (_, width)| {
+            *sum += f64::from(*width);
+            Some(*sum)
+        })).collect();
+        let total = sums[grown.len()];
         let shift = |index: usize| {
-            let moves = |tab: usize| if self.rtl { tab > self.start + index } else { tab < self.start + index };
-            px(grown.iter().filter(|(tab, _)| moves(*tab)).map(|(_, width)| width).sum())
+            let index = self.start + index;
+            let sum = if self.rtl { total - sums[grown.partition_point(|(tab, _)| *tab <= index)] } else { sums[grown.partition_point(|(tab, _)| *tab < index)] };
+            px(sum as f32)
         };
         let runs = layout.runs.iter().map(|run| ShapedRun {
             font_id: run.font_id,
             glyphs: run.glyphs.iter().map(|g| ShapedGlyph { position: point(g.position.x + shift(g.index), g.position.y), ..g.clone() }).collect(),
         });
-        let width = layout.width + px(grown.iter().map(|(_, width)| width).sum());
+        let width = layout.width + px(total as f32);
         let layout = LineLayout { runs: runs.collect(), width, ..**layout };
         self.width = width.into();
         self.layout = Some(Arc::new(layout));
@@ -2617,6 +2626,24 @@ mod tests {
         assert!(Arc::ptr_eq(&split, shaper.shape(0..text.len()).segments[0].layout.as_ref().unwrap()));
         assert_eq!(split.x_for_index(1), whole.x_for_index(1));
         assert_eq!(split.x_for_index(2), whole.x_for_index(2));
+    }
+
+    #[test]
+    fn thousands_of_tabs_in_one_line_are_placed_quickly() {
+        let system = system();
+        for (word, rtl) in [("a\t", false), ("\u{5d0}\t", true)] {
+            let text = word.repeat(20_000);
+            let ends: Vec<_> = (1..text.len()).filter(|end| end % word.len() == 0).collect();
+            let mut spans = colored(&text, &ends);
+            for span in &mut spans {
+                span.style.gap = 1.;
+            }
+            let shaper = Shaper::new(&system, &text, &spans);
+            let mut segments = shaper.pieces(0..text.len(), rtl);
+            let begun = std::time::Instant::now();
+            shaper.stop_tabs(0., &mut segments);
+            assert!(begun.elapsed() < std::time::Duration::from_secs(1));
+        }
     }
 
     #[test]
