@@ -554,6 +554,7 @@ public struct LoomSpringCurve: Hashable {
     public func settlingTime(distance: Double, tolerance: Double, rate: Double = 120, limit: Double = 2) -> Double {
         guard distance.isFinite, tolerance.isFinite, rate.isFinite, limit.isFinite, rate > 0, limit > 0 else { return 0 }
         let distance = abs(distance)
+        guard distance > tolerance else { return 0 }
         let step = 1 / max(1, min(1000, rate))
         let limit = min(limit, 60)
         var time = limit
