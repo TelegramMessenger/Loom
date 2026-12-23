@@ -1,11 +1,9 @@
-import LoomCore
+public struct LoomTabGroupElements {
+    public let group: Element
+    public let container: Element
+    public let items: [Element]
 
-struct LoomTabGroupElements {
-    let group: Element
-    let container: Element
-    let items: [Element]
-
-    init?(_ id: String, in root: Element) {
+    public init?(_ id: String, in root: Element) {
         guard let group = Self.element(id, in: root), !group.style.hidden else { return nil }
         self.group = group
         container = Self.element(id + ".items", in: group) ?? group
@@ -14,7 +12,7 @@ struct LoomTabGroupElements {
         self.items = items
     }
 
-    static func exposed(in group: Element, hasPagers: Bool, where exposes: (Element) -> Bool) -> [Element] {
+    public static func exposed(in group: Element, hasPagers: Bool, where exposes: (Element) -> Bool) -> [Element] {
         var found: [Element] = []
         func visit(_ e: Element) {
             if e.style.hidden || e.style.accessibilityRole == "none" { return }
@@ -48,7 +46,7 @@ struct LoomTabGroupElements {
 }
 
 extension Element {
-    var hasSegmentsDescendant: Bool {
+    public var hasSegmentsDescendant: Bool {
         children.contains { $0.kind == .segments || $0.hasSegmentsDescendant }
     }
 }
