@@ -547,6 +547,24 @@ final class SVGTests: XCTestCase {
         XCTAssertThrowsError(try vector("   "))
     }
 
+    func testAttributeValuesReadLineBreaksAsSpaces() throws {
+        for lineBreak in ["\n", "\r\n", "\t"] {
+            let (c, warnings) = try vector("""
+            <svg viewBox="0 0 24 24" preserveAspectRatio="xMinYMin\(lineBreak)slice">
+              <path d="M0 0h9" fill="red\(lineBreak)" stroke="blue" stroke-dasharray="4\(lineBreak)2"/>
+              <rect x="1\(lineBreak)" width="\(lineBreak)9" height="9"/>
+            </svg>
+            """)
+            let name = lineBreak.debugDescription
+            XCTAssertEqual(warnings, [], name)
+            XCTAssertEqual(c.align, 1, name)
+            XCTAssertTrue(c.slice, name)
+            XCTAssertEqual(c.nodes.map(\.fill), [.color(0xff00_00ff), .color(0x0000_00ff)], name)
+            XCTAssertEqual(Array(c.dashes), [4, 2], name)
+            XCTAssertEqual(Array(c.points.suffix(8)), [1, 0, 10, 0, 10, 9, 1, 9], name)
+        }
+    }
+
     func testTransformFunctionsSplitByCRLF() {
         let expected = SVGBuilder.transform("translate(10 0) scale(2)")
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\nscale(2)"), expected)

@@ -163,7 +163,7 @@ struct XMLReader {
                     while i < bytes.count, bytes[i] != quote { i += 1 }
                     guard i < bytes.count else { throw SVGError(message: "unterminated attribute \(key)") }
                     guard attrs.count < 256 else { throw SVGError(message: "too many attributes") }
-                    attrs[key] = XMLReader.decodeEntities(bytes[start..<i])
+                    attrs[key] = XMLReader.decodeEntities(XMLReader.normalizeSpace(bytes[start..<i]))
                     i += 1
                 }
                 elements += 1
@@ -186,6 +186,11 @@ struct XMLReader {
     static func local(_ name: String) -> String {
         if name.hasPrefix("svg:") { return String(name.dropFirst(4)) }
         return name
+    }
+
+    static func normalizeSpace(_ raw: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        guard raw.contains(where: { $0 != 0x20 && isSpace($0) }) else { return raw }
+        return raw.map { isSpace($0) ? 0x20 : $0 }[...]
     }
 
     static func decodeEntities(_ raw: ArraySlice<UInt8>) -> String {
