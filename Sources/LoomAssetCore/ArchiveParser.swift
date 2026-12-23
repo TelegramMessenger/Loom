@@ -130,12 +130,17 @@ public enum LoomAssetArchiveParser {
 
 private enum ArchiveCompression {
     static func checksum(_ data: Data) -> Int {
-        Int(crc32(0, Array(data), UInt32(data.count)))
+        #if canImport(zlib) || canImport(LoomZlib)
+        return Int(crc32(0, Array(data), UInt32(data.count)))
+        #else
+        return Int(LoomInflater.crc32(Array(data)[...]))
+        #endif
     }
 
     static func inflateRaw(_ input: Data, length: Int) -> Data? {
         guard !input.isEmpty, input.count <= LoomAssetArchivePayload.maximumInputBytes,
               (0...LoomAssetArchivePayload.maximumInputBytes).contains(length) else { return nil }
+        #if canImport(zlib) || canImport(LoomZlib)
         var output = [UInt8](repeating: 0, count: length + 1)
         var wrapped: [UInt8] = [0x78, 0x01]
         wrapped.reserveCapacity(input.count + 6)
@@ -152,6 +157,9 @@ private enum ArchiveCompression {
         let result = uncompress2(&output, &written, wrapped, &consumed)
         guard result == Z_OK, consumed == wrapped.count, written == length else { return nil }
         return Data(output.prefix(length))
+        #else
+        return LoomInflater.raw(Array(input)[...], expected: length).map(Data.init)
+        #endif
     }
 }
 

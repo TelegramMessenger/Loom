@@ -97,7 +97,7 @@ let package = Package(
         .testTarget(name: "LoomAudioMixerTests", dependencies: ["LoomAudio", "LoomAudioPayload", "LoomCore", "LoomCompiler"]),
         .testTarget(name: "LoomAudioTests", dependencies: ["LoomAudio", "LoomAudioPayload", "LoomCore", "LoomCompiler", "LoomUI"]),
         .testTarget(name: "Loom3DPhysicsTests", dependencies: ["Loom3DPhysics", "LoomSIMD"]),
-        .testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetServer", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer"]),
+        .testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetServer", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer", "LoomWireBytes"]),
         .testTarget(name: "LoomGameTests", dependencies: ["LoomGame", "LoomSIMD", "LoomBenchSupport", "LoomTiledImport", "LoomWireBytes"]),
         .testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomTools", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]),
         .testTarget(name: "LoomNavigationTests", dependencies: ["LoomNavigation", "LoomGeometry"]),
@@ -114,10 +114,8 @@ let portableOnly = true
 #endif
 
 if portableOnly {
-    #if os(Linux)
+    #if os(Linux) || os(Windows)
     let platformTargets: Set<String> = ["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom2DAtomics", "LoomWorkers", "Loom3DPhysics", "Loom3DPhysicsTests", "LoomDeformables", "Loom2DPortableTests"]
-    #elseif os(Windows)
-    let platformTargets: Set<String> = ["Loom2DAtomics", "LoomWorkers", "Loom3DPhysics", "Loom3DPhysicsTests", "LoomDeformables", "Loom2DPortableTests"]
     #else
     let platformTargets: Set<String> = ["Loom2DAtomics", "LoomWorkers", "Loom3DPhysics"]
     #endif
@@ -138,12 +136,12 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.targets.append(.target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomWorkers", "LoomDeformables", "LoomGame", "LoomCore"], path: "Sources/Loom2D/Portable"))
     package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomTools"]))
     package.products.append(.executable(name: "loomc", targets: ["loomc"]))
+    package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire", "LoomWireBytes"],
+                                       exclude: ["AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))
     #endif
     #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
     package.targets.first { $0.name == "LoomTiledImport" }?.dependencies.append("LoomZlib")
     package.targets.append(.systemLibrary(name: "LoomZlib"))
-    package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire"],
-                                       exclude: ["AssetPagingTests.swift", "AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))
     #endif
 }

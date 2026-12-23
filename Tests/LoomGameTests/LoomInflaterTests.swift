@@ -51,6 +51,26 @@ final class LoomInflaterTests: XCTestCase {
         }
     }
 
+    func testReadsEmptyStreamsAndRejectsDamagedEmptyStreams() {
+        let emptyFixed: [UInt8] = [0x03, 0x00]
+        let emptyStored: [UInt8] = [0x01, 0x00, 0x00, 0xff, 0xff]
+        for body in [emptyFixed, emptyStored] {
+            XCTAssertEqual(LoomInflater.raw(body[...], expected: 0), [])
+            XCTAssertNil(LoomInflater.raw(body[...], expected: 1))
+            XCTAssertNil(LoomInflater.raw(body[...], expected: -1))
+            XCTAssertNil(LoomInflater.raw((body + [0])[...], expected: 0))
+            XCTAssertNil(LoomInflater.raw(body.dropLast(), expected: 0))
+        }
+        XCTAssertNil(LoomInflater.raw([UInt8]()[...], expected: 0))
+        let emptyZlib: [UInt8] = [0x78, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]
+        XCTAssertEqual(LoomInflater.zlib(emptyZlib, expected: 0), [])
+        XCTAssertNil(LoomInflater.zlib(emptyZlib, expected: 1))
+        XCTAssertNil(LoomInflater.zlib(emptyZlib, expected: -1))
+        XCTAssertNil(LoomInflater.zlib([0x78, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02], expected: 0))
+        XCTAssertNil(LoomInflater.zlib(emptyZlib + [0], expected: 0))
+        XCTAssertNil(TiledCompression.inflate(Data(emptyZlib), expected: 0))
+    }
+
     func testChecksums() {
         let digits = Array("123456789".utf8)
         XCTAssertEqual(LoomInflater.crc32(digits[...]), 0xCBF4_3926)

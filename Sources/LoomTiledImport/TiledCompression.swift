@@ -8,8 +8,8 @@ import LoomZlib
 
 enum TiledCompression {
     static func inflate(_ input: Data, expected: Int) -> [UInt8]? {
-        #if canImport(zlib) || canImport(LoomZlib)
         guard !input.isEmpty, expected > 0 else { return nil }
+        #if canImport(zlib) || canImport(LoomZlib)
         var consumed = uLong(input.count)
         var written = uLongf(expected)
         var bytes = [UInt8](repeating: 0, count: expected)

@@ -66,7 +66,7 @@ public struct LoomInflater {
     }
 
     public static func raw(_ input: ArraySlice<UInt8>, expected: Int) -> [UInt8]? {
-        guard expected > 0 else { return nil }
+        guard expected >= 0 else { return nil }
         var inflater = LoomInflater(input: input, expected: expected, cursor: input.startIndex)
         guard inflater.run(), inflater.cursor == input.endIndex, inflater.output.count == expected else { return nil }
         return inflater.output
