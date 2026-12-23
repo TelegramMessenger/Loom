@@ -304,16 +304,17 @@ fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
 }
 
 fn spaced(layout: &LineLayout, kern: Pixels) -> LineLayout {
-    let mut moved = px(0.);
+    let mut letter = None;
+    let mut letters = 0;
     let mut space = |run: &ShapedRun| ShapedRun {
         font_id: run.font_id,
         glyphs: run.glyphs.iter().map(|glyph| {
-            let position = point(glyph.position.x + moved, glyph.position.y);
-            moved += kern;
+            letters += usize::from(letter.replace(glyph.index) != Some(glyph.index));
+            let position = point(glyph.position.x + kern * (letters - 1), glyph.position.y);
             ShapedGlyph { position, ..glyph.clone() }
         }).collect(),
     };
-    LineLayout { runs: layout.runs.iter().map(&mut space).collect(), width: layout.width + moved, ..*layout }
+    LineLayout { runs: layout.runs.iter().map(&mut space).collect(), width: layout.width + kern * letters, ..*layout }
 }
 
 fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<usize> {
@@ -465,9 +466,10 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
     }
-    if flags & 8 != 0 {
-        face.features = FontFeatures::new("tnum".parse().map(|tag| (tag, 1)));
-    }
+    let kern = finite(kern);
+    let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
+    let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen);
+    face.features = FontFeatures::new(chosen.filter_map(|(tag, value, _)| Some((tag.parse().ok()?, value))));
     Style {
         font: face,
         size: finite(size).clamp(1., 400.),
@@ -475,7 +477,7 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
         background: rgba(background).into(),
         underline: flags & 2 != 0,
         strike: flags & 4 != 0,
-        kern: finite(kern),
+        kern,
         attachment: None,
     }
 }
@@ -861,6 +863,31 @@ mod tests {
             assert_eq!(spaced.index(left + (right - left) * 0.25), i);
             assert_eq!(spaced.index(left + (right - left) * 0.75), i + 1);
         }
+    }
+
+    #[test]
+    fn kerning_follows_every_character() {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        cx.update(super::super::window::load_fonts);
+        install(cx.add_empty_window().update(|window, _| window.text_system().clone()));
+        let line = |text: &std::ffi::CStr, kern: f32| {
+            loom_text_begin();
+            loom_text_span(text.into(), c".SystemUIFont".into(), 20., 400., 0, 0xff, 0, kern);
+            loom_text_line(0, u32::MAX, false, 0, 0);
+            let id = loom_text_end();
+            let line = block(id).unwrap().lines[0].clone();
+            loom_text_free(id);
+            line
+        };
+        let first_letter = |line: &Line| -> Vec<f32> {
+            let glyphs = line.segments[0].layout.iter().flat_map(|l| &l.runs).flat_map(|r| r.glyphs.iter());
+            glyphs.filter(|g| g.index == 0).map(|g| g.position.x.into()).collect()
+        };
+        let (accented, spaced) = (line(c"x\u{301}y", 0.), line(c"x\u{301}y", 4.));
+        assert!((spaced.width - accented.width - 8.).abs() < 0.01);
+        assert_eq!(first_letter(&spaced), first_letter(&accented));
+        let ligature = line(c"fix", 4.);
+        assert!(ligature.x(0) < ligature.x(1) && ligature.x(1) < ligature.x(2));
     }
 }
 
