@@ -377,6 +377,12 @@ Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in th
 
 `LOOM_PROGRAMS_SMOKE=1` lets `ProcessTests` open the Windows settings on an unlocked desktop and read their window and app user model ID.
 
+## Windows file icons and thumbnails
+
+`Platform.current.workspace.thumbnail` returns the picture in the thumbnail cache of Windows, or lets Windows make one of a photo, a video or a document. A cached picture that is smaller than asked is made again, unless the file is still in the cloud. Two threads take the requests from one queue, and at most 256 wait. A file whose picture takes more than 10 seconds gets none and no longer holds up the others. Shortcuts and files on network drives have no thumbnail.
+
+`workspace.iconImage` takes icons of 48 and 256 pixels from the image lists of Windows instead of stretching the one of 32 pixels. A program that has only small icons gets the 48 pixel one instead of 256.
+
 ## Windows secrets
 
 `Platform.current.secrets` keeps each secret in a file of its own under `%LOCALAPPDATA%\<app>\Secrets`, where `<app>` is the ID given to `WindowsPlatform.install(app:name:)`. Windows encrypts it for the signed-in user through `DataProtectionProvider`. A file copied to another user or renamed to another service or account doesn't open. The names of services and accounts are not encrypted.

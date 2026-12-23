@@ -99,6 +99,7 @@ Anything else is outside the subset: `#include` and `#define`, pointers and refe
 - `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a document shipped this way compiles nothing at run time.
 - A document that carries only source (an app-trust development override) compiles it at load through Metal's out-of-process compiler. The view is plain until the library is ready.
 - Each document has its own library, so two documents may use the same shader name.
+- A host prelude may declare `shader` blocks next to its components, so several screens share one shader. A document gets the blocks of the prelude core and of the families it loads (a family loads when the document mentions one of its names), checked at the document's trust; its own block of the same name replaces the prelude's.
 
 ## Pitfalls
 
