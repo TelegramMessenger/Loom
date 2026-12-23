@@ -742,7 +742,8 @@ public enum LoomRichMarkdown {
         var unclosedLengths: Set<Int> = []
         let ticks = s.indices.filter { s[$0] == tick }
         let followingTicks = Dictionary(uniqueKeysWithValues: zip(ticks, ticks.dropFirst()))
-        let links = Dictionary(uniqueKeysWithValues: LoomMarkdown.links(in: s).map { ($0.open, $0) })
+        func codeEnd(at i: Int) -> Int? { followingTicks[i].flatMap { $0 > i + 1 ? $0 : nil } }
+        let links = Dictionary(uniqueKeysWithValues: LoomMarkdown.links(in: s, ignoringCode: true).map { ($0.open, $0) })
 
         func style() -> LoomRun {
             var r = LoomRun(location: out.count, length: 0)
@@ -776,7 +777,6 @@ public enum LoomRichMarkdown {
             if inLinkLabel { return LoomMarkdown.isASCIIPunctuation(unit) }
             return [star, tilde, tick, open, UInt16(93), backslash, UInt16(95), pipe].contains(unit)
         }
-        func codeEnd(at i: Int) -> Int? { followingTicks[i].flatMap { $0 > i + 1 ? $0 : nil } }
         func find(_ marker: [UInt16], from: Int, closing: Bool = false) -> Int? {
             var j = from
             while searchBudget > 0, j <= s.count - marker.count {
