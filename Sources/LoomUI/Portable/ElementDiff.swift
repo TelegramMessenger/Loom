@@ -37,20 +37,20 @@ public enum LoomElementDiff {
                 continue
             }
             var change: Row = ["element": key]
-            if let a = prior["frame"] as? [NSNumber], let b = row["frame"] as? [NSNumber], a.count == 4, b.count == 4 {
+            if let a = numbers(prior["frame"]), let b = numbers(row["frame"]), a.count == 4, b.count == 4 {
                 for (property, indices) in [("moved", 0..<2), ("resized", 2..<4)] where indices.contains(where: { abs(a[$0].doubleValue - b[$0].doubleValue) > points }) {
                     change[property] = [Array(a[indices]), Array(b[indices])]
                 }
             }
             for property in ["kind", "visible", "text", "label", "role"] {
-                let a = prior[property] as? NSObject ?? NSNull(), b = row[property] as? NSObject ?? NSNull()
-                if !a.isEqual(b) { change[property] = [a, b] }
+                let a = prior[property] ?? NSNull(), b = row[property] ?? NSNull()
+                if !same(a, b) { change[property] = [a, b] }
             }
             let a = prior["style"] as? Row ?? [:], b = row["style"] as? Row ?? [:]
             var colors = Row()
             for k in Set(a.keys).union(b.keys) where !k.hasSuffix("From") {
-                let x = a[k] as? NSObject ?? NSNull(), y = b[k] as? NSObject ?? NSNull()
-                if x.isEqual(y) { continue }
+                let x = a[k] ?? NSNull(), y = b[k] ?? NSNull()
+                if same(x, y) { continue }
                 if ["foreground", "tint", "background", "borderColor"].contains(k) {
                     if let l = channels(x), let r = channels(y), zip(l, r).allSatisfy({ abs($0 - $1) <= color }) { continue }
                     colors[k] = [x, y]
@@ -62,6 +62,26 @@ public enum LoomElementDiff {
         for (key, row) in old where remaining[key] != nil { add(["element": key, "removed": row["frame"] ?? []]) }
         if before.last?["more"] as? Bool == true || after.last?["more"] as? Bool == true { add(["incomplete": true]) }
         return changes
+    }
+
+    private static func same(_ a: Any, _ b: Any) -> Bool {
+        NSDictionary(dictionary: ["value": a]).isEqual(to: ["value": b])
+    }
+
+    static func number(_ value: Any?) -> NSNumber? {
+        switch value {
+        case let value as NSNumber: return value
+        case let value as Double: return NSNumber(value: value)
+        case let value as CGFloat: return NSNumber(value: Double(value))
+        case let value as Int: return NSNumber(value: value)
+        default: return nil
+        }
+    }
+
+    static func numbers(_ value: Any?) -> [NSNumber]? {
+        guard let values = value as? [Any] else { return nil }
+        let numbers = values.compactMap(number)
+        return numbers.count == values.count ? numbers : nil
     }
 
     static func channels(_ value: Any) -> [Int]? {

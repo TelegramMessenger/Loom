@@ -1,6 +1,5 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
-import CoreImage
 import Metal
 
 public enum LoomHeadless {
@@ -75,11 +74,29 @@ public enum LoomHeadless {
         renderer.render()
         renderer.endFrame()
         renderer.layer = nil
-        guard let drained = queue.makeCommandBuffer() else { return nil }
+        let stagingDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side.width, height: side.height, mipmapped: false)
+        stagingDescriptor.usage = .shaderRead
+        stagingDescriptor.storageMode = .managed
+        let rowBytes = LoomBitmap.rowBytes(side.width)
+        guard let staging = device.makeTexture(descriptor: stagingDescriptor),
+              let total = LoomTexturePixels.bufferSize(height: side.height, bytesPerRow: rowBytes),
+              let drained = queue.makeCommandBuffer(),
+              let blit = drained.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: side.width, height: side.height, depth: 1),
+                  to: staging, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        blit.synchronize(resource: staging)
+        blit.endEncoding()
         drained.commit()
         drained.waitUntilCompleted()
-        guard let image = CIImage(mtlTexture: texture, options: [.colorSpace: LoomRasterSpace.sRGB]) else { return nil }
-        return CIContext(mtlDevice: device).createCGImage(image, from: image.extent, format: .BGRA8, colorSpace: LoomRasterSpace.sRGB)
+        guard drained.status == .completed else { return nil }
+        var pixels = [UInt8](repeating: 0, count: total)
+        staging.getBytes(&pixels, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, side.width, side.height), mipmapLevel: 0)
+        LoomTexturePixels.flipRowsVertically(&pixels, width: side.width, height: side.height, bytesPerRow: rowBytes)
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: side.width, height: side.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                       space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     private static func mirrored(_ root: CALayer) -> CGImage? {

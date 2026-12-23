@@ -4,7 +4,7 @@ use gpui::{
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -170,13 +170,32 @@ impl Shaper<'_> {
     }
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
-        let clean = SharedString::from(text.replace(['\n', '\r'], " "));
+        let clean = clean_line(text);
         let size = px(styles[0].1.size);
-        let mut layout = self.system.layout_line(clean.clone(), size, &runs(&styles, &[]), None);
-        let splits = changes_inside_glyphs(&layout, &styles);
-        if !splits.is_empty() {
-            layout = self.system.layout_line(clean, size, &runs(&styles, &splits), None);
-        }
+        let layout = if let [(len, style)] = styles.as_slice() {
+            let run = [plain_run(*len, &style.font)];
+            self.system.layout_line(clean, size, &run, None)
+        } else if styles.len() <= 4 {
+            let mut from = 0;
+            let buf: [TextRun; 4] = std::array::from_fn(|i| {
+                let (end, style) = styles.get(i).unwrap_or(&styles[0]);
+                let len = if i < styles.len() { *end - std::mem::replace(&mut from, *end) } else { 0 };
+                plain_run(len, &style.font)
+            });
+            let mut layout = self.system.layout_line(clean.as_ref(), size, &buf[..styles.len()], None);
+            let splits = changes_inside_glyphs(&layout, &styles);
+            if !splits.is_empty() {
+                layout = self.system.layout_line(clean, size, &runs(&styles, &splits), None);
+            }
+            layout
+        } else {
+            let mut layout = self.system.layout_line(clean.as_ref(), size, &runs(&styles, &[]), None);
+            let splits = changes_inside_glyphs(&layout, &styles);
+            if !splits.is_empty() {
+                layout = self.system.layout_line(clean, size, &runs(&styles, &splits), None);
+            }
+            layout
+        };
         let glyphs: usize = layout.runs.iter().map(|r| r.glyphs.len()).sum();
         let width = f32::from(layout.width) + styles[0].1.kern * glyphs as f32;
         Segment { x, width, start, len: text.len(), layout: Some(layout), styles }
@@ -243,6 +262,25 @@ impl Shaper<'_> {
     }
 }
 
+fn clean_line(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|b| matches!(b, b'\n' | b'\r')) {
+        Cow::Owned(text.replace(['\n', '\r'], " "))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn plain_run(len: usize, font: &Font) -> TextRun {
+    TextRun {
+        len,
+        font: font.clone(),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    }
+}
+
 fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
     let mut start = 0;
     let mut color = Hsla::default();
@@ -268,6 +306,12 @@ fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<
     let changes = &styles[..styles.len() - 1];
     if changes.is_empty() {
         return vec![];
+    }
+    if changes.len() <= 4 {
+        let at_glyph = |end| layout.runs.iter().flat_map(|r| r.glyphs.iter()).any(|g| g.index == end);
+        if changes.iter().all(|(end, _)| at_glyph(*end)) {
+            return vec![];
+        }
     }
     let mut starts: Vec<_> = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.index).collect();
     starts.sort_unstable();
@@ -430,7 +474,7 @@ fn push(text: &str, style: Style) {
 }
 
 fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color: u32, background: u32, kern: f32) -> Style {
-    let mut face: Font = font(SharedString::from(family.to_str().to_owned()));
+    let mut face: Font = font(SharedString::from(family.to_str()));
     face.weight = FontWeight(finite(weight).clamp(100., 900.));
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
@@ -784,6 +828,36 @@ mod tests {
         let begun = std::time::Instant::now();
         assert!(changes_inside_glyphs(&layout, &styles).is_empty());
         assert!(begun.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn line_breaks_and_carriage_returns_inside_a_segment_match_spaces_across_run_counts() {
+        let system = system();
+        let raw = "Mara\rmet\nTy\r\nand the office staff";
+        let expected = "Mara met Ty  and the office staff";
+        for cuts in [
+            &[][..],
+            &[5][..],
+            &[5, 9, 13][..],
+            &[2, 5, 9, 13, 17, 21][..],
+        ] {
+            let raw_spans = colored(raw, cuts);
+            let expected_spans = colored(expected, cuts);
+            let raw_styles: Vec<_> = raw_spans.iter().map(|s| (s.range.end, s.style.clone())).collect();
+            let expected_styles: Vec<_> = expected_spans.iter().map(|s| (s.range.end, s.style.clone())).collect();
+            let raw_shaper = Shaper { system: &system, text: raw, spans: &raw_spans };
+            let expected_shaper = Shaper { system: &system, text: expected, spans: &expected_spans };
+            let raw_segment = raw_shaper.segment(0., raw, 0, raw_styles);
+            let expected_segment = expected_shaper.segment(0., expected, 0, expected_styles.clone());
+            assert_eq!(raw_segment.len, raw.len());
+            assert_eq!(raw_segment.width, expected_segment.width);
+            assert!(Arc::ptr_eq(
+                raw_segment.layout.as_ref().unwrap(),
+                expected_segment.layout.as_ref().unwrap(),
+            ));
+            let direct = system.layout_line(SharedString::from(expected), px(13.), &runs(&expected_styles, &[]), None);
+            assert!(Arc::ptr_eq(expected_segment.layout.as_ref().unwrap(), &direct));
+        }
     }
 }
 

@@ -64,7 +64,7 @@ final class CounterTests: XCTestCase {
     func testWholeTextCountMatchesTheGeneralSplit() {
         for text in ["1,234", "-42", "+7", "12 345", "3.5%", "\u{0663}4", "9"] {
             var general: [CounterBox.Segment] = []
-            for ch in text { general.append(CounterBox.Segment(text: String(ch), numeric: Int(String(ch)) != nil)) }
+            for ch in text { general.append(CounterBox.Segment(text: String(ch), numeric: ch.wholeNumberValue != nil)) }
             XCTAssertEqual(CounterBox.segments(text, count: text), general, text)
         }
         let m = CounterBox.match(["1", "2", "3"], ["1", "3"])

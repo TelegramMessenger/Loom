@@ -1082,3 +1082,21 @@ extension LoomView {
         hostAccessibilityIsElement?() ?? (documentTextInput != nil || activeHostedAccessibilityList != nil)
     }
 }
+
+extension LoomView {
+    func announceBusyDone() {
+        if window?.attachedSheet != nil { return }
+        if let key = NSApp.keyWindow, key !== window { return }
+        announceBusy(LoomView.busyDoneText)
+    }
+
+    func announceBusy(_ text: String) {
+        if let busyAnnouncer {
+            busyAnnouncer(text)
+            return
+        }
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+}

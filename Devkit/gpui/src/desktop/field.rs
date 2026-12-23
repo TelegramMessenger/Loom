@@ -303,6 +303,7 @@ mod tests {
         }
         extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
 
+        let _guard = super::super::media::tests::exclusive();
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
         loom_host_text_input(edited, rect, index);
         loom_host_field(1, c"aにほんb".into(), false, 2, 2, 1, 4, 0., 0., 1., 16.);
@@ -317,6 +318,50 @@ mod tests {
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
         assert_eq!(KIND.get(), Some(4));
+    }
+
+    #[cfg(all(feature = "capture", target_os = "linux"))]
+    #[test]
+    fn a_selection_leaves_the_clipboard_alone_and_a_middle_click_pastes_it() {
+        use super::super::window;
+        use gpui::{AppContext, ClipboardItem, MouseButton, MouseDownEvent, PlatformInput, TestAppContext, TestDispatcher};
+
+        thread_local! {
+            static PASTES: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
+        extern "C" fn mouse(kind: u32, _: f32, _: f32, button: u32, _: u32, _: u32) {
+            match (kind, button) {
+                (1, 0) => window::loom_host_select(c"picked".into()),
+                (1, 2) => window::loom_host_paste_selection(),
+                _ => {}
+            }
+        }
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn key(_: u32, _: u32, _: u32) {}
+        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            PASTES.with_borrow_mut(|pastes| pastes.push(kind));
+        }
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
+            LoomHostRect { x: 0., y: 0., w: 1., h: 16., found: true }
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
+
+        window::install_hooks(frame, mouse, scroll, key);
+        loom_host_text_input(edited, rect, index);
+        loom_host_field(1, c"a".into(), false, 1, 1, NONE, NONE, 0., 0., 1., 16.);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), window::screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.write_to_clipboard(ClipboardItem::new_string("copied".into()));
+        for button in [MouseButton::Left, MouseButton::Middle] {
+            let event = MouseDownEvent { button, position: gpui::point(px(5.), px(5.)), modifiers: Default::default(), click_count: 1, first_mouse: false };
+            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(event), cx)).unwrap();
+        }
+        assert_eq!(PASTES.take(), [4]);
+        assert_eq!(cx.update(|cx| cx.read_from_primary()).and_then(|item| item.text()).as_deref(), Some("picked"));
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("copied"));
+        reset();
     }
 
     #[test]

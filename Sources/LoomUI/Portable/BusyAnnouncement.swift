@@ -1,4 +1,13 @@
+import LoomCore
+
 struct LoomBusyAnnouncement {
+    static func containsBusy(_ e: Element) -> Bool {
+        if e.style.hidden { return false }
+        if e.style.busy { return true }
+        for c in e.children where containsBusy(c) { return true }
+        return false
+    }
+
     enum Action: Equatable {
         case none
         case schedule(Int)

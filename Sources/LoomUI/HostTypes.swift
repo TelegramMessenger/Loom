@@ -121,3 +121,7 @@ public extension LoomLayerProvider {
 public extension LoomInlineMedia where Self: LoomLayerProvider {
     func hosted(in view: NSView?) { attached(to: view) }
 }
+
+extension LoomSpinnerBinding {
+    public static var presentToast: ((NSWindow, Bool, @escaping () -> Void) -> (() -> Void)?)?
+}

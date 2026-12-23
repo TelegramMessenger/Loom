@@ -21,6 +21,7 @@ final class Painter {
     private var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
+    var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
@@ -859,7 +860,7 @@ final class Painter {
             c.fill(slider.knob, Radii(radius), Ink(1, 1, 1))
             return
         }
-        let f = Self.fraction(e)
+        let f = scrub.flatMap { $0.element === e ? CGFloat($0.fraction) : nil } ?? Self.fraction(e)
         let tint = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
         if e.style.vertical {
             let x = rect.midX

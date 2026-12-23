@@ -1212,6 +1212,38 @@ extension LoomCoreTextBackend {
     }
 }
 
+struct LoomLegacyStrike: Equatable {
+    let range: NSRange
+    let cap: CGFloat
+    let ink: Int?
+    let color: CGColor?
+
+    static func cap(_ font: LoomFont) -> NSNumber {
+        NSNumber(value: Double(CTFontGetCapHeight(font as CTFont)))
+    }
+}
+
+extension TextBox {
+    func drawLegacyStrikes(color: CGColor, in ctx: CGContext) {
+        let colors = inkColors
+        for (line, o) in zip(lines, origins) {
+            let r = CTLineGetStringRange(line)
+            let lineRange = NSRange(location: r.location, length: r.length)
+            for strike in legacyStrikes {
+                let range = NSIntersectionRange(strike.range, lineRange)
+                guard range.length > 0 else { continue }
+                let span = StrikeSpan(start: CTLineGetOffsetForStringIndex(line, range.location, nil), end: CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil),
+                                      lineEnd: CTLineGetOffsetForStringIndex(line, NSMaxRange(lineRange), nil), lineWidth: LoomTypesetter.lineWidth(line))
+                if span.start == 0, !NSLocationInRange(CTLineGetStringIndexForPosition(line, .zero), range) { continue }
+                let fill = strike.ink.flatMap { i in colors.flatMap { i < $0.count ? $0[i] : nil } } ?? strike.color ?? color
+                ctx.setFillColor(fill)
+                ctx.fill(span.rect(origin: o, capHeight: strike.cap))
+            }
+        }
+        ctx.setFillColor(color)
+    }
+}
+
 extension LoomLegacyStrike {
     static func extractStrikes(_ string: NSAttributedString, base: LoomFont) -> (NSAttributedString, [LoomLegacyStrike]) {
         let all = NSRange(location: 0, length: string.length)

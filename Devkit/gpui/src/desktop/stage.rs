@@ -16,13 +16,20 @@ use text::finite;
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_ENTRIES: usize = 256;
 const PATH_CACHE_STEPS: usize = 12;
+const MITER_LIMIT: f32 = 4.;
+const SPARE_ITEM_BUFFERS: usize = 2;
+const SHRINK_ITEM_BYTES: usize = 16 * 1024;
+const SHRINK_LOW_FRAMES: u8 = 64;
+const MIN_SHRUNK_ITEMS: usize = 64;
+const MAX_RETAINED_STOPS: usize = 64;
+const SHRUNK_STOPS: usize = 8;
 
 type Stop = (f32, Hsla);
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Fill {
     Solid(Hsla),
-    Gradient(f32, Vec<Stop>),
+    Gradient { angle: f32, start: u32, len: u16 },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -46,6 +53,8 @@ enum Shape {
 #[derive(Clone)]
 struct Outline {
     path: Path,
+    bounds: Bounds<Pixels>,
+    area: Bounds<Pixels>,
     key: u64,
 }
 
@@ -74,8 +83,17 @@ struct Item {
 }
 
 #[derive(Default)]
-struct Stage {
+struct Frame {
     items: Vec<Item>,
+    stops: Vec<Stop>,
+}
+
+#[derive(Default)]
+struct Stage {
+    frame: Frame,
+    spares: Vec<Frame>,
+    oversized_cap: usize,
+    low_frames: u8,
     clips: Vec<Bounds<Pixels>>,
     stops: Vec<Stop>,
     angle: f32,
@@ -85,19 +103,65 @@ struct Stage {
     cursor: u32,
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Scene {
-    items: Rc<Vec<Item>>,
+    frame: Option<Rc<Frame>>,
     cursor: u32,
+}
+
+impl PartialEq for Scene {
+    fn eq(&self, other: &Self) -> bool {
+        self.cursor == other.cursor
+            && match (&self.frame, &other.frame) {
+                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
+                _ => self.items() == other.items() && self.stops() == other.stops(),
+            }
+    }
+}
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        let Some(rc) = self.frame.take() else { return };
+        let Ok(mut frame) = Rc::try_unwrap(rc) else { return };
+        if frame.items.capacity() == 0 && frame.stops.capacity() == 0 {
+            return;
+        }
+        frame.items.clear();
+        frame.stops.clear();
+        let _ = STAGE.try_with(|stage| {
+            if let Ok(mut s) = stage.try_borrow_mut() {
+                s.recycle(frame);
+            }
+        });
+    }
 }
 
 thread_local! {
     static STAGE: RefCell<Stage> = RefCell::default();
 }
 
+fn oversized_items(capacity: usize) -> bool {
+    capacity * size_of::<Item>() > SHRINK_ITEM_BYTES
+}
+
+fn oversized_stops(capacity: usize) -> bool {
+    capacity * size_of::<Stop>() > SHRINK_ITEM_BYTES
+}
+
 pub fn begin(viewport: Bounds<Pixels>) {
     STAGE.with_borrow_mut(|s| {
-        s.items.clear();
+        s.frame.items.clear();
+        s.frame.stops.clear();
+        if s.frame.items.capacity() == 0
+            && let Some(best) = s
+                .spares
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, spare)| spare.items.capacity())
+                .map(|(index, _)| index)
+        {
+            s.frame = s.spares.swap_remove(best);
+        }
         s.clips.clear();
         s.clips.push(viewport);
         s.stops.clear();
@@ -109,7 +173,48 @@ pub fn begin(viewport: Bounds<Pixels>) {
 }
 
 pub fn end() -> Scene {
-    STAGE.with_borrow_mut(|s| Scene { items: Rc::new(take(&mut s.items)), cursor: s.cursor })
+    STAGE.with_borrow_mut(|s| {
+        let cap = s.frame.items.capacity();
+        let used = s.frame.items.len();
+        let stops_used = s.frame.stops.len();
+        let local_peak = s.spares.iter().map(|f| f.items.capacity()).fold(cap, usize::max);
+        if oversized_items(local_peak) {
+            s.oversized_cap = s.oversized_cap.max(local_peak);
+        }
+        if oversized_items(s.oversized_cap) {
+            if used <= s.oversized_cap / 4 {
+                s.low_frames = s.low_frames.saturating_add(1);
+                if s.low_frames >= SHRINK_LOW_FRAMES {
+                    if oversized_items(cap) {
+                        s.frame.items.shrink_to(used.max(MIN_SHRUNK_ITEMS));
+                    }
+                    if oversized_stops(s.frame.stops.capacity()) && stops_used <= s.frame.stops.capacity() / 4 {
+                        s.frame.stops.shrink_to(stops_used.max(MIN_SHRUNK_ITEMS));
+                    }
+                    for spare in &mut s.spares {
+                        if oversized_items(spare.items.capacity()) {
+                            spare.items.shrink_to(MIN_SHRUNK_ITEMS);
+                        }
+                        if oversized_stops(spare.stops.capacity()) {
+                            spare.stops.shrink_to(MIN_SHRUNK_ITEMS);
+                        }
+                    }
+                    let clear_after = SHRINK_LOW_FRAMES + SPARE_ITEM_BUFFERS as u8;
+                    if s.low_frames >= clear_after
+                        && !oversized_items(s.frame.items.capacity())
+                        && !s.spares.iter().any(|spare| oversized_items(spare.items.capacity()))
+                    {
+                        s.oversized_cap = 0;
+                        s.low_frames = 0;
+                    }
+                }
+            } else {
+                s.low_frames = 0;
+            }
+        }
+        let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
+        Scene { frame, cursor: s.cursor }
+    })
 }
 
 pub fn reset() {
@@ -117,8 +222,16 @@ pub fn reset() {
 }
 
 impl Scene {
+    fn items(&self) -> &[Item] {
+        self.frame.as_deref().map_or(&[], |f| f.items.as_slice())
+    }
+
+    fn stops(&self) -> &[Stop] {
+        self.frame.as_deref().map_or(&[], |f| f.stops.as_slice())
+    }
+
     pub fn len(&self) -> u32 {
-        self.items.len() as u32
+        self.items().len() as u32
     }
 }
 
@@ -132,21 +245,67 @@ pub fn corners(a: f32, b: f32, c: f32, d: f32) -> Corners<Pixels> {
 }
 
 impl Stage {
+    fn visible_clip(&self, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+        let &clip = self.clips.last()?;
+        if self.frame.items.len() >= MAX_ITEMS || clip.is_empty() || bounds.is_some_and(|b| !b.intersects(&clip)) {
+            return None;
+        }
+        Some(clip)
+    }
+
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
-        let Some(&clip) = self.clips.last() else { return };
-        if self.items.len() >= MAX_ITEMS || clip.is_empty() || bounds.is_some_and(|b| !b.intersects(&clip)) {
+        let Some(clip) = self.visible_clip(bounds) else { return };
+        self.frame.items.push(Item { clip, shape });
+    }
+
+    fn recycle(&mut self, mut frame: Frame) {
+        if self.low_frames >= SHRINK_LOW_FRAMES {
+            if oversized_items(frame.items.capacity()) {
+                frame.items.shrink_to(MIN_SHRUNK_ITEMS);
+            }
+            if oversized_stops(frame.stops.capacity()) {
+                frame.stops.shrink_to(MIN_SHRUNK_ITEMS);
+            }
+        } else if oversized_items(frame.items.capacity()) {
+            self.oversized_cap = self.oversized_cap.max(frame.items.capacity());
+        }
+        if self.frame.items.capacity() == 0 && self.frame.stops.capacity() == 0 {
+            self.frame = frame;
             return;
         }
-        self.items.push(Item { clip, shape });
+        if self.frame.items.is_empty() && frame.items.capacity() > self.frame.items.capacity() {
+            std::mem::swap(&mut self.frame, &mut frame);
+        }
+        if self.spares.len() < SPARE_ITEM_BUFFERS {
+            self.spares.push(frame);
+        } else if let Some(smallest) = self.spares.iter_mut().min_by_key(|spare| spare.items.capacity())
+            && frame.items.capacity() > smallest.items.capacity()
+        {
+            *smallest = frame;
+        }
+    }
+
+    fn clear_stops(&mut self, count: usize) {
+        self.stops.clear();
+        if self.stops.capacity() > MAX_RETAINED_STOPS && count <= SHRUNK_STOPS {
+            self.stops.shrink_to(SHRUNK_STOPS);
+        }
     }
 
     fn fill(&mut self, color: u32) -> Fill {
-        let stops = take(&mut self.stops);
-        match stops.len() {
-            0 => Fill::Solid(rgba(color).into()),
-            1 => Fill::Solid(stops[0].1),
-            _ => Fill::Gradient(self.angle, stops),
-        }
+        let count = self.stops.len();
+        let fill = match self.stops.as_slice() {
+            [] => Fill::Solid(rgba(color).into()),
+            [(_, color)] => Fill::Solid(*color),
+            stops => {
+                let start = self.frame.stops.len() as u32;
+                let len = stops.len() as u16;
+                self.frame.stops.extend_from_slice(stops);
+                Fill::Gradient { angle: self.angle, start, len }
+            }
+        };
+        self.clear_stops(count);
+        fill
     }
 }
 
@@ -154,11 +313,12 @@ fn two(angle: f32, a: Stop, b: Stop) -> Background {
     linear_gradient(angle, linear_color_stop(a.1, a.0), linear_color_stop(b.1, b.0))
 }
 
-fn layers(
+fn each_layer(
     quad: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     angle: f32,
     stops: &[Stop],
-) -> Vec<(Option<Bounds<Pixels>>, Stop, Stop)> {
+    mut f: impl FnMut(Option<Bounds<Pixels>>, Stop, Stop, bool),
+) {
     let many = stops.len() > 2;
     let opaque = many && stops.iter().all(|stop| stop.1.a >= 1.);
     let angle_from_x_axis = angle % 360. - 90.;
@@ -169,48 +329,146 @@ fn layers(
         && strip(bounds, angle, 0., 1.).is_some()
     {
         let last = stops.len() - 2;
-        let pairs = stops.windows(2).enumerate();
-        return pairs
-            .filter_map(|(i, pair)| {
-                let from = if i == 0 { 0. } else { pair[0].0 };
-                let to = if i == last { 1. } else { pair[1].0 };
-                Some((Some(strip(bounds, angle, from, to)?), pair[0], pair[1]))
-            })
-            .collect();
+        for (i, pair) in stops.windows(2).enumerate() {
+            let from = if i == 0 { 0. } else { pair[0].0 };
+            let to = if i == last { 1. } else { pair[1].0 };
+            if let Some(mask) = strip(bounds, angle, from, to) {
+                f(Some(mask), pair[0], pair[1], true);
+            }
+        }
+        return;
     }
     if opaque {
-        let pairs = stops.windows(2).enumerate();
-        return pairs
-            .map(|(i, pair)| {
-                let from = if i == 0 { pair[0].1 } else { Hsla { a: 0., ..pair[1].1 } };
-                (None, (pair[0].0, from), pair[1])
-            })
-            .collect();
+        let last = stops.len() - 2;
+        for (i, pair) in stops.windows(2).enumerate() {
+            let from = if i == 0 { pair[0].1 } else { Hsla { a: 0., ..pair[1].1 } };
+            f(None, (pair[0].0, from), pair[1], i == last);
+        }
+        return;
     }
-    vec![(None, stops[0], stops[stops.len() - 1])]
+    f(None, stops[0], stops[stops.len() - 1], true);
+}
+
+#[cfg(test)]
+fn layers(
+    quad: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+    angle: f32,
+    stops: &[Stop],
+) -> Vec<(Option<Bounds<Pixels>>, Stop, Stop)> {
+    let mut out = Vec::new();
+    each_layer(quad, angle, stops, |mask, from, to, _| out.push((mask, from, to)));
+    out
+}
+
+const QUAD_CELLS: f32 = 1024.;
+const PATH_CELLS: f32 = 128.;
+
+fn needs_cells(bounds: Bounds<Pixels>, quad: bool, angle: f32, stops: &[Stop]) -> bool {
+    stops.len() > 2 && !(quad && strip(bounds, angle, 0., 1.).is_some()) && stops.iter().any(|stop| stop.1.a < 1.)
+}
+
+fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop], limit: f32) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
+    let mut reached = f32::NEG_INFINITY;
+    let stops: Vec<Stop> = stops
+        .iter()
+        .map(|stop| {
+            reached = reached.max(stop.0);
+            (reached, stop.1)
+        })
+        .collect();
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (dx, dy) = (sin, -cos);
+    let (width, height) = (f32::from(bounds.size.width) * scale, f32::from(bounds.size.height) * scale);
+    let length = (dx * width).abs() + (dy * height).abs();
+    if area.is_empty() {
+        return Vec::new();
+    }
+    if length <= 0. {
+        return vec![(area, stops[0], stops[1])];
+    }
+    let rows = dx.abs() >= dy.abs();
+    let (main, cross) = if rows { (dx, dy) } else { (dy, dx) };
+    let device = |from: Pixels, to: Pixels| ((f32::from(from) * scale).floor(), (f32::from(to) * scale).ceil());
+    let (across, down) = (device(area.left(), area.right()), device(area.top(), area.bottom()));
+    let ((left, right), (top, bottom)) = if rows { (across, down) } else { (down, across) };
+    let center = bounds.center();
+    let (x, y) = (f32::from(center.x) * scale, f32::from(center.y) * scale);
+    let (middle, level) = if rows { (x, y) } else { (y, x) };
+    let last = stops.len() - 2;
+    let lit = stops.windows(2).filter(|pair| pair[0].1.a > 0. || pair[1].1.a > 0.).count();
+    let step = ((bottom - top) * lit as f32 / limit).ceil().max(1.);
+    let step = if cross.abs() < 1e-3 { bottom - top } else { step };
+    let mut cells = Vec::new();
+    let mut row = top;
+    while row < bottom {
+        let end = (row + step).min(bottom);
+        let edge = |at: f32| {
+            let along = (at - 0.5) * length - cross * ((row + end) / 2. - level);
+            (middle + along / main).round().clamp(left, right)
+        };
+        for (i, pair) in stops.windows(2).enumerate() {
+            if pair[0].1.a <= 0. && pair[1].1.a <= 0. {
+                continue;
+            }
+            let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
+            let from = if i == 0 { start } else { edge(pair[0].0) };
+            let to = if i == last { stop } else { edge(pair[1].0) };
+            let (low, high) = (from.min(to), from.max(to));
+            if high > low {
+                let cell = |v: f32| px(v / scale);
+                let bounds = if rows {
+                    Bounds::new(point(cell(low), cell(row)), size(cell(high - low), cell(end - row)))
+                } else {
+                    Bounds::new(point(cell(row), cell(low)), size(cell(end - row), cell(high - low)))
+                };
+                cells.push((bounds, pair[0], pair[1]));
+            }
+        }
+        row = end;
+    }
+    cells
 }
 
 impl Fill {
     fn paint(
         &self,
+        stops: &[Stop],
         window: &mut Window,
-        quad: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+        bounds: Bounds<Pixels>,
+        area: Bounds<Pixels>,
+        radii: Option<Corners<Pixels>>,
         draw: impl Fn(&mut Window, Background, bool),
     ) {
-        match self {
-            Fill::Solid(color) => draw(window, (*color).into(), true),
-            Fill::Gradient(angle, stops) => {
-                let layers = layers(quad, *angle, stops);
-                let count = layers.len();
-                for (i, (mask, from, to)) in layers.into_iter().enumerate() {
-                    let background = two(*angle, from, to);
+        match *self {
+            Fill::Solid(color) => draw(window, color.into(), true),
+            Fill::Gradient { angle, start, len } => {
+                let slice = &stops[start as usize..start as usize + usize::from(len)];
+                if let [a, b] = *slice {
+                    draw(window, two(angle, a, b), true);
+                    return;
+                }
+                if needs_cells(bounds, radii.is_some(), angle, slice) {
+                    let limit = if radii.is_some() { QUAD_CELLS } else { PATH_CELLS };
+                    let area = area.intersect(&window.content_mask().bounds);
+                    for (mask, from, to) in cells(bounds, area, window.scale_factor(), angle, slice, limit) {
+                        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                            draw(window, two(angle, from, to), false);
+                        });
+                    }
+                    if radii.is_some() {
+                        draw(window, rgba(0).into(), true);
+                    }
+                    return;
+                }
+                each_layer(radii.map(|radii| (bounds, radii)), angle, slice, |mask, from, to, bordered| {
+                    let background = two(angle, from, to);
                     match mask {
                         Some(bounds) => window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                            draw(window, background, true);
+                            draw(window, background, bordered);
                         }),
-                        None => draw(window, background, i + 1 == count),
+                        None => draw(window, background, bordered),
                     }
-                }
+                });
             }
         }
     }
@@ -248,25 +506,30 @@ impl Scene {
             4 => CursorStyle::ResizeUpDown,
             _ => CursorStyle::Arrow,
         });
-        let items = match self.items.as_slice() {
-            [background, next, ..] if next.covers(background) => &self.items[1..],
+        let all = self.items();
+        let items = match all {
+            [background, next, ..] if next.covers(background) => &all[1..],
             items => items,
         };
+        let stops = self.stops();
         for item in items {
-            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(window));
+            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(stops, window));
         }
     }
 }
 
 impl Shape {
-    fn paint(&self, window: &mut Window) {
+    fn paint(&self, stops: &[Stop], window: &mut Window) {
         match self {
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 fill.paint(
+                    stops,
                     window,
-                    Some((*bounds, radii)),
+                    *bounds,
+                    *bounds,
+                    Some(radii),
                     |window, background, bordered| {
                         let edges = if bordered { *edges } else { Edges::default() };
                         window.paint_quad(quad(
@@ -289,7 +552,9 @@ impl Shape {
                 }
             }
             Shape::Path(outline, fill) => {
-                fill.paint(window, None, |window, background, _| window.paint_path(outline.path.clone(), background));
+                fill.paint(stops, window, outline.bounds, outline.area, None, |window, background, _| {
+                    window.paint_path(outline.path.clone(), background);
+                });
             }
             Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
                 if let Some(block) = text::block(*id) {
@@ -371,9 +636,14 @@ pub fn loom_gradient_stop(at: f32, color: u32) {
 pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, color: u32, border: f32, border_color: u32) {
     stage(|s| {
         let bounds = rect(x, y, w, h);
+        let Some(clip) = s.visible_clip(Some(bounds)) else {
+            s.clear_stops(s.stops.len());
+            return;
+        };
         let fill = s.fill(color);
         let edges = Edges::all(px(finite(border).max(0.)));
-        s.push(Some(bounds), Shape::Quad(bounds, corners(a, b, c, d), fill, edges, rgba(border_color).into()));
+        let shape = Shape::Quad(bounds, corners(a, b, c, d), fill, edges, rgba(border_color).into());
+        s.frame.items.push(Item { clip, shape });
     });
 }
 
@@ -434,6 +704,37 @@ pub fn loom_path_dash(length: f32) {
     });
 }
 
+fn extent(steps: &[Step], spread: f32) -> Bounds<Pixels> {
+    let (mut low, mut high, mut from) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2], [0.; 2]);
+    let mut reach = |axis: usize, v: f32| {
+        low[axis] = low[axis].min(v);
+        high[axis] = high[axis].max(v);
+    };
+    for step in steps {
+        let to = match *step {
+            Step::Move(x, y) | Step::Line(x, y) => [x, y],
+            Step::Cubic([ax, ay, bx, by, x, y]) => {
+                for (axis, (a, b, end)) in [(ax, bx, x), (ay, by, y)].into_iter().enumerate() {
+                    let start = from[axis];
+                    let (p, q, r) = (end - 3. * b + 3. * a - start, 2. * (b - 2. * a + start), a - start);
+                    let root = (q * q - 4. * p * r).max(0.).sqrt();
+                    let sum = -(q + root.copysign(q));
+                    for t in [sum / (2. * p), 2. * r / sum].into_iter().filter(|t| *t > 0. && *t < 1.) {
+                        let u = 1. - t;
+                        reach(axis, u * u * u * start + 3. * u * u * t * a + 3. * u * t * t * b + t * t * t * end);
+                    }
+                }
+                [x, y]
+            }
+            Step::Close => continue,
+        };
+        reach(0, to[0]);
+        reach(1, to[1]);
+        from = to;
+    }
+    rect(low[0] - spread, low[1] - spread, high[0] - low[0] + 2. * spread, high[1] - low[1] + 2. * spread)
+}
+
 fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
     if s.steps.is_empty() {
         return None;
@@ -478,7 +779,9 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
         }
     }
     let path = open.then(|| path.build().ok()).flatten()?;
-    let outline = Outline { path, key };
+    let width = if let PathStyleKey::Stroke { width, .. } = style { f32::from_bits(width) } else { 0. };
+    let bounds = extent(&s.steps, width / 2.);
+    let outline = Outline { path, bounds, area: bounds.dilate(px(MITER_LIMIT * width / 2. + 1.)), key };
     if let Some(slot) = slot {
         if s.paths.is_empty() {
             s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
@@ -491,13 +794,19 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
 #[ffi_export]
 pub fn loom_path_fill(color: u32, even_odd: bool) {
     stage(|s| {
+        if s.visible_clip(None).is_none() {
+            s.clear_stops(s.stops.len());
+            return;
+        }
         let fill_rule = if even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
         let path = build(s, PathStyleKey::Fill(even_odd), |_| {
             PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule }))
         });
-        let fill = s.fill(color);
         if let Some(path) = path {
+            let fill = s.fill(color);
             s.push(None, Shape::Path(path, fill));
+        } else {
+            s.clear_stops(s.stops.len());
         }
     });
 }
@@ -505,6 +814,10 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
 #[ffi_export]
 pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
     stage(|s| {
+        if s.visible_clip(None).is_none() {
+            s.clear_stops(s.stops.len());
+            return;
+        }
         let options = StrokeOptions {
             line_width: finite(width).max(0.),
             line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
@@ -516,9 +829,11 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
             let builder = PathBuilder::stroke(px(options.line_width)).with_style(PathStyle::Stroke(options));
             if dash.is_empty() { builder } else { builder.dash_array(dash) }
         })).flatten();
-        let fill = s.fill(color);
         if let Some(path) = path {
+            let fill = s.fill(color);
             s.push(None, Shape::Path(path, fill));
+        } else {
+            s.clear_stops(s.stops.len());
         }
     });
 }
@@ -659,5 +974,327 @@ mod tests {
             layers(Some((bounds, Corners::default())), -0.49, &stops[..2]),
             [(None, stops[0], stops[1])]
         );
+    }
+
+    fn at(cells: &[(Bounds<Pixels>, Stop, Stop)], x: f32, y: f32) -> Vec<(f32, f32)> {
+        cells
+            .iter()
+            .filter(|(bounds, ..)| bounds.contains(&point(px(x), px(y))))
+            .map(|(_, from, to)| (from.0, to.0))
+            .collect()
+    }
+
+    #[test]
+    fn a_diagonal_gradient_with_a_clear_stop_covers_every_pixel_once() {
+        let stops: Vec<Stop> = [0xffffff20_u32, 0xffffff80, 0xff000040, 0xffffff10]
+            .into_iter()
+            .zip([0., 0.38, 0.47, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        let bounds = rect(10., 20., 60., 40.);
+        for scale in [1., 1.25, 2.] {
+            for angle in [30., 45., 70., 125., 200., 250., 300., 343.] {
+                assert!(needs_cells(bounds, true, angle, &stops));
+                let cells = cells(bounds, bounds, scale, angle, &stops, QUAD_CELLS);
+                let (sin, cos) = f32::to_radians(angle).sin_cos();
+                let length = 60. * sin.abs() + 40. * cos.abs();
+                for row in 0..(39. * scale) as i32 {
+                    for column in 0..(59. * scale) as i32 {
+                        let (x, y) = (((10. * scale).ceil() + column as f32 + 0.5) / scale, ((20. * scale).ceil() + row as f32 + 0.5) / scale);
+                        let found = at(&cells, x, y);
+                        assert_eq!(found.len(), 1, "{x}, {y} at {angle} and scale {scale}");
+                        let place = 0.5 + ((x - 40.) * sin - (y - 40.) * cos) / length;
+                        let slack = 1.1 / (length * scale);
+                        assert!(place >= found[0].0 - slack && place <= found[0].1 + slack, "{place} in {found:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_band_of_light_takes_only_its_own_cells() {
+        let stops: Vec<Stop> = [0xffffff00_u32, 0xffffff00, 0xffffff1f, 0xffffff00, 0xffffff00]
+            .into_iter()
+            .zip([0., 0.38, 0.427, 0.473, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        let bounds = rect(-80., -80., 240., 240.);
+        let seen = cells(bounds, rect(0., 0., 80., 80.), 2., 135., &stops, QUAD_CELLS);
+        assert!(!seen.is_empty() && seen.len() <= 320);
+        assert!(at(&seen, 20., 20.).len() == 1 && at(&seen, 70., 70.).is_empty());
+        assert!(cells(bounds, rect(200., 0., 0., 10.), 2., 135., &stops, QUAD_CELLS).is_empty());
+        assert!(!needs_cells(bounds, true, 90., &stops) && !needs_cells(bounds, true, 135., &stops[..2]));
+        assert!(needs_cells(bounds, false, 90., &stops));
+        assert_eq!(cells(bounds, bounds, 2., 90., &stops, PATH_CELLS).len(), 2);
+        let large = rect(0., 0., 9000., 9000.);
+        assert!(cells(large, large, 2., 135., &stops, QUAD_CELLS).len() <= 1024);
+        assert!(cells(large, large, 2., 135., &stops, PATH_CELLS).len() <= 128);
+    }
+
+    #[test]
+    fn the_extent_of_a_path_follows_its_curves() {
+        let steps = [Step::Move(0., 0.), Step::Cubic([0., 40., 30., 40., 30., 0.]), Step::Line(10., -5.), Step::Close];
+        assert_eq!(extent(&steps, 0.), rect(0., -5., 30., 35.));
+        assert_eq!(extent(&steps, 2.), rect(-2., -7., 34., 39.));
+        let shallow = [Step::Move(0., 53.3), Step::Cubic([0., 93.3, 40., 93.3, 40., 53.3])];
+        let height = f32::from(extent(&shallow, 0.).size.height);
+        assert!((height - 30.).abs() < 1e-3, "{height}");
+    }
+
+    #[test]
+    fn cells_reach_miters_and_flat_paths() {
+        let stops: Vec<Stop> = [0xffffff00_u32, 0xffffffff, 0xffffff00].into_iter().zip([0., 0.5, 1.]).map(|(color, at)| (at, rgba(color).into())).collect();
+        let (bounds, area) = (rect(0., 0., 40., 40.), rect(-20., -20., 80., 80.));
+        let found = cells(bounds, area, 1., 135., &stops, PATH_CELLS);
+        for corner in [(-19.5, -19.5), (59.5, 59.5), (20., 20.)] {
+            assert_eq!(at(&found, corner.0, corner.1).len(), 1, "{corner:?}");
+        }
+        assert_eq!(cells(rect(0., 0., 0., 0.), area, 1., 135., &stops, PATH_CELLS).len(), 1);
+    }
+
+    #[test]
+    fn a_stop_never_comes_before_the_last_one() {
+        let stops: Vec<Stop> = [0xff000080_u32, 0x00ff0080, 0x0000ff80, 0xffffff80].into_iter().zip([0., 0.6, 0.4, 1.]).map(|(color, at)| (at, rgba(color).into())).collect();
+        let bounds = rect(0., 0., 50., 50.);
+        let found = cells(bounds, bounds, 1., 45., &stops, QUAD_CELLS);
+        for i in 0..2500 {
+            let (x, y) = ((i % 50) as f32 + 0.5, (i / 50) as f32 + 0.5);
+            assert_eq!(at(&found, x, y).len(), 1, "{x}, {y}");
+        }
+    }
+
+    fn stage_sample_frame(viewport: Bounds<Pixels>, quads: u32, gradients: u32) -> Scene {
+        begin(viewport);
+        for i in 0..quads {
+            let y = (i % 600) as f32;
+            loom_quad(4., y, 120., 18., 4., 4., 4., 4., 0x242f3dff, 0., 0);
+        }
+        for i in 0..gradients {
+            let y = (i % 600) as f32;
+            loom_gradient(135.);
+            loom_gradient_stop(0., 0x3390ecff);
+            loom_gradient_stop(1., 0x2b5278ff);
+            loom_quad(140., y, 180., 24., 8., 8., 8., 8., 0, 1., 0x1e2c3aff);
+        }
+        end()
+    }
+
+    #[test]
+    fn double_buffered_scenes_reuse_their_item_and_stop_buffers() {
+        reset();
+        let viewport = rect(0., 0., 800., 600.);
+        let mut shown = Scene::default();
+        let mut item_ptrs = Vec::new();
+        let mut stop_ptrs = Vec::new();
+        for _ in 0..8 {
+            let next = stage_sample_frame(viewport, 240, 60);
+            item_ptrs.push(next.items().as_ptr() as usize);
+            stop_ptrs.push(next.stops().as_ptr() as usize);
+            let active = next.clone();
+            shown = next;
+            drop(active);
+        }
+        assert_ne!(item_ptrs[0], item_ptrs[1]);
+        assert_ne!(stop_ptrs[0], stop_ptrs[1]);
+        for frame in 2..8 {
+            assert_eq!(item_ptrs[frame], item_ptrs[frame % 2]);
+            assert_eq!(stop_ptrs[frame], stop_ptrs[frame % 2]);
+        }
+
+        let extra_a = stage_sample_frame(viewport, 32, 4);
+        let extra_b = stage_sample_frame(viewport, 32, 4);
+        let extra_c = stage_sample_frame(viewport, 32, 4);
+        drop(shown);
+        drop(extra_a);
+        drop(extra_b);
+        drop(extra_c);
+        STAGE.with_borrow(|s| {
+            assert!(s.frame.items.capacity() >= 300);
+            assert!(s.spares.len() <= SPARE_ITEM_BUFFERS);
+        });
+
+        reset();
+        STAGE.with_borrow(|s| {
+            assert_eq!(s.frame.items.capacity(), 0);
+            assert_eq!(s.frame.stops.capacity(), 0);
+            assert!(s.spares.is_empty());
+            assert_eq!(s.stops.capacity(), 0);
+            assert_eq!(s.low_frames, 0);
+            assert_eq!(s.oversized_cap, 0);
+        });
+    }
+
+    #[test]
+    fn sustained_low_usage_shrinks_oversized_buffers_while_brief_dips_keep_capacity() {
+        reset();
+        let viewport = rect(0., 0., 800., 600.);
+        let first = stage_sample_frame(viewport, 2_000, 200);
+        let mut shown = stage_sample_frame(viewport, 2_000, 200);
+        drop(first);
+        let peak_cap = shown.frame.as_ref().unwrap().items.capacity();
+        assert!(oversized_items(peak_cap));
+
+        for _ in 0..usize::from(SHRINK_LOW_FRAMES - 1) {
+            let next = stage_sample_frame(viewport, 8, 2);
+            let active = next.clone();
+            shown = next;
+            drop(active);
+        }
+        assert_eq!(shown.frame.as_ref().unwrap().items.capacity(), peak_cap);
+
+        let rebound = stage_sample_frame(viewport, 1_000, 100);
+        shown = rebound;
+        for _ in 0..usize::from(SHRINK_LOW_FRAMES - 1) {
+            let next = stage_sample_frame(viewport, 8, 2);
+            let active = next.clone();
+            shown = next;
+            drop(active);
+        }
+        assert_eq!(shown.frame.as_ref().unwrap().items.capacity(), peak_cap);
+
+        for _ in 0..2 {
+            let next = stage_sample_frame(viewport, 8, 2);
+            let active = next.clone();
+            shown = next;
+            drop(active);
+        }
+        let shrunk_shown = shown.frame.as_ref().unwrap().items.capacity();
+        assert!(shrunk_shown < peak_cap / 4, "shown capacity {shrunk_shown} vs peak {peak_cap}");
+        assert!(!oversized_items(shrunk_shown));
+        STAGE.with_borrow(|s| {
+            assert!(!oversized_items(s.frame.items.capacity()));
+            assert!(s.spares.iter().all(|spare| !oversized_items(spare.items.capacity())));
+        });
+        drop(shown);
+        reset();
+    }
+
+    #[test]
+    fn gradient_stop_scratch_reuses_small_capacity_and_shrinks_after_large_gradients() {
+        reset();
+        let viewport = rect(0., 0., 400., 300.);
+        begin(viewport);
+        loom_gradient(90.);
+        loom_gradient_stop(0., 0xff0000ff);
+        loom_gradient_stop(1., 0x0000ffff);
+        loom_quad(0., 0., 100., 40., 0., 0., 0., 0., 0, 0., 0);
+        let small_cap = STAGE.with_borrow(|s| s.stops.capacity());
+        assert!((2..=MAX_RETAINED_STOPS).contains(&small_cap));
+
+        loom_gradient(45.);
+        for i in 0..120u32 {
+            loom_gradient_stop(i as f32 / 119., 0xff0000ff);
+        }
+        loom_quad(0., 50., 100., 40., 0., 0., 0., 0., 0, 0., 0);
+        assert!(STAGE.with_borrow(|s| s.stops.capacity() > MAX_RETAINED_STOPS));
+
+        loom_gradient(90.);
+        loom_gradient_stop(0., 0x00ff00ff);
+        loom_gradient_stop(1., 0x0000ffff);
+        loom_quad(0., 100., 100., 40., 0., 0., 0., 0., 0, 0., 0);
+        let shrunk_cap = STAGE.with_borrow(|s| s.stops.capacity());
+        assert!((2..=MAX_RETAINED_STOPS).contains(&shrunk_cap));
+        let scene = end();
+        assert_eq!(scene.len(), 3);
+        assert_eq!(scene.stops().len(), 124);
+        drop(scene);
+        reset();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn two_stop_and_multi_stop_gradients_paint_expected_quad_layers() {
+        use gpui::{AppContext, Context, IntoElement, Render, Styled, canvas};
+
+        type PaintedLayer = (Bounds<Pixels>, Background, bool);
+
+        let stops = [
+            (0., rgba(0xff0000ff).into()),
+            (0.5, rgba(0xffff00ff).into()),
+            (1., rgba(0x0000ffff).into()),
+        ];
+        let pair_stops = [
+            (0., rgba(0x3390ecff).into()),
+            (1., rgba(0x2b5278ff).into()),
+        ];
+        let calls: Rc<RefCell<Vec<PaintedLayer>>> = Rc::default();
+        let recorded = Rc::clone(&calls);
+
+        struct Probe {
+            scene: Scene,
+            calls: Rc<RefCell<Vec<PaintedLayer>>>,
+        }
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let scene = self.scene.clone();
+                let calls = Rc::clone(&self.calls);
+                canvas(|_, _, _| {}, move |_, _, window, _| {
+                    calls.borrow_mut().clear();
+                    for item in scene.items() {
+                        if let Shape::Quad(bounds, radii, fill, _, _) = &item.shape {
+                            fill.paint(scene.stops(), window, *bounds, *bounds, Some(*radii), |w, bg, bordered| {
+                                calls.borrow_mut().push((w.content_mask().bounds, bg, bordered));
+                            });
+                        }
+                    }
+                    scene.paint(window);
+                })
+                .size_full()
+            }
+        }
+
+        reset();
+        let viewport = rect(0., 0., 400., 300.);
+        begin(viewport);
+        loom_gradient(135.);
+        loom_gradient_stop(0., 0x3390ecff);
+        loom_gradient_stop(1., 0x2b5278ff);
+        loom_quad(10., 20., 100., 40., 6., 6., 6., 6., 0, 2., 0xffffffff);
+
+        loom_gradient(135.);
+        loom_gradient_stop(0., 0xff0000ff);
+        loom_gradient_stop(0.5, 0xffff00ff);
+        loom_gradient_stop(1., 0x0000ffff);
+        loom_quad(10., 80., 100., 40., 0., 0., 0., 0., 0, 2., 0xffffffff);
+
+        loom_gradient(0.);
+        loom_gradient_stop(0., 0xff0000ff);
+        loom_gradient_stop(0.5, 0xffff00ff);
+        loom_gradient_stop(1., 0x0000ffff);
+        loom_quad(10., 140., 100., 40., 6., 6., 6., 6., 0, 2., 0xffffffff);
+        let scene = end();
+
+        let mut cx = gpui::TestAppContext::build_with_text_system(
+            gpui::TestDispatcher::new(0),
+            None,
+            gpui_platform::current_text_system(),
+        );
+        let probe = scene.clone();
+        let handle = cx.open_window(size(px(400.), px(300.)), |_, _| Probe { scene: probe, calls: recorded });
+        let painted = cx
+            .update_window(handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window.painted_quads()
+            })
+            .unwrap();
+        assert!(!painted.is_empty());
+
+        let emitted = calls.take();
+        let clear_third = Hsla { a: 0., ..stops[2].1 };
+        assert_eq!(
+            emitted,
+            [
+                (viewport, two(135., pair_stops[0], pair_stops[1]), true),
+                (viewport, two(135., stops[0], stops[1]), false),
+                (viewport, two(135., (0.5, clear_third), stops[2]), true),
+                (rect(10., 160., 100., 20.), two(0., stops[0], stops[1]), true),
+                (rect(10., 140., 100., 20.), two(0., stops[1], stops[2]), true),
+            ]
+        );
+        drop(cx);
+        drop(scene);
+        reset();
     }
 }

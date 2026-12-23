@@ -156,8 +156,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         didSet { noteImageVisibility() }
     }
     var imageReleaseTimer: Timer?
-    var imageReleaseGeneration = 0
-    var pendingImageRelease: [(layer: ImageLayer, image: CGImage)] = []
+    var imageRelease = LoomImageReleaseCycle<(layer: ImageLayer, image: CGImage)>()
     public var passesThroughUnpainted = false
     public var hitTestRegions: [CGRect]?
     public var allowsHitTest: ((CGPoint) -> Bool)?

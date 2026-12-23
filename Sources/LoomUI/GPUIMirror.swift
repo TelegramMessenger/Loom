@@ -3,6 +3,17 @@ import AppKit
 import AVFoundation
 import LoomGeometry
 
+protocol GPUIMirrorHook: AnyObject {
+    func paint(_ node: GPUIMirrorNode, in mirror: GPUIMirror) -> GPUIMirrorPainted
+    func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)?
+    func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer?
+}
+
+extension GPUIMirrorHook {
+    func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? { nil }
+    func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer? { nil }
+}
+
 struct GPUIMirrorFrame {
     let parts: [Data]
     let natives: [CGRect]
