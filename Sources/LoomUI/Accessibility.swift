@@ -296,7 +296,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard mountedRowProxy != false, link == nil, let view = view, let element = element else { return nil }
-        let actions = view.moveActions(for: element) + view.sliderActions(for: element) + view.segmentActions(for: element) + view.chartActions(for: element) + view.namedActions(for: element)
+        let actions = view.moveActions(for: element) + view.swipeActions(for: element) + view.sliderActions(for: element) + view.segmentActions(for: element) + view.chartActions(for: element) + view.namedActions(for: element)
         if view.runtime.hasBusy {
             for action in actions {
                 let handler = action.handler
@@ -710,6 +710,27 @@ extension LoomView {
             }
         }
         return []
+    }
+
+    func swipeActions(for e: Element) -> [NSAccessibilityCustomAction] {
+        var row: Element? = e
+        while let x = row, x.style.onReveal == nil { row = x.parent }
+        guard let row, !row.style.disabled else { return [] }
+        let named = namedActions(for: e).map(\.name)
+        return swipeOptions(of: row).filter { !$0.title.isEmpty && !named.contains($0.title) }.map { option in
+            NSAccessibilityCustomAction(name: option.title, handler: { [weak self, weak row] in
+                guard let self, let row, self.isAttached(row), !row.style.disabled, let action = row.style.onReveal,
+                      self.swipeOptions(of: row).contains(where: { $0.id == option.id }) else { return false }
+                self.runtime.perform(action: action, on: row, arguments: [.string(option.id)])
+                return true
+            })
+        }
+    }
+
+    private func swipeOptions(of row: Element) -> [LoomSwipeOption] {
+        guard !LoomView.isSwipeDrag(row), case let .record(fields) = row.style.reveal else { return [] }
+        let lists = LoomSwipeOptionLists(fields)
+        return LoomSwipeOption.list(lists.leading, theme: theme) + LoomSwipeOption.list(lists.trailing, theme: theme)
     }
 
     func namedActions(for e: Element) -> [NSAccessibilityCustomAction] {
