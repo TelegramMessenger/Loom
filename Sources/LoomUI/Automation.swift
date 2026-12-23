@@ -374,25 +374,10 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
-        let keys: [String: (UInt16, String)] = [
-            "tab": (48, "\t"), "space": (49, " "), "return": (36, "\r"), "enter": (76, "\r"),
-            "escape": (53, "\u{1b}"), "left": (123, "\u{f702}"), "right": (124, "\u{f703}"),
-            "down": (125, "\u{f701}"), "up": (126, "\u{f700}"), "delete": (51, "\u{7f}"),
-            "pageup": (116, "\u{f72c}"), "pagedown": (121, "\u{f72d}"), "home": (115, "\u{f729}"), "end": (119, "\u{f72b}"),
-            "forwarddelete": (117, "\u{f728}")
-        ]
-        let letters = Array("asdfhgzxcv_bqweryt123465_97_80_ou_ip_lj_k____nm")
-        let parts = name.lowercased().split(separator: "+").map(String.init)
-        guard let key = parts.last, let (code, text) = keys[key] ?? (key.count == 1 && key != "_" ? letters.firstIndex(of: Character(key)).map { (UInt16($0), key) } : nil) else { return false }
-        let modifiers: [String: NSEvent.ModifierFlags] = ["shift": .shift, "cmd": .command, "ctrl": .control, "option": .option]
-        var flags: NSEvent.ModifierFlags = []
-        for part in parts.dropLast() {
-            guard let flag = modifiers[part] else { return false }
-            flags.insert(flag)
-        }
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: text,
-                                          charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) else { return false }
+        guard let chord = LoomKeyChord(name) else { return false }
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
+                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,
+                                          charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
         keyDown(with: event)
         return true
     }

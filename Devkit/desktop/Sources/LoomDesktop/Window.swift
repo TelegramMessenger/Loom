@@ -118,7 +118,7 @@ func perform(_ step: Options.Step) {
     case let .type(text): for character in text { _ = loom_host_send_key(String(character), true) }
     case let .preedit(text, start, end): loom_host_send_text(1, text, start, end)
     case let .commit(text): loom_host_send_text(0, text, .max, .max)
-    case let .key(name): if !loom_host_send_key(name, false) { Log.warn("unknown key \(name)") }
+    case let .key(name): if !loom_host_send_key(HostKeystroke.name(name), false) { Log.warn("unknown key \(name)") }
     case let .files(x, y, paths, released): loom_host_send_files(Float(x), Float(y), paths.joined(separator: "\n"), released)
     case let .wait(seconds):
         Desktop.ahead += seconds
