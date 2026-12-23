@@ -69,7 +69,11 @@ final class Painter {
     var overlays: ((Canvas) -> Double?)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
-    var media = 0.0
+    var mediaOffset = 0.0
+    var media: Double {
+        get { time + mediaOffset }
+        set { mediaOffset = newValue - time }
+    }
     var presses = PressScales()
     var ripples = Ripples()
     var shakes = Shakes()
@@ -117,6 +121,7 @@ final class Painter {
     let tabs: TabGroup?
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
+    var game: ((Element, Canvas, CGRect, Area) -> Bool)?
     private(set) var wake: Double?
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
@@ -197,7 +202,7 @@ final class Painter {
         fades.update(pressed: pressLook, at: time)
         ripples.removeSettled(at: time)
         shakes.removeSettled(at: time)
-        animations.begin(at: time, size: size, tracking: followsPointer)
+        animations.begin(at: time, mediaOffset: mediaOffset, size: size, tracking: followsPointer)
         followsPointer = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
@@ -250,6 +255,7 @@ final class Painter {
         if SeekBar.isLinear(e) { made.linear = (kept as? Look)?.linear }
         if e.kind == .codeField { made.digits = (kept as? Look)?.digits ?? CodeDigits(e) }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
+        made.roll = (kept as? Look)?.roll
         if swappingNodes.indices.contains(Int(e.node)), swappingNodes[Int(e.node)] { made.children = (kept as? Look)?.children ?? SwappedChildren(e) }
         return made
     }
@@ -282,8 +288,7 @@ final class Painter {
     static func window(_ e: Element, _ bodies: ElementBodies? = nil) -> Affine {
         var pose = pose(e, bodies), child = e
         while let x = child.parent {
-            pose = pose.pinned(child, in: x)
-            if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
+            pose = pose.pinned(child, in: x).inside(x, bodies)
             if !x.kind.isTransparent { pose = pose.then(self.pose(x, bodies)) }
             child = x
         }
@@ -291,7 +296,7 @@ final class Painter {
     }
 
     static func content(_ e: Element, _ bodies: ElementBodies?) -> Affine {
-        e.kind.isScroll ? Affine.translation(-Double(e.scrollOffset.x), -Double(e.scrollOffset.y)).then(window(e, bodies)) : window(e, bodies)
+        Affine().inside(e, bodies).then(window(e, bodies))
     }
 
     func pose(_ e: Element) -> Affine {
@@ -342,7 +347,7 @@ final class Painter {
     }
 
     private func drawOld(_ children: SwappedChildren, of e: Element, _ canvas: Canvas, _ visible: Area, onlyGone: Bool = false) {
-        let outer = (goneForeground, drawsGone), scrolled = strips.count
+        let outer = (goneForeground, drawsGone), scrolled = strips.count, canvas = viewed(e, canvas)
         goneForeground = foreground(e)
         for child in children.old where child.isGone || !onlyGone {
             let look = look(child.element), now = (child.isGone ? nil : animated(child.element)?.frame.origin) ?? child.element.frame.origin
@@ -377,6 +382,7 @@ final class Painter {
     }
 
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+        let canvas = viewed(e, canvas)
         chains(in: e, canvas)
         if isCalm, !usesBlend, showsPlainly(e) {
             for child in e.children {
@@ -1168,6 +1174,7 @@ final class Painter {
             if let scene { scene(e, c, bounds, s.clip ? radii : Radii(), visible) } else { Log.note("no drawing for \(e.kind)") }
         default: break
         }
+        if look.isGame, game?(e, c, bounds, visible) == false { again(0) }
     }
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles) {
@@ -1217,6 +1224,7 @@ final class Painter {
                 return
             }
         }
+        if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {
@@ -1247,8 +1255,8 @@ final class Painter {
         let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1, lineHeight: placed.content.lineHeight, secret: placed.content.secret))
         let left = Double(placed.origin.x) + placed.block.lead(0, width: placed.width, align: placed.align) + glyph.x
         let x = left + glyph.advance / 2, y = Double(placed.origin.y) + baseline - span.face.size * Self.capHeight / 2
-        var c = c.moved(0, glyph.pose.offset * (placed.block.ascent + placed.block.descent), opacity: glyph.pose.opacity)
-        c.t = Affine.translation(-x, -y).then(.scale(glyph.pose.scale, glyph.pose.scale)).then(.translation(x, y)).then(c.t)
+        let pose = LoomContentPose(offset: glyph.pose.offset * (placed.block.ascent + placed.block.descent), scale: glyph.pose.scale, opacity: glyph.pose.opacity)
+        let c = c.posed(pose, around: CGPoint(x: x, y: y))
         drawText(block, c, x: left, y: Double(placed.origin.y) + baseline - (block.baselines.first ?? baseline), width: glyph.advance, align: .start, tint: placed.content.tint)
     }
 
@@ -1259,7 +1267,7 @@ final class Painter {
         c.textPiece(type.piece(text.letters[step.letter], of: placed.block), of: placed)
     }
 
-    private func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?) {
+    func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?) {
         c.text(block, x: x, y: y, width: width, align: align, tint: tint)
         for strike in block.strikes {
             let left = x + block.lead(strike.line, width: width, align: align)
@@ -1269,12 +1277,14 @@ final class Painter {
 
     private static let capHeight = 0.7
 
-    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas) {
+    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, roll: (digits: TextRoll, progress: Double)? = nil) {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         quotes(placed, c)
         c.backgrounds(of: placed)
         if !e.style.glyphRange.isNull { spoil() }
-        if !e.style.glyphRange.isNull, let piece = type.piece(e.style.glyphRange, of: placed) {
+        if let roll {
+            draw(roll.digits, at: roll.progress, of: placed, c)
+        } else if !e.style.glyphRange.isNull, let piece = type.piece(e.style.glyphRange, of: placed) {
             c.textPiece(piece, of: placed)
         } else {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
