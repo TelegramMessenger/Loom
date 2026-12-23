@@ -179,6 +179,30 @@ final class ScrollBarTests: XCTestCase {
         XCTAssertEqual(events.last, "below")
     }
 
+    func testAScrollAfterAPauseShowsTheIndicator() throws {
+        let screen = try open(list()), scroll = try scroll(screen)
+        var now = 0.0
+        screen.clock.uptime = { now }
+        func frame() {
+            screen.frame(size, scale: 1, time: now)
+        }
+        frame()
+        XCTAssertEqual(screen.indicator(scroll), 0)
+        let steps: [() -> Void] = [{ screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -20, precise: false) }, { screen.key("pagedown", modifiers: 0) }]
+        for scrolls in steps {
+            now += 5
+            scrolls()
+            frame()
+            XCTAssertEqual(screen.indicator(scroll), 1)
+            now += 1.05
+            frame()
+            XCTAssertEqual(screen.indicator(scroll), 0.5, accuracy: 0.001)
+            now += 1
+            frame()
+            XCTAssertEqual(screen.indicator(scroll), 0)
+        }
+    }
+
     func testAViewAboveTheBarKeepsThePress() throws {
         let screen = try open("""
         ZStack(alignment: .topLeading) {
