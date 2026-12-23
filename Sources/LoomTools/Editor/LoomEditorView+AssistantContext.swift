@@ -1,43 +1,43 @@
-import AppKit
+import Foundation
 import LoomCore
 @_spi(LoomTools) import LoomUI
 
 extension LoomEditorView: AssistantContextProviding {
-    public func assistantContextTarget(atWindowPoint point: NSPoint) -> AssistantDropTarget? {
-        guard let window else { return nil }
+    public func assistantContextTarget(atWindowPoint point: CGPoint) -> AssistantDropTarget? {
+        guard window != nil else { return nil }
         if isBottomPanelVisible && selectedBottomTab == "tests" {
             let inTests = testsHost.convert(point, from: nil)
             if testsHost.bounds.contains(inTests) {
-                return testResultContextTarget(atWindowPoint: point, window: window)
+                return testResultContextTarget(atWindowPoint: point)
             }
         }
         let inCanvas = canvas.convert(point, from: nil)
         if canvas.bounds.contains(inCanvas) {
-            return previewContextTarget(atWindowPoint: point, window: window)
+            return previewContextTarget(atWindowPoint: point)
         }
         let inCode = codeZone.convert(point, from: nil)
         if codeZone.bounds.contains(inCode) {
-            return editorCodeContextTarget(atWindowPoint: point, window: window)
+            return editorCodeContextTarget(atWindowPoint: point)
         }
-        return editorCodeContextTarget(atWindowPoint: nil, window: window)
+        return editorCodeContextTarget(atWindowPoint: nil)
     }
 
     public func assistantDefaultContextTarget() -> AssistantDropTarget? {
-        guard let window else { return nil }
+        guard window != nil else { return nil }
         if isBottomPanelVisible && selectedBottomTab == "tests",
            let failing = testResults.enumerated().first(where: { !$0.element.passed }) {
-            return makeTestTarget(index: failing.offset, test: failing.element, highlightRect: testsHost.convert(testsHost.bounds, to: nil), window: window)
+            return makeTestTarget(index: failing.offset, test: failing.element, highlightRect: testsHost.convert(testsHost.bounds, to: nil))
         }
-        return editorCodeContextTarget(atWindowPoint: nil, window: window)
+        return editorCodeContextTarget(atWindowPoint: nil)
     }
 
-    public func zoneCenterInWindow(for zone: AssistantContextZone, index: Int = 0) -> NSPoint? {
+    public func zoneCenterInWindow(for zone: AssistantContextZone, index: Int = 0) -> CGPoint? {
         guard window != nil else { return nil }
         layoutSubtreeIfNeeded()
         switch zone {
         case .editor:
             let rect = codeZone.convert(codeZone.bounds, to: nil)
-            return rect.isEmpty ? nil : NSPoint(x: rect.midX, y: rect.midY)
+            return rect.isEmpty ? nil : CGPoint(x: rect.midX, y: rect.midY)
         case .previewElement:
             if let preview {
                 preview.updateNow()
@@ -52,28 +52,28 @@ extension LoomEditorView: AssistantContextProviding {
                 if candidates.indices.contains(index) {
                     let frame = preview.renderedFrame(candidates[index])
                     let rect = canvas.windowRect(fromPreviewRect: frame)
-                    if !rect.isEmpty { return NSPoint(x: rect.midX, y: rect.midY) }
+                    if !rect.isEmpty { return CGPoint(x: rect.midX, y: rect.midY) }
                 }
             }
             let rect = canvas.convert(canvas.bounds, to: nil)
-            return rect.isEmpty ? nil : NSPoint(x: rect.midX, y: rect.midY)
+            return rect.isEmpty ? nil : CGPoint(x: rect.midX, y: rect.midY)
         case .testResult:
             guard isBottomPanelVisible && selectedBottomTab == "tests" else { return nil }
             testsHost.loomView.updateNow()
             if let rowElement = testsHost.loomView.element(id: "tests.row.\(index)") {
                 let frame = testsHost.loomView.renderedFrame(rowElement)
                 let rect = testsHost.loomView.convert(frame, to: nil)
-                if !rect.isEmpty { return NSPoint(x: rect.midX, y: rect.midY) }
+                if !rect.isEmpty { return CGPoint(x: rect.midX, y: rect.midY) }
             }
             let rect = testsHost.convert(testsHost.bounds, to: nil)
-            return rect.isEmpty ? nil : NSPoint(x: rect.midX, y: rect.midY)
+            return rect.isEmpty ? nil : CGPoint(x: rect.midX, y: rect.midY)
         default:
             let rect = convert(bounds, to: nil)
-            return rect.isEmpty ? nil : NSPoint(x: rect.midX, y: rect.midY)
+            return rect.isEmpty ? nil : CGPoint(x: rect.midX, y: rect.midY)
         }
     }
 
-    private func previewContextTarget(atWindowPoint point: NSPoint, window: NSWindow) -> AssistantDropTarget {
+    private func previewContextTarget(atWindowPoint point: CGPoint) -> AssistantDropTarget {
         if let preview, let local = canvas.previewPoint(fromWindowPoint: point) {
             let hit = preview.deepestRenderedElement(at: local) { self.sourceMap[$0.node] != nil }
                 ?? preview.deepestRenderedElement(at: local) { _ in true }
@@ -154,7 +154,7 @@ extension LoomEditorView: AssistantContextProviding {
         )
     }
 
-    private func testResultContextTarget(atWindowPoint point: NSPoint, window: NSWindow) -> AssistantDropTarget {
+    private func testResultContextTarget(atWindowPoint point: CGPoint) -> AssistantDropTarget {
         let loom = testsHost.loomView
         loom.updateNow()
         let local = loom.convert(point, from: nil)
@@ -163,21 +163,21 @@ extension LoomEditorView: AssistantContextProviding {
                 let frame = loom.renderedFrame(element)
                 if frame.contains(local) {
                     let rowRect = loom.convert(frame, to: nil)
-                    return makeTestTarget(index: index, test: test, highlightRect: rowRect, window: window)
+                    return makeTestTarget(index: index, test: test, highlightRect: rowRect)
                 }
             }
         }
         if let failing = testResults.enumerated().first(where: { !$0.element.passed }) {
-            let rect: NSRect
+            let rect: CGRect
             if let element = loom.element(id: "tests.row.\(failing.offset)") {
                 rect = loom.convert(loom.renderedFrame(element), to: nil)
             } else {
                 rect = testsHost.convert(testsHost.bounds, to: nil)
             }
-            return makeTestTarget(index: failing.offset, test: failing.element, highlightRect: rect, window: window)
+            return makeTestTarget(index: failing.offset, test: failing.element, highlightRect: rect)
         }
         if let first = testResults.first {
-            return makeTestTarget(index: 0, test: first, highlightRect: testsHost.convert(testsHost.bounds, to: nil), window: window)
+            return makeTestTarget(index: 0, test: first, highlightRect: testsHost.convert(testsHost.bounds, to: nil))
         }
         let rect = testsHost.convert(testsHost.bounds, to: nil)
         return AssistantDropTarget(
@@ -198,7 +198,7 @@ extension LoomEditorView: AssistantContextProviding {
         )
     }
 
-    func makeTestTarget(index: Int, test: LoomEditorTestResult, highlightRect: NSRect, window: NSWindow) -> AssistantDropTarget {
+    func makeTestTarget(index: Int, test: LoomEditorTestResult, highlightRect: CGRect) -> AssistantDropTarget {
         let chip = test.passed ? "Test · \(test.name)" : "Failed · \(test.name)"
         let key = "loom-test:\(fileDisplayName):\(index):\(test.name)"
         var metadata: [String: String] = [
@@ -228,7 +228,7 @@ extension LoomEditorView: AssistantContextProviding {
         )
     }
 
-    private func editorCodeContextTarget(atWindowPoint point: NSPoint?, window: NSWindow) -> AssistantDropTarget {
+    private func editorCodeContextTarget(atWindowPoint point: CGPoint?) -> AssistantDropTarget {
         let sel = codeView.selectedRange()
         let dropLine: Int?
         if let point {
