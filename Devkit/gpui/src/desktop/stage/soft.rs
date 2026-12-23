@@ -97,9 +97,18 @@ pub(super) struct Layers {
     sources: Sources,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     passes: Vec<f32>,
+    scratch_key: Vec<u32>,
 }
 
+const MAX_SCRATCH_KEY: usize = 4096;
+
 impl Layers {
+    fn put_scratch_key(&mut self, mut key: Vec<u32>) {
+        if key.capacity() > MAX_SCRATCH_KEY {
+            key.shrink_to(MAX_SCRATCH_KEY);
+        }
+        self.scratch_key = key;
+    }
     pub(super) fn shift(&mut self, start: usize) {
         for drawn in self.drawn.iter_mut().filter(|drawn| drawn.item >= start) {
             drawn.item += 1;
@@ -335,23 +344,24 @@ impl Group {
         })
     }
 
-    fn key(&self, resolution: f32, sigma: f32, drawn: &[Drawn]) -> Vec<u32> {
+    fn write_key(&self, key: &mut Vec<u32>, resolution: f32, sigma: f32, drawn: &[Drawn]) {
+        key.clear();
         let grid = |v: f32| if sigma == 0. { v.to_bits() } else { grid(v) };
         let [left, top, right, bottom] = edges(&self.bounds);
         let place = |b: &Bounds<Pixels>, key: &mut Vec<u32>| {
             let [l, t, r, b] = edges(b);
             key.extend([l - left, t - top, r - left, b - top].map(grid));
         };
-        let mut key = vec![resolution.to_bits(), sigma.to_bits(), grid(right - left), grid(bottom - top)];
+        key.extend([resolution.to_bits(), sigma.to_bits(), grid(right - left), grid(bottom - top)]);
         for (clip, part) in &self.parts {
-            place(&clip.intersect(&self.bounds), &mut key);
+            place(&clip.intersect(&self.bounds), key);
             match part {
                 Part::Quad(bounds, radii, ink, border, color) => {
                     key.push(2);
-                    place(bounds, &mut key);
+                    place(bounds, key);
                     key.extend(sides(radii).map(f32::to_bits));
                     key.extend([border.to_bits(), u32::from(Rgba::from(*color))]);
-                    ink.sign(&mut key);
+                    ink.sign(key);
                 }
                 Part::Path(index, bounds, ink) => {
                     let drawn = &drawn[*index];
@@ -361,7 +371,7 @@ impl Group {
                     };
                     key.extend([3, kind, width, drawn.dash.len() as u32]);
                     key.extend(drawn.dash.iter().map(|v| v.to_bits()));
-                    place(bounds, &mut key);
+                    place(bounds, key);
                     key.push(drawn.steps.len() as u32);
                     for step in &drawn.steps {
                         match *step {
@@ -373,19 +383,19 @@ impl Group {
                             Step::Close => key.push(3),
                         }
                     }
-                    ink.sign(&mut key);
+                    ink.sign(key);
                 }
                 Part::Shadow(bounds, radii, sigma, color) => {
                     key.push(5);
-                    place(bounds, &mut key);
+                    place(bounds, key);
                     key.extend(sides(radii).map(f32::to_bits));
                     key.extend([sigma.to_bits(), u32::from(Rgba::from(*color))]);
                 }
                 Part::Picture(bounds, image, radii, data) => {
                     let address = Arc::as_ptr(data) as usize as u64;
                     key.extend([6, address as u32, (address >> 32) as u32]);
-                    place(bounds, &mut key);
-                    place(image, &mut key);
+                    place(bounds, key);
+                    place(image, key);
                     key.extend(sides(radii).map(f32::to_bits));
                 }
                 Part::Layer(layer, bounds) => {
@@ -397,7 +407,7 @@ impl Group {
                         Layer::Outside | Layer::Mix(..) => (5, 0.),
                     };
                     key.extend([8, kind, opacity.to_bits()]);
-                    place(bounds, &mut key);
+                    place(bounds, key);
                 }
                 Part::Turned(turned) => {
                     let (address, t) = (Rc::as_ptr(&turned.picture) as usize as u64, turned.place);
@@ -405,7 +415,7 @@ impl Group {
                     key.extend([t.sx, t.kx, t.ky, t.sy, t.tx - left, t.ty - top].map(f32::to_bits));
                     key.extend([turned.opacity.to_bits(), turned.clips.len() as u32]);
                     for (clip, radii) in &turned.clips {
-                        place(clip, &mut key);
+                        place(clip, key);
                         key.extend(radii.map(f32::to_bits));
                     }
                 }
@@ -418,7 +428,6 @@ impl Group {
                 }
             }
         }
-        key
     }
 
     fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, detailed: bool) -> Option<Pixmap> {
@@ -924,8 +933,9 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
             (resolution, 0., *region)
         }
     };
-    let mut key = group.key(resolution, sigma, &s.layers.drawn);
-    let mut content = None;
+    let mut key = std::mem::take(&mut s.layers.scratch_key);
+    group.write_key(&mut key, resolution, sigma, &s.layers.drawn);
+    let mut content_len = None;
     match &effect {
         Effect::Blur(_) => {}
         Effect::Bend(bend) => bend.sign(&mut key),
@@ -935,33 +945,40 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
             key.extend(reveal.matrix.map(f32::to_bits));
         }
         Effect::Shade(shade, view, region) => {
-            content = Some(key.clone());
+            content_len = Some(key.len());
             key.extend(edges(view).into_iter().zip(edges(region)).map(|(a, b)| (a - b).to_bits()));
             shade.sign(&mut key);
         }
     }
-    let data = match s.layers.held.get_mut(&key) {
+    let data = match s.layers.held.get_mut(key.as_slice()) {
         Some(held) => {
             held.painted = true;
             held.image.clone()
         }
         None => {
-            let known = content.as_ref().and_then(|key| s.layers.canvases.remove(key)).map(|canvas| canvas.map);
-            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, content.is_some())) else { return false };
+            let known = content_len.and_then(|len| s.layers.canvases.remove(&key[..len])).map(|canvas| canvas.map);
+            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, content_len.is_some())) else {
+                s.layers.put_scratch_key(key);
+                return false;
+            };
             let (image, map) = match &effect {
                 Effect::Blur(sigma) => (soften(&map, size, *sigma), Some(map)),
                 Effect::Bend(bend) => (bend.draw(&map, resolution), Some(map)),
                 Effect::Reveal(reveal) => (reveal.draw(map, resolution), None),
                 Effect::Shade(shade, view, region) => (paint_shade(shade, view, region, &map), Some(map)),
             };
-            if let (Some(key), Some(map)) = (content, map) {
-                s.layers.canvases.insert(key, Canvas { map, pictures: group.pictures(), used: true });
+            if let (Some(len), Some(map)) = (content_len, map) {
+                s.layers.canvases.insert(key[..len].to_vec(), Canvas { map, pictures: group.pictures(), used: true });
             }
-            let Some(image) = image else { return false };
-            s.layers.held.insert(key, Held { image: image.clone(), pictures: group.pictures(), painted: true });
+            let Some(image) = image else {
+                s.layers.put_scratch_key(key);
+                return false;
+            };
+            s.layers.held.insert(key.clone(), Held { image: image.clone(), pictures: group.pictures(), painted: true });
             image
         }
     };
+    s.layers.put_scratch_key(key);
     s.frame.items.truncate(start);
     s.layers.drawn.retain(|drawn| drawn.item < start);
     s.push(Some(place), Shape::Image(media::Draw::whole(place, data)));
@@ -982,24 +999,42 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
     let group = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn).filter(|group| !group.parts.is_empty())?;
     let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
     let resolution = (CELLS_PER_SIGMA / sigma).min(s.scale.max(1.)).min(MAX_SIDE / size[0].max(size[1]));
-    let mut key = group.key(resolution, sigma, &s.layers.drawn);
+    let mut key = std::mem::take(&mut s.layers.scratch_key);
+    group.write_key(&mut key, resolution, sigma, &s.layers.drawn);
     key.extend([8, u32::from(Rgba::from(color))]);
-    let data = if let Some(held) = s.layers.held.get_mut(&key) {
+    let data = if let Some(held) = s.layers.held.get_mut(key.as_slice()) {
         held.painted = true;
         held.image.clone()
     } else {
-        let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
-        let map = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, false)?;
-        let mut soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+        let Some(shape) = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma) else {
+            s.layers.put_scratch_key(key);
+            return None;
+        };
+        let Some(map) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, false) else {
+            s.layers.put_scratch_key(key);
+            return None;
+        };
+        let Some(mut soft) = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape) else {
+            s.layers.put_scratch_key(key);
+            return None;
+        };
         let [red, green, blue, opacity] = channels(color);
+        let inks: [[u8; 4]; 256] = std::array::from_fn(|a| {
+            let alpha = a as f32 * opacity;
+            [blue, green, red, 1.].map(|v| (v * alpha).round() as u8)
+        });
         for pixel in soft.pixels.as_chunks_mut::<4>().0 {
-            let alpha = f32::from(pixel[3]) * opacity;
-            *pixel = [red, green, blue, 1.].map(|v| (v * alpha).round() as u8);
+            *pixel = inks[usize::from(pixel[3])];
         }
-        let image = bitmap(soft.width, soft.height, soft.pixels)?;
-        s.layers.held.insert(key, Held { image: image.clone(), pictures: group.pictures(), painted: true });
+        let Ok(bgra) = BgraImage::from_premultiplied_bgra(soft.width, soft.height, soft.pixels) else {
+            s.layers.put_scratch_key(key);
+            return None;
+        };
+        let image = Arc::new(RenderImage::from_frames([ImageFrame { image: bgra, delay: Duration::ZERO }]));
+        s.layers.held.insert(key.clone(), Held { image: image.clone(), pictures: group.pictures(), painted: true });
         image
     };
+    s.layers.put_scratch_key(key);
     let place = group.bounds.dilate(px(blur::REACH * sigma)) + point(px(offset[0]), px(offset[1]));
     Some(media::Draw::whole(place, data))
 }
@@ -1065,20 +1100,25 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Boun
     let [left, top] = [left, top].map(|v| ((v * scale).floor() - 1.) / scale);
     let [right, bottom] = [right, bottom].map(|v| ((v * scale).ceil() + 1.) / scale);
     group.bounds = rect(left, top, right - left, bottom - top);
-    let key = group.key(scale, 0., &s.layers.drawn);
-    let picture = match s.layers.turned.get_mut(&key) {
+    let mut key = std::mem::take(&mut s.layers.scratch_key);
+    group.write_key(&mut key, scale, 0., &s.layers.drawn);
+    let picture = match s.layers.turned.get_mut(key.as_slice()) {
         Some(held) => {
             held.painted = true;
             Rc::clone(&held.image)
         }
         None => {
-            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, true) else { return false };
+            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, true) else {
+                s.layers.put_scratch_key(key);
+                return false;
+            };
             let texture = EffectTexture { size: [map.width(), map.height()], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
             let image = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(map.take()) });
-            s.layers.turned.insert(key, Held { image: Rc::clone(&image), pictures: group.pictures(), painted: true });
+            s.layers.turned.insert(key.clone(), Held { image: Rc::clone(&image), pictures: group.pictures(), painted: true });
             image
         }
     };
+    s.layers.put_scratch_key(key);
     s.frame.items.truncate(start);
     let place = t.pre_translate(left, top).pre_scale(1. / scale, 1. / scale);
     let turned = Turned { place, picture, clips, opacity };
