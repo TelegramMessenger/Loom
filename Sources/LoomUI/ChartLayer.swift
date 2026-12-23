@@ -1,5 +1,6 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 
 final class ChartLayer: LoomLayer {
     private final class HeaderLayer: CALayer {
@@ -962,7 +963,7 @@ final class ChartLayer: LoomLayer {
         let rowFont = ChartTextCache.font(size: 12, weight: .regular)
         let valueFont = isGlass ? LoomFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold) : ChartTextCache.font(size: 12, weight: .bold)
         let drawing = ChartTooltipDrawing(content, glass: isGlass) { text, bold in
-            bold ? ceil((text as NSString).size(withAttributes: [.font: valueFont]).width) : ChartTextCache.measureWidth(text, size: 12, weight: .regular)
+            bold ? ceil(valueFont.width(of: text)) : ChartTextCache.measureWidth(text, size: 12, weight: .regular)
         }
         let layout = drawing.layout
         let width = layout.size.width
@@ -1042,7 +1043,7 @@ final class ChartLayer: LoomLayer {
     }
 
     static func reduceMotion() -> Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        LoomMotionPreferences.reduceMotion
     }
 }
 
