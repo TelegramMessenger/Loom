@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 import QuartzCore
 
@@ -49,22 +50,6 @@ public final class LoomStoryRingLayers {
     }
 }
 
-public struct LoomWallpaperPatternArgs {
-    public var size: CGSize?
-    public var tiled: Bool
-    public var blend: Bool
-    public var opacity: Float
-    public var fromBottom: Bool
-
-    public init(size: CGSize? = nil, tiled: Bool, blend: Bool, opacity: Float, fromBottom: Bool) {
-        self.size = size
-        self.tiled = tiled
-        self.blend = blend
-        self.opacity = opacity
-        self.fromBottom = fromBottom
-    }
-}
-
 public final class LoomWallpaperPart: CALayer {
     public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
@@ -79,11 +64,7 @@ public final class LoomWallpaperLayer: CALayer {
     public var colors: [[Float]] = []
     public var phase: Int?
     public var pixelSize: CGSize = .zero
-    public private(set) var patternName = ""
-    public private(set) var patternImage: CGImage?
-    public var patternArgs: LoomWallpaperPatternArgs?
-    private var cancelPatternRequest: (() -> Void)?
-    private var patternGeneration = 0
+    public let pattern = LoomWallpaperPattern()
 
     public override init() {
         super.init()
@@ -96,10 +77,6 @@ public final class LoomWallpaperLayer: CALayer {
 
     public required init?(coder: NSCoder) { fatalError() }
 
-    deinit {
-        cancelPatternRequest?()
-    }
-
     public override func action(forKey event: String) -> CAAction? { NSNull() }
 
     public var linear: LoomWallpaperLinear? {
@@ -108,36 +85,6 @@ public final class LoomWallpaperLayer: CALayer {
 
     public var tiles: [LoomWallpaperPart] {
         (sublayers ?? []).compactMap { $0 as? LoomWallpaperPart }
-    }
-
-    public func beginPattern(_ name: String) -> Int {
-        dropPattern()
-        patternName = name
-        return patternGeneration
-    }
-
-    public func setPatternImage(_ image: CGImage?, generation: Int) -> Bool {
-        guard patternGeneration == generation else { return false }
-        patternImage = image
-        return true
-    }
-
-    public func trackPatternRequest(generation: Int, cancel: @escaping () -> Void) {
-        if patternGeneration == generation {
-            cancelPatternRequest = cancel
-        } else {
-            cancel()
-        }
-    }
-
-    public func dropPattern() {
-        guard !patternName.isEmpty || cancelPatternRequest != nil else { return }
-        cancelPatternRequest?()
-        cancelPatternRequest = nil
-        patternName = ""
-        patternImage = nil
-        patternArgs = nil
-        patternGeneration += 1
     }
 
     public func animateContents(_ images: [CGImage], duration: Double) {

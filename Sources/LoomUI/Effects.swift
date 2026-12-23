@@ -415,7 +415,7 @@ extension Renderer {
     private func applyWallpaper(_ l: LoomLayer, _ e: Element, _ s: ElementStyle, _ fx: inout LoomEffectSublayers) -> Bool {
         let existing = fx.wallpaper
         guard case let .record(g) = s.gradient, g["type"]?.text == "wallpaper" else {
-            existing?.dropPattern()
+            existing?.pattern.drop()
             existing?.removeFromSuperlayer()
             fx.wallpaper = nil
             return false
@@ -434,7 +434,7 @@ extension Renderer {
             break
         }
         guard mode != nil || items.count >= 1 || !(g["pattern"]?.text ?? "").isEmpty else {
-            existing?.dropPattern()
+            existing?.pattern.drop()
             existing?.removeFromSuperlayer()
             fx.wallpaper = nil
             return false
@@ -526,13 +526,13 @@ extension Renderer {
             if image == nil, !patternName.isEmpty, let source = images, source.handles(patternName) {
                 image = layer.sourcePattern(patternName, source: source, size: frame.size, scale: max(1, l.contentsScale))
             } else {
-                layer.dropPattern()
+                layer.pattern.drop()
             }
             if let image = image {
                 patternSize = LoomWallpaperBackground.pointSize(image, scale: l.contentsScale)
             }
         } else {
-            layer.dropPattern()
+            layer.pattern.drop()
         }
         var explicitSize: CGSize?
         if case let .list(wh)? = g["patternSize"], wh.count == 2 {
@@ -544,8 +544,8 @@ extension Renderer {
         let invert = (invertValue == .null ? theme.isDark : invertValue.isTruthy) || count == 1
         let blend = count > 0 && !invert
         let intensity = Float(abs(intensityValue) / 100)
-        if !layer.patternName.isEmpty {
-            layer.patternArgs = LoomWallpaperPatternArgs(size: explicitSize, tiled: count > 1, blend: blend, opacity: blend ? intensity : 1, fromBottom: count > 0)
+        if !layer.pattern.name.isEmpty {
+            layer.pattern.args = LoomWallpaperPatternArgs(size: explicitSize, tiled: count > 1, blend: blend, opacity: blend ? intensity : 1, fromBottom: count > 0)
         }
         LoomWallpaperBackground.applyPattern(layer, image: image, size: patternSize, tiled: count > 1, blend: blend, opacity: blend ? intensity : 1, fromBottom: count > 0, curve: curve)
         l.backgroundColor = nil
