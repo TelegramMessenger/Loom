@@ -171,11 +171,13 @@ extension LoomTilemap {
     }
 
     static func signedArea(_ points: [SIMD2<Float>]) -> Float {
+        guard let origin = points.first, let last = points.last else { return 0 }
         var area: Float = 0
-        var previous = points[points.count - 1]
+        var previous = last - origin
         for point in points {
-            area += previous.x * point.y - point.x * previous.y
-            previous = point
+            let relative = point - origin
+            area += previous.x * relative.y - relative.x * previous.y
+            previous = relative
         }
         return area * 0.5
     }
