@@ -55,6 +55,17 @@ final class LoomPortableSwipePolicyTests: XCTestCase {
         XCTAssertEqual(committed.distance, cancelled.distance)
     }
 
+    func testDistanceThresholdDoesNotCommitCancelledSwipe() {
+        for sign in [CGFloat(-1), CGFloat(1)] {
+            var swipe = LoomSwipeTracker(fingerDelta: 6 * sign, at: 0)
+            swipe.track(fingerDelta: 6 * sign, at: 0.02)
+            swipe.track(fingerDelta: 140 * sign, at: 0.04)
+            XCTAssertEqual(swipe.distance, 140)
+            XCTAssertEqual(swipe.ending(width: 400, at: 0.05, cancelled: false, flings: false).phase, .committed)
+            XCTAssertEqual(swipe.ending(width: 400, at: 0.05, cancelled: true, flings: false).phase, .cancelled)
+        }
+    }
+
     func testShortFlingRequiresRecentVelocityInTheRequestedDirection() {
         for sign in [CGFloat(-1), CGFloat(1)] {
             var swipe = LoomSwipeTracker(fingerDelta: 5 * sign, at: 0)
