@@ -2,7 +2,6 @@ import AppKit
 import LoomGeometry
 import LoomNavigation
 import ObjectiveC
-import QuartzCore
 
 final class LoomLensRuntime {
     static let shared = LoomLensRuntime()

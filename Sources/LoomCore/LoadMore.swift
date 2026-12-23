@@ -60,6 +60,24 @@ public struct LoomLoadMoreGate {
         inFlight = pager.token
         return true
     }
+
+    fileprivate mutating func fireShared(_ pager: LoomLoadMore, remaining: CGFloat, sectionTokenChanged: Bool) -> Bool {
+        if sectionTokenChanged {
+            inFlight = nil
+        } else if !pager.loading, !sawLoading, case let .list(before)? = inFlight, case let .list(after) = pager.token {
+            if before == after { return false }
+            if distinct(before) == distinct(after) {
+                inFlight = pager.token
+                return false
+            }
+        }
+        return fire(pager, remaining: remaining)
+    }
+
+    private func distinct(_ tokens: [Value]) -> [Value] {
+        var seen: Set<Value> = []
+        return tokens.filter { seen.insert($0).inserted }
+    }
 }
 
 public final class LoomLoadMoreTracker {
@@ -73,9 +91,15 @@ public final class LoomLoadMoreTracker {
         }
     }
 
-    private struct Target {
+    private final class Target {
         weak var element: Element?
         let scroll: Scroll
+        var token: Value?
+
+        init(element: Element, scroll: Scroll) {
+            self.element = element
+            self.scroll = scroll
+        }
     }
 
     private var gates: [String: LoomLoadMoreGate] = [:]
@@ -99,17 +123,35 @@ public final class LoomLoadMoreTracker {
                 : element.contentSize.height - element.contentInsetBottom - element.scrollOffset.y - element.frame.height
             var shared: LoomLoadMore?
             var tokens: [Value] = []
+            var sectionTokenChanged = false
             for target in targets where target.scroll === scroll {
-                guard let e = target.element, var pager = LoomLoadMore(e.style.loadMore, fallbackId: "list") else { continue }
-                if pager.hasMore, hidden(e) { pager.hasMore = false }
+                guard let e = target.element else { continue }
+                guard var pager = LoomLoadMore(e.style.loadMore, fallbackId: "list") else {
+                    target.token = nil
+                    continue
+                }
                 if case let .record(r) = e.style.loadMore, r["id"]?.asString != nil {
+                    target.token = nil
+                    if pager.hasMore, hidden(e) { pager.hasMore = false }
                     var gate = gates[pager.id] ?? LoomLoadMoreGate()
                     let fire = gate.fire(pager, remaining: remaining)
                     gates[pager.id] = gate
                     if fire { request(pager.id) }
                     continue
                 }
-                if !tokens.contains(pager.token) { tokens.append(pager.token) }
+                let isHidden = hidden(e)
+                if isHidden { pager.hasMore = false }
+                let token: Value
+                if isHidden, let previous = target.token {
+                    token = previous
+                } else {
+                    token = pager.token
+                    if target.token != token {
+                        sectionTokenChanged = sectionTokenChanged || target.token != nil
+                        target.token = token
+                    }
+                }
+                tokens.append(token)
                 if let first = shared {
                     pager.threshold = max(first.hasMore ? first.threshold : 0, pager.hasMore ? pager.threshold : 0)
                     pager.hasMore = pager.hasMore || first.hasMore
@@ -118,13 +160,18 @@ public final class LoomLoadMoreTracker {
                 shared = pager
             }
             guard var shared else { continue }
+            if tokens.count == 1 { tokens[0] = shared.token }
             shared.token = .list(tokens)
-            if scroll.gate.fire(shared, remaining: remaining) { request(shared.id) }
+            if scroll.gate.fireShared(shared, remaining: remaining, sectionTokenChanged: sectionTokenChanged) { request(shared.id) }
         }
     }
 
     private func find(below root: Element) {
         let previous = scrolls
+        var previousTargets: [ObjectIdentifier: Target] = [:]
+        for target in targets {
+            if let element = target.element { previousTargets[ObjectIdentifier(element)] = target }
+        }
         var found: [(element: Element, scroll: Element)] = []
         var used: [Element] = []
         func visit(_ e: Element, vertical: Element?, nearest: Element?) {
@@ -146,7 +193,11 @@ public final class LoomLoadMoreTracker {
             return Scroll(scroll, gate: isGone ? replaced.gate : LoomLoadMoreGate())
         }
         targets = found.compactMap { target in
-            scrolls.first { $0.element === target.scroll }.map { Target(element: target.element, scroll: $0) }
+            guard let scroll = scrolls.first(where: { $0.element === target.scroll }) else { return nil }
+            if let kept = previousTargets[ObjectIdentifier(target.element)], kept.element === target.element, kept.scroll === scroll {
+                return kept
+            }
+            return Target(element: target.element, scroll: scroll)
         }
     }
 

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomAudioPayload
 import LoomCore
 import LoomUI
@@ -163,11 +163,6 @@ public final class LoomAudioPlugin: LoomViewPlugin {
     }
 
     public var renderOrder: Int { 1000 }
-
-    public func transform(for element: Element) -> CATransform3D? { nil }
-    public func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
-    public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool { false }
-    public func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool { false }
 
     var allowed: Bool {
         guard !LoomAudio.muted else { return false }

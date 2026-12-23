@@ -44,6 +44,20 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(parsed.links.map(\.target), [#"file:\server\share)x"#])
     }
 
+    func testEscapedASCIIPunctuationWithCombiningMarksInLabelsAndTargets() {
+        let source = "📌 [\\!\u{301}\\#️⃣](site/\\#️⃣\\*️⃣)[\\*️⃣](site/#️⃣*️⃣)[次\\Ж\\e\u{301}](\\é\\?\u{301})"
+        let expected = "📌 !\u{301}#️⃣*️⃣次\\Ж\\e\u{301}"
+        let targets = ["site/#️⃣*️⃣", "\\é?\u{301}"]
+        let ranges = [NSRange(location: 3, length: 8), NSRange(location: 11, length: 6)]
+        let plain = LoomMarkdown.parse(source)
+        let rich = LoomRichMarkdown.parse(source)
+        for (string, links) in [(plain.string, plain.links), (rich.string, rich.links)] {
+            XCTAssertEqual(Array(string.utf8), Array(expected.utf8))
+            XCTAssertEqual(links.map(\.range), ranges)
+            XCTAssertEqual(links.map { Array($0.target.utf8) }, targets.map { Array($0.utf8) })
+        }
+    }
+
     func testRichLinkLabelsEscapeASCIIPunctuationWithoutChangingCode() {
         let source = #"📦 [release\! 1\.0](u)"#
         let basic = LoomMarkdown.parse(source)
@@ -62,6 +76,10 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(code.runs.filter(\.code).map(\.range), [NSRange(location: 0, length: 2)])
         XCTAssertTrue(code.runs.allSatisfy { !$0.italic && $0.weight == nil })
         XCTAssertEqual(code.links.map(\.range), [NSRange(location: 0, length: 12)])
+
+        let keycapCode = LoomRichMarkdown.parse("[`\\*️⃣` \\*️⃣](u)")
+        XCTAssertEqual(keycapCode.string, "\\*️⃣ *️⃣")
+        XCTAssertEqual(keycapCode.runs.filter(\.code).map(\.range), [NSRange(location: 0, length: 4)])
 
         XCTAssertEqual(LoomRichMarkdown.parse(#"Plain\!"#).string, #"Plain\!"#)
     }

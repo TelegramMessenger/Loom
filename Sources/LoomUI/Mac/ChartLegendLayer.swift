@@ -79,7 +79,7 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        guard series.count > 1, bounds.width > 1 else {
+        guard ChartLegendChipLayout.shouldRender(seriesCount: series.count, width: bounds.width) else {
             chipFrames = []
             for c in chips { c.isHidden = true }
             return
@@ -102,28 +102,29 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
             let frame = layout.frames[i]
             let active = i < visibleMask.count ? visibleMask[i] : true
             let color = palette.seriesColor(s, index: i, theme: theme)
+            let style = ChartLegendChipLayout.chipStyle(width: frame.width, height: frame.height, isGlass: isGlass, active: active)
+            let borderAlpha = ChartLegendChipLayout.glassActiveBorderAlpha(isDark: palette.isDark)
             chip.isHidden = false
             chip.frame = frame
-            chip.cornerRadius = isGlass ? frame.height * 0.5 : 6
-            chip.borderWidth = isGlass || !active ? 1 : 0
+            chip.cornerRadius = style.cornerRadius
+            chip.borderWidth = style.borderWidth
             chip.borderColor = isGlass
-                ? (active ? LoomTheme.rgb(0xFFFFFF, palette.isDark ? 0.22 : 0.38) : color.copy(alpha: 0.55))
+                ? (active ? LoomTheme.rgb(0xFFFFFF, borderAlpha) : color.copy(alpha: ChartLegendChipLayout.inactiveGlassBorderAlpha))
                 : color
             chip.backgroundColor = active ? color : nil
-            chip.sheen.isHidden = !(active && isGlass)
-            chip.sheen.frame = chip.bounds.insetBy(dx: 1, dy: 1)
-            chip.sheen.cornerRadius = (frame.height - 2) / 2
+            chip.sheen.isHidden = !style.showsSheen
+            chip.sheen.frame = CGRect(x: style.sheenFrame.origin.x, y: style.sheenFrame.origin.y, width: style.sheenFrame.width, height: style.sheenFrame.height)
+            chip.sheen.cornerRadius = style.sheenCornerRadius
             chip.sheen.masksToBounds = true
 
             let textColor = active ? LoomTheme.rgb(0xFFFFFF) : color
             let fitted = ChartLegendLayout.fittedTitle(s.name, width: bounds.width, measureTextWidth: Self.measureTitle)
-            let title = active ? "✓ " + fitted : fitted
-            if let img = ChartTextCache.label(title, size: 14, weight: .medium, color: textColor, scale: scale, space: rasterSpace) {
+            let title = ChartLegendChipLayout.displayTitle(fitted, active: active)
+            if let img = ChartTextCache.label(title, size: ChartLegendChipLayout.fontSize, weight: .medium, color: textColor, scale: scale, space: rasterSpace) {
                 chip.label.contents = img.image
                 chip.label.contentsScale = scale
-                let lx = floor((frame.width - img.size.width) * 0.5)
-                let ly = floor((frame.height - img.size.height) * 0.5)
-                chip.label.frame = CGRect(x: lx, y: ly, width: img.size.width, height: img.size.height)
+                let labelRect = ChartLegendChipLayout.labelFrame(chipWidth: frame.width, chipHeight: frame.height, labelWidth: img.size.width, labelHeight: img.size.height)
+                chip.label.frame = CGRect(x: labelRect.origin.x, y: labelRect.origin.y, width: labelRect.width, height: labelRect.height)
             }
         }
     }
@@ -138,8 +139,8 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
     func shakeChip(at index: Int) {
         guard index >= 0 && index < chips.count else { return }
         let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        anim.values = [0, -5, 5, -3.5, 3.5, -1.5, 0]
-        anim.duration = 0.28
-        chips[index].add(anim, forKey: "chartLegendShake")
+        anim.values = ChartLegendChipLayout.shakeValues
+        anim.duration = ChartLegendChipLayout.shakeDuration
+        chips[index].add(anim, forKey: ChartLegendChipLayout.shakeKey)
     }
 }

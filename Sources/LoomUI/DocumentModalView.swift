@@ -35,12 +35,7 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
         }
     }
 
-    enum Carrier: String {
-        case chrome
-        case box
-        case content
-        case flight
-    }
+    typealias Carrier = LoomDocumentModalCarrier
 
     public let loomView: LoomView
     public let containerHost = LoomPresentationHost(frame: .zero)
@@ -204,30 +199,19 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
     func play(_ event: String, _ arguments: [Value], moving carriers: [Carrier] = [], content: NSView? = nil, flight: CALayer? = nil, holdsLastFrame: Bool = false, completion: (() -> Void)? = nil) {
         LoomDocumentModalView.joinRunLoopCommit()
         loomView.handle(event, arguments)
-        var done: String?
-        if case let .record(moves)? = value("moves") { done = moves["done"]?.asString }
-        var pending = completion
-        for carrier in carriers {
-            let ends = carrier.rawValue == done
-            let id = "modal.motion." + carrier.rawValue
-            let end = ends ? pending : nil
-            let applied: Bool
+        LoomDocumentModalMotionPlan.run(carriers: carriers, movesValue: value("moves"), completion: completion) { carrier, id, end in
             switch carrier {
             case .chrome:
-                applied = loomView.mirrorKeyframes(of: id, onto: view, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
+                return loomView.mirrorKeyframes(of: id, onto: view, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
             case .box:
-                applied = loomView.mirrorKeyframes(of: id, onto: containerHost, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
+                return loomView.mirrorKeyframes(of: id, onto: containerHost, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
             case .content:
-                applied = content.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
+                return content.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
             case .flight:
-                applied = flight.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
-            }
-            if applied, ends {
-                pending = nil
+                return flight.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
             }
         }
         loomView.forgetKeyframeMirrors()
-        pending?()
     }
 
     public func play(_ event: String, _ arguments: [Value], onto elements: [String: [String]]) {

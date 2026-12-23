@@ -381,15 +381,23 @@ struct GLTFDocument {
         return mesh
     }
 
+    private static func cardScale(_ m: GM4) -> Double {
+        let a0 = Double(m.columns.0.x), a1 = Double(m.columns.0.y), a2 = Double(m.columns.0.z)
+        let b0 = Double(m.columns.1.x), b1 = Double(m.columns.1.y), b2 = Double(m.columns.1.z)
+        let c0 = Double(m.columns.2.x), c1 = Double(m.columns.2.y), c2 = Double(m.columns.2.z)
+        let det = a0 * (b1 * c2 - b2 * c1) - b0 * (a1 * c2 - a2 * c1) + c0 * (a1 * b2 - a2 * b1)
+        return pow(abs(det), 1.0 / 3.0)
+    }
+
     private func bake(_ mesh: inout ModelPreviewPayload.Mesh, transform: GM4?, what: String) throws {
         if let m = transform {
             GLTFMath.bake(m, positions: &mesh.positions, normals: &mesh.normals, indices: &mesh.indices)
-            if !mesh.cards.isEmpty {
-                let scale = Float(pow(Double(abs(simd_determinant(simd_float3x3(SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z), SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z), SIMD3(m.columns.2.x, m.columns.2.y, m.columns.2.z))))), 1.0 / 3.0))
-                mesh.cards = mesh.cards.map { $0 * scale }
-            }
         }
-        mesh.cards = mesh.cards.map { min(max($0, -ModelPreviewPayload.maxCardOffset), ModelPreviewPayload.maxCardOffset) }
+        if !mesh.cards.isEmpty {
+            let scale = transform.map(Self.cardScale) ?? 1.0
+            let limit = Double(ModelPreviewPayload.maxCardOffset)
+            mesh.cards = mesh.cards.map { Float(min(max(Double($0) * scale, -limit), limit)) }
+        }
         for v in mesh.positions where !(abs(v) <= ModelPreviewPayload.maxPositionMagnitude) {
             guard v.isFinite else { throw GLTFError.malformed("\(what) positions are not finite") }
             throw GLTFError.limitExceeded("\(what) positions are beyond ±\(ModelPreviewPayload.maxPositionMagnitude)")

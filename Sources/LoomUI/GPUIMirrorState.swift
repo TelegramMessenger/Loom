@@ -89,7 +89,7 @@ struct GPUILayerDrawing {
         let kind = type(of: layer)
         guard kind == TextLayer.self || kind == FlatLayer.self, let value = (layer as? LoomLayer)?.gpuiDrawing else { return nil }
         self.value = value
-        size = value.natural(shown)
+        size = value.natural(contentsScale: shown.contentsScale)
         gravity = LoomGravity(shown.contentsGravity)
     }
 }
@@ -248,6 +248,7 @@ final class GPUILayerState {
     var pushesTransform = false
     var shownImage: GPUIResource?
     var pendingImage: GPUIResource?
+    var preparedImage: GPUIResource?
 
     private(set) var shown: CALayer
     private(set) var kind = GPUIMirrorKind.plain
@@ -299,7 +300,7 @@ final class GPUILayerState {
 
     var reach: LoomMotionReach {
         if let knownReach { return knownReach }
-        let reach = LoomMotionReach(layer, keys: layer.animationKeys() ?? [])
+        let reach = LoomMotionReach((layer.animationKeys() ?? []).lazy.map { LoomMotionTrack(self.layer.animation(forKey: $0)) })
         knownReach = reach
         return reach
     }
@@ -531,6 +532,42 @@ final class GPUILayerState {
             current.isDirty = true
             state = current.parent
         }
+    }
+}
+
+extension LoomMotionTrack {
+    init(_ animation: CAAnimation?) {
+        guard let animation = animation as? CAPropertyAnimation, let path = animation.keyPath, animation.valueFunction == nil else {
+            self = .unknown
+            return
+        }
+        self.init(path: path,
+                  scales: { Self.values(animation, as: NSNumber.self)?.map { CGFloat($0.doubleValue) } },
+                  points: { Self.values(animation, as: CGPoint.self) })
+    }
+
+    private static func values<T>(_ animation: CAPropertyAnimation, as type: T.Type) -> [T]? {
+        guard !animation.isAdditive, !animation.isCumulative, staysBetween(animation.timingFunction) else { return nil }
+        let values: [Any?]
+        if let frames = animation as? CAKeyframeAnimation {
+            guard frames.path == nil, frames.calculationMode == .linear || frames.calculationMode == .discrete,
+                  let all = frames.values, !all.isEmpty, frames.timingFunctions?.allSatisfy(staysBetween) ?? true else { return nil }
+            values = all
+        } else if let basic = animation as? CABasicAnimation, !(basic is CASpringAnimation), basic.byValue == nil {
+            values = [basic.fromValue, basic.toValue]
+        } else {
+            return nil
+        }
+        let typed = values.compactMap { $0 as? T }
+        return typed.count == values.count ? typed : nil
+    }
+
+    private static func staysBetween(_ function: CAMediaTimingFunction?) -> Bool {
+        guard let function else { return true }
+        var first: [Float] = [0, 0], second: [Float] = [0, 0]
+        function.getControlPoint(at: 1, values: &first)
+        function.getControlPoint(at: 2, values: &second)
+        return curveStaysBetweenItsEnds(first[1], second[1])
     }
 }
 #endif

@@ -173,6 +173,35 @@ final class KernelTextSearchTests: XCTestCase {
         XCTAssertLessThan(signGot[1].asDouble ?? 0, 0)
     }
 
+    func testReusedPureCallsKeepTheirInputCost() throws {
+        func check(_ source: String, _ locals: [Value]) throws {
+            let doc = try LoomCompiler.compile(source)
+            let index = try XCTUnwrap(doc.exprs.indices.max { doc.exprs[$0].code.count < doc.exprs[$1].code.count })
+            let kernel = try XCTUnwrap(Kernel.build(index, doc.exprs, speculate: true))
+            var expectedSteps = 0
+            let expected = VM.eval(doc.exprs[index], slots: [], locals: locals, env: nil, program: doc.exprs, work: &expectedSteps)
+            var steps = 0
+            let got = try XCTUnwrap(kernel.run([], ValueBuffer(locals), nil, doc.exprs, &steps))
+            XCTAssertEqual(got, expected)
+            XCTAssertEqual(steps, expectedSteps)
+        }
+
+        let text = String(repeating: "A", count: 1024)
+        try check("""
+        state out = ""
+        func twice(text) = lower(text) + lower(text)
+        on go(text) { out = twice(text) }
+        Text("ok")
+        """, [.string(text)])
+        try check("""
+        state out = 0
+        func at(text, q) = indexOf(lower(text), q)
+        func twice(text, q) = at(text, q) + at(text, q)
+        on go(text, q) { out = twice(text, q) }
+        Text("ok")
+        """, [.string(text), .string("a")])
+    }
+
     func testSubstringAndCharacterIndexPreserveGraphemeClusters() {
         let samples = [
             "",

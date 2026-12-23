@@ -93,21 +93,32 @@ final class PaintTests: XCTestCase {
     }
 
     func testScrollingMovesPaintAndClicksTogether() throws {
-        let screen = try open("""
-        ScrollView {
-            VStack(spacing: 0) {
-                Media("a").frame(width: 200, height: 150).onTap { emit("a") }
-                Media("b").frame(width: 200, height: 150).onTap { emit("b") }
-                Media("c").frame(width: 200, height: 150).onTap { emit("c") }
+        for horizontal in [false, true] {
+            let axis = horizontal ? "horizontal" : "vertical"
+            let stack = horizontal ? "HStack" : "VStack"
+            let width = horizontal ? 150 : 200, height = horizontal ? 200 : 150
+            func drawn(_ name: String, _ offset: Int) -> String {
+                "\(name) at \(horizontal ? offset : 0) \(horizontal ? 0 : offset) width \(width) alpha 1.0"
+            }
+            for surface in ["", ".shadow()", #".pathData("M0 0 L200 0 L200 200 Z")"#] {
+                let scenario = "\(axis) \(surface)"
+                let screen = try open("""
+                ScrollView(.\(axis)) {
+                    \(stack)(spacing: 0) {
+                        Media("a").frame(width: \(width), height: \(height)).onTap { emit("a") }
+                        Media("b").frame(width: \(width), height: \(height)).onTap { emit("b") }
+                        Media("c").frame(width: \(width), height: \(height)).onTap { emit("c") }
+                    }
+                }\(surface)
+                """)
+                XCTAssertEqual(painted(screen), [drawn("a", 0), drawn("b", 150)], scenario)
+                XCTAssertEqual(click(screen, 10, 10), ["a"], scenario)
+                screen.scroll(CGPoint(x: 10, y: 10), dx: horizontal ? -160 : 0, dy: horizontal ? 0 : -160, precise: true)
+                XCTAssertEqual(painted(screen, at: 1), [drawn("a", -160), drawn("b", -10), drawn("c", 140)], scenario)
+                XCTAssertEqual(click(screen, 10, 10), ["b"], scenario)
+                XCTAssertEqual(click(screen, horizontal ? 145 : 10, horizontal ? 10 : 145), ["c"], scenario)
             }
         }
-        """)
-        XCTAssertEqual(painted(screen), ["a at 0 0 width 200 alpha 1.0", "b at 0 150 width 200 alpha 1.0"])
-        XCTAssertEqual(click(screen, 10, 10), ["a"])
-        screen.scroll(CGPoint(x: 10, y: 10), dx: 0, dy: -160, precise: true)
-        XCTAssertEqual(painted(screen, at: 1), ["a at 0 -160 width 200 alpha 1.0", "b at 0 -10 width 200 alpha 1.0", "c at 0 140 width 200 alpha 1.0"])
-        XCTAssertEqual(click(screen, 10, 10), ["b"])
-        XCTAssertEqual(click(screen, 10, 145), ["c"])
     }
 
     private func label(_ source: String) throws -> (LoomRuntime, Element, Typesetter, Painter) {

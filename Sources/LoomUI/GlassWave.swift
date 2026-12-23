@@ -16,34 +16,16 @@ struct LoomGlassWavePipelines {
     let displacement: MTLRenderPipelineState
 }
 
-enum LoomGlassWaveMode: Float {
-    case plain = 0, glass = 1, flat = 2
-}
-
 enum LoomGlassWaveDrawing {
-    static let sampleCount = 128
-    static let displacementAmount: Float = 32
-    static let style: [Float] = [0.35, 0.5, 0, 0, 0.55, 0.5, 0, 0, 1, 0, 1, 0.3]
-    static let rim: [Float] = [0.3, 1, 0.35, 0, 0.3, 1, 0.55, 0, 0.3, 1, 1, 0]
-    static let discRim: [Float] = [0.3, 1, 0.15, 0, 0.3, 1, 0.3, 0, 0.3, 1, 1, 0]
-
-    struct Slot {
-        let x: Int
-        let y: Int
-        let width: Int
-        let height: Int
-    }
+    typealias Slot = LoomGlassWaveSlot
+    static let sampleCount = LoomGlassWaveLayout.sampleCount
+    static let displacementAmount = LoomGlassWaveLayout.displacementAmount
+    static let style = LoomGlassWaveLayout.style
+    static let rim = LoomGlassWaveLayout.rim
+    static let discRim = LoomGlassWaveLayout.discRim
 
     static func uniforms(colors: [Float], size: CGSize, slot: Slot, mode: LoomGlassWaveMode, dark: Bool, crests: Int, disc: Bool = false) -> [Float] {
-        let surface: [Float] = disc ? style.dropLast() + [dark ? 0.82 : 0.685] : style
-        let parameters: [Float] = [
-            Float(size.width), Float(size.height), Float(slot.width), Float(slot.height),
-            Float(size.width * 2), Float(size.width / CGFloat(sampleCount - 1)), disc && mode != .glass ? 0 : 0.07, Float(LoomGlassWaveSpec.shadowBlur),
-            Float(LoomGlassWaveSpec.shadowDrop), dark ? 0.45 : 1, Float(LoomGlassWaveSpec.rimWidth), 20,
-            10, displacementAmount, mode.rawValue, Float(3 - crests),
-            Float(slot.x), Float(slot.y), disc ? 1 : 0, 0,
-        ]
-        return colors + surface + (disc ? discRim : rim) + parameters
+        LoomGlassWaveLayout.uniforms(colors: colors, size: size, slot: slot, mode: mode, dark: dark, crests: crests, disc: disc)
     }
 
     static func encode(_ buffer: MTLCommandBuffer, pipelines: LoomGlassWavePipelines, heights: MTLBuffer, parameters: [Float], disc: Bool = false, texture: MTLTexture, fresh: Bool,
@@ -77,9 +59,9 @@ enum LoomGlassWaveDrawing {
 }
 
 final class LoomGlassWaveAtlas {
-    static let edge = 1
-    static let phases = 3
-    static let largestSide = 16384
+    static let edge = LoomGlassWaveLayout.edge
+    static let phases = LoomGlassWaveLayout.phases
+    static let largestSide = LoomGlassWaveLayout.largestSide
 
     let surface: IOSurface
     let texture: MTLTexture
@@ -90,28 +72,7 @@ final class LoomGlassWaveAtlas {
     private(set) var fresh = true
 
     static func layout(_ sizes: [(width: Int, height: Int)]) -> (width: Int, height: Int, slots: [[LoomGlassWaveDrawing.Slot]]) {
-        let widest = (sizes.map(\.width).max() ?? 0) + 4 * edge
-        var slots: [[LoomGlassWaveDrawing.Slot]] = []
-        var x = 0, y = 0, row = 0
-        for _ in 0 ..< phases {
-            var frame: [LoomGlassWaveDrawing.Slot] = []
-            for size in sizes {
-                let width = size.width + 2 * edge, height = size.height + 2 * edge
-                if x > 0, x + width > widest {
-                    x = 0
-                    y += row
-                    row = 0
-                }
-                frame.append(.init(x: x + edge, y: y + edge, width: size.width, height: size.height))
-                x += width
-                row = max(row, height)
-            }
-            slots.append(frame)
-            x = 0
-            y += row
-            row = 0
-        }
-        return (widest, y, slots)
+        LoomGlassWaveLayout.atlasLayout(sizes)
     }
 
     init?(_ sizes: [(width: Int, height: Int)], space: CGColorSpace) {
@@ -125,7 +86,7 @@ final class LoomGlassWaveAtlas {
     }
 
     func fits(_ sizes: [(width: Int, height: Int)], space: CGColorSpace) -> Bool {
-        space === self.space && sizes.elementsEqual(self.sizes) { $0 == $1 }
+        space === self.space && LoomGlassWaveLayout.sizesMatch(self.sizes, sizes)
     }
 
     func next() -> [LoomGlassWaveDrawing.Slot] { slots[phase] }
@@ -141,8 +102,7 @@ final class LoomGlassWaveAtlas {
     }
 
     func rect(_ slot: LoomGlassWaveDrawing.Slot) -> CGRect {
-        let width = CGFloat(texture.width), height = CGFloat(texture.height)
-        return CGRect(x: CGFloat(slot.x) / width, y: CGFloat(slot.y) / height, width: CGFloat(slot.width) / width, height: CGFloat(slot.height) / height)
+        LoomGlassWaveLayout.slotRect(slot, textureWidth: texture.width, textureHeight: texture.height)
     }
 }
 

@@ -1,5 +1,4 @@
 import AppKit
-import QuartzCore
 
 public struct LoomRadialProgressProps: Equatable {
     public var kind: String

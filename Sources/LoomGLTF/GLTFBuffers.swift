@@ -276,9 +276,9 @@ final class GLTFStore {
     }
 
     static func isSafeRelative(_ uri: String) -> Bool {
-        guard !uri.isEmpty, uri.utf8.count <= 512, !uri.hasPrefix("/"), !uri.contains(":"), !uri.contains("\\") else { return false }
-        if uri.utf8.contains(where: { $0 < 32 || $0 == 127 }) { return false }
-        let decoded = uri.removingPercentEncoding ?? uri
+        guard uri.utf8.count <= 512, let decoded = uri.removingPercentEncoding else { return false }
+        guard !decoded.isEmpty, !decoded.hasPrefix("/"), !decoded.contains(":"), !decoded.contains("\\") else { return false }
+        if decoded.utf8.contains(where: { $0 < 32 || $0 == 127 }) { return false }
         return !decoded.split(separator: "/", omittingEmptySubsequences: false).contains { $0 == ".." || $0 == "." || $0.isEmpty }
     }
 

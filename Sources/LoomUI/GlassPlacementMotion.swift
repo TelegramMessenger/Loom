@@ -14,7 +14,7 @@ struct LoomGlassPlacementMotion {
     }
 
     static func isGeometryPath(_ path: String) -> Bool {
-        path == "position" || path.hasPrefix("position.") || path == "bounds" || path.hasPrefix("bounds.")
+        LoomGlassPlacementCurve.isGeometryPath(path)
     }
 
     static func geometry(_ animation: CAAnimation) -> CABasicAnimation? {
@@ -63,7 +63,7 @@ struct LoomGlassPlacementMotion {
         let innerStart = outer is CAAnimationGroup ? geometry.beginTime - geometry.timeOffset : 0
         start = now + (outerStart - outer.timeOffset + innerStart - localNow)
         if let spring = geometry as? CASpringAnimation {
-            duration = 2 * .pi * sqrt(Double(spring.mass / spring.stiffness))
+            duration = LoomGlassPlacementCurve.springDuration(mass: Double(spring.mass), stiffness: Double(spring.stiffness))
             timing = CAMediaTimingFunction(controlPoints: 0.5, 1.133, 1, 1)
         } else {
             duration = geometry.duration
@@ -85,27 +85,8 @@ struct LoomGlassPlacementMotion {
         timing.getControlPoint(at: 2, values: &b)
         let p1 = CGPoint(x: CGFloat(a[0]), y: CGFloat(a[1]))
         let p2 = CGPoint(x: CGFloat(b[0]), y: CGFloat(b[1]))
-        let end = CGPoint(x: 1, y: 1)
-        func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
-            CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-        }
-        func rightCurve(at t: CGFloat) -> (start: CGPoint, first: CGPoint, second: CGPoint) {
-            let left = mix(.zero, p1, t)
-            let middle = mix(p1, p2, t)
-            let right = mix(p2, end, t)
-            let first = mix(middle, right, t)
-            return (mix(mix(left, middle, t), first, t), first, right)
-        }
-        var low: CGFloat = 0, high: CGFloat = 1
-        for _ in 0..<24 {
-            let t = (low + high) / 2
-            if rightCurve(at: t).start.x < CGFloat(time) { low = t } else { high = t }
-        }
-        let (offset, c1, c2) = rightCurve(at: (low + high) / 2)
-        let x = 1 - offset.x, y = 1 - offset.y
-        guard x > 0, abs(y) > 0.000001 else { return timing }
-        return CAMediaTimingFunction(controlPoints: Float((c1.x - offset.x) / x), Float((c1.y - offset.y) / y),
-                                     Float((c2.x - offset.x) / x), Float((c2.y - offset.y) / y))
+        guard let next = LoomGlassPlacementCurve.remainingControlPoints(p1: p1, p2: p2, at: time) else { return timing }
+        return CAMediaTimingFunction(controlPoints: Float(next.c1.x), Float(next.c1.y), Float(next.c2.x), Float(next.c2.y))
     }
 }
 

@@ -14,12 +14,12 @@ final class DustTests: XCTestCase {
 
     private let size = CGSize(width: 300, height: 100), middle = CGPoint(x: 150, y: 50)
 
-    private func open(_ span: String, _ events: @escaping (String) -> Void) throws -> Screen {
+    private func open(_ span: String, parent: String = "", _ events: @escaping (String) -> Void) throws -> Screen {
         let source = """
         VStack {
             Text { \(span) }.font(size: 40).frame(width: 300, height: 100).textAlign(.center)
                 .onTextAction { emit("action", phase, id) }.onLink { emit("link", url) }
-        }
+        }\(parent)
         """
         let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
         screen.type.rects = { _, _, _ in [CGRect(x: 100, y: -50, width: 100, height: 101)] }
@@ -56,6 +56,66 @@ final class DustTests: XCTestCase {
         click(screen, middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
+        click(screen, middle)
+        XCTAssertEqual(events, ["action reveal spoiler", "link https://example.com"])
+    }
+
+    func testReleasingOverASpoilerDoesNotOpenTheLinkAboveIt() throws {
+        var events: [String] = []
+        let screen = try open("Span(\"Terms\").link(\"terms\"); Span(\"Hidden\").spoiler()") { events.append($0) }
+        screen.type.rects = { block, mark, _ in
+            let boundary = 50 - max(0, ((100 - block.size.height) / 2).rounded())
+            return [CGRect(x: 100, y: mark.spoiler ? boundary : boundary - 10, width: 100, height: 10)]
+        }
+        let above = CGPoint(x: 150, y: 49.5), below = CGPoint(x: 150, y: 50.5)
+        click(screen, above, to: below)
+        XCTAssertEqual(events, [])
+        click(screen, above)
+        click(screen, below)
+        XCTAssertEqual(events, ["link terms", "action reveal spoiler"])
+    }
+
+    func testAHoldOnAHiddenLinkDoesNotReachTheParent() throws {
+        var events: [String] = []
+        let screen = try open("Span(\"MMMM\").link(\"terms\").spoiler()", parent: ".onLongPress { emit(\"hold\") }") { events.append($0) }
+        XCTAssertEqual(screen.holdDelay(CGPoint(x: 50, y: 50)), 0.35)
+        XCTAssertNil(screen.holdDelay(middle))
+        screen.hold(middle)
+        XCTAssertEqual(events, [])
+        click(screen, middle)
+        XCTAssertEqual(events, ["action reveal spoiler"])
+    }
+
+    func testALinkConcealedDuringAPressNeedsANewClickToReveal() throws {
+        let source = """
+        state message = "[MMMM](https://example.com)"
+        VStack {
+            Text(message).markdown(.rich).font(size: 40).frame(width: 300, height: 100).textAlign(.center)
+                .onTextAction { emit("action", phase, id) }.onLink { emit("link", url) }
+        }
+        """
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        screen.type.rects = { _, _, _ in [CGRect(x: 100, y: -50, width: 100, height: 101)] }
+        var events: [String] = []
+        screen.emitted = { name, arguments in
+            events.append(([name] + arguments.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen, middle)
+        XCTAssertEqual(events, ["link https://example.com"])
+        events = []
+
+        screen.down(middle, button: 0, clicks: 1, modifiers: 0)
+        screen.change(0) { $0.set("message", .string("||[MMMM](https://example.com)||")) }
+        screen.frame(size, scale: 1, time: 1)
+        screen.up(middle, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, [])
+        events = []
+
+        click(screen, middle)
+        XCTAssertEqual(events, ["action reveal spoiler"])
+        screen.frame(size, scale: 1, time: 2)
         click(screen, middle)
         XCTAssertEqual(events, ["action reveal spoiler", "link https://example.com"])
     }

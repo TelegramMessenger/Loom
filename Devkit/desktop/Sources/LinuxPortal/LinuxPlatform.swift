@@ -13,6 +13,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let screens: PlatformScreens
     public let input: PlatformInput
     public let mediaControls: PlatformMediaControls
+    public let location: PlatformLocation
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var pasteboard: PlatformPasteboard { base.pasteboard }
     public var cursor: PlatformCursor { base.cursor }
@@ -22,7 +23,6 @@ public final class LinuxPlatform: PlatformServicing {
     public var application: PlatformApplication { base.application }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
-    public var location: PlatformLocation { base.location }
     public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
@@ -31,10 +31,11 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil) {
         base = Platform.current
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace) } ?? base.workspace
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
+        location = portal.map { PortalLocation(bus: $0) } ?? base.location
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input) { idle.current }

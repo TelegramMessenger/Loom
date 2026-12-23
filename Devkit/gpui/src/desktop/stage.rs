@@ -154,9 +154,20 @@ fn two(angle: f32, a: Stop, b: Stop) -> Background {
     linear_gradient(angle, linear_color_stop(a.1, a.0), linear_color_stop(b.1, b.0))
 }
 
-fn layers(bounds: Option<Bounds<Pixels>>, angle: f32, stops: &[Stop]) -> Vec<(Option<Bounds<Pixels>>, Stop, Stop)> {
+fn layers(
+    quad: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+    angle: f32,
+    stops: &[Stop],
+) -> Vec<(Option<Bounds<Pixels>>, Stop, Stop)> {
     let many = stops.len() > 2;
-    if many && let Some(bounds) = bounds.filter(|b| strip(*b, angle, 0., 1.).is_some()) {
+    let opaque = many && stops.iter().all(|stop| stop.1.a >= 1.);
+    let angle_from_x_axis = angle % 360. - 90.;
+    let axis_aligned = angle_from_x_axis % 90. == 0.;
+    if many
+        && let Some((bounds, radii)) = quad
+        && (axis_aligned || !opaque || radii != Corners::default())
+        && strip(bounds, angle, 0., 1.).is_some()
+    {
         let last = stops.len() - 2;
         let pairs = stops.windows(2).enumerate();
         return pairs
@@ -167,7 +178,7 @@ fn layers(bounds: Option<Bounds<Pixels>>, angle: f32, stops: &[Stop]) -> Vec<(Op
             })
             .collect();
     }
-    if many && stops.iter().all(|stop| stop.1.a >= 1.) {
+    if opaque {
         let pairs = stops.windows(2).enumerate();
         return pairs
             .map(|(i, pair)| {
@@ -180,11 +191,16 @@ fn layers(bounds: Option<Bounds<Pixels>>, angle: f32, stops: &[Stop]) -> Vec<(Op
 }
 
 impl Fill {
-    fn paint(&self, window: &mut Window, bounds: Option<Bounds<Pixels>>, draw: impl Fn(&mut Window, Background, bool)) {
+    fn paint(
+        &self,
+        window: &mut Window,
+        quad: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+        draw: impl Fn(&mut Window, Background, bool),
+    ) {
         match self {
             Fill::Solid(color) => draw(window, (*color).into(), true),
             Fill::Gradient(angle, stops) => {
-                let layers = layers(bounds, *angle, stops);
+                let layers = layers(quad, *angle, stops);
                 let count = layers.len();
                 for (i, (mask, from, to)) in layers.into_iter().enumerate() {
                     let background = two(*angle, from, to);
@@ -248,10 +264,21 @@ impl Shape {
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
-                fill.paint(window, Some(*bounds), |window, background, bordered| {
-                    let edges = if bordered { *edges } else { Edges::default() };
-                    window.paint_quad(quad(*bounds, radii, background, edges, *border, BorderStyle::Solid));
-                });
+                fill.paint(
+                    window,
+                    Some((*bounds, radii)),
+                    |window, background, bordered| {
+                        let edges = if bordered { *edges } else { Edges::default() };
+                        window.paint_quad(quad(
+                            *bounds,
+                            radii,
+                            background,
+                            edges,
+                            *border,
+                            BorderStyle::Solid,
+                        ));
+                    },
+                );
             }
             Shape::Shadow(bounds, radii, shadow) => {
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
@@ -584,10 +611,53 @@ mod tests {
             .zip([0., 0.5, 1.])
             .map(|(color, at)| (at, rgba(color).into()))
             .collect();
-        for bounds in [Some(rect(0., 0., 200., 200.)), None] {
-            let painted = layers(bounds, 135., &stops);
+        for (quad, angle) in [
+            (
+                Some((rect(0., 0., 200., 200.), Corners::all(px(20.)))),
+                135.,
+            ),
+            (None, 135.),
+            (Some((rect(0., 0., 1000., 10.), Corners::default())), -0.49),
+            (Some((rect(0., 0., 10., 1000.), Corners::default())), 89.51),
+        ] {
+            let painted = layers(quad, angle, &stops);
             let clear = Hsla { a: 0., ..stops[2].1 };
-            assert_eq!(painted, [(None, stops[0], stops[1]), (None, (0.5, clear), stops[2])]);
+            assert_eq!(
+                painted,
+                [(None, stops[0], stops[1]), (None, (0.5, clear), stops[2])],
+                "angle {angle}"
+            );
         }
+    }
+
+    #[test]
+    fn axis_aligned_rounded_and_translucent_gradients_keep_their_masks() {
+        let bounds = rect(0., 0., 1000., 10.);
+        let stops = [
+            (0., rgba(0xff0000ff).into()),
+            (0.5, rgba(0xffff00ff).into()),
+            (1., rgba(0x0000ffff).into()),
+        ];
+        let mut translucent = stops;
+        translucent[1].1 = rgba(0xffff0080).into();
+        for (angle, radii, stops) in [
+            (0., Corners::default(), stops),
+            (-4.2632564e-14, Corners::default(), stops),
+            (-0.49, Corners::default(), translucent),
+            (-0.49, corners(5., 0., 0., 0.), stops),
+        ] {
+            assert_eq!(
+                layers(Some((bounds, radii)), angle, &stops),
+                [
+                    (Some(rect(0., 5., 1000., 5.)), stops[0], stops[1]),
+                    (Some(rect(0., 0., 1000., 5.)), stops[1], stops[2]),
+                ],
+                "angle {angle}, radii {radii:?}"
+            );
+        }
+        assert_eq!(
+            layers(Some((bounds, Corners::default())), -0.49, &stops[..2]),
+            [(None, stops[0], stops[1])]
+        );
     }
 }

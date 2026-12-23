@@ -356,7 +356,7 @@ public final class LoomImagePipeline: LoomImageSource {
     }
 }
 
-public enum LoomImageTransform {
+extension LoomImageTransform {
     public static func undoOrientation(_ orientation: CGImagePropertyOrientation, of image: CGImage) -> CGImage? {
         let transform = CIImage(cgImage: image).orientationTransform(for: orientation).inverted()
         let source = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -416,75 +416,13 @@ public enum LoomImageTransform {
         return addCorners(output.context, scale: scale, options: options)
     }
 
-    public static func slice(_ mode: String) -> NSEdgeInsets? {
-        guard mode.hasPrefix("slice") else { return nil }
-        return insets(mode.dropFirst(5))
-    }
-
-    public static func nine(_ mode: String) -> NSEdgeInsets? {
-        guard mode.hasPrefix("nine") else { return nil }
-        return insets(mode.dropFirst(4))
-    }
-
-    static func insets(_ args: Substring) -> NSEdgeInsets {
-        let v = args.split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }.map { CGFloat(max(0, $0)) }
-        switch v.count {
-        case 1: return NSEdgeInsets(top: v[0], left: v[0], bottom: v[0], right: v[0])
-        case 2: return NSEdgeInsets(top: v[0], left: v[1], bottom: v[0], right: v[1])
-        case 4: return NSEdgeInsets(top: v[0], left: v[1], bottom: v[2], right: v[3])
-        default: return NSEdgeInsets()
-        }
-    }
-
-    public static func contentsCenter(_ insets: NSEdgeInsets, imageSize: CGSize) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
-        var r = CGRect(x: 0, y: 0, width: 1, height: 1)
-        if insets.left > 0 || insets.right > 0 {
-            r.origin.x = (insets.left + 0.49) / imageSize.width
-            r.size.width = (imageSize.width - (insets.left + insets.right + 1) + 0.02) / imageSize.width
-        }
-        if insets.top > 0 || insets.bottom > 0 {
-            r.origin.y = (insets.top + 0.49) / imageSize.height
-            r.size.height = (imageSize.height - (insets.top + insets.bottom + 1) + 0.02) / imageSize.height
-        }
-        return r
-    }
-
     public static func drawSlice(_ img: CGImage, in ctx: CGContext, bounds: CGRect, insets: NSEdgeInsets, scale: CGFloat) {
-        let iw = CGFloat(img.width) / scale, ih = CGFloat(img.height) / scale
-        let l = min(insets.left, iw), r = min(insets.right, iw - l), t = min(insets.top, ih), b = min(insets.bottom, ih - t)
-        let sx = [0, l, iw - r, iw], sy = [0, t, ih - b, ih]
-        let dx = [bounds.minX, bounds.minX + l, bounds.maxX - r, bounds.maxX], dyTop = [0, t, bounds.height - b, bounds.height]
-        for row in 0..<3 {
-            for col in 0..<3 {
-                let sw = sx[col + 1] - sx[col], sh = sy[row + 1] - sy[row]
-                let dw = dx[col + 1] - dx[col], dh = dyTop[row + 1] - dyTop[row]
-                guard sw > 0, sh > 0, dw > 0, dh > 0 else { continue }
-                let kx = dw / sw, ky = dh / sh
-                let dest = CGRect(x: dx[col], y: bounds.maxY - dyTop[row + 1], width: dw, height: dh)
-                ctx.saveGState()
-                ctx.clip(to: dest)
-                ctx.draw(img, in: CGRect(x: dest.minX - sx[col] * kx, y: dest.maxY + sy[row] * ky - ih * ky, width: iw * kx, height: ih * ky))
-                ctx.restoreGState()
-            }
-        }
-    }
-
-    public static func drawRect(_ imageSize: CGSize, in bounds: CGRect, mode: String) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
-        switch mode {
-        case "stretch", "resize":
-            return bounds
-        case "center":
-            return CGRect(x: bounds.midX - imageSize.width / 2, y: bounds.midY - imageSize.height / 2, width: imageSize.width, height: imageSize.height)
-        case "fit", "aspect":
-            let k = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
-            let w = imageSize.width * k, h = imageSize.height * k
-            return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
-        default:
-            let k = max(bounds.width / imageSize.width, bounds.height / imageSize.height)
-            let w = imageSize.width * k, h = imageSize.height * k
-            return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+        let size = CGSize(width: CGFloat(img.width) / scale, height: CGFloat(img.height) / scale)
+        forEachSlice(size, in: bounds, insets: insets) { clip, image in
+            ctx.saveGState()
+            ctx.clip(to: clip)
+            ctx.draw(img, in: image)
+            ctx.restoreGState()
         }
     }
 

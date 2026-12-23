@@ -103,6 +103,12 @@ final class MetalGlassPathSDFTests: XCTestCase {
         XCTAssertEqual(MetalGlassPathSDF.halves([0.5, 1]), [0x00, 0x38, 0x00, 0x3c])
     }
 
+    func testHalfBitsEncodesNaNWithoutTrapping() {
+        XCTAssertEqual(MetalGlassPathSDF.halfBits(.nan), 0x7e00)
+        XCTAssertEqual(MetalGlassPathSDF.halfBits(-.nan), 0x7e00)
+        XCTAssertEqual(MetalGlassPathSDF.halves([.nan]), [0x00, 0x7e])
+    }
+
     func testContentOffscreenIsTheGlassAtA23PixelInsetRoundedUpTo64() {
         XCTAssertEqual(MetalGlassForeground.contentOffscreen(glassPixels: [200, 150, 400, 300]), [177, 127, 448, 384])
         XCTAssertEqual(MetalGlassForeground.contentOffscreen(glassPixels: [0, 0, 240, 200]), [-23, -23, 320, 256])

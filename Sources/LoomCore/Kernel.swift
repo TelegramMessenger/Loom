@@ -107,7 +107,7 @@ enum KOp: UInt8 {
     case elemColS, cltF, cleF, cgtF, cgeF
     case mulAddL, mulAddR, mulSubL, mulSubR, subMulL, subMulR, addMulL, addMulR, mulMulL, mulMulR, smov2, smovJ
     case takeList, putList, recInto, elemSet, stRec
-    case charge, deopt, ret
+    case stMark, stDiff, stAdd, costV, charge, deopt, ret
 }
 
 struct KI {
@@ -436,6 +436,10 @@ final class Kernel {
             case .binV: ok = V(i.d) && O(i.a) && O(i.b) && BinaryOp(rawValue: UInt8(truncatingIfNeeded: i.c)) != nil && i.c >= 0 && i.c <= 255
             case .binVS: ok = S(i.d) && O(i.a) && O(i.b) && BinaryOp(rawValue: UInt8(truncatingIfNeeded: i.c)) != nil && i.c >= 0 && i.c <= 255
             case .callV: ok = V(i.d) && OL(i.a, i.b) && i.c >= 0 && i.c <= 255 && Builtin(rawValue: UInt8(truncatingIfNeeded: i.c)) != nil && i.e >= 0 && Int(i.e) <= memos
+            case .stMark: ok = S(i.d)
+            case .stDiff: ok = S(i.d) && S(i.a)
+            case .stAdd: ok = S(i.a)
+            case .costV: ok = OL(i.a, i.b) && i.c >= 0 && i.c <= 255 && Builtin(rawValue: UInt8(truncatingIfNeeded: i.c)) != nil
             case .hostV, .concat, .mkList: ok = V(i.d) && OL(i.a, i.b)
             case .applyV: ok = V(i.d) && OL(i.a, i.b) && i.c >= 0
             case .mkRecord: ok = V(i.d) && OL(i.a, i.b) && H(i.c, i.b)
@@ -1118,6 +1122,25 @@ final class Kernel {
             st += VM.cost(fn, args)
             if st > VM.stepLimit { return false }
             v[d] = VM.call(fn, args, f.env)
+        case .stMark:
+            s[d] = .int(st)
+        case .stDiff:
+            s[d] = .int(st - s[Int(i.a)].i)
+        case .stAdd:
+            st += s[Int(i.a)].i
+            if st > VM.stepLimit { return false }
+        case .costV:
+            guard let fn = Builtin(rawValue: UInt8(truncatingIfNeeded: i.c)) else { return false }
+            let n = Int(i.b)
+            let start = Int(i.a)
+            f.args.removeAll(keepingCapacity: true)
+            var j = start
+            while j < start + n {
+                f.args.append(KArr.operand(f.operands[j], s, v))
+                j += 1
+            }
+            st += VM.cost(fn, ValueBuffer(f.args))
+            if st > VM.stepLimit { return false }
         case .hostV:
             let n = Int(i.b)
             let start = Int(i.a)

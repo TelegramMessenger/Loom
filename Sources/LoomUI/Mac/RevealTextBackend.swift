@@ -1,5 +1,5 @@
 import AppKit
-import CoreText
+import LoomCore
 
 final class LoomRevealMask: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
@@ -19,16 +19,11 @@ final class LoomRevealMask: CAShapeLayer {
 extension TextBox: RevealTextBackend {
     var revealLineCount: Int { lines.count }
     func revealLine(_ i: Int) -> RevealTextLine {
-        var descent: CGFloat = 0, leading: CGFloat = 0
-        CTLineGetTypographicBounds(lines[i], nil, &descent, &leading)
-        return RevealTextLine(range: lineRange(i), origin: origins[i], descent: descent, leading: leading)
+        lines[i].revealLine(origin: origins[i])
     }
 
     func revealWidth(_ i: Int, shown: NSRange) -> (x: CGFloat, width: RevealTextWidth) {
-        if TextSystem.attributedLineContainsRightToLeftRuns(lines[i]) {
-            return (origins[i].x, .spans(runSpans(shown, in: lines[i])))
-        }
-        return (origins[i].x, .advance(CTLineGetOffsetForStringIndex(lines[i], NSMaxRange(shown), nil)))
+        (origins[i].x, lines[i].revealWidth(shown: shown, skipsTokens: truncationSource != nil))
     }
 
     func makeRevealPath() -> CGMutablePath { CGMutablePath() }

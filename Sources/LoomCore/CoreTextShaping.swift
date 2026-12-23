@@ -2,6 +2,9 @@
 import CoreText
 import Foundation
 
+public typealias LoomShapedLine = CTLine
+public typealias LoomLineTruncation = CTLineTruncationType
+
 extension CTLine: LoomLineGeometry {
     private var runs: [CTRun] { CTLineGetGlyphRuns(self) as! [CTRun] }
 

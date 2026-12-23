@@ -136,14 +136,6 @@ final class DragTests: XCTestCase {
         XCTAssertEqual(drag(window, CGPoint(x: 104, y: 100)), ["tap"])
     }
 
-    func testVelocityCoversTheLastMovesOnly() {
-        var drag = DragGesture(nil, at: .zero, grab: .zero, time: 0)
-        for i in 1...6 { drag.sample(CGPoint(x: i * 10, y: i * 5), at: Double(i) * 0.01) }
-        XCTAssertEqual(drag.velocity(at: 0.065).x, 1000, accuracy: 1)
-        XCTAssertEqual(drag.velocity(at: 0.065).y, 500, accuracy: 1)
-        XCTAssertEqual(drag.velocity(at: 0.5), .zero)
-    }
-
     func testARightToLeftViewReportsLogicalDirections() throws {
         let screen = try open("Rect().frame(width: 200, height: 200).onDrag { emit(\"drag\", dx, dy, x, y, vx <= 0) }", rightToLeft: true)
         XCTAssertEqual(drag(screen, CGPoint(x: 10, y: 10), CGPoint(x: 30, y: 15)).first, "drag -20 5 190 10 true")

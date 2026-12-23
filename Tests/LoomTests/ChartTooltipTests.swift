@@ -131,4 +131,37 @@ final class ChartTooltipTests: XCTestCase {
         XCTAssertEqual(ChartTooltipLayout.originX(anchor: 90, width: 100, containerWidth: 180), 80)
         XCTAssertEqual(ChartTooltipLayout.originX(anchor: 10, width: 100, containerWidth: 60), 0)
     }
+
+    func testPercentSharesPreserveHalfUpRoundingForNormalSums() throws {
+        let normal = ChartData(x: [1], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [3]),
+            ChartSeries(id: "b", name: "B", color: nil, darkColor: nil, values: [5]),
+        ])
+        let normalTip = try XCTUnwrap(ChartTooltip(data: normal, type: .percent, options: options(), visible: [true, true], zoomed: false, index: 0))
+        XCTAssertEqual(normalTip.rows.map(\.share), ["38%", "63%"])
+    }
+
+    func testTooltipHandlesExtremePercentSharesNonFiniteValuesAndShortSeries() throws {
+        let large = ChartData(x: [1], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [1e308]),
+            ChartSeries(id: "b", name: "B", color: nil, darkColor: nil, values: [1e308]),
+        ])
+        let largeTip = try XCTUnwrap(ChartTooltip(data: large, type: .percent, options: options(), visible: [true, true], zoomed: false, index: 0))
+        XCTAssertEqual(largeTip.rows.map(\.share), ["50%", "50%"])
+
+        let nonFinite = ChartData(x: [1], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [.infinity]),
+            ChartSeries(id: "b", name: "B", color: nil, darkColor: nil, values: [10]),
+        ])
+        let nonFiniteTip = try XCTUnwrap(ChartTooltip(data: nonFinite, type: .percent, options: options(), visible: [true, true], zoomed: false, index: 0))
+        XCTAssertEqual(nonFiniteTip.rows.map(\.share), ["0%", "100%"])
+
+        let short = ChartData(x: [1, 2], series: [
+            ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [10]),
+        ])
+        let shortTip = try XCTUnwrap(ChartTooltip(data: short, type: .line, options: options(), visible: [true], zoomed: false, index: 1))
+        XCTAssertEqual(shortTip.rows.map(\.value), ["0"])
+        let shortCurrency = try XCTUnwrap(ChartTooltip(data: short, type: .bars, options: options(["currency": .string("TON")]), visible: [true], zoomed: false, index: 1))
+        XCTAssertEqual(shortCurrency.rows.map(\.value), ["0"])
+    }
 }

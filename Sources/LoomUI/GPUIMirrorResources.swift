@@ -47,6 +47,7 @@ final class GPUIMirrorResources {
         var animates = false
         var looped = false
         var pixels: Data?
+        var preparedAs: Key?
         weak var waveform: CALayer?
         var draws: Int?
 
@@ -371,6 +372,7 @@ final class GPUIMirrorResources {
         }
         if let conversion = prepared.removeValue(forKey: key) {
             let entry = conversion.entry
+            entry.preparedAs = nil
             entry.lastFrame = frame
             images[key] = entry
             conversions.append(conversion)
@@ -385,13 +387,21 @@ final class GPUIMirrorResources {
         return entry
     }
 
-    func prepare(_ image: CGImage) {
+    @discardableResult
+    func prepare(_ image: CGImage, replacing old: GPUIResource? = nil) -> GPUIResource? {
         let key = Key.of(image)
-        guard image.width * image.height <= asynchronousPixels, known(key, image) == nil, prepared[key] == nil, let entry = makeEntry(image, as: key) else { return }
+        if let conversion = prepared[key] { return conversion.entry.resource }
+        if let entry = old.flatMap(installed), let last = entry.preparedAs {
+            prepared[last] = nil
+            remove(entry)
+        }
+        guard image.width * image.height <= asynchronousPixels, known(key, image) == nil, let entry = makeEntry(image, as: key) else { return nil }
+        entry.preparedAs = key
         let conversion = Conversion(entry: entry, image: image)
         prepared[key] = conversion
         ahead.add(conversion)
         if ahead.isFull { startAhead() }
+        return entry.resource
     }
 
     private func startAhead() {

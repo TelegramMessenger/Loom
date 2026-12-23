@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 
 extension LoomCoreTextBackend {
@@ -6,9 +6,9 @@ extension LoomCoreTextBackend {
         public struct Quote {
             public let range: NSRange
             public let style: LoomQuote
-            public let main: CGColor
-            public let secondary: CGColor?
-            public let tertiary: CGColor?
+            public let main: LoomColor
+            public let secondary: LoomColor?
+            public let tertiary: LoomColor?
             public let header: LabelLayout?
         }
 
@@ -33,7 +33,7 @@ extension LoomCoreTextBackend {
         }
     }
 
-    public static func quotedParagraph(_ spans: LoomParsedSpans, font: LoomFont, ink: CGColor, faces: NativeFaces, headerFont: LoomFont) -> QuotedParagraph? {
+    public static func quotedParagraph(_ spans: LoomParsedSpans, font: LoomFont, ink: LoomColor, faces: NativeFaces, headerFont: LoomFont) -> QuotedParagraph? {
         let rich = spans.rich
         var stripped = rich
         stripped.runs = rich.runs.map { run in

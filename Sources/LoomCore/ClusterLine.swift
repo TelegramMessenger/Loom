@@ -369,6 +369,9 @@ public struct LoomClusterText {
 }
 
 #if !(canImport(AppKit) && canImport(CoreText))
+public typealias LoomShapedLine = LoomClusterLine
+public typealias LoomLineTruncation = LoomTextTruncation
+
 extension LoomClusterBreaker: LoomLineBreaking {
     public func truncated(_ line: LoomClusterLine, maxWidth: CGFloat, reserve: CGFloat, truncation: LoomTextTruncation,
                           token: () -> LoomClusterLine) -> (line: LoomClusterLine, truncated: Bool) {

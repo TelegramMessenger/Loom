@@ -185,6 +185,7 @@ public enum MetalGlassPathSDF {
     }
 
     public static func halfBits(_ x: Float) -> UInt16 {
+        if x.isNaN { return 0x7e00 }
         let r = MetalGlassHalf.round(x)
         if r == 0 { return r.sign == .minus ? 0x8000 : 0 }
         if r.isInfinite { return r < 0 ? 0xfc00 : 0x7c00 }

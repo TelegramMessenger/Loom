@@ -1,12 +1,6 @@
 import AppKit
 import LoomCore
 
-extension CGRect {
-    func inset(by p: Insets) -> CGRect {
-        CGRect(x: minX + p.leading, y: minY + p.top, width: max(0, width - p.horizontal), height: max(0, height - p.vertical))
-    }
-}
-
 struct ThemeBits: OptionSet {
     let rawValue: UInt16
     static let base = ThemeBits(rawValue: 1 << 0)
@@ -142,7 +136,7 @@ final class Renderer {
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
     let revivableLayers = NSHashTable<CALayer>.weakObjects()
-    var gradientSpaces = LoomGradientSpaces()
+    let gradientSpaces = LoomGradientSpaces<LoomGradientLayer>()
 
     func reviveAnimations() {
         for layer in revivableLayers.allObjects {

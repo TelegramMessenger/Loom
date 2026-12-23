@@ -58,10 +58,10 @@ final class GPUIMirrorOverflowCacheTests: XCTestCase {
         record()
         XCTAssertEqual(sink.images.map(\.rect), [CGRect(x: -70, y: 0, width: 80, height: 40)])
 
-        layer.contents = try image(60, 60)
+        layer.contents = try image(100, 60)
         record()
         XCTAssertGreaterThan(mirror.statistics.overflowMisses, 0)
-        XCTAssertFalse(sink.images.isEmpty)
+        XCTAssertEqual(sink.images.map(\.rect), [CGRect(x: -80, y: -10, width: 100, height: 60)])
 
         layer.bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
         record()
@@ -109,7 +109,8 @@ final class GPUIMirrorOverflowCacheTests: XCTestCase {
         root.sublayerTransform = CATransform3DMakeTranslation(1, 0, 0)
         record()
         XCTAssertEqual(sink.items, [])
-        XCTAssertGreaterThan(mirror.statistics.overflowHits, 0)
+        XCTAssertEqual(mirror.statistics.reused, 1)
+        XCTAssertEqual(mirror.statistics.overflowHits, 0)
         XCTAssertEqual(mirror.statistics.overflowMisses, 0)
     }
 }

@@ -576,7 +576,7 @@ extension VM {
                 maxFractionDigits = option.asInt.map { max(0, min($0, 12)) }
             }
             let number: NSNumber
-            if case let .int(integer) = input { number = NSNumber(value: integer) } else { number = NSNumber(value: value) }
+            if case let .int(integer) = input { number = LoomFormatters.exactNumber(Int64(integer)) } else { number = NSNumber(value: value) }
             return LoomFormatters.formatNumber(number, locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits).map(string) ?? .null
         case .formatDate:
             guard value.magnitude <= 253_402_300_799,
@@ -740,6 +740,13 @@ enum LoomFormatters {
         static var fileSizeCache = BoundedCache<Locale, MeasurementFormatter>()
     }
     #endif
+
+    static func exactNumber(_ value: Int64) -> NSNumber {
+        #if canImport(Darwin)
+        if value.magnitude > 1 << 53 { return NSDecimalNumber(value: value) }
+        #endif
+        return NSNumber(value: value)
+    }
 
     static func formatNumber(_ number: NSNumber, locale: Locale, currencyCode: String?, maxFractionDigits: Int?) -> String? {
         let key = NumberKey(locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits)

@@ -191,7 +191,7 @@ public struct LoomVoiceBlobLevel {
     }
 
     public func current(at now: Double) -> CGFloat {
-        let k = pow(Self.decay, CGFloat(max(0, now - since)) * 60)
+        let k = pow(Self.decay, CGFloat(max(0, now - since) * 60))
         return value * k + target * (1 - k)
     }
 

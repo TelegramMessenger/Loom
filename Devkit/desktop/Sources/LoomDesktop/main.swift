@@ -14,6 +14,7 @@ extension Desktop {
     static var home: Screen?
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
     static var displays: PlatformObservation?
+    static var network: PlatformObservation?
     #endif
 
     static func start(_ options: Options) throws -> Screen {
@@ -61,6 +62,9 @@ do {
         }
         Log.warn("displays: " + describe())
         Desktop.displays = Platform.current.screens.observeParameters { Log.warn("displays changed: " + describe()) }
+        #if os(Windows)
+        Desktop.network = Platform.current.network.observePath(on: .main) { Log.warn("network: connected \($0.isConnected), metered \($0.isMetered)") }
+        #endif
     }
     #endif
     #if os(Windows) && LOOM_PLATFORM_SERVICES

@@ -2695,7 +2695,7 @@ final class ImageLayer: LoomLayer {
         }
     }
 
-    static func clips(_ mode: String) -> Bool { mode == "center" || mode == "fill" || mode == "aspectFill" }
+    static func clips(_ mode: String) -> Bool { LoomImageTransform.clips(mode) }
 
     static func options(_ e: Element) -> LoomImageOptions {
         let s = e.style

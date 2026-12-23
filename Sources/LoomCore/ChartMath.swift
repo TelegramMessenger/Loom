@@ -214,8 +214,7 @@ public enum ChartMath {
         }
 
         for i in lo..<hi {
-            let offset = (x[i] - lowerX) * scale
-            let next = offset < 0 ? -1 : (offset >= Double(columns) ? columns : Int(offset))
+            let next = pixelColumn(x[i], lowerX: lowerX, scale: scale, columns: columns)
             let value = y[i]
             if next != column {
                 if column != -2 { appendExtrema() }
@@ -284,6 +283,7 @@ public enum ChartMath {
 
     @inline(__always) private static func pixelColumn(_ x: Double, lowerX: Double, scale: Double, columns: Int) -> Int {
         let offset = (x - lowerX) * scale
+        guard !offset.isNaN else { return -1 }
         return offset < 0 ? -1 : (offset >= Double(columns) ? columns : Int(offset))
     }
 
@@ -960,47 +960,60 @@ public enum ChartMath {
         }
         guard window.lowerBound < window.upperBound else { return [] }
         let w = weights ?? data.series.indices.map { i in (i < visible.count ? visible[i] : true) ? 1.0 : 0.0 }
-        var sums = [Double](repeating: 0, count: data.series.count)
-        var grandTotal = 0.0
-        for si in data.series.indices {
-            let weight = si < w.count ? w[si] : 1
-            guard weight > 0.001 else { continue }
-            var total = 0.0
-            let vals = data.series[si].values
-            let size = ChartSeries.blockSize
-            var i = window.lowerBound
-            if window.count >= size * 2 && !data.series[si].blockMaxs.isEmpty {
-                let maxima = data.series[si].blockMaxs
-                while i < window.upperBound {
+        var peakValue = 0.0
+        var peakWeight = 0.0
+        func accumulate(valueDivisor: Double, weightDivisor: Double) -> (sums: [Double], total: Double) {
+            var sums = [Double](repeating: 0, count: data.series.count)
+            var grandTotal = 0.0
+            for si in data.series.indices {
+                let weight = si < w.count ? w[si] : 1
+                guard weight.isFinite, weight > 0.001 else { continue }
+                let series = data.series[si]
+                let upper = Swift.min(window.upperBound, series.values.count)
+                let size = ChartSeries.blockSize
+                let useBlocks = upper - window.lowerBound >= size * 2 && !series.blockMaxs.isEmpty
+                var i = window.lowerBound
+                var total = 0.0
+                var factor = weight / weightDivisor
+                var multiplier = 1.0
+                while i < upper {
                     let block = i / size
-                    let end = Swift.min(window.upperBound, (block + 1) * size)
-                    if maxima[block] <= 0 {
+                    let end = useBlocks ? Swift.min(upper, (block + 1) * size) : upper
+                    if useBlocks && series.blockMaxs[block] <= 0 {
                         i = end
                         continue
                     }
                     while i < end {
-                        let v = vals[i]
-                        if v > 0 { total += v }
+                        let v = series.values[i]
                         i += 1
+                        guard v.isFinite, v > 0 else { continue }
+                        peakValue = Swift.max(peakValue, v)
+                        let term = v / valueDivisor
+                        let next = total + term * multiplier
+                        if !next.isFinite && factor < 1 {
+                            multiplier = factor
+                            factor = 1
+                            total = total * multiplier + term * multiplier
+                        } else {
+                            total = next
+                        }
                     }
                 }
-            } else {
-                while i < window.upperBound {
-                    let v = vals[i]
-                    if v > 0 { total += v }
-                    i += 1
-                }
+                if total > 0 { peakWeight = Swift.max(peakWeight, weight) }
+                sums[si] = total * factor
+                grandTotal += sums[si]
             }
-            let weighted = total * weight
-            sums[si] = weighted
-            grandTotal += weighted
+            return (sums, grandTotal)
         }
+        let raw = accumulate(valueDivisor: 1, weightDivisor: 1)
+        let sums = raw.sums
+        let (shareSums, grandTotal) = raw.total.isFinite ? raw : accumulate(valueDivisor: peakValue, weightDivisor: peakWeight)
         guard grandTotal > 0 else { return [] }
         var slices: [ChartPieSlice] = []
         slices.reserveCapacity(data.series.count)
         var angle = Double.pi / 3
-        for si in data.series.indices where sums[si] > 0 {
-            let frac = sums[si] / grandTotal
+        for si in data.series.indices where shareSums[si] > 0 {
+            let frac = shareSums[si] / grandTotal
             let sweep = frac * Double.pi * 2.0
             let pct = Int((frac * 100.0).rounded())
             slices.append(ChartPieSlice(

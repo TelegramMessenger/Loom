@@ -2878,3 +2878,218 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         Self.compileQueue.async(execute: work)
     }
 }
+
+final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
+    private let panel: NSPanel
+    private let effect = NSVisualEffectView()
+    private let searchIcon = NSImageView()
+    private let searchField = NSTextField()
+    private let hintBadge = NSTextField(labelWithString: "ESC")
+    private let divider = NSView()
+    private let listHost: LoomChromeHostView
+    private var palette = EditorPaletteState()
+    var filtered: [EditorPaletteEntry] { palette.filtered }
+    var selectedIndex: Int { palette.selectedIndex }
+    private var onPick: ((EditorPaletteEntry) -> Void)?
+    private var clickMonitor: Any?
+
+    var isVisible: Bool { panel.isVisible }
+    var query: String { searchField.stringValue }
+
+    override init() {
+        panel = PaletteWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 390), styleMask: [.borderless], backing: .buffered, defer: true)
+        listHost = LoomChromeHostView(source: EditorChromeDocuments.paletteList, frame: NSRect(x: 0, y: 0, width: 540, height: 340))
+        super.init()
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hasShadow = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hidesOnDeactivate = true
+
+        if #available(macOS 10.14, *) {
+            effect.material = .hudWindow
+        } else {
+            effect.material = .dark
+        }
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 12
+        effect.layer?.masksToBounds = true
+        effect.layer?.borderWidth = 1
+        effect.layer?.borderColor = NSColor.loomSeparator.withAlphaComponent(0.75).cgColor
+
+        if let sym = EditorDesign.symbolImage("magnifyingglass", pointSize: 14, weight: .medium) {
+            searchIcon.image = sym
+            if #available(macOS 10.14, *) { searchIcon.contentTintColor = .secondaryLabelColor }
+        }
+        searchField.isBordered = false
+        searchField.drawsBackground = false
+        searchField.focusRingType = .none
+        searchField.font = NSFont.systemFont(ofSize: 14, weight: .regular)
+        searchField.textColor = .labelColor
+        searchField.delegate = self
+        searchField.setAccessibilityIdentifier("palette.search")
+
+        hintBadge.font = (LoomFont.loomMonospaced(ofSize: 9.5, weight: .semibold) as NSFont)
+        hintBadge.textColor = .tertiaryLabelColor
+
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.loomSeparator.cgColor
+
+        listHost.onEmit = { [weak self] name, args in
+            guard let self, name == "pick", let first = args.first else { return }
+            let idx: Int?
+            if case let .int(v) = first { idx = v }
+            else if case let .double(v) = first { idx = Int(v) }
+            else { idx = nil }
+            if let idx, self.palette.select(idx) {
+                self.confirmSelection()
+            }
+        }
+
+        for v in [searchIcon, searchField, hintBadge, divider, listHost] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            effect.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            searchIcon.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
+            searchIcon.topAnchor.constraint(equalTo: effect.topAnchor, constant: 14),
+            searchIcon.widthAnchor.constraint(equalToConstant: 16),
+            searchIcon.heightAnchor.constraint(equalToConstant: 16),
+            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 8),
+            searchField.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
+            hintBadge.leadingAnchor.constraint(equalTo: searchField.trailingAnchor, constant: 8),
+            hintBadge.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -14),
+            hintBadge.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
+            divider.topAnchor.constraint(equalTo: effect.topAnchor, constant: 44),
+            divider.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+            listHost.topAnchor.constraint(equalTo: divider.bottomAnchor),
+            listHost.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            listHost.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            listHost.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+        ])
+        panel.contentView = effect
+    }
+
+    deinit {
+        hide()
+    }
+
+    func show(placeholder: String, emptyTitle: String, entries: [EditorPaletteEntry], parent: NSWindow, onPick: @escaping (EditorPaletteEntry) -> Void) {
+        palette.setEntries(entries)
+        self.onPick = onPick
+        searchField.placeholderString = placeholder
+        searchField.stringValue = ""
+        listHost.set("emptyTitle", .string(emptyTitle))
+        listHost.set("emptyHint", .string("Type to filter by name, section, or shortcut."))
+        panel.appearance = parent.effectiveAppearance
+        listHost.appearance = parent.effectiveAppearance
+        listHost.updateAppearance()
+        applyFilter("")
+
+        panel.hidesOnDeactivate = parent.canBecomeKey
+        panel.setFrame(EditorPaletteState.frame(in: parent.frame), display: true)
+        if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && parent.canBecomeKey {
+            panel.alphaValue = 0
+            panel.makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.12
+                panel.animator().alphaValue = 1
+            }
+        } else {
+            panel.alphaValue = 1
+            panel.orderFront(nil)
+        }
+        if parent.canBecomeKey { panel.makeFirstResponder(searchField) }
+        installDismissMonitor()
+    }
+
+    func hide() {
+        if let clickMonitor {
+            NSEvent.removeMonitor(clickMonitor)
+            self.clickMonitor = nil
+        }
+        guard panel.isVisible || panel.parent != nil else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    func setQuery(_ text: String) {
+        searchField.stringValue = text
+        applyFilter(text)
+    }
+
+    func move(_ delta: Int) {
+        guard palette.move(delta) else { return }
+        syncSelection()
+        listHost.loomView.revealMinimalWhenReady(id: "pal.\(selectedIndex)", edge: delta < 0 ? "top" : "bottom")
+    }
+
+    @discardableResult
+    func confirmSelection() -> EditorPaletteEntry? {
+        guard let entry = palette.selection else { return nil }
+        let callback = onPick
+        hide()
+        callback?(entry)
+        return entry
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        applyFilter(searchField.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.moveUp(_:)):
+            move(-1)
+            return true
+        case #selector(NSResponder.moveDown(_:)):
+            move(1)
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            _ = confirmSelection()
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            hide()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func applyFilter(_ raw: String) {
+        palette.applyFilter(raw)
+        syncList()
+    }
+
+    private func syncList() {
+        listHost.set("items", .list(palette.items))
+        syncSelection()
+    }
+
+    private func syncSelection() {
+        listHost.set("selectedIndex", .int(selectedIndex))
+        listHost.flush()
+    }
+
+    private func installDismissMonitor() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.panel.isVisible else { return event }
+            if event.window !== self.panel {
+                self.hide()
+            }
+            return event
+        }
+    }
+}
+
+private final class PaletteWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}

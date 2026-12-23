@@ -50,12 +50,7 @@ extension LoomView {
     }
 
     static func isInside(_ e: Element, _ ancestor: Element) -> Bool {
-        var p: Element? = e.parent
-        while let x = p {
-            if x === ancestor { return true }
-            p = x.parent
-        }
-        return false
+        LoomGlassPressGeometry.isInside(e, ancestor)
     }
 
     func pressedGlass(over e: Element) -> LoomPressedGlass? {
@@ -72,8 +67,7 @@ extension LoomView {
         guard let l = glass.layer, let parent = l.superlayer, p.m11 != 0, p.m22 != 0 else { return r }
         let space = content ?? renderer.root
         let (c, t) = LoomView.pressGeometry(l, parent, p, in: space)
-        return CGRect(x: c.x + (r.minX - c.x - t.x) / p.m11, y: c.y + (r.minY - c.y - t.y) / p.m22,
-                      width: r.width / p.m11, height: r.height / p.m22)
+        return LoomGlassPressGeometry.unpressedFrame(r, center: c, translation: t, scaleX: p.m11, scaleY: p.m22)
     }
 
     static func pressGeometry(_ l: CALayer, _ parent: CALayer, _ p: CATransform3D, in space: CALayer) -> (center: CGPoint, translation: CGPoint) {

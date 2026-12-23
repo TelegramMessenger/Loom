@@ -157,6 +157,14 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Text(str(oklchToRGB()))"))
     }
 
+    func testFormattersKeepEveryDigitOfALargeInteger() throws {
+        let doc = try LoomCompiler.compile("state n = 0\nstate out = []\non run { out = [formatNumber(n), formatCurrency(n, \"USD\")] }\nText(\"\")")
+        let runtime = LoomRuntime(document: doc, environment: FixedEnvironment(locale: "en_US", timeZoneSeconds: 0))
+        runtime.set("n", .int(9_007_199_254_740_993))
+        _ = runtime.handle("run")
+        XCTAssertEqual(runtime.value(of: "out"), .list([.string("9,007,199,254,740,993"), .string("$9,007,199,254,740,993.00")]))
+    }
+
     func testFormatNumberAndFormatCurrency() throws {
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
         let de = FixedEnvironment(locale: "de_DE", timeZoneSeconds: 0)

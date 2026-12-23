@@ -2,7 +2,6 @@ import AppKit
 import IOSurface
 import LoomCore
 import Metal
-import QuartzCore
 
 final class LoomMetalLens {
     private static let live = NSHashTable<LoomMetalLens>.weakObjects()

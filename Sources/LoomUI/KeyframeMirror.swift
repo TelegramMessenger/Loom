@@ -46,10 +46,10 @@ public extension CALayer {
 }
 
 enum LoomKeyframeMirroring {
-    static let keyPrefix = "loom.mirror."
-    static let maskName = "loom.mirror.mask"
-    static let transformTracks = ["x", "y", "scale", "scaleX", "scaleY", "rotation"]
-    static let keys = [keyPrefix + "transform", keyPrefix + "opacity", keyPrefix + "cornerRadius", keyPrefix + "blur"] + LoomKeyframes.maskTracks.map { keyPrefix + $0 }
+    static let keyPrefix = LoomKeyframeMirrorSampling.keyPrefix
+    static let maskName = LoomKeyframeMirrorSampling.maskName
+    static let transformTracks = LoomKeyframeMirrorSampling.transformTracks
+    static let keys = LoomKeyframeMirrorSampling.keys
 
     static func remove(from view: NSView) {
         guard let layer = view.layer else { return }
@@ -62,15 +62,7 @@ enum LoomKeyframeMirroring {
     }
 
     static func sample(_ values: [Double], times: [Double]?, at fraction: Double) -> Double {
-        guard values.count > 1 else { return values.first ?? 0 }
-        let keyTimes = times?.count == values.count ? times! : (0..<values.count).map { Double($0) / Double(values.count - 1) }
-        if fraction <= keyTimes[0] { return values[0] }
-        for i in 1..<values.count where fraction <= keyTimes[i] {
-            let span = keyTimes[i] - keyTimes[i - 1]
-            let t = span > 0 ? (fraction - keyTimes[i - 1]) / span : 1
-            return values[i - 1] + (values[i] - values[i - 1]) * t
-        }
-        return values[values.count - 1]
+        LoomKeyframeMirrorSampling.sample(values, times: times, at: fraction)
     }
 
     @discardableResult
@@ -87,7 +79,7 @@ enum LoomKeyframeMirroring {
     @discardableResult
     static func apply(_ k: LoomKeyframes, to layer: CALayer, flippedParent flippedSuperview: Bool, flipped: Bool, maximumDuration: Double, maximumRepeats: Float, maximumBlur: Double = 0, holdsLastFrame: Bool = false, completesWhenCut: Bool = false, completion: (() -> Void)?) -> Bool {
         remove(from: layer)
-        let duration = min(k.duration, maximumDuration)
+        let duration = LoomKeyframeMirrorSampling.clampedDuration(k.duration, maximum: maximumDuration)
         let timing = LoomKeyframeTiming(k)
         var end = completion.map { done in
             LoomAnimationCompletion { finished in
@@ -101,7 +93,7 @@ enum LoomKeyframeMirroring {
             a.timingFunctions = timing.functions(for: track, values: values.count)
             a.isAdditive = additive
             a.duration = duration
-            a.repeatCount = min(k.repeatCount, maximumRepeats)
+            a.repeatCount = LoomKeyframeMirrorSampling.clampedRepeats(k.repeatCount, maximum: maximumRepeats)
             a.autoreverses = k.autoreverse
             if a.repeatCount == .infinity { a.isRemovedOnCompletion = false }
             if holdsLastFrame {
@@ -110,7 +102,7 @@ enum LoomKeyframeMirroring {
             }
             if k.delay > 0 || k.since != nil {
                 let start = k.since.map { layer.convertTime($0, from: nil) } ?? layer.convertTime(CACurrentMediaTime(), from: nil)
-                a.beginTime = start + min(k.delay, maximumDuration)
+                a.beginTime = start + LoomKeyframeMirrorSampling.clampedDelay(k.delay, maximum: maximumDuration)
                 a.fillMode = holdsLastFrame ? .both : .backwards
             }
             if let delegate = end {
@@ -119,46 +111,38 @@ enum LoomKeyframeMirroring {
             }
             return a
         }
-        let ySign: Double = flippedSuperview ? 1 : -1
-        let present = transformTracks.filter { k.values[$0] != nil }
-        if !present.isEmpty {
-            let counts = present.compactMap { k.values[$0]?.count }
-            let count = counts.max() ?? 2
-            let uniform = counts.allSatisfy { $0 == count }
-            let times = uniform && k.times?.count == count ? k.times : nil
-            let fractions = (0..<count).map { times?[$0] ?? Double($0) / Double(max(1, count - 1)) }
-            func value(_ track: String, _ i: Int, _ fallback: Double) -> Double {
-                guard let values = k.values[track] else { return fallback }
-                return uniform ? values[i] : sample(values, times: k.times?.count == values.count ? k.times : nil, at: fractions[i])
-            }
+        if let plan = LoomKeyframeMirrorSampling.transformPlan(for: k, flippedSuperview: flippedSuperview) {
             let size = layer.bounds.size
             let center = CGPoint(x: size.width * (0.5 - layer.anchorPoint.x), y: size.height * (0.5 - layer.anchorPoint.y))
-            let transforms: [NSValue] = (0..<count).map { i in
-                let scale = value("scale", i, 1)
-                let sx = CGFloat(scale * value("scaleX", i, 1)), sy = CGFloat(scale * value("scaleY", i, 1))
-                let angle = CGFloat(value("rotation", i, 0) * .pi / 180 * ySign)
-                var t = CATransform3DMakeTranslation(center.x + CGFloat(value("x", i, 0)), center.y + CGFloat(value("y", i, 0) * ySign), 0)
+            let transforms: [NSValue] = plan.samples.map { sample in
+                let sx = CGFloat(sample.scaleX)
+                let sy = CGFloat(sample.scaleY)
+                let angle = CGFloat(sample.angleRadians)
+                var t = CATransform3DMakeTranslation(center.x + CGFloat(sample.x), center.y + CGFloat(sample.y), 0)
                 if angle != 0 { t = CATransform3DRotate(t, angle, 0, 0, 1) }
                 t = CATransform3DScale(t, sx, sy, 1)
                 t = CATransform3DTranslate(t, -center.x, -center.y, 0)
                 return NSValue(caTransform3D: CATransform3DConcat(t, layer.transform))
             }
-            layer.add(make("transform", transforms, additive: false, track: present.count == 1 ? present[0] : nil, times: times), forKey: keyPrefix + "transform")
+            layer.add(make("transform", transforms, additive: false, track: plan.track, times: plan.times), forKey: keyPrefix + "transform")
         }
         if let opacities = k.values["opacity"] {
-            let model = Double(layer.opacity)
-            layer.add(make("opacity", opacities.map { NSNumber(value: min(1, max(0, $0)) * model) }, additive: false, track: "opacity", times: k.times), forKey: keyPrefix + "opacity")
+            let values = LoomKeyframeMirrorSampling.clampedOpacities(opacities, modelOpacity: Double(layer.opacity))
+            layer.add(make("opacity", values.map { NSNumber(value: $0) }, additive: false, track: "opacity", times: k.times), forKey: keyPrefix + "opacity")
         }
         if let radii = k.values["cornerRadius"] {
-            layer.add(make("cornerRadius", radii.map { NSNumber(value: max(0, $0)) }, additive: false, track: "cornerRadius", times: k.times), forKey: keyPrefix + "cornerRadius")
+            let values = LoomKeyframeMirrorSampling.clampedCornerRadii(radii)
+            layer.add(make("cornerRadius", values.map { NSNumber(value: $0) }, additive: false, track: "cornerRadius", times: k.times), forKey: keyPrefix + "cornerRadius")
         }
         if let radii = k.values["blur"], maximumBlur > 0 {
             if !hasBlurFilter(layer) { layer.filters = (layer.filters ?? []) + [LoomBlur.filter(0)] }
-            layer.add(make(LoomBlur.keyPath, radii.map { NSNumber(value: min(maximumBlur, max(0, $0))) }, additive: false, track: "blur", times: k.times), forKey: keyPrefix + "blur")
+            let values = LoomKeyframeMirrorSampling.clampedBlurRadii(radii, maximumBlur: maximumBlur)
+            layer.add(make(LoomBlur.keyPath, values.map { NSNumber(value: $0) }, additive: false, track: "blur", times: k.times), forKey: keyPrefix + "blur")
         }
         if k.values.keys.contains(where: LoomKeyframes.maskTracks.contains) {
             let down = layer.superlayer.map { layer.convert(CGPoint(x: 0, y: 1), to: $0).y - layer.convert(CGPoint.zero, to: $0).y } ?? (flipped == flippedSuperview ? 1 : -1)
-            Renderer.applyKeyframeMask(k, to: layer, name: maskName, ySign: ySign * (down < 0 ? -1 : 1)) { path, values, additive, track in
+            let maskYSign = LoomKeyframeMirrorSampling.maskYSign(flippedSuperview: flippedSuperview, down: Double(down))
+            Renderer.applyKeyframeMask(k, to: layer, name: maskName, ySign: maskYSign) { path, values, additive, track in
                 make(path, values, additive: additive, track: track, times: k.times)
             }
             if let mask = layer.mask, mask.name == maskName {

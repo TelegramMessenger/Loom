@@ -64,31 +64,12 @@ public final class LoomIconRaster {
     }
 
     public static func solidColor(_ content: VectorContent) -> UInt32? {
-        var rgb: UInt32?
-        for node in content.nodes where !node.group {
-            for (paint, opacity, drawn) in [(node.fill, node.fillOpacity, true), (node.stroke, node.strokeOpacity, node.strokeWidth > 0)] where drawn && opacity > 0 {
-                let value: UInt32
-                switch paint {
-                case .none: continue
-                case .gradient: return nil
-                case .current: value = 0
-                case let .color(c):
-                    if c & 0xff == 0 { continue }
-                    value = c >> 8
-                }
-                if let rgb, rgb != value { return nil }
-                rgb = value
-            }
-        }
-        return (rgb ?? 0) << 8 | 0xff
+        LoomIconRasterPolicy.solidColor(content)
     }
 
     public func bitmap(_ vector: LoomVector, size: CGSize? = nil, scale: CGFloat) -> LoomIconBitmap? {
         let size = size ?? vector.size
-        guard size.width > 0, size.height > 0, scale > 0, scale <= 8 else { return nil }
-        let width = size.width * scale, height = size.height * scale
-        guard width > 0, height > 0, width <= 4096, height <= 4096 else { return nil }
-        let pw = Int(width.rounded(.up)), ph = Int(height.rounded(.up))
+        guard let (pw, ph) = LoomIconRasterPolicy.pixelSize(size: size, scale: scale) else { return nil }
         let solid = LoomIconRaster.solidColor(vector.content)
         let color = solid.map { LoomVectorRender.color($0) }
         let key = VectorRasterKey(digest: vector.digest, width: pw, height: ph, current: 0x0000_00ff, tint: solid == nil ? 1 : 0)
