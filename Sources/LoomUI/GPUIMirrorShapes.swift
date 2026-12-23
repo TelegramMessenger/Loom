@@ -99,19 +99,28 @@ private func look(_ layer: CALayer, base: CGColor) -> (GPUIGlassLook, isLinear: 
     return (GPUIGlassLook(GPUIMaterialLook(dark: dark, blursOnly: blursOnly, hasSystemGlass: hasSystemGlass)), false)
 }
 
-private func eased(_ value: Double, by function: CAMediaTimingFunction?) -> Double {
-    guard let function else { return value }
+private func controlPoints(_ function: CAMediaTimingFunction) -> SIMD4<Float> {
     var a: [Float] = [0, 0], b: [Float] = [0, 0]
     function.getControlPoint(at: 1, values: &a)
     function.getControlPoint(at: 2, values: &b)
-    return GPUIReplicaTiming.eased(value, (a[0], a[1]), (b[0], b[1]))
+    return SIMD4(a[0], a[1], b[0], b[1])
+}
+
+private func eased(_ value: Double, by function: CAMediaTimingFunction?) -> Double {
+    guard let function else { return value }
+    let c = controlPoints(function)
+    return GPUIReplicaTiming.eased(value, (c.x, c.y), (c.z, c.w))
+}
+
+private func replicaTiming(_ animation: CAPropertyAnimation) -> GPUIReplicaTiming {
+    GPUIReplicaTiming(begin: animation.beginTime, duration: animation.duration, speed: Double(animation.speed), offset: animation.timeOffset,
+                      autoreverses: animation.autoreverses, repeatDuration: animation.repeatDuration, repeatCount: Double(animation.repeatCount),
+                      fillsBackwards: animation.fillMode == .backwards || animation.fillMode == .both,
+                      fillsForwards: animation.fillMode == .forwards || animation.fillMode == .both)
 }
 
 private func replicaValue(_ animation: CAPropertyAnimation, at time: Double) -> Any? {
-    let timing = GPUIReplicaTiming(begin: animation.beginTime, duration: animation.duration, speed: Double(animation.speed), offset: animation.timeOffset,
-                                   autoreverses: animation.autoreverses, repeatDuration: animation.repeatDuration, repeatCount: Double(animation.repeatCount),
-                                   fillsBackwards: animation.fillMode == .backwards || animation.fillMode == .both,
-                                   fillsForwards: animation.fillMode == .forwards || animation.fillMode == .both)
+    let timing = replicaTiming(animation)
     guard let t = timing.position(at: time) else { return nil }
     var fraction = eased(t / timing.duration, by: animation.timingFunction)
     let a: Any?, b: Any?
@@ -137,12 +146,7 @@ private func replicaValue(_ animation: CAPropertyAnimation, at time: Double) -> 
     return NSNumber(value: GPUIReplicaTiming.between(start.doubleValue, end.doubleValue, fraction))
 }
 
-private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CALayer? {
-    guard let keys = layer.animationKeys(), !keys.isEmpty else { return nil }
-    if delay == 0, !keys.contains(where: { key in
-        guard let animation = layer.animation(forKey: key) as? CAPropertyAnimation, animation.beginTime != 0 else { return false }
-        return animation.keyPath.flatMap(GPUIReplicaProperty.init)?.redrawsShape == true
-    }) { return nil }
+private func replicaCopy(_ layer: CALayer, at time: Double) -> CALayer? {
     let base = layer.presentation() ?? layer
     let sample: CALayer
     if let shape = base as? CAShapeLayer {
@@ -193,9 +197,19 @@ private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CAL
     sample.contentsGravity = base.contentsGravity
     sample.contentsRect = base.contentsRect
     sample.contentsCenter = base.contentsCenter
-    let geometry = LoomLayerPresentation.geometry(of: layer, at: time - delay)
+    let geometry = LoomLayerPresentation.geometry(of: layer, at: time)
     sample.position = geometry.position
     sample.bounds = geometry.bounds
+    return sample
+}
+
+private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CALayer? {
+    guard let keys = layer.animationKeys(), !keys.isEmpty else { return nil }
+    if delay == 0, !keys.contains(where: { key in
+        guard let animation = layer.animation(forKey: key) as? CAPropertyAnimation, animation.beginTime != 0 else { return false }
+        return animation.keyPath.flatMap(GPUIReplicaProperty.init)?.redrawsShape == true
+    }) { return nil }
+    guard let sample = replicaCopy(layer, at: time - delay) else { return nil }
     let local = layer.convertTime(time, from: nil) - delay * Double(layer.speed)
     for key in keys {
         guard let animation = layer.animation(forKey: key) as? CAPropertyAnimation, let path = animation.keyPath,
@@ -216,10 +230,47 @@ private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CAL
     return sample
 }
 
+private struct ReplicaStroke {
+    let layer: CAShapeLayer
+    let copy: CAShapeLayer
+    let initial: CGFloat
+    let local, speed: Double
+    let track: GPUIReplicaScalar
+
+    init?(_ layer: CAShapeLayer, time: Double) {
+        guard let keys = layer.animationKeys(), keys.count == 1,
+              let frames = layer.animation(forKey: keys[0]) as? CAKeyframeAnimation,
+              frames.keyPath == "strokeStart", frames.beginTime != 0, !frames.isAdditive, !frames.isCumulative,
+              frames.calculationMode == .linear, frames.timingFunction == nil, frames.path == nil,
+              let values = frames.values as? [NSNumber], let times = frames.keyTimes, let functions = frames.timingFunctions,
+              let track = GPUIReplicaScalar(timing: replicaTiming(frames), values: values.map(\.doubleValue),
+                                            times: times.map(\.doubleValue), curves: functions.map(controlPoints)),
+              let copy = replicaCopy(layer, at: time) as? CAShapeLayer else { return nil }
+        self.layer = layer
+        self.copy = copy
+        initial = copy.strokeStart
+        local = layer.convertTime(time, from: nil)
+        speed = Double(layer.speed)
+        self.track = track
+    }
+
+    func sample(delay: Double) -> CAShapeLayer {
+        copy.strokeStart = track.value(at: local - delay * speed).map { CGFloat($0) } ?? initial
+        return copy
+    }
+}
+
 @objc(LoomGPUIMirrorShapes)
 final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
+    private var samplesStroke = false
+    private var stroke: ReplicaStroke?
+
     func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer? {
         guard delay != 0 || layer is CAShapeLayer else { return nil }
+        if samplesStroke, let shape = layer as? CAShapeLayer {
+            if delay == 0, stroke == nil { stroke = ReplicaStroke(shape, time: mirror.time) }
+            if let stroke, stroke.layer === shape { return stroke.sample(delay: delay) }
+        }
         return replicaSample(layer, time: mirror.time, delay: delay)
     }
 
@@ -249,6 +300,10 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
                                         alpha: Float(group.instanceColor?.alpha ?? 1),
                                         colorOffsets: SIMD3(group.instanceRedOffset, group.instanceGreenOffset, group.instanceBlueOffset),
                                         alphaOffset: group.instanceAlphaOffset, delay: group.instanceDelay)
+            let outer = (samplesStroke, stroke)
+            samplesStroke = replicas.delay != 0 && replicas.count > 1
+            stroke = nil
+            defer { (samplesStroke, stroke) = outer }
             for index in replicas.indices {
                 let mark = mirror.items.count
                 mirror.children(of: node, transform: transform, opacity: replicas.opacity(index), delay: replicas.delay(index))
