@@ -62,6 +62,13 @@ final class SVGTests: XCTestCase {
         ])
     }
 
+    func testHiddenSymbolIsDrawnByUse() throws {
+        for hidden in ["display='none'", "style='display:none'", "style='display:none !important'"] {
+            let (c, _) = try vector("<svg viewBox='0 0 9 9'><symbol id='s' \(hidden)><path d='M0 0h9v9z'/></symbol><use href='#s'/></svg>")
+            XCTAssertEqual(c.nodes.count, 1, hidden)
+        }
+    }
+
     func testClipPathOnUseMovesWithTheUse() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 100 20">

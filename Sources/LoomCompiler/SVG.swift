@@ -1084,6 +1084,7 @@ struct SVGBuilder {
             var attrs = target.attrs
             attrs["transform"] = nil
             attrs["viewBox"] = nil
+            if target.name == "symbol" { attrs["style", default: ""] += ";display:inline !important" }
             g.attrs = attrs
         } else {
             g.children = [target]
