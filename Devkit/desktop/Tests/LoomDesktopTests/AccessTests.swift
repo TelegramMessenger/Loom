@@ -123,6 +123,19 @@ final class AccessTests: XCTestCase {
         XCTAssertFalse(nodes[2].allowed.contains(.edit))
     }
 
+    func testAStepSliderWithoutALabelIsNamedByItsEnds() throws {
+        let screen = try open("""
+        VStack {
+            StepSlider(value: 1, steps: ["1h", "1d", "1w"])
+            StepSlider(value: 0, steps: ["Off", "On"]).accessibilityLabel("Sound")
+            StepSlider(value: 1, steps: [["image": "icon.small", "label": "Small"], ["title": "L", "label": "Large"]])
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["1h \u{2013} 1w", "Sound", "Small \u{2013} Large"])
+        XCTAssertEqual(nodes.map(\.value), ["1d", "Off", "Large"])
+    }
+
     func testSliderAdjustmentsAccumulateBeforeRedraw() throws {
         let screen = try open("""
         state volume = 0
