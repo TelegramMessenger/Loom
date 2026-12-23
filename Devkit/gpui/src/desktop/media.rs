@@ -787,7 +787,7 @@ pub mod tests {
             Done::Frame(
                 Request { generation, id: 0, ticket: 1 },
                 99,
-                Some(Decoded { pixels: Pixmap::from_rgba(1, 1, vec![255; 4]), reduced: None }),
+                Some(Decoded { pixels: Pixmap::from_bgra(1, 1, vec![255; 4]).unwrap(), reduced: None }),
             ),
         ]);
         assert_eq!(loom_media_width(stale_handle), 0);
