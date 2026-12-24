@@ -117,7 +117,9 @@ final class Painter {
     var selection: TextSelection?
     var textDrag: TextDrag?
     var selectionInk: ((Element) -> Ink?)?
-    var reorder: Reorder?
+    var reorder: Reorder? {
+        didSet { if oldValue !== reorder { oldValue?.releaseOrder() } }
+    }
     private var liftedCanvas: Canvas?
     private var hidesDividers = false
     private var isCalm = false

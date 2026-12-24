@@ -1450,8 +1450,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func landRow() {
         guard let reorder = painter.reorder else { return }
+        let moves = reorder.drag.hasMoved && reorder.reconcile(in: self)
         painter.reorder = nil
-        if reorder.drag.hasMoved, reorder.reconcile(in: self) {
+        if moves {
             runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole)
         }
         loom_host_redraw()
