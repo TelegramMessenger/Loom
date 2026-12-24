@@ -480,7 +480,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
-            c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.vignette = SceneVignette3D.intensity(Scene3DModel.float(r["vignette"], 0))
             c.tiltShift = TiltShift3D(r["tiltShift"])
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
             c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false
@@ -751,7 +751,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
             ripples += 1
         }
-        let occluders = config.contactShadows && !config.linear ? contactOccluders(around: target) : 0
         scene.viewPlanes = Array(planes.prefix(6))
         var pushers = SIMD16<Float>()
         for (k, p) in scene.grassPushers.enumerated() {
@@ -775,8 +774,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         scene.sceneWindVelocity = scene.wind
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
-        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(occluders))
-        let lights = SceneLighting3D(scene.authoredNodes)
+        let contactTarget = config.contactShadows && !config.linear ? target : nil
+        let lights = SceneLighting3D(scene.authoredNodes, contactTarget: contactTarget)
+        if contactTarget != nil { uniforms.occluders = lights.contacts.packed }
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(lights.contacts.count))
         let dir = lights.direction
         let shadowsOn = config.shadows.active(lights, linear: config.linear) && renderer != nil
         uniforms.lightDir = F4(dir, shadowsOn ? 1 : 0)
@@ -803,29 +804,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     static let clockWrap = ScenePhases3D.clockWrap
     var phases = ScenePhases3D()
-
-    func contactOccluders(around target: F3) -> Int {
-        var found: [(Float, F3, F3, Float)] = []
-        for n in scene.authoredNodes where n.kind == .model && n.shown && n.hasBounds && n.castShadow {
-            guard let skeleton = n.modelAsset?.skeleton, !skeleton.joints.isEmpty else { continue }
-            let w = min(n.hi.x - n.lo.x, n.hi.z - n.lo.z), h = n.hi.y - n.lo.y
-            guard w > 0.01, h > 0.01 else { continue }
-            let r = min(w * 0.35, h * 0.45)
-            let cx = (n.lo.x + n.hi.x) / 2, cz = (n.lo.z + n.hi.z) / 2
-            let a = F3(cx, n.lo.y + r, cz), b = F3(cx, max(n.lo.y + r, n.hi.y - r), cz)
-            found.append((simd_length(F3(cx, target.y, cz) - target), a, b, r))
-        }
-        found.sort { $0.0 < $1.0 }
-        var values = SIMD64<Float>()
-        for (k, o) in found.prefix(Self.maxContactOccluders).enumerated() {
-            values[k * 8 + 0] = o.1.x; values[k * 8 + 1] = o.1.y; values[k * 8 + 2] = o.1.z; values[k * 8 + 3] = o.3
-            values[k * 8 + 4] = o.2.x; values[k * 8 + 5] = o.2.y; values[k * 8 + 6] = o.2.z
-        }
-        uniforms.occluders = values
-        return min(found.count, Self.maxContactOccluders)
-    }
-
-    static let maxContactOccluders = 4
 
     func placePausedPanels() {
         guard container != nil, size.width >= 1, size.height >= 1 else { return }
