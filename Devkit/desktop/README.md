@@ -20,6 +20,20 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 `--sounds sounds.json` names the document's own sounds, such as `{"ding":"ding.wav"}` for `audio.play("ding")`. In an app they come from the package, from `LoomAudio.register` or from `LoomAudio.soundLoader`. File paths are relative to the manifest. Without the option LoomDesktop looks for `sounds/sounds.json` beside the screen and in the folders above it, like `media/media.json`. A file found this way may only name files in its folder. If it does more or isn't such a map, stderr says so and it isn't used. `--sounds folder` takes every sound file of a folder under its name with and without the extension, as in a plugin package. The files are decoded by [`LoomAudioPayload.decodeFile`](../../docs/audio.md), without `ffmpeg`, in the background from the start. A sound has one or two channels at 8 to 48 kHz. There can be up to 256 files of up to 32 MiB and ten minutes, and 128 MiB of decoded sound in all, which is almost six minutes of stereo at 48 kHz. A changed file is read again after a restart. A name without a file, and a file that can't be read, is reported once on stderr and stays silent. `builtin:` names always mean the built-in sounds.
 
+## Live reload
+
+On Linux and Windows `--watch` shows an edit as soon as the file is saved:
+
+```sh
+./LoomDesktop my.loom --watch --mock my.mock.json --prelude prelude.loom
+```
+
+It follows the screen and every card opened over it: their files, modules and SVG files, the prelude with its families, modules and contracts, the theme, strings and mock, and `components.loom` and the own version of the screen in the folder of `--overrides`. An edit is read when the size and date of all these files have stayed the same for one check, 0.15 seconds, so an editor that saves by renaming or in several writes is fine. While one of them is written without a pause, edits of the others wait. A linked file is followed to where it is.
+
+The document is compiled in the background, and the current one works until the new one takes over by the rules of `LoomView.reload`. State slots keep their values, except secret ones, so a new initial value of a known slot shows only after a restart. New slots start with their own, and `appear` handlers run again, so a page that opens a card in `onAppear` opens one more after every save. A list keeps its first visible row, other scroll views with an `id` their offset, and the focused field its focus and selection. Open cards stay. A popover finds its control again by `id`. In an edited mock only the slots whose value was changed are set again.
+
+An edit that doesn't compile is printed as `file:line:column: message` and the current screen goes on working. The next save is tried again, and an error that stays the same is printed once. `desktop.json`, `--icons`, `--media` and `--models` are read once, and a module removed from the prelude's `modules` stays until a restart. `--watch` needs a window, so it can't be combined with `--shot` or `--bench`. Without it nothing is read again. On macOS LoomDesktop doesn't have it: it says so and exits.
+
 ## Modals and popovers
 
 A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. It stays open under a popover that is opened from it, and closes together with it when the screen below opens another one. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.
@@ -207,7 +221,7 @@ On Linux and Windows `--overrides folder` shows a screen with the changes in thi
 swift run LoomDesktop screens/settings.loom --overrides ~/my-loom
 ```
 
-`components.loom` changes constants and components of the prelude for every screen, for example `let pageInset = 24`. `<screen>.loom` replaces one screen and must keep its state slots. If a file can't be used, LoomDesktop shows the screen as it is and says why. A screen with `meta sensitive` never changes. Screens opened with `emit("open", …)` use the same folder. The files are read when a screen opens.
+`components.loom` changes constants and components of the prelude for every screen, for example `let pageInset = 24`. `<screen>.loom` replaces one screen and must keep its state slots. If a file can't be used, LoomDesktop shows the screen as it is and says why. A screen with `meta sensitive` never changes. Screens opened with `emit("open", …)` use the same folder. The files are read when a screen opens, and with `--watch` again after every save.
 
 ## App screens
 
@@ -223,6 +237,18 @@ window.root.addSubview(navigation.view)
 navigation.viewDidAppear(false)
 try DesktopStage(window, title: "App").show()
 ```
+
+A program on Linux or Windows links the kit as the library product `LoomDesktopHost` of this package and `libloom_gpui` beside it, instead of copying these files. `LoomHostProgram` reads the window options, installs the platform services, the sounds and the speller, and keeps the main queue running while the window waits:
+
+```swift
+import LoomDesktop
+
+let program = try LoomHostProgram(Array(CommandLine.arguments.dropFirst()), size: CGSize(width: 900, height: 640))
+let window = LoomViewWindow(size: program.size)
+exit(try program.run(window, title: "App") ? 0 : 1)
+```
+
+It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
@@ -313,7 +339,7 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 
 `--element id` cuts the picture of `--shot` to the visible part of one element, as it looks after the last step. If it can't be seen, LoomDesktop says why, saves nothing and exits with an error.
 
-`--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. It needs `--shot`.
+`--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. In a window of `LoomHostProgram` the list also has the elements of its views. It needs `--shot`.
 
 `--mouse-down x,y`, `--mouse-drag x,y` and `--mouse-up x,y` hold the button across steps, so a picture can be taken with a control held.
 
@@ -346,6 +372,8 @@ python3 Tests/selection/check.py dist/LoomDesktop
 ```sh
 ./LoomDesktop --bench chat-fling-live --frames 240 --json out.json
 ```
+
+`--size 1280x720` plays the scene in a window no larger than that. The clicks and the pointer move along. `stages` in the result says what every frame spent on the main thread, in processor time (`cpuMs`) and in time on the clock (`wallMs`), in the order of `names`. A stage inside another one takes only its own time. `frame` is what the host does around the document, `idle` everything else, for now also GPUI and its renderer, and `bench` the pictures that the bench makes itself. `switches` times `switchMs` is what the measuring cost. `graphics` names the graphics card and its driver.
 
 On Linux, check that the grid paints a resized photo. The command exits with status 0 at the first image paint or 1 if the scene finishes without one. Run it from the packaged directory. Leave out the debugger for timing.
 
@@ -604,6 +632,8 @@ cd Devkit/webkit && cargo build --release
 
 The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data in `web` in the data folder of the app.
 
+The popup of a `<select>` is a Loom menu with the chosen row over the field. Input methods and dead keys work as in Loom's own fields: the helper reports the caret of the focused field, the unfinished text is drawn there, and only the finished text goes to the page, so a page gets no `compositionupdate` events.
+
 Pages run only in the sandbox of WebKit, which needs `bwrap` and `xdg-dbus-proxy` and a system that lets `bwrap` make user namespaces. Without them `loom-webkit` says so on standard error and ends, `webViews` is `nil`, and everything else works. Ubuntu 24.04 forbids user namespaces for programs without an AppArmor profile. To allow them for the pages, put this into `/etc/apparmor.d/loom-webkit`, with the path of your copy, and run `sudo apparmor_parser -r /etc/apparmor.d/loom-webkit`:
 
 ```
@@ -614,7 +644,7 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 }
 ```
 
-Not there yet: Tab leaving the page after its last field, input methods and dead keys, touch, the popup of a `<select>`, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 

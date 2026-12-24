@@ -366,6 +366,10 @@ void loom_host_text_input(void (*_Nonnull edit)(uint32_t kind, uint32_t session,
 void loom_host_field(uint32_t session, const char *_Nonnull text, bool secure, uint32_t anchor, uint32_t caret, uint32_t marked_start, uint32_t marked_end, float x, float y, float w, float h);
 void loom_host_send_text(uint32_t kind, const char *_Nonnull text, uint32_t start, uint32_t end);
 void loom_host_on_tick(double (*_Nonnull tick)(void));
+void loom_host_on_stage(void (*_Nonnull enter)(uint32_t stage));
+void loom_host_stage(uint32_t stage);
+void loom_host_stage_end(void);
+void loom_host_graphics(void (*_Nonnull report)(const char *_Nonnull device, const char *_Nonnull driver, const char *_Nonnull version, const char *_Nonnull windows, bool software));
 void loom_host_cut(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 void loom_host_send_mouse(uint32_t kind, float x, float y, bool secondary, uint32_t clicks);
 void loom_host_send_scroll(float x, float y, float dx, float dy);
@@ -435,6 +439,10 @@ static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, s
 
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
+#if defined(__linux__) && !defined(__ANDROID__)
+bool loom_host_watch_main_queue(void);
+bool loom_host_main_queue_waits(void);
+#endif
 #ifdef _WIN32
 #include <stddef.h>
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomClipboardBuffer;
@@ -660,6 +668,7 @@ bool loom_webkit_send(const char *_Nonnull command);
 void loom_webkit_open(uint32_t page);
 void loom_webkit_close(uint32_t page);
 bool loom_webkit_show(uint32_t page, uint32_t image);
+void loom_webkit_hold(uint32_t page, bool held);
 void loom_webkit_focus(uint32_t page, void (*_Nullable typed)(uint32_t page, uint32_t flags, const char *_Nonnull name, const char *_Nonnull text));
 typedef struct { double value; bool known; } LoomReading;
 typedef struct {

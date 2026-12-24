@@ -112,14 +112,19 @@ public enum LoomPortableFind {
         let compact = query.lowercased()
         let words = compact.split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }
+        var higherRankedCount = 0
         var hits = table.compactMap { entry -> (rank: Int, length: Int, key: String, value: String)? in
             let key = entry.key.lowercased()
             var value: String?
             for word in words where !key.contains(word) {
-                if value == nil { value = entry.value.lowercased() }
+                if value == nil {
+                    if higherRankedCount >= limit, !key.hasPrefix(compact) { return nil }
+                    value = entry.value.lowercased()
+                }
                 guard value?.contains(word) == true else { return nil }
             }
             let rank = key.hasPrefix(compact) ? 0 : (value == nil ? 1 : 2)
+            if rank < 2 { higherRankedCount += 1 }
             return (rank, entry.key.count, entry.key, entry.value)
         }
         hits.sort { ($0.rank, $0.length, $0.key) < ($1.rank, $1.length, $1.key) }
@@ -141,16 +146,28 @@ public enum LoomPortableFind {
         return candidate
     }
 
+    private static func callsPlural(_ base: String, in source: String) -> Bool {
+        source.range(of: "\\bl10nPlural\\s*\\(\\s*\"" + NSRegularExpression.escapedPattern(for: base) + "\"", options: .regularExpression) != nil
+    }
+
     public static func find(_ query: String, at root: URL, strings: [String: String], hostSources: [String]) throws -> [Match] {
         let found = matchingStrings(query, in: strings, limit: 15)
         if found.isEmpty { return [] }
-        let keys = Array(Set(found.map(\.key))), quotedKeys = QuotedPrefixes(keys.map { $0 + "\"" })
+        let keys = Array(Set(found.map(\.key)))
+        let plurals = keys.compactMap { key in
+            ["_other", "_one"].first(where: key.hasSuffix).map { (key: key, base: String(key.dropLast($0.count))) }
+        }
+        let quotedKeys = QuotedPrefixes((keys + plurals.map(\.base)).map { $0 + "\"" })
         var matchedScreens: [(keys: Set<String>, screen: ScreenMatch)] = []
         var screenIndicesByPackage: [URL: [Int]] = [:]
         let screens = LoomPortableCheck.repositoryScreens(root: root)
         for (id, file) in screens.sorted(by: { $0.key < $1.key }) {
             guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let matching = Set(zip(keys, quotedKeys.found(in: source)).filter(\.1).map(\.0))
+            let hits = quotedKeys.found(in: source)
+            var matching = Set(zip(keys, hits).filter(\.1).map(\.0))
+            for (plural, isQuoted) in zip(plurals, hits.dropFirst(keys.count)) where isQuoted && callsPlural(plural.base, in: source) {
+                matching.insert(plural.key)
+            }
             if matching.isEmpty { continue }
             let index = try LoomSourceIndex.scan(source)
             let pkg = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

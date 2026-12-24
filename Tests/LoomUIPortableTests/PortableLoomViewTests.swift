@@ -350,6 +350,56 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
+    func testADocumentKnowsItsNewSizeWhenTheHostHearsOfTheResize() throws {
+        let source = """
+        meta widthState = "width"
+        meta heightState = "height"
+        state width = 0
+        state height = 0
+        ZStack(alignment: .topLeading) { Rect().frame(width: max(0, width - 30), height: height).id("bar") }.fillWidth().fillHeight()
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, trust: .app)
+        var heard: [Value?] = []
+        view.onFrameSizeChange = { [weak view] _, _ in heard.append(view?.runtime.value(of: "width")) }
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 50)
+        XCTAssertEqual(heard, [.int(300)])
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "bar"))), CGRect(x: 0, y: 0, width: 270, height: 50))
+        view.keepsLayoutOnResize = true
+        view.frame.size = CGSize(width: 200, height: 40)
+        XCTAssertEqual(view.runtime.value(of: "height"), .int(40))
+    }
+
+    func testTheFocusedInputIsTheOneTheViewAnswersWith() throws {
+        var changes = 0
+        window.onFocusChange = { _ in changes += 1 }
+        let first = try XCTUnwrap(view.firstTextInputResponder())
+        XCTAssertFalse(window.firstResponder === first)
+        XCTAssertTrue(window.makeFirstResponder(first))
+        XCTAssertTrue(window.firstResponder === view.firstTextInputResponder())
+        XCTAssertTrue(window.firstResponder === view.textInputResponder(id: "field"))
+        XCTAssertTrue(view.focusField(id: "field"))
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(surface.events, ["focus field"])
+    }
+
+    func testMovedAndScaledElementsAreFoundWhereTheyAreDrawn() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 10).offset(x: 30, y: 5).onTap { emit("moved") }.id("moved") }.offset(x: 4, y: 40).id("group")
+            Rect().frame(width: 20, height: 10).scale(2).id("scaled")
+            Rect().frame(width: 20, height: 10).rotation(90).id("turned")
+        }.frame(width: 100, height: 100)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        func rect(_ id: String) throws -> CGRect { view.rect(of: try XCTUnwrap(view.element(id: id))) }
+        XCTAssertEqual(try rect("moved"), CGRect(x: 34, y: 45, width: 20, height: 10))
+        XCTAssertEqual(try rect("scaled"), CGRect(x: -10, y: -5, width: 40, height: 20))
+        XCTAssertTrue(try rect("turned").insetBy(dx: 0.01, dy: 0.01).contains(CGRect(x: 5.1, y: -4.9, width: 9.8, height: 19.8)))
+        XCTAssertEqual(try rect("turned").width, 10, accuracy: 0.001)
+        XCTAssertTrue(view.takesClick(at: CGPoint(x: 40, y: 50)))
+        XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0

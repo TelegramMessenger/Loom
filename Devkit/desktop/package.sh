@@ -17,7 +17,7 @@ if [[ "$name" == *.so ]] && pkg-config --atleast-version=1.0 libpipewire-0.3; th
     features+=,pipewire-camera
 fi
 if [[ "$name" == *.so && "$(getconf GNU_LIBC_VERSION | cut -d. -f2)" -ge 36 ]]; then
-    swift+=(-Xswiftc -use-ld=lld -Xlinker -z -Xlinker pack-relative-relocs)
+    swift+=(-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -z -Xlinker pack-relative-relocs)
 fi
 
 build_library() (
@@ -52,6 +52,7 @@ if [[ -n "$avx2" ]]; then
 fi
 cp -R demo fixtures README.md "$out/"
 cp ../gpui/fonts/license.txt "$out/IBM-Plex-license.txt"
+cp ../gpui/unicode-license.txt "$out/Unicode-license.txt"
 for bundle in "$products"/Loom_*.bundle "$products"/Loom_*.resources; do
     [[ -e "$bundle" ]] && cp -R "$bundle" "$out/"
 done

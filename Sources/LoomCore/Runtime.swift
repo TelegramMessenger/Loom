@@ -221,6 +221,7 @@ struct UnownedElement {
 
 public final class ElementLink {
     fileprivate var target: UnownedElement?
+    fileprivate var unplaced: [Element] = []
 
     fileprivate init(_ element: Element) {
         target = UnownedElement(element: element)
@@ -644,9 +645,20 @@ public final class Element {
     @inline(__always)
     func updateStyle(_ body: (inout Style) -> Void) {
         var s = Style()
-        swap(&s, &storedStyle)
+        swap(&s, &styleValue)
         body(&s)
-        swap(&s, &storedStyle)
+        swap(&s, &styleValue)
+    }
+
+    func updatePose(_ key: PropKey, _ v: Value) {
+        var rare: RareBox? = nil
+        swap(&rare, &styleValue.rare)
+        Style.applyPose(key, v, to: &rare)
+        swap(&rare, &styleValue.rare)
+    }
+
+    func updateOpacity(_ v: Value) {
+        styleValue.opacity = Style.opacity(v)
     }
     var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
@@ -874,6 +886,7 @@ public final class Element {
 
     deinit {
         storedLink?.target = nil
+        storedLink?.unplaced = []
         var i = 0
         while i < children.count {
             children[i].parent = nil
@@ -890,6 +903,20 @@ public final class Element {
     }
 
     fileprivate(set) var cachedLayoutChildren: [Element]?
+    private func dropLayoutChildren() {
+        cachedLayoutChildren = nil
+        storedLink?.unplaced = []
+    }
+
+    func forgetLayoutChildren() {
+        dropLayoutChildren()
+        var next = parent
+        while let e = next {
+            e.dropLayoutChildren()
+            if !e.kind.isTransparent { break }
+            next = e.parent
+        }
+    }
     public var isLazy: Bool { lazyRows != nil }
     package var hasDynamicRows: Bool {
         guard let scroll else { return false }
@@ -911,6 +938,7 @@ public final class Element {
     func resetSingleForReuse() {
         scroll?.resetForReuse()
         storedLink?.target = nil
+        storedLink?.unplaced = []
         storedLink = nil
         storedHitFlags = 0
         storedPaintKinds = 0
@@ -967,16 +995,25 @@ public final class Element {
             cachedLayoutChildren = storedChildren
             return storedChildren
         }
-        var r: [Element] = []
+        var r: [Element] = [], unplaced: [Element] = []
         r.reserveCapacity(children.count)
-        appendLayoutChildren(into: &r)
+        appendLayoutChildren(into: &r, unplaced: &unplaced)
         cachedLayoutChildren = r
+        if !unplaced.isEmpty { link.unplaced = unplaced }
         return r
     }
 
-    private func appendLayoutChildren(into r: inout [Element]) {
-        for c in children where !c.storedStyle.hidden {
-            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else { r.append(c) }
+    public var unplacedChildren: [Element] { storedLink?.unplaced ?? [] }
+
+    private func appendLayoutChildren(into r: inout [Element], unplaced: inout [Element]) {
+        for c in children {
+            let hidden = c.storedStyle.hidden
+            if !hidden, !c.kind.isTransparent {
+                r.append(c)
+                continue
+            }
+            unplaced.append(c)
+            if !hidden { c.appendLayoutChildren(into: &r, unplaced: &unplaced) }
         }
     }
 
@@ -1585,7 +1622,11 @@ public final class LoomRuntime {
         hostEnvironment = HostEnvironment(inner: environment, pure: resolved.pure)
         if sourcesStarted { startSources() }
     }
-    public var profiler: LoomProfiler?
+    private var storedProfiler: LoomProfiler?
+    public var profiler: LoomProfiler? {
+        get { storedProfiler }
+        set { storedProfiler = newValue }
+    }
     private var storedStats = Stats()
     private var storedLiveElements = 0
     public private(set) var stats: Stats {
@@ -2522,8 +2563,11 @@ public final class LoomRuntime {
     private func buildTree(_ i: Int) -> FastTree? {
         setTreeState(i, LoomRuntime.treeNone)
         guard case .none = exprs[i].fast, let t = FastTree.build(exprs[i].code) else { return nil }
-        if trees.isEmpty { trees = [FastTree?](repeating: nil, count: exprs.count) }
-        trees[i] = t
+        var built: [FastTree?] = []
+        swap(&built, &trees)
+        if built.isEmpty { built = [FastTree?](repeating: nil, count: exprs.count) }
+        built[i] = t
+        swap(&built, &trees)
         setTreeState(i, LoomRuntime.treeReady)
         return t
     }
@@ -2809,7 +2853,7 @@ public final class LoomRuntime {
         self.prepared = prepared
         sharedKernels = prepared?.speculativeKernels() ?? []
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
-        self.profiler = profiler
+        storedProfiler = profiler
         self.sharesStaticStyles = sharesStaticStyles
         shaderTextureLayers = trust == .app ? document.meta["shaderTextureLayers"]?.asList.map { list in
             Set(list.prefix(document.nodes.count).compactMap { value in
@@ -3768,6 +3812,13 @@ public final class LoomRuntime {
         localPatchMemoActive = localPatchMemoGeneration
     }
 
+    private func keepLocalPatchAnswer(_ answer: UInt16, at i: Int) {
+        var results: [UInt16] = []
+        swap(&results, &localPatchMemoResults)
+        results[i] = answer
+        swap(&results, &localPatchMemoResults)
+    }
+
     @inline(__always)
     private func localAffected(_ ex: Expr, _ x: Int32) -> Bool {
         guard ex.usesLocals else { return false }
@@ -3781,7 +3832,7 @@ public final class LoomRuntime {
                 let cached = localPatchMemoResults[i]
                 if cached & ~UInt16(1) == stamp { return cached & 1 != 0 }
                 let matches = localPatchMatches(ex)
-                localPatchMemoResults[i] = stamp | (matches ? 1 : 0)
+                keepLocalPatchAnswer(stamp | (matches ? 1 : 0), at: i)
                 return matches
             }
             return localPatchMatches(ex)
@@ -3814,17 +3865,22 @@ public final class LoomRuntime {
     }
 
     private func notePatchedLocal(_ local: Int, old: Value, new: Value) {
-        if !localPatchWhole.contains(local), case let .record(a) = old, case let .record(b) = new {
+        var whole = SlotSet(), records: [LocalRecordChange] = []
+        swap(&whole, &localPatchWhole)
+        swap(&records, &localPatchRecords)
+        if !whole.contains(local), case let .record(a) = old, case let .record(b) = new {
             let keys = LoomRuntime.changedKeys(a, b)
-            if let k = localPatchRecords.firstIndex(where: { $0.local == local }) {
-                for key in keys where !localPatchRecords[k].keys.contains(key) { localPatchRecords[k].keys.append(key) }
+            if let k = records.firstIndex(where: { $0.local == local }) {
+                for key in keys where !records[k].keys.contains(key) { records[k].keys.append(key) }
             } else {
-                localPatchRecords.append(LocalRecordChange(local: local, keys: keys, old: old))
+                records.append(LocalRecordChange(local: local, keys: keys, old: old))
             }
-            return
+        } else {
+            records.removeAll { $0.local == local }
+            whole.insert(local)
         }
-        localPatchRecords.removeAll { $0.local == local }
-        localPatchWhole.insert(local)
+        swap(&whole, &localPatchWhole)
+        swap(&records, &localPatchRecords)
     }
 
     @inline(__always)
@@ -4836,13 +4892,7 @@ public final class LoomRuntime {
             if d.contains(.children) || parentChange == .visibility {
                 if d.contains(.children) || e.layoutParentKind == .fits { hierarchyGeneration &+= 1 }
                 if d.contains(.children), scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
-                e.cachedLayoutChildren = nil
-                var q = e.parent
-                while let x = q {
-                    x.cachedLayoutChildren = nil
-                    if !x.kind.isTransparent { break }
-                    q = x.parent
-                }
+                e.forgetLayoutChildren()
             }
         }
         let epoch = markEpoch
@@ -5547,7 +5597,7 @@ public final class LoomRuntime {
                 e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
                 dirty.formUnion(.paintLayout)
             case .opacity:
-                e.updateStyle { $0.apply(key, v) }
+                e.updateOpacity(v)
                 if !initial { dirty.formUnion(.opacity) }
             case .anchor where e.kind == .scroll:
                 let wasBottom = e.anchorsBottom
@@ -5593,7 +5643,7 @@ public final class LoomRuntime {
                 }
                 e.updateStyle { $0.apply(key, v) }
             case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
-                e.updateStyle { $0.apply(key, v) }
+                e.updatePose(key, v)
                 if !initial { dirty.formUnion(key.affectsLayout ? .paintLayout : .transform) }
             case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
                 e.updateStyle { $0.apply(key, v) }

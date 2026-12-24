@@ -68,7 +68,7 @@ public extension LoomView {
         guard let window else { return }
         if let element {
             guard focusedInput !== element else { return }
-            window.makeFirstResponder(LoomViewInput(element, in: self))
+            window.makeFirstResponder(focusTarget(of: element))
         } else if focusedInput != nil {
             window.makeFirstResponder(nil)
         }
@@ -81,6 +81,16 @@ extension LoomView: LoomFrameDriver {
         LoomHostMotion.play(frames)
         return { LoomHostMotion.stop(frames) }
     }
+}
+
+extension LoomView: LoomControlTimelineHost {
+    var reducesControlMotion: Bool { LoomPortableInput.shared.reducesMotion }
+    var animationLocalTime: Double { LoomHostMotion.now() }
+    func animationLocalTime(at hostTime: Double) -> Double { hostTime }
+}
+
+public enum LoomShaders {
+    public static var isAvailable: Bool { LoomView.makeSurface != nil }
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
@@ -150,7 +160,15 @@ public extension LoomView {
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
-        return surface.snapshot(scale: scale)
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
+        return surface.snapshot(scale: pixels.scale)
+    }
+
+    func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
+        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale
+        guard let whole = snapshotImage(scale: scale) else { return nil }
+        guard region != bounds else { return whole }
+        return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
     }
 
     @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {
@@ -190,11 +208,16 @@ public extension LoomView {
     func focusField(id: String) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(LoomViewInput(input, in: self))
+        return window.makeFirstResponder(focusTarget(of: input))
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {
-        LoomInputLookup.first(in: runtime.root) { LoomViewInput($0, in: self) }
+        LoomInputLookup.first(in: runtime.root) { focusTarget(of: $0) }
+    }
+
+    internal func focusTarget(of element: Element) -> LoomViewInput {
+        if let current = window?.focusTarget as? LoomViewInput, current.view === self, current.element === element { return current }
+        return LoomViewInput(element, in: self)
     }
 
     func passEvent() { eventPassed = true }
