@@ -1385,7 +1385,7 @@ final class Painter {
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
         } else if let morph = shown.morph {
             for step in morph.letters.steps(at: time) {
-                draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, c)
+                draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, e, c, visible)
             }
         } else if let stream = shown.stream {
             draw(stream, placed, e, shown.frame, c)
@@ -1413,15 +1413,20 @@ final class Painter {
         drawText(block, c, x: left, y: Double(placed.origin.y) + baseline - (block.baselines.first ?? baseline), width: glyph.advance, align: .start, tint: placed.content.tint)
     }
 
-    private func draw(_ step: LoomTextMorph.Step, of text: LoomTextMorph.Text, in placed: Typesetter.Placed, _ c: Canvas) {
+    private func draw(_ step: LoomTextMorph.Step, of text: LoomTextMorph.Text, in placed: Typesetter.Placed, _ e: Element, _ c: Canvas, _ visible: Area) {
         let center = text.center(of: step.letter), x = Double(center.x), y = Double(center.y)
         var c = c.moved(step.pose.x, step.pose.y, opacity: step.pose.opacity)
+        guard placed.drawsLetters else {
+            let band = c.points(c.pixels(c.t.area(text.frame(of: step.letter))))
+            if band.touches(visible) { c.clipped(to: band) { draw(placed, e, $0, lines: placed.block.lines(around: text.letters[step.letter].bytes)) } }
+            return
+        }
         c.t = Affine.translation(-x, -y).then(.scale(step.pose.scale, step.pose.scale)).then(.translation(x, y)).then(c.t)
         c.textPiece(type.piece(text.letters[step.letter], of: placed.block), of: placed)
     }
 
-    func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?) {
-        c.text(block, x: x, y: y, width: width, align: align, tint: tint)
+    func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?, lines: Range<Int>? = nil) {
+        c.text(block, x: x, y: y, width: width, align: align, tint: tint, lines: lines)
         for strike in block.strikes {
             let left = x + block.lead(strike.line, width: width, align: align)
             c.fill(strike.rect.offsetBy(dx: left, dy: y), tint ?? strike.ink)
@@ -1430,7 +1435,7 @@ final class Painter {
 
     private static let capHeight = 0.7
 
-    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, roll: (digits: TextRoll, progress: Double)? = nil) {
+    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil) {
         let block = placed.block, x = placed.origin.x, y = placed.origin.y
         quotes(placed, c)
         c.backgrounds(of: placed)
@@ -1440,7 +1445,7 @@ final class Painter {
         } else if !e.style.glyphRange.isNull, let piece = type.piece(e.style.glyphRange, of: placed) {
             c.textPiece(piece, of: placed)
         } else {
-            drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
+            drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint, lines: lines)
         }
         dust(e, c, placed)
         drawAttachments(placed, on: c) { name, c, rect in
