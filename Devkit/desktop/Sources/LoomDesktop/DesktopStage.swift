@@ -184,6 +184,25 @@ extension Screen: LoomViewSurface {
         return CGRect(x: min(corner.x, far.x), y: min(corner.y, far.y), width: abs(far.x - corner.x), height: abs(far.y - corner.y))
     }
 
+    func textMeasurer(_ theme: LoomTheme) -> TextMeasurer? {
+        guard let images = try? Images(icons: nil, media: nil) else { return nil }
+        images.wear(theme)
+        return Typesetter(palette: type.palette, images: images)
+    }
+
+    func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomPlacedText? {
+        guard let type = measurer as? Typesetter, element.textLayout != nil, type.hosted(element) == nil else { return nil }
+        let placed = type.placed(element)
+        return LoomPlacedText(string: placed.string, glyphs: placed.glyphs(revealed: revealed).map { .init(range: $0.range, rect: $0.rect, line: $0.line) })
+    }
+
+    func revealsText(of element: Element) -> Bool { type.spoilers.reveals(element) }
+
+    func highlight(_ highlights: [LoomTextHighlight]) {
+        painter.mark(highlights.compactMap { mark in Ink(mark.color).map { FoundMark(element: mark.element, rects: mark.rects, ink: $0) } })
+        loom_host_redraw()
+    }
+
     private func hostedText(_ spans: Value) -> HostedText? {
         guard let found = hostingView?.hostText(spans) else { return nil }
         if let known = hostedTexts[found.id], known.generation == found.generation { return known }
@@ -252,6 +271,8 @@ extension Screen: LoomViewSurface {
         needsFlush = { [weak self, weak view] in
             if let self { view?.loomRuntimeNeedsFlush(self.runtime) }
         }
+        rowsChanged = { [weak self] in self?.hostingView?.renderedRowsDidChange() }
+        spoilersChanged = { [weak self] in self?.hostingView?.spoilersDidChange() }
     }
 }
 

@@ -147,6 +147,7 @@ public extension LoomView {
     func advanceScrolling() {
         advanceMoves()
         reportScrolling()
+        if renderedTextState?.hasScrolled == true { dropRenderedText() }
     }
 
     var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager }
