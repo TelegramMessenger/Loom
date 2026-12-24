@@ -23,6 +23,7 @@ final class RowRecording {
     }
 
     static let longest = 120
+    static let longestRest = 8
     let element: Element
     var turn = 0
     var fits = true
@@ -39,6 +40,9 @@ final class RowRecording {
     var blocks: [TextBlock] = []
     var wait = 1
     var resumes = 0
+    var isUsed = false
+    var rest = 0
+    var rests = 0
 
     init(_ element: Element) { self.element = element }
 }
@@ -69,13 +73,23 @@ extension Painter {
 
     func row(_ e: Element) -> RowRecording {
         let id = ObjectIdentifier(e)
-        if let known = rows[id], known.element === e, !e.isRevised {
+        let known = rows[id].flatMap { $0.element === e ? $0 : nil }
+        if let known, !e.isRevised || turn < known.rests {
             show(known)
             return known
         }
         let made = RowRecording(e)
-        made.reach = .null
-        survey(e, made, at: .zero)
+        if let known, !known.isUsed {
+            made.rest = known.rest
+            if known.rests == 0 {
+                made.rest = min(RowRecording.longestRest, max(1, known.rest * 2))
+                (made.rests, made.fits) = (turn + made.rest, false)
+            }
+        }
+        if made.rests == 0 {
+            made.reach = .null
+            survey(e, made, at: .zero)
+        }
         rows[id] = made
         show(made)
         return made
@@ -109,6 +123,7 @@ extension Painter {
         guard let reach = row.reach else { return false }
         let area = c.t.area(reach.offsetBy(dx: row.element.frame.minX, dy: row.element.frame.minY))
         guard !area.touches(visible, within: 60) else { return false }
+        row.isUsed = true
         let isFar = !area.touches(visible, within: 400)
         return row.animated.allSatisfy { stands($0) || isFar && cycles($0) }
     }
@@ -132,6 +147,7 @@ extension Painter {
         row.number = loom_replay_number()
         row.origin = origin
         row.age += 1
+        row.isUsed = true
         replayed += 1
         row.blocks.forEach(type.keep)
         row.changes.forEach { $0.keep(turn: turn) }
@@ -184,7 +200,7 @@ extension Painter {
             return
         }
         let children = e.children
-        if row.fits { row.fits = look.repeats && look.children == nil && Self.repeats(e.kind) && e.renderObject === look && (children.isEmpty || showsPlainly(e)) }
+        if row.fits { row.fits = look.repeats && look.children == nil && Self.repeats(e.kind) && e.renderObject === look && (children.isEmpty || showsAll(e)) }
         if let changes = look.changes { row.changes.append(changes) }
         if !animations.leaves(e) { row.animated.append(e) }
         if let reach = row.reach {

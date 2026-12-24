@@ -190,6 +190,100 @@ final class RowReplayTests: XCTestCase {
         }
     }
 
+    private func messages(_ part: String, steps: Int, scale: Float = 1, resizes: Range<Int> = 0..<0, reuses: Bool) throws -> (picture: Data, replayed: Int, resting: Int) {
+        let size = CGSize(width: 200, height: 220)
+        let document = try LoomCompiler.compile("""
+        ScrollView { for n in \(Array(0..<20)) key n {
+            ZStack(alignment: .topLeading) { \(part) Text("Row \\(n)").font(size: 12) }.fillWidth().frame(height: 36).hoverColor("highlight")
+        } }.fillWidth().fillHeight()
+        """)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), media = folder.appendingPathComponent("media.json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        for name in ["sample.png", "sample.gif"] { try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/" + name), to: folder.appendingPathComponent(name)) }
+        try #"{"still": "sample.png", "moving": "sample.gif"}"#.write(to: media, atomically: true, encoding: .utf8)
+        let screen = try Screen(document: document, title: "", size: size, state: [:], images: Images(icons: nil, media: media))
+        var time = 0.0, now = size
+        screen.painter.reusesRows = reuses
+        screen.clock.uptime = { time }
+        let picture = try picture(Film(size: size, scale: scale, frame: { screen.frame(now, scale: $0, time: time) }, step: { step in
+            guard step < steps else { return false }
+            time = Double(step + 1) / 60
+            if resizes.contains(step) {
+                now.width = size.width - CGFloat(step * 7 % 60)
+            } else if step % 3 != 2 {
+                screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: step % 7 == 6 ? 5.5 : -4, precise: true)
+            }
+            if step == 9 { screen.move(CGPoint(x: 80, y: 90), held: false) }
+            return true
+        }))
+        return (picture, screen.painter.replayed, screen.painter.rows.values.filter { $0.rests > 0 }.count)
+    }
+
+    private let raised = #"Rect().fill("red").frame(width: 50, height: 20).zIndex(1) Rect().fill("accent").frame(width: 30, height: 30)"#
+
+    func testRowsWithMasksAndRaisedChildrenAreCopiedLikePlainOnes() throws {
+        let whole = [raised, #"Rect().fill("red").frame(width: 40, height: 20).mask("")"#]
+        let cut = [#"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).mask("circle")"#,
+                   #"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).offset(x: 6).mask("capsule")"#,
+                   #"Rect().fill("red").frame(width: 40, height: 20).mask(image: "still")"#,
+                   #"HStack { Text("12").font(size: 10) }.frame(width: 40, height: 20).glass(radius: 10, tint: "accent", border: false, shadow: false, look: "baked")"#]
+        for scale in [Float(1), 2] {
+            for steps in [2, 8, 13, 24] {
+                let plain = try messages(#"Rect().fill("red").frame(width: 40, height: 20)"#, steps: steps, scale: scale, reuses: true)
+                for part in whole + cut {
+                    let painted = try messages(part, steps: steps, scale: scale, reuses: false), copied = try messages(part, steps: steps, scale: scale, reuses: true)
+                    if whole.contains(part) { XCTAssertEqual(copied.replayed, plain.replayed, "\(part) step \(steps)") }
+                    XCTAssertGreaterThan(copied.replayed, 0, "\(part) step \(steps)")
+                    XCTAssertEqual(copied.picture, painted.picture, "\(part) step \(steps) at \(scale)x")
+                }
+            }
+        }
+    }
+
+    func testRowsWithOtherMasksLookLikePaintedOnes() throws {
+        for part in [#"ZStack { Rect().fill("red").frame(width: 40, height: 20) Text("cut").font(size: 14) }.frame(width: 40, height: 20).mask("capsule")"#,
+                     #"HStack { Text("12").font(size: 10) }.frame(width: 40, height: 20).glass(radius: 10, tint: "accent", border: true, shadow: true, look: "baked")"#,
+                     #"Rect().fill("red").frame(width: 40, height: 20).mask(image: "missing")"#,
+                     #"Text("loading").font(size: 14).mask("shimmer")"#,
+                     #"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).mask(path: "M0 0H40V10H20V20H0Z")"#,
+                     #"Rect().fill("red").frame(width: 40, height: 20).mask { Circle().fill("text").frame(width: 14, height: 14) }"#] {
+            for steps in [2, 8, 13, 24] {
+                let painted = try messages(part, steps: steps, reuses: false), copied = try messages(part, steps: steps, reuses: true)
+                XCTAssertEqual(copied.picture, painted.picture, "\(part) step \(steps)")
+            }
+        }
+    }
+
+    func testARowWithAMovingOrMissingMaskPictureIsPaintedInEveryFrame() throws {
+        for name in ["moving", "missing"] {
+            XCTAssertEqual(try messages("Rect().fill(\"red\").frame(width: 40, height: 20).mask(image: \"\(name)\")", steps: 13, reuses: true).replayed, 0, name)
+        }
+    }
+
+    func testAChildRaisedInsideAComponentIsPaintedOnTop() throws {
+        func page(_ body: String) throws -> Data {
+            let document = try LoomCompiler.compile("component Card() { ZStack { for part in [1] key part { content } Rect().fill(\"accent\").frame(width: 30, height: 30) } } for n in [1, 2] key n { \(body) }"), size = CGSize(width: 80, height: 120)
+            let screen = try Screen(document: document, title: "", size: size, state: [:])
+            return try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: 0) }, step: { $0 < 3 }))
+        }
+        let red = #"Rect().fill("red").frame(width: 50, height: 20)"#
+        XCTAssertEqual(try page("Card { \(red).zIndex(1) }"), try page("ZStack { \(raised) }"))
+        XCTAssertNotEqual(try page("Card { \(red).zIndex(1) }"), try page("Card { \(red) }"))
+    }
+
+    func testRowsRestWhileTheirListIsResizedAndAreCopiedAfterwards() throws {
+        for steps in [6, 12, 21, 40] {
+            let painted = try messages(raised, steps: steps, resizes: 3..<20, reuses: false), copied = try messages(raised, steps: steps, resizes: 3..<20, reuses: true)
+            XCTAssertEqual(copied.picture, painted.picture, "step \(steps)")
+        }
+        let resized = try messages(raised, steps: 20, resizes: 3..<20, reuses: true), settled = try messages(raised, steps: 40, resizes: 3..<20, reuses: true)
+        XCTAssertGreaterThan(resized.resting, 3)
+        XCTAssertEqual(settled.resting, 0)
+        XCTAssertGreaterThan(settled.replayed, resized.replayed + 40)
+    }
+
     private func scrolled(_ row: String, height: Int = 30, by dy: Double = -2, scale: Float = 1, reuses: Bool) throws -> (picture: Data, replayed: Int) {
         let size = CGSize(width: 120, height: 200)
         let document = try LoomCompiler.compile("ScrollView { for n in \(Array(0..<20)) key n { VStack(alignment: \"leading\") { \(row) }.frame(width: 80, height: \(height)) } }.fillWidth().fillHeight()")
@@ -204,11 +298,13 @@ final class RowReplayTests: XCTestCase {
 
     func testAChildPastTheWindowComesBackWithItsRow() throws {
         let spacer = "Spacer().frame(width: 10, height: 34)"
-        for child in ["Rect().fill(\"red\").frame(width: 30, height: 12)", "Rect().fill(\"linear 0 #ff0000 #0000ff\").frame(width: 30, height: 12)", "Circle().fill(\"accent\").frame(width: 12, height: 12)", "Text(\"below\")"] {
+        for child in ["Rect().fill(\"red\").frame(width: 30, height: 12)", "Rect().fill(\"linear 0 #ff0000 #0000ff\").frame(width: 30, height: 12)", "Circle().fill(\"accent\").frame(width: 12, height: 12)", "Text(\"below\")", "Rect().fill(\"red\").border(\"accent\", width: 2).frame(width: 30, height: 12).mask(\"circle\")"] {
             let row = spacer + " " + child, painted = try scrolled(row, reuses: false), replayed = try scrolled(row, reuses: true)
             XCTAssertGreaterThan(replayed.replayed, 0, child)
             XCTAssertEqual(replayed.picture, painted.picture, child)
         }
+        let shimmer = spacer + " Rect().fill(\"red\").frame(width: 30, height: 12).mask(\"shimmer\")"
+        XCTAssertEqual(try scrolled(shimmer, reuses: true).picture, try scrolled(shimmer, reuses: false).picture)
     }
 
     func testRowsOnHalfPixelsStayInPlaceWhenTheyScroll() throws {

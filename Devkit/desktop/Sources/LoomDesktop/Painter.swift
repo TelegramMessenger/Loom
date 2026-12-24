@@ -175,7 +175,7 @@ final class Painter {
     private var isGuarded = false
     let clock: Clock
     let document: Document
-    private let stacks: Bool
+    private let raisingPaths: [Bool]
     private let blendPaths: [Bool]
     private var usesBlend: Bool { !blendPaths.isEmpty }
     private let usesMask: Bool
@@ -194,7 +194,7 @@ final class Painter {
         cubes = Cubes(document)
         tabs = TabGroup(document)
         rowPins = document.uses(.rowPin) ? RowPins() : nil
-        stacks = document.uses(.zIndex)
+        raisingPaths = document.uses(.zIndex) ? document.memoized("raisingPaths") { document.paths(to: document.nodes.map { $0.prop(.zIndex) != nil }) } : []
         blendPaths = document.uses(.blend) ? document.memoized("blendPaths") { document.paths(to: document.nodes.map { $0.prop(.blend) != nil }) } : []
         usesMask = document.uses(.mask)
         repeats = document.uses(.replicate)
@@ -316,8 +316,11 @@ final class Painter {
         return made
     }
 
-    func showsPlainly(_ e: Element) -> Bool {
-        guard !(stacks && e.raisesChildren) else { return false }
+    func showsPlainly(_ e: Element) -> Bool { showsAll(e) && !raises(e) }
+
+    private func raises(_ e: Element) -> Bool { !raisingPaths.isEmpty && raisingPaths[Int(e.node)] && e.raisesChildren }
+
+    func showsAll(_ e: Element) -> Bool {
         switch e.kind {
         case .fits, .hscroll: return false
         case .forEach: return e.layoutParentKind != .fits && pin(of: e) == nil
@@ -327,7 +330,7 @@ final class Painter {
     }
 
     func shownChildren(_ e: Element, backwards: Bool = false, cutting: Bool = false) -> ShownChildren {
-        let isSorted = e.isPager || stacks && e.raisesChildren
+        let isSorted = e.isPager || raises(e)
         return ShownChildren(painter: self, parent: e, children: isSorted ? ordered(e) : e.children, isSorted: isSorted, backwards: backwards, cutting: cutting)
     }
 
@@ -748,6 +751,7 @@ final class Painter {
         }
         let hasMask = usesMask && look.hasMask
         if hasMask, let strips = maskStrips(e, c, bounds) {
+            spoil()
             if c.t.area(bounds).touches(visible) { again(1.0 / 60) }
             for strip in strips {
                 guard strip.area.touches(visible) else { continue }
