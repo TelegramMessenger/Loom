@@ -318,6 +318,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
+    public override func scrollWheel(with event: LoomInputEvent) {
+        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
+    }
+
     public func performPresentationUpdate(_ changes: () -> Void) {
         guard !changesPresentation else { return changes() }
         changesPresentation = true
@@ -523,7 +527,25 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             guard let self else { return }
             if let change = element.style.onChange { self.runtime.perform(action: change, on: element, arguments: [value], directInput: true) }
         })
-        if committed { mountSlots() }
+        slots?.onPlaybackEvent = { [weak self] element, event in
+            guard let self, let action = element.style.onChange else { return }
+            self.runtime.perform(action: action, on: element, arguments: [event])
+        }
+        if committed {
+            mountSlots()
+            syncNativePlayback()
+        }
+    }
+
+    func syncNativePlayback() {
+        lazy var viewport = visibleRect
+        slots?.syncPlayback { element, host, player in
+            guard playbackActive, window?.isVisible == true, host.hostView?.superview === self, !host.isHidden,
+                  player.playsInBackgroundWindow || !isInactiveForPause(element),
+                  !viewport.isEmpty, !host.frame.isEmpty else { return false }
+            guard player.clipsToScrollViewport else { return host.frame.intersects(viewport) }
+            return LoomImageVisibility.isVisible(host.frame, of: element, in: viewport) { rect(of: $0) }
+        }
     }
 
     public func nativeView(for element: Element) -> LoomHostView? { slots?.host(of: element)?.hostView }
@@ -535,6 +557,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         released[ObjectIdentifier(element)] = Released(element: element)
         mounted.removeAll { $0 === element }
         return host.hostView
+    }
+
+    public func textInputResponder(id: String) -> LoomFocusTarget? {
+        updateIfPending()
+        guard let element = element(id: id) else { return nil }
+        if let target = slots?.focusTarget(of: element) { return target }
+        return LoomInputLookup.input(at: element).map { LoomViewInput($0, in: self) }
     }
 
     private func mountSlots() {

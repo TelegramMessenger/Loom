@@ -19,8 +19,11 @@ public struct LoomHostedAccessibilityList {
     }
 }
 
+public enum LoomAccessibilitySubrole { case secureTextField }
+
 public struct LoomHostAccessibility {
     public var role: String?
+    public var subrole: LoomAccessibilitySubrole?
     public var label: String?
     public var value: Any?
     public var help: String?
@@ -51,6 +54,7 @@ public extension LoomView {
     func pressGlass(id: String, transform: LoomTransform3D?, motion: LoomGlassPressMotion) -> Bool { false }
 
     func setAccessibilityParent(_ parent: LoomHostView?) { accessibility.parent = parent }
+    func setAccessibilitySubrole(_ subrole: LoomAccessibilitySubrole?) { accessibility.subrole = subrole }
     func setAccessibilityLabel(_ label: String?) { accessibility.label = label }
     func setAccessibilityValue(_ value: Any?) { accessibility.value = value }
     func setAccessibilityHelp(_ help: String?) { accessibility.help = help }

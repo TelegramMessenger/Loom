@@ -8,10 +8,7 @@ public protocol LoomFocusTargetProvider: AnyObject {
     var focusTarget: LoomFocusTarget? { get }
 }
 
-public protocol LoomFocusProvider: LoomNativeControl, LoomFocusTargetProvider {
-    var onSubmit: ((String) -> Void)? { get set }
-    func shake()
-}
+public protocol LoomFocusProvider: LoomNativeTextInput, LoomFocusTargetProvider {}
 
 public struct LoomHostedGlassGroup {
     public let view: LoomHostView
