@@ -556,7 +556,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
            e.kind == .colorPicker || e.kind == .stepSlider || SeekBar.hasKnob(e) { drag = nil }
         followSteps(dragged: drag, at: time)
-        if let pressed = painter.pressed, pressed.kind == .button, pressed.style.disabled {
+        if let pressed = painter.pressed, pressed.kind == .button || clearing, pressed.style.disabled {
             cancelLongPress()
             painter.pressed = nil
             buttonPressCancelled = true
@@ -575,6 +575,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if changed { onFieldSync?(field, false) }
             }
         }
+        let closed = painter.texts.syncSearches(in: runtime)
+        for e in closed { reportFocus(e, focused: false, responder: false) }
+        if !closed.isEmpty, runtime.hasPendingChanges { root = layout(in: size) }
         adjusted = nil
         if let entry = painter.timeEntry {
             if let e = entry.element, isShown(e), !e.style.disabled { entry.sync(e) } else { focus(nil) }
@@ -1512,6 +1515,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         travel = nil
         buttonPressCancelled = false
+        clearing = false
         (selectingText, selectionGrew) = (false, false)
         (painter.pressed, painter.leftPress) = (nil, nil)
         legendPress = nil
@@ -2647,6 +2651,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return sessions
     }
 
+    private func reportFocus(_ e: Element, focused: Bool, responder: Bool) {
+        guard let action = e.style.onFocus else { return }
+        runtime.perform(action: action, on: e, arguments: [.bool(focused), .bool(responder), .bool(true)])
+    }
+
     private func focus(_ e: Element?, notify: Bool = true) {
         if focused != nil {
             focused = nil
@@ -2664,11 +2673,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let old = painter.field {
             painter.field = nil
             if old.editor.endSession().committed { save(old) }
+            takeBoundText(old)
+            painter.texts.keepSearch(old, in: runtime)
             nameFocusedField(nil)
             if let element = old.element, KeyEntry.holds(element) { report(element, KeyEntry.focus(false), directInput: false) }
-            if let element = old.element, let action = element.style.onFocus {
-                runtime.perform(action: action, on: element, arguments: [.bool(false), .bool(false), .bool(true)])
-            }
+            if let element = old.element { reportFocus(element, focused: painter.texts.search(element) != nil, responder: false) }
             if painter.field != nil || painter.timeEntry != nil { return }
         }
         painter.field = e.map { Field($0, texts: painter.texts, session: Self.nextSession(), since: clock.now) }
@@ -2676,9 +2685,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             takeBoundText(field)
             change(e, field) { $0.focused = $0.restingFocus }
         }
-        if let e { nameFocusedField(e) }
+        if let e {
+            painter.texts.forgetSearch(e)
+            nameFocusedField(e)
+        }
         if let e, KeyEntry.holds(e) { report(e, KeyEntry.focus(true), directInput: false) }
-        if let e, let action = e.style.onFocus { runtime.perform(action: action, on: e, arguments: [.bool(true), .bool(true), .bool(true)]) }
+        if let e { reportFocus(e, focused: true, responder: true) }
         publish()
         if notify { onFieldSync?(painter.field, true) }
         loom_host_redraw()
@@ -2796,8 +2808,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func cancelSearch(_ e: Element) {
         guard let field = painter.field, field.element === e else {
             let field = Field(e, texts: painter.texts, session: 0, since: clock.now)
+            if field.edit.text.isEmpty, painter.texts.search(e) != nil {
+                painter.texts.forgetSearch(e)
+                return reportFocus(e, focused: false, responder: false)
+            }
             field.edit = LoomTextEdit()
-            return save(field)
+            save(field)
+            if painter.texts.search(e) != nil { painter.texts.keepSearch(field, in: runtime) }
+            return
         }
         if field.edit.text.isEmpty { focus(nil) } else { clear(field) }
     }
@@ -3250,7 +3268,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         edited(field) { edit in
             switch kind {
             case 0, 4:
-                if text.isEmpty, range == nil { edit.cancel() } else if !refuses(text, in: field) { edit.replace(range, with: kind == 4 ? edit.pasted(text) : text, as: kind == 0 ? .typing : .other) }
+                if text.isEmpty, range == nil { edit.cancel() } else if !refuses(text, in: field) {
+                    let insert = e.kind == .searchField ? LoomSingleLine.flattened(text) : text
+                    edit.replace(range, with: kind == 4 ? edit.pasted(insert) : insert, as: kind == 0 ? .typing : .other)
+                }
             case 1: edit.mark(range, with: text, selected: selected)
             case 2: edit.unmark()
             default: if let range { edit.select(range) }
@@ -3309,7 +3330,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard !refuses(text, in: field) else { return }
         if let e = field.element, KeyEntry.holds(e) { return enter(e, KeyEntry.text("paste", text)) }
         if let e = field.element, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
-        edited(field) { $0.replace(with: $0.pasted(text)) }
+        let insert = field.element?.kind == .searchField ? LoomSingleLine.flattened(text) : text
+        edited(field) { $0.replace(with: $0.pasted(insert)) }
     }
 
     static func codeCell(of e: Element, at local: CGPoint) -> Int? { LoomCodeCells(count: Field.limit(e), in: e.frame.size).index(at: local) }
@@ -3773,6 +3795,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case .press:
             if let press = s.onAccessibilityPress { return runtime.perform(action: press, on: e, directInput: true) }
             guard Self.interactive(e) else { return }
+            if e.kind == .searchField { return focus(e) }
             if e.kind == .tokenField, node.part > 0 { return token(node).map { choose($0, of: e) } ?? () }
             let center = CGPoint(x: node.frame.midX, y: node.frame.midY), middle = placement.inverse?.apply(center) ?? center
             if e.kind == .segments {
@@ -3801,7 +3824,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if KeyEntry.holds(e) { return enter(e, KeyEntry.text("set", value.isFinite ? String(value) : text)) }
             if !Field.takes(e) { return value.isFinite ? step(e, to: value) : () }
             focus(e)
-            if let field = painter.field { edited(field) { $0.select(0..<$0.length); $0.replace(with: value.isFinite ? String(value) : text) } }
+            if let field = painter.field, field.element === e {
+                let input = value.isFinite ? String(value) : text
+                edited(field) { $0.select(0..<$0.length); $0.replace(with: e.kind == .searchField ? LoomSingleLine.flattened(input) : input) }
+            }
         case .named:
             let moves = rowMoves(e), names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
             guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names.map(\.name) + swipes.map(\.title) + charts.map(\.name) == node.names else { return }

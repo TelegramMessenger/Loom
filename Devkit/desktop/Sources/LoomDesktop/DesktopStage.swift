@@ -238,7 +238,7 @@ final class DesktopStage {
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
 
     private func collect(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
-        let frame = layer.frame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * Double(layer.opacity)
+        let frame = layer.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
         guard !layer.isHidden, opacity > 0 else { return }
         let radius = layer.cornerRadius > 0 ? layer.cornerRadius : radius, own = frame.intersection(clip)
         let shown = layer.masksToBounds || layer.pictureFrame.map { CGRect(origin: .zero, size: frame.size).contains($0) } != false ? own : clip

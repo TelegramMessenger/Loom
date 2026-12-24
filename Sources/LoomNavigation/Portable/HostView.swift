@@ -5,7 +5,7 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public enum LoomHostMotion {
-    static let timeline = LoomAnimationTimeline()
+    package static let timeline = LoomAnimationTimeline()
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
     public static var isRunning: Bool { timeline.hasAnimations }
