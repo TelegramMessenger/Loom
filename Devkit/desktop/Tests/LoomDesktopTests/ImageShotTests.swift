@@ -165,4 +165,28 @@ final class ImageShotTests: XCTestCase {
         }
         XCTAssertNotEqual(try drawn("image: \"theme:red:white\", colorRange: 0.9"), try drawn("image: \"theme:red:white\""))
     }
+
+    #if os(Linux) || os(Windows)
+    func testSpriteParticlesUseTheirDeclaredSizeAndRotateBitmapTextures() throws {
+        func bitmap(_ spin: Int) throws -> Data {
+            try shot("Particles(engine: \"spritekit\", image: \"plate\", size: 40, spin: \(spin), velocity: 0, lifetime: 100, count: 1).frame(width: 60, height: 60)", steps: ["--wait", "1"])
+        }
+        let stationary = try bitmap(0)
+        XCTAssertEqual(stationary, try shot(#"Image("plate").contentMode("stretch").frame(width: 40, height: 40)"#))
+        XCTAssertNotEqual(stationary, try bitmap(90))
+    }
+
+    func testSpriteAdditiveBlendsEachParticleAgainstThePreviousOne() throws {
+        func dots(_ mode: String, count: Int) throws -> Data {
+            try shot("""
+            Rect().fill("#101010").frame(width: 60, height: 60)
+            Particles(engine: "spritekit", renderMode: "\(mode)", size: 32, color: "#203040",
+                velocity: 0, lifetime: 100, count: \(count), birthRate: 10).frame(width: 60, height: 60)
+            """, steps: ["--wait", "0.5"])
+        }
+        let single = try dots("additive", count: 1)
+        XCTAssertNotEqual(single, try dots("alpha", count: 1))
+        XCTAssertNotEqual(single, try dots("additive", count: 2))
+    }
+    #endif
 }

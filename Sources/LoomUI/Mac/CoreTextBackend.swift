@@ -1,8 +1,6 @@
 import AppKit
 import LoomCore
 
-extension LoomTheme: LoomTextPalette {}
-
 public final class LoomCoreTextLayout: LoomTextLayout {
     public let host: LoomHostTextLayout
     public let lineGeometry: [LoomTextLine]
@@ -68,36 +66,6 @@ public final class LoomCoreTextBackend: LoomTextBackend {
         let lineHeight: CGFloat
         let truncated: Bool
         var paragraph: TextSystem.AttributedParagraphShape? = nil
-    }
-
-    public struct NativeFaces: Hashable {
-        public let bold: LoomFont
-        public let italic: LoomFont
-        public let boldItalic: LoomFont
-        public let mono: LoomFont
-        public let inks: [String: CGColor]
-        public let named: [String: LoomFont]
-
-        public init(bold: LoomFont, italic: LoomFont, boldItalic: LoomFont, mono: LoomFont, inks: [String: CGColor] = [:], named: [String: LoomFont] = [:]) {
-            self.bold = bold
-            self.italic = italic
-            self.boldItalic = boldItalic
-            self.mono = mono
-            self.inks = inks
-            self.named = named
-        }
-
-        func ink(_ color: ColorRef?) -> CGColor? {
-            guard case let .token(name)? = color else { return nil }
-            return inks[name]
-        }
-
-        func face(for run: LoomRun) -> LoomFont? {
-            if let name = run.fontName, let face = named[name] { return face }
-            if run.mono || run.code { return mono }
-            if run.weight != nil { return run.italic ? boldItalic : bold }
-            return run.italic ? italic : nil
-        }
     }
 
     private struct LayoutKey: Hashable {
@@ -460,81 +428,6 @@ extension PickerEmojiRaster {
     }
 }
 
-enum LoomSpanShaper {
-    struct Attributed {
-        let text: NSAttributedString
-        let links: [(range: NSRange, target: String)]
-        let emojis: [(range: NSRange, id: String)]
-    }
-
-    static func supports(_ run: LoomRun, native: Bool, allowsQuotes: Bool) -> Bool {
-        run.background == nil && run.image == nil && (allowsQuotes || run.quote == nil) && (native || !run.spoiler) && (native || !run.underline) && !run.badge && !run.block
-    }
-
-    static func attributed(_ rich: LoomRichText, font spec: FontSpec, color: ColorRef?, theme: LoomTheme, resolvesInk: Bool,
-                           nativeFont: LoomFont? = nil, nativeInk: CGColor? = nil, nativeFaces: LoomCoreTextBackend.NativeFaces? = nil, allowsQuotes: Bool = false) -> Attributed? {
-        let length = rich.string.utf16.count
-        let baseFont = nativeFont ?? LoomTextMetrics.font(spec, theme: theme)
-        var base: [NSAttributedString.Key: Any] = [.font: baseFont]
-        if resolvesInk { base[.foregroundColor] = (nativeInk ?? theme.color(color, default: "text")).native }
-        if rich.runs.isEmpty || (rich.runs.count == 1 && rich.runs[0].isPlain) {
-            return Attributed(text: NSAttributedString(string: rich.string, attributes: base), links: [], emojis: [])
-        }
-        let out = NSMutableAttributedString(string: rich.string, attributes: base)
-        var links: [(range: NSRange, target: String)] = []
-        var emojis: [(range: NSRange, id: String)] = []
-        for run in rich.runs {
-            guard supports(run, native: nativeFaces != nil, allowsQuotes: allowsQuotes) else { return nil }
-            guard run.location >= 0, run.length > 0, run.length <= length - run.location else { continue }
-            let range = run.range
-            if let face = nativeFaces?.face(for: run) {
-                out.addAttribute(.font, value: face, range: range)
-            } else if run.weight != nil || run.mono || run.size != nil || run.code || run.rounded || run.italic || run.fontName != nil {
-                var variant = spec
-                if let weight = run.weight { variant.weight = weight }
-                if run.mono { variant.monospaced = true; variant.digits = nil }
-                if let size = run.size {
-                    variant.size = CGFloat(size)
-                } else if run.code {
-                    variant.size = max(1, (variant.size ?? baseFont.pointSize) - 1)
-                }
-                var font = LoomTextMetrics.font(variant, theme: theme)
-                if let name = run.fontName, let named = LoomFont.named(name, size: font.pointSize) {
-                    font = named
-                }
-                if run.rounded, #available(macOS 10.15, *), let rounded = font.loomRounded(size: font.pointSize) {
-                    font = rounded
-                }
-                if run.italic {
-                    font = font.italicized()
-                }
-                if font !== baseFont { out.addAttribute(.font, value: font, range: range) }
-            }
-            if let kern = run.kern { out.addAttribute(.kern, value: CGFloat(kern), range: range) }
-            if let id = run.emoji {
-                emojis.append((range, id))
-                if resolvesInk { out.addAttribute(.foregroundColor, value: NSColor.clear, range: range) }
-            } else if let target = run.link {
-                LoomMarkdown.appendLink(target, range: range, to: &links)
-                if resolvesInk, let ink = nativeFaces?.ink(run.color ?? .token("link")) {
-                    out.addAttribute(.foregroundColor, value: ink.native, range: range)
-                } else if resolvesInk {
-                    let ink = run.color.map { theme.color($0, default: "accent") } ?? theme.color(.token("link"), default: "accent")
-                    out.addAttribute(.foregroundColor, value: NSColor(cgColor: ink) ?? NSColor.linkColor, range: range)
-                }
-            } else if resolvesInk, let ink = nativeFaces?.ink(run.color) {
-                out.addAttribute(.foregroundColor, value: ink.native, range: range)
-            } else if let ink = run.color, resolvesInk {
-                out.addAttribute(.foregroundColor, value: theme.color(ink, default: "text").native, range: range)
-            }
-            if run.strike, nativeFaces == nil { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
-            if run.underline { out.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
-        }
-        return Attributed(text: out, links: links, emojis: emojis)
-    }
-}
-
-
 extension LoomCoreTextBackend {
     public struct Label: Hashable {
         fileprivate let storage: NSAttributedString
@@ -579,6 +472,12 @@ extension LoomCoreTextBackend {
         private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
 
         private static let blankAttributes: [NSAttributedString.Key: Any] = LoomFont.named("Menlo", size: 1).map { [.font: $0] } ?? [:]
+        private static let blankParagraphEnd = NSAttributedString(string: "\n", attributes: blankAttributes)
+        private static let blanks: NSAttributedString = {
+            let text = NSMutableString(capacity: 32_768)
+            CFStringPad(text, " " as CFString, 32_768, 0)
+            return NSAttributedString(string: text as String, attributes: blankAttributes)
+        }()
 
         var startsWithLetter: Bool {
             guard length > 0 else { return false }
@@ -612,11 +511,9 @@ extension LoomCoreTextBackend {
             while boundary > 0 && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
                 boundary -= 1
             }
-            guard boundary > 0 else { return nil }
-            let blank = NSMutableString(capacity: length)
-            CFStringPad(blank, " " as CFString, boundary - 1, 0)
-            blank.append("\n")
-            let tail = NSMutableAttributedString(string: blank as String, attributes: Self.blankAttributes)
+            guard boundary > 0, boundary <= Self.blanks.length else { return nil }
+            let tail = NSMutableAttributedString(attributedString: Self.blanks.attributedSubstring(from: NSRange(location: 0, length: boundary - 1)))
+            tail.append(Self.blankParagraphEnd)
             tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
             return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }
@@ -1242,6 +1139,8 @@ extension LoomCoreTextBackend.Label {
 }
 
 extension LoomCoreTextBackend.Label: LoomParagraphText {
+    var paragraphText: Self { self }
+
     public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
         TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
     }

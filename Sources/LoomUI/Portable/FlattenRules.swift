@@ -1,3 +1,4 @@
+import Foundation
 import LoomCore
 
 enum Flattener {
@@ -31,6 +32,25 @@ enum Flattener {
         return s.opacity == 1 && s.borderWidth == 0 && s.borderSides == .null && s.pathData.isEmpty && onlyText(e)
     }
 
+    static func isBareText(_ e: Element, margin: CGSize, paints: (ColorRef) -> Bool) -> Bool {
+        let s = e.style
+        guard e.kind == .zstack || e.kind == .hstack || e.kind == .vstack, !e.children.isEmpty, s.opacity == 1, !s.clip, s.borderWidth == 0,
+              s.borderSides == .null, s.pathData.isEmpty, s.matchedGeometry.isEmpty, entersAsBareText(e), s.pressColor == nil,
+              onlyText(e), holdsText(e, in: CGRect(origin: .zero, size: e.frame.size).insetBy(dx: margin.width, dy: margin.height)) else { return false }
+        return !(s.background.map(paints) ?? false)
+    }
+
+    static func entersAsBareText(_ e: Element) -> Bool {
+        let transition = e.style.transition
+        return !transition.isEmpty && bareTransitions.contains(transition) && e.isLazyGridCell
+    }
+
+    private static let bareTransitions: Set<String> = ["pop", "scale", "fade", "opacity"]
+
+    private static func holdsText(_ e: Element, in room: CGRect) -> Bool {
+        e.children.allSatisfy { $0.kind == .text ? room.contains($0.frame) : holdsText($0, in: room) }
+    }
+
     private static func onlyText(_ e: Element) -> Bool {
         for c in e.children {
             if c.style.opacity != 1 { return false }
@@ -40,10 +60,10 @@ enum Flattener {
         return true
     }
 
-    static func needsOwnLayer(_ s: ElementStyle, isDrawnShape: Bool) -> Bool {
+    static func needsOwnLayer(_ s: ElementStyle, isDrawnShape: Bool, entersAlone: Bool = false) -> Bool {
         guard s.needsLayer else { return false }
         if isDrawnShape ? s.hasNonShapeEffects : s.hasEffects { return true }
-        if s.animation > 0 || s.glassGroup >= 0 || (!s.transition.isEmpty && s.transition != "none") || s.shadow > 0 || s.pressScale != 1 || s.hoverColor != nil || s.ripple != nil { return true }
+        if s.animation > 0 || s.glassGroup >= 0 || (!entersAlone && !s.transition.isEmpty && s.transition != "none") || s.shadow > 0 || s.pressScale != 1 || s.hoverColor != nil || s.ripple != nil { return true }
         return s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.colorCurve != nil || !s.contentTransition.isEmpty || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.zIndex != 0 || s.keyframes != nil || s.flightTargetId != nil || s.rowPin != .null
     }
 

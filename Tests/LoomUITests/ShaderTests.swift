@@ -208,6 +208,28 @@ final class ShaderTests: XCTestCase {
         _ = window
     }
 
+    func testAnimatedShadersDrawAtMostTheirFrameRate() throws {
+        XCTAssertThrowsError(try LoomCompiler.compile(#"Text("x").shader("shimmer", animated: true, fps: 0)"#))
+        XCTAssertThrowsError(try LoomCompiler.compile(#"Text("x").shader("shimmer", animated: true, fps: 500)"#))
+        let (view, window) = try render("Text(\"x\").shader(\"shimmer\", animated: true, fps: 60).id(\"v\")")
+        let state = try XCTUnwrap(try layer(view, id: "v").shader)
+        XCTAssertEqual(state.maxFps, 60)
+        LoomShaders.ignoresVisibility = true
+        defer { LoomShaders.ignoresVisibility = false }
+        let ticker = LoomShaderTicker.shared
+        ticker.add(state)
+        defer { ticker.remove(state) }
+        let base = CACurrentMediaTime() + 1000
+        var drawn: [Int] = []
+        for frame in 0 ..< 12 {
+            let due = state.nextTick
+            ticker.step(base + Double(frame) / 120)
+            if state.nextTick != due { drawn.append(frame) }
+        }
+        XCTAssertEqual(drawn, [0, 2, 4, 6, 8, 10], "a 60 fps shader draws every other frame of a 120 Hz display")
+        _ = window
+    }
+
     func testAnimatedShadersOnlyTickWhileVisible() throws {
         let (view, window) = try render("Text(\"x\").shader(\"shimmer\", animated: true).id(\"v\")")
         XCTAssertNotNil(try layer(view, id: "v").shader)

@@ -38,8 +38,13 @@ struct Options {
 
     #if os(Linux) || os(Windows)
     private static let modelsUsage = " [--models file.json]"
+    private static let spellUsage = """
+
+           LoomDesktop --spell text
+    """
     #else
     private static let modelsUsage = ""
+    private static let spellUsage = ""
     #endif
 
     static let usage = """
@@ -50,7 +55,7 @@ struct Options {
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
-    """ + testUsage
+    """ + testUsage + spellUsage
 
     let screen: URL?
     var tests: URL?
@@ -96,6 +101,7 @@ struct Options {
     var verbose = false
     var isFixture = false
     var bench: String?
+    var spell: String?
     var glass: GlassBackend?
     var report: URL?
     var frames = 240
@@ -294,6 +300,9 @@ struct Options {
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], Array(paths), released: argument == "--drop"))
             case "--bench": bench = value
+            #if os(Linux) || os(Windows)
+            case "--spell": spell = value
+            #endif
             case "--glass":
                 guard let chosen = GlassBackend(rawValue: value) else { throw Failure("--glass needs gpui or flat") }
                 glass = chosen
@@ -307,6 +316,12 @@ struct Options {
             case "--wait": steps.append(.wait(try numbers(value, 1, argument)[0]))
             default: throw Failure("unknown option \(argument)\n" + Self.usage)
             }
+        }
+        if spell != nil {
+            guard screen == nil, seenOptions == ["--spell"] else { throw Failure("--spell takes one text and no other option") }
+            home = false
+            self.screen = nil
+            return
         }
         if tests != nil {
             if let otherOption = seenOptions.first(where: { !["--test", "--filter", "--prelude", "--scenario"].contains($0) }) {

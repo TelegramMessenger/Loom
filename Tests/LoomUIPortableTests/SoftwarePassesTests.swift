@@ -61,4 +61,38 @@ final class SoftwarePassesTests: XCTestCase {
         XCTAssertEqual(linear.pixels[3], gamma.pixels[3], accuracy: 0.000001)
         XCTAssertEqual(linear.pixels[7], gamma.pixels[7], accuracy: 0.000001)
     }
+
+    func testConvolutionMatchesAPlainSumOnEverySize() {
+        var random: UInt64 = 3
+        func next() -> Float {
+            random = random &* 6364136223846793005 &+ 1442695040888963407
+            return Float(random >> 40) / Float(1 << 24)
+        }
+        for (width, height) in [(1, 1), (1, 6), (2, 3), (5, 4), (7, 9), (12, 5)] {
+            let source = LoomSoftwarePasses.Bitmap(width: width, height: height, pixels: (0..<(width * height * 4)).map { _ in next() })
+            for sigma in [0.4, 1.5, 4] as [Float] {
+                let kernel = LoomSoftwarePasses.kernel(sigma: sigma), reach = kernel.count / 2
+                for (horizontal, extendsEdges) in [(true, true), (true, false), (false, true), (false, false)] {
+                    var expected = source.pixels
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            for channel in 0..<4 {
+                                var sum: Float = 0
+                                for (tap, weight) in kernel.enumerated() {
+                                    let place = (horizontal ? x : y) + tap - reach, last = (horizontal ? width : height) - 1
+                                    guard extendsEdges || (0...last).contains(place) else { continue }
+                                    let near = max(0, min(last, place)), pixel = horizontal ? y * width + near : near * width + x
+                                    sum += source.pixels[pixel * 4 + channel] * weight
+                                }
+                                expected[(y * width + x) * 4 + channel] = sum
+                            }
+                        }
+                    }
+                    var result = source
+                    LoomSoftwarePasses.convolve(&result, horizontal: horizontal, kernel: kernel, extendsEdges: extendsEdges)
+                    for (value, plain) in zip(result.pixels, expected) { XCTAssertEqual(value, plain, accuracy: 1e-6) }
+                }
+            }
+        }
+    }
 }

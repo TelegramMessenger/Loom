@@ -138,7 +138,7 @@ struct LoomSearch {
                 }
                 if LoomText.wholeMatch(in: text, at: at, length: query.utf8.count) { return true }
             }
-            return text.contains(query)
+            return LoomText.contains(text, query)
         }
 
         private func cellValue(_ text: String, at index: Int, lowercased: Bool) -> (text: String, cost: Int)? {

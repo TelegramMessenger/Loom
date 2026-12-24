@@ -73,11 +73,11 @@ final class CoreTextBackendTests: XCTestCase {
             }
         }
         let words = ["AVATAR", "office", "naïve", "漢字かな交じり", "👩‍👩‍👧 family", "שלום", "مرحبا", "words", "in", "order", "well-known", "https://example.org/a/long/path"]
-        for width in [CGFloat(120), 290, 611] {
+        for (parts, width) in [8, 60].flatMap({ parts in [CGFloat(120), 290, 611].map { (parts, $0) } }) {
             let streamed = TextSystem(theme: .light)
             streamed.sharedBoxes = nil
             var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
-            var spans: [Value] = (0..<60).map { index in
+            var spans: [Value] = (0..<parts).map { index in
                 .record(["text": .string("Part \(index) keeps every word in its place. "), "bold": .bool(index % 3 == 0), "italic": .bool(index % 4 == 0)])
             }
             var previous: TextBox?
@@ -88,11 +88,31 @@ final class CoreTextBackendTests: XCTestCase {
                 let cold = TextSystem(theme: .light)
                 cold.sharedBoxes = nil
                 let fresh = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
-                if let previous { XCTAssertTrue(box.lines.first === previous.lines.first) }
-                XCTAssertEqual(glyphs(box), glyphs(fresh), "width \(width), step \(step)")
+                if let previous, previous.lines.count >= 5 { XCTAssertTrue(box.lines.first === previous.lines.first, "\(parts) parts, width \(width), step \(step)") }
+                XCTAssertEqual(glyphs(box), glyphs(fresh), "\(parts) parts, width \(width), step \(step)")
                 XCTAssertEqual(box.origins, fresh.origins)
                 XCTAssertEqual(box.size, fresh.size)
                 previous = box
+            }
+        }
+    }
+
+    func testAShortGrowingTextLeavesTheLinesOfALongOneAlone() throws {
+        func spans(_ parts: Int, _ name: String) -> [Value] {
+            (0..<parts).map { .record(["text": .string("\(name) \($0) keeps every word in its place. "), "bold": .bool($0 % 3 == 0)]) }
+        }
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = nil
+        var texts = [spans(60, "Long"), spans(10, "Short")]
+        var first: [LoomShapedLine?] = [nil, nil]
+        for step in 0..<12 {
+            for i in texts.indices {
+                texts[i].append(.record(["text": .string("word\(step) ")]))
+                var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+                key.spans = .list(texts[i])
+                let line = try XCTUnwrap(system.layout(key, width: 290, generation: nil)?.lines.first)
+                if let kept = first[i] { XCTAssertTrue(kept === line, "text \(i), step \(step)") }
+                first[i] = line
             }
         }
     }

@@ -1,9 +1,15 @@
+import Foundation
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 @testable import LoomUI
 import XCTest
 
 final class FlattenRulesTests: XCTestCase {
+    private final class Measurer: TextMeasurer {
+        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 10, height: 10) }
+        func imageSize(_ element: Element) -> CGSize { CGSize(width: 10, height: 10) }
+    }
+
     private func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
         return try withExtendedLifetime(runtime) { try read(XCTUnwrap(runtime.root)) }
@@ -46,6 +52,51 @@ final class FlattenRulesTests: XCTestCase {
             #"HStack { Text("Badge") }"# + shape + ".border(.separator, 1)",
             #"HStack { Text("Badge") }"# + shape + ".border(bottom: 1)",
         ], false, Flattener.isTextBox)
+    }
+
+    private func isBare(_ cell: String, in container: String = "LazyGrid(columns: 3, cellHeight: 40)", margin: CGSize = .zero) throws -> Bool {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app)
+        for rows in runtime.lazyForEaches { runtime.realize(rows, row: 0) }
+        _ = runtime.flush()
+        LayoutEngine(measurer: Measurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
+        func find(_ e: Element) -> Element? { e.style.id == "cell" ? e : e.children.lazy.compactMap(find).first }
+        return try withExtendedLifetime(runtime) { Flattener.isBareText(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("clear") } }
+    }
+
+    func testACellThatOnlyHoldsTextIsBare() throws {
+        let text = #"ZStack { Text("a") }.id("cell")"#
+        for style in [#".transition("pop").background("clear").cornerRadius(10)"#, #".transition("pop")"#, #".transition("fade")"#, #".fillWidth().fillHeight().transition("scale")"#] {
+            XCTAssertTrue(try isBare(text + style), style)
+        }
+        for style in [".background(.accent)", ".opacity(0.5)", ".border(.separator, 1)", ".border(bottom: 1)", ".clip()", #".transition("grow|shrink")"#, ".pressColor(.accent)", #".matchedGeometry("a")"#] {
+            XCTAssertFalse(try isBare(text + style), style)
+        }
+        XCTAssertFalse(try isBare(#"ZStack { Text("a"); Rect() }.id("cell")"#))
+        XCTAssertFalse(try isBare(#"ZStack { Text("a").opacity(0.5) }.id("cell")"#))
+        XCTAssertFalse(try isBare(#"Text("a").id("cell")"#))
+        XCTAssertFalse(try isBare(text, in: "List"), "a row of a list has its own rules")
+    }
+
+    func testTextThatDoesNotFitItsCellKeepsItsOwnLayer() throws {
+        func cell(_ size: Int, _ text: String = #"Text("a")"#) -> String { "ZStack { \(text) }.frame(width: \(size), height: \(size)).transition(\"pop\").id(\"cell\")" }
+        let margin = CGSize(width: 2, height: 3)
+        XCTAssertTrue(try isBare(cell(10)))
+        XCTAssertFalse(try isBare(cell(9)))
+        XCTAssertTrue(try isBare(cell(16), margin: margin))
+        XCTAssertFalse(try isBare(cell(15), margin: margin))
+        XCTAssertFalse(try isBare(cell(15, #"if true { Text("a") }"#), margin: margin))
+    }
+
+    func testATransitionOfABareCellIsNoReasonForAnotherLayer() throws {
+        try root(#"ZStack { Text("a") }.transition("pop")"#) { cell in
+            XCTAssertTrue(Flattener.needsOwnLayer(cell.style, isDrawnShape: true))
+            XCTAssertFalse(Flattener.needsOwnLayer(cell.style, isDrawnShape: true, entersAlone: true))
+            XCTAssertFalse(Flattener.hasFlatStyles(cell, scope: .drawnRoot) { _ in false })
+            XCTAssertTrue(Flattener.hasFlatStyles(cell, scope: .bareRoot) { _ in false })
+        }
+        for style in [".shadow()", ".animation(0.3)", ".blur(2)", ".zIndex(1)"] {
+            XCTAssertFalse(try root(#"ZStack { Text("a") }.transition("pop")"# + style) { Flattener.hasFlatStyles($0, scope: .bareRoot) { _ in false } }, style)
+        }
     }
 
     func testEffectsAndMotionNeedALayer() throws {

@@ -1,0 +1,21 @@
+title "Shelf"
+state shelf = []
+state over = false
+
+VStack(spacing: 14, alignment: .leading) {
+    Text("Shelf").font(size: 24).weight(.bold)
+    Text("Drop files here. Then drag a row out of the window, or all of them by the heading.").color(.secondary)
+        .fillWidth()
+    if count(shelf) > 0 {
+        Text("All files: \(count(shelf))").weight(.medium).padding(v: 6).onDrag { emit("dragFiles", shelf) }.onTap {}.id("all")
+    }
+    ScrollView {
+        VStack(spacing: 6, alignment: .leading) {
+            for file in shelf {
+                Text(file).lineLimit(1).truncation(.middle).padding(h: 12, v: 9).fillWidth().background("surface").cornerRadius(8)
+                    .onDrag { emit("dragFiles", file) }
+            }
+        }.fillWidth()
+    }.fillWidth().fillHeight()
+}.padding(24).fillWidth().fillHeight().background(over ? "surface" : "background")
+    .dropKinds("files").onDropHover { over = hovering }.onDrop { shelf = shelf + files }

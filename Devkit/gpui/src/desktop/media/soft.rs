@@ -258,4 +258,30 @@ mod tests {
             assert_eq!(retired.len(), 1);
         }
     }
+
+    #[test]
+    fn closing_a_derived_picture_retires_its_used_blur() {
+        use super::super::still::{loom_image_close_derived, loom_image_derive};
+
+        let _guard = exclusive();
+        reset();
+        let pixels = [50, 100, 200, 255];
+        let image = loom_image_derive(pixels.as_slice().into(), 1);
+        assert!(loom_image_blur(
+            image.id, 0., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 0., 0., 5.,
+            0, 1.,
+        ));
+        let blurred = STORE.with_borrow(|s| {
+            let cached = &s.items[(image.id - 1) as usize].soft[0].images[0];
+            assert!(cached.used);
+            Arc::clone(&cached.image)
+        });
+        loom_image_close_derived(image);
+        STORE.with_borrow(|s| {
+            assert_eq!(s.retired.len(), 1);
+            assert!(Arc::ptr_eq(&s.retired[0], &blurred));
+        });
+        reset();
+        stage::reset();
+    }
 }

@@ -1,0 +1,108 @@
+#if !canImport(CoreText)
+import Foundation
+@testable import LoomCore
+@testable import LoomUI
+import XCTest
+
+final class PortableParagraphTests: XCTestCase {
+    private final class FixedShaper: LoomTextShaper {
+        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+            (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10, rightToLeft: false) }
+        }
+    }
+
+    private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
+
+    override func setUp() {
+        super.setUp()
+        let previous = LoomTextShapers.current
+        LoomTextShapers.current = FixedShaper()
+        addTeardownBlock { LoomTextShapers.current = previous }
+    }
+
+    func testALabelWrapsAndItsEmbeddedGlyphsAreHidden() {
+        let label = LoomCoreTextBackend.Label("aaaa bbbb cccc", font: font, color: .black)
+        let hidden = NSRange(location: 5, length: 4)
+        let paragraph = TextSystem.AttributedParagraph(label, embeddedRanges: [hidden])
+        XCTAssertEqual(paragraph.label.foreground(at: 5), LoomColor.clear)
+        XCTAssertEqual(paragraph.label.foreground(at: 0), LoomColor.black)
+        let shape = paragraph.shape(width: 95)
+        XCTAssertEqual(shape.lines.count, 2)
+        XCTAssertEqual(shape.embeddedItems.map(\.range), [hidden])
+        XCTAssertEqual(shape.embeddedItems.first?.rect.width, 44)
+        XCTAssertEqual(paragraph.shape(width: 1000).lines.count, 1)
+    }
+
+    func testDecorationsAreSeenAndTheStrikeIsTakenOut() {
+        var struck = LoomCoreTextBackend.Label.Span("old", font: font, color: .black)
+        struck.strikethrough = true
+        let label = LoomCoreTextBackend.Label(spans: [struck, .init(" new", font: font, underline: true)])
+        XCTAssertTrue(label.decorationFlags.strikethrough && label.decorationFlags.underline)
+        XCTAssertFalse(label.removingStrikethrough().decorationFlags.strikethrough)
+        XCTAssertTrue(label.removingStrikethrough().decorationFlags.underline)
+    }
+
+    func testAQuoteKeepsItsBlockItsInkAndItsEmoji() throws {
+        let string = "before\nquoted\nx"
+        var quoted = LoomRun(location: 7, length: 6), emoji = LoomRun(location: 14, length: 1)
+        quoted.quote = LoomQuote(id: "q", color: .token("accent"))
+        emoji.emoji = "7"
+        let spans = LoomParsedSpans(LoomRichText(string: string, runs: [quoted, emoji]))
+        let faces = LoomCoreTextBackend.NativeFaces(bold: font, italic: font, boldItalic: font, mono: font, inks: ["accent": .white])
+        let paragraph = try XCTUnwrap(LoomCoreTextBackend.quotedParagraph(spans, font: font, ink: .black, faces: faces, headerFont: font))
+        XCTAssertEqual(paragraph.quotes.map(\.main), [LoomColor.white])
+        XCTAssertEqual(paragraph.emojis.map(\.id), ["7"])
+        XCTAssertEqual(paragraph.label.foreground(at: 0), LoomColor.black)
+        let shape = paragraph.paragraph.shape(width: 300)
+        XCTAssertEqual(shape.blocks.count, 1)
+        XCTAssertEqual(shape.lines.count, 3)
+    }
+
+    func testARequestIsLaidOutWithItsLinksEmojiAndLimit() throws {
+        var link = LoomRun(location: 0, length: 4), emoji = LoomRun(location: 5, length: 1)
+        link.link = "https://telegram.org"
+        emoji.emoji = "7"
+        let spans = LoomParsedSpans(LoomRichText(string: "link x and more words", runs: [link, emoji]))
+        let faces = LoomCoreTextBackend.NativeFaces(bold: font, italic: font, boldItalic: font, mono: font)
+        func layout(_ width: CGFloat, limit: Int = 0, mode: LoomTextLineMode = .compact) throws -> LoomCoreTextLayout {
+            var request = LoomTextRequest(text: spans, font: FontSpec(size: 13), maxWidth: width, lineLimit: limit, alignment: .leading)
+            request.lineMode = mode
+            return try XCTUnwrap(LoomCoreTextBackend.shared.coreLayout(request, theme: .light, nativeFont: font, nativeInk: .black, nativeFaces: faces))
+        }
+        let whole = try layout(1000)
+        XCTAssertEqual(whole.lineGeometry.map(\.range), [NSRange(location: 0, length: 21)])
+        XCTAssertEqual(whole.host.links.map(\.target), ["https://telegram.org"])
+        XCTAssertEqual(whole.host.emojis.map(\.id), ["7"])
+        XCTAssertEqual(whole.offset(ofCharacter: 5)?.x, 50)
+        XCTAssertEqual(whole.characterIndex(at: CGPoint(x: 52, y: 5)), 5)
+        XCTAssertFalse(whole.truncated)
+        let limited = try layout(100, limit: 1)
+        XCTAssertTrue(limited.truncated && limited.lineGeometry.count == 1)
+        XCTAssertGreaterThan(try layout(100, mode: .textView).lineGeometry.count, 1)
+    }
+
+    func testHostsMeasureTextThroughTheBackend() {
+        LoomTextMetrics.setHostFonts { size, _ in .systemFont(ofSize: size) }
+        defer { LoomTextMetrics.setHostFonts(nil) }
+        let spec = FontSpec(size: 13)
+        XCTAssertEqual(LoomTextMetrics.width("four ", font: spec), 50)
+        XCTAssertEqual(LoomTextMetrics.width("four ", font: spec, trailingWhitespace: false), 40)
+        XCTAssertEqual(LoomTextMetrics.width("", font: spec), 0)
+        XCTAssertGreaterThan(LoomTextMetrics.lineHeight(spec), 0)
+        XCTAssertGreaterThan(LoomTextMetrics.hostSize("four four four", font: spec, maxWidth: 60).height, LoomTextMetrics.hostSize("four", font: spec).height)
+        let shaped = TextSystem.shapeSpans("four", font: spec, theme: .light, maxWidth: 100)
+        XCTAssertEqual(shaped?.lines.count, 1)
+    }
+
+    func testAPictureIsCroppedToWholePixelsInsideItsBounds() throws {
+        var pixels: [UInt8] = []
+        for i: UInt8 in 0 ..< 15 { pixels += [i / 5 * 10 + i % 5, 0, 0, 255] }
+        let image = try XCTUnwrap(LoomPixelImage(width: 4, height: 3, bytesPerRow: 20, pixels: pixels))
+        let part = try XCTUnwrap(image.cropping(to: CGRect(x: 1, y: 1, width: 2, height: 9)))
+        XCTAssertEqual([part.width, part.height, part.bytesPerRow], [2, 2, 8])
+        XCTAssertEqual(stride(from: 0, to: 16, by: 4).map { part.pixels[$0] }, [11, 12, 21, 22])
+        XCTAssertNil(image.cropping(to: CGRect(x: 4, y: 0, width: 2, height: 2)))
+        XCTAssertNil(image.cropping(to: .null))
+    }
+}
+#endif

@@ -27,6 +27,7 @@ final class RadialGradientTests: XCTestCase {
         let blue = Ink(0.1, 0.4, 0.9), night = Ink(0.05, 0.1, 0.2)
         try check(ramp(night, blue))
         try check(ramp(blue.opaque(0), blue))
+        try check(ramp(.clear, blue))
         try check(ramp(blue.opaque(0), blue.opaque(0.3)))
         try check(ramp(blue.opaque(0.2), blue.opaque(0.2)))
         try check([.clear, .clear, blue.opaque(0.5), blue, night])
@@ -46,6 +47,20 @@ final class RadialGradientTests: XCTestCase {
         XCTAssertEqual(Canvas.ringCount(1e300, solid), 96)
         XCTAssertEqual(Canvas.ringCount(.infinity, solid), 96)
         XCTAssertEqual(Canvas.ringCount(4000, [Ink(0, 0, 1, 0.2), Ink(0, 0, 1, 0)]), 13)
+        XCTAssertEqual(Canvas.ringCount(4000, [Ink(0, 0, 1, 0.2), .clear, Ink(0, 0, 1, 0.2)]), 51)
+    }
+
+    func testNeighbouringRingsStayCloseWhenColorAndOpacityChange() {
+        func shown(_ ink: Ink) -> [Double] { [ink.a, ink.r * ink.a, ink.g * ink.a, ink.b * ink.a].map { $0 * 255 } }
+        let fades: [(Ink, Ink)] = [(Ink(0, 0, 1, 0.3), .clear), (.clear, Ink(1, 0.5, 0, 0.3)), (Ink(1, 0, 0, 0.4), Ink(0, 0, 1, 0.1)), (Ink(1, 1, 1, 0.1), Ink(0, 0, 0, 0.45)), (.clear, Ink(0, 0, 0, 0.3)), (.clear, Ink(0, 1, 0, 0.3))]
+        for (from, to) in fades {
+            let count = Canvas.ringCount(4000, [from, to])
+            XCTAssertLessThan(count, 96)
+            for ring in 1...count {
+                let before = shown(from.mixed(to, Double(ring - 1) / Double(count))), after = shown(from.mixed(to, Double(ring) / Double(count)))
+                for (a, b) in zip(before, after) { XCTAssertEqual(a, b, accuracy: 4) }
+            }
+        }
     }
 
     func testAFadedOpaqueGradientKeepsItsSteps() throws {

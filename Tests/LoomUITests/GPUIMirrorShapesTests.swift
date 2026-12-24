@@ -200,6 +200,128 @@ final class GPUIMirrorShapesTests: XCTestCase {
         try compare("transparent-stop", radial)
     }
 
+    private func trims(_ group: CAReplicatorLayer, _ rings: [CAShapeLayer], at time: Double, sharesPath: Bool,
+                       file: StaticString = #filePath, line: UInt = #line) throws -> [Float] {
+        let root = CALayer()
+        root.frame = rect
+        root.addSublayer(group)
+        defer { group.removeFromSuperlayer() }
+        let mirror = GPUIMirror(), individual = GPUIMirrorShapes()
+        _ = mirror.frame(root: root, size: rect.size, scale: 2, time: time, sink: GPUIRecordingSink())
+        let strokes = mirror.items.compactMap { item -> GPUIPath? in
+            guard case let .path(path) = item, path.paint == .stroke else { return nil }
+            return path
+        }
+        let expected = try (0..<group.instanceCount).flatMap { index in
+            try rings.compactMap { ring -> Float? in
+                let sample = try XCTUnwrap(individual.shown(ring, delay: Double(index) * group.instanceDelay, in: mirror) as? CAShapeLayer)
+                return sample.strokeStart < sample.strokeEnd ? Float(sample.strokeStart) : nil
+            }
+        }
+        XCTAssertEqual(strokes.map(\.trimStart), expected, "at \(time)", file: file, line: line)
+        if strokes.count > rings.count { XCTAssertEqual(Set(strokes.map(\.resource)).count == 1, sharesPath, "at \(time)", file: file, line: line) }
+        return expected
+    }
+
+    func testRepeatedStrokeStartMatchesIndividualSamples() throws {
+        func ring(_ change: (CAShapeLayer, CAKeyframeAnimation) -> Void = { _, _ in }) -> CAShapeLayer {
+            let ring = shape(CGPath(ellipseIn: CGRect(x: 18, y: 2, width: 60, height: 60), transform: nil))
+            ring.fillColor = nil
+            ring.strokeColor = red
+            ring.strokeStart = 0.012
+            ring.strokeEnd = 0.0333
+            let animation = CAKeyframeAnimation(keyPath: "strokeStart")
+            animation.values = [0, 0.0333, 0.0333, 0]
+            animation.keyTimes = [0, 0.45, 0.55, 1]
+            animation.timingFunctions = [.linear, .linear, .easeInEaseOut].map(CAMediaTimingFunction.init(name:))
+            animation.duration = 2.5
+            animation.beginTime = 10
+            animation.repeatCount = 2
+            change(ring, animation)
+            ring.add(animation, forKey: "trim")
+            return ring
+        }
+        let cases: [(name: String, sharesPath: Bool, rings: [CAShapeLayer])] = [
+            ("plain", true, [ring()]),
+            ("layer speed", true, [ring { layer, animation in layer.speed = 2; animation.beginTime = 20 }]),
+            ("layer offset", true, [ring { layer, _ in layer.timeOffset = 0.4 }]),
+            ("animation speed", true, [ring { $1.speed = 1.5; $1.timeOffset = 0.3 }]),
+            ("autoreverse", true, [ring { $1.autoreverses = true }]),
+            ("fill", true, [ring { $1.fillMode = .both }]),
+            ("fill back", true, [ring { $1.fillMode = .backwards; $1.repeatDuration = 3 }]),
+            ("whole curve", false, [ring { $1.timingFunction = CAMediaTimingFunction(name: .easeIn) }]),
+            ("discrete", false, [ring { $1.calculationMode = .discrete }]),
+            ("additive", false, [ring { $1.isAdditive = true }]),
+            ("no key times", false, [ring { $1.keyTimes = nil }]),
+            ("second animation", false, [ring { layer, _ in
+                let end = CABasicAnimation(keyPath: "strokeEnd")
+                end.fromValue = 0.02
+                end.toValue = 0.05
+                end.duration = 4
+                end.beginTime = 10
+                layer.add(end, forKey: "end")
+            }]),
+            ("two rings", false, [ring(), ring { $1.values = [0.01, 0.02, 0.03, 0]; $1.beginTime = 10.2 }]),
+        ]
+        for (name, sharesPath, rings) in cases {
+            let group = CAReplicatorLayer()
+            group.frame = rect
+            group.instanceCount = 30
+            group.instanceDelay = 0.025
+            group.instanceTransform = CATransform3DMakeRotation(.pi / 15, 0, 0, 1)
+            rings.forEach(group.addSublayer)
+            try XCTContext.runActivity(named: name) { _ in
+                var seen = Set<Float>()
+                for time in [9.9, 10.25, 11.375, 12.5, 15.25, 16] { seen.formUnion(try trims(group, rings, at: time, sharesPath: sharesPath)) }
+                XCTAssertGreaterThan(seen.count, 1, name)
+            }
+            XCTAssertTrue(rings.allSatisfy { abs($0.strokeStart - 0.012) < 1e-8 }, name)
+        }
+    }
+
+    func testNestedReplicasSampleTheirOwnStroke() throws {
+        func ring(_ values: [Double]) -> CAShapeLayer {
+            let ring = shape(CGPath(ellipseIn: CGRect(x: 18, y: 2, width: 60, height: 60), transform: nil))
+            ring.fillColor = nil
+            ring.strokeColor = red
+            let animation = CAKeyframeAnimation(keyPath: "strokeStart")
+            animation.values = values
+            animation.keyTimes = [0, 1]
+            animation.timingFunctions = [CAMediaTimingFunction(name: .linear)]
+            animation.duration = 4
+            animation.beginTime = 10
+            ring.add(animation, forKey: "trim")
+            return ring
+        }
+        let outer = CAReplicatorLayer(), inner = CAReplicatorLayer()
+        for (group, delay) in [(outer, 0.5), (inner, 0.125)] {
+            group.frame = rect
+            group.instanceCount = 3
+            group.instanceDelay = delay
+        }
+        let first = ring([0, 0.4]), nested = ring([0.4, 0.8]), last = ring([0.2, 0.6])
+        outer.addSublayer(first)
+        inner.addSublayer(nested)
+        outer.addSublayer(inner)
+        outer.addSublayer(last)
+        let root = CALayer()
+        root.frame = rect
+        root.addSublayer(outer)
+        let mirror = GPUIMirror()
+        _ = mirror.frame(root: root, size: rect.size, scale: 2, time: 12, sink: GPUIRecordingSink())
+        let shown = mirror.items.compactMap { item -> GPUIPath? in
+            guard case let .path(path) = item, path.paint == .stroke else { return nil }
+            return path
+        }
+        func start(_ from: Double, _ delay: Double) -> Float { Float(from + 0.4 * (2 - delay) / 4) }
+        let expected = [0, 0.5, 1].flatMap { delay in
+            [start(0, delay)] + [0, 0.125, 0.25].map { start(0.4, delay + $0) } + [start(0.2, delay)]
+        }
+        XCTAssertEqual(shown.count, expected.count)
+        for (path, start) in zip(shown, expected) { XCTAssertEqual(path.trimStart, start, accuracy: 1e-6) }
+        XCTAssertEqual(Set(stride(from: 0, to: shown.count, by: 5).map { shown[$0].resource }).count, 1)
+    }
+
     func testDelayedTrim() throws {
         let group = CAReplicatorLayer()
         group.frame = rect

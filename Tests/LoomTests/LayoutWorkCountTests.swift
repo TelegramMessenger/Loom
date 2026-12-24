@@ -446,5 +446,42 @@ final class LayoutWorkCountTests: XCTestCase {
         XCTAssertGreaterThan(m.calls, wrappedCalls)
         XCTAssertEqual(session.runtime.root.layoutChildren[0].frame, narrow)
     }
-}
 
+    private final class WidthLog: TextMeasurer {
+        var widths: [CGFloat] = []
+
+        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+            widths.append(maxWidth)
+            let width = CGFloat(element.style.text.count * 7)
+            guard width > maxWidth else { return CGSize(width: width, height: 16) }
+            return CGSize(width: maxWidth - 1, height: 16 * (width / maxWidth).rounded(.up))
+        }
+
+        func imageSize(_ element: Element) -> CGSize { .zero }
+    }
+
+    func testAGrowingTextIsShapedAtItsWidestSizeFirst() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state answer = ""
+        VStack(alignment: .leading, spacing: 0) {
+            Text(answer)
+            Rect().frame(height: 10)
+        }
+        """), trust: .app)
+        let log = WidthLog()
+        let engine = LayoutEngine(measurer: log)
+        func update(_ words: Int) -> [CGFloat] {
+            log.widths = []
+            runtime.set("answer", .string(String(repeating: "word ", count: words)))
+            _ = runtime.flush()
+            engine.layout(runtime.root, in: CGSize(width: 200, height: 1000))
+            return log.widths
+        }
+        _ = update(31)
+        for words in [32, 40] {
+            let widths = update(words)
+            XCTAssertEqual(widths.first, 200, "\(words) words: \(widths)")
+            XCTAssertTrue(widths.contains(199), "\(words) words: \(widths)")
+        }
+    }
+}

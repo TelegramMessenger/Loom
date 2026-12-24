@@ -268,8 +268,10 @@ extension Desktop {
         var screen: Screen { card?.window ?? document }
     }
 
-    static var layers: [Layer] = []
-    private static var popoverPointer: Card.Pointer?
+    private static var popoverPointer: Card.Pointer? {
+        get { window.popoverPointer }
+        set { window.popoverPointer = newValue }
+    }
 
     static var card: Card? { layers.last?.card }
     static var reader: Screen? { (layers.last { $0.card?.hasKeys != false } ?? layers.first)?.document }
@@ -291,7 +293,7 @@ extension Desktop {
     }
 
     static func begin(with layer: Layer) {
-        back = { close() }
+        back = { layers.count > 1 && close() }
         layers = []
         popoverPointer = nil
         push(layer)
@@ -387,22 +389,33 @@ extension Desktop {
         document.returned = { [weak document] in _ = document.map(accept) }
         document.emitted = { [weak document] name, args in
             guard let document else { return false }
-            switch name {
-            case "open": return open(args, from: document)
-            case "close": return close(document)
-            default: return false
+            return window(of: document).perform {
+                switch name {
+                case "open": return open(args, from: document) { try show($0, from: document) }
+                case "openWindow": return open(args, from: document) { _ = try openWindow($0) }
+                case "close": return close(document) || closeWindow(of: document)
+                case "dragFiles": return document.runtime.trust >= .app && dragFiles(FileDrag.paths(args), from: document)
+                case "launchFlight": return document.launchFlight(args)
+                default: return false
+                }
             }
         }
     }
 
-    private static func open(_ args: [Value], from opener: Screen) -> Bool {
+    private static func closeWindow(of document: Screen) -> Bool {
+        guard window !== main, layers.first?.document === document else { return false }
+        window.close()
+        return true
+    }
+
+    private static func open(_ args: [Value], from opener: Screen, showing: (Screen) throws -> Void) -> Bool {
         guard let name = args.first?.asString else { return false }
         do {
             guard let options = try opener.options?.sibling(name) else { throw Failure("cannot open \(name): its folder has no such document") }
             let next = try Screen(options, state: args.count > 1 ? args[1].fields ?? [:] : [:]), needs = next.unmetNeeds
             guard needs.isEmpty else { throw Failure("\(name) needs \(needs.joined(separator: ", "))") }
             next.takeTheme(of: opener)
-            try show(next, from: opener)
+            try showing(next)
         } catch {
             Log.warn("\(error)")
         }

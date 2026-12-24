@@ -143,6 +143,34 @@ final class GPUIShapeRulesTests: XCTestCase {
         XCTAssertEqual(timing { $0.autoreverses = true; $0.fillsForwards = true }.position(at: 14), 0)
     }
 
+    func testReplicaScalarMatchesIndividualFrames() throws {
+        let clock = timing { $0.duration = 2.5; $0.repeatCount = 2 }
+        let values = [0, 0.0333, 0.0333, 0]
+        let times = [0, 0.45, 0.55, 1]
+        let linear = SIMD4<Float>(0, 0, 1, 1)
+        let curves = [linear, linear, SIMD4<Float>(0.42, 0, 0.58, 1)]
+        let track = try XCTUnwrap(GPUIReplicaScalar(timing: clock, values: values, times: times, curves: curves))
+        func individual(_ time: Double) -> Double? {
+            guard let t = clock.position(at: time) else { return nil }
+            let u = t / clock.duration
+            guard u < 1 else { return values.last }
+            let index = u < times[1] ? 0 : u < times[2] ? 1 : 2
+            let share = (u - times[index]) / (times[index + 1] - times[index])
+            let c = curves[index]
+            let f = GPUIReplicaTiming.eased(share, (c.x, c.y), (c.z, c.w))
+            return values[index] + f * (values[index + 1] - values[index])
+        }
+        for time in [9.9, 10, 10.25, 11.125, 11.375, 12.5.nextDown, 12.5, 12.5.nextUp, 15, 16] {
+            for copy in 0..<30 {
+                let local = time - Double(copy) * 0.025
+                XCTAssertEqual(track.value(at: local)?.bitPattern, individual(local)?.bitPattern)
+            }
+        }
+        XCTAssertNil(GPUIReplicaScalar(timing: timing { $0.begin = 0 }, values: values, times: times, curves: curves))
+        XCTAssertNil(GPUIReplicaScalar(timing: clock, values: values, times: times, curves: [linear]))
+        XCTAssertNil(GPUIReplicaScalar(timing: clock, values: values, times: [], curves: curves))
+    }
+
     func testFramesBetweenKeyTimes() {
         func frame(_ fraction: Double, _ count: Int, discrete: Bool = false, times: [Double] = []) -> GPUIReplicaFrame {
             GPUIReplicaFrame(at: fraction, count: count, discrete: discrete) { times.indices.contains($0) ? times[$0] : nil }

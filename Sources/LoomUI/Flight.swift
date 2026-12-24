@@ -45,7 +45,7 @@ public enum LoomFlights {
     @discardableResult
     public static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow) -> Bool {
         cancel(launch.id, in: window, animated: false)
-        guard !reduceMotion(), launch.frame.width > 0, launch.frame.height > 0 else { return false }
+        guard !reduceMotion(), launch.isVisible else { return false }
         var known: [LoomFlightWeakElement] = []
         if let content = contentView(of: window) {
             for view in loomViews(in: content) where view.runtime.document.hasFlightTargets {
@@ -58,7 +58,7 @@ public enum LoomFlights {
         if let source = launch.conceals?.appKitLayer { LoomLayerConceal.hide([source], key: concealKey) }
         changed()
         let expected = record.serial
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, launch.timeout)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + launch.wait) {
             guard let current = pending.first(where: { $0.serial == expected }) else { return }
             drop(current, animated: true)
         }
@@ -170,9 +170,7 @@ extension LoomView {
         LoomFlights.registry.take(record)
         let parked = record.parked
         record.parked = nil
-        let launch = record.launch
-        let arrival = LoomFlightArrival(spots: spots, source: convert(launch.frame, from: nil), snapshot: convert(launch.snapshotFrame ?? launch.frame, from: nil),
-                                        anchors: launch.anchors.mapValues { convert($0, from: nil) }, since: LoomTraceClock.uptime())
+        let arrival = LoomFlightArrival(of: record, at: spots, since: LoomTraceClock.uptime(), rect: { convert($0, from: nil) }, point: { convert($0, from: nil) })
         LoomLayerTransaction.begin(animated: false)
         parked?.removeFromSuperlayer()
         for (index, spot) in spots.enumerated() {
@@ -185,8 +183,8 @@ extension LoomView {
             if let handler = spot.element.flightHandler {
                 runtime.perform(action: handler.action, on: handler.element, arguments: [.record(arrival.landing(at: index, of: record))])
             }
-            if spot.target.standsIn, let snapshot = launch.snapshot {
-                standIn(snapshot, inside: spot.element, of: arrival, until: arrival.since + spot.target.hold + launch.timeout)
+            if spot.target.standsIn, let snapshot = record.launch.snapshot {
+                standIn(snapshot, inside: spot.element, of: arrival, until: arrival.standInEnd(at: spot, of: record))
             }
             let expected = ObjectIdentifier(landing)
             DispatchQueue.main.asyncAfter(deadline: .now() + spot.target.hold) {

@@ -47,7 +47,7 @@ final class StringIndexTests: XCTestCase {
         ]
         for (text, query, expected) in cases {
             XCTAssertEqual(VM.characterIndex(of: query, in: text, from: 0), expected, "\(text) / \(query)")
-            XCTAssertEqual(LoomText.contains(text, query), text.contains(query), "\(text) / \(query)")
+            XCTAssertEqual(LoomText.contains(text, query), expected >= 0, "\(text) / \(query)")
         }
     }
 
