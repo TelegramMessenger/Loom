@@ -49,14 +49,14 @@ final class GPUIFlatScene: GPUIDrawing {
         for op in ops {
             if case let .translucent(_, opacity, inner) = op {
                 if LoomGPUIFlatScenePlan.shouldIncludeGroup(opacity: Double(opacity)) { parts.append(.group(Float(opacity), Self.parts(inner, scale: scale, space: space))) }
-            } else if let part = native(op, scale: scale) ?? drawn(op, scale: scale, space: space) {
+            } else if let part = native(op, scale: scale, space: space) ?? drawn(op, scale: scale, space: space) {
                 parts.append(part)
             }
         }
         return parts
     }
 
-    private static func native(_ op: DrawOp, scale: CGFloat) -> Part? {
+    private static func native(_ op: DrawOp, scale: CGFloat, space: LoomColorSpace) -> Part? {
         switch op {
         case let .fill(rect, color, radius, ellipse):
             guard LoomGPUIFlatScenePlan.canDrawFill(ellipse: ellipse, width: rect.width, height: rect.height) else { return nil }
@@ -72,7 +72,7 @@ final class GPUIFlatScene: GPUIDrawing {
             let clamped = LoomGPUIFlatScenePlan.strokeRadius(requested: radius, width: rect.width, height: rect.height, strokeWidth: width)
             return .quad(GPUIQuad(rect: rect, radii: GPUIRadii(all: clamped), borderWidth: Float(width), border: GPUIColor.packed(color)))
         case let .text(rect, box, color, inset, align):
-            return GPUIText.make(box, color: color, in: rect, inset: inset, align: align, scale: scale).map { .text($0.text, $0.rect) }
+            return GPUIText.make(box, color: color, in: rect, inset: inset, align: align, scale: scale, space: space).map { .text($0.text, $0.rect) }
         case let .image(rect, image, mode, density, opacity, radius):
             return Self.image(image, in: rect, mode: mode, density: density, opacity: opacity, radius: radius)
         case let .vector(rect, vector, _, current, tint):

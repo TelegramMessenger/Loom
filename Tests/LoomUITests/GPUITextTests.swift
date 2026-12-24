@@ -216,9 +216,8 @@ final class GPUITextTests: XCTestCase {
     }
 
     private func renderText(_ box: TextBox, color: CGColor = LoomTheme.rgb(0x29354A), scale: CGFloat = 2,
-                            inset: Insets = Insets(), reusing previous: GPUIText? = nil) throws -> GPUIText {
+                            inset: Insets = Insets(), space: CGColorSpace = LoomRasterSpace.sRGB, reusing previous: GPUIText? = nil) throws -> GPUIText {
         let size = CGSize(width: 320, height: box.size.height + inset.vertical)
-        let space = LoomRasterSpace.sRGB
         let key = TextRasterizer.key(box, color, size, scale, inset, .start, space)
         let plan = TextRasterizer.Plan(key: key, size: size, inset: inset, align: .start, mode: 0)
         return try XCTUnwrap(GPUIText.make(box, color: color, plan: plan, scale: scale, reusing: previous))
@@ -237,6 +236,60 @@ final class GPUITextTests: XCTestCase {
                 || a.glyph.colored != b.glyph.colored || a.glyph.pixels != b.glyph.pixels
         }
         XCTAssertNil(mismatch?.offset, file: file, line: line)
+    }
+
+    func testColorGlyphsFollowTheRasterProfileWhenMovingBetweenDisplays() throws {
+        let system = TextSystem(theme: .light)
+        let key = TextKey(text: "A  😀", font: FontSpec(size: 15), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = try XCTUnwrap(system.box(for: key, width: 320))
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let rgb = LoomRasterSpace.sRGB
+        for scale: CGFloat in [1, 2] {
+            var previous: GPUIText?
+            for space in [rgb, p3, rgb] {
+                let text = try renderText(box, scale: scale, space: space, reusing: previous)
+                let emoji = try XCTUnwrap(text.spots.first { $0.glyph.colored })
+                let glyph = emoji.glyph
+                let reference = try XCTUnwrap(text.picture)
+                let context = try XCTUnwrap(LoomRasterSpace.context(width: glyph.width, height: glyph.height))
+                context.setBlendMode(.copy)
+                context.interpolationQuality = .none
+                context.draw(reference, in: CGRect(x: -emoji.x, y: emoji.y + glyph.height - text.height, width: text.width, height: text.height))
+                let bytes = try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
+                var worst = 0
+                for y in 0 ..< glyph.height {
+                    for x in 0 ..< glyph.width * 4 {
+                        worst = max(worst, abs(Int(bytes[y * context.bytesPerRow + x]) - Int(glyph.pixels[y * glyph.width * 4 + x])))
+                    }
+                }
+                XCTAssertLessThanOrEqual(worst, 3, "\(space) at \(scale)x")
+                previous = text
+            }
+        }
+    }
+
+    func testFlatTextReusesCoverageButNotColorGlyphsAcrossDisplays() throws {
+        let key = TextKey(text: "A  😀", font: FontSpec(size: 15), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = try XCTUnwrap(TextSystem(theme: .light).box(for: key, width: 320))
+        let size = CGSize(width: 320, height: box.size.height)
+        let op = DrawOp.text(CGRect(origin: .zero, size: size), box, LoomTheme.rgb(0x29354A), Insets(), .start)
+        func flat(_ space: CGColorSpace) throws -> GPUIText {
+            let scene = GPUIFlatScene([op], size: size, scale: 2, space: space)
+            return try XCTUnwrap(scene.parts.compactMap { part -> GPUIText? in
+                guard case let .text(text, _) = part else { return nil }
+                return text
+            }.first)
+        }
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let first = try flat(LoomRasterSpace.sRGB)
+        let second = try flat(p3)
+        let back = try flat(LoomRasterSpace.sRGB)
+        let letter = try XCTUnwrap(first.glyphs.first { !$0.colored })
+        let emoji = try XCTUnwrap(first.glyphs.first { $0.colored })
+        XCTAssertTrue(second.glyphs.contains { $0 === letter })
+        XCTAssertFalse(second.glyphs.contains { $0 === emoji })
+        XCTAssertTrue(back.glyphs.contains { $0 === emoji })
+        assertSameGlyphs(first, back)
     }
 
     func testAHighlightPlacesTheGlyphsOfATextShapedWithItsColours() throws {
