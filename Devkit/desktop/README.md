@@ -247,6 +247,21 @@ python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --deskto
 
 `--fixture` draws a mock the way `loom shot` does: at the state the mock leaves, with animations at rest and the same stand-ins for missing pictures.
 
+## Spelling
+
+On Linux and Windows `--spell` checks a text and prints every misspelled word with up to eight corrections. The exit status is 1 if it found one, and 2 without a dictionary that it can read:
+
+```sh
+./LoomDesktop --spell "I cannot beleive it"
+beleive: believe, believed, believer, believes, beehive
+```
+
+`LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages. For a script that none of them uses, up to three installed languages count together, and English for Latin letters. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries.
+
+Links, addresses, names with `@`, tags, words with digits and capital abbreviations of up to five letters are not checked.
+
+Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check. Text fields don't check their text yet.
+
 ## Input methods
 
 Text fields take composition from the system: `zwp_text_input_v3` on Wayland, IMM32 on Windows, NSTextInputClient on macOS. Every offset that crosses `loom_host.h` counts UTF-16 units and never splits a character's surrogates. Each focus starts a new session number and edits from an older session are dropped. Blur keeps the marked text, Escape removes it, and one composition is one undo step. A secure field turns the input method off and never passes its text to the system.

@@ -57,6 +57,18 @@ extension Desktop {
 do {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
     Log.verbose = options.verbose
+    #if os(Linux) || os(Windows)
+    if let text = options.spell {
+        do {
+            let found = try Speller.check(text)
+            found.forEach { print($0) }
+            exit(found.isEmpty ? 0 : 1)
+        } catch {
+            Log.warn("\(error)")
+            exit(2)
+        }
+    }
+    #endif
     #if LOOM_CAPTURE && (os(Linux) || os(Windows))
     if let path = options.tests {
         let report = try DesktopDocumentTests.run(path, options: options)
