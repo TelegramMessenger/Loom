@@ -235,10 +235,10 @@ final class PortableLoomViewTests: XCTestCase {
     func testJoinedScrollFailsIfTheTargetIsNoLongerReachable() throws {
         let scroll = try makeScroll()
         var results: [Bool] = []
-        for _ in 0..<2 { view.scroll(scroll, toOffset: 400, animated: true, duration: 1) { results.append($0) } }
+        for _ in 0..<2 { view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) } }
+        advanceScroll(by: 0.5)
         view.publish("height", .int(300))
-        view.updateNow()
-        advanceScroll(by: 1)
+        advanceScroll(by: 0.5)
         XCTAssertEqual(scroll.scrollOffset.y, 240)
         XCTAssertEqual(results, [false, false])
     }

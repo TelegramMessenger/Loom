@@ -136,7 +136,9 @@ public extension LoomView {
 
     private func advanceMoves() {
         guard !scrolling.moves.isEmpty else { return }
-        let now = LoomHostMotion.now(), moves = scrolling.moves
+        let now = LoomHostMotion.now()
+        if hasPendingUpdate, scrolling.moves.contains(where: { now - $0.start >= $0.duration }) { updateNow() }
+        let moves = scrolling.moves
         scrolling.moves = []
         var ended: [(LoomViewScrolling.Move, Bool)] = []
         for var move in moves {
@@ -144,7 +146,7 @@ public extension LoomView {
                 ended.append((move, false))
                 continue
             }
-            let elapsed = now - move.start, done = elapsed >= move.duration
+            let elapsed = max(0, now - move.start), done = elapsed >= move.duration
             show(scroll, at: min(max(0, done ? move.to : move.from + (move.to - move.from) * CGFloat(move.progress(elapsed))), scroll.maxScrollOffset))
             move.shown = scroll.scrollOffset.y
             if done {
