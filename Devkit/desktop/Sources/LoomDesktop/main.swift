@@ -39,17 +39,23 @@ extension Desktop {
         let base = screenURL.deletingLastPathComponent().deletingLastPathComponent()
         let screens = try DemoScreens.list(base)
         let made = try Screen(options, state: ["screens": DemoScreens.value(screens)])
-        let cache = Screen.Cache()
-        made.emitted = { [weak made] name, args in
-            guard let made, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
-            do {
-                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made, asPage: false)
-            } catch {
-                Log.warn("\(error)")
-                made.show(["problem": .string("\(error)")])
+        let cache = options.watch ? nil : Screen.Cache()
+        func serve(_ home: Screen) {
+            home.served = serve
+            home.emitted = { [weak home] name, args in
+                guard let home, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
+                do {
+                    var next = try Options([screens[index].file.path])
+                    next.watch = options.watch
+                    try show(Screen(next, cache: cache), from: home, asPage: false)
+                } catch {
+                    Log.warn("\(error)")
+                    home.show(["problem": .string("\(error)")])
+                }
+                return true
             }
-            return true
         }
+        serve(made)
         begin(with: Layer(document: made, card: nil))
         return made
     }
@@ -129,15 +135,16 @@ do {
     #endif
     #if os(macOS)
     ReducedMotion.install()
+    ReducedMotion.followVoiceOver()
     if options.followsSystem { ReducedMotion.followTransparency() }
     #endif
     GlassSetting.requested = options.glass
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
+    HostWebViews.makePane = { WebPane() }
     #if os(Linux)
     LinuxPlatform.install()
     Desktop.running = LinuxPlatform.run
     #else
-    HostWebViews.makePane = { WebPane() }
     WindowsPlatform.install()
     Desktop.running = WindowsPlatform.run
     loom_host_attend { WindowsPlatform.drain() }
@@ -192,7 +199,11 @@ do {
     }
     #endif
     #if os(Linux) || os(Windows)
-    if options.shot == nil, options.bench == nil { HostAudio.install() }
+    if options.shot == nil, options.bench == nil {
+        SoundFiles.advice = ", --sounds can name its file"
+        options.sounds?.prepare()
+        HostAudio.install()
+    }
     if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
         Screen.speller = Speller.make(inBackground: options.shot == nil)
         Screen.speller?.onChange = { for window in Desktop.windows.values { window.perform { loom_host_redraw() } } }
@@ -213,6 +224,9 @@ do {
     } else {
         screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
     }
+    #if os(Linux) || os(Windows)
+    if options.watch { Desktop.follow(screen) }
+    #endif
     let finished = try Desktop.run(screen, options)
     exit(finished ? 0 : 1)
 } catch is Options.HelpRequested {

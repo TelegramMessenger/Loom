@@ -298,6 +298,7 @@ final class Scope {
     var localCount: Int32
     var mutables: Set<String> = []
     var lets: Set<String> = []
+    var letValues: [String: ExprAST] = [:]
     let depth: Int
     let module: Int
     let inComponent: Bool
@@ -329,7 +330,11 @@ final class Scope {
         if let (expression, scope) = params[name] { return .parameter(expression, scope, owner: self) }
         if let reads {
             let found = parent?.lookupReference(name)
-            if case .parameter = found { reads.names.insert(name) }
+            switch found {
+            case .parameter: reads.note(name)
+            case .local: reads.noteLocal(name)
+            case nil: break
+            }
             return found
         }
         if let parent { return parent.lookupReference(name) }
@@ -352,12 +357,18 @@ final class Scope {
         return parent?.declaresLet(name) ?? false
     }
 
+    func lookupLet(_ name: String) -> (ExprAST, Scope)? {
+        if let value = letValues[name] { return (value, self) }
+        if locals[name] != nil || params[name] != nil { return nil }
+        return parent?.lookupLet(name)
+    }
+
     func lookupParam(_ name: String) -> (ExprAST, Scope)? {
         if locals[name] != nil { return nil }
         if let p = params[name] { return p }
         if let reads {
             let found = parent?.lookupParam(name)
-            if found != nil { reads.names.insert(name) }
+            if found != nil { reads.note(name) }
             return found
         }
         return parent?.lookupParam(name)
@@ -431,6 +442,7 @@ struct Codegen {
     var expansionDepth = 0
     var expansions = 0
     var branchParameters: [ViewBranch: Set<String>] = [:]
+    var branchNames = BranchNames()
     var checkedNames: Set<SourcePlace> = []
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
@@ -691,7 +703,8 @@ struct Codegen {
         if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
         let snapsPixels = nodes.contains { $0.props.contains { $0.key == .pixelSnap } }
-        root = removeUnreachableNodes(from: root)
+        let reachable = removeUnreachableNodes(from: root)
+        root = reachable.root
         if dynamicTextureSource || !textureSourceIDs.isEmpty {
             let indices = nodes.indices.filter { index in
                 nodes[index].props.contains { prop in
@@ -705,6 +718,7 @@ struct Codegen {
         }
         if snapsPixels { meta["pixelSnap"] = .bool(true) }
         if focusSlot != nil { state.append(StateSlot(name: Codegen.focusedFieldSlotName, initial: Codegen.noFocusedField)) }
+        nodes += reachable.names
         return Document(title: file.title, state: state, exprs: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 
@@ -967,6 +981,7 @@ struct Codegen {
                     inner.bindLocal(name)
                 }
                 inner.lets.insert(name)
+                if !branchNames.open.isEmpty { inner.letValues[name] = e }
                 inner.localTypes[name] = inferred
                 i += 1
             }
@@ -2129,6 +2144,7 @@ struct Codegen {
     }
 
     mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
+        noteViewName(m, scope)
         if collectsWarnings, let known = Codegen.effectOptions[m.name] { reportUnknownOptions(m.args, of: "." + m.name, known: known, docs: m.name, loc: m.loc, scope: scope) }
         switch m.name {
         case "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",

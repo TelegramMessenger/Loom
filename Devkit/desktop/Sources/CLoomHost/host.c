@@ -35,7 +35,7 @@ uint32_t loom_image_state(uint32_t id) { return 0; }
 uint32_t loom_image_width(uint32_t id) { return 0; }
 uint32_t loom_image_height(uint32_t id) { return 0; }
 uint32_t loom_image_frame_count(uint32_t id) { return 0; }
-double loom_image_frame_start(uint32_t id, uint32_t index) { return 0; }
+bool loom_image_frame_starts(uint32_t id, LoomSeconds seconds) { return 0; }
 double loom_image_duration(uint32_t id) { return 0; }
 uint32_t loom_image_create(void) { return 0; }
 void loom_image_close(uint32_t id) { }
@@ -45,12 +45,14 @@ uint32_t loom_image_from(LoomPixels bgra, uint32_t width) { return 0; }
 LoomDerivedImage loom_image_derive(LoomPixels bgra, uint32_t width) { return (LoomDerivedImage){0, 0}; }
 bool loom_image_derived_exists(LoomDerivedImage image) { return false; }
 void loom_image_close_derived(LoomDerivedImage image) { }
-bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity) { return 0; }
+bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity, float grows) { return 0; }
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity) { return 0; }
 bool loom_pattern_paint(uint32_t id, uint32_t mode, bool linear, float x, float y, float w, float h, float tx, float ty, float tw, float th, uint32_t columns, float tl, float tr, float br, float bl, float opacity) { return 0; }
 bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, LoomLevels levels) { return 0; }
 void loom_blur_begin(void) { }
 bool loom_blur_end(float sigma) { return 0; }
+bool loom_still_begin(float sigma, float w, float h, float scale, float x, float y) { return 0; }
+bool loom_still_end(float sigma, float scale, float x, float y, float opacity) { return 0; }
 void loom_round_begin(void) { }
 void loom_round_end(float x, float y, float w, float h, float tl, float tr, float br, float bl, bool smooth) { }
 void loom_shade_begin(void) { }
@@ -83,6 +85,7 @@ void loom_host_copy(const char *_Nonnull text) { }
 void loom_host_open_url(const char *_Nonnull url) { }
 bool loom_access_active(void) { return 0; }
 uint32_t loom_access_frame(void) { return 0; }
+bool loom_access_screen_reader(void) { return 0; }
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help) { }
 void loom_access_action(const char *_Nonnull name) { }
 void loom_access_run(LoomAccessRun run) { }

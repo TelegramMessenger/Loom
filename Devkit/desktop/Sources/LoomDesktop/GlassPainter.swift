@@ -15,7 +15,10 @@ extension Painter {
 
     func glassFill(_ e: Element, _ look: GlassLook, _ c: Canvas, _ resting: Affine, _ bounds: CGRect, _ radii: Radii, _ shown: Moving?, _ ink: Ink?, gradient: Gradient?) -> (() -> Void)? {
         c.fill(bounds, radii, ink, gradient: gradient)
-        return single(e, look, c, resting, bounds, corner: shown?.radii.tl) { surface(e.style.backdrop, c, bounds, radii) }
+        return single(e, look, c, resting, bounds, corner: shown?.radii.tl) {
+            guard e.style.backdrop == .null else { return surface(e.style.backdrop, c, bounds, radii) }
+            c.fill(bounds, Radii(Double(bounds.height) / 2), palette.ink(.token("surface"), "surface"))
+        }
     }
 
     func flatOutline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame?) {
@@ -75,8 +78,7 @@ extension Painter {
         var made = GlassMember(element: e, rect: rect, look: look, press: press)
         let data = e.style.pathData
         if !data.isEmpty {
-            guard let vector = images.path(data), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }),
-                  let path = GlassPath(vector.content, node, into: rect, frame: frame) else { return nil }
+            guard let shape = images.path(data), let path = GlassPath(shape.content, shape.node, into: rect, frame: frame) else { return nil }
             made.path = path
         }
         return made
@@ -112,7 +114,7 @@ extension Painter {
         func cover(_ e: Element, _ t: Affine) {
             guard apart, !e.style.hidden, !isUnseen(e) else { return }
             guard !e.kind.isTransparent else { return e.children.forEach { cover($0, t) } }
-            let shown = animations.covers(e) ? self.shown(e).look : nil, frame = shown?.frame ?? e.frame
+            let shown = animations.covers(e) ? self.shown(e).look : nil, frame = shown?.frame ?? e.layerFrame
             let resting = Affine.translation(Double(swipes.offset(e)), 0).then(pose(e, shown?.turn, frame)).then(t)
             tiers.cover(resting.bounds(CGRect(origin: .zero, size: frame.size)))
             guard !e.style.clip && !e.kind.isScroll else { return }
@@ -148,13 +150,14 @@ extension Painter {
                     continue
                 }
                 let role = LoomBlendingGlassRole(child, in: document, mergesPaths: true, isRaised: false)
+                if !role.isBlocked { arrive(child, in: t) }
                 let shown = role.isBlocked ? nil : animated(child)
                 let opaque = shown?.opacity ?? Double(s.opacity) > 0.999
                 if role.isBlocked || !opaque || transitions.pose(child) != nil || s.hidesBackface && (shown?.turn ?? Turn(child)).facesAway || cubes.rest(child) != nil {
                     cover(child, t)
                     continue
                 }
-                let frame = shown?.frame ?? child.frame, bounds = CGRect(origin: .zero, size: frame.size)
+                let frame = shown?.frame ?? child.layerFrame, bounds = CGRect(origin: .zero, size: frame.size)
                 var resting = Affine.translation(Double(swipes.offset(child)), 0).then(pose(child, shown?.turn, frame)).then(t), factor = factor
                 if let press = presses.current(child, at: time) {
                     let x = Double(frame.width * s.transformAnchor.x), y = Double(frame.height * s.transformAnchor.y)
@@ -213,7 +216,7 @@ extension Painter {
         let selected = LoomSegmentSelection.nearestIndex(of: e.style.value, count: titles.count)
         let control = glassControl(e) ?? SegmentedGlass(e, layout: layout(), selected: selected)
         control.configure(labels: titles, size: size, selected: selected, layout: layout)
-        control.origin = control.model.layout.origin(in: CGRect(origin: .zero, size: e.frame.size))
+        control.origin = control.model.layout.origin(in: CGRect(origin: .zero, size: e.layerFrame.size))
         let state = control.model.state(at: GlassClock.now())
         let dark = GlassLook.appearance(e.style.backdrop, palette), corner = c.t.unzoomed(zoom).apply(control.origin)
         let frame = GlassProgramSegmented(layout: control.model.layout, state: state, dark: dark, key: glass.keyWindow(), origin: corner)

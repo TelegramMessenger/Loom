@@ -100,6 +100,7 @@ final class ScrollState {
     var contentLead: CGFloat = 0
     var elastic = false
     var resizeDeferred = false
+    var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? = nil
 
     func invalidateCreatedRange() {
         createdRange = 0..<0
@@ -166,6 +167,7 @@ final class ScrollState {
         contentLead = 0
         elastic = false
         resizeDeferred = false
+        hostScrollerInsets = nil
     }
 }
 
@@ -183,6 +185,26 @@ extension Element {
         for element in elements {
             body(element)
         }
+    }
+
+    @inline(__always)
+    static func firstIs(_ elements: [Element], _ target: Element) -> Bool {
+        if #available(macOS 10.14.4, *) {
+            let slice = elements[...]
+            let span = slice.span
+            return !span.isEmpty && span[0] === target
+        }
+        return elements.first === target
+    }
+
+    @inline(__always)
+    static func atIs(_ elements: [Element], _ index: Int, _ target: Element) -> Bool {
+        if #available(macOS 10.14.4, *) {
+            let slice = elements[...]
+            let span = slice.span
+            return index >= 0 && index < span.count && span[index] === target
+        }
+        return index >= 0 && index < elements.count && elements[index] === target
     }
 }
 
@@ -235,6 +257,11 @@ public final class Element {
         guard case let .record(r) = storedStyle.scrollerInsets else { return nil }
         return (r["top"].flatMap(Style.finite) ?? 0, r["bottom"].flatMap(Style.finite) ?? 0)
     }
+    public var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? {
+        get { scroll?.hostScrollerInsets }
+        set { if newValue != nil || scroll != nil { scrollState.hostScrollerInsets = newValue } }
+    }
+    public var shownScrollerInsets: (top: CGFloat, bottom: CGFloat) { styleScrollerInsets ?? hostScrollerInsets ?? (0, 0) }
     public var anchorsBottom: Bool { kind == .scroll && style.anchor.asString == "bottom" }
     public var sticksToBottom: Bool {
         get { anchorsBottom && (scroll?.sticksToBottom ?? true) }
@@ -617,9 +644,20 @@ public final class Element {
     @inline(__always)
     func updateStyle(_ body: (inout Style) -> Void) {
         var s = Style()
-        swap(&s, &storedStyle)
+        swap(&s, &styleValue)
         body(&s)
-        swap(&s, &storedStyle)
+        swap(&s, &styleValue)
+    }
+
+    func updatePose(_ key: PropKey, _ v: Value) {
+        var rare: RareBox? = nil
+        swap(&rare, &styleValue.rare)
+        Style.applyPose(key, v, to: &rare)
+        swap(&rare, &styleValue.rare)
+    }
+
+    func updateOpacity(_ v: Value) {
+        styleValue.opacity = Style.opacity(v)
     }
     var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
@@ -922,6 +960,18 @@ public final class Element {
         }
     }
 
+    @inline(__always)
+    func isFirstLayoutChild(_ child: Element) -> Bool {
+        if let c = cachedLayoutChildren { return Element.firstIs(c, child) }
+        return Element.firstIs(layoutChildren, child)
+    }
+
+    @inline(__always)
+    func isFitsChoiceChild(_ child: Element) -> Bool {
+        if let c = cachedLayoutChildren { return Element.atIs(c, fitsChoice, child) }
+        return Element.atIs(layoutChildren, fitsChoice, child)
+    }
+
     public var layoutChildren: [Element] {
         if let c = cachedLayoutChildren { return c }
         if !storedChildren.contains(where: { $0.kind.isTransparent || $0.storedStyle.hidden }) {
@@ -1101,7 +1151,12 @@ public final class Element {
     }
 }
 
+public extension LoomRuntimeDelegate {
+    var loomCallOrigin: AnyObject { self }
+}
+
 public protocol LoomRuntimeDelegate: AnyObject {
+    var loomCallOrigin: AnyObject { get }
     func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value])
     func loomRuntimeNeedsFlush(_ runtime: LoomRuntime)
     func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime)
@@ -1389,7 +1444,7 @@ public final class LoomRuntime {
                 self?.publishOffMain(slot: slot, value, notifyChange: true, token: token)
             }
         }
-        if generation == sourceGeneration {
+        if generation == sourceGeneration, subscriptions[i].token === token {
             subscriptions[i].cancel = {
                 token.live = false
                 cancel()
@@ -1412,6 +1467,7 @@ public final class LoomRuntime {
         let generation = sourceGeneration
         var restarted = false
         for (i, source) in document.sources.enumerated() where i < subscriptions.count {
+            guard !subscriptions[i].args.isEmpty else { continue }
             guard source.args.contains(where: { Int($0) < exprs.count && exprs[Int($0)].deps.intersects(changed) }) else { continue }
             let args = source.args.map { eval($0, []) }
             guard generation == sourceGeneration else { return true }
@@ -1540,7 +1596,11 @@ public final class LoomRuntime {
         hostEnvironment = HostEnvironment(inner: environment, pure: resolved.pure)
         if sourcesStarted { startSources() }
     }
-    public var profiler: LoomProfiler?
+    private var storedProfiler: LoomProfiler?
+    public var profiler: LoomProfiler? {
+        get { storedProfiler }
+        set { storedProfiler = newValue }
+    }
     private var storedStats = Stats()
     private var storedLiveElements = 0
     public private(set) var stats: Stats {
@@ -2477,8 +2537,11 @@ public final class LoomRuntime {
     private func buildTree(_ i: Int) -> FastTree? {
         setTreeState(i, LoomRuntime.treeNone)
         guard case .none = exprs[i].fast, let t = FastTree.build(exprs[i].code) else { return nil }
-        if trees.isEmpty { trees = [FastTree?](repeating: nil, count: exprs.count) }
-        trees[i] = t
+        var built: [FastTree?] = []
+        swap(&built, &trees)
+        if built.isEmpty { built = [FastTree?](repeating: nil, count: exprs.count) }
+        built[i] = t
+        swap(&built, &trees)
         setTreeState(i, LoomRuntime.treeReady)
         return t
     }
@@ -2764,7 +2827,7 @@ public final class LoomRuntime {
         self.prepared = prepared
         sharedKernels = prepared?.speculativeKernels() ?? []
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
-        self.profiler = profiler
+        storedProfiler = profiler
         self.sharesStaticStyles = sharesStaticStyles
         shaderTextureLayers = trust == .app ? document.meta["shaderTextureLayers"]?.asList.map { list in
             Set(list.prefix(document.nodes.count).compactMap { value in
@@ -3663,7 +3726,7 @@ public final class LoomRuntime {
     static func changedKeys(_ old: LoomRecord, _ new: LoomRecord) -> [String] {
         if old.sameStorage(as: new) { return [] }
         var keys: [String] = []
-        if old.shape === new.shape {
+        if old.shape.hasSameKeys(as: new.shape) {
             let a = old.values, b = new.values
             for i in 0..<a.count where !LazyEdit.same(a[i], b[i]) { keys.append(old.shape.keys[i]) }
             return keys
@@ -4967,14 +5030,13 @@ public final class LoomRuntime {
             case .vstack, .zstack, .group, .list:
                 break
             case .fits:
-                let c = q.layoutChildren
-                guard q.fitsChoice < c.count, c[q.fitsChoice] === x else { return false }
+                guard q.isFitsChoiceChild(x) else { return false }
                 x = q
                 continue
             default:
                 return false
             }
-            guard q.layoutChildren.first === x else { return false }
+            guard q.isFirstLayoutChild(x) else { return false }
             x = q
         }
         return false
@@ -5148,6 +5210,33 @@ public final class LoomRuntime {
         return forEachItems(fe, node: node).enumerated().map { index, item in
             rowKey(node, locals: rowLocals(fe, node: node, item: item, index: index), item: item)
         }
+    }
+
+    public struct RowKeyIndices {
+        private let items: [Value]
+        private let order: [Int]?
+        public let indices: [Value: Int]
+
+        fileprivate init(items: [Value], order: [Int]?, indices: [Value: Int]) {
+            self.items = items
+            self.order = order
+            self.indices = indices
+        }
+
+        fileprivate func covers(_ items: [Value], order: [Int]?) -> Bool { self.order == order && self.items == items }
+    }
+
+    public func rowKeyIndices(_ fe: Element, reusing known: RowKeyIndices? = nil) -> RowKeyIndices {
+        guard fe.isLazy else { return RowKeyIndices(items: [], order: nil, indices: [:]) }
+        let node = nodes[Int(fe.node)], items = rawItems(fe, node: node), order = displayOrder(fe, count: items.count)
+        if let known, known.covers(items, order: order), rowKeyReadsOnlyItem(node, items.first) { return known }
+        let indices = Dictionary(rowKeys(fe).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return RowKeyIndices(items: items, order: order, indices: indices)
+    }
+
+    private func rowKeyReadsOnlyItem(_ node: Node, _ item: Value?) -> Bool {
+        guard case let .expr(x)? = node.prop(.key), let item else { return true }
+        return plainRowKey(node, x, item) != nil || (node.locals == 0 && exprs[Int(x)].deps.isEmpty)
     }
 
     public func rowKey(of row: Element) -> Value? {
@@ -5476,7 +5565,7 @@ public final class LoomRuntime {
                 e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
                 dirty.formUnion(.paintLayout)
             case .opacity:
-                e.updateStyle { $0.apply(key, v) }
+                e.updateOpacity(v)
                 if !initial { dirty.formUnion(.opacity) }
             case .anchor where e.kind == .scroll:
                 let wasBottom = e.anchorsBottom
@@ -5522,7 +5611,7 @@ public final class LoomRuntime {
                 }
                 e.updateStyle { $0.apply(key, v) }
             case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
-                e.updateStyle { $0.apply(key, v) }
+                e.updatePose(key, v)
                 if !initial { dirty.formUnion(key.affectsLayout ? .paintLayout : .transform) }
             case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
                 e.updateStyle { $0.apply(key, v) }
@@ -6622,6 +6711,7 @@ public final class LoomRuntime {
         var rowsOpt: [Element?]? = nil
         swap(&rowsOpt, &st.lazyRows)
         guard var rows = rowsOpt else { return false }
+        rowsOpt = nil
         var heights: [CGFloat] = []
         var offsets: [CGFloat] = []
         swap(&heights, &st.rowHeights)
@@ -8220,6 +8310,15 @@ extension LoomRuntime {
                 exceeded = "frame instruction limit"
                 profiler.record(LoomRuntimeFault(message: "frame instruction limit", frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
                 return .null
+            }
+            if work >= nextCheck {
+                nextCheck = work + 65_536
+                if meterExpired {
+                    let message = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
+                    exceeded = message
+                    profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
+                    return .null
+                }
             }
         }
         let probe = profiler.probe
