@@ -122,6 +122,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var inputCaptureHint: String?
     var captureHintStart: Double?
     weak var host: AnyObject?
+    var loomCallOrigin: AnyObject { host ?? self }
     var hostedTexts: [String: HostedText] = [:]
     static let hostedTextLimit = 512
     var hostFocus: ((Element?) -> Void)?
@@ -171,6 +172,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var keyScreen: (() -> Screen?)?
     var hasKeyboard = { true }
     var paintsBackground = true
+    var startsSourcesOnOpen = true
     private let children = ChildScreens()
     private weak var sizedBy: Screen?
     private var isOpen = false
@@ -445,7 +447,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         painter.follow(made)
         openedSession = made
-        made.runtime.activateSources()
+        if startsSourcesOnOpen { made.runtime.activateSources() }
         isOpen = true
         return made
     }

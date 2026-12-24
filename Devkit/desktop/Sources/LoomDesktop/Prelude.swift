@@ -173,24 +173,24 @@ struct Prelude {
         }
         let registry = LoomLibraries.standard.merged(with: declared)
         if registry.function("ui.pass", kind: .action) != nil {
-            registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
+            registry.implementAction("ui.pass") { _, call in (call.renderer as? Screen)?.passEvent() }
         }
         Screen.implementMenu(in: registry)
         Screen.implementConfirm(in: registry)
         if registry.function("ui.focus", kind: .action) != nil {
             registry.implementAction("ui.focus") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
-                (call.origin as? Screen)?.wantFocus(id, selectAll: arguments.count > 1 && arguments[1].isTruthy)
+                (call.renderer as? Screen)?.wantFocus(id, selectAll: arguments.count > 1 && arguments[1].isTruthy)
             }
         }
         if registry.function("ui.shake", kind: .action) != nil {
             registry.implementAction("ui.shake") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
-                (call.origin as? Screen)?.wantShake(id, silent: arguments.count > 1 && arguments[1].isTruthy)
+                (call.renderer as? Screen)?.wantShake(id, silent: arguments.count > 1 && arguments[1].isTruthy)
             }
         }
         if registry.function("ui.unfocus", kind: .action) != nil {
-            registry.implementAction("ui.unfocus") { _, call in (call.origin as? Screen)?.endEditing() }
+            registry.implementAction("ui.unfocus") { _, call in (call.renderer as? Screen)?.endEditing() }
         }
         return registry
     }

@@ -726,7 +726,7 @@ public enum LoomStandardLibrary {
             })
         }
         l.implementSource("theme.key") { _, call, emit in
-            guard let reader = call.origin as? LoomThemeReader else {
+            guard let reader = call.renderer as? LoomThemeReader else {
                 emit(.null)
                 return {}
             }
@@ -737,7 +737,7 @@ public enum LoomStandardLibrary {
             }
         }
         l.implementSource("theme.scale") { _, call, emit in
-            guard let reader = call.origin as? LoomThemeReader else { return {} }
+            guard let reader = call.renderer as? LoomThemeReader else { return {} }
             emit(reader.loomBackingScale)
             return reader.loomObserveTheme { [weak reader] in
                 guard let reader else { return }
@@ -746,7 +746,7 @@ public enum LoomStandardLibrary {
         }
         l.implementSource("theme.components") { args, call, emit in
             let color = args.first ?? .null
-            guard let reader = call.origin as? LoomThemeReader else {
+            guard let reader = call.renderer as? LoomThemeReader else {
                 emit(.null)
                 return {}
             }
@@ -800,7 +800,7 @@ public enum LoomStandardLibrary {
             var elapsed = resume ? max(0, call.current.asFiniteDouble ?? 0) : 0
             if !resume { emit(.int(0)) }
             let exact = args.count > 3 ? args[3].isTruthy : false
-            guard running, let driver = call.origin as? LoomFrameDriver else { return {} }
+            guard running, let driver = call.renderer as? LoomFrameDriver else { return {} }
             return driver.loomFrames(maxFps: args.first?.asDouble ?? 0) { dt in
                 guard dt > 0 else { return }
                 elapsed += min(dt, 0.25) * 1000
