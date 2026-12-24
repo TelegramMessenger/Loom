@@ -1,6 +1,7 @@
 import Foundation
 import LoomGeometry
 import LoomCore
+import LoomCoreAnimationCA
 import QuartzCore
 
 extension CALayer: LoomCaptureLayer {}
@@ -121,10 +122,33 @@ enum LoomElementCapture {
 
     static func contentsScale(of layer: LoomHostLayer) -> CGFloat? { layer.appKitLayer?.contentsScale }
 
-    static func conceal(_ layers: some Sequence<LoomHostLayer>, hidden: Bool, key: String) {
-        let native = layers.compactMap { $0.appKitLayer }
-        if hidden { LoomLayerConceal.hide(native, key: key) }
-        else { LoomLayerConceal.show(native, key: key) }
+    struct BackingLayers {
+        private let layers: [CALayer]
+        private let key = "loom.elementBacking." + UUID().uuidString
+
+        init(_ parts: some Sequence<LoomHostLayer>, of element: Element, in view: LoomView, withHosted: Bool) {
+            var layers = parts.compactMap { $0.appKitLayer }
+            if withHosted {
+                let hosted = LoomRowMotion.nativeLayers(in: element, view: view, rowLayers: LoomRowMotion.renderLayers(in: element))
+                layers.append(contentsOf: hosted)
+                if element.kind == .media, let own = view.nativeView(for: element)?.layer, own.superlayer != nil,
+                   !hosted.contains(where: { $0 === own }) { layers.append(own) }
+            }
+            self.layers = layers
+        }
+
+        func displayed(in frame: CGRect, view: LoomView) -> (frame: CGRect, image: LoomPixelImage)? {
+            guard let window = view.window, let root = view.layer,
+                  let reference = layers.first(where: { LoomLayerSnapshot.opacity(of: $0, relativeTo: root) > 0 }) else { return nil }
+            let model = reference.convert(reference.bounds, to: root), shown = LoomLayerSnapshot.frame(of: reference, relativeTo: root)
+            let area = LoomElementPicturePlan.displayedArea(frame, model: model, shown: shown, visible: view.bounds.intersection(view.visibleRect))
+            return LoomLayerSnapshot.image(of: layers, in: area, relativeTo: root, scale: window.backingScaleFactor).map { (area, $0) }
+        }
+
+        func conceal(_ hidden: Bool, for seconds: TimeInterval?) {
+            if hidden { LoomLayerConceal.hide(layers, key: key, safety: seconds) }
+            else { LoomLayerConceal.show(layers, key: key) }
+        }
     }
 
     static func picture(of layer: LoomHostLayer, in bounds: CGRect, scale: CGFloat) -> LoomPixelImage? {

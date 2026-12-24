@@ -6,11 +6,14 @@ public final class LoomElementBacking {
     private weak var element: Element?
     private let target: LoomBackingTarget
     private var isHidden = false
+    #if LOOM_PORTABLE
+    private var hideGeneration = 0
+    #endif
 
-    public init(_ element: Element, in view: LoomView) {
+    public init(_ element: Element, in view: LoomView, withHosted: Bool = false) {
         self.view = view
         self.element = element
-        target = LoomBackingTarget(element, in: view)
+        target = LoomBackingTarget(element, in: view, withHosted: withHosted)
     }
 
     deinit { show() }
@@ -28,12 +31,38 @@ public final class LoomElementBacking {
         return target.picture(of: element, in: view, frame: frame, scale: scale)
     }
 
-    public func hide() { conceal(true) }
-    public func show() { conceal(false) }
+    public func displayed(in frame: CGRect) -> (frame: CGRect, image: LoomPixelImage)? {
+        guard let view else { return nil }
+        return target.displayed(in: frame, element: element, view: view)
+    }
 
-    private func conceal(_ hidden: Bool) {
-        guard isHidden != hidden else { return }
-        isHidden = hidden
-        target.conceal(hidden, element: element, in: view)
+    public func hide(for seconds: TimeInterval? = nil) {
+        #if LOOM_PORTABLE
+        if let seconds {
+            let generation = hideGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                guard let self, self.hideGeneration == generation else { return }
+                self.show()
+            }
+        }
+        #endif
+        guard !isHidden else { return }
+        isHidden = true
+        target.conceal(true, element: element, in: view, for: seconds)
+    }
+
+    public func show() {
+        guard isHidden else { return }
+        isHidden = false
+        #if LOOM_PORTABLE
+        hideGeneration &+= 1
+        #endif
+        target.conceal(false, element: element, in: view, for: nil)
+    }
+}
+
+extension LoomElementPicturePlan {
+    static func displayedArea(_ frame: CGRect, model: CGRect, shown: CGRect, visible: CGRect) -> CGRect {
+        frame.offsetBy(dx: shown.minX - model.minX, dy: shown.minY - model.minY).intersection(visible)
     }
 }

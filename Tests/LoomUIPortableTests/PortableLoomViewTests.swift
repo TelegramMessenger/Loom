@@ -350,6 +350,25 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
+    func testADocumentKnowsItsNewSizeWhenTheHostHearsOfTheResize() throws {
+        let source = """
+        meta widthState = "width"
+        meta heightState = "height"
+        state width = 0
+        state height = 0
+        ZStack(alignment: .topLeading) { Rect().frame(width: max(0, width - 30), height: height).id("bar") }.fillWidth().fillHeight()
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, trust: .app)
+        var heard: [Value?] = []
+        view.onFrameSizeChange = { [weak view] _, _ in heard.append(view?.runtime.value(of: "width")) }
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 50)
+        XCTAssertEqual(heard, [.int(300)])
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "bar"))), CGRect(x: 0, y: 0, width: 270, height: 50))
+        view.keepsLayoutOnResize = true
+        view.frame.size = CGSize(width: 200, height: 40)
+        XCTAssertEqual(view.runtime.value(of: "height"), .int(40))
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0

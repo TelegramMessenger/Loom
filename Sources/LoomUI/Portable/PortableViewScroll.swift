@@ -27,6 +27,7 @@ final class LoomViewScrolling {
     struct Held {
         weak var scroll: Element?
         var row: LoomHeldRow
+        var once = false
     }
 
     var moves: [Move] = []
@@ -35,6 +36,10 @@ final class LoomViewScrolling {
     var generation = -1
     var observers: [LoomScrollObserverRegistry.Entry] = []
     var nextObserver = 0
+    var isNotifying = false
+    var ids = LoomScrollIndex()
+    weak var live: Element?
+    var liveObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
 
     deinit { for move in moves { move.finish(false) } }
 
@@ -59,6 +64,11 @@ public extension LoomView {
     }
 
     func overscroll(of element: Element) -> CGFloat { element.overscrollY }
+    func animatedScrollOffset(of element: Element) -> CGFloat? { nil }
+    var displayRate: Int? { nil }
+    func isGliding(_ element: Element) -> Bool { surface.isGliding(element) }
+    func isScrollTouched(_ element: Element) -> Bool { scrolling.live === element && !isGliding(element) }
+    func scrollElement(id: String) -> Element? { scrolling.ids.scroll(id: id, in: runtime, committed: committed) }
 
     func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
         updateIfPending()
@@ -102,6 +112,7 @@ public extension LoomView {
     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
 
     func scrollByUser(_ element: Element, by dy: CGFloat) {
+        surface.stopGlide(of: element)
         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
         release(element)
         show(element, at: LoomScrollNavigationPlan.clampedTarget(element.scrollOffset.y + dy, maxOffset: element.maxScrollOffset))
@@ -112,6 +123,23 @@ public extension LoomView {
     func addScrollObserver(strips: Bool = false, _ observer: @escaping (Element) -> Void) -> Int {
         if scrolling.observers.isEmpty { scrolling.generation = -1 }
         return LoomScrollObserverRegistry.add(nextId: &scrolling.nextObserver, observers: &scrolling.observers, strips: strips, observer: observer)
+    }
+
+    @discardableResult
+    func addLiveScrollObserver(_ observer: @escaping (Element, Bool) -> Void) -> Int {
+        scrolling.nextObserver += 1
+        scrolling.liveObservers.append((scrolling.nextObserver, observer))
+        return scrolling.nextObserver
+    }
+
+    func removeLiveScrollObserver(_ id: Int) { scrolling.liveObservers.removeAll { $0.id == id } }
+
+    var observesLiveScroll: Bool { !scrolling.liveObservers.isEmpty }
+
+    func liveScrolled(_ element: Element, started: Bool) {
+        if started { release(element) }
+        scrolling.live = started ? element : nil
+        for (_, observer) in scrolling.liveObservers { observer(element, started) }
     }
 
     func removeScrollObserver(_ id: Int) { LoomScrollObserverRegistry.remove(id: id, from: &scrolling.observers) }
@@ -130,6 +158,7 @@ public extension LoomView {
 
     internal func dropScrolling() {
         scrolling.held = []
+        scrolling.ids.reset()
         let moves = scrolling.moves
         (scrolling.moves, scrolling.watched, scrolling.generation) = ([], [], -1)
         for move in moves { move.finish(false) }
@@ -187,6 +216,9 @@ public extension LoomView {
         for index in scrolling.watched.indices {
             guard let element = scrolling.watched[index].element, element.scrollOffset != scrolling.watched[index].offset else { continue }
             scrolling.watched[index].offset = element.scrollOffset
+            let outer = scrolling.isNotifying
+            scrolling.isNotifying = true
+            defer { scrolling.isNotifying = outer }
             for observer in scrolling.observers where element.kind == .scroll || observer.strips && !element.style.pager { observer.observer(element) }
         }
     }

@@ -92,7 +92,7 @@ final class GPUIMirror {
         (NSClassFromString("LoomGPUIMirrorShapes") as? NSObject.Type)?.init() as? GPUIMirrorHook
     }
 
-    private static let backdropClass: AnyClass? = NSClassFromString("CABackdropLayer")
+    static var classes = GPUIMirrorClasses<AnyClass>(ownMaterials: [LoomGlassLayer.self], find: NSClassFromString)
 
     let resources = GPUIMirrorResources()
     private let videoFrames = GPUIVideoFrames()
@@ -391,7 +391,7 @@ final class GPUIMirror {
             if let cached = glassContainers[key] {
                 isContainer = cached
             } else {
-                isContainer = Self.isGlassContainer(delegate)
+                isContainer = Self.classes.isGlassContainer { delegate.isKind(of: $0) }
                 glassContainers[key] = isContainer
             }
         }
@@ -406,16 +406,7 @@ final class GPUIMirror {
     private func classified(_ type: AnyClass) -> GPUIMirrorKind {
         let key = ObjectIdentifier(type)
         if let kind = kinds[key] { return kind }
-        let kind: GPUIMirrorKind
-        if let backdrop = Self.backdropClass, type.isSubclass(of: backdrop) { kind = .backdrop }
-        else if Self.nativeClasses.contains(where: { type.isSubclass(of: $0) }) { kind = .native }
-        else if Self.materialClasses.contains(where: { type.isSubclass(of: $0) }) { kind = .material }
-        else if type.isSubclass(of: CAShapeLayer.self) { kind = .shape }
-        else if type.isSubclass(of: CAGradientLayer.self) { kind = .gradient }
-        else if type.isSubclass(of: CAReplicatorLayer.self) { kind = .replicator }
-        else if type.isSubclass(of: CAEmitterLayer.self) { kind = .emitter }
-        else if type.isSubclass(of: CATransformLayer.self) { kind = .transform }
-        else { kind = .plain }
+        let kind = Self.classes.kind { type.isSubclass(of: $0) }
         kinds[key] = kind
         return kind
     }
@@ -909,7 +900,7 @@ final class GPUIMirror {
     }
 
     private func glass(_ node: GPUIMirrorNode) -> UInt32 {
-        guard let (content, tint) = Self.glassContent(of: node.layer) else { return 0 }
+        guard let (content, tint) = node.layer.hostGlass else { return 0 }
         var path: [(CALayer, CALayer)] = []
         var child = content
         while let current = child, current !== node.layer, let parent = current.superlayer {

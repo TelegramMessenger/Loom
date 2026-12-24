@@ -9,9 +9,9 @@ struct LoomBackingTarget {
 
     private let layer: LoomHostLayer?
     private let parts: [Part]
-    private let key = "loom.elementBacking." + UUID().uuidString
+    private let layers: LoomElementCapture.BackingLayers
 
-    init(_ element: Element, in view: LoomView) {
+    init(_ element: Element, in view: LoomView, withHosted: Bool) {
         var parts: [Part] = []
         func collect(_ element: Element) {
             if let layer = element.renderObject as? LoomHostLayer {
@@ -22,6 +22,7 @@ struct LoomBackingTarget {
         }
         collect(element)
         self.parts = parts
+        layers = LoomElementCapture.BackingLayers(parts.lazy.map(\.layer), of: element, in: view, withHosted: withHosted)
         layer = element.renderObject as? LoomHostLayer
     }
 
@@ -47,7 +48,11 @@ struct LoomBackingTarget {
         return LoomElementCapture.picture(of: shown, in: frame, scale: scale)
     }
 
-    func conceal(_ hidden: Bool, element: Element?, in view: LoomView?) {
-        LoomElementCapture.conceal(parts.lazy.map(\.layer), hidden: hidden, key: key)
+    func displayed(in frame: CGRect, element: Element?, view: LoomView) -> (frame: CGRect, image: LoomPixelImage)? {
+        layers.displayed(in: frame, view: view)
+    }
+
+    func conceal(_ hidden: Bool, element: Element?, in view: LoomView?, for seconds: TimeInterval?) {
+        layers.conceal(hidden, for: seconds)
     }
 }

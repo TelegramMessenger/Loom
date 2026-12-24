@@ -470,9 +470,51 @@ final class GPUIMirrorShapesTests: XCTestCase {
             glass.wantsLayer = true
             glass.cornerRadius = 12
             XCTAssertEqual(glass.layer?.hostMaterial, .glass(cornerRadius: 12))
+            let content = NSView(frame: rect)
+            content.wantsLayer = true
+            glass.contentView = content
+            glass.tintColor = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)
+            let shown = try XCTUnwrap(glass.layer?.hostGlass)
+            XCTAssertNotNil(content.layer)
+            XCTAssertTrue(shown.content === content.layer)
+            XCTAssertEqual(shown.tint, glass.tintColor?.cgColor)
+            let container = NSGlassEffectContainerView(frame: rect)
+            container.wantsLayer = true
+            let members = NSView(frame: rect)
+            members.wantsLayer = true
+            container.contentView = members
+            let group = try XCTUnwrap(container.layer?.hostGlass)
+            XCTAssertNotNil(members.layer)
+            XCTAssertTrue(group.content === members.layer)
+            XCTAssertNil(group.tint)
         }
+        XCTAssertNil(layer.hostGlass)
+        XCTAssertNil(CALayer().hostGlass)
         XCTAssertNil(CALayer().hostMaterial)
         XCTAssertFalse(CALayer().isHostDark)
+    }
+
+    func testSystemClassesAreFoundByName() throws {
+        func kind(_ type: AnyClass) -> GPUIMirrorKind { GPUIMirror.classes.kind { type.isSubclass(of: $0) } }
+        let players = try ["AVPlayerLayer", "AVSampleBufferDisplayLayer"].map { try XCTUnwrap(NSClassFromString($0), $0) }
+        for native in [CAMetalLayer.self, NSText.self, NSTextView.self] + players {
+            XCTAssertEqual(kind(native), .native, "\(native)")
+        }
+        XCTAssertEqual(kind(try XCTUnwrap(NSClassFromString("CABackdropLayer"))), .backdrop)
+        XCTAssertEqual(kind(NSVisualEffectView.self), .material)
+        XCTAssertEqual(kind(LoomGlassLayer.self), .material)
+        XCTAssertEqual(kind(CAShapeLayer.self), .shape)
+        XCTAssertEqual(kind(CAGradientLayer.self), .gradient)
+        XCTAssertEqual(kind(CAReplicatorLayer.self), .replicator)
+        XCTAssertEqual(kind(CAEmitterLayer.self), .emitter)
+        XCTAssertEqual(kind(CATransformLayer.self), .transform)
+        XCTAssertEqual(kind(CALayer.self), .plain)
+        XCTAssertEqual(kind(NSView.self), .plain)
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(kind(NSGlassEffectView.self), .material)
+            XCTAssertTrue(GPUIMirror.classes.isGlassContainer { NSGlassEffectContainerView.self.isSubclass(of: $0) })
+        }
+        XCTAssertFalse(GPUIMirror.classes.isGlassContainer { NSView.self.isSubclass(of: $0) })
     }
 
     func testTheFiltersOfALayerAreReadBack() throws {

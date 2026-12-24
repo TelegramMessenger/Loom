@@ -15,6 +15,7 @@ final class PortableRowMembersTests: XCTestCase {
         var isReordering = true
         var allowsSwipe: ((CGFloat) -> Bool)?
         var image: LoomPixelImage?
+        var shown: CGRect?
         var log: [String] = []
 
         init(_ request: LoomViewSurfaceRequest) {
@@ -23,8 +24,13 @@ final class PortableRowMembersTests: XCTestCase {
 
         func wear(_ theme: LoomTheme) {}
         func closeSwipedRow() { holdsSwipedRow = false }
+        func isGliding(_ element: Element) -> Bool { log.contains("glide") }
+        func stopGlide(of element: Element) { log.removeAll { $0 == "glide" } }
+        func skipNextAppearances() { log.append("quiet") }
         func finishMotion(of element: Element) { log.append("finish \(element.style.id)") }
         func conceal(_ element: Element, _ hidden: Bool) { log.append("\(hidden ? "hide" : "show") \(element.style.id)") }
+        func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool) { (shown ?? row.frame, false) }
+        func snapshot(scale: CGFloat) -> LoomPixelImage? { image }
         func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? {
             log.append("picture \(element.style.id) \(Int(scale))")
             return image
@@ -44,6 +50,67 @@ final class PortableRowMembersTests: XCTestCase {
         ScrollView { List(spacing: 0) { for row in range(first, 40) key row { Rect().frame(width: 50, height: 20).id("row" + str(row)) } } }.frame(height: 100).id("list")
         """)
         return (view, try XCTUnwrap(view.element(id: "list")))
+    }
+
+    func testAnAnchorHoldsItsRowForOneUpdate() throws {
+        let (view, scroll) = try list()
+        view.anchorNextUpdate(try XCTUnwrap(view.scrollPosition()), in: scroll)
+        XCTAssertTrue(view.handle("grow"))
+        XCTAssertEqual(scroll.scrollOffset.y, 60)
+        scroll.scrollOffset.y = 0
+        view.updateNow()
+        XCTAssertTrue(view.handle("grow"))
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
+    func testScrollsAreFoundByTheirIdUntilTheyLeave() throws {
+        let view = try view("""
+        state shown = true
+        on hide() { shown = false }
+        VStack { if shown { ScrollView { Rect().frame(height: 500).id("box") }.frame(height: 100).id("list") } }
+        """)
+        let scroll = try XCTUnwrap(view.scrollElement(id: "list"))
+        XCTAssertTrue(view.scrollElement(id: "list") === scroll)
+        XCTAssertNil(view.scrollElement(id: "box"))
+        XCTAssertNotNil(view.element(id: "box", within: scroll))
+        XCTAssertNil(view.element(id: "list", within: try XCTUnwrap(view.element(id: "box"))))
+        XCTAssertTrue(view.handle("hide"))
+        XCTAssertNil(view.scrollElement(id: "list"))
+    }
+
+    func testAUserScrollIsReportedFromItsStartToItsEnd() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let (view, scroll) = try list(), surface = try XCTUnwrap(view.surface as? Surface)
+        XCTAssertFalse(view.observesLiveScroll)
+        var events: [String] = []
+        let id = view.addLiveScrollObserver { events.append("\($0.style.id) \($1)") }
+        XCTAssertTrue(view.observesLiveScroll)
+        view.liveScrolled(scroll, started: true)
+        XCTAssertTrue(view.isScrollTouched(scroll))
+        surface.log.append("glide")
+        XCTAssertTrue(view.isGliding(scroll))
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        view.scrollByUser(scroll, by: 30)
+        XCTAssertFalse(view.isGliding(scroll))
+        XCTAssertEqual(scroll.scrollOffset.y, 30)
+        view.liveScrolled(scroll, started: false)
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        view.removeLiveScrollObserver(id)
+        view.liveScrolled(scroll, started: true)
+        XCTAssertEqual(events, ["list true", "list false"])
+    }
+
+    func testRowsMoveWithTheAskedDurationForOneUpdate() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let (view, _) = try list(), surface = try XCTUnwrap(view.surface as? Surface)
+        var durations: [Double] = []
+        surface.session.onAnimatedUpdate = { durations.append($0.curve.duration) }
+        view.runtime.set("first", .int(-1))
+        view.updateNow(movingRows: 0.3)
+        view.runtime.set("first", .int(-2))
+        view.updateNow(quietAppears: false)
+        XCTAssertEqual(durations, [0.3])
+        XCTAssertEqual(surface.log, ["quiet"])
     }
 
     func testAHeldRowStaysWhenRowsAppearAboveIt() throws {
@@ -146,6 +213,40 @@ final class PortableRowMembersTests: XCTestCase {
         }
     }
 
+    func testExpiringOneBackingKeepsTheOtherHidden() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let view = try view("Rect().frame(width: 40, height: 20).id(\"part\")")
+        let surface = try XCTUnwrap(view.surface as? Surface), part = try XCTUnwrap(view.element(id: "part"))
+        let timed = LoomElementBacking(part, in: view, withHosted: true)
+        let held = LoomElementBacking(part, in: view)
+        held.hide()
+        timed.hide(for: 0)
+        let expired = expectation(description: "timed hide expired")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { expired.fulfill() }
+        wait(for: [expired], timeout: 2)
+        XCTAssertEqual(surface.log, ["hide part"])
+        held.show()
+        XCTAssertEqual(surface.log, ["hide part", "show part"])
+        timed.show()
+        XCTAssertEqual(surface.log, ["hide part", "show part"])
+    }
+
+    func testExpiredHideDoesNotReleaseANewerHide() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let view = try view("Rect().frame(width: 40, height: 20).id(\"part\")")
+        let surface = try XCTUnwrap(view.surface as? Surface)
+        let backing = LoomElementBacking(try XCTUnwrap(view.element(id: "part")), in: view)
+        backing.hide(for: 0)
+        backing.show()
+        backing.hide()
+        let expired = expectation(description: "previous hide expired")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { expired.fulfill() }
+        wait(for: [expired], timeout: 2)
+        XCTAssertEqual(surface.log, ["hide part", "show part", "hide part"])
+        backing.show()
+        XCTAssertEqual(surface.log, ["hide part", "show part", "hide part", "show part"])
+    }
+
     func testBackingsAreIndependentAcrossElementsAndViews() throws {
         LoomView.makeSurface = { Surface($0) }
         let source = "HStack { Rect().frame(width: 30, height: 20).id(\"a\") Rect().frame(width: 40, height: 20).id(\"b\") }"
@@ -224,6 +325,24 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertEqual(surface.log, ["picture part 2", "picture part 3"])
     }
 
+    func testDisplayedBackingFollowsTheShownFrameAndClipsToTheView() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let view = try view("Rect().frame(width: 40, height: 20).id(\"part\")")
+        let surface = try XCTUnwrap(view.surface as? Surface), part = try XCTUnwrap(view.element(id: "part"))
+        let backing = LoomElementBacking(part, in: view, withHosted: true)
+        let frame = CGRect(x: 70, y: 80, width: 40, height: 20)
+        XCTAssertNil(backing.displayed(in: frame))
+        let window = LoomViewWindow(size: view.frame.size)
+        window.backingScaleFactor = 2
+        window.root.addSubview(view)
+        surface.image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 200 * 200 * 4), width: 200, height: 200, bytesPerRow: 800, space: LoomRasterSpace.sRGB))
+        surface.shown = view.rect(of: part).offsetBy(dx: 10, dy: 5)
+        let displayed = try XCTUnwrap(backing.displayed(in: frame))
+        XCTAssertEqual(displayed.frame, CGRect(x: 80, y: 85, width: 20, height: 15))
+        XCTAssertEqual([displayed.image.width, displayed.image.height], [40, 30])
+        XCTAssertNil(backing.displayed(in: frame.offsetBy(dx: 100, dy: 0)))
+    }
+
     func testAPictureStaysWithinItsLimits() {
         XCTAssertTrue(LoomElementPicturePlan.fits(CGSize(width: 100, height: 50), scale: 2))
         XCTAssertFalse(LoomElementPicturePlan.fits(CGSize(width: 5000, height: 10), scale: 2))
@@ -287,6 +406,19 @@ final class PortableRowMembersTests: XCTestCase {
         time = 6
         LoomHostMotion.advance(to: time)
         XCTAssertEqual(view.pose?()?.offset.x ?? 0, 0)
+    }
+
+    func testAScrollViewKeepsRoomAroundItsDocument() {
+        let scroll = ScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 50)), page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        scroll.documentView = page
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 0, bottom: 5, right: 0)
+        XCTAssertEqual(scroll.offset.y, -10)
+        scroll.offset.y = 100
+        XCTAssertEqual(scroll.offset.y, 35)
+        scroll.contentInsets = NSEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
+        XCTAssertEqual(scroll.offset.y, 30)
+        scroll.offset.y = -50
+        XCTAssertEqual(scroll.offset.y, -20)
     }
 }
 #endif

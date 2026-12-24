@@ -3825,7 +3825,8 @@ final class ScrollLayer: LoomLayer {
     var glideBehind: CGFloat = 0
     var glideReach: CGFloat = 0
     private var appliedOffset = CGPoint.zero
-    private var appliedContentSize = CGSize.zero
+    private(set) var appliedContentSize = CGSize.zero
+    var indicatorGlide: [CGFloat]?
     var contentStamp = LoomFollowStamp.none
     var minimalRevealActive = false
     weak var pendingRevealFlash: LoomHostLayer?
@@ -3915,8 +3916,8 @@ final class ScrollLayer: LoomLayer {
                 style?.bottom.map { max(scrollerInsets.bottom, chromeInsets.bottom) + $0 } ?? scrollerInsets.bottom)
     }
 
-    func knobRect(offset: CGFloat, contentSize: CGSize) -> CGRect {
-        let s = max(1, contentsScale)
+    func knobRect(offset: CGFloat, contentSize: CGSize, rounded: Bool = true) -> CGRect {
+        let s = rounded ? max(1, contentsScale) : 1024
         let h = bounds.height
         guard contentSize.height > h else { return .zero }
         let maxY = contentSize.height - h
@@ -4154,6 +4155,7 @@ final class ScrollLayer: LoomLayer {
         glideReach = 0
         glideBehind = 0
         clearGlideLead()
+        dropIndicatorGlide()
         for key in content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) || key.hasPrefix(LoomRevealMotion.key) {
             content.removeAnimation(forKey: key)
             mirror?.removeAnimation(forKey: key)

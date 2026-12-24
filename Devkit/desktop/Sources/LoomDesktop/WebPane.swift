@@ -44,6 +44,9 @@ import LinuxPortal
 #else
 import WindowsClipboard
 #endif
+#if LOOM_SIGNAL_BRIDGE
+import LoomSignalBridge
+#endif
 
 final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     weak var page: HostWebPage?
@@ -73,6 +76,7 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         page?.sizeChanged()
     }
 
+    #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 
     var exposedBounds: CGRect {
@@ -99,6 +103,7 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
         let token = NotificationCenter.default.addObserver(forName: LoomHostView.frameDidChangeNotification, object: self, queue: nil) { _ in changed() }
         return PlatformBlockObservation { NotificationCenter.default.removeObserver(token) }
     }
+    #endif
 }
 
 #if os(Linux)
