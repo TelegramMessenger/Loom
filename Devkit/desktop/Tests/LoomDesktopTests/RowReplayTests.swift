@@ -146,12 +146,13 @@ final class RowReplayTests: XCTestCase {
         let plain = "Rect().frame(width: 24, height: 24)", still = try shelf(plain, steps: 6).replayed, scrolled = try shelf(plain, steps: 6, scrolls: true).replayed
         XCTAssertGreaterThan(still, 0)
         XCTAssertGreaterThan(scrolled, 0)
-        for (icon, copiesWhileScrolling) in [("leaf", false), ("nothing", true), ("avatar:Ann Lee", true)] {
+        let singlePicturesCopyPaths = loom_glass_supported()
+        for (icon, copiesAtRest, copiesWhileScrolling) in [("leaf", singlePicturesCopyPaths, false), ("nothing", true, true), ("avatar:Ann Lee", true, true)] {
             let picture = "Image(\"\(icon)\").color(\"accent\").frame(width: 24, height: 24)"
             for scrolls in [false, true] {
                 let painted = try shelf(picture, steps: 6, scrolls: scrolls, reuses: false), copied = try shelf(picture, steps: 6, scrolls: scrolls)
                 XCTAssertEqual(painted.replayed, 0)
-                XCTAssertEqual(copied.replayed, !scrolls ? still : copiesWhileScrolling ? scrolled : 0, "\(icon), scrolls: \(scrolls)")
+                XCTAssertEqual(copied.replayed, scrolls ? (copiesWhileScrolling ? scrolled : 0) : (copiesAtRest ? still : 0), "\(icon), scrolls: \(scrolls)")
                 XCTAssertEqual(copied.picture, painted.picture, "\(icon), scrolls: \(scrolls)")
             }
         }
