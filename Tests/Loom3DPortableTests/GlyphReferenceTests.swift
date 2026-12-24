@@ -88,12 +88,11 @@ final class GlyphReferenceTests: XCTestCase {
 
     func testFourPointsOfASurfaceGetTheLettersOfTheOnePointFormula() throws {
         var random = Generator(state: 5), references: [String: Reference] = [:], inks = Set<Float>()
-        let model = Scene3DModel(trust: .app), atlas = RasterGlyphs3D(), cell = SIMD2<Float>(0.1, 0.15)
+        let model = Scene3DModel(), atlas = RasterGlyphs3D(), cell = SIMD2<Float>(0.1, 0.15)
         var g = GlyphGPU()
         (g.cellFillGrain, g.countSparseInk) = (F4(cell.x, cell.y, 0.2, 0.6), F4(8, 0.3, 1, 0))
         g.codes = SIMD4(0x4443_4241, 0x4847_4645, 0, 0)
         model.glyphTable = [GlyphGPU(), g]
-        model.glyphTableVersion += 1
         atlas.begin(model, SceneView3D()) { text, _, _, _ in
             guard text != "C" else { return nil }
             let image = random.image()
