@@ -6,6 +6,7 @@ public final class LoomLayoutSession {
     public var keptElements: [Element] = []
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
+    public private(set) var lastUpdate: TimeInterval = 0
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
@@ -62,6 +63,7 @@ public final class LoomLayoutSession {
         prepareLayout()
         (asked, nextCurve) = (nextCurve, nil)
         let result = update()
+        lastUpdate = LoomHostClock.now
         let visible = visibleRowsByScroll()
         if result.needsLayout, asked != nil || structuralAnimation > 0 { (engine.leftPlaces, engine.rowsResized) = ([], false) }
         let before = engine.leftPlaces == nil ? [] : placedGroups

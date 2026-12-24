@@ -137,6 +137,7 @@ extension Screen: LoomViewSurface {
     }
 
     func shownShaderFrames(of element: Element) -> Int { painter.shownEffectFrames(element) }
+    func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { elementInspector(bounds: bounds, isInteractive: isInteractive) }
 
     func pinRows(of source: LoomViewSurface?) { pinRows(to: source as? Screen) }
 

@@ -505,7 +505,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var windowPointerPress: WindowPointerPress?
     private var longPress: DispatchWorkItem?
     private var firedLongPress = false
-    public private(set) weak var activeElement: Element?
+    public internal(set) weak var activeElement: Element?
     public private(set) var activationEvent: NSEvent?
     public static var buttonPointer = false
     public static var buttonFeedback = false
@@ -4318,21 +4318,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return box.overlappingFrames
         }
         return (e.renderObject as? SegmentsLayer)?.slotFrames ?? []
-    }
-
-    func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil, turning side: Bool? = nil) {
-        if e.kind == .button && e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
-        activeElement = e
-        if e.kind == .toggle, !e.style.disabled {
-            let newValue = Value.bool(side ?? (e.style.value == 0))
-            if e.style.binding != nil {
-                runtime.writeBinding(e, newValue)
-            } else if action == nil, let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [newValue], directInput: directInput)
-                return
-            }
-        }
-        if let a = action ?? e.style.onTap { runtime.perform(action: a, on: e, arguments: action == nil ? tapPointArguments(e, local) : [], directInput: directInput) }
     }
 
     private func scrub(_ e: Element, _ phase: String, _ value: Double?) {

@@ -5,7 +5,7 @@ import LoomAudio
 import LoomCompiler
 import LoomCore
 import LoomNavigation
-import LoomUI
+@_spi(LoomTools) import LoomUI
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
@@ -1521,6 +1521,43 @@ final class DesktopStageTests: XCTestCase {
         view.updateIfPending()
         XCTAssertFalse(view.hasPendingUpdate)
         XCTAssertGreaterThan(view.rect(of: try XCTUnwrap(view.element(id: "text"))).height, 0)
+    }
+
+    func testTheViewIsInspectedWhereItsScreenDrawsIt() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let source = """
+        state name = ""
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 40, height: 20).offset(x: 15, y: 30).id("moved").onTap { }
+            Spacer()
+            ScrollView {
+                List(spacing: 0) { for i in range(9) key i { if i == 0 { Rect().frame(height: 10).fillWidth().sticky().id("header") } else { Rect().frame(height: 10).fillWidth() } } }
+            }.frame(width: 60, height: 20).id("list")
+            TextField("Name", text: $name).frame(width: 80, height: 20).id("name")
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        view.updateNow()
+        view.scroll(try XCTUnwrap(view.element(id: "list")), by: 30)
+        try XCTUnwrap(view.surface as? Screen).painter.pressed = view.element(id: "moved")
+        let row = try XCTUnwrap(view.agentTree(limit: 10, details: true, element: "moved").first)
+        XCTAssertEqual(row["pressed"] as? Bool, true)
+        XCTAssertEqual(row["frame"] as? [Int], [15, 30, 40, 20])
+        XCTAssertEqual(row["visible"] as? Bool, true)
+        XCTAssertNil(row["clippedBy"])
+        XCTAssertEqual(view.agentTree(limit: 10, details: true, element: "header").first?["frame"] as? [Int], [0, 60, 60, 10])
+        let moved = try XCTUnwrap(view.element(id: "moved"))
+        XCTAssertTrue(view.automationVisible(moved))
+        let field = try XCTUnwrap(view.element(id: "name"))
+        XCTAssertNil(view.agentTree(limit: 10, details: true, element: "name").first?["tappable"])
+        XCTAssertEqual(view.automationTapProblem(field)?.hasPrefix("it does not respond to taps"), true)
+        XCTAssertEqual(view.layoutFindings().filter { $0["rule"] as? String == "target" }.count, 1)
+        view.frame.size.height = 25
+        view.updateNow()
+        XCTAssertFalse(view.automationVisible(moved))
+        XCTAssertEqual(view.automationTapProblem(moved)?.hasPrefix("it is outside the 200×25 viewport (x 15, y 30, 40×20)"), true)
     }
 
     func testAResizedWindowLaysOutThePage() throws {

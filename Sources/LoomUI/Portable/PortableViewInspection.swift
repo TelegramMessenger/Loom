@@ -140,7 +140,7 @@ public extension LoomView {
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
 
-    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point) { $0.isInteractive(nativeKinds: context.nativeControls) } }
+    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }
 
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
@@ -169,10 +169,6 @@ public extension LoomView {
         guard let whole = snapshotImage(scale: scale) else { return nil }
         guard region != bounds else { return whole }
         return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
-    }
-
-    @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {
-        LoomElementReach(element, in: bounds) { self.renderedFrame($0) }.isVisible
     }
 
     func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? { interactionView(id: id) }

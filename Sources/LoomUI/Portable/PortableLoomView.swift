@@ -22,6 +22,7 @@ public protocol LoomViewSurface: AnyObject {
     func shownShaderFrames(of element: Element) -> Int
     func snapshot(scale: CGFloat) -> LoomPixelImage?
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
+    func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func reveal(_ element: Element, animated: Bool) -> Bool
     func wantShake(_ id: String, silent: Bool)
     func pointerMoved(_ event: LoomInputEvent?)
@@ -98,6 +99,7 @@ public extension LoomViewSurface {
     func shownShaderFrames(of element: Element) -> Int { 0 }
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
+    func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func reveal(_ element: Element, animated: Bool) -> Bool { false }
     func wantShake(_ id: String, silent: Bool) {}
     func pointerMoved(_ event: LoomInputEvent?) {}
@@ -252,7 +254,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var viewportFollowers = LoomWeakSet<LoomHostView>()
     var viewportSlide: (end: Double, timing: LoomTiming)?
     public var needsLayout = false { didSet { if needsLayout { enqueue() } } }
-    public private(set) weak var activeElement: Element?
+    public internal(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
     public var accessibility = LoomHostAccessibility()
@@ -452,16 +454,22 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         rebaseHeldRows()
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
         _ = surface.session.layout(in: frame.size)
+        let flushed = surface.session.lastUpdate
         if placeHeldRows() { _ = surface.session.layout(in: frame.size) }
         scrolling.held.removeAll(where: \.once)
         insetScrollers()
-        metrics.lastLayout = (LoomHostClock.now - started) * 1000
+        let laidOut = LoomHostClock.now
+        metrics.lastFlush = (flushed - started) * 1000
+        metrics.lastLayout = (laidOut - flushed) * 1000
+        metrics.elements = runtime.liveElements
         metrics.measures = layoutEngine.measureCount - measured
         committed = true
         mountSlots()
         mountHostedLayers()
         for id in concealed { element(id: id).map { surface.conceal($0, true) } }
         syncKeyframeMirrors()
+        metrics.lastRender = (LoomHostClock.now - laidOut) * 1000
+        metrics.liveLayers = mountedLayers.count
         isUpdating = false
         renderPasses += 1
         LoomHostMotion.requestFrame()
