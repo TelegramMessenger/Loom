@@ -65,7 +65,7 @@ Return submits a full code, or focuses and shakes the first empty cell. Another 
 ### Horizontal scroll views
 
 `ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller or bounce. When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list.
-`reveal:` centres a clipped or hidden child by ID on first layout or a change of ID, content width or direction. If it ends in the left half, the offset stays 0. Narrowing scrolls just enough to keep a fully visible child in view.
+`reveal:` centres a clipped or hidden child by ID on first layout or a change of ID, content width (not from cells measured in a scroll) or direction. If it ends in the left half, the offset stays 0. Narrowing scrolls just enough to keep a fully visible child in view.
 `justify: .center` always centres on reveal (clamped `midX - width / 2`). Later ID or content width changes use a spring (mass 3, stiffness 1000, damping 500, 0.35 s). During it, `matchedGeometry` moves in viewport space. Direction and resize corrections are immediate.
 `ScrollView(.horizontal, wheel: "horizontal")` sets the `stripWheel` property. `"horizontal"` is the only value `wheel:` accepts. It takes trackpad gestures that start more horizontal than vertical and wheel events with a horizontal delta.
 It scrolls by the horizontal delta and lets the surrounding list scroll vertically even over a strip wider than its row.
