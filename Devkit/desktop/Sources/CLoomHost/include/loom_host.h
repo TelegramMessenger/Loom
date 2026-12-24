@@ -547,6 +547,7 @@ int64_t loom_protection_run(bool opens, LoomClipboardBytes data, LoomClipboardBy
 bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
+void loom_time_zone(void (*_Nonnull found)(const char *_Nonnull name));
 bool loom_assistive_screen_reader(void);
 bool loom_assistive_observe(void (*_Nonnull changed)(void));
 void loom_assistive_stop(void);

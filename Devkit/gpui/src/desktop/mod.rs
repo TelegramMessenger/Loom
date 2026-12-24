@@ -118,6 +118,8 @@ mod text;
 #[cfg(target_os = "linux")]
 mod thumbnails;
 #[cfg(target_os = "windows")]
+mod time_zone;
+#[cfg(target_os = "windows")]
 mod toasts;
 #[cfg(target_os = "windows")]
 mod trace;
