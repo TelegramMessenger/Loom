@@ -354,7 +354,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
-        surface.session.hostRules = hostRules
         attachPlugins()
         rebuildSlots()
         surface.report(to: self)
@@ -460,6 +459,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         applyScrollInsets()
         rebaseHeldRows()
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
+        surface.session.hostRules = hostRules
         _ = surface.session.layout(in: frame.size)
         if placeHeldRows() { _ = surface.session.layout(in: frame.size) }
         scrolling.held.removeAll(where: \.once)
@@ -723,7 +723,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func adoptHostSettings() {
-        surface.session.hostRules = hostRules
         if structuralAnimation > 0 { surface.session.structuralAnimation = structuralAnimation }
         surface.measuresMedia = mediaMeasure
     }
