@@ -160,11 +160,9 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 
 ### Cut-outs and blending
 
-LoomDesktop draws cut-outs, blending, glow, wrap modes and vertex colours. The Metal renderer reads the same payloads, but draws these models as before: solid, without glow and vertex colours, and with repeating textures.
-
 - The fully opaque parts of a `BLEND` material are drawn with the solid surfaces, so they hide what is behind them and cast shadows. Many exporters mark opaque models as `BLEND`.
 - The other parts come after the solid ones, back to front: the meshes by the distance of the camera to their middle, then the triangles of each mesh. They test the depth, don't write it and cast no shadow. A double-sided mesh draws its back faces before its front faces. Meshes that reach into each other, and triangles of one mesh that cross or are very large, like a floor under a glass, can mix in the wrong order. Particles are drawn over them.
-- The nearest surfaces are blended up to 16 times the area of the picture. What is farther away is drawn solid.
+- LoomDesktop sorts the triangles inside a mesh too, and blends the nearest surfaces up to 16 times the area of the picture. What is farther away is drawn solid. The Metal renderer sorts only the meshes.
 - In `.ascii` and `linear` scenes models are drawn without all of this: solid, without glow and with repeating textures.
 
 ### Shared assets and GPU skinning
