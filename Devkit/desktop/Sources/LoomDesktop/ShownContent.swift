@@ -39,7 +39,7 @@ final class ShownContent {
 
     func show(_ next: Typesetter.Placed, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
         let s = e.style, follows = follows(e, turn), before = text
-        let count = before?.placed.block === next.block ? before?.count : s.counterCount
+        let count = before?.placed.isLaid(like: next) == true ? before?.count : s.counterCount
         let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY))
         let old = moves ? before.map { Text(placed: $0.placed, count: $0.count, frame: shown.frame) } : before
         text = shown
@@ -53,7 +53,7 @@ final class ShownContent {
             carried.x += shown.frame.minX - before.frame.minX
             carried.y += shown.frame.minY - before.frame.minY
         }
-        guard follows, let old, old.placed.block !== next.block else { return false }
+        guard follows, let old, !old.placed.isLaid(like: next) else { return false }
         let running = morph?.letters
         morph = nil
         if s.counter.isEmpty {
@@ -121,6 +121,8 @@ final class ShownContent {
 
 extension Typesetter.Placed {
     var string: String { text == "\u{200b}" ? "" : text }
+
+    func isLaid(like other: Self) -> Bool { block === other.block && width == other.width }
 
     func matches(_ other: Self) -> Bool {
         guard content.spans.count == 1, other.content.spans.count == 1, content.marks.isEmpty, other.content.marks.isEmpty, content.quotes.isEmpty, other.content.quotes.isEmpty, content.tint == other.content.tint,

@@ -50,12 +50,13 @@ final class Painter {
     var time = 0.0 {
         didSet {
             active = isActive()
-            if active { dustTime = time }
+            dustClock.move(to: time, runs: active)
         }
     }
     var isActive: () -> Bool = { loom_host_active() }
     private var active = false
-    private var dustTime = 0.0
+    private var dustClock = PausableTime()
+    private var turnedSparks = TurnedSparks()
     private var concealed: [Concealed] = []
 
     private struct Concealed { weak var element: Element? }
@@ -240,6 +241,7 @@ final class Painter {
         replays = reusesRows && isCalm && swells.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
         startRows()
         fireTimerEvents.removeAll(keepingCapacity: true)
+        turnedSparks = TurnedSparks()
         mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.place.bounds(bounds)
@@ -587,7 +589,6 @@ final class Painter {
         if let scale = moving?.scale, scale != 1 { c.t = Self.scaled(scale, e, frame).then(c.t) }
         if let press = presses.current(e, at: time) {
             c.t = Self.scaled(press.scale, e, frame).then(c.t)
-            c.pressFactor *= press.scale
             if press.isMoving { again(1.0 / 60) }
         }
         if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
@@ -767,7 +768,9 @@ final class Painter {
             }
         }
         if !leaf, e.kind != .scene3D {
-            if look.groups, glass.enabled { group(e, c) }
+            if look.groups, glass.enabled {
+                if look.clips { c.clipping(bounds, radii) { group(e, $0) } } else { group(e, c) }
+            }
             let scrolls = e.kind.isScroll
             if e.isPager, e.pagerOffset == 0 { e.pagerKeep = -1 }
             if e.kind == .hscroll {
@@ -860,7 +863,7 @@ final class Painter {
         let holes = stationary ? [] : dustHoles(e)
         let ink = Ink(1, 1, 1).faded(opacity)
         var specks = Specks(c, ink, within: Area(MediaDust.area(bounds, stationary: stationary)))
-        dust.draw(bounds, stationary: stationary, time: dustTime, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
+        dust.draw(bounds, stationary: stationary, time: dustClock.now, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
         specks.paint()
         if active { again(Dust.frame) }
     }
@@ -1299,11 +1302,10 @@ final class Painter {
     }
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area = .everywhere) {
-        let seen = !c.t.area(bounds).shared(visible).isEmpty
-        let running = seen && !reducesMotion && (active || glass.keyWindow())
-        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, active: running, turn: turn) { again(Particles.frame) }
+        let seen = !reducesMotion && !c.t.area(bounds).shared(visible).isEmpty
+        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, active: active || glass.keyWindow(), seen: seen, turn: turn) { again(Particles.frame) }
         if particles.isSprite {
-            guard seen, !reducesMotion else { return }
+            guard seen else { return }
             c.clipping(bounds, Radii()) { drawParticles(e, $0, particles) }
         } else {
             drawParticles(e, c, particles)
@@ -1340,7 +1342,7 @@ final class Painter {
                         rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.map { palette.ink($0, "text") })
                     case let .bitmap(id, _):
                         func image(_ c: Canvas) { _ = c.image(id, rect, picture: rect, Radii(), time: time, tint: tint) }
-                        if particles.isSprite, spark.turn != 0, rotated.turned(rotated.t.area(rect), { c, _ in image(c) }) { return }
+                        if spark.turn != 0, particles.isSprite ? rotated.turned(rotated.t.area(rect), { c, _ in image(c) }) : spins(id, tint, spark, base, on: canvas) { return }
                         image(canvas.opaque(rotated.alpha))
                     }
                 }
@@ -1348,6 +1350,16 @@ final class Painter {
                 paint(c)
             }
         }
+    }
+
+    private func spins(_ id: UInt32, _ tint: Ink?, _ spark: Spark, _ size: CGSize, on c: Canvas) -> Bool {
+        let bounds = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+        let detail = c.t.magnitude * exp2(log2(max(spark.scale, 1.0 / 16)).rounded(.up))
+        guard turnedSparks.takes(id, tint, detail, size, scale: detail * scale) else { return false }
+        var turned = c
+        turned.alpha *= spark.ink.a
+        turned.t = Affine.scale(spark.scale, spark.scale).then(.rotation(spark.turn)).then(.translation(spark.x, spark.y)).then(c.t)
+        return turned.turned(turned.t.area(bounds), scale: detail) { canvas, _ in _ = canvas.image(id, bounds, picture: bounds, Radii(), time: time, tint: tint) }
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
@@ -1472,14 +1484,14 @@ final class Painter {
         guard let shown = hidden.first?.shown else { return }
         spoil()
         let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
-        Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustTime)
+        Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustClock.now)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
     func cover(_ rects: [CGRect], _ c: Canvas, _ ink: Ink) {
         guard !rects.isEmpty else { return }
         spoil()
-        Dust(rects, on: c, in: window).paint(c, ink, time: dustTime)
+        Dust(rects, on: c, in: window).paint(c, ink, time: dustClock.now)
         if active { again(Dust.frame) }
     }
 
