@@ -52,7 +52,7 @@ final class CaretPlacesTests: XCTestCase {
         }
     }
 
-    func testLettersWithoutAWidthKeepEveryPlaceOnce() {
+    func testLettersWithoutAWidthAddNoPlaceAndStandWithTheirNeighbour() {
         var state: UInt64 = 13
         for _ in 0..<20_000 {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -61,11 +61,14 @@ final class CaretPlacesTests: XCTestCase {
             let letters = widths.indices.map { index -> LoomCaretPlaces.Letter in
                 defer { at += widths[index] }
                 let (from, to) = isRightToLeft ? (total - at, total - at - widths[index]) : (at, at + widths[index])
-                return .init(range: index..<index + 1, leading: from, trailing: to, isRightToLeft: isRightToLeft)
+                let atTheWrongEdge = isRightToLeft && widths[index] == 0
+                return .init(range: index..<index + 1, leading: atTheWrongEdge ? 0 : from, trailing: atTheWrongEdge ? 0 : to, isRightToLeft: isRightToLeft)
             }
-            let line = LoomCaretPlaces(letters, isRightToLeft: isRightToLeft)
-            XCTAssertEqual(line.places.map(\.index), isRightToLeft ? Array((0...9).reversed()) : Array(0...9))
+            let line = LoomCaretPlaces(letters, isRightToLeft: isRightToLeft), seen = widths.indices.filter { widths[$0] > 0 }
+            let bounds = seen.isEmpty ? [0, 9] : [0] + seen.dropFirst() + [9]
+            XCTAssertEqual(line.places.map(\.index), isRightToLeft ? bounds.reversed() : bounds)
             XCTAssertEqual(line.places.map(\.x), line.places.map(\.x).sorted())
+            XCTAssertTrue((0...9).allSatisfy { line.place(of: $0) != nil })
         }
     }
 
@@ -78,20 +81,41 @@ final class CaretPlacesTests: XCTestCase {
                 return .init(range: index..<index + 1, leading: from, trailing: isRightToLeft ? from - CGFloat(state >> 45 & 3) : from + CGFloat(state >> 45 & 3), isRightToLeft: isRightToLeft)
             }
             let places = LoomCaretPlaces(letters, isRightToLeft: state >> 50 & 1 == 1).places
-            XCTAssertEqual(places.count, 10)
-            XCTAssertTrue(places.allSatisfy { 0...9 ~= $0.index })
+            let seen = letters.indices.filter { letters[$0].leading != letters[$0].trailing }
+            XCTAssertEqual(places.map(\.index).sorted(), seen.isEmpty ? [0, 9] : [0] + seen.dropFirst() + [9])
         }
     }
 
-    func testTheNextPlaceIsTheNearestOneOnThatSide() {
+    func testTheNextStopIsTheNearestPlaceOnThatSide() {
         let line = LoomCaretPlaces([.init(range: 0..<2, leading: 0, trailing: 10, isRightToLeft: false), .init(range: 2..<3, leading: 10, trailing: 10, isRightToLeft: false),
                                     .init(range: 3..<4, leading: 10, trailing: 18, isRightToLeft: false)], isRightToLeft: false)
-        XCTAssertEqual(line.place(besides: 0, right: true)?.x, 10)
-        XCTAssertEqual(line.place(besides: 10, right: true)?.index, 4)
-        XCTAssertEqual(line.place(besides: 18, right: true)?.index, 4)
-        XCTAssertEqual(line.place(besides: 10, right: false)?.index, 0)
-        XCTAssertEqual(line.place(besides: 0, right: false)?.index, 0)
+        XCTAssertEqual(line.stops.map(\.index), [0, 3, 4])
+        XCTAssertEqual(line.stop(besides: 0, x: 0, right: true)?.index, 3)
+        XCTAssertEqual(line.stop(besides: 2, x: 10, right: true)?.index, 4)
+        XCTAssertEqual(line.stop(besides: 3, x: 10, right: true)?.index, 4)
+        XCTAssertEqual(line.stop(besides: 3, x: 10, right: false)?.index, 0)
+        XCTAssertEqual(line.stop(besides: nil, x: 14, right: false)?.index, 3)
+        XCTAssertNil(line.stop(besides: 4, x: 18, right: true))
+        XCTAssertNil(line.stop(besides: 0, x: 0, right: false))
         XCTAssertEqual(line.place(of: 2)?.x, 10)
         XCTAssertNil(line.place(of: 1))
+    }
+
+    func testTheEndOfALineThatGoesOnIsNoStop() {
+        let letters = [LoomCaretPlaces.Letter(range: 0..<1, leading: 0, trailing: 10, isRightToLeft: false), .init(range: 1..<2, leading: 10, trailing: 20, isRightToLeft: false)]
+        XCTAssertEqual(LoomCaretPlaces(letters, isRightToLeft: false, isContinued: true).stops.map(\.index), [0, 1])
+        XCTAssertEqual(LoomCaretPlaces(letters, isRightToLeft: false).stops.map(\.index), [0, 1, 2])
+    }
+
+    func testEdgesThatDifferByARoundingErrorTouch() {
+        let letters = [LoomCaretPlaces.Letter(range: 0..<1, leading: 24.000001, trailing: 32, isRightToLeft: false),
+                       .init(range: 1..<2, leading: 24.000002, trailing: 16, isRightToLeft: true)]
+        XCTAssertEqual(LoomCaretPlaces(letters, isRightToLeft: true).places.map(\.index), [2, 1, 0])
+        XCTAssertEqual(LoomCaretPlaces(letters, isRightToLeft: true).places.map(\.x), [16, 24.000002, 32])
+    }
+
+    func testALineWithoutAnyWidthKeepsBothEnds() {
+        let letters = (0..<3).map { LoomCaretPlaces.Letter(range: $0..<$0 + 1, leading: 4, trailing: 4, isRightToLeft: true) }
+        XCTAssertEqual(LoomCaretPlaces(letters, isRightToLeft: true).stops.map(\.index), [3, 0])
     }
 }

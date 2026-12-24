@@ -21,12 +21,30 @@ public struct LoomCaretPlaces {
     }
 
     public private(set) var places: [Place] = []
+    public private(set) var stops: [Place] = []
+    private var unseen: [Int: Int] = [:]
 
-    public init(_ letters: [Letter], isRightToLeft: Bool) {
-        guard let first = letters.first, let last = letters.last else { return }
+    public init(_ all: [Letter], isRightToLeft: Bool, isContinued: Bool = false) {
+        guard let first = all.first, let last = all.last else { return }
+        func isSeen(_ letter: Letter) -> Bool { abs(letter.trailing - letter.leading) > 0.01 }
+        let seen = all.filter(isSeen), kept = seen.isEmpty ? [first] : seen
+        let letters = kept.indices.map { index in
+            let from = index == 0 ? first.range.lowerBound : kept[index].range.lowerBound
+            let to = index + 1 < kept.count ? kept[index + 1].range.lowerBound : last.range.upperBound
+            return Letter(range: from..<to, leading: kept[index].leading, trailing: kept[index].trailing, isRightToLeft: kept[index].isRightToLeft)
+        }
+        let bounds = Set(letters.map(\.range.upperBound))
+        var reached = first.range.lowerBound, next = 0
+        for letter in all {
+            if isSeen(letter) {
+                reached = letters[next].range.upperBound
+                next += 1
+            }
+            if !bounds.contains(letter.range.upperBound) { unseen[letter.range.upperBound] = reached }
+        }
         let order = letters.indices.sorted { a, b in
             let (one, other) = (letters[a], letters[b])
-            if one.leading != other.leading { return one.leading < other.leading }
+            if abs(one.leading - other.leading) > 0.01 { return one.leading < other.leading }
             if one.isRightToLeft != other.isRightToLeft { return one.isRightToLeft }
             return one.isRightToLeft ? a > b : a < b
         }
@@ -65,12 +83,30 @@ public struct LoomCaretPlaces {
                 from = to
             }
         }
+        var held: Set<Int> = [found[0].index, found[letters.count].index]
+        let repeated = (1..<letters.count).filter { !held.insert(found[$0].index).inserted }
+        var free = Set(letters.map(\.range.upperBound) + [first.range.lowerBound]).subtracting(held)
+        for gap in repeated {
+            let before = letters[order[gap - 1]], after = letters[order[gap]]
+            let beside = [before.isRightToLeft ? before.range.lowerBound : before.range.upperBound, after.isRightToLeft ? after.range.upperBound : after.range.lowerBound]
+            guard let index = beside.first(where: free.contains) ?? free.min() else { break }
+            free.remove(index)
+            found[gap] = Place(index: index, x: found[gap].x)
+        }
         places = found
+        stops = isContinued ? found.filter { $0.index != last.range.upperBound } : found
     }
 
-    public func place(of index: Int) -> Place? { places.first { $0.index == index } }
+    public func place(of index: Int) -> Place? {
+        let shown = unseen[index] ?? index
+        return places.first { $0.index == shown }
+    }
 
-    public func place(besides x: CGFloat, right: Bool) -> Place? {
-        right ? places.first { $0.x > x + 0.5 } ?? places.last : places.last { $0.x < x - 0.5 } ?? places.first
+    public func stop(besides index: Int?, x: CGFloat, right: Bool) -> Place? {
+        guard let shown = index.map({ unseen[$0] ?? $0 }), let at = stops.firstIndex(where: { $0.index == shown }) else {
+            return right ? stops.first { $0.x > x + 0.5 } : stops.last { $0.x < x - 0.5 }
+        }
+        let next = right ? at + 1 : at - 1
+        return stops.indices.contains(next) ? stops[next] : nil
     }
 }

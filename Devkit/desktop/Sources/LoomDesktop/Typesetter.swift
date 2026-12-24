@@ -181,6 +181,7 @@ final class TextBlock {
     var descent: Double { layout.descent }
     var lineMetrics: [LoomLineMetrics] { layout.lineMetrics }
     var runsRightToLeft: Bool { layout.runsRightToLeft }
+    var isTwoWay: Bool { runsRightToLeft || mirrored.contains(true) }
     var cut: Range<Int>? { layout.cuts.last ?? nil }
     private var insets: [Double] { layout.insets }
     private var middles: [Double] { layout.middles }

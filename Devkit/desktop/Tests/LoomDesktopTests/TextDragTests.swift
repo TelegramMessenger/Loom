@@ -192,6 +192,20 @@ final class TextDragTests: XCTestCase {
         XCTAssertEqual(try text(screen, "other"), "abc def")
     }
 
+    func testADropIntoAFieldWithLittleRoomTakesWhatFits() throws {
+        let screen = try open("""
+        TextField("Note", text: $note).id("note").fillWidth()
+        TextField("Other", text: $other).limit(9).id("other").fillWidth()
+        """)
+        XCTAssertTrue(screen.focus(on: "note"))
+        try XCTUnwrap(screen.painter.field).edit.select(4..<8)
+        screen.frame(size, scale: 1, time: 0)
+        drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+        XCTAssertEqual(try text(screen, "note"), "one two three")
+        XCTAssertEqual(try text(screen, "other"), "abc twdef")
+        XCTAssertEqual(try XCTUnwrap(screen.painter.field).edit.selected, "tw")
+    }
+
     func testSecureAndDisabledFieldsNeitherGiveNorTake() throws {
         for options in [".secure()", ".disabled(true)", ".limit(7)", ".allow(\"[a-c]\")"] {
             let screen = try open("""

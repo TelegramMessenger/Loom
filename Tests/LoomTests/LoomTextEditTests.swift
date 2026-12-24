@@ -156,6 +156,15 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertFalse(line.drop("x", at: 0))
     }
 
+    func testADropIntoAFieldWithLittleRoomCutsTheDroppedText() {
+        var edit = LoomTextEdit("abc def", limit: 9)
+        XCTAssertTrue(edit.drop("two ", at: 4))
+        XCTAssertEqual(edit.text, "abc twdef")
+        XCTAssertEqual(edit.selected, "tw")
+        edit.revert()
+        XCTAssertEqual(edit.text, "abc def")
+    }
+
     func testPreeditThenCommitIsOneUndoStep() {
         var edit = LoomTextEdit("ab")
         edit.place(1)
