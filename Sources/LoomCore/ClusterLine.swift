@@ -514,6 +514,32 @@ public struct LoomClusterBreaker {
         return max(start + 1, NSMaxRange(clusters[max(first, end - 1)].range)) - 1
     }
 
+    public func widths(keeping lines: [NSRange], at width: CGFloat) -> Range<CGFloat>? {
+        var narrowest = CGFloat.leastNonzeroMagnitude, next = CGFloat.infinity, end = 0
+        for line in lines {
+            var x: CGFloat = 0, widest: CGFloat = 0
+            func add(_ cluster: LoomClusterLine.Cluster) -> Bool {
+                x += cluster.advance
+                if !cluster.isWhitespace, x > widest { widest = x }
+                end += 1
+                return !cluster.isTab
+            }
+            while end < clusters.count, clusters[end].range.location < NSMaxRange(line) {
+                guard add(clusters[end]) else { return nil }
+            }
+            narrowest = max(narrowest, widest)
+            guard end > 0, end < clusters.count, !isHardBreak[end - 1] else { continue }
+            guard breaks[end - 1] else { return nil }
+            let start = end
+            repeat {
+                guard add(clusters[end]) else { return nil }
+            } while end < clusters.count && !breaks[end - 1] && !isHardBreak[end]
+            next = min(next, widest)
+            end = start
+        }
+        return narrowest <= width && width < next ? narrowest..<next : nil
+    }
+
     public func line(at start: Int, count: Int, offset: Double? = nil) -> LoomClusterLine {
         let range = NSRange(location: start, length: max(0, min(count, length - start)))
         let first = index(at: start), end = index(at: NSMaxRange(range))

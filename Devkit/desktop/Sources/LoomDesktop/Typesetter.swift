@@ -49,6 +49,7 @@ final class TextLayout {
     let fillsWidth: Bool
     let runsRightToLeft: Bool
     let ellipsisAt: Int?
+    private let servedWidths: Range<CGFloat>?
     fileprivate var stamp = 0
 
     init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
@@ -151,7 +152,12 @@ final class TextLayout {
         insets = origins.map { Double($0.x) }
         let middle = key.quotes.isEmpty ? grid.baseline(0) - grid.advance / 2 : CGFloat(ascent - descent) / 2
         middles = origins.map { Double($0.y - middle) }
+        let ink = flowed.reduce(0) { max($0, $1.flowWidth) }, breaksLikeItsWidth = key.quotes.isEmpty && key.indent == 0 && key.truncation != .balance
+        servedWidths = breaksLikeItsWidth && !truncated && !key.editing && ink <= width
+            ? breaker.widths(keeping: flowed.map(\.characterRange), at: min(width, .greatestFiniteMagnitude)).map { max(ink, $0.lowerBound)..<$0.upperBound } : nil
     }
+
+    func serves(_ width: CGFloat) -> Bool { servedWidths?.contains(min(width, .greatestFiniteMagnitude)) == true }
 }
 
 final class TextBlock {
@@ -765,9 +771,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
-        let s = e.style
-        return block(Key(spans: content.spans, quotes: content.quotes, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: Truncation(s.truncation),
-                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment, smooth: s.smoothFonts, secret: content.secret))
+        block(Key(e.style, content, width: width.isFinite ? Double(width) : .infinity))
     }
 
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
@@ -775,9 +779,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let origin = hosted.origin(in: e)
             return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop)
         }
-        let content = content(e)
+        let text = text(e), content = text.content
         guard !content.marks.isEmpty || !content.quotes.isEmpty else { return [] }
-        let placed = placed(e, content: content), block = placed.block
+        let placed = placed(e, text), block = placed.block
         let point = CGPoint(x: local.x - placed.origin.x, y: local.y - placed.origin.y)
         return placed.headers.filter { $0.frame.contains(local) }.map { Mark(start: 0, end: 0, link: $0.target) } + content.marks.filter { mark in
             rects(block, mark) { CGPoint(x: block.lead($0, width: placed.width, align: placed.align), y: 0) }.contains { $0.insetBy(dx: 0, dy: -slop).contains(point) }
@@ -800,7 +804,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
             }
         }
-        let content = content(e)
+        let text = text(e), content = text.content
         guard content.hasLinks else { return [] }
         var links: [(target: String, range: Range<Int>)] = []
         for mark in content.marks {
@@ -811,7 +815,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 links.append((target, mark.start..<mark.end))
             }
         }
-        let layout = placed(e, content: content)
+        let layout = placed(e, text)
         let bytes = Array(layout.text.utf8)
         return layout.headers + links.compactMap { target, range in
             guard range.upperBound <= bytes.count else { return nil }
