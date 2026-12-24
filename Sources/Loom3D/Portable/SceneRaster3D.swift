@@ -152,7 +152,7 @@ extension RasterFrame3D {
         func byte(_ part: Double) -> UInt8 { UInt8((part * 255).rounded()) }
         clear = SIMD4(byte(background.r), byte(background.g), byte(background.b), view.ascii ? 255 : byte(background.a))
         var light = RasterLight3D()
-        light.contacts = view.lighting.contacts
+        if view.lighting.ambient != .zero || view.lighting.points > 0 { light.contacts = view.lighting.contacts }
         light.eye = F4(view.eye, 0)
         light.towardsSun = F4(-view.lighting.direction, 0)
         light.sun = F4(view.lighting.color, 0)
