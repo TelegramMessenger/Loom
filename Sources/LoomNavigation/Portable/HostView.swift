@@ -33,6 +33,10 @@ public enum LoomHostMotion {
     public static func requestFrame() { onNeedsFrame?() }
 }
 
+public protocol LoomTrackedEvent: LoomInputEvent {
+    func reached(_ view: LoomHostView)
+}
+
 open class LoomHostView: NSObject, LoomFocusHost {
     public enum Order { case above, below }
 
@@ -152,6 +156,12 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open func layout() {}
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
+    open func magnify(with event: LoomInputEvent) {
+        guard let next = nextResponder else { return }
+        (event as? LoomTrackedEvent)?.reached(next)
+        next.magnify(with: event)
+    }
+
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
     public func setFrameSize(_ size: CGSize) { frame.size = size }
