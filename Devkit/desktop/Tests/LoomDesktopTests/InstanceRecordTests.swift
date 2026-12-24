@@ -216,6 +216,38 @@ final class InstanceRecordTests: XCTestCase {
         XCTAssertEqual(try frame(45, lists: 0 ..< 1), [0])
     }
 
+    func testListsWithChangingTexturesTakeTurnsAndNeverDisappear() throws {
+        let side = 1024, count = 5
+        let (fills, elements) = try batches(count, "LOOM_INSTANCE(solid) { return half4(1); }")
+        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day")), asset = try XCTUnwrap(InstanceAsset(["asset": "pair"]))
+        let items = [try XCTUnwrap(LoomShaderInstanceSpec(["x": 4, "y": 4, "width": 8, "height": 8]))]
+        let ids = elements.map { _ in loom_image_create() }
+        defer { ids.forEach(loom_image_close) }
+        for moving in [true, false] {
+            var seen = [Int](repeating: 0, count: count)
+            for frame in 1 ... 24 {
+                let turn = moving ? frame : 24 + frame
+                for list in 0 ..< count {
+                    let rgba = [UInt8](repeating: UInt8(turn), count: side * side * 4)
+                    XCTAssertTrue(loom_image_show(ids[list], UInt32(side), UInt32(side), rgba, rgba.count))
+                    let shown = fills.records("atlas", targets: items, positions: items.map(\.values), asset: asset, image: InstanceImage(ids[list]), for: elements[list],
+                                              size: CGSize(width: 8, height: 8), magnitude: 1, arguments: arguments, time: 0, moving: moving, turn: turn)
+                    guard let picture = shown.picture else {
+                        XCTAssertTrue(shown.waits)
+                        XCTAssertEqual(turn, 1, "list \(list) is empty in frame \(turn), moving \(moving)")
+                        continue
+                    }
+                    let drawn = Int(picture.bgra[(4 * 8 + 4) * 4 + 3])
+                    XCTAssertEqual(shown.waits, drawn != turn)
+                    XCTAssertLessThanOrEqual(turn - drawn, 2, "list \(list), moving \(moving)")
+                    if drawn == turn { seen[list] += 1 }
+                }
+                fills.finish(turn: turn - 1)
+            }
+            XCTAssertLessThanOrEqual(try XCTUnwrap(seen.max()) - (try XCTUnwrap(seen.min())), 1)
+        }
+    }
+
     func testAShaderTooCostlyForOnePixelIsNotDrawn() throws {
         let (fills, elements) = try batches(1, """
         float wave(float x) {

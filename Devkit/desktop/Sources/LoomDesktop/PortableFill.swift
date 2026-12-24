@@ -32,7 +32,12 @@ final class PortableFills {
         var moves = false
         var cost = 0.0
         var drawn = 0
+        var drawRank = 0
         var mayDraw = true
+        var wanted: InstanceImage?
+        var loaded = 0
+        var loadRank = 0
+        var mayLoad = true
     }
 
     private let programs: [String: LoomShaderProgram]
@@ -117,14 +122,16 @@ final class PortableFills {
         return (bgra, width)
     }
 
-    private func pixels(_ image: InstanceImage, turn: Int) -> (pixels: InstancePixels?, waits: Bool) {
+    private func pixels(_ image: InstanceImage, for held: Shown, turn: Int) -> (pixels: InstancePixels?, waits: Bool) {
         if let known = textures[image] {
             textures[image]?.turn = turn
             return (known.pixels, false)
         }
         guard let area = image.area else { return (nil, false) }
-        guard area <= remainingPixels else { return (nil, true) }
+        held.wanted = image
+        guard held.mayLoad, area <= remainingPixels else { return (nil, true) }
         remainingPixels -= area
+        held.loaded = turn
         let made = image.pixels()
         if let made, image.stamp > 0 { textures[image] = (made, turn) }
         return (made, false)
@@ -153,16 +160,16 @@ final class PortableFills {
         painted += 1
         held.order = painted
         held.moves = moving
-        if moving, holds, !held.mayDraw { return ((held.bgra, held.bgra.count / 4 / held.rows), true) }
-        held.key = nil
+        let last = holds ? (held.bgra, held.bgra.count / 4 / held.rows) : nil
+        if moving, holds, !held.mayDraw { return (last, true) }
         let fragment = instances(name) ? machine(name) : nil
-        guard fragment != nil || name == "atlas" else { return (nil, false) }
         var texture: InstanceTexture?
-        if let asset, let image {
-            let found = pixels(image, turn: turn)
-            if found.waits { return (nil, true) }
+        if let asset, let image, fragment != nil || name == "atlas" {
+            let found = pixels(image, for: held, turn: turn)
+            if found.waits { return (last, true) }
             texture = found.pixels.flatMap { InstanceTexture($0, columns: asset.columns, rows: asset.rows, linear: asset.linear) }
         }
+        held.key = nil
         guard fragment != nil || texture != nil else { return (nil, false) }
         let keeps = !moving && (asset == nil || texture != nil && image?.stamp != 0)
         let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
@@ -205,13 +212,25 @@ final class PortableFills {
         remainingPixels = Self.texturePixels
         textures = textures.filter { $0.value.turn >= turn }
         shown = shown.filter { $0.value.turn >= turn }
-        let moving = shown.values.filter { $0.moves && $0.order > 0 }.sorted { ($0.drawn, $0.order) < ($1.drawn, $1.order) }
+        let moving = shown.values.filter { $0.moves && $0.order > 0 }.sorted { ($0.drawn, $0.drawRank, $0.order) < ($1.drawn, $1.drawRank, $1.order) }
         movingLists = moving.count
         var planned = 0.0
-        for list in moving {
+        for (rank, list) in moving.enumerated() {
+            list.drawRank = rank
             list.mayDraw = planned == 0 || planned + list.cost <= Self.movingBudget
             if list.mayDraw { planned += list.cost }
         }
-        for held in shown.values { held.order = 0 }
+        var images = Set<InstanceImage>(), area = 0
+        let loading = shown.values.filter { $0.wanted != nil }.sorted { ($0.loaded, $0.loadRank, $0.order) < ($1.loaded, $1.loadRank, $1.order) }
+        for (rank, list) in loading.enumerated() {
+            list.loadRank = rank
+            if let image = list.wanted, images.insert(image).inserted { area += image.area ?? 0 }
+            list.mayLoad = area <= Self.texturePixels
+        }
+        for held in shown.values {
+            if held.wanted == nil { held.mayLoad = true }
+            held.wanted = nil
+            held.order = 0
+        }
     }
 }
