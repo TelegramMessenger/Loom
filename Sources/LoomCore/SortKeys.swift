@@ -18,7 +18,7 @@ enum LoomSortKeys {
 
     static func rows(_ rows: [Value], in order: [Int]) -> [Value] {
         for place in order.indices where order[place] != place { return order.map { rows[$0] } }
-        return rows
+        return order.count == rows.count ? rows : order.map { rows[$0] }
     }
 
     private static func plain(_ keys: [Value]) -> [Int]? {
