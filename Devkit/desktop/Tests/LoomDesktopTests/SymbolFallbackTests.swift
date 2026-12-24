@@ -28,11 +28,11 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertNotEqual(try shot("Image(\"no.such.symbol\")"), blank)
     }
 
-    private func star(_ view: String) throws -> Data {
+    private func star(_ view: String, icon: String = "star") throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try Data("<svg width=\"24\" height=\"12\" viewBox=\"0 0 24 12\"><path d=\"M0 0H24V12H0Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("star.svg"))
+        try Data("<svg width=\"24\" height=\"12\" viewBox=\"0 0 24 12\"><path d=\"M0 0H24V12H0Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("\(icon).svg"))
         let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
         try Data("ZStack { \(view) }".utf8).write(to: page)
         let options = try Options([page.path, "--icons", folder.path, "--size", "60,60", "--shot", file.path])
@@ -68,7 +68,6 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertEqual(try star("HStack { Image(\"star\").symbol(size: 12) \(bar(4, 4)) }"), try star("HStack { \(bar(12, 6)) \(bar(4, 4)) }"))
     }
 
-    #if os(macOS)
     func testASystemSymbolIsDrawnInItsColorAtItsSize() throws {
         let frame = ".frame(width: 40, height: 40)", blank = try star("Rect().frame(width: 40, height: 40)")
         let small = try star("Image(\"lock.fill\").symbol(size: 12)\(frame)")
@@ -81,5 +80,15 @@ final class SymbolFallbackTests: XCTestCase {
         let choice = { (name: String) in "if symbolAvailable(\"\(name)\") { \(self.bar(40, 20)) } else { \(self.bar(12, 6)) }" }
         XCTAssertEqual(try star(choice("lock.fill")), try star(bar(40, 20)))
     }
-    #endif
+
+    func testAnIconOfTheSameNameIsDrawnInsteadOfTheSymbol() throws {
+        XCTAssertEqual(try star("Image(\"lock.fill\").symbol(size: 12)", icon: "lock.fill"), try star(bar(12, 6)))
+        XCTAssertNotEqual(try star("Image(\"lock.fill\").symbol(size: 12)", icon: "lock.fill"), try star("Image(\"lock.fill\").symbol(size: 12)"))
+    }
+
+    func testANameWithoutAPictureStaysEmptyAndNotAvailable() throws {
+        let blank = try star("Rect().frame(width: 40, height: 40)")
+        XCTAssertEqual(try star("Image(\"xmark.octagon.fill\").symbol(size: 12).frame(width: 40, height: 40)"), blank)
+        XCTAssertEqual(try star("if symbolAvailable(\"xmark.octagon.fill\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(12, 6)))
+    }
 }
