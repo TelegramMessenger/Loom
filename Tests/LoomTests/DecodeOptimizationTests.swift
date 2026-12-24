@@ -391,6 +391,29 @@ final class DecodeOptimizationTests: XCTestCase {
         XCTAssertFalse(chain.exprs[0].deps.contains(34))
     }
 
+    func testTheDeepestValuesAreReadOnAThreadWithASmallStack() {
+        let finished = expectation(description: "finished")
+        let thread = Thread {
+            for (name, level) in [("list", [6, 1]), ("record", [7, 1, 0]), ("shaped record", [8, 0])] as [(String, [UInt8])] {
+                func read(_ levels: Int) -> String {
+                    var reader = Reader([UInt8](repeatElement(level, count: levels - 1).joined()) + [1], limits: .bundled)
+                    reader.strings = ["a"]
+                    reader.shapes = [LoomShape.of(sorted: ["a"])]
+                    do {
+                        _ = try reader.value()
+                        return "read"
+                    } catch { return (error as? DecodeError)?.message ?? "\(error)" }
+                }
+                XCTAssertEqual(read(128), "read", name)
+                XCTAssertEqual(read(129), "value too deep", name)
+            }
+            finished.fulfill()
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        wait(for: [finished], timeout: 60)
+    }
+
     func testNodeChildrenKeepElementsAcrossRunAndListForms() throws {
         var run = NodeChildren([4, 5, 6])
         let list = NodeChildren([4, 9, 6])
