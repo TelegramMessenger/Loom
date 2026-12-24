@@ -495,7 +495,10 @@ void loom_dialog_cancel(uint32_t id);
 bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull title, const char *_Nonnull text, const char *_Nonnull link, const char *_Nonnull files,
                      void (*_Nonnull reply)(uint32_t id, bool shared));
 void loom_transport_observe(void (*_Nonnull event)(uint32_t kind, int64_t value));
-bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist);
+bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist, LoomClipboardBytes artwork);
+static inline bool loom_show_transport(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist, const uint8_t *_Nonnull artwork, size_t length) {
+    return loom_transport_show(state, changes, title, artist, (LoomClipboardBytes){artwork, length});
+}
 void loom_transport_clear(void);
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
