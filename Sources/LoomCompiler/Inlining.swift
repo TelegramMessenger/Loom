@@ -100,7 +100,7 @@ extension Codegen {
             let lower = min(max(0, from), items.count)
             return (.list(Array(items[lower..<min(max(lower, to), items.count)])), s)
         case let .call(name, args, _):
-            guard closure(named: name, in: scope) == nil, enumConstructor(name, args, scope) == nil,
+            guard Self.closure(named: name, in: scope) == nil, enumConstructor(name, args, scope) == nil,
                   let (body, s) = inlined(modules?.symbol(name, module: scope.module) ?? name, args, scope, depth: depth + 1) else { return (e, scope) }
             return resolved(body, s, depth: depth + 1, members: members)
         case let .field(base, name, _) where members:
@@ -367,7 +367,8 @@ extension Codegen {
         if !folded {
             let bodyNodes = nodeCount(body, s)
             guard bodyNodes != .max else { return nil }
-            let callNodes = args.reduce(1 + Self.inlineGrowthLimit) { Self.addNodeCounts($0, nodeCount($1, scope)) }
+            var callNodes = 1 + Self.inlineGrowthLimit
+            for argument in args { callNodes = Self.addNodeCounts(callNodes, nodeCount(argument, scope)) }
             if bodyNodes > callNodes { return nil }
         }
         return (body, s)
