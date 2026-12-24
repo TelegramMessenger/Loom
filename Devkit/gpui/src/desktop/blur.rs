@@ -1,4 +1,4 @@
-use std::{f32::consts::PI, ops::Range};
+use std::{array::from_fn, f32::consts::PI, ops::Range};
 
 pub const REACH: f32 = 3.;
 const CELLS_PER_SIGMA: f32 = 4.;
@@ -104,7 +104,8 @@ fn kernel(sigma: f32) -> Vec<f32> {
 
 const TAPS: usize = 4;
 
-fn add<const N: usize>(sums: &mut [[f32; 4]], rows: [&[[f32; 4]]; N], weights: [f32; N]) {
+#[inline(always)]
+fn add<const C: usize, const N: usize>(sums: &mut [[f32; C]], rows: [&[[f32; C]]; N], weights: [f32; N]) {
     let sums = sums.as_flattened_mut();
     let rows = rows.map(|row| &row.as_flattened()[..sums.len()]);
     for (i, sum) in sums.iter_mut().enumerate() {
@@ -116,32 +117,32 @@ fn add<const N: usize>(sums: &mut [[f32; 4]], rows: [&[[f32; 4]]; N], weights: [
     }
 }
 
-fn weigh<'a>(sums: &mut [[f32; 4]], kernel: &[f32], row: impl Fn(usize) -> &'a [[f32; 4]]) {
+fn weigh<'a, const C: usize>(sums: &mut [[f32; C]], kernel: &[f32], row: impl Fn(usize) -> &'a [[f32; C]]) {
     let (blocks, rest) = kernel.as_chunks::<TAPS>();
     for (block, weights) in blocks.iter().enumerate() {
-        add(sums, std::array::from_fn(|i| row(block * TAPS + i)), *weights);
+        add(sums, from_fn(|i| row(block * TAPS + i)), *weights);
     }
     for (i, weight) in rest.iter().enumerate() {
         add(sums, [row(blocks.len() * TAPS + i)], [*weight]);
     }
 }
 
-fn smooth_rows(cells: &mut [[f32; 4]], width: usize, lit: Range<usize>, kernel: &[f32]) {
+fn smooth_rows<const C: usize>(cells: &mut [[f32; C]], width: usize, lit: Range<usize>, kernel: &[f32]) {
     let radius = kernel.len() / 2;
     let reached = lit.start.saturating_sub(radius)..(lit.end + radius).min(width);
-    let mut padded = vec![[0.; 4]; width + 2 * radius];
+    let mut padded = vec![[0.; C]; width + 2 * radius];
     for cells in cells.chunks_exact_mut(width) {
         padded[radius..][lit.clone()].copy_from_slice(&cells[lit.clone()]);
-        cells.fill([0.; 4]);
+        cells.fill([0.; C]);
         weigh(&mut cells[reached.clone()], kernel, |i| &padded[reached.start + i..]);
     }
 }
 
-fn smooth_columns(cells: &[[f32; 4]], width: usize, lit: Range<usize>, kernel: &[f32], mut done: impl FnMut(&[[f32; 4]])) {
+fn smooth_columns<const C: usize>(cells: &[[f32; C]], width: usize, lit: Range<usize>, kernel: &[f32], mut done: impl FnMut(&[[f32; C]])) {
     let radius = kernel.len() / 2;
-    let mut sums = vec![[0.; 4]; width];
+    let mut sums = vec![[0.; C]; width];
     for y in 0..cells.len() / width {
-        sums.fill([0.; 4]);
+        sums.fill([0.; C]);
         let near = (lit.start + radius).saturating_sub(y).min(kernel.len());
         let far = (lit.end + radius).saturating_sub(y).clamp(near, kernel.len());
         weigh(&mut sums, &kernel[near..far], |i| &cells[(y + near + i - radius) * width..][..width]);
@@ -180,14 +181,15 @@ fn taps(cells: usize, step: f32, scale: f32, span: impl Fn(usize) -> Option<(f32
     }).collect()
 }
 
-fn gather(row: &[[u8; 4]], premultiplied: bool, across: &[Taps], line: &mut [[f32; 4]]) {
+fn gather<const C: usize>(row: &[[u8; 4]], premultiplied: bool, across: &[Taps], line: &mut [[f32; C]]) {
     let row: Vec<_> = row.iter().map(|pixel| {
         let [r, g, b, a] = pixel.map(f32::from);
         let scale = if premultiplied { 1. } else { a / 255. };
-        [r * scale, g * scale, b * scale, a]
+        let channels = [r * scale, g * scale, b * scale, a];
+        from_fn::<_, C, _>(|i| channels[i + 4 - C])
     }).collect();
     for (taps, cell) in across.iter().zip(line) {
-        let mut sums = [0.; 4];
+        let mut sums = [0.; C];
         for (pixel, weight) in row[taps.first..].iter().zip(&taps.weights) {
             for (sum, channel) in sums.iter_mut().zip(pixel) {
                 *sum += channel * weight;
@@ -197,17 +199,17 @@ fn gather(row: &[[u8; 4]], premultiplied: bool, across: &[Taps], line: &mut [[f3
     }
 }
 
-fn enlarge(source: &[[u8; 4]], columns: usize, premultiplied: bool, across: &[Taps], down: &[Taps], pixels: &mut [[u8; 4]]) {
+fn enlarge<const C: usize>(source: &[[u8; 4]], columns: usize, premultiplied: bool, across: &[Taps], down: &[Taps], pixels: &mut [[u8; C]]) {
     let width = across.len();
     let top = down.iter().find(|taps| !taps.weights.is_empty()).map_or(0, |taps| taps.first);
     let bottom = down.iter().map(|taps| taps.first + taps.weights.len()).max().unwrap_or(0);
-    let mut lines = vec![[0.; 4]; bottom * width];
+    let mut lines = vec![[0.; C]; bottom * width];
     for (line, row) in lines.chunks_exact_mut(width).zip(source.chunks_exact(columns)).skip(top) {
         gather(row, premultiplied, across, line);
     }
-    let mut sums = vec![[0.; 4]; width];
+    let mut sums = vec![[0.; C]; width];
     for (taps, pixels) in down.iter().zip(pixels.chunks_exact_mut(width)) {
-        sums.fill([0.; 4]);
+        sums.fill([0.; C]);
         weigh(&mut sums, &taps.weights, |i| &lines[(taps.first + i) * width..][..width]);
         round(&sums, pixels);
     }
@@ -218,14 +220,18 @@ fn nearest(v: f32) -> u8 {
     (whole.to_bits() + u32::from(v - (whole - WHOLE) >= 0.5)) as u8
 }
 
-fn round(cells: &[[f32; 4]], pixels: &mut [[u8; 4]]) {
+fn round<const C: usize>(cells: &[[f32; C]], pixels: &mut [[u8; C]]) {
     for (cell, pixel) in cells.iter().zip(pixels) {
-        let alpha = cell[3].min(255.);
+        let alpha = cell[C - 1].min(255.);
         *pixel = cell.map(|v| nearest(v.min(alpha)));
     }
 }
 
 pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Shape) -> Option<Blurred> {
+    blur_last::<4>(source, size, premultiplied, shape)
+}
+
+pub fn blur_last<const C: usize>(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Shape) -> Option<Blurred> {
     let Shape { frame: [w, h], picture: [px, py, pw, ph], cells } = shape;
     let (columns, rows) = (size.0 as usize, size.1 as usize);
     if columns == 0 || rows == 0 || source.len() < columns * rows {
@@ -244,8 +250,8 @@ pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Sh
             (low, high, (high - low) / (step * scale))
         })
     };
-    let mut pixels = vec![0; width * height * 4];
-    let targets = pixels.as_chunks_mut::<4>().0;
+    let mut pixels = vec![0; width * height * C];
+    let targets = pixels.as_chunks_mut::<C>().0;
     if step_x * scale_x < 1. && step_y * scale_y < 1. {
         let across = taps(width, step_x, scale_x, |x| span(x, step_x, w, px, pw, scale_x, columns));
         let down = taps(height, step_y, scale_y, |y| span(y, step_y, h, py, ph, scale_y, rows));
@@ -263,9 +269,9 @@ pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Sh
     }).collect();
     let shown = |taps: &Taps| !taps.weights.is_empty();
     let lit = across.iter().position(shown).unwrap_or(0)..across.iter().rposition(shown).map_or(0, |last| last + 1);
-    let mut cells = vec![[0.; 4]; width * height];
+    let mut cells = vec![[0.; C]; width * height];
     let mut lines = 0..0;
-    let mut row_cells = vec![[0.; 4]; width];
+    let mut row_cells = vec![[0.; C]; width];
     let mut known = None;
     for y in 0..height {
         let Some((top, bottom, part)) = span(y, step_y, h, py, ph, scale_y, rows) else { continue };
@@ -407,6 +413,20 @@ mod tests {
                         assert!(pixel.iter().all(|channel| *channel <= pixel[3]), "{pixel:?}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_channel_alone_blurs_like_the_alpha_of_all_four() {
+        let source: Vec<_> = (0..24 * 17).map(|i| [i * 37 % 256, i * 91 % 211, i * 53 % 199, i * 17 % 256].map(|v| v as u8)).collect();
+        for (frame, picture, sigma) in [([60., 40.], [0., 0., 60., 40.], 12.), ([30., 50.], [-8., -3., 47., 61.], 7.), ([60., 40.], [12., 9., 30., 20.], 1.3)] {
+            let shape = Shape::new(frame, picture, sigma).unwrap();
+            for premultiplied in [true, false] {
+                let all = blur(&source, (24, 17), premultiplied, shape).unwrap();
+                let alone = blur_last::<1>(&source, (24, 17), premultiplied, shape).unwrap();
+                assert_eq!((all.width, all.height), (alone.width, alone.height));
+                assert!(all.pixels.as_chunks::<4>().0.iter().map(|pixel| pixel[3]).eq(alone.pixels));
             }
         }
     }

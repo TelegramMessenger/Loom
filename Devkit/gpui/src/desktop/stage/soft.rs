@@ -2,7 +2,7 @@ mod lens;
 
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
-    blur::{self, blur},
+    blur::{self, blur, blur_last},
     passes,
     shade::{Content, Kind, Shade},
     shader,
@@ -1176,7 +1176,7 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             s.layers.put_scratch_key(key);
             return None;
         };
-        let Some(mut soft) = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape) else {
+        let Some(soft) = blur_last::<1>(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape) else {
             s.layers.put_scratch_key(key);
             return None;
         };
@@ -1185,10 +1185,8 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             let alpha = a as f32 * opacity;
             [blue, green, red, 1.].map(|v| (v * alpha).round() as u8)
         });
-        for pixel in soft.pixels.as_chunks_mut::<4>().0 {
-            *pixel = inks[usize::from(pixel[3])];
-        }
-        let Ok(bgra) = BgraImage::from_premultiplied_bgra(soft.width, soft.height, soft.pixels) else {
+        let pixels: Vec<_> = soft.pixels.iter().map(|&alpha| inks[usize::from(alpha)]).collect();
+        let Ok(bgra) = BgraImage::from_premultiplied_bgra(soft.width, soft.height, pixels.into_flattened()) else {
             s.layers.put_scratch_key(key);
             return None;
         };
