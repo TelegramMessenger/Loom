@@ -516,11 +516,38 @@ impl Shade<'_> {
         let span = (self.size[0] + self.size[1] * SLANT).max(1.);
         let turn = self.time / period;
         let band = (turn - turn.floor()) * (1. + 2. * width) - width;
-        content.each(|[x, y], color| {
-            let far = (((x + y * SLANT) / span - band).abs() / width).clamp(0., 1.);
-            let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
-            lit(color, |i| light[i] * share)
-        })
+        const STEP: usize = 16;
+        let bounded = width > 0. && light[..3].iter().all(|v| v.is_finite());
+        let mut out = vec![0; content.pixels.len() * 4];
+        let rows = out.as_chunks_mut::<4>().0.chunks_exact_mut(content.columns);
+        for (y, (row, source)) in rows.zip(content.pixels.chunks_exact(content.columns)).enumerate() {
+            let y = (y as f32 + 0.5 - content.origin[1]) / content.density[1];
+            let offset = |x: usize| {
+                let x = (x as f32 + 0.5 - content.origin[0]) / content.density[0];
+                (x + y * SLANT) / span - band
+            };
+            let (mut start, mut end) = (0, content.columns);
+            if bounded {
+                while start + STEP <= end && offset(start + STEP - 1) <= -width {
+                    start += STEP;
+                }
+                while end >= start + STEP && offset(end - STEP) >= width {
+                    end -= STEP;
+                }
+            }
+            for range in [0..start, end..content.columns] {
+                for (pixel, &[r, g, b, a]) in row[range.clone()].iter_mut().zip(&source[range]) {
+                    *pixel = [r.min(a), g.min(a), b.min(a), a];
+                }
+            }
+            for (x, (pixel, &input)) in row[start..end].iter_mut().zip(&source[start..end]).enumerate() {
+                let far = (offset(start + x).abs() / width).clamp(0., 1.);
+                let color = input.map(|v| f32::from(v) / 255.);
+                let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
+                *pixel = lit(color, |i| light[i] * share).map(|v| (v * 255. + 0.5) as u8);
+            }
+        }
+        out
     }
 
     fn ripple(&self, content: &Content<'_>) -> Vec<u8> {
