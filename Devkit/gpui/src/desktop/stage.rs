@@ -23,7 +23,7 @@ use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
     collections::HashMap,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{BuildHasherDefault, Hasher},
     mem::take,
     rc::Rc,
     sync::Arc,
@@ -31,7 +31,7 @@ use std::{
 use text::finite;
 
 const MAX_ITEMS: usize = 200_000;
-const PATH_CACHE_ENTRIES: usize = 256;
+const PATH_CACHE_SETS: usize = 128;
 const PATH_CACHE_STEPS: usize = 12;
 const MITER_LIMIT: f32 = 10.;
 const STROKE_REACH: f32 = 4.;
@@ -100,11 +100,32 @@ struct Outline {
     key: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Hash)]
+#[derive(Clone, Copy, PartialEq)]
 enum PathStyleKey {
     Fill(bool),
     Stroke { width: u32, cap: u32, join: u32, miter: u32 },
 }
+
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+}
+
+type LongPaths = HashMap<u64, CachedPath, BuildHasherDefault<KeyHasher>>;
 
 struct CachedPath {
     style: PathStyleKey,
@@ -157,6 +178,7 @@ struct Item {
 struct Frame {
     items: Vec<Item>,
     stops: Vec<Stop>,
+    specks: usize,
 }
 
 #[derive(Default)]
@@ -175,9 +197,9 @@ pub struct Stage {
     steps: Vec<Step>,
     dash: Vec<Pixels>,
     miter: f32,
-    paths: Vec<Option<CachedPath>>,
-    long_paths: HashMap<u64, CachedPath>,
-    earlier_long_paths: HashMap<u64, CachedPath>,
+    paths: Vec<[Option<CachedPath>; 2]>,
+    long_paths: LongPaths,
+    earlier_long_paths: LongPaths,
     cursor: u32,
     blend: Option<Blend>,
     curve: CornerCurve,
@@ -214,6 +236,7 @@ impl Drop for Scene {
         }
         frame.items.clear();
         frame.stops.clear();
+        frame.specks = 0;
         let _ = STAGE.try_with(|stage| {
             if let Ok(mut s) = stage.try_borrow_mut() {
                 s.recycle(frame);
@@ -245,6 +268,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.layers.begin();
         s.frame.items.clear();
         s.frame.stops.clear();
+        s.frame.specks = 0;
         if s.frame.items.capacity() == 0
             && let Some(best) = s
                 .spares
@@ -400,7 +424,8 @@ impl Stage {
     }
 
     fn sweep_long_paths(&mut self) {
-        self.earlier_long_paths = take(&mut self.long_paths);
+        self.earlier_long_paths.clear();
+        std::mem::swap(&mut self.long_paths, &mut self.earlier_long_paths);
     }
 
     fn recycle(&mut self, mut frame: Frame) {
@@ -512,24 +537,42 @@ fn needs_cells(bounds: Bounds<Pixels>, quad: bool, angle: f32, stops: &[Stop]) -
     stops.len() > 2 && !(quad && strip(bounds, angle, 0., 1.).is_some()) && stops.iter().any(|stop| stop.1.a < 1.)
 }
 
-fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop], limit: f32) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
-    let mut reached = f32::NEG_INFINITY;
-    let stops: Vec<Stop> = stops
-        .iter()
-        .map(|stop| {
+fn each_cell(
+    bounds: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    scale: f32,
+    angle: f32,
+    stops: &[Stop],
+    limit: f32,
+    mut emit: impl FnMut(Bounds<Pixels>, Stop, Stop),
+) {
+    if area.is_empty() {
+        return;
+    }
+    let mut stack = [(0., Hsla::default()); 16];
+    let mut heap = Vec::new();
+    let monotonic: &[Stop] = if stops.len() <= stack.len() {
+        let mut reached = f32::NEG_INFINITY;
+        for (dst, stop) in stack.iter_mut().zip(stops) {
+            reached = reached.max(stop.0);
+            *dst = (reached, stop.1);
+        }
+        &stack[..stops.len()]
+    } else {
+        let mut reached = f32::NEG_INFINITY;
+        heap.extend(stops.iter().map(|stop| {
             reached = reached.max(stop.0);
             (reached, stop.1)
-        })
-        .collect();
+        }));
+        &heap
+    };
     let (sin, cos) = angle.to_radians().sin_cos();
     let (dx, dy) = (sin, -cos);
     let (width, height) = (f32::from(bounds.size.width) * scale, f32::from(bounds.size.height) * scale);
     let length = (dx * width).abs() + (dy * height).abs();
-    if area.is_empty() {
-        return Vec::new();
-    }
     if length <= 0. {
-        return vec![(area, stops[0], stops[1])];
+        emit(area, monotonic[0], monotonic[1]);
+        return;
     }
     let rows = dx.abs() >= dy.abs();
     let (main, cross) = if rows { (dx, dy) } else { (dy, dx) };
@@ -539,39 +582,47 @@ fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, s
     let center = bounds.center();
     let (x, y) = (f32::from(center.x) * scale, f32::from(center.y) * scale);
     let (middle, level) = if rows { (x, y) } else { (y, x) };
-    let last = stops.len() - 2;
-    let lit = stops.windows(2).filter(|pair| pair[0].1.a > 0. || pair[1].1.a > 0.).count();
+    let last = monotonic.len() - 2;
+    let lit = monotonic.windows(2).filter(|pair| pair[0].1.a > 0. || pair[1].1.a > 0.).count();
     let step = ((bottom - top) * lit as f32 / limit).ceil().max(1.);
     let step = if cross.abs() < 1e-3 { bottom - top } else { step };
-    let mut cells = Vec::new();
+    let inv_scale = 1. / scale;
+    let inv_main = 1. / main;
+    let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
     let mut row = top;
     while row < bottom {
         let end = (row + step).min(bottom);
+        let row_offset = cross * ((row + end) * 0.5 - level);
         let edge = |at: f32| {
-            let along = (at - 0.5) * length - cross * ((row + end) / 2. - level);
-            (middle + along / main).round().clamp(left, right)
+            let along = (at - 0.5) * length - row_offset;
+            (middle + along * inv_main).round().clamp(left, right)
         };
-        for (i, pair) in stops.windows(2).enumerate() {
+        for (i, pair) in monotonic.windows(2).enumerate() {
             if pair[0].1.a <= 0. && pair[1].1.a <= 0. {
                 continue;
             }
-            let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
             let from = if i == 0 { start } else { edge(pair[0].0) };
             let to = if i == last { stop } else { edge(pair[1].0) };
             let (low, high) = (from.min(to), from.max(to));
             if high > low {
-                let cell = |v: f32| px(v / scale);
+                let cell = |v: f32| px(v * inv_scale);
                 let bounds = if rows {
                     Bounds::new(point(cell(low), cell(row)), size(cell(high - low), cell(end - row)))
                 } else {
                     Bounds::new(point(cell(row), cell(low)), size(cell(end - row), cell(high - low)))
                 };
-                cells.push((bounds, pair[0], pair[1]));
+                emit(bounds, pair[0], pair[1]);
             }
         }
         row = end;
     }
-    cells
+}
+
+#[cfg(test)]
+fn cells(bounds: Bounds<Pixels>, area: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop], limit: f32) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
+    let mut out = Vec::new();
+    each_cell(bounds, area, scale, angle, stops, limit, |mask, from, to| out.push((mask, from, to)));
+    out
 }
 
 impl Fill {
@@ -595,11 +646,11 @@ impl Fill {
                 if needs_cells(bounds, radii.is_some(), angle, slice) {
                     let limit = if radii.is_some() { QUAD_CELLS } else { PATH_CELLS };
                     let area = area.intersect(&window.content_mask().bounds);
-                    for (mask, from, to) in cells(bounds, area, window.scale_factor(), angle, slice, limit) {
+                    each_cell(bounds, area, window.scale_factor(), angle, slice, limit, |mask, from, to| {
                         window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
                             draw(window, two(angle, from, to), false);
                         });
-                    }
+                    });
                     if radii.is_some() {
                         draw(window, rgba(0).into(), true);
                     }
@@ -897,10 +948,18 @@ pub fn loom_group_end(kind: u32, opacity: f32) {
 pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
     stage(|s| {
         let Some(clip) = s.visible_clip(None) else { return };
-        let held: usize = s.frame.items.iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).sum();
-        let specks: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
+        let remaining = MAX_ITEMS.saturating_sub(s.frame.specks);
+        if remaining == 0 {
+            return;
+        }
+        let specks: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(remaining).copied().collect();
         if !specks.is_empty() {
+            let added = specks.len();
+            let before = s.frame.items.len();
             s.push(None, Shape::Specks(specks));
+            if s.frame.items.len() > before {
+                s.frame.specks += added;
+            }
         }
     });
 }
@@ -1088,41 +1147,87 @@ fn contours(steps: &[Step], mut path: PathBuilder) -> Option<Path> {
     open.then(|| path.build().ok()).flatten()
 }
 
+#[inline(always)]
+fn mix_u64(hash: u64, value: u64) -> u64 {
+    (hash ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(27)
+}
+
+#[inline(always)]
+fn pack_f32s(a: f32, b: f32) -> u64 {
+    u64::from(a.to_bits()) | (u64::from(b.to_bits()) << 32)
+}
+
+fn path_key(style: PathStyleKey, dash: &[Pixels], steps: &[Step]) -> u64 {
+    let mut hash = match style {
+        PathStyleKey::Fill(even_odd) => mix_u64(0x517c_c1b7_2722_0a95, u64::from(even_odd)),
+        PathStyleKey::Stroke { width, cap, join, miter } => {
+            let h = mix_u64(0x94d0_49bb_1331_11eb, u64::from(width) | (u64::from(cap) << 32));
+            let mut h = mix_u64(h, u64::from(join) | (u64::from(miter) << 32));
+            h = mix_u64(h, dash.len() as u64);
+            for d in dash {
+                h = mix_u64(h, u64::from(f32::from(*d).to_bits()));
+            }
+            h
+        }
+    };
+    hash = mix_u64(hash, steps.len() as u64);
+    for step in steps {
+        match *step {
+            Step::Move(x, y) => {
+                hash = mix_u64(hash, 0x1000_0000_0000_0001 ^ pack_f32s(x, y));
+            }
+            Step::Line(x, y) => {
+                hash = mix_u64(hash, 0x2000_0000_0000_0002 ^ pack_f32s(x, y));
+            }
+            Step::Cubic([ax, ay, bx, by, x, y]) => {
+                hash = mix_u64(hash, 0x3000_0000_0000_0003 ^ pack_f32s(ax, ay));
+                hash = mix_u64(hash, pack_f32s(bx, by));
+                hash = mix_u64(hash, pack_f32s(x, y));
+            }
+            Step::Close => {
+                hash = mix_u64(hash, 0x4000_0000_0000_0004);
+            }
+        }
+    }
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash
+}
+
 fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
     if s.steps.is_empty() {
         return None;
     }
-    let mut key = DefaultHasher::new();
-    style.hash(&mut key);
-    if let PathStyleKey::Stroke { .. } = style {
-        s.dash.len().hash(&mut key);
-        for dash in &s.dash {
-            f32::from(*dash).to_bits().hash(&mut key);
-        }
-    }
-    for step in &s.steps {
-        match *step {
-            Step::Move(x, y) => (0u32, x.to_bits(), y.to_bits()).hash(&mut key),
-            Step::Line(x, y) => (1u32, x.to_bits(), y.to_bits()).hash(&mut key),
-            Step::Cubic(values) => (2u32, values.map(f32::to_bits)).hash(&mut key),
-            Step::Close => 3u32.hash(&mut key),
-        }
-    }
-    let key = key.finish();
-    let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
-        .then_some(key as usize % PATH_CACHE_ENTRIES);
+    let key = path_key(style, &s.dash, &s.steps);
+    let set = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
+        .then_some(key as usize & (PATH_CACHE_SETS - 1));
     let long = s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
-    if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
-        && cached.outlines(key, style, &s.steps)
+    if let Some(index) = set
+        && let Some(bucket) = s.paths.get_mut(index)
     {
-        return Some(cached.outline.clone());
+        if let Some(cached) = bucket[0].as_ref()
+            && cached.outlines(key, style, &s.steps)
+        {
+            return Some(cached.outline.clone());
+        }
+        if let Some(cached) = bucket[1].as_ref()
+            && cached.outlines(key, style, &s.steps)
+        {
+            let outline = cached.outline.clone();
+            bucket.swap(0, 1);
+            return Some(outline);
+        }
     }
     if long {
-        if let Some(cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
-            s.long_paths.insert(key, CachedPath { stays: true, ..cached });
-        }
         if let Some(cached) = s.long_paths.get_mut(&key).filter(|c| c.outlines(key, style, &s.steps)) {
             return Some(cached.shown(s.clips.last(), || contours(&s.steps, builder(&s.dash))));
+        }
+        if let Some(mut cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
+            cached.stays = true;
+            let outline = cached.shown(s.clips.last(), || contours(&s.steps, builder(&s.dash)));
+            s.long_paths.insert(key, cached);
+            return Some(outline);
         }
     }
     let path = contours(&s.steps, builder(&s.dash))?;
@@ -1132,11 +1237,13 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
     };
     let bounds = extent(&s.steps, width / 2.);
     let outline = Outline { path, bounds, area: bounds.dilate(px(reach * width / 2. + 1.)), key };
-    if let Some(slot) = slot {
+    if let Some(index) = set {
         if s.paths.is_empty() {
-            s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
+            s.paths.resize_with(PATH_CACHE_SETS, || [None, None]);
         }
-        s.paths[slot] = Some(CachedPath::new(style, &s.steps, &outline));
+        let bucket = &mut s.paths[index];
+        bucket[1] = bucket[0].take();
+        bucket[0] = Some(CachedPath::new(style, &s.steps, &outline));
     }
     if long {
         s.long_paths.insert(key, CachedPath::new(style, &s.steps, &outline));
@@ -1237,6 +1344,61 @@ mod tests {
         stage.steps[1] = Step::Line(5., 0.);
         assert!(build(&mut stage, fill, &mut fill_builder).is_some());
         assert_eq!(rebuilt, 2);
+    }
+
+    #[test]
+    fn two_way_path_cache_keeps_colliding_short_paths_without_rebuilding() {
+        let fill = PathStyleKey::Fill(false);
+        let first = vec![Step::Move(0., 0.), Step::Line(4., 0.), Step::Line(4., 4.), Step::Close];
+        let target_set = path_key(fill, &[], &first) as usize & (PATH_CACHE_SETS - 1);
+        let second = (1u32..10_000)
+            .map(|n| vec![Step::Move(0., 0.), Step::Line(4. + n as f32 * 0.25, 0.), Step::Line(4., 4.), Step::Close])
+            .find(|steps| (path_key(fill, &[], steps) as usize & (PATH_CACHE_SETS - 1)) == target_set)
+            .unwrap();
+        let mut stage = Stage::default();
+        let mut built = 0;
+        for _ in 0..8 {
+            stage.steps.clone_from(&first);
+            assert!(build(&mut stage, fill, |_| {
+                built += 1;
+                PathBuilder::fill()
+            }).is_some());
+            stage.steps.clone_from(&second);
+            assert!(build(&mut stage, fill, |_| {
+                built += 1;
+                PathBuilder::fill()
+            }).is_some());
+        }
+        assert_eq!(built, 2);
+    }
+
+    #[test]
+    fn sweep_long_paths_preserves_map_capacity_across_frames() {
+        let mut stage = Stage::default();
+        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1, miter: 4_f32.to_bits() };
+        let paths: Vec<Vec<Step>> = (0..16)
+            .map(|k| {
+                std::iter::once(Step::Move(k as f32, 0.))
+                    .chain((1..32).map(|i| Step::Line((i + k) as f32, (i % 5) as f32)))
+                    .collect()
+            })
+            .collect();
+        let mut built = 0;
+        for _ in 0..3 {
+            for steps in &paths {
+                stage.steps.clone_from(steps);
+                assert!(build(&mut stage, stroke, |_| {
+                    built += 1;
+                    PathBuilder::stroke(px(2.))
+                }).is_some());
+            }
+            stage.sweep_long_paths();
+        }
+        assert_eq!(built, paths.len());
+        assert!(stage.earlier_long_paths.capacity() >= paths.len());
+        assert!(stage.long_paths.capacity() >= paths.len());
+        stage.sweep_long_paths();
+        assert!(stage.long_paths.is_empty() && stage.earlier_long_paths.is_empty());
     }
 
     #[test]
