@@ -9,6 +9,7 @@ mod sound;
 mod stickers;
 mod still;
 mod video;
+mod webp;
 
 pub use sound::{SOUND_RATE, decode_sound};
 pub use stickers::{STICKER_REST, loom_media_rest};
@@ -37,6 +38,10 @@ const MAX_OUTPUT: usize = 256 << 20;
 const MAX_FRAMES: usize = 600;
 const SECOND: u64 = 1_000_000;
 const MAX_DURATION: u64 = 300 * SECOND;
+
+fn shown_for(delay: u64) -> u64 {
+    if delay < 11_000 { 100_000 } else { delay }
+}
 
 fn read_bounded(mut input: impl Read, limit: usize) -> Option<Vec<u8>> {
     let mut data = Vec::new();
@@ -124,6 +129,11 @@ impl Media {
         limits.max_image_height = Some(MAX_EDGE);
         limits.max_alloc = Some(128 << 20);
         let format = image::guess_format(data).ok()?;
+        if format == ImageFormat::WebP
+            && let Some(animation) = webp::animation(data)
+        {
+            return Some(animation);
+        }
         match format {
             ImageFormat::Gif => gif::decode(data),
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
