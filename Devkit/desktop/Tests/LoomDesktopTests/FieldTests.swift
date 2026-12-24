@@ -787,6 +787,16 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testADropBesideAWordOfTheOtherDirectionIsShownWhereThePointerIs() throws {
+        let (screen, field) = try directionScreen("Meet שלום at 10:30")
+        field.edit.place(0)
+        for _ in 0..<5 { screen.key("right", modifiers: 0) }
+        XCTAssertEqual(field.edit.caret, 5)
+        let layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+        let drop = layout.caret(5, at: FieldSpot(offset: 5, line: 0, isAtGlyph: true))
+        XCTAssertGreaterThan(drop.minX, layout.caret(5).minX + 10)
+    }
+
     func testWordStepsFollowTheDirectionOfAOneLineField() throws {
         let (screen, field) = try directionScreen("שלום לכולם")
         field.edit.place(0)
