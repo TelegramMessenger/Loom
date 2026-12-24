@@ -314,7 +314,7 @@ extension Desktop {
     }
 
     static func begin(with layer: Layer) {
-        back = { goBack() }
+        back = { endSearch() || goBack() }
         finishTurn()
         layers = []
         popoverPointer = nil
@@ -404,6 +404,7 @@ extension Desktop {
         if card !== previous, let pointer = popoverPointer { card?.track(pointer) }
         for layer in closed.reversed() {
             layer.screen.makeWay()
+            layer.page?.window.unfocus()
             layer.document.unfocus()
             layer.document.reportSteps()
         }

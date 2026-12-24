@@ -5451,6 +5451,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let alignment = minimalRevealAlignment.flatMap { $0.scroll === only ? $0 : nil }
         prefetchNear = false
         prefetchPending = false
+        layoutEngine.settlesRows = true
+        defer { layoutEngine.settlesRows = false }
         let start = CACurrentMediaTime()
         let deadline = prefetch ? start + prefetchSlice : nil
         var speculative = 0

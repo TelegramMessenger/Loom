@@ -41,6 +41,7 @@ extension Screen: LoomViewSurface {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
         maximumElements = request.context.maximumElements
+        startsSourcesOnOpen = false
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
@@ -105,7 +106,7 @@ extension Screen: LoomViewSurface {
         host = view
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
-        images.host = { [weak self] name, size in self?.hostingView.flatMap { Desktop.stage?.picture(name, size, of: $0) } }
+        images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
             view.loomRuntime(self.runtime, emitted: name, args: arguments)
@@ -255,6 +256,15 @@ final class DesktopStage {
         Desktop.stage = self
         Desktop.begin(with: Desktop.Layer(document: screen, card: nil))
         Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
+    }
+
+    private static var embedded = LoomWeakSet<DesktopStage>()
+    fileprivate static func holding(_ view: LoomView) -> DesktopStage? { embedded.live.first { $0.window === view.window } ?? Desktop.stage }
+
+    func embed() -> Screen {
+        Self.embedded.insert(self)
+        screen.arranged = { [weak self] in self?.arrange(in: $0, scale: $1, time: $2) }
+        return screen
     }
 
     private var keyScreen: Screen? {

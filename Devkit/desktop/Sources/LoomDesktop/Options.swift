@@ -37,7 +37,7 @@ struct Options {
     #endif
 
     #if os(Linux) || os(Windows)
-    private static let modelsUsage = " [--models file.json] [--sounds file.json|folder]"
+    private static let modelsUsage = " [--models file.json] [--sounds file.json|folder] [--overrides folder]"
     private static let watchUsage = " [--watch]"
     private static let spellUsage = """
 
@@ -95,6 +95,7 @@ struct Options {
     #if os(Linux) || os(Windows)
     var models: LoomModelAssetSource?
     var sounds: SoundFiles?
+    var overrides: URL?
     #endif
     var size: CGSize?
     var minimumSize: CGSize?
@@ -288,6 +289,10 @@ struct Options {
             #if os(Linux) || os(Windows)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
             case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
+            case "--overrides":
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: value, isDirectory: &isFolder), isFolder.boolValue else { throw Failure("--overrides needs a folder") }
+                overrides = URL(fileURLWithPath: value)
             #endif
             case "--size":
                 let v = try numbers(value, 2, argument)
@@ -487,6 +492,7 @@ struct Options {
         #if os(Linux) || os(Windows)
         next.models = models
         next.sounds = sounds
+        next.overrides = overrides
         #endif
         return next
     }
