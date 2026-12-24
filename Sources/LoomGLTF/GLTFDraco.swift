@@ -133,8 +133,9 @@ struct GLTFDraco {
             }
             attributes.append(attribute)
         }
-        for (index, item) in portable.enumerated() {
-            let components = group[index].components
+        for index in portable.indices {
+            let item = portable[index], components = group[index].components
+            portable[index].values = []
             switch item.kind {
             case .raw: break
             case .integers: attributes[first + index].values = .integers(item.values)

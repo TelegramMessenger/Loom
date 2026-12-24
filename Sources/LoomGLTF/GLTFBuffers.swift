@@ -167,7 +167,7 @@ final class GLTFStore {
     let buffers: [Data]
     let views: [GLTFBufferView]
     let accessors: [GLTFAccessor]
-    private var budget: Int
+    private var budget: Int, compressedBudget: Int
     private var floatCache: [Int: [Float]] = [:]
     private var decoded: [Int: (view: Int, id: Int, data: Data)] = [:]
 
@@ -277,6 +277,7 @@ final class GLTFStore {
         }
         accessors = accessorsOut
         budget = options.maxReadComponents
+        compressedBudget = max(1 << 16, options.limits.maxPayloadBytes / 4)
     }
 
     private static func decompress(_ source: JObject, from buffers: [Data?], length: Int, what: String) throws -> Data {
@@ -344,8 +345,9 @@ final class GLTFStore {
         guard wanted.allSatisfy({ decoded[$0.accessor] == nil }) else { throw GLTFError.malformed("\(what) shares an accessor between Draco meshes") }
         guard let points = attributes.first.map({ count($0.accessor) }), attributes.allSatisfy({ count($0.accessor) == points }), count(indices) % 3 == 0 else { throw GLTFDraco.mismatch }
         try spend(count(indices) + views[view].length / 4)
-        let mesh = try GLTFDraco([UInt8](viewBytes(view)), faces: count(indices) / 3, points: points, maxValues: budget)
+        let mesh = try GLTFDraco([UInt8](viewBytes(view)), faces: count(indices) / 3, points: points, maxValues: min(budget, compressedBudget))
         try spend(mesh.valueCount)
+        compressedBudget -= mesh.valueCount
         decoded[indices] = (view, -1, try mesh.indexData(as: accessors[indices]))
         for (id, accessor) in attributes { decoded[accessor] = (view, id, try mesh.data(of: id, as: accessors[accessor])) }
     }
