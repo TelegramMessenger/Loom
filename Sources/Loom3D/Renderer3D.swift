@@ -289,25 +289,19 @@ final class Metal3D {
         d.rasterSampleCount = Metal3D.sampleCount
         return try? device.makeRenderPipelineState(descriptor: d)
     }()
-    lazy var modelMain: MTLRenderPipelineState? = {
+    lazy var modelMain = modelPipeline("loom3dModelFragment")
+    lazy var modelCut = modelPipeline("loom3dModelFragmentCut")
+    lazy var modelBlend = modelPipeline("loom3dModelFragmentCut", blend: true)
+    private func modelPipeline(_ fragment: String, blend: Bool = false) -> MTLRenderPipelineState? {
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: "loom3dModelVertex")
-        d.fragmentFunction = library.makeFunction(name: "loom3dModelFragment")
+        d.fragmentFunction = library.makeFunction(name: fragment)
         d.colorAttachments[0].pixelFormat = .bgra8Unorm
+        if blend { Metal3D.blend(d) }
         d.depthAttachmentPixelFormat = .depth32Float
         d.rasterSampleCount = Metal3D.sampleCount
         return try? device.makeRenderPipelineState(descriptor: d)
-    }()
-    lazy var modelBlend: MTLRenderPipelineState? = {
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: "loom3dModelVertex")
-        d.fragmentFunction = library.makeFunction(name: "loom3dModelFragment")
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        Metal3D.blend(d)
-        d.depthAttachmentPixelFormat = .depth32Float
-        d.rasterSampleCount = Metal3D.sampleCount
-        return try? device.makeRenderPipelineState(descriptor: d)
-    }()
+    }
     static func blend(_ d: MTLRenderPipelineDescriptor) {
         d.colorAttachments[0].isBlendingEnabled = true
         d.colorAttachments[0].sourceRGBBlendFactor = .one
@@ -1890,24 +1884,31 @@ final class Metal3D {
         if (ink < g.extra.x) { discard_fragment(); }
     }
 
+    template <bool cuts>
     static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw);
 
     fragment float4 loom3dModelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
             constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
-        return loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+        return loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+    }
+
+    fragment float4 loom3dModelFragmentCut(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
+            constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
+        return loom3dModelColor<true>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
     }
 
     fragment GOut loom3dModelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
             constant ModelSurf &surf [[buffer(4)]], texture2d<float> glow [[texture(4)]], sampler gw [[sampler(3)]]) {
         GOut o;
-        o.color = loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
+        o.color = loom3dModelColor<false>(in, front, u, shadowMap, ss, albedo, ms, surf, glow, gw);
         o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
         return o;
     }
 
+    template <bool cuts>
     static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms, constant ModelSurf &surf, texture2d<float> glow, sampler gw) {
         bool textured = (in.params & 16u) != 0u;
-        float alpha = loom3dModelAlpha(in.color.a, textured, in.uv, surf, albedo, ms);
+        float alpha = cuts ? loom3dModelAlpha(in.color.a, textured, in.uv, surf, albedo, ms) : 1.0;
         float3 base = loom3dModelBase(in.color.rgb, textured, in.uv, surf, albedo, ms);
         VO v;
         v.position = in.position;
@@ -2887,10 +2888,15 @@ final class SceneRenderer {
                 enc.setFragmentBuffer(buffer, offset: 0, index: 0)
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
-                let fallbackTex = metal.whiteTexture
+                let fallbackTex = metal.whiteTexture, cut = mMain === metal.modelMain ? metal.modelCut : nil
+                var cuts = false
                 func draw(_ b: ModelBatch, _ part: ModelSurface3D.Part, _ culls: [MTLCullMode], from start: Int, count: Int) {
                     guard let g = metal.gpu(b.submesh) else { return }
                     var surface = ModelSurface3D(b.material, part)
+                    if part != .clear, let cut, cuts != (surface.mode.x > -0.5) {
+                        cuts.toggle()
+                        enc.setRenderPipelineState(cuts ? cut : mMain)
+                    }
                     enc.setFragmentBytes(&surface, length: MemoryLayout<ModelSurface3D>.stride, index: 4)
                     enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                     enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + start * SceneRenderer.instanceStride, index: 1)
