@@ -109,6 +109,8 @@ final class PointerLock {
         current.release()
     }
 
+    static func end() { current?.release() }
+
     static func end(on screen: Screen) {
         guard let current, current.screen === screen else { return }
         current.release()

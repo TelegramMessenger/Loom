@@ -74,14 +74,9 @@ public extension LoomNativeControl {
     var view: LoomPlatformView { mountHost.hostView ?? LoomPlatformView() }
 }
 
-public extension LoomDocumentModal {
-    static var presented: [LoomDocumentModal] { [] }
-    var presentingWindow: LoomPlatformWindow? { nil }
-    var content: LoomView? { nil }
-    func isPresented(in window: LoomPlatformWindow) -> Bool { false }
-}
-
+#if !canImport(ObjectiveC)
 public extension LoomController {
     var className: String { loomClassName(type(of: self)) }
 }
+#endif
 #endif

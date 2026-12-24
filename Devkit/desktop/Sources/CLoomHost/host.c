@@ -16,7 +16,7 @@ void loom_pointer_unlock(void) { }
 void loom_smooth_corners(bool on) { }
 bool loom_group_begin(float x, float y, float w, float h, bool clears) { return false; }
 void loom_group_next(void) { }
-void loom_group_end(uint32_t kind, float opacity) { }
+bool loom_group_end(uint32_t kind, float opacity) { return false; }
 void loom_blend(uint32_t mode, bool linear) { }
 bool loom_glass_supported(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
@@ -82,6 +82,10 @@ void loom_host_field(uint32_t session, const char *_Nonnull text, bool secure, u
 void loom_host_copy(const char *_Nonnull text) { }
 void loom_host_open_url(const char *_Nonnull url) { }
 bool loom_access_active(void) { return 0; }
+uint32_t loom_access_frame(void) { return 0; }
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help) { }
 void loom_access_action(const char *_Nonnull name) { }
+void loom_access_run(LoomAccessRun run) { }
+void loom_access_character(uint8_t bytes, bool starts_word, float x, float width) { }
+void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character) { }
 #endif

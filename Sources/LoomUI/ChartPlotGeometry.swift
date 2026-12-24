@@ -14,8 +14,13 @@ enum CoreGraphicsChartPaths: ChartPathBuilder {
     }
 
     static func outline(_ line: CGPath, step: Bool) -> CGPath {
-        line.copy(strokingWithWidth: ChartSeriesPaint.lineWidth, lineCap: LoomChartPreviewSizePlan.usesSharpCorners(isStep: step) ? .butt : .round,
-                  lineJoin: LoomChartPreviewSizePlan.usesSharpCorners(isStep: step) ? .miter : .round, miterLimit: LoomChartPreviewSizePlan.miterLimit)
+        let style = ChartPlotOutlineStyle(step: step)
+        return line.copy(
+            strokingWithWidth: style.lineWidth,
+            lineCap: style.sharpCorners ? .butt : .round,
+            lineJoin: style.sharpCorners ? .miter : .round,
+            miterLimit: style.miterLimit
+        )
     }
 
     static func underlay(_ line: CGPath, end: CGPoint, start: CGPoint) -> CGPath? {
@@ -39,17 +44,13 @@ enum CoreGraphicsChartPaths: ChartPathBuilder {
 
 extension ChartPlotLayout where Builder == CoreGraphicsChartPaths {
     func preview(_ input: ChartPlotInput, colors: [CGColor], space: CGColorSpace) -> CGImage? {
-        let pixels = LoomChartPreviewSizePlan.pixelSize(size: input.size, scale: input.scale)
-        let width = pixels.width
-        let height = pixels.height
-        guard LoomChartPreviewSizePlan.isValidPreviewSize(width: width, height: height) else { return nil }
-        let dims = LoomChartPreviewSizePlan.bitmapDimensions(width: width, height: height)
-        guard let bitmap = LoomBitmap(width: dims.width, height: dims.height, space: space) else { return nil }
+        guard let plan = ChartPlotPreviewContextPlan(size: input.size, scale: input.scale, type: input.type),
+              let bitmap = LoomBitmap(width: plan.width, height: plan.height, space: space) else { return nil }
         let ctx = bitmap.context
-        ctx.translateBy(x: 0, y: height)
-        ctx.scaleBy(x: input.scale, y: -input.scale)
-        ctx.setLineWidth(ChartSeriesPaint.previewLineWidth(input.type))
-        ctx.setLineJoin(LoomChartPreviewSizePlan.usesSharpCorners(isStep: input.type == .step) ? .miter : .round)
+        ctx.translateBy(x: 0, y: plan.translateY)
+        ctx.scaleBy(x: plan.scaleX, y: plan.scaleY)
+        ctx.setLineWidth(plan.lineWidth)
+        ctx.setLineJoin(plan.sharpJoin ? .miter : .round)
         for part in makePaths(input) {
             ctx.addPath(part.path)
             if part.stroke {

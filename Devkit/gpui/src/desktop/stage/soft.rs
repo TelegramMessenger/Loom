@@ -1,7 +1,9 @@
+mod flat;
 mod lens;
 mod stretch;
 
-use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported, media, rect, stage};
+pub(super) use flat::{cut_corners, flatten};
+use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blur::{self, blur, blur_last},
     passes,
@@ -36,6 +38,8 @@ const MAX_TURNED_AREA: f32 = 8_388_608.;
 const BOUNDLESS: f32 = 65_536.;
 const FAR: f32 = 1e5;
 const STILL_AREA: f32 = 4. * MAX_SIDE * MAX_SIDE;
+const FLAT_AREA_PER_FRAME: usize = 4 * STILL_AREA as usize;
+const TURNING_AREA: f32 = MAX_SIDE * MAX_SIDE;
 const MOVING_AREA: f32 = MAX_SIDE * MAX_SIDE / 2.;
 const KAPPA: f32 = 0.552_284_8;
 const GRID: f32 = 64.;
@@ -90,7 +94,7 @@ type Sources = HashMap<(usize, u32), Source>;
 
 struct Glyph {
     place: Bounds<DevicePixels>,
-    coverage: Vec<u8>,
+    pixels: Vec<u8>,
     used: bool,
 }
 
@@ -118,6 +122,8 @@ pub(super) struct Layers {
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     passes: Vec<f32>,
     fill_pixels: usize,
+    flat_pixels: usize,
+    turns: [bool; 2],
     scratch_key: Vec<u32>,
 }
 
@@ -132,6 +138,10 @@ impl Layers {
     }
     pub(super) fn start(&self) -> Option<usize> {
         self.open.last().map(|capture| capture.start)
+    }
+
+    fn made(&self, picture: &Arc<RenderImage>) -> bool {
+        self.held.values().any(|held| Arc::ptr_eq(&held.image, picture))
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -159,12 +169,14 @@ impl Layers {
         self.open.clear();
         self.lenses.begin();
         self.fill_pixels = 0;
+        self.flat_pixels = 0;
+        self.turns = [false, self.turns[0]];
         self.drawn.clear();
         self.clips.clear();
     }
 
-    pub(super) fn record(&mut self, item: usize, style: PathStyleKey, steps: &[Step], dash: &[Pixels]) {
-        if !self.open.is_empty() {
+    pub(super) fn record(&mut self, holds: bool, item: usize, style: PathStyleKey, steps: &[Step], dash: &[Pixels]) {
+        if holds || !self.open.is_empty() {
             self.drawn.push(Drawn { item, style, steps: steps.to_vec(), dash: dash.iter().map(|d| f32::from(*d)).collect() });
         }
     }
@@ -238,7 +250,7 @@ fn rounded(path: &mut PathBuilder, [l, t, r, b]: [f32; 4], radii: [f32; 4]) {
     path.close();
 }
 
-fn sides(radii: &Corners<Pixels>) -> [f32; 4] {
+pub(super) fn sides(radii: &Corners<Pixels>) -> [f32; 4] {
     [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left].map(f32::from)
 }
 
@@ -294,9 +306,17 @@ fn grid(v: f32) -> u32 {
 
 impl Group {
     fn gather(items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn]) -> Option<Self> {
+        Self::gather_within(&boundless(), items, start, stops, drawn)
+    }
+
+    fn gather_within(area: &Bounds<Pixels>, items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn]) -> Option<Self> {
         let mut group = Self { fit_pixels: false, parts: Vec::new(), bounds: Bounds::default() };
         let mut cursor: Option<usize> = None;
         for (index, item) in items.iter().enumerate() {
+            let is_seen = item.clip.intersects(area) && layer::drawn(item).is_none_or(|drawn| drawn.intersects(area));
+            if !is_seen && !matches!(item.shape, Shape::Group(..)) {
+                continue;
+            }
             match &item.shape {
                 Shape::Quad(bounds, radii, fill, border, color) => {
                     let part = Part::Quad(*bounds, *radii, Ink::new(*fill, stops), f32::from(border.top), *color);
@@ -326,14 +346,14 @@ impl Group {
                             Mark::Rect(bounds, color) => {
                                 group.add(item.clip, bounds, Part::Quad(bounds, Corners::default(), Ink::Solid(color), 0., color));
                             }
-                            Mark::Glyph { origin, font_id, glyph_id, size, color } => {
+                            Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji } => {
                                 let params = RenderGlyphParams {
                                     font_id,
                                     glyph_id,
                                     font_size: size,
                                     subpixel_variant: point(0, 0),
                                     scale_factor: 1.,
-                                    is_emoji: false,
+                                    is_emoji,
                                     subpixel_rendering: false,
                                     dilation: 0,
                                 };
@@ -383,15 +403,16 @@ impl Group {
         pictures
     }
 
-    fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, drawn: &[Drawn]) -> bool {
+    fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, layers: &Layers) -> bool {
         let (across, down) = (t.sx.hypot(t.ky), t.kx.hypot(t.sy));
         let even = (across - down).abs() <= across * 1e-4 && (t.sx * t.kx + t.ky * t.sy).abs() <= across * down * 1e-4;
+        let upright = t.sx > 0. && t.sy > 0. && t.kx.abs() < 1e-6 && t.ky.abs() < 1e-6;
         self.parts.iter().all(|(clip, part)| {
             *clip == boundless()
                 && match part {
                     Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
-                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(drawn[*index].style, PathStyleKey::Fill(_)),
-                    Part::Picture(.., data) => conics.holds(data),
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].style, PathStyleKey::Fill(_)),
+                    Part::Picture(_, _, radii, _, data) => (upright && !layers.made(data) || conics.holds(data)) && sides(radii) == [0.; 4] || even && conics.holds(data),
                     _ => false,
                 }
         })
@@ -483,10 +504,13 @@ impl Group {
         }
     }
 
-    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+    fn size(&self, resolution: f32) -> [u32; 2] {
         let [left, top, right, bottom] = edges(&self.bounds);
-        let size = [right - left, bottom - top].map(|side| (side * resolution).ceil().max(1.) as u32);
-        self.draw_sized(size, resolution, drawn, sources, glyphs, detailed)
+        [right - left, bottom - top].map(|side| (side * resolution).ceil().max(1.) as u32)
+    }
+
+    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        self.draw_sized(self.size(resolution), resolution, drawn, sources, glyphs, detailed)
     }
 
     fn draw_sized(&self, size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
@@ -588,10 +612,15 @@ impl Group {
                 }
                 Part::Glyph { origin, params, color } => {
                     let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
-                    let Glyph { place, coverage, .. } = glyph(glyphs, params, *color)?;
+                    let is_emoji = params.is_emoji;
+                    let Glyph { place, pixels, .. } = glyph(glyphs, params, *color)?;
                     let x = ((origin[0] - left) * resolution).round() as i32 + place.origin.x.0;
                     let y = ((origin[1] - top) * resolution).round() as i32 + place.origin.y.0;
-                    cover(&mut map, [x, y], place.size.width.0, coverage, channels(*color), mask);
+                    if is_emoji {
+                        overlay(&mut map, [x, y], place.size.width.0, pixels, channels(*color)[3], mask);
+                    } else {
+                        cover(&mut map, [x, y], place.size.width.0, pixels, channels(*color), mask);
+                    }
                 }
             }
         }
@@ -642,15 +671,37 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
 }
 
 fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla) -> Option<&Glyph> {
-    let glyph = match glyphs.entry((params, u32::from(Rgba::from(color)))) {
+    let ink = if params.is_emoji { 0 } else { u32::from(Rgba::from(color)) };
+    let glyph = match glyphs.entry((params, ink)) {
         Entry::Occupied(known) => known.into_mut(),
         Entry::Vacant(new) => {
-            let (place, coverage) = text::system()?.glyph_coverage(&new.key().0, color).ok()?;
-            new.insert(Glyph { place, coverage, used: true })
+            let params = &new.key().0;
+            let (place, pixels) = if params.is_emoji { emoji(params)? } else { text::system()?.glyph_coverage(params, color).ok()? };
+            new.insert(Glyph { place, pixels, used: true })
         }
     };
     glyph.used = true;
     Some(glyph)
+}
+
+fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    if params.font_size <= Pixels::ZERO {
+        return Some((Bounds::default(), Vec::new()));
+    }
+    let system = text::platform()?;
+    let place = system.glyph_raster_bounds(params).ok()?;
+    if place.is_empty() {
+        return Some((place, Vec::new()));
+    }
+    let (size, mut pixels) = system.rasterize_glyph(params, place).ok()?;
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+    Some((Bounds::new(place.origin, size), pixels))
 }
 
 fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>) {
@@ -680,27 +731,40 @@ fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, reso
     Some((map, [l - reach, t - reach, r + reach, b + reach]))
 }
 
-fn cover(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
+fn cover(map: &mut Pixmap, place: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
+    lay(map, place, width, coverage, mask, |part, clip| {
+        let alpha = a * f32::from(*part) / 255. * clip;
+        (*part != 0).then_some([r * alpha, g * alpha, b * alpha, alpha])
+    });
+}
+
+fn overlay(map: &mut Pixmap, place: [i32; 2], width: i32, pixels: &[u8], opacity: f32, mask: Option<&Mask>) {
+    lay(map, place, width, pixels.as_chunks::<4>().0, mask, |pixel, clip| {
+        (pixel[3] != 0).then(|| pixel.map(|v| f32::from(v) / 255. * opacity * clip))
+    });
+}
+
+fn lay<T>(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, cells: &[T], mask: Option<&Mask>, color: impl Fn(&T, f32) -> Option<[f32; 4]>) {
     if width <= 0 {
         return;
     }
     let (columns, rows) = (map.width() as i32, map.height() as i32);
     let pixels = map.data_mut().as_chunks_mut::<4>().0;
-    for (row, line) in coverage.chunks_exact(width as usize).enumerate() {
+    for (row, line) in cells.chunks_exact(width as usize).enumerate() {
         let py = y + row as i32;
         if !(0..rows).contains(&py) {
             continue;
         }
-        for (column, &part) in line.iter().enumerate() {
+        for (column, cell) in line.iter().enumerate() {
             let px = x + column as i32;
-            if part == 0 || !(0..columns).contains(&px) {
+            if !(0..columns).contains(&px) {
                 continue;
             }
             let index = (py * columns + px) as usize;
             let clip = mask.map_or(1., |mask| f32::from(mask.data()[index]) / 255.);
-            let alpha = a * f32::from(part) / 255. * clip;
-            for (under, over) in pixels[index].iter_mut().zip([r * alpha, g * alpha, b * alpha, alpha]) {
-                *under = round_channel(over * 255. + f32::from(*under) * (1. - alpha));
+            let Some(over) = color(cell, clip) else { continue };
+            for (under, channel) in pixels[index].iter_mut().zip(over) {
+                *under = round_channel(channel * 255. + f32::from(*under) * (1. - over[3]));
             }
         }
     }
@@ -1241,10 +1305,13 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
     })
 }
 
-fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Bounds<Pixels>, [f32; 4])>, opacity: f32) -> bool {
+fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.draws_exactly(t, &s.conics, &s.layers.drawn) {
+    if group.draws_exactly(t, &s.conics, &s.layers) {
         return false;
+    }
+    if !loom_glass_supported() {
+        return flat::flatten(s, start, Some(t), &clips, opacity);
     }
     let scale = s.scale;
     let fits = |b: &Bounds<Pixels>| {
@@ -1290,9 +1357,6 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Boun
 
 #[ffi_export]
 pub fn loom_turn_begin() -> bool {
-    if !loom_glass_supported() {
-        return false;
-    }
     begin_layer(true);
     stage(|s| s.clips.push(boundless()));
     true
@@ -1515,7 +1579,7 @@ mod tests {
         loom_path_stroke, loom_quad, loom_shadow, replay::{loom_record_begin, loom_record_end}, reset,
     };
     use super::*;
-    use crate::desktop::media::tests::exclusive;
+    use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
 
     #[test]
     fn channel_rounding_matches_at_every_half_boundary() {
@@ -1533,6 +1597,7 @@ mod tests {
 
     fn start() {
         begin(rect(0., 0., 400., 400.), 1.);
+        set_window_effects(true);
     }
 
     fn square(x: f32, y: f32) {
@@ -2188,6 +2253,22 @@ mod tests {
             assert!([&stroked as &dyn Fn(), &rounded, &bordered].iter().all(|shape| given(turn, shape) == exact), "{turn:?}");
             assert!(!given(turn, &shaded) && !given(turn, &shaded_path), "{turn:?}");
         }
+        let green = painted(10, 5, [0, 128, 0, 255]);
+        let photo = |radius: f32| {
+            let bounds = rect(0., 0., 40., 20.);
+            let radii = Corners::all(px(radius));
+            super::super::image(media::Draw { bounds, image: bounds, radii, opacity: 1., data: green.clone() });
+        };
+        for (turn, exact) in [([2., 0., 0., 1.], true), ([0.5, 0., 0., 3.], true), ([-2., 0., 0., 1.], false), ([0., 2., -1., 0.], false), ([2., 0., 0.5, 1.], false)] {
+            assert_eq!(given(turn, &|| photo(0.)), exact, "{turn:?}");
+            assert!(!given(turn, &|| photo(6.)), "{turn:?}");
+        }
+        let blurred = || {
+            loom_blur_begin();
+            square(0., 0.);
+            assert!(loom_blur_end(2.));
+        };
+        assert!(!given([2., 0., 0., 1.], &blurred));
         reset();
     }
 
@@ -2213,6 +2294,7 @@ mod tests {
         let _guard = exclusive();
         reset();
         begin(rect(0., 0., 2000., 2000.), 1.);
+        set_window_effects(true);
         let fine = painted(1600, 1000, [0, 0, 200, 255]);
         assert!(loom_turn_begin());
         super::super::image(media::Draw::whole(rect(0., 0., 1600., 1000.), Arc::clone(&fine)));
@@ -2604,6 +2686,7 @@ mod tests {
         reset();
         media::reset();
         begin(rect(0., 0., 400., 400.), 2.);
+        set_window_effects(true);
         assert_eq!(snapshot_of([0., 0., 4096., 8.], || square(0., 0.)).unwrap().0, [2048, 4]);
         assert!(snapshot_of([0., 0., 2., 2.], || {}).unwrap().1.iter().all(|pixel| *pixel == [0; 4]));
         assert!(snapshot_of([0., 0., 0., 8.], || square(0., 0.)).is_none());
@@ -2851,5 +2934,180 @@ mod tests {
         assert!(effect(1, 1., [0., 0., 40., 40.], &[]));
         assert_eq!(STAGE.with_borrow(|s| s.layers.canvases.len()), 1);
         reset();
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod shots {
+    use super::*;
+    use super::super::{STAGE, loom_text_paint};
+    use crate::desktop::{blend::capture::{quad, shot}, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
+    use image::{RgbaImage, imageops::rotate90};
+    use std::cell::Cell;
+
+    const PAGE: u32 = 0xe0f0ffff;
+
+    pub(super) fn written(text: &std::ffi::CStr, opacity: f32) {
+        loom_text_begin();
+        loom_text_span(text.into(), c".SystemUIFont".into(), 24., 400., 0, 0x102030ff, 0., 0.);
+        loom_text_line(0, u32::MAX, false, 0, 0);
+        loom_text_paint(loom_text_end(), 0, 12., 40., 1., opacity, false, 0);
+    }
+
+    fn turned(text: &std::ffi::CStr, opacity: f32) {
+        quad(0., 0., 60., PAGE);
+        assert!(loom_turn_begin());
+        written(text, opacity);
+        assert!(loom_turn_end(0., 1., -1., 0., 60., 0., 1.));
+    }
+
+    fn page() -> RgbaImage {
+        shot("emoji-page", 60., || quad(0., 0., 60., PAGE))
+    }
+
+    fn gap(a: &RgbaImage, b: &RgbaImage) -> u8 {
+        a.pixels().flat_map(|pixel| pixel.0).zip(b.pixels().flat_map(|pixel| pixel.0)).map(|(a, b)| a.abs_diff(b)).max().unwrap()
+    }
+
+    #[test]
+    fn a_turned_emoji_is_the_upright_one_seen_from_the_side() {
+        let scenes: [(fn(), fn()); 2] = [
+            (|| turned(c"👋", 1.), || { quad(0., 0., 60., PAGE); written(c"👋", 1.); }),
+            (|| turned(c"👋", 0.4), || { quad(0., 0., 60., PAGE); written(c"👋", 0.4); }),
+        ];
+        for (aside, upright) in scenes {
+            let (aside, upright) = (shot("emoji-aside", 60., aside), shot("emoji-upright", 60., upright));
+            assert!(gap(&upright, &page()) > 60);
+            assert!(gap(&aside, &rotate90(&upright)) <= 3, "{}", gap(&aside, &rotate90(&upright)));
+        }
+    }
+
+    #[test]
+    fn a_slanted_emoji_keeps_its_colors_in_every_row() {
+        fn slanted() {
+            quad(0., 0., 60., PAGE);
+            assert!(loom_turn_begin());
+            written(c"👋", 1.);
+            assert!(loom_turn_end(1., 0., 1., 1., -30.25, 0., 1.));
+        }
+        fn upright() {
+            quad(0., 0., 60., PAGE);
+            written(c"👋", 1.);
+        }
+        let (slanted, upright, page) = (shot("emoji-slanted", 60., slanted), shot("emoji-straight", 60., upright), page());
+        let mut inked = 0;
+        for (x, y, pixel) in upright.enumerate_pixels() {
+            let Some(shown) = (x + y).checked_sub(60).filter(|x| *x < 120).map(|x| slanted.get_pixel(x, y)) else {
+                assert_eq!(pixel, page.get_pixel(x, y));
+                continue;
+            };
+            assert!(pixel.0.iter().zip(shown.0).all(|(a, b)| a.abs_diff(b) <= 3), "{x} {y} {pixel:?} {shown:?}");
+            inked += u32::from(pixel.0[0].abs_diff(pixel.0[2]) > 60);
+        }
+        assert!(inked > 300, "{inked}");
+    }
+
+    #[test]
+    fn a_blur_softens_an_emoji_and_the_letters_next_to_it() {
+        fn sharp() {
+            quad(0., 0., 60., PAGE);
+            written(c"a👋", 1.);
+        }
+        fn soft() {
+            quad(0., 0., 60., PAGE);
+            loom_blur_begin();
+            written(c"a👋", 1.);
+            assert!(loom_blur_end(2.));
+        }
+        let steepest = |shot: &RgbaImage| {
+            shot.rows().flat_map(|row| row.map(|pixel| pixel.0[2]).collect::<Vec<_>>().windows(2).map(|pair| pair[0].abs_diff(pair[1])).collect::<Vec<_>>()).max().unwrap()
+        };
+        let (sharp, soft) = (shot("emoji-sharp", 60., sharp), shot("emoji-soft", 60., soft));
+        assert!(gap(&soft, &page()) > 40);
+        assert!(steepest(&soft) * 3 < steepest(&sharp), "{} {}", steepest(&soft), steepest(&sharp));
+    }
+
+    #[test]
+    fn a_faded_emoji_in_a_blur_fades_once() {
+        fn blurred(opacity: f32) {
+            quad(0., 0., 60., PAGE);
+            loom_blur_begin();
+            written(c"👋", opacity);
+            assert!(loom_blur_end(2.));
+        }
+        let [full, half] = [("emoji-full", (|| blurred(1.)) as fn()), ("emoji-half", || blurred(0.5))].map(|(name, scene)| shot(name, 60., scene));
+        assert!(gap(&full, &page()) > 40);
+        for ((full, half), page) in full.pixels().zip(half.pixels()).zip(page().pixels()) {
+            for ((full, half), page) in full.0.into_iter().zip(half.0).zip(page.0) {
+                let middle = (f32::from(full) + f32::from(page)) / 2.;
+                assert!((f32::from(half) - middle).abs() <= 3., "{half} {middle}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_emoji_casts_a_shadow_of_one_color() {
+        fn lit() {
+            quad(0., 0., 60., 0xffffffff);
+            loom_shade_begin();
+            written(c"👋", 1.);
+            assert!(loom_shade_end(0., 0., 1., 0x0000ffff));
+            STAGE.with_borrow_mut(|s| s.frame.items.truncate(2));
+        }
+        let shot = shot("emoji-shadow", 60., lit);
+        assert!(shot.pixels().any(|pixel| pixel.0[0] < 20));
+        assert!(shot.pixels().all(|pixel| pixel.0[0] == pixel.0[1] && pixel.0[2] == 255));
+    }
+
+    fn plain() -> RgbaImage {
+        fn scene() {
+            quad(0., 0., 60., 0xffffffff);
+            written(c"👋", 1.);
+        }
+        shot("emoji-plain", 60., scene)
+    }
+
+    pub(super) fn gap_on_white(map: &[u8]) -> u8 {
+        let laid = map.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [r, g, b, a].map(|v| v.saturating_add(255 - a)));
+        gap(&RgbaImage::from_raw(120, 120, laid.collect()).unwrap(), &plain())
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_colors_of_an_emoji() {
+        thread_local! {
+            static SEEN: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+        }
+        fn scene() {
+            loom_snapshot_begin();
+            written(c"👋", 1.);
+            let map = stage(|s| {
+                let start = s.layers.open.last()?.start;
+                snapshot(s, start, rect(0., 0., 60., 60.))
+            });
+            SEEN.set(map.map(|map| map.data().to_vec()).unwrap_or_default());
+            loom_snapshot_end(0, 0., 0., 60., 60.);
+        }
+        shot("emoji-snapshot", 60., scene);
+        let gap = gap_on_white(&SEEN.take());
+        assert!(gap <= 16, "{gap}");
+    }
+
+    #[test]
+    fn a_colored_glyph_is_kept_once_for_every_ink() {
+        thread_local! {
+            static KEPT: Cell<usize> = const { Cell::new(0) };
+        }
+        fn scene() {
+            quad(0., 0., 60., PAGE);
+            for (opacity, sigma) in [(1., 2.), (0.5, 2.)] {
+                loom_blur_begin();
+                written(c"👋", opacity);
+                assert!(loom_blur_end(sigma));
+            }
+            KEPT.set(KEPT.get().max(STAGE.with_borrow(|s| s.layers.glyphs.len())));
+        }
+        shot("emoji-kept", 60., scene);
+        let is_colored = plain().pixels().any(|pixel| pixel.0[0].abs_diff(pixel.0[2]) > 60);
+        assert_eq!(KEPT.get(), if is_colored { 1 } else { 2 });
     }
 }

@@ -27,7 +27,7 @@ final class PortableLoomViewTests: XCTestCase {
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
-        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomPixelImage(width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, pixels: [UInt8](repeating: 0, count: Int(scale) * 4)) }
+        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
     private static let source = """
@@ -167,6 +167,53 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.isAccessibilityHidden)
         view.hideFromAccessibility()
         XCTAssertTrue(view.isAccessibilityHidden)
+    }
+
+    func testKeyframesOfADocumentPlayOnALayer() throws {
+        let source = """
+        state plays = false
+        on play { plays = true }
+        Rect().frame(width: 1, height: 1).id("carrier").keyframes(opacity: plays ? [0, 1] : [], x: plays ? [10, 0] : [], scale: plays ? [1, 2] : [], duration: 1, curve: "linear")
+        """
+        var time = 10.0
+        let now = LoomHostMotion.now
+        LoomHostMotion.now = { time }
+        defer { LoomHostMotion.now = now }
+        let player = LoomKeyframePlayer(document: try LoomCompiler.compile(source)), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), held = SimpleLayer(frame: layer.frame)
+        var ended = 0
+        XCTAssertTrue(player.play("play", [], [.play("carrier", on: layer), .hold("carrier", on: held)]) { ended += 1 })
+        XCTAssertEqual(layer.shownOpacity, 0)
+        XCTAssertEqual(layer.shownFrame, CGRect(x: 10, y: 0, width: 10, height: 10))
+        XCTAssertTrue(LoomHostMotion.isRunning)
+        time += 0.5
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.001)
+        XCTAssertEqual(layer.shownFrame, CGRect(x: 2.5, y: -2.5, width: 15, height: 15))
+        XCTAssertEqual(ended, 0)
+        time += 0.6
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(ended, 1)
+        XCTAssertEqual(layer.shownFrame, layer.frame)
+        XCTAssertEqual(held.shownFrame, CGRect(x: -5, y: -5, width: 20, height: 20))
+        held.removeKeyframes()
+        XCTAssertEqual(held.shownFrame, held.frame)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+        XCTAssertFalse(player.play("missing", [], [.play("carrier", on: layer)]) { ended += 1 })
+        XCTAssertEqual(ended, 2)
+    }
+
+    func testAViewDrivesFramesWhileItIsShown() {
+        var ticks: [Double] = []
+        let stop = view.loomFrames(maxFps: 10) { ticks.append($0) }
+        let start = LoomHostMotion.now() + 1
+        for step in 0 ..< 5 { LoomHostMotion.advance(to: start + Double(step) * 0.05) }
+        XCTAssertEqual(ticks.count, 3)
+        view.isHidden = true
+        LoomHostMotion.advance(to: start + 1)
+        XCTAssertEqual(ticks.count, 3)
+        XCTAssertTrue(LoomHostMotion.isRunning)
+        stop()
+        XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
     func testPlaybackAndTheCaptureHintReachTheSurface() {

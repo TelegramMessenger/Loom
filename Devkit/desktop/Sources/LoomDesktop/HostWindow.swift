@@ -8,11 +8,13 @@ final class HostWindow {
         didSet {
             guard let oldValue, oldValue !== screen else { return }
             oldValue.cancelPinch()
-            if let screen { Desktop.retitle(screen.title) }
+            if let shown = leaving == nil ? screen : layers.last?.screen { Desktop.retitle(shown.title) }
             if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
     var layers: [Desktop.Layer] = []
+    var leaving: Page?
+    var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
     var stage: DesktopStage?
@@ -23,7 +25,7 @@ final class HostWindow {
     init(id: UInt32) { self.id = id }
 
     var flights: Flights? { screen?.flights }
-    var shown: [Screen] { ([screen] + layers.flatMap { [$0.screen, $0.document] }).compactMap { $0 } }
+    var shown: [Screen] { ([screen, leaving?.window, leaving?.content] + layers.flatMap { [$0.screen, $0.document] }).compactMap { $0 } }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
@@ -48,7 +50,7 @@ final class HostWindow {
             layer.document.unfocus()
             layer.document.reportSteps()
         }
-        (screen, layers, back, stage) = (nil, [], nil, nil)
+        (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
     }
 }
 

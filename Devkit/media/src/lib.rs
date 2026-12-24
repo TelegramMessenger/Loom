@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod frames;
+mod gif;
 mod process;
 mod sound;
 mod stickers;
@@ -11,10 +12,7 @@ pub use stickers::{STICKER_REST, loom_media_rest};
 
 use flate2::read::GzDecoder;
 use frames::Frames;
-use image::{
-    AnimationDecoder, ColorType, ImageDecoder, ImageFormat, ImageReader, Limits,
-    codecs::gif::GifDecoder, metadata::Orientation,
-};
+use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use safer_ffi::{prelude::*, slice};
 use std::{
     collections::HashMap,
@@ -134,7 +132,7 @@ impl Media {
         limits.max_alloc = Some(128 << 20);
         let format = image::guess_format(data).ok()?;
         match format {
-            ImageFormat::Gif => Self::gif(data, limits),
+            ImageFormat::Gif => gif::decode(data),
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
@@ -157,48 +155,6 @@ impl Media {
             }
             _ => None,
         }
-    }
-
-    fn gif(data: &[u8], limits: Limits) -> Option<Self> {
-        let mut gif = GifDecoder::new(Cursor::new(data)).ok()?;
-        gif.set_limits(limits).ok()?;
-        let (width, height) = gif.dimensions();
-        let size = Size::new(width, height)?;
-        let mut starts = Vec::new();
-        let mut frames = Frames::new(size);
-        let mut duration = 0;
-        for frame in gif.into_frames() {
-            if frames.full() {
-                return None;
-            }
-            let frame = match frame {
-                Ok(frame) => frame,
-                Err(image::ImageError::IoError(error))
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof && !starts.is_empty() =>
-                {
-                    break;
-                }
-                Err(image::ImageError::Decoding(error))
-                    if error.format_hint()
-                        == image::error::ImageFormatHint::Exact(ImageFormat::Gif)
-                        && std::error::Error::source(&error).is_some_and(|source| {
-                            source.to_string() == "Unexpected End of File"
-                        })
-                        && !starts.is_empty() =>
-                {
-                    break;
-                }
-                Err(_) => return None,
-            };
-            let (num, den) = frame.delay().numer_denom_ms();
-            starts.push(duration);
-            duration += (u64::from(num) * 1000 / u64::from(den)).max(10_000);
-            if duration > MAX_DURATION {
-                return None;
-            }
-            frames.push_premultiplied(frame.into_buffer().into_raw())?;
-        }
-        Self::animation(starts, duration, frames)
     }
 
     fn still(size: Size, premultiplied: Vec<u8>) -> Option<Self> {
@@ -281,23 +237,43 @@ impl Media {
             .checked_sub(1)
     }
 
-    fn take(&self, seconds: f64) -> Option<Vec<u8>> {
-        if let Source::Clip(clip) = &self.source {
-            return clip.take(self.index(seconds)?, &self.starts, self.size.bytes);
+    fn scaled(&self, edge: u32) -> Option<Size> {
+        let Size { width, height, .. } = self.size;
+        let longest = width.max(height);
+        if edge >= longest || !matches!(self.source, Source::Sticker(_)) {
+            return Some(self.size);
         }
-        let mut pixels = vec![0; self.size.bytes];
-        self.render(seconds, &mut pixels)?;
-        Some(pixels)
+        let side = |side: u32| (side * edge.max(1)).div_ceil(longest);
+        Size::new(side(width), side(height))
+    }
+
+    fn take(&self, seconds: f64, edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let index = self.index(seconds)?;
+        let size = self.scaled(edge)?;
+        let pixels = if let Source::Clip(clip) = &self.source {
+            clip.take(index, &self.starts, size.bytes)?
+        } else {
+            let mut pixels = vec![0; size.bytes];
+            self.draw(index, size, &mut pixels)?;
+            pixels
+        };
+        Some((size.width, size.height, pixels))
     }
 
     fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
-        let index = self.index(seconds)?;
-        let out = out.get_mut(..self.size.bytes)?;
+        self.draw(
+            self.index(seconds)?,
+            self.size,
+            out.get_mut(..self.size.bytes)?,
+        )
+    }
+
+    fn draw(&self, index: usize, size: Size, out: &mut [u8]) -> Option<()> {
         match &self.source {
             Source::Pixels(pixels) => out.copy_from_slice(pixels),
             Source::Frames(frames) => frames.render(index, out),
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
-            Source::Sticker(comp) => stickers::render(comp, index, self.size, out)?,
+            Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }
         Some(())
     }
@@ -407,8 +383,12 @@ pub fn loom_media_frame_at(id: u64, seconds: f64, mut rgba: slice::Mut<'_, u8>) 
         .is_ok_and(|result| result.is_some())
 }
 
-pub fn loom_media_take_frame(id: u64, seconds: f64) -> Option<Vec<u8>> {
-    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds))).ok()?
+pub fn loom_media_take_frame(id: u64, seconds: f64, edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds, edge))).ok()?
+}
+
+pub fn loom_media_scales(id: u64) -> bool {
+    get(id).is_some_and(|m| matches!(m.source, Source::Sticker(_)))
 }
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {

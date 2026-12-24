@@ -933,6 +933,11 @@ public final class LayoutEngine {
         case .zstack, .group, .conditional, .forEach, .bind, .scene3D:
             let children = e.layoutChildren
             guard !children.isEmpty else { return .zero }
+            if let view = LayoutEngine.viewBelowRootLet(e) {
+                guard place else { return self.size(view, inner) }
+                self.place(view, CGRect(origin: origin, size: inner))
+                return inner
+            }
             var scratch = takeScratch(children.count)
             defer { scratchBuffers.append(scratch) }
             return overlay(e, children, inner, place: place, fixed: fixed, origin: origin, range: &range, sizes: &scratch.sizes)
@@ -1140,6 +1145,13 @@ public final class LayoutEngine {
             }
             return CGSize(width: w, height: h)
         }
+    }
+
+    private static func viewBelowRootLet(_ e: Element) -> Element? {
+        guard e.kind == .bind, e.layoutParent == nil else { return nil }
+        var node = e
+        while node.kind == .bind, node.children.count == 1 { node = node.children[0] }
+        return node.kind.isTransparent || node.storedStyle.hidden ? nil : node
     }
 
     private func overlay(_ e: Element, _ children: [Element], _ inner: CGSize, place: Bool, fixed: Bool, origin: CGPoint, range: inout MeasureWidthRange, sizes: inout [CGSize]) -> CGSize {

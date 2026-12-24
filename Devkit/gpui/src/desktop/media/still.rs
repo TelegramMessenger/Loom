@@ -1,4 +1,4 @@
-use super::{Job, LottieImage, Media, Pixmap, STORE, submit};
+use super::{LottieImage, Media, Pixmap, STORE};
 use safer_ffi::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -21,12 +21,15 @@ pub fn loom_image_read(id: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
     STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let Some(media) = s.items.get_mut(index as usize) else { return false };
-        if let Some(pixels) = &media.pixels {
+        media.extent.whole = true;
+        if let Some(pixels) = &media.pixels
+            && !media.is_coarse()
+        {
             return copy_premultiplied(pixels, &mut bgra);
         }
+        let tick = media.tick;
         if media.handle != 0 && media.wanted.is_none() && !media.failed {
-            media.wanted = Some(0);
-            submit(Job::Frame(media.request(s.generation, index), media.handle, 0, media.softens));
+            s.ask(index, tick);
         }
         false
     })

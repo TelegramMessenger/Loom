@@ -161,6 +161,7 @@ final class TextBlock {
     let widths: [Double]
     let quotes: [QuoteBox]
     let mirrored: [Bool]
+    var speech: (text: String, turned: Bool, runs: LoomFieldTextRuns)?
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
 
@@ -347,7 +348,7 @@ final class TextBlock {
         return min(left, right)...max(left, right)
     }
 
-    private func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
+    func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
         let row = UInt32(line), from = UInt32(bytes.lowerBound), to = UInt32(bytes.upperBound)
         return (0..<loom_text_extents(id, row, from, to)).map { i in
             let left = Double(loom_text_extent_edge(id, row, from, to, i, false))
@@ -443,6 +444,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private(set) var generation = 0
     let images: Images
     let shaper = HostTextShaper()
+    var hostedText: ((Value) -> HostedText?)?
     let spoilers = Spoilers()
     var measureChild: ((Element, CGSize) -> CGSize?)?
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in
@@ -770,6 +772,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
+        if let hosted = hosted(e) {
+            let origin = hosted.origin(in: e)
+            return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop)
+        }
         let content = content(e)
         guard !content.marks.isEmpty || !content.quotes.isEmpty else { return [] }
         let placed = placed(e, content: content), block = placed.block
@@ -788,6 +794,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
+        if let hosted = hosted(e) {
+            let origin = hosted.origin(in: e)
+            return hosted.links.compactMap { link in
+                let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
+                return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
+            }
+        }
         let content = content(e)
         guard content.hasLinks else { return [] }
         var links: [(target: String, range: Range<Int>)] = []
@@ -809,15 +822,21 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         }
     }
 
+    func hosted(_ e: Element) -> HostedText? {
+        guard let hostedText, e.kind == .text, !e.style.spans.isNull else { return nil }
+        return hostedText(e.style.spans)
+    }
+
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+        if let hosted = hosted(element) { return hosted.size }
         let text = text(element), made = block(element, text, width: maxWidth)
         if element.textLayout === text { text.measured = made } else { element.textLayout = made }
         return made.size
     }
 
-    func textBrokeLines(_ element: Element) -> Bool? { ElementText.measured(element).flatMap { $0.lines > 0 ? $0.truncated || $0.lines > 1 : nil } }
+    func textBrokeLines(_ element: Element) -> Bool? { hosted(element).map { $0.lines > 1 } ?? ElementText.measured(element).flatMap { $0.lines > 0 ? $0.truncated || $0.lines > 1 : nil } }
 
-    func firstBaseline(_ element: Element) -> CGFloat? { ElementText.measured(element)?.baselines.first.map { CGFloat($0) } }
+    func firstBaseline(_ element: Element) -> CGFloat? { hosted(element)?.baseline ?? ElementText.measured(element)?.baselines.first.map { CGFloat($0) } }
 
     func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {
         let sample = line("Hg", palette.face(element.effectiveFont), Ink(0, 0, 0))

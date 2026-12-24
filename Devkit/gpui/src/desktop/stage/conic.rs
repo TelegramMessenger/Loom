@@ -157,6 +157,10 @@ impl LoomConic {
             })
             .collect();
         let data = match stops.as_slice() {
+            [only] => {
+                let color = only.color;
+                self.raster_pixels(key.size, angle, |_| color)
+            }
             [lo, hi] if lo.location == 0. && hi.location == 1. => {
                 let lo = lo.color;
                 let delta = std::array::from_fn::<_, 4, _>(|i| hi.color[i] - lo[i]);
@@ -164,20 +168,36 @@ impl LoomConic {
                     if t.is_nan() { lo } else { std::array::from_fn(|i| lo[i] + t * delta[i]) }
                 })
             }
-            [first, second, _, ..] => {
-                let (mut lo, mut hi) = (first, second);
+            [first, .., last] if stops.len() >= 3 => {
+                let segments: Vec<_> = stops
+                    .windows(2)
+                    .map(|pair| Segment {
+                        start: pair[0].location,
+                        end: pair[1].location,
+                        span: pair[1].location - pair[0].location,
+                        color: pair[0].color,
+                        delta: std::array::from_fn(|i| pair[1].color[i] - pair[0].color[i]),
+                    })
+                    .collect();
+                let first_loc = first.location;
+                let first_color = first.color;
+                let last_loc = last.location;
+                let last_color = last.color;
+                let mut current = 0usize;
                 self.raster_pixels(key.size, angle, |t| {
-                    if !(lo.location <= t && t < hi.location) {
-                        let upper = stops.partition_point(|s| s.location <= t);
-                        lo = &stops[upper.saturating_sub(1)];
-                        hi = &stops[upper.min(stops.len() - 1)];
+                    if !(first_loc <= t) {
+                        return first_color;
                     }
-                    let f = if hi.location > lo.location {
-                        (t - lo.location) / (hi.location - lo.location)
-                    } else {
-                        0.
-                    };
-                    std::array::from_fn(|i| lo.color[i] + f * (hi.color[i] - lo.color[i]))
+                    if last_loc <= t {
+                        return last_color;
+                    }
+                    let mut seg = segments[current];
+                    if !(seg.start <= t && t < seg.end) {
+                        current = segments.partition_point(|s| s.end <= t).min(segments.len() - 1);
+                        seg = segments[current];
+                    }
+                    let f = if seg.span > 0. { (t - seg.start) / seg.span } else { 0. };
+                    std::array::from_fn(|i| seg.color[i] + f * seg.delta[i])
                 })
             }
             _ => self.raster_pixels(key.size, angle, |t| interpolate(&stops, t)),
@@ -188,44 +208,190 @@ impl LoomConic {
 
     fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl FnMut(f32) -> [f32; 4]) -> Vec<u8> {
         if self.rx > 0. && self.ry > 0. {
-            return self.fill_pixels(size, colors, |u, v| {
-                ((u - self.cx) / self.rx).hypot((v - self.cy) / self.ry).min(1.)
-            });
+            if self.transformed {
+                self.fill_radial::<true>(size, colors)
+            } else if self.b == 0. && self.c == 0. {
+                self.fill_radial_aligned(size, colors)
+            } else {
+                self.fill_radial::<false>(size, colors)
+            }
+        } else if self.transformed {
+            self.fill_conic::<true>(size, angle, colors)
+        } else {
+            self.fill_conic::<false>(size, angle, colors)
         }
-        self.fill_pixels(size, colors, |u, v| {
-            let direction = f64::from(v - self.cy).atan2(f64::from(u - self.cx)) as f32;
-            (direction - angle).rem_euclid(TAU) / TAU
-        })
     }
 
-    fn fill_pixels(
+    fn fill_radial_aligned(
         self,
         size: [u32; 2],
         mut colors: impl FnMut(f32) -> [f32; 4],
-        place: impl Fn(f32, f32) -> f32,
+    ) -> Vec<u8> {
+        let [width, height] = size;
+        let (w, h) = (width as f32, height as f32);
+        let inv_rx = 1. / self.rx;
+        let inv_ry = 1. / self.ry;
+        let step_u = (self.a / w) * inv_rx;
+        let start_u = (self.a * (0.5 / w) + self.tx - self.cx) * inv_rx;
+        let edge = pack_bgra(colors(1.), 1.);
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
+        let finite_step = step_u != 0. && step_u.is_finite() && start_u.is_finite();
+        for (y, row) in rows.enumerate() {
+            let v = self.d * ((y as f32 + 0.5) / h) + self.ty;
+            let dv = (v - self.cy) * inv_ry;
+            let dv2 = dv * dv;
+            if dv2 >= 1. {
+                row.fill(edge);
+                continue;
+            }
+            if finite_step && dv2 < 1. {
+                let max_du = (1. - dv2).sqrt();
+                let t0 = (-max_du - start_u) / step_u;
+                let t1 = (max_du - start_u) / step_u;
+                let (f_lo, f_hi) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
+                let lo = (f_lo.floor() - 1.).clamp(0., w) as usize;
+                let hi = (f_hi.ceil() + 1.).clamp(lo as f32, w) as usize;
+                row[..lo].fill(edge);
+                row[hi..].fill(edge);
+                for (offset, pixel) in row[lo..hi].iter_mut().enumerate() {
+                    let du = start_u + (lo + offset) as f32 * step_u;
+                    let d2 = du * du + dv2;
+                    let t = if d2 >= 1. { 1. } else { d2.sqrt() };
+                    *pixel = pack_bgra(colors(t), 1.);
+                }
+            } else {
+                for (x, pixel) in row.iter_mut().enumerate() {
+                    let sx = (x as f32 + 0.5) / w;
+                    let du = (self.a * sx + self.tx - self.cx) * inv_rx;
+                    let t = (du * du + dv2).sqrt().min(1.);
+                    *pixel = pack_bgra(colors(t), 1.);
+                }
+            }
+        }
+        data
+    }
+
+    fn fill_radial<const TRANSFORMED: bool>(
+        self,
+        size: [u32; 2],
+        mut colors: impl FnMut(f32) -> [f32; 4],
     ) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
         let dx = (self.a / w).hypot(self.c / h) * self.width;
         let dy = (self.b / w).hypot(self.d / h) * self.height;
-        let mut data = Vec::with_capacity((width * height * 4) as usize);
-        for y in 0..height {
+        let inv_rx = 1. / self.rx;
+        let inv_ry = 1. / self.ry;
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
+        for (y, row) in rows.enumerate() {
             let sy = (y as f32 + 0.5) / h;
-            for x in 0..width {
+            let base_u = self.c * sy + self.tx;
+            let base_v = self.d * sy + self.ty;
+            for (x, pixel) in row.iter_mut().enumerate() {
                 let sx = (x as f32 + 0.5) / w;
-                let u = self.a * sx + self.c * sy + self.tx;
-                let v = self.b * sx + self.d * sy + self.ty;
-                let [r, g, b, a] = colors(place(u, v));
-                let cover = if self.transformed {
-                    self.coverage(u, v, dx, dy)
-                } else {
-                    1.
-                };
-                data.extend_from_slice(&[b, g, r, a * cover].map(super::soft::round_channel));
+                let u = self.a * sx + base_u;
+                let v = self.b * sx + base_v;
+                let du = (u - self.cx) * inv_rx;
+                let dv = (v - self.cy) * inv_ry;
+                let d2 = du * du + dv * dv;
+                let t = if d2 < 1. { d2.sqrt() } else { 1. };
+                let cover = if TRANSFORMED { self.coverage(u, v, dx, dy) } else { 1. };
+                *pixel = pack_bgra(colors(t), cover);
             }
         }
         data
     }
+
+    fn fill_conic<const TRANSFORMED: bool>(
+        self,
+        size: [u32; 2],
+        angle: f32,
+        mut colors: impl FnMut(f32) -> [f32; 4],
+    ) -> Vec<u8> {
+        let [width, height] = size;
+        let (w, h) = (width as f32, height as f32);
+        let dx = (self.a / w).hypot(self.c / h) * self.width;
+        let dy = (self.b / w).hypot(self.d / h) * self.height;
+        let angle_turns = angle / TAU;
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
+        for (y, row) in rows.enumerate() {
+            let sy = (y as f32 + 0.5) / h;
+            let base_u = self.c * sy + self.tx;
+            let base_v = self.d * sy + self.ty;
+            let turn = |x: usize| {
+                let sx = (x as f32 + 0.5) / w;
+                atan2_turns(self.b * sx + base_v - self.cy, self.a * sx + base_u - self.cx, angle_turns)
+            };
+            if !TRANSFORMED {
+                let (chunks, rest) = row.as_chunks_mut::<8>();
+                let whole = chunks.len() * 8;
+                for (i, chunk) in chunks.iter_mut().enumerate() {
+                    let turns: [f32; 8] = std::array::from_fn(|k| turn(i * 8 + k));
+                    for (pixel, t) in chunk.iter_mut().zip(turns) {
+                        *pixel = pack_bgra(colors(t), 1.);
+                    }
+                }
+                for (i, pixel) in rest.iter_mut().enumerate() {
+                    *pixel = pack_bgra(colors(turn(whole + i)), 1.);
+                }
+            } else {
+                for (x, pixel) in row.iter_mut().enumerate() {
+                    let sx = (x as f32 + 0.5) / w;
+                    let u = self.a * sx + base_u;
+                    let v = self.b * sx + base_v;
+                    *pixel = pack_bgra(colors(turn(x)), self.coverage(u, v, dx, dy));
+                }
+            }
+        }
+        data
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    start: f32,
+    end: f32,
+    span: f32,
+    color: [f32; 4],
+    delta: [f32; 4],
+}
+
+#[inline(always)]
+fn pack_bgra([r, g, b, a]: [f32; 4], cover: f32) -> [u8; 4] {
+    [b, g, r, a * cover].map(super::soft::round_channel)
+}
+
+#[inline(always)]
+fn atan2_turns(y: f32, x: f32, angle_turns: f32) -> f32 {
+    let ax = x.abs();
+    let ay = y.abs();
+    let hi = ax.max(ay);
+    let lo = ax.min(ay);
+    let z = if hi > 0. { lo / hi } else { 0. };
+    let u = z * z;
+    let p = (((((1.217_273_3e-3_f32 * u - 5.786_942_3e-3_f32) * u + 1.322_998_6e-2_f32) * u
+        - 2.140_294e-2_f32)
+        * u
+        + 3.162_733_4e-2_f32)
+        * u
+        - 5.303_946_4e-2_f32)
+        * u
+        + 1.591_548_2e-1_f32;
+    let mut a = z * p;
+    if ay > ax {
+        a = 0.25 - a;
+    }
+    if x < 0. {
+        a = 0.5 - a;
+    }
+    if y < 0. {
+        a = -a;
+    }
+    let t = a - angle_turns;
+    t - t.floor()
 }
 
 struct Entry {
@@ -593,5 +759,120 @@ mod tests {
                 .get(centered(), [5, 3], 0., &[stops()[0]; 2])
                 .is_none()
         );
+    }
+
+    fn ref_fill(
+        fill: LoomConic,
+        size: [u32; 2],
+        angle: f32,
+        stops: &[gradient::Stop],
+    ) -> Vec<u8> {
+        let [width, height] = size;
+        let (w, h) = (width as f32, height as f32);
+        let dx = (fill.a / w).hypot(fill.c / h) * fill.width;
+        let dy = (fill.b / w).hypot(fill.d / h) * fill.height;
+        let mut data = Vec::with_capacity((width * height * 4) as usize);
+        let radial = fill.rx > 0. && fill.ry > 0.;
+        for y in 0..height {
+            let sy = (y as f32 + 0.5) / h;
+            for x in 0..width {
+                let sx = (x as f32 + 0.5) / w;
+                let u = fill.a * sx + fill.c * sy + fill.tx;
+                let v = fill.b * sx + fill.d * sy + fill.ty;
+                let t = if radial {
+                    ((u - fill.cx) / fill.rx).hypot((v - fill.cy) / fill.ry).min(1.)
+                } else {
+                    let direction = f64::from(v - fill.cy).atan2(f64::from(u - fill.cx)) as f32;
+                    (direction - angle).rem_euclid(TAU) / TAU
+                };
+                let [r, g, b, a] = interpolate(stops, t);
+                let cover = if fill.transformed { fill.coverage(u, v, dx, dy) } else { 1. };
+                data.extend_from_slice(&[b, g, r, a * cover].map(super::super::soft::round_channel));
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn conic_and_radial_match_exact_reference() {
+        let multi = [
+            (0., rgba(0xff2244cc).into()),
+            (0.35, rgba(0x22cc88ff).into()),
+            (0.7, rgba(0x3366ffff).into()),
+            (1., rgba(0xffcc00aa).into()),
+        ];
+        for size in [[64, 48], [97, 73]] {
+            for (rx, ry) in [(0., 0.), (0.4, 0.35)] {
+                for transformed in [false, true] {
+                    let mut fill = centered();
+                    fill.rx = rx;
+                    fill.ry = ry;
+                    fill.transformed = transformed;
+                    if transformed {
+                        fill.a = 0.8;
+                        fill.b = -0.3;
+                        fill.c = 0.25;
+                        fill.d = 0.9;
+                        fill.tx = 0.05;
+                        fill.ty = 0.1;
+                        fill.tl = 8.;
+                        fill.br = 12.;
+                        fill.width = size[0] as f32;
+                        fill.height = size[1] as f32;
+                    }
+                    for angle in [0., 0.7, -1.2, 2.5] {
+                        let key = fill.key(size, angle, &multi);
+                        let colors: Vec<_> = key
+                            .stops
+                            .iter()
+                            .map(|&(at, color)| gradient::Stop {
+                                location: f32::from_bits(at),
+                                color: color.to_be_bytes().map(f32::from),
+                            })
+                            .collect();
+                        let got = fill.raster(&key, angle).unwrap();
+                        let expected = ref_fill(fill, size, angle, &colors);
+                        let max_diff = got
+                            .as_bytes(0)
+                            .unwrap()
+                            .iter()
+                            .zip(&expected)
+                            .map(|(&a, &b)| a.abs_diff(b))
+                            .max()
+                            .unwrap_or(0);
+                        assert!(max_diff <= 1, "max_diff={max_diff} size={size:?} rx={rx} transformed={transformed} angle={angle}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn gap(fill: LoomConic, size: [u32; 2], angle: f32, stops: &[Stop]) -> u8 {
+        let key = fill.key(size, angle, stops);
+        let colors: Vec<_> = key
+            .stops
+            .iter()
+            .map(|&(at, color)| gradient::Stop { location: f32::from_bits(at), color: color.to_be_bytes().map(f32::from) })
+            .collect();
+        let drawn = fill.raster(&key, angle).unwrap();
+        drawn.as_bytes(0).unwrap().iter().zip(&ref_fill(fill, size, angle, &colors)).map(|(&a, &b)| a.abs_diff(b)).max().unwrap()
+    }
+
+    #[test]
+    fn hard_edges_through_the_center_stay_on_their_pixel() {
+        let (red, blue) = (rgba(0xff0000ff).into(), rgba(0x0000ffff).into());
+        let quarters = [(0., red), (0.25, red), (0.25, blue), (0.5, blue), (0.5, red), (0.75, red), (0.75, blue), (1., blue)];
+        for size in [[33, 33], [255, 101], [1021, 511]] {
+            assert_eq!(gap(centered(), size, 0., &quarters), 0, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_radius_far_beyond_the_picture_keeps_the_first_color() {
+        let stops = [(0., rgba(0xff0000ff).into()), (0.5, rgba(0x00ff00ff).into()), (1., rgba(0x0000ffff).into())];
+        for rx in [1e10, 1e20, 1e30, f32::MAX] {
+            let fill = LoomConic { rx, ry: 1e6, ..centered() };
+            assert_eq!(gap(fill, [40, 24], 0., &stops), 0, "{rx}");
+        }
     }
 }

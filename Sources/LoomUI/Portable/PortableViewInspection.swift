@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomNavigation
 
 public final class LoomViewInput: LoomFocusObserver {
@@ -17,6 +18,91 @@ public final class LoomViewInput: LoomFocusObserver {
 
 extension LoomView: LoomFocusObserver {
     public func focusChanged(_ focused: Bool) { onKeyboardFocus?(focused) }
+}
+
+public extension LoomHostView {
+    var visibleRect: CGRect {
+        guard window != nil, !isHiddenOrHasHiddenAncestor else { return .zero }
+        var rect = bounds, view = self
+        while let parent = view.superview {
+            rect = rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY)
+            if parent.masksToBounds { rect = rect.intersection(parent.bounds) }
+            guard !rect.isNull else { return .zero }
+            view = parent
+        }
+        return convert(rect, from: view)
+    }
+
+    var backingScaleFactor: CGFloat { window?.backingScaleFactor ?? 1 }
+    var isLiveResizing: Bool { window?.inLiveResize == true }
+    var inLiveResize: Bool { isLiveResizing }
+}
+
+public extension LoomView {
+    private var focusedInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
+    private var inputs: [Element] { elements(where: LoomInputLookup.isInput, limit: .max) }
+
+    var focusedFieldId: String? { focusedInput.flatMap(LoomFocusTraversal.fieldId) }
+    var hasTextInput: Bool {
+        updateIfPending()
+        return !inputs.isEmpty
+    }
+    var hasEnteredText: Bool {
+        updateIfPending()
+        return inputs.contains { !$0.style.text.isEmpty }
+    }
+    var focusesKeyField: Bool { focusedInput.map { [.timePicker, .codeField, .keyEntry].contains($0.kind) } == true }
+    var focusesCodeField: Bool { focusedInput?.kind == .codeField }
+    func keyFieldTakes(_ keyCode: UInt16) -> Bool { [48, 123, 124].contains(keyCode) && focusesKeyField }
+
+    func fieldKey(_ name: String, send: Bool) -> Bool {
+        guard let id = focusedFieldId else { return false }
+        return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
+    }
+
+    func textInputResponder(id: String) -> LoomFocusTarget? {
+        updateIfPending()
+        return element(id: id).flatMap(LoomInputLookup.input).map { LoomViewInput($0, in: self) }
+    }
+
+    func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
+        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
+    }
+
+    func fieldFocused(_ element: Element?) {
+        guard let window else { return }
+        if let element {
+            guard focusedInput !== element else { return }
+            window.makeFirstResponder(LoomViewInput(element, in: self))
+        } else if focusedInput != nil {
+            window.makeFirstResponder(nil)
+        }
+    }
+}
+
+extension LoomView: LoomFrameDriver {
+    public func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
+        let fps = LoomFrameClockPolicy.clampedRequestedFps(maxFps, untrusted: trust == .untrusted), frames = LoomViewFrames(self, interval: fps > 0 ? 1 / fps : 0, tick)
+        LoomHostMotion.play(frames)
+        return { LoomHostMotion.stop(frames) }
+    }
+}
+
+private final class LoomViewFrames: LoomHostMotionPlayer {
+    private weak var view: LoomView?
+    private let interval: Double
+    private let tick: (Double) -> Void
+    private var due = -Double.infinity
+
+    init(_ view: LoomView, interval: Double, _ tick: @escaping (Double) -> Void) { (self.view, self.interval, self.tick) = (view, interval, tick) }
+
+    func advance(to time: TimeInterval) -> Bool {
+        guard let view else { return false }
+        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, time >= due - 0.001 else { return true }
+        due = time - due < interval ? due + interval : time + interval
+        tick(time)
+        return true
+    }
 }
 
 extension LoomView: LoomHitRoutingHost {
@@ -56,6 +142,12 @@ public extension LoomView {
         if interactiveElement(at: point) != nil { return true }
         guard let hit = hitTest(CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)) else { return false }
         return hit !== self
+    }
+
+    func hostText(_ spans: Value) -> (id: String, generation: UInt64, layout: LoomHostTextLayout)? {
+        guard trust >= .app, let id = LoomHostText.id(spans), let entry = (hostTextRegistry ?? .shared).entry(id), entry.layout.supported,
+              entry.layout.matchesPalette(theme.identity) else { return nil }
+        return (id, entry.generation, entry.layout)
     }
 
     func hideFromAccessibility() { isAccessibilityHidden = true }

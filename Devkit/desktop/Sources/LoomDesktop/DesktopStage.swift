@@ -43,6 +43,12 @@ extension Screen: LoomViewSurface {
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
+        images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        images.hostSize = { [weak self] name in
+            guard let view = self?.hostingView else { return nil }
+            let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
+            return view.images?.imageSize(name, scale: scale)
+        }
     }
 
     var measuresText: Bool { Desktop.drawsFrames }
@@ -64,12 +70,40 @@ extension Screen: LoomViewSurface {
 
     var hostingView: LoomView? { host as? LoomView }
 
+    var measuresMedia: LoomNativeControlMeasure? {
+        get { hostMeasure }
+        set {
+            hostMeasure = newValue
+            let measure = newValue
+            type.measureChild = measure.map { measure in { measure($0, $1.width) } }
+        }
+    }
+
+    func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
+
+    private func hostedText(_ spans: Value) -> HostedText? {
+        guard let found = hostingView?.hostText(spans) else { return nil }
+        if let known = hostedTexts[found.id], known.generation == found.generation { return known }
+        if hostedTexts.count >= Self.hostedTextLimit { hostedTexts = [:] }
+        let made = HostedText(found.layout, generation: found.generation, palette: painter.palette)
+        hostedTexts[found.id] = made
+        return made
+    }
+
+    func reveal(_ element: Element, animated: Bool) -> Bool {
+        reveal(element)
+        loom_host_redraw()
+        return true
+    }
+
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         scroll(point, dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas)
     }
 
     func report(to view: LoomRuntimeDelegate) {
         host = view
+        hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
+        type.hostedText = { [weak self] in self?.hostedText($0) }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { Desktop.stage?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
@@ -99,14 +133,14 @@ final class DesktopStage {
         let magnification: CGFloat = 0, rotation: Float = 0
         var keyCode: UInt16 = 0
         let isARepeat = false
-        let characters: String? = nil, charactersIgnoringModifiers: String? = nil
+        var characters: String?
+        var charactersIgnoringModifiers: String? { characters }
 
         init(_ kind: LoomEventKind, in window: LoomViewWindow, at point: CGPoint) {
             (eventKind, eventWindow, locationInWindow) = (kind, window, point)
         }
     }
 
-    private static let codes: [String: UInt16] = ["enter": 36, "left": 123, "right": 124, "down": 125, "up": 126, "escape": 53]
     private static let chrome = Result { try LoomCompiler.compile(source) }
     private static let source = """
     meta background = "clear"
@@ -169,6 +203,7 @@ final class DesktopStage {
         let fill: LoomColor
         let document: LoomView?
         var picture: SimpleLayer?
+        var pictureFrame: CGRect?
         var pane: PlacedPane?
         let frame: CGRect
         let clip: CGRect
@@ -208,8 +243,10 @@ final class DesktopStage {
             }
         }
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
+        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
         LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
+        LoomView.releasePointerLocks = { PointerLock.end() }
     }
 
     func show() {
@@ -227,7 +264,10 @@ final class DesktopStage {
         window.backingScaleFactor = CGFloat(scale)
         SimpleLayer.screenScale = CGFloat(scale)
         if window.root.frame.size != size { window.root.frame.size = size }
+        let input = LoomPortableInput.shared
+        (input.isActive, input.reducesMotion) = (Screen.isWindowActive(), LoomStandardLibrary.reduceMotion)
         LoomHostMotion.advance(to: LoomHostMotion.now())
+        for view in order { view.advanceScrolling() }
         LoomView.updateWaiting()
         var placed: [Placed] = []
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
@@ -238,7 +278,7 @@ final class DesktopStage {
         let views = placed.map { item -> Value in
             let id = item.id
             var hosts = false, pictureFrame = CGRect.zero
-            if let layer = item.picture, let image = layer.picture, let frame = layer.pictureFrame {
+            if let layer = item.picture, let image = layer.picture, let frame = item.pictureFrame {
                 let picture = pictures[id] ?? Picture()
                 picture.show(image)
                 drawn[id] = picture
@@ -309,7 +349,7 @@ final class DesktopStage {
         let asked = Asked(source: ObjectIdentifier(source), name: source.contentIdentity(name), width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()))
         if let known = loaded[asked] {
             known.turn = turn
-            return known.picture.map { HostPicture(id: $0.id) }
+            return known.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
         }
         let entry = Loaded(source)
         entry.turn = turn
@@ -326,31 +366,34 @@ final class DesktopStage {
             }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
         }
-        return entry.picture.map { HostPicture(id: $0.id) }
+        return entry.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
     }
 
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
 
-    private func collect(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
-        let frame = layer.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
+    private func collect(_ layer: SimpleLayer, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
+        func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
+        let frame = scaled(layer.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
+        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.pictureFrame.map { scaled($0, scale) }
         guard !layer.isHidden, opacity > 0 else { return }
         let radius = layer.cornerRadius > 0 ? layer.cornerRadius : radius, own = frame.intersection(clip)
-        let shown = layer.masksToBounds || layer.pictureFrame.map { CGRect(origin: .zero, size: frame.size).contains($0) } != false ? own : clip
+        let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0) } != false ? own : clip
         if !shown.isNull, shown.width > 0, shown.height > 0, layer.picture != nil || (layer.backgroundColor?.alpha ?? 0) > 0 {
-            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
+            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, pictureFrame: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
         }
         let inner = layer.masksToBounds ? own : clip
         guard !inner.isNull else { return }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
-        guard let code = Self.codes[name] else { return false }
+        guard let code = LoomKeyNames.code(of: name) else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
+        if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
         event.eventModifiers = Self.modifiers(modifiers)
-        return window.router.send(event)
+        return window.send(event)
     }
 
     private static func modifiers(_ flags: UInt32) -> LoomModifierFlags {
@@ -362,7 +405,7 @@ final class DesktopStage {
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
         guard kind < 3 else { return false }
         let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
-        return window.router.send(Input(kinds[Int(kind)], in: window, at: p))
+        return window.send(Input(kinds[Int(kind)], in: window, at: p))
     }
 
     func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
@@ -386,7 +429,7 @@ final class DesktopStage {
         let event = Input(.scroll, in: window, at: p)
         event.eventPhase = phase
         (event.scrollingDeltaX, event.scrollingDeltaY) = (CGFloat(dx), CGFloat(dy))
-        return window.router.send(event)
+        return window.send(event)
     }
 }
 #else
