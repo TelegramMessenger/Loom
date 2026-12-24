@@ -195,6 +195,10 @@ jobs:
         shell: bash
         working-directory: Devkit/desktop
         run: python3 Tests/selection/check.py dist/LoomDesktop
+      - name: Run the clocks of an idle window on Linux
+        if: runner.os == 'Linux'
+        working-directory: Devkit/desktop
+        run: xvfb-run -a python3 Tests/clock/check.py dist/LoomDesktop
       - name: Open a window and press the button on Linux
         if: runner.os == 'Linux'
         working-directory: Devkit/desktop/dist
