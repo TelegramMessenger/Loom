@@ -169,7 +169,7 @@ final class SceneDriverEmitterTests: XCTestCase {
         Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)
         """)
         stage.sprites["spark"] = try spark()
-        stage.driver.setGlyphMask { _, _, w, h in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
+        stage.driver.glyphProvider = { _, w, h, _ in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
         XCTAssertTrue(stage.draw())
         XCTAssertEqual(stage.pixel(46), red)
         XCTAssertEqual(stage.pixel(50), green)

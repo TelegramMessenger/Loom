@@ -25,7 +25,7 @@ final class RasterGlyphs3D {
             + masks.reduce(0) { $0 + ($1?.bytes ?? 0) }
     }
 
-    func begin(_ model: Scene3DModel, _ view: SceneView3D, mask: SceneDriver3D.GlyphMask) {
+    func begin(_ model: Scene3DModel, _ view: SceneView3D, mask: SceneDriver3D.GlyphProvider) {
         vertices.removeAll(keepingCapacity: true)
         let flat = F3(model.wind.x, 0, model.wind.z), speed = simd_length(flat)
         wind = speed > 1e-3 ? SIMD2(flat.x, flat.z) / speed : SIMD2(0.94, 0.34)
@@ -57,7 +57,7 @@ final class RasterGlyphs3D {
                 let code = slot & 255, index = code - GlyphCodes3D.firstExtended
                 let value = extended.indices.contains(index) ? extended[index] : UInt32(code)
                 guard code > 32, code < 127 || extended.indices.contains(index), let scalar = Unicode.Scalar(value) else { continue }
-                masks[slot] = RasterGlyphMask3D(mask(scalar, slot >> 8, RasterGlyphMask3D.width, RasterGlyphMask3D.height))
+                masks[slot] = RasterGlyphMask3D(mask(String(scalar), RasterGlyphMask3D.width, RasterGlyphMask3D.height, .surface(weight: slot >> 8)))
             }
         }
     }

@@ -195,8 +195,44 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(stage.pixel(62, 50), SIMD4(0, 255, 0, 255))
     }
 
-    private func glyphMask(_ scalar: Unicode.Scalar, _ weight: Int, _ width: Int, _ height: Int) -> [UInt8]? {
+    private func glyphMask(_ scalar: String, _ width: Int, _ height: Int, _ style: SceneDriver3D.GlyphStyle) -> [UInt8]? {
         [UInt8](repeating: scalar == "A" ? 0 : 255, count: width * height)
+    }
+
+    func testAsciiAndSurfaceGlyphsSwitchWithoutSharingMasks() throws {
+        let stage = try Stage("""
+        state effect = true
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) {
+            Light(.ambient, intensity: 1.25)
+            Mesh(.box).size([10, 10, 1]).material(.glyphs("#ff0000", alphabet: "B", grain: 0, fill: 0))
+        }.ascii(effect, cell: [8, 12], ramp: "#", edges: false, crisp: true).frame(width: 100, height: 100)
+        """)
+        var cells = 0, surfaces = 0
+        stage.driver.glyphProvider = { text, width, height, style in
+            switch style {
+            case .ascii:
+                cells += 1
+                return [UInt8](repeating: 0, count: width * height)
+            case .surface:
+                surfaces += 1
+                XCTAssertEqual(text, "B")
+                return [UInt8](repeating: 255, count: width * height)
+            }
+        }
+        XCTAssertTrue(stage.draw())
+        let ascii = stage.driver.pixels
+        XCTAssertGreaterThan(cells, 0)
+        XCTAssertEqual(surfaces, 0)
+        stage.runtime.set("effect", .bool(false))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(surfaces, 1)
+        XCTAssertNotEqual(stage.driver.pixels, ascii)
+        stage.runtime.set("effect", .bool(true))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(surfaces, 1)
+        XCTAssertEqual(stage.driver.pixels, ascii)
     }
 
     func testGlyphCellsFollowTheMeshAcrossTheOriginAndReuseTheHostMasks() throws {
@@ -205,9 +241,10 @@ final class SceneDriver3DTests: XCTestCase {
         Mesh(.box).size(2).position([x, 0, 0]).material(.glyphs("#ff0000", alphabet: "AA◇◇", weight: "heavy", scale: 4, grain: 0, fill: 0, ink: 1))
         """))
         var masks: [String] = []
-        stage.driver.setGlyphMask { scalar, weight, w, h in
+        stage.driver.glyphProvider = { scalar, w, h, style in
+            guard case let .surface(weight) = style else { XCTFail("Unexpected ASCII pass"); return nil }
             masks.append("\(scalar):\(weight)")
-            return self.glyphMask(scalar, weight, w, h)
+            return self.glyphMask(scalar, w, h, style)
         }
         XCTAssertTrue(stage.draw())
         XCTAssertEqual(masks, ["A:2", "◇:2"])
@@ -237,7 +274,7 @@ final class SceneDriver3DTests: XCTestCase {
         let back = "Mesh(.box).size(1.9).material(.unlit(\"#00ff00\"))"
         for pair in [[front, back], [back, front]] {
             let stage = try Stage(scene("Light(.ambient, intensity: 1.25); " + pair.joined(separator: "; ")))
-            stage.driver.setGlyphMask { _, _, w, h in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
+            stage.driver.glyphProvider = { _, w, h, _ in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
             XCTAssertTrue(stage.draw())
             XCTAssertEqual(stage.pixel(54, 55), red)
             XCTAssertEqual(stage.pixel(66, 55), SIMD4(0, 255, 0, 255))
@@ -257,7 +294,7 @@ final class SceneDriver3DTests: XCTestCase {
         Light(.ambient, intensity: 0)
         Model("sign").material(.glyphs("#ffffff", alphabet: "A", grain: 0, inkFloor: 0.5, alphabets: ["trim": "B"])).materialColors(["trim": "#ff0000"])
         """), resolver: { _ in asset })
-        stage.driver.setGlyphMask(glyphMask)
+        stage.driver.glyphProvider = glyphMask
         XCTAssertTrue(stage.draw())
         XCTAssertEqual(stage.pixel(37, 50), SIMD4(0, 0, 0, 255))
         XCTAssertEqual(stage.pixel(62, 50), SIMD4(128, 0, 0, 255))
@@ -267,7 +304,7 @@ final class SceneDriver3DTests: XCTestCase {
         let stage = try Stage("state stop = false\n" + scene("""
         Mesh(.box).size(2).material(.glyphs("#ff0000", alphabet: "AB", live: ["rate": 5, "motion": 0, "wind": 0]))
         """, "camera: .ortho(size: 4, position: [0, 0, 10]), paused: stop"))
-        stage.driver.setGlyphMask(glyphMask)
+        stage.driver.glyphProvider = glyphMask
         XCTAssertTrue(stage.draw())
         let still = stage.driver.pixels
         XCTAssertTrue(stage.driver.wantsClock)
@@ -284,7 +321,7 @@ final class SceneDriver3DTests: XCTestCase {
 
     func testUnusedAndOverflowGlyphMaterialsStayPlain() throws {
         let plain = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))
-        plain.driver.setGlyphMask { _, _, _, _ in XCTFail("A plain mesh needs no atlas"); return nil }
+        plain.driver.glyphProvider = { _, _, _, _ in XCTFail("A plain mesh needs no atlas"); return nil }
         XCTAssertTrue(plain.draw())
         XCTAssertEqual(plain.pixel(50, 50), red)
         let decoys = (0..<GlyphMaterial3D.maxPerScene).map { i in
@@ -293,7 +330,7 @@ final class SceneDriver3DTests: XCTestCase {
         let box = "Mesh(.box).material(.glyphs(\"#ff0000\", alphabet: \"A\", grain: 0, fill: 0))"
         for count in [decoys.count - 1, decoys.count] {
             let stage = try Stage(scene("Light(.ambient, intensity: 1.25); " + (decoys.prefix(count) + [box]).joined(separator: "\n")))
-            stage.driver.setGlyphMask(glyphMask)
+            stage.driver.glyphProvider = glyphMask
             XCTAssertTrue(stage.draw())
             XCTAssertEqual(stage.driver.scene.glyphTable.count, GlyphMaterial3D.maxPerScene)
             XCTAssertEqual(stage.pixel(50, 50), count == decoys.count ? red : SIMD4(0, 0, 0, 255))
@@ -318,7 +355,7 @@ final class SceneDriver3DTests: XCTestCase {
         if marked { Mesh(.box).material(.glyphs("#ff0000", alphabet: "A", live: true)) }
         else { Mesh(.box).material(.unlit("#ff0000")) }
         """))
-        stage.driver.setGlyphMask(glyphMask)
+        stage.driver.glyphProvider = glyphMask
         XCTAssertTrue(stage.draw())
         let marked = stage.driver.bufferBytes
         XCTAssertTrue(stage.driver.wantsClock)
