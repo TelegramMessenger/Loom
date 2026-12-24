@@ -133,7 +133,7 @@ final class Painter {
     var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
     var wall: () -> Double = { Date().timeIntervalSince1970 }
-    var fireTimers: [Element] = []
+    var fireTimerEvents: [(Element, Int32, FireTimerEvent)] = []
     let mediaPlayers = MediaPlayers()
 
     var followsPointer = false
@@ -218,7 +218,7 @@ final class Painter {
         }
         replays = reusesRows && isCalm && swells.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && !animations.lending
         startRows()
-        fireTimers.removeAll(keepingCapacity: true)
+        fireTimerEvents.removeAll(keepingCapacity: true)
         mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.place.bounds(bounds)
@@ -422,12 +422,11 @@ final class Painter {
 
     private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
         guard !elements.isEmpty else { return }
-        let outer = (goneForeground, drawsGone), held = (strips.count, fireTimers.count)
+        let outer = (goneForeground, drawsGone), scrolled = strips.count
         (goneForeground, drawsGone) = (host().flatMap(foreground), true)
         for e in elements { draw(e, look(e), canvas, visible) }
         (goneForeground, drawsGone) = outer
-        strips.removeSubrange(held.0...)
-        fireTimers.removeSubrange(held.1...)
+        strips.removeSubrange(scrolled...)
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
@@ -1158,7 +1157,7 @@ final class Painter {
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
-        case .fireTimer: fireTimer(e, c, bounds)
+        case .fireTimer: fireTimer(e, c, bounds, sendsEvents: !drawsGone)
         case .textField, .searchField: input(e, c, bounds)
         case .tokenField:
             tokens(e, c, bounds) { input(e, $0, bounds) }
