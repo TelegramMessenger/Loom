@@ -101,7 +101,7 @@ struct RasterFrame3D {
     var glyphs: RasterGlyphs3D?
 
     func glyphTriangle(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
-        glyphs?.triangle(vertices[a].glyph, vertices[b].glyph, vertices[c].glyph, surface)
+        glyphs?.triangle(vertices[a], vertices[b], vertices[c], surface)
     }
     var bands: [[UInt32]] = []
     var firstEmission = UInt32.max
@@ -439,8 +439,9 @@ final class RasterLane3D {
             if surface.texture >= 0 { base *= frame.textures[surface.texture].sample(uvA * share.x + uvB * share.y + uvC * share.z) }
             if let glyph {
                 let inverse: Float = sum > 0 ? 1 / sum : 0
-                let ink = glyph.sample(F3(share.x, share.y, share.z), F3(weightX.x, weightX.y, weightX.z) * inverse,
-                                       F3(weightY.x, weightY.y, weightY.z) * inverse, world: world, normal: normal, light: frame.light)
+                let dx = F3(weightX.x, weightX.y, weightX.z) * inverse, dy = F3(weightY.x, weightY.y, weightY.z) * inverse
+                if glyph.g.isWater { return RasterLane3D.bytes(glyph.water(base, world, dx, dy, frame.light)) }
+                let ink = glyph.sample(F3(share.x, share.y, share.z), dx, dy, world: world, normal: normal, light: frame.light)
                 return RasterLane3D.bytes(glyph.color(ink, frame.light, surface, base: base, occlusion: tint.w, world: world, normal: normal, turned: isTurned))
             }
             let lit = frame.light.color(surface, base: base, occlusion: tint.w, world: world, normal: isTurned ? -normal : normal)

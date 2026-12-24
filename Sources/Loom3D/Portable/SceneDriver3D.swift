@@ -149,8 +149,9 @@ public final class SceneDriver3D {
     }
 
     private var liveGlyphs: Bool {
-        guard scene.shimmering, glyphProvider != nil, !view.linear, asciiConfig == nil else { return false }
-        return scene.liveNodes.contains { node in
+        guard glyphProvider != nil, !view.linear, asciiConfig == nil else { return false }
+        if scene.hasWater, scene.nodes.contains(where: { $0.visible && $0.shown && $0.glyphIndex >= 0 && $0.glyph?.water == true }) { return true }
+        return scene.shimmering && scene.liveNodes.contains { node in
             guard node.visible, node.shown, let glyph = node.glyph, !glyph.water else { return false }
             return glyph.live.rate > 0 || glyph.variants.contains { $0.glyph.live.rate > 0 }
         }
