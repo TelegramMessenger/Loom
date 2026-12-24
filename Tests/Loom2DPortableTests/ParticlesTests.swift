@@ -186,17 +186,126 @@ final class ParticlesTests: XCTestCase {
         XCTAssertEqual(recycled.color, 0xFFFF0000)
     }
 
-    func testParticleGrowthReleasesEarlierSlotsOnNextStep() {
+    func testParticleGrowthPreservesEarlierSlotsAndHonorsTheLimit() {
         let particles = P2Particles(limit: 128)
         particles.spawn(64, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
         particles.spawn(1, colors: [0x0000FF], random: { 0.5 }) { _ in (70, 8, 3, 4) }
         XCTAssertEqual(particles.count, 65)
+        XCTAssertEqual(particles.capacity, 128)
+        XCTAssertEqual(particles.instance(0).color, 0xFF0000FF)
         XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
         particles.step(1 / 60, gravity: .zero, floor: nil)
-        XCTAssertEqual(particles.count, 1)
-        XCTAssertEqual(particles.instance(0).color, 0xFFFF0000)
+        XCTAssertEqual(particles.count, 65)
+        XCTAssertEqual(particles.instance(0).color, 0xFF0000FF)
+        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
         particles.spawn(127, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
+        XCTAssertEqual(particles.count, 128)
+        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
+        XCTAssertEqual(particles.instance(65).color, 0xFF0000FF)
         particles.step(1 / 60, gravity: .zero, floor: nil)
         XCTAssertEqual(particles.count, 128)
+        XCTAssertEqual(particles.instance(0).color, 0xFF0000FF)
+        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
+    }
+
+    func testGrowthPreservesLiveParticleStateAcrossRepeatedGrowth() {
+        let particles = P2Particles(limit: 300)
+        particles.spawn(64, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
+        XCTAssertEqual(particles.capacity, 64)
+        XCTAssertEqual(particles.life[0], 2.56, accuracy: 1e-5)
+        XCTAssertEqual(particles.maxLife[0], 2.56, accuracy: 1e-5)
+        XCTAssertEqual(particles.px[0], 0)
+        XCTAssertEqual(particles.py[0], 7)
+        XCTAssertEqual(particles.color[0], 0xFF0000FF)
+
+        particles.spawn(1, colors: [0x0000FF], random: { 0.5 }) { _ in (70, 8, 3, 4) }
+        XCTAssertEqual(particles.capacity, 128)
+        XCTAssertEqual(particles.count, 65)
+        let expectedAngle: Float = 0.1 * 2 * Float.pi
+        for i in 0..<64 {
+            XCTAssertEqual(particles.life[i], 2.56, accuracy: 1e-5)
+            XCTAssertEqual(particles.maxLife[i], 2.56, accuracy: 1e-5)
+            XCTAssertEqual(particles.px[i], Float(i))
+            XCTAssertEqual(particles.py[i], 7)
+            XCTAssertEqual(particles.vx[i], 1)
+            XCTAssertEqual(particles.vy[i], 2)
+            XCTAssertEqual(particles.angle[i], expectedAngle, accuracy: 1e-5)
+            XCTAssertEqual(particles.spin[i], -6.4, accuracy: 1e-5)
+            XCTAssertEqual(particles.phase[i], expectedAngle, accuracy: 1e-5)
+            XCTAssertEqual(particles.flipSpeed[i], 7, accuracy: 1e-5)
+            XCTAssertEqual(particles.halfW[i], 2.64, accuracy: 1e-5)
+            XCTAssertEqual(particles.halfH[i], 4.4, accuracy: 1e-5)
+            XCTAssertEqual(particles.color[i], 0xFF0000FF)
+            XCTAssertEqual(particles.shape[i], 0)
+        }
+        XCTAssertEqual(particles.life[64], 3.2, accuracy: 1e-5)
+        XCTAssertEqual(particles.maxLife[64], 3.2, accuracy: 1e-5)
+        XCTAssertEqual(particles.px[64], 70)
+        XCTAssertEqual(particles.py[64], 8)
+        XCTAssertEqual(particles.vx[64], 3)
+        XCTAssertEqual(particles.vy[64], 4)
+        XCTAssertEqual(particles.halfW[64], 2.1, accuracy: 1e-5)
+        XCTAssertEqual(particles.halfH[64], 6, accuracy: 1e-5)
+        XCTAssertEqual(particles.color[64], 0xFFFF0000)
+
+        let firstStep: Float = 0.1
+        particles.step(firstStep, gravity: .zero, floor: nil)
+        XCTAssertEqual(particles.count, 65)
+        XCTAssertEqual(particles.life[0], 2.56 - firstStep, accuracy: 1e-5)
+        XCTAssertEqual(particles.life[64], 3.2 - firstStep, accuracy: 1e-5)
+        let preservedLife = (0..<65).map { particles.life[$0] }
+        let preservedMaxLife = (0..<65).map { particles.maxLife[$0] }
+        let preservedPx = (0..<65).map { particles.px[$0] }
+        let preservedPy = (0..<65).map { particles.py[$0] }
+        let preservedVx = (0..<65).map { particles.vx[$0] }
+        let preservedVy = (0..<65).map { particles.vy[$0] }
+        let preservedAngle = (0..<65).map { particles.angle[$0] }
+        let preservedColor = (0..<65).map { particles.color[$0] }
+        let preservedShape = (0..<65).map { particles.shape[$0] }
+
+        particles.spawn(64, colors: [0x00FF00], random: { 0.25 }) { i in (100 + Float(i), 9, 5, 6) }
+        XCTAssertEqual(particles.capacity, 256)
+        XCTAssertEqual(particles.count, 129)
+        for i in 0..<65 {
+            XCTAssertEqual(particles.life[i], preservedLife[i])
+            XCTAssertEqual(particles.maxLife[i], preservedMaxLife[i])
+            XCTAssertEqual(particles.px[i], preservedPx[i])
+            XCTAssertEqual(particles.py[i], preservedPy[i])
+            XCTAssertEqual(particles.vx[i], preservedVx[i])
+            XCTAssertEqual(particles.vy[i], preservedVy[i])
+            XCTAssertEqual(particles.angle[i], preservedAngle[i])
+            XCTAssertEqual(particles.color[i], preservedColor[i])
+            XCTAssertEqual(particles.shape[i], preservedShape[i])
+        }
+        XCTAssertEqual(particles.px[65], 100)
+        XCTAssertEqual(particles.py[65], 9)
+        XCTAssertEqual(particles.color[65], 0xFF00FF00)
+        XCTAssertEqual(particles.life[65], 2.8, accuracy: 1e-5)
+
+        particles.step(firstStep, gravity: .zero, floor: nil)
+        XCTAssertEqual(particles.count, 129)
+        XCTAssertEqual(particles.life[0], preservedLife[0] - firstStep, accuracy: 1e-5)
+        XCTAssertEqual(particles.life[64], preservedLife[64] - firstStep, accuracy: 1e-5)
+        XCTAssertEqual(particles.life[65], 2.8 - firstStep, accuracy: 1e-5)
+    }
+
+    func testGrowthPreservesNormalExpiryAndSwapRemoval() {
+        let particles = P2Particles(limit: 128)
+        particles.spawn(64, colors: [0xFF0000], random: { 0 }) { i in (Float(i), 0, 0, 0) }
+        particles.spawn(1, colors: [0x0000FF], random: { 0.5 }) { _ in (64, 0, 0, 0) }
+        XCTAssertEqual(particles.capacity, 128)
+        XCTAssertEqual(particles.count, 65)
+        XCTAssertEqual(particles.life[0], 2.4, accuracy: 1e-5)
+        XCTAssertEqual(particles.life[64], 3.2, accuracy: 1e-5)
+
+        particles.step(2.0, gravity: .zero, floor: nil)
+        XCTAssertEqual(particles.count, 65)
+        XCTAssertEqual(particles.life[0], 0.4, accuracy: 1e-5)
+        XCTAssertEqual(particles.life[64], 1.2, accuracy: 1e-5)
+
+        particles.step(0.5, gravity: .zero, floor: nil)
+        XCTAssertEqual(particles.count, 1)
+        XCTAssertEqual(particles.instance(0).color, 0xFFFF0000)
+        XCTAssertEqual(particles.life[0], 0.7, accuracy: 1e-5)
     }
 }

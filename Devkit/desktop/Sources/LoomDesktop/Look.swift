@@ -70,6 +70,7 @@ final class Look {
     private var textChanges = false
     var changes: ShownContent?
     var children: SwappedChildren?
+    var first: FirstPicture?
     var digits: CodeDigits?
     var roll: TextRoll?
     var asked: CGSize?
