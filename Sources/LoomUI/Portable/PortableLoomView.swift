@@ -316,10 +316,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.cancelPendingAwaits()
         retired.delegate = nil
         surface = Self.surface(for: next, context: context, state: state, trust: trust)
+        surface.report(to: self)
         retired.replacement = runtime
         dropScrolling()
         adoptHostSettings()
-        surface.report(to: self)
         surface.inputCaptureHint = inputCaptureHint
         rebuildSlots()
         rebuildHostedLayers()

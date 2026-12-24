@@ -6,6 +6,7 @@ import LoomCore
 struct HostPicture {
     let id: UInt32
     var next: Double?
+    var scale = 1.0
 }
 
 final class Images {

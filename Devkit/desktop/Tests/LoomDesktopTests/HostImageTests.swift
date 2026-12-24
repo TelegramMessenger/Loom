@@ -26,11 +26,16 @@ final class HostImageTests: XCTestCase {
         super.tearDown()
     }
 
+    private static var nextFrame: ((Int) -> Bool)?
+
     private func capture() throws -> TestPNG.Picture {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        defer {
+            Self.nextFrame = nil
+            try? FileManager.default.removeItem(at: file)
+        }
         XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { frame($0, $1, $2, $3) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { HostImageTests.nextFrame?(Int($0)) ?? false }))
         return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
     }
 
@@ -48,8 +53,8 @@ final class HostImageTests: XCTestCase {
     }.fillWidth().fillHeight()
     """
 
-    private func show(_ theme: LoomTheme, _ images: LoomImageSource, in window: LoomViewWindow, x: CGFloat = 0) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(document), theme: theme, frame: CGRect(x: x, y: 0, width: 112, height: 48), images: images, trust: .app)
+    private func show(_ theme: LoomTheme, _ images: LoomImageSource?, in window: LoomViewWindow, x: CGFloat = 0, source: String? = nil) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source ?? document), theme: theme, frame: CGRect(x: x, y: 0, width: 112, height: 48), images: images, trust: .app)
         window.root.addSubview(view)
         return view
     }
@@ -59,9 +64,13 @@ final class HostImageTests: XCTestCase {
         XCTAssertEqual(view.element(id: "measure")?.frame.width, expression, line: line)
     }
 
-    func testHostedPicturesKeepTheirOwnSizeAndColorOverAPackedIcon() throws {
+    private func packedIcon() throws -> LoomIconSet {
         let vector = try LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M0 0h16v16H0z\"/></svg>").vector
-        let icons = LoomIconSet(table: try LoomVectorTable(bytes: LoomVectorTable.encode([("portrait", vector)])))
+        return LoomIconSet(table: try LoomVectorTable(bytes: LoomVectorTable.encode([("portrait", vector)])))
+    }
+
+    func testHostedPicturesKeepTheirOwnSizeAndColorOverAPackedIcon() throws {
+        let icons = try packedIcon()
         let red = try solid([20, 30, 220, 255]), green = try solid([20, 180, 30, 255])
         for dark in [false, true] {
             var theme = dark ? LoomTheme.dark : LoomTheme.light
@@ -122,12 +131,60 @@ final class HostImageTests: XCTestCase {
         check(view, width: 48, height: 24, expression: 48)
         draw(2)
         check(view, width: 24, height: 12, expression: 24)
+        let replacement = try LoomCompiler.compile(document.replacingOccurrences(of: "top: 36", with: "top: 34"))
+        view.structuralAnimation = 0.2
+        view.update(context: view.context, document: replacement)
+        XCTAssertEqual(view.surface.session.structuralAnimation, 0.2)
+        draw(2)
+        check(view, width: 24, height: 12, expression: 24)
         view.theme.imageScale = 3
         draw(2)
         check(view, width: 16, height: 8, expression: 16)
         view.theme.imageScale = nil
         draw(2)
         check(view, width: 24, height: 12, expression: 24)
+    }
+
+    func testAHeldPictureKeepsItsScaleAndColorAfterTheProviderLeaves() throws {
+        let window = LoomViewWindow(size: size)
+        try DesktopStage(window, title: "Held").show()
+        let images = LoomSnapshotImages()
+        images.set(try solid([20, 30, 220, 255]), for: "portrait")
+        var theme = LoomTheme.light
+        theme.icons = try packedIcon()
+        let source = #"Image("portrait").holdsFirst().contentMode("center").frame(width: 112, height: 48)"#
+        let view = try show(theme, images, in: window, source: source)
+        Self.nextFrame = { turn in
+            if turn == 0 { view.images = nil }
+            return turn == 0
+        }
+        let held = try capture()
+        XCTAssertTrue(held.rgb(112, 48) == (220, 30, 20))
+        XCTAssertTrue(held.rgb(72, 48) == (255, 255, 255))
+    }
+
+    func testRowsSwitchBetweenPendingAndThemePictures() throws {
+        let red = try solid([20, 30, 220, 255])
+        var theme = LoomTheme.light
+        theme.images = { $0 == "portrait" ? red : nil }
+        let source = """
+        VStack(spacing: 0) {
+            for i in range(2) key i {
+                HStack { Image("portrait").contentMode("stretch").frame(width: 112, height: 24) }
+            }
+        }.fillWidth().fillHeight()
+        """
+        for adding in [true, false] {
+            let window = LoomViewWindow(size: size)
+            try DesktopStage(window, title: "Rows").show()
+            let view = try show(theme, adding ? nil : Pending(), in: window, source: source)
+            Self.nextFrame = { turn in
+                if turn == 3 { view.images = adding ? Pending() : nil }
+                return turn < 6
+            }
+            let rows = try capture()
+            for y in [24, 72] { XCTAssertTrue(rows.rgb(112, y) == (adding ? (255, 255, 255) : (220, 30, 20))) }
+        }
     }
 }
 #endif

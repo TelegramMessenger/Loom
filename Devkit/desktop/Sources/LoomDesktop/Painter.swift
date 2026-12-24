@@ -1511,7 +1511,7 @@ final class Painter {
             if s.clip { return c.clipping(rect, radii) { image(e, face, $0, place, Radii(), blur: blur, first: first) } }
             return image(e, face, c, place, radii, blur: blur, first: first)
         }
-        let tint = face.tint ?? (images.takesInk(name) && !s.originalColors ? palette.ink(foreground(e), "accent") : nil)
+        let tint = face.tint ?? (first?.hasPicture != true && images.takesInk(name) && !s.originalColors ? palette.ink(foreground(e), "accent") : nil)
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
         let blur = blur ?? look(e).blur
         func symbol() -> Bool { drawsSystemSymbol(e, name, c, rect, radii, tint ?? palette.ink(foreground(e), "accent"), blur: blur) }
@@ -1692,14 +1692,15 @@ final class Painter {
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, first: FirstPicture.Request? = nil) -> Bool {
         let asked = restingSize ?? rect.size, flying = flights?.picture(named: name)
-        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture?.id, turn: turn) : nil
-        guard let id = held ?? picture?.id else {
-            if images.host != nil { recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked))) }
-            return images.hostHandles(name)
+        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture, turn: turn) : nil
+        guard let shown = held ?? picture else {
+            let pending = images.hostHandles(name)
+            if images.host != nil { recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked), isPending: pending)) }
+            return pending
         }
+        let id = shown.id
         recordPicture(id, hosted: (name, asked), isHeld: held != nil)
-        let pixelsPerPoint = flying == nil && images.hostHandles(name) ? max(1, scale) : 1
-        let size = CGSize(width: CGFloat(loom_image_width(id)) / pixelsPerPoint, height: CGFloat(loom_image_height(id)) / pixelsPerPoint)
+        let size = CGSize(width: Double(loom_image_width(id)) / shown.scale, height: Double(loom_image_height(id)) / shown.scale)
         if size.width > 0 { _ = c.image(id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
         if let next = picture?.next { expect(next) }
         return true
