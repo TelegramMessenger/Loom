@@ -1,13 +1,13 @@
 import LoomCore
 
 extension Codegen {
-    func closure(_ expression: ExprAST, in scope: Scope) -> (expression: ExprAST, scope: Scope)? {
+    static func closure(_ expression: ExprAST, in scope: Scope) -> (expression: ExprAST, scope: Scope)? {
         if case .lambda = expression { return (expression, scope) }
         guard case let .ident(name, _) = expression else { return nil }
         return closure(named: name, in: scope)
     }
 
-    func closure(named name: String, in scope: Scope) -> (expression: ExprAST, scope: Scope)? {
+    static func closure(named name: String, in scope: Scope) -> (expression: ExprAST, scope: Scope)? {
         guard let (body, caller) = scope.lookupParam(name) else { return nil }
         return closure(body, in: caller)
     }
@@ -24,7 +24,7 @@ extension Codegen {
         for (parameter, argument) in zip(function.params, args) {
             if let annotation = types.parameters[parameter] {
                 if annotation == .named("fn") {
-                    guard let closure = closure(argument, in: scope) else { throw error("\(parameter) expects a closure", loc) }
+                    guard let closure = Self.closure(argument, in: scope) else { throw error("\(parameter) expects a closure", loc) }
                     boundClosures[parameter] = (closure.expression, closure.scope)
                     continue
                 }

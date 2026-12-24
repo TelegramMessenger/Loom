@@ -14,7 +14,7 @@ enum PickerEmojiRaster {
 
         let (dx, dy) = trim
         return LoomBitmap.draw(width: width - 2 * dx, height: height - 2 * dy, space: space) { ctx in
-            let outset = TextLayer.outset
+            let outset = box.outset
             ctx.translateBy(x: outset.width * scale - CGFloat(dx), y: CGFloat(height - dy) - outset.height * scale)
             ctx.scaleBy(x: scale, y: -scale)
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)

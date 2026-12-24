@@ -16,6 +16,10 @@ final class FireTimerTests: XCTestCase {
         on restart() { deadline = 1030 }
         VStack { FireTimer(deadline: deadline, timeout: \(timeout), paused: paused\(arguments)).onChange { emit("timer", newValue) } }
         """
+        return try openDocument(source)
+    }
+
+    private func openDocument(_ source: String) throws -> (screen: Screen, timer: FireTimer) {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         screen.emitted = { [weak self] _, args in
             self?.events.append(contentsOf: args.map(\.text))
@@ -29,6 +33,81 @@ final class FireTimerTests: XCTestCase {
     private func frame(_ screen: Screen, at wall: Double) {
         self.wall = wall
         screen.frame(size, scale: 2, time: wall - 1000)
+    }
+
+    func testFireTimerWakesThroughPauseResumeAndTimeout() throws {
+        for sparksWhilePaused in [true, false] {
+            wall = 1000
+            events.removeAll()
+            let (screen, timer) = try open(", sparksWhilePaused: \(sparksWhilePaused)", deadline: "1020")
+            XCTAssertEqual(screen.runtime.trust, .app)
+            XCTAssertEqual(try XCTUnwrap(screen.runtime.root.firstTimer).style.markers.isTruthy, sparksWhilePaused)
+            XCTAssertEqual(try XCTUnwrap(screen.painter.wake), 0.2, accuracy: 0.000001)
+
+            frame(screen, at: 1002)
+            XCTAssertNotNil(screen.painter.wake)
+            _ = screen.runtime.handle("hold", [.bool(true)])
+            frame(screen, at: 1002)
+            let pausedParticles = timer.overlay?.particles
+            frame(screen, at: 1002.125)
+            XCTAssertEqual(timer.state.remaining(at: wall), 18)
+            XCTAssertTrue(events.isEmpty)
+            if sparksWhilePaused {
+                XCTAssertNotNil(pausedParticles)
+                XCTAssertTrue(try XCTUnwrap(timer.overlay).particles.contains { $0.birth == 2.125 })
+                XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+            } else {
+                XCTAssertNil(timer.overlay)
+                XCTAssertEqual(screen.painter.wake, 7.875)
+            }
+
+            _ = screen.runtime.handle("hold", [.bool(false)])
+            frame(screen, at: 1004)
+            XCTAssertEqual(timer.state.remaining(at: wall), 18)
+            XCTAssertNotNil(screen.painter.wake)
+            frame(screen, at: 1010)
+            XCTAssertEqual(timer.state.remaining(at: wall), 12)
+            XCTAssertEqual(events, ["half"])
+            frame(screen, at: 1021.5)
+            XCTAssertEqual(timer.state.remaining(at: wall), 0.5)
+            XCTAssertNotNil(screen.painter.wake)
+            XCTAssertEqual(events, ["half"])
+
+            for wall in [1022.0, 1023.0] {
+                frame(screen, at: wall)
+                XCTAssertEqual(timer.state.remaining(at: wall), 0)
+                XCTAssertEqual(events, ["half", "timeout"])
+                XCTAssertNil(timer.overlay)
+                XCTAssertNil(screen.painter.wake)
+                XCTAssertNil(screen.painter.paced)
+                XCTAssertNil(screen.clock.next)
+            }
+        }
+    }
+
+    func testLeavingTimerDoesNotConsumeEvents() throws {
+        let (screen, timer) = try openDocument("""
+        state visible = true
+        ZStack {
+            if visible {
+                VStack {
+                    FireTimer(deadline: 1020, timeout: 20, sparksWhilePaused: true)
+                        .onChange { emit("timer", newValue) }
+                }.transition("|fade/1/linear")
+            }
+        }.fillWidth().fillHeight()
+        """)
+        XCTAssertNotNil(timer.overlay)
+        screen.runtime.set("visible", .bool(false))
+        frame(screen, at: 1020)
+
+        XCTAssertFalse(screen.painter.transitions.isEmpty)
+        XCTAssertNil(screen.runtime.root.firstTimer)
+        XCTAssertNil(timer.overlay)
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertNotEqual(screen.painter.wake, 0)
+        var pending = timer.state
+        XCTAssertEqual(pending.events(at: wall, hasEvents: true), [.half, .timeout])
     }
 
     func testSendsHalfAndTimeoutOnce() throws {

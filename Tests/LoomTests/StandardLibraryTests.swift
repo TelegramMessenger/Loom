@@ -280,6 +280,16 @@ final class StandardLibraryTests: XCTestCase {
         }
     }
 
+    func testRelativeDatesCountEveryYearInBothDirections() throws {
+        guard #available(macOS 10.15, *) else { return }
+        for (locale, past, future) in [("en_US", "8,029 years ago", "in 8,029 years"), ("de_DE", "vor 8.029 Jahren", "in 8.029 Jahren")] {
+            let env = FixedEnvironment(locale: locale, timeZoneSeconds: 0)
+            XCTAssertEqual(try eval("relativeDate(0, 253402300799)", env: env), .string(past))
+            XCTAssertEqual(try eval("relativeDate(253402300799, 0)", env: env), .string(future))
+        }
+        XCTAssertEqual(try eval("relativeDate(-253402300799, 253402300799)", env: FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)), .string("14,711 years ago"))
+    }
+
     func testFileSizesThatRoundUpToAThousandUseTheNextUnit() throws {
         guard #available(macOS 10.15, *) else { return }
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)

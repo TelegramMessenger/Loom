@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -66,7 +67,62 @@ final class ImageSamplingTests: XCTestCase {
     }
 }
 
-@testable import CLoomHost
+final class DerivedImageLifetimeTests: XCTestCase {
+    private let original: [UInt8] = [0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 255, 0, 255]
+
+    private func read(_ id: UInt32, byteCount: Int) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: byteCount)
+        return loom_image_copy(id, &pixels, byteCount) ? pixels : nil
+    }
+
+    private func verifyCopies<Owner: AnyObject>(_ makeOwner: () -> Owner, byteCount: Int, picture: (Owner, UInt32) throws -> UInt32) throws {
+        let source = loom_image_create()
+        defer { loom_image_close(source) }
+        XCTAssertTrue(loom_image_show(source, 2, 2, original, original.count))
+
+        let survivingCopy: UInt32
+        do {
+            let survivor = makeOwner()
+            survivingCopy = try picture(survivor, source)
+            XCTAssertNotEqual(survivingCopy, source)
+            let survivingPixels = try XCTUnwrap(read(survivingCopy, byteCount: byteCount))
+
+            let releasedCopy: UInt32
+            do {
+                let owner = makeOwner()
+                releasedCopy = try picture(owner, source)
+                XCTAssertNotEqual(releasedCopy, source)
+                XCTAssertNotEqual(releasedCopy, survivingCopy)
+                XCTAssertEqual(try picture(owner, source), releasedCopy)
+                XCTAssertEqual(read(releasedCopy, byteCount: byteCount), survivingPixels)
+                withExtendedLifetime(owner) {}
+            }
+
+            XCTAssertNil(read(releasedCopy, byteCount: byteCount))
+            XCTAssertEqual(read(survivingCopy, byteCount: byteCount), survivingPixels)
+            XCTAssertEqual(try picture(survivor, source), survivingCopy)
+            withExtendedLifetime(survivor) {}
+        }
+        XCTAssertNil(read(survivingCopy, byteCount: byteCount))
+        XCTAssertEqual(read(source, byteCount: original.count), original)
+    }
+
+    func testGrayCopiesFollowTheirOwnersLifetime() throws {
+        try verifyCopies(GrayImages.init, byteCount: original.count) { try XCTUnwrap($0.picture($1)) }
+    }
+
+    func testNearestCopiesFollowTheirOwnersLifetime() throws {
+        try verifyCopies(SampledImages.init, byteCount: 7 * 5 * 4) {
+            $0.picture($1, .nearest, shown: CGSize(width: 7, height: 5))
+        }
+    }
+
+    func testTrilinearCopiesFollowTheirOwnersLifetime() throws {
+        try verifyCopies(SampledImages.init, byteCount: 4) {
+            $0.picture($1, .trilinear, shown: CGSize(width: 1, height: 1))
+        }
+    }
+}
 
 final class SampledImagesCacheTests: XCTestCase {
     private func picture(_ width: Int, _ height: Int) -> UInt32 {
@@ -77,6 +133,7 @@ final class SampledImagesCacheTests: XCTestCase {
     func testNearestKeepsAtMostTwoSizesPerImageAcrossFrames() {
         let samples = SampledImages()
         let id = picture(8, 8)
+        defer { loom_image_close(id) }
         XCTAssertGreaterThan(id, 0)
         var handles: [UInt32] = []
         for side in 9...40 {
@@ -88,8 +145,8 @@ final class SampledImagesCacheTests: XCTestCase {
             XCTAssertLessThanOrEqual(samples.keptNearestCount(of: id), 3)
             samples.beginFrame()
             XCTAssertLessThanOrEqual(samples.keptNearestCount(of: id), 2)
+            if handles.count > 2 { XCTAssertEqual(loom_image_width(handles[handles.count - 3]), 0) }
         }
-        for handle in handles.dropLast(2) { XCTAssertEqual(loom_image_width(handle), 0) }
         for handle in handles.suffix(2) { XCTAssertGreaterThan(loom_image_width(handle), 0) }
         samples.beginFrame()
         let again = samples.picture(id, .nearest, shown: CGSize(width: 40, height: 40))
@@ -99,6 +156,7 @@ final class SampledImagesCacheTests: XCTestCase {
     func testNearestSizesShownInOneFrameStayOpenUntilTheNextFrame() {
         let samples = SampledImages()
         let id = picture(8, 8)
+        defer { loom_image_close(id) }
         samples.beginFrame()
         let first = samples.picture(id, .nearest, shown: CGSize(width: 40, height: 40))
         samples.beginFrame()
@@ -120,6 +178,7 @@ final class SampledImagesCacheTests: XCTestCase {
     func testNearestImagesAreBoundedSeparately() {
         let samples = SampledImages()
         let a = picture(8, 8), b = picture(6, 6)
+        defer { loom_image_close(a); loom_image_close(b) }
         for side in 10...30 {
             samples.beginFrame()
             _ = samples.picture(a, .nearest, shown: CGSize(width: side, height: side))
@@ -130,13 +189,59 @@ final class SampledImagesCacheTests: XCTestCase {
         XCTAssertLessThanOrEqual(samples.keptNearestCount(of: b), 2)
         XCTAssertEqual(samples.keptNearestCount, samples.keptNearestCount(of: a) + samples.keptNearestCount(of: b))
     }
+
+    func testDiscardedSamplesStayOpenUntilTheNextFrame() {
+        let samples = SampledImages()
+        let source = picture(8, 8)
+        defer { loom_image_close(source) }
+        samples.beginFrame()
+        let nearest = samples.picture(source, .nearest, shown: CGSize(width: 13, height: 11))
+        let trilinear = samples.picture(source, .trilinear, shown: CGSize(width: 4, height: 4))
+        XCTAssertEqual(loom_image_width(nearest), 13)
+        XCTAssertEqual(loom_image_width(trilinear), 4)
+
+        samples.discard(source)
+        samples.discard(source)
+        XCTAssertEqual(samples.keptNearestCount(of: source), 0)
+        XCTAssertEqual(loom_image_width(nearest), 13)
+        XCTAssertEqual(loom_image_width(trilinear), 4)
+        samples.beginFrame()
+        XCTAssertEqual(loom_image_width(nearest), 0)
+        XCTAssertEqual(loom_image_width(trilinear), 0)
+        XCTAssertEqual(loom_image_width(source), 8)
+    }
+
+    func testPendingNearestEvictionClosesWhenTheCacheIsReleased() {
+        let source = picture(8, 8)
+        defer { loom_image_close(source) }
+        let first: UInt32
+        do {
+            let samples = SampledImages()
+            samples.beginFrame()
+            first = samples.picture(source, .nearest, shown: CGSize(width: 11, height: 11))
+            let second = samples.picture(source, .nearest, shown: CGSize(width: 13, height: 13))
+            samples.beginFrame()
+            let third = samples.picture(source, .nearest, shown: CGSize(width: 15, height: 15))
+            XCTAssertEqual(samples.keptNearestCount(of: source), 2)
+            XCTAssertEqual(loom_image_width(first), 11)
+            XCTAssertEqual(loom_image_width(second), 13)
+            XCTAssertEqual(loom_image_width(third), 15)
+            withExtendedLifetime(samples) {}
+        }
+        XCTAssertEqual(loom_image_width(first), 0)
+        XCTAssertEqual(loom_image_width(source), 8)
+    }
 }
 
 final class SampledLottieCacheTests: XCTestCase {
     func testClosingALottieSampleReleasesItAndKeepsTheOtherSamplesAndTheLottie() {
-        let json = [UInt8](#"""{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[]}"""#.utf8)
+        let json = [UInt8](#"{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[]}"#.utf8)
         let lottie = loom_image_load_lottie(json, json.count)
+        let other = loom_image_load_lottie(json, json.count)
+        defer { loom_image_close_lottie(lottie); loom_image_close_lottie(other) }
         XCTAssertNotEqual(lottie.id, 0)
+        XCTAssertNotEqual(other.id, 0)
+        XCTAssertNotEqual(lottie.id, other.id)
         let pixels = [UInt8](repeating: 255, count: 4 * 4 * 4)
         let samples = (0..<3).map { _ in loom_image_lottie_sample_made(lottie, pixels, pixels.count, 4) }
         XCTAssertFalse(samples.contains(0))
@@ -150,11 +255,19 @@ final class SampledLottieCacheTests: XCTestCase {
         XCTAssertEqual(loom_image_width(samples[1]), 4)
         XCTAssertEqual(loom_image_width(samples[2]), 4)
         XCTAssertTrue(loom_image_lottie_exists(lottie))
-        let reused = loom_image_lottie_sample_made(lottie, pixels, pixels.count, 4)
+        let reused = loom_image_lottie_sample_made(other, pixels, pixels.count, 4)
         XCTAssertEqual(reused, samples[0])
+        let otherSample = loom_image_lottie_sample_made(other, pixels, pixels.count, 4)
+        XCTAssertNotEqual(otherSample, reused)
+        loom_image_close_lottie(lottie)
         loom_image_close_lottie(lottie)
         XCTAssertFalse(loom_image_lottie_exists(lottie))
-        for sample in [samples[1], samples[2], reused] { XCTAssertEqual(loom_image_width(sample), 0) }
+        for sample in [samples[1], samples[2]] { XCTAssertEqual(loom_image_width(sample), 0) }
+        XCTAssertTrue(loom_image_lottie_exists(other))
+        for sample in [reused, otherSample] { XCTAssertEqual(loom_image_width(sample), 4) }
+        loom_image_close_lottie(other)
+        XCTAssertFalse(loom_image_lottie_exists(other))
+        for sample in [reused, otherSample] { XCTAssertEqual(loom_image_width(sample), 0) }
     }
 
     func testClosingAPictureMadeFromPixelsReleasesItOnce() {

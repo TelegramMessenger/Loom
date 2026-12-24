@@ -3,43 +3,6 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomLayoutPlans
 
-public protocol LoomSplitPane: AnyObject {
-    var splitPaneSlot: LoomSplitSlot { get }
-    var splitPaneIsLoaded: Bool { get }
-    var splitPaneInsets: NSEdgeInsets { get }
-    func splitPanePrepare(frame: NSRect)
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat)
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool)
-    func splitPaneWillAppear(_ animated: Bool)
-    func splitPaneDidAppear(_ animated: Bool)
-    func splitPaneWillDisappear(_ animated: Bool)
-    func splitPaneDidDisappear(_ animated: Bool)
-    func splitPaneSetOverlayMode(_ overlay: Bool)
-    func splitPaneDismissOverlay()
-}
-
-public extension LoomSplitPane {
-    var splitPaneIsLoaded: Bool { true }
-    var splitPaneInsets: NSEdgeInsets { NSEdgeInsets() }
-    func splitPanePrepare(frame: NSRect) {}
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) {}
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) {
-        splitPaneSetSlot(leading: leading, trailing: trailing)
-    }
-    func splitPaneWillAppear(_ animated: Bool) {}
-    func splitPaneDidAppear(_ animated: Bool) {}
-    func splitPaneWillDisappear(_ animated: Bool) {}
-    func splitPaneDidDisappear(_ animated: Bool) {}
-    func splitPaneSetOverlayMode(_ overlay: Bool) {}
-    func splitPaneDismissOverlay() {}
-}
-
-public protocol LoomSplitTrailingOwner: AnyObject {
-    var splitOwnerIsCovered: Bool { get }
-    var splitOwnerNavigationMinY: CGFloat { get }
-    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomView?
-}
-
 private final class LoomSplitSlotSource {
     weak var split: LoomSplit?
 }

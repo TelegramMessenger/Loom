@@ -62,7 +62,7 @@ final class SearchPredicateTests: XCTestCase {
 
         search(runtime, "cafe", expecting: [plain])
         search(runtime, "cafe\u{301}", expecting: [accented])
-        search(runtime, "alpha\r", expecting: "alpha\r\nomega".contains("alpha\r") ? [cr, crlf] : [cr])
+        search(runtime, "alpha\r", expecting: [cr])
         search(runtime, "alpha\r\n", expecting: [crlf])
     }
 
@@ -166,6 +166,25 @@ final class SearchPredicateTests: XCTestCase {
             }
         }
         XCTAssertEqual(tested, 2)
+    }
+
+    func testCachedFilterKeepsCharactersWhole() throws {
+        let document = try LoomCompiler.compile("""
+        state rows = []
+        state query = ""
+        VStack {
+            let hits = filter(rows, r => query == "" || contains(r.text, query))
+            Text(count(hits))
+        }
+        """)
+        let index = try XCTUnwrap(document.exprs.firstIndex { if case .each(.filter, _, _)? = $0.code.last { true } else { false } })
+        let rows = [row(1, "👨\u{200D}👩\u{200D}👧"), row(2, "👩 alone"), row(3, "x\u{200D}y"), row(4, "xy"), row(5, "a\r\nb"), row(6, "a\nb")]
+        var search = LoomSearch()
+        for (query, expected) in [("👩", [1]), ("x", [3]), ("\n", [5]), ("👩", [1])] {
+            var work = 0
+            let hits = search.eval(index, slots: [.list(rows), .string(query)], locals: .empty, program: document.exprs, work: &work)
+            XCTAssertEqual(hits, .list(expected.map { rows[$0] }), query.debugDescription)
+        }
     }
 
     func testCachedByteMissesAcrossQueriesAndSourceChanges() throws {

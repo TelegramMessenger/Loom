@@ -1,0 +1,242 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCompiler
+import LoomCore
+@testable import LoomNavigation
+@testable import LoomUI
+import XCTest
+
+final class NavigationHostTests: XCTestCase {
+    private final class Screen: LoomScreenHost {
+        let document: LoomView
+        var events: [String] = []
+
+        init(_ name: String, _ source: String) throws {
+            document = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, rendersInitially: false)
+            super.init()
+            barTitle = name
+        }
+
+        override func defaultInitializer() -> LoomPlatformView {
+            document.frame = _frameRect
+            return document
+        }
+
+        override var enableBack: Bool { true }
+        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); events.append("willAppear") }
+        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); events.append("didAppear") }
+        override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); events.append("willDisappear") }
+        override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); events.append("didDisappear") }
+    }
+
+    private static let bar = """
+    state bar = nil
+    state center = 0
+    state trailing = 0
+    state trailingWidth = 0
+    state blurEnabled = false
+    state barLeading = 0
+    HStack { Rect().frame(width: 40, height: 40).onTap { emit("navigationBack") }.id("back") }.frame(height: 50)
+    """
+    private static let list = """
+    state picked = ""
+    on closed(name) { picked = name }
+    VStack(spacing: 0) {
+        Rect().frame(width: 200, height: 44).onTap { emit("open", "first") }.id("first")
+        Media("slot").frame(width: 80, height: 30).id("slot")
+    }
+    """
+    private static let detail = "VStack { Rect().frame(width: 200, height: 60).id(\"body\") }"
+
+    private static var clock = max(LoomHostClock.now, LoomHostMotion.latest)
+    private let window = LoomViewWindow(size: CGSize(width: 400, height: 600))
+    private var navigation: LoomNavigationHost!
+    private var root: Screen!
+
+    override func setUpWithError() throws {
+        let bar = try LoomCompiler.compile(Self.bar)
+        NavigationBarStyle.skinned = { _, _ in bar }
+        Self.clock = max(Self.clock, LoomHostMotion.latest)
+        LoomHostMotion.now = { Self.clock }
+        root = try Screen("Chats", Self.list)
+        navigation = LoomNavigationHost(root, window)
+        navigation._frameRect = window.root.bounds
+        window.root.addSubview(navigation.view)
+        navigation.viewDidAppear(false)
+        settle()
+    }
+
+    override func tearDown() {
+        wait(60)
+        NavigationBarStyle.skinned = nil
+        LoomHostMotion.now = { LoomHostClock.now }
+        super.tearDown()
+    }
+
+    private func wait(_ seconds: Double) {
+        Self.clock += seconds
+        LoomHostMotion.advance(to: Self.clock)
+    }
+
+    private func settle() {
+        let done = expectation(description: "main queue")
+        DispatchQueue.main.async { done.fulfill() }
+        wait(for: [done], timeout: 5)
+        wait(2)
+    }
+
+    private func center(of id: String, in view: LoomView) throws -> CGPoint {
+        let rect = view.rect(of: try XCTUnwrap(view.element(id: id)))
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    private func open(_ name: String) throws -> Screen {
+        let screen = try Screen(name, Self.detail)
+        screen.didSetReady = true
+        navigation.push(screen)
+        return screen
+    }
+
+    func testTheRootFillsTheWindowUnderItsBar() throws {
+        XCTAssertTrue(root.view.window === window)
+        XCTAssertEqual(root.view.frame.width, 400)
+        XCTAssertEqual(root.view.frame.height, 600)
+        XCTAssertEqual(root.events, ["willAppear", "didAppear"])
+        let bar = try XCTUnwrap(root.navigationBarSurface)
+        XCTAssertEqual(bar.frame.height, root.barHeight)
+        guard case let .record(content)? = bar.runtime.value(of: "bar") else { return XCTFail("no bar content") }
+        XCTAssertEqual(content["title"]?.asString, "Chats")
+    }
+
+    func testAPushedScreenSlidesInAndItsBarGoesBack() throws {
+        root.document.onEmit = { [unowned self] name, arguments in
+            if name == "open" { _ = try? open(arguments.first?.asString ?? "") }
+        }
+        let point = root.document.convert(try center(of: "first", in: root.document), to: nil)
+        let hit = try XCTUnwrap(window.root.hitTest(point) as? LoomView)
+        XCTAssertTrue(hit === root.document)
+        XCTAssertTrue(hit.click(at: hit.convert(point, from: nil)))
+        let next = try XCTUnwrap(navigation.controller as? Screen)
+        XCTAssertEqual(next.barTitle, "first")
+        XCTAssertEqual(navigation.stack.count, 2)
+        wait(0.05)
+        let page = try XCTUnwrap(next.page?.view)
+        XCTAssertGreaterThan(page.shownFrame.minX, 0)
+        XCTAssertLessThan(page.shownFrame.minX, 400)
+        settle()
+        XCTAssertEqual(page.shownFrame.minX, 0)
+        XCTAssertEqual(next.events, ["willAppear", "didAppear"])
+        XCTAssertEqual(root.events.suffix(2), ["willDisappear", "didDisappear"])
+        XCTAssertNil(root.view.window)
+
+        let bar = try XCTUnwrap(next.navigationBarSurface), center = try center(of: "back", in: bar)
+        let target = try XCTUnwrap(window.root.hitTest(bar.convert(center, to: nil)) as? LoomView)
+        XCTAssertTrue(target === bar)
+        XCTAssertTrue(bar.click(at: center))
+        XCTAssertTrue(navigation.controller === root)
+        settle()
+        XCTAssertEqual(navigation.stack.count, 1)
+        XCTAssertNil(next.view.window)
+        XCTAssertTrue(root.view.window === window)
+        XCTAssertEqual(next.events.suffix(2), ["willDisappear", "didDisappear"])
+    }
+
+    private final class Input: LoomInputEvent {
+        var eventKind = LoomEventKind.scroll
+        weak var eventWindow: LoomHostWindow?
+        var eventPhase: LoomEventPhase = []
+        var eventMomentum: LoomEventPhase = []
+        var eventModifiers: LoomModifierFlags = []
+        var rawScrollDelta: (x: Double, y: Double, count: Int) = (0, 0, 0)
+        var timestamp: TimeInterval = 0
+        var locationInWindow = CGPoint(x: 200, y: 300)
+        var eventNumber = 0, clickCount = 0
+        var deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
+        var hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
+        var magnification: CGFloat = 0, rotation: Float = 0
+        var keyCode: UInt16 = 0
+        var isARepeat = false
+        var characters: String?, charactersIgnoringModifiers: String?
+    }
+
+    private func swipe(_ steps: [CGFloat]) {
+        func send(_ phase: LoomEventPhase, _ delta: CGFloat) {
+            let event = Input()
+            (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, Self.clock)
+            _ = window.router.send(event)
+            wait(0.02)
+        }
+        send(.began, steps[0])
+        for step in steps { send(.changed, step) }
+        wait(0.2)
+        send(.ended, 0)
+    }
+
+    func testASwipeAcrossThePageGoesBack() throws {
+        let next = try open("swiped")
+        settle()
+        swipe([10, 100, 120])
+        XCTAssertTrue(navigation.controller === root)
+        settle()
+        XCTAssertNil(next.view.window)
+        XCTAssertEqual(navigation.stack.count, 1)
+    }
+
+    func testAShortSwipeReturnsToThePage() throws {
+        let next = try open("swiped")
+        settle()
+        swipe([10, 20, 20])
+        settle()
+        XCTAssertTrue(navigation.controller === next)
+        XCTAssertEqual(next.page?.view.shownFrame.minX, 0)
+        XCTAssertNil(root.view.window)
+        XCTAssertFalse(navigation.isLocked)
+    }
+
+    func testEscapeGoesBackOnlyInTheKeyWindow() throws {
+        _ = try open("keys")
+        settle()
+        let event = Input()
+        (event.eventKind, event.keyCode) = (.keyDown, 53)
+        window.isKeyWindow = false
+        XCTAssertFalse(window.router.send(event))
+        window.isKeyWindow = true
+        XCTAssertTrue(window.router.send(event))
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    func testAResizedWindowLaysOutTheVisiblePage() throws {
+        let next = try open("wide")
+        settle()
+        navigation.view.frame = CGRect(x: 0, y: 0, width: 700, height: 500)
+        XCTAssertEqual(next.view.frame.size, CGSize(width: 700, height: 500))
+        XCTAssertEqual(next.document.runtime.root.frame.width, 700)
+    }
+
+    func testAScreenThatIsNotReadyWaits() throws {
+        let screen = try Screen("slow", Self.detail)
+        navigation.push(screen)
+        XCTAssertTrue(navigation.controller === root)
+        screen.readyOnce()
+        XCTAssertTrue(navigation.controller === screen)
+    }
+
+    func testANativeSlotHoldsAHostViewWhereItsElementIs() {
+        let hosted = LoomHostView()
+        root.document.media = { element, _ in element.style.image == "slot" ? LoomViewSlot(hosted) : nil }
+        XCTAssertTrue(hosted.superview === root.document)
+        XCTAssertEqual(hosted.frame, root.document.element(id: "slot").map { root.document.rect(of: $0) })
+        XCTAssertTrue(hosted.window === window)
+        root.document.media = nil
+        XCTAssertNil(hosted.superview)
+    }
+
+    func testStateSurvivesADocumentUpdate() throws {
+        root.document.publish("picked", .string("kept"))
+        let next = try LoomCompiler.compile("state picked = \"\"\nVStack { Rect().frame(width: 10, height: 10).id(\"new\") }")
+        root.document.update(context: root.document.context, document: next)
+        XCTAssertEqual(root.document.runtime.value(of: "picked")?.asString, "kept")
+        XCTAssertNotNil(root.document.element(id: "new"))
+    }
+}
+#endif

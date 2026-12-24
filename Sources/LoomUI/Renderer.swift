@@ -82,7 +82,7 @@ final class Renderer {
     let liveHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
     var glassFactory: LoomGlassFactory?
     var glassGroupFactory: LoomGlassGroupFactory?
-    var glassTierPool: [LoomGlassTier] = []
+    let glassTierPool = LoomGlassTierPool<LoomGlassTier>()
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
@@ -366,6 +366,7 @@ final class Renderer {
 
     func addPlayingHost(_ l: LoomLayer) {
         guard l.playingHostIndex == nil else { return }
+        l.hostedGeneration = -1
         l.playingHostIndex = playingHosts.count
         playingHosts.append(l)
     }
@@ -690,6 +691,7 @@ final class Renderer {
     }
 
     private func recycle(_ l: LoomLayer) {
+        l.retirements += 1
         l.themeBits = []
         if pausedLayers.count > 0 { unpause(within: l) }
         if !viewportImages.isEmpty, takeViewportImage(ObjectIdentifier(l)) != nil { Renderer.resetViewport(l) }
@@ -724,10 +726,10 @@ final class Renderer {
         default:
             break
         }
-        if l.keyframes != nil, l.mask is LoomRevealMask { l.mask = nil }
+        if l.hasKeyframes, l.mask is LoomRevealMask { l.mask = nil }
         if l.sampledTrack != nil { sampled.cancel(l) }
-        l.keyframes = nil
-        l.curve = nil
+        if l.hasKeyframes { l.keyframes = nil }
+        if l.hasCurve { l.curve = nil }
         if l.isHidden { l.isHidden = false; LoomLayer.geometryGeneration &+= 1 }
         if l.hostedKey != nil { unhost(l) }
         if let h = l.surface?.hostedGlass {
@@ -989,7 +991,10 @@ final class Renderer {
     }
 
     static func hasExit(_ e: Element) -> Bool {
-        if LoomTransition(e.style.transition).hasExit { return true }
+        if e.hasExtendedStyle {
+            let transition = e.style.transition
+            if !transition.isEmpty, LoomTransition(transition).hasExit { return true }
+        }
         if let l = e.renderObject as? LoomLayer, l.superlayer != nil { return false }
         return e.children.contains(where: hasExit)
     }
@@ -1045,20 +1050,56 @@ final class Renderer {
 
     private typealias RetiringMasks = [(owner: LoomLayer, mask: LoomSlicedImageMask)]
 
-    private func finishRetirementInFrame(_ layer: LoomLayer, masks: RetiringMasks) {
-        let finish = { self.finishRetirement(layer, masks: masks) }
-        if !LoomFrameCommit.inNextFrame(finish) { finish() }
+    private func finishRetirementInFrame(_ layer: LoomLayer, masks: RetiringMasks) -> () -> Void {
+        let retirement = layer.retirements
+        let finish = {
+            guard layer.retirements == retirement else { return }
+            self.finishRetirement(layer, masks: masks)
+        }
+        return { if !LoomFrameCommit.inNextFrame(finish) { finish() } }
     }
 
     private func finishRetirement(_ layer: LoomLayer, masks: RetiringMasks) {
         let hosts = retiringHosts.removeValue(forKey: ObjectIdentifier(layer)) ?? []
         guard layer.owner == nil else { return }
         ImageLayer.endRequests(under: layer)
+        if masks.isEmpty, hosts.isEmpty, reclaims(layer) {
+            reclaim(layer)
+            return
+        }
         layer.removeFromSuperlayer()
         for (owner, mask) in masks where owner.owner == nil && owner.slicedImageMask === mask {
             owner.mask = nil
         }
         for host in hosts { stopHosted(host) }
+    }
+
+    private func leavesUnseen(_ e: Element) -> Bool {
+        guard animation > 0, matched.isEmpty else { return false }
+        guard let l = e.renderObject as? LoomLayer else { return !e.children.isEmpty && e.children.allSatisfy(leavesUnseen) }
+        guard let content = l.superlayer, let scroll = content.superlayer as? ScrollLayer, scroll.content === content, let owner = scroll.owner else { return false }
+        let shown = LoomUnseenMotion.shown(from: scroll.presentedRect(offset: scroll.lastOffset, size: scroll.bounds.size),
+                                           at: owner.scrollOffset, size: owner.frame.size, ahead: scroll.glideAhead(at: owner.scrollOffset.y))
+        return Renderer.staysUnseen(l, reaching: l.frame, in: shown, running: l.animationKeys())
+    }
+
+    private static func staysUnseen(_ l: CALayer, reaching reach: CGRect, in shown: CGRect, running keys: [String]?) -> Bool {
+        LoomUnseenMotion.staysOutside(shown, reaching: reach, running: keys, now: { l.presentation()?.frame })
+    }
+
+    private func startsOrStaysBare(_ e: Element) -> Bool {
+        !e.style.transition.isEmpty && (e.renderObject == nil || e.renderObject is FlatLayer) && Flattener.isBareTextBox(e, theme: theme)
+    }
+
+    private func reclaims(_ l: CALayer) -> Bool {
+        guard let l = l as? LoomLayer, type(of: l) == LoomLayer.self || type(of: l) == TextLayer.self || type(of: l) == FlatLayer.self,
+              l.surface == nil, l.shader == nil, l.keyframes == nil, !l.modelHasMask, l.hosted == nil, !l.hasFilters, l.themeSlot < 0 else { return false }
+        return l.sublayers?.allSatisfy(reclaims) ?? true
+    }
+
+    private func reclaim(_ l: LoomLayer) {
+        for sub in l.sublayers ?? [] { (sub as? LoomLayer).map(reclaim) }
+        recycle(l)
     }
 
     private func exit(_ l: LoomLayer, side: LoomTransition.Side, owner: Element, masks: RetiringMasks) {
@@ -1075,7 +1116,7 @@ final class Renderer {
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
             CATransaction.begin()
-            CATransaction.setCompletionBlock { self.finishRetirementInFrame(l, masks: masks) }
+            CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
             l.add(move, forKey: slide.fade ? "retireSlide" : "retire")
             if slide.fade {
                 l.add(Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)), forKey: "retire")
@@ -1089,7 +1130,7 @@ final class Renderer {
         let shown = l.presentation() ?? l
         let o = soft ? LoomNativeMotion.softFade(from: shown.opacity, to: 0) : Renderer.sideOpacity(from: shown.opacity, to: 0, curve: side.curve, duration: duration, timing: timing)
         CATransaction.begin()
-        CATransaction.setCompletionBlock { self.finishRetirementInFrame(l, masks: masks) }
+        CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
         l.add(o, forKey: "retire")
         let name = side.name
         if name == "softShrink" || name == "nativeSoftShrink" {
@@ -1364,7 +1405,7 @@ final class Renderer {
                 if quietAppears { l.zPosition = -1 }
                 fade = linear
             }
-            CATransaction.setCompletionBlock { self.finishRetirementInFrame(l, masks: masks) }
+            CATransaction.setCompletionBlock(finishRetirementInFrame(l, masks: masks))
             l.add(fade, forKey: "retire")
             l.animating = false
             l.opacity = 0
@@ -1373,6 +1414,8 @@ final class Renderer {
     }
 
     var scrollPath: [Element] = []
+    private var entersUnseen = false
+    private var entrances = LoomSharedEntrances()
     private(set) static var glassMotionRecording: (layer: ObjectIdentifier, clock: () -> CFTimeInterval)?
     var glassMotionPassStart: CFTimeInterval?
     var pendingBlendingGlass: [(layer: LoomLayer, slot: LoomHostedGlassSlot, spec: LoomGlassSpec)] = []
@@ -1568,7 +1611,7 @@ final class Renderer {
                 }
                 detach(e)
             } else {
-                (animation > 0 || e.style.ownFade != nil || Renderer.hasExit(e)) && allowsTransitions ? retire(e) : detach(e)
+                (animation > 0 || e.style.ownFade != nil || Renderer.hasExit(e)) && allowsTransitions && !leavesUnseen(e) ? retire(e) : detach(e)
             }
         }
         TextRasterizer.shared.beginSync()
@@ -1964,19 +2007,22 @@ final class Renderer {
 
     func addImplicit(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize) {
         let curve = structuralCurve
-        if from != to { l.add(curve.animation(keyPath: "position", from: NSValue(point: from)), forKey: "position") }
-        if oldSize != newSize { l.add(curve.animation(keyPath: "bounds", from: NSValue(rect: CGRect(origin: .zero, size: oldSize))), forKey: "bounds") }
+        if from != to { l.add(LoomSharedMove.position.animation(from: NSValue(point: from), curve: curve), forKey: "position") }
+        if oldSize != newSize { l.add(LoomSharedMove.bounds.animation(from: NSValue(rect: CGRect(origin: .zero, size: oldSize)), curve: curve), forKey: "bounds") }
     }
 
     static func convertImplicit(_ l: LoomLayer) {
-        guard let keys = l.animationKeys(), keys.contains("position") || keys.contains("bounds") else { return }
-        let now = l.convertTime(CACurrentMediaTime(), from: nil)
-        for k in ["position", "bounds"] where keys.contains(k) {
-            guard let a = l.animation(forKey: k) as? CABasicAnimation, !a.isAdditive, a.toValue == nil else { continue }
+        convertImplicit(l, "position")
+        convertImplicit(l, "bounds")
+    }
+
+    private static func convertImplicit(_ l: LoomLayer, _ k: String) {
+        if let a = l.animation(forKey: k) as? CABasicAnimation, !a.isAdditive, a.toValue == nil {
+            let now = l.convertTime(CACurrentMediaTime(), from: nil)
             let elapsed = LoomResidualMotion.elapsed(since: a.beginTime, now: now)
             let rest = LoomResidualRest(progress: LoomResidualCurve.progress(a, elapsed: elapsed), duration: a.duration, speed: a.speed, elapsed: elapsed)
             l.removeAnimation(forKey: k)
-            guard let rest else { continue }
+            guard let rest else { return }
             let left = rest.left, curve = rest.curve
             if k == "position", let from = (a.fromValue as? NSValue)?.pointValue {
                 let d = CGPoint(x: (from.x - l.position.x) * left, y: (from.y - l.position.y) * left)
@@ -2078,8 +2124,9 @@ final class Renderer {
             walkLifted(e, into: liftHost, forced: forced, revisit: revisit)
             return
         }
+        let extended = e.hasExtendedStyle
         if activePresentation == nil,
-           e.style.belowNatives || e.style.aboveNatives || (!lowered.isEmpty && lowered[ObjectIdentifier(e)] != nil)
+           (extended && (e.style.belowNatives || e.style.aboveNatives)) || (!lowered.isEmpty && lowered[ObjectIdentifier(e)] != nil)
             || (routesRaised && (raised[ObjectIdentifier(e)] != nil || scrollRaised[ObjectIdentifier(e)] != nil || overMedia[ObjectIdentifier(e)]?.element === e)),
            routeRaised(e, host: host, offset: offset, forced: forced, visible: visible, revisit: revisit, shallow: shallow) { return }
         if e.style.hidden {
@@ -2217,6 +2264,9 @@ final class Renderer {
                 }
             }
         }
+        let unseen = candidate && animation > 0 && !e.rendered && !entersUnseen && e.isLazyGridCell && visible.map { !e.frame.intersects($0) } == true
+        if unseen { entersUnseen = true }
+        defer { if unseen { entersUnseen = false } }
         guard forced || e.touched || revisit else { return }
         if !forced && !revisit && e.dirty.rawValue == 0, passesThrough(e, host: host) {
             counters.walked &+= 1
@@ -2233,7 +2283,7 @@ final class Renderer {
                 i += 1
             }
             insideRow = savedInsideRow
-            if e.style.mask == LoomRasterSpace.group, let group = l as? LoomLayer { applyGroup(e, group) }
+            if extended, e.style.mask == LoomRasterSpace.group, let group = l as? LoomLayer { applyGroup(e, group) }
             e.touched = false
             e.walkStatic = !candidate && rests(e)
             return
@@ -2246,7 +2296,7 @@ final class Renderer {
         counters.walked &+= 1
         e.walkStatic = false
         let layoutFrame = e.frame.offsetBy(dx: offset.x, dy: offset.y)
-        let preservesFractionalFrame = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
+        let preservesFractionalFrame = (extended && fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
         var frame = preservesFractionalFrame && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)
         if !preservesFractionalFrame, layoutFrame.origin == .zero, e.style.maxWidth == .infinity, e.style.maxHeight == .infinity,
            let tile = (host as? LoomLayer)?.owner, tile.frame.size == layoutFrame.size, tile.isLazyGridCell {
@@ -2262,13 +2312,15 @@ final class Renderer {
             swap(&layers, &shiftedLayers)
         }
         if candidate, animation > 0, let v = visible, let l = e.renderObject as? CALayer, l.superlayer === host {
-            still = !Renderer.moving(l) && !l.frame.offsetBy(dx: 0, dy: shift).union(frame).intersects(v.offsetBy(dx: offset.x, dy: offset.y))
+            still = Renderer.staysUnseen(l, reaching: l.frame.offsetBy(dx: 0, dy: shift).union(frame), in: v.offsetBy(dx: offset.x, dy: offset.y),
+                                         running: Renderer.moving(l) ? l.animationKeys() : nil)
+            if still, Renderer.moving(l) { for key in LoomUnseenMotion.moves { l.removeAnimation(forKey: key) } }
         }
         if !preservesFractionalFrame && flattenRows && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && !isSourceImage(e) && Flattener.isFlattenable(e) {
             renderFlat(e, host: host, frame: frame, still: still, shift: shift)
             return
         }
-        if !preservesFractionalFrame && flattenDrawnBoxes && Flattener.isDrawnTextBox(e) {
+        if !preservesFractionalFrame && flattenDrawnBoxes && (Flattener.isDrawnTextBox(e) || startsOrStaysBare(e)) {
             renderFlat(e, host: host, frame: frame, still: still, cached: true, shift: shift)
             return
         }
@@ -2292,7 +2344,9 @@ final class Renderer {
             var layer = e.renderObject as? LoomLayer
             let created = layer == nil
             if layer == nil || !LoomLayerRedirects.isClass(layer!, layerClass(e)) {
+                var painted: LoomPaintedCell?
                 if let old = layer {
+                    if animation > 0, old is FlatLayer, old.superlayer === host, Flattener.entersAsBareText(e) { painted = LoomPaintedCell(old) }
                     recycle(old)
                     liveLayers -= 1
                     if old is FlatLayer {
@@ -2314,6 +2368,10 @@ final class Renderer {
                 e.renderObject = l
                 liveLayers += 1
                 layer = l
+                if let painted {
+                    attach(l, e, to: host)
+                    painted.place(l, radius: e.style.cornerRadius)
+                }
             }
             let l = layer!
             let s = e.style
@@ -2321,7 +2379,7 @@ final class Renderer {
                 t.placedOffset = offset
                 t.placedAlone = !rowLevel && !walkingLifted && !walkingPin && !pinning && activePresentation == nil && (visible == nil || (!cull && !LoomCulling.isCandidate(e)))
             }
-            let flip = s.contentTransition == "flipOrFade" && l.superlayer !== host ? LoomCardFlip.running(on: l) : nil
+            let flip = extended && s.contentTransition == "flipOrFade" && l.superlayer !== host ? LoomCardFlip.running(on: l) : nil
             let keepsFlip = flip?.containsHost(in: host, frame: frame) == true
             if !keepsFlip { flip?.finish() }
             let moved = keepsFlip || l.superlayer === host
@@ -2345,11 +2403,17 @@ final class Renderer {
             let move = LoomLayoutMove.next(structural: structural, compensates: compensates, slides: slide, isRow: rowLevel && !animatesEverything, shift: shift, contentMoves: contentMoving,
                                            isFree: !walkingPin && l.modelZPosition == 0, isMoving: Renderer.moving(l))
             if move == .implicit { l.mayMove = true } else if !animate && l.mayMove { Renderer.convertImplicit(l) }
-            l.curve = animate ? (s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(s.animation, limits.duration), delay: 0)) : (move == .curve ? structuralCurve : nil)
+            if animate {
+                l.curve = s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(s.animation, limits.duration), delay: 0)
+            } else if move == .curve {
+                l.curve = structuralCurve
+            } else if l.hasCurve {
+                l.curve = nil
+            }
             l.geometryOnly = structural && !animatesEverything
             LoomLayer.actionShift = animate && moved ? shift : 0
-            let recolor = !created && !tracking && !suppressesLayoutAnimations ? s.colorCurve : nil
-            l.colorCurve = recolor
+            let recolor = extended && !created && !tracking && !suppressesLayoutAnimations && s.hasColorCurve ? s.colorCurve : nil
+            if recolor != nil || l.hasColorCurve { l.colorCurve = recolor }
             l.animating = animate || move == .curve || recolor != nil
             let steps = animate && l.modelOpacity == 0 && e.style.opacity > 0 && e.style.animationAppear == "pixelSteps"
             if l.pixelSteps != steps { l.pixelSteps = steps }
@@ -2374,7 +2438,7 @@ final class Renderer {
             let oldVisualRoot = grouped || (zoomCandidate && !still) ? visualFrameInRoot(l) : nil
             let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(l, oldVisual: $0, newSize: box.size) } == true
             let settleGeometry = grouped || zooming || (zoomCandidate && still)
-            let recordsGlassMotion = l.curve != nil && !move.movesRow && blendingGlassGroupCount > 0
+            let recordsGlassMotion = l.hasCurve && !move.movesRow && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
             if sizeChanged {
@@ -2408,11 +2472,11 @@ final class Renderer {
             if recordsGlassMotion { Renderer.glassMotionRecording = previousGlassMotionRecording }
             LoomLayer.actionShift = 0
             l.animatesFromModel = false
-            let revealBox = l.keyframes?.values["reveal"] != nil ? (l as? TextLayer)?.box : nil
+            let revealBox = l.hasKeyframes && l.keyframes?.values["reveal"] != nil ? (l as? TextLayer)?.box : nil
             let hadShader = l.shader != nil
             if created || sizeChanged || (forced && !shallow) || !e.dirty.isSubset(of: Dirty.unpainted) {
                 glassVisible = visible
-                let animatesShape = l.shader == nil && (movesRow || l.curve != nil && !zooming && !grouped)
+                let animatesShape = l.shader == nil && (movesRow || l.hasCurve && !zooming && !grouped)
                 if animatesShape { shapeCurve = movesRow ? structuralCurve : l.curve }
                 paint(e, l)
                 if animatesShape { shapeCurve = nil }
@@ -2426,7 +2490,7 @@ final class Renderer {
                 paintMotion(e, l)
             }
             if l.consumeHostChange() { childForced = true }
-            if s.mask == .string("content") { maskOwner = l }
+            if extended, s.mask == .string("content") { maskOwner = l }
             if e.kind == .particles { setSprite(ObjectIdentifier(e), l.surface?.emitter == nil ? e : nil) }
             if sizeChanged || created {
                 if let text = l as? TextLayer, !hadShader, text.shader == nil {
@@ -2435,7 +2499,7 @@ final class Renderer {
                     l.layoutContent()
                 }
             }
-            let zoomCurve = l.curve
+            let zoomCurve = l.hasCurve && (zooming || grouped) ? l.curve : nil
             if zooming, let zoomCurve, let oldVisualRoot {
                 let newRoot = modelFrameInRoot(l)
                 let oldHost = root.convert(oldVisualRoot, to: host)
@@ -2449,11 +2513,11 @@ final class Renderer {
             l.animating = false
             l.pixelSteps = false
             l.geometryOnly = false
-            l.curve = nil
-            if let k = l.keyframes, k.values["reveal"] != nil, k == s.keyframes, sizeChanged || (l as? TextLayer)?.box !== revealBox { l.keyframes = nil }
-            if let k = l.keyframes, k.lists["text"] != nil, k == s.keyframes, (l as? TextLayer)?.textTrackStale == true { l.keyframes = nil }
-            if s.keyframes != nil || l.keyframes != nil { applyKeyframes(e, l) }
-            if s.zIndex != 0 || l.zIndexed { applyZIndex(s, l) }
+            if l.hasCurve { l.curve = nil }
+            if l.hasKeyframes, let k = l.keyframes, k.values["reveal"] != nil, k == s.keyframes, sizeChanged || (l as? TextLayer)?.box !== revealBox { l.keyframes = nil }
+            if l.hasKeyframes, let k = l.keyframes, k.lists["text"] != nil, k == s.keyframes, (l as? TextLayer)?.textTrackStale == true { l.keyframes = nil }
+            if l.hasKeyframes || (extended && s.hasKeyframes) { applyKeyframes(e, l) }
+            if l.zIndexed || (extended && s.zIndex != 0) { applyZIndex(s, l) }
             if created && !promoted && allowsTransitions && !reattaching && !Renderer.realizedRow(e) && !((animation > 0 || s.animation > 0) && moveMatched(e, l, host: host)) { appear(e, l) }
             childHost = l.contentHost
             if let s = l as? ScrollLayer {
@@ -2570,7 +2634,7 @@ final class Renderer {
             }
             i += 1
         }
-        if e.style.mask == LoomRasterSpace.group, let l = e.renderObject as? LoomLayer, space !== LoomRasterSpace.sRGB || l.groupBackground != nil || l.mask is LoomGroupMask { applyGroup(e, l) }
+        if extended, e.style.mask == LoomRasterSpace.group, let l = e.renderObject as? LoomLayer, space !== LoomRasterSpace.sRGB || l.groupBackground != nil || l.mask is LoomGroupMask { applyGroup(e, l) }
         e.touched = false
         e.dirty = Dirty(rawValue: 0)
         e.rendered = true
@@ -2916,7 +2980,7 @@ final class Renderer {
     }
 
     private func appear(_ e: Element, _ l: LoomLayer) {
-        if quietAppears { return }
+        if quietAppears || entersUnseen { return }
         if e.style.transition.isEmpty {
             var parent = e.parent
             while let element = parent {
@@ -2942,7 +3006,8 @@ final class Renderer {
         }
         let tracks = LoomEntranceTrack.tracks(side, duration: duration, curve: e.style.animationCurve, animation: animation, scale: Renderer.scale(of: l),
                                               outside: LoomEntranceTrack.outside(l.frame, containerWidth: l.superlayer?.bounds.width, mirrored: e.mirroredInParent))
-        for (key, track) in zip(["appear", "appearOpacity"], tracks) { l.add(Renderer.entrance(track, timing: timing), forKey: key) }
+        let textFade = l is FlatLayer && !e.style.transition.isEmpty ? animation : 0
+        for (key, track) in zip(["appear", "appearOpacity"], tracks) { l.add(entrances.animation(for: track, textFade: textFade, timing: timing, make: Renderer.entrance), forKey: key) }
     }
 
     private static func entrance(_ track: LoomEntranceTrack, timing: CAMediaTimingFunction) -> CAAnimation {
@@ -3236,7 +3301,7 @@ final class Renderer {
         default: return false
         }
         guard e.rendered, let l = e.renderObject as? LoomLayer, LoomLayerRedirects.isClass(l, LoomLayer.self) else { return false }
-        return l.superlayer === host && l.surface == nil && l.shader == nil && l.keyframes == nil && !walkingLifted
+        return l.superlayer === host && l.surface == nil && l.shader == nil && !l.hasKeyframes && !walkingLifted
     }
 
     @inline(__always) private static func motionLayer(_ l: LoomLayer) -> LoomMotionRepaint.Layer {

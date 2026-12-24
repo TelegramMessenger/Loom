@@ -185,8 +185,8 @@ final class LiveStubsTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(publishedDocument(registry)).functions.contains("demo.greeting"))
 
         try write("[]", to: declarations)
-        XCTAssertTrue(waitUntil { !registry.declarationsChanged })
-        XCTAssertEqual(librariesChanged, 2)
+        XCTAssertTrue(waitUntil { librariesChanged == 2 })
+        XCTAssertFalse(registry.declarationsChanged)
         XCTAssertNil(registry.libraries.function("demo.greeting"))
 
         try write(Self.screenSource.replacingOccurrences(of: "\"initial\"", with: "\"again\""), to: directory.appendingPathComponent("screen.loom"))

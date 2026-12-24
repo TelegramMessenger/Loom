@@ -65,6 +65,7 @@ final class RasterGrass3D {
     private var bands: [[UInt32]] = []
     private var pushers: [F3] = []
     private(set) var animating = false
+    var hasBlades: Bool { !blades.isEmpty }
 
     var bytes: Int {
         blades.capacity * MemoryLayout<GrassBlade3D>.stride + bands.reduce(0) { $0 + $1.capacity * 4 }

@@ -33,19 +33,9 @@ extension LoomWallpaperGradient {
         return [Float(p[0]), Float(p[0]), Float(p[0])]
     }
 
-    private struct Key: Hashable {
-        let width: Int
-        let height: Int
-        let colors: [[Float]]
-        let from: Int
-        let to: Int
-        let duration: Double
-        var flipVertical = false
-    }
-
     private static let stillLock = NSLock()
-    private static let stills = LoomImageCache<Key>(byteLimit: 16 << 20, countLimit: 16)
-    private static var morphs: [Key: [CGImage]] = [:]
+    private static let stills = LoomImageCache<LoomWallpaperGradientKey>(byteLimit: 16 << 20, countLimit: 16)
+    private static let morphs = LoomWallpaperMorphCache<CGImage>()
 
     static func purgeImages() {
         stillLock.lock()
@@ -56,7 +46,7 @@ extension LoomWallpaperGradient {
 
     static func still(size: CGSize, colors: [[Float]], phase: Int, flipVertical: Bool = false) -> CGImage? {
         guard let (width, height) = LoomRuntimeLimits.bitmap(width: max(1, size.width), height: max(1, size.height), scale: 1, rounding: .towardZero) else { return nil }
-        let key = Key(width: width, height: height, colors: colors, from: phase, to: phase, duration: 0, flipVertical: flipVertical)
+        let key = LoomWallpaperGradientKey(width: width, height: height, colors: colors, from: phase, to: phase, duration: 0, flipVertical: flipVertical)
         stillLock.lock()
         let hit = stills.get(key)
         stillLock.unlock()
@@ -69,12 +59,10 @@ extension LoomWallpaperGradient {
     }
 
     static func morph(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [CGImage] {
-        let key = Key(width: Int(size.width), height: Int(size.height), colors: colors, from: from, to: to, duration: duration)
-        if let hit = morphs[key] { return hit }
-        let made = frames(size: size, colors: colors, from: from, to: to, duration: duration)
-        if morphs.count >= 8 { morphs.removeAll() }
-        morphs[key] = made
-        return made
+        let key = LoomWallpaperGradientKey(width: Int(size.width), height: Int(size.height), colors: colors, from: from, to: to, duration: duration)
+        return morphs.get(key) {
+            frames(size: size, colors: colors, from: from, to: to, duration: duration)
+        }
     }
 
     static func image(size: CGSize, colors: [[Float]], positions: [CGPoint], flipVertical: Bool = false) -> CGImage? {
@@ -88,38 +76,27 @@ extension LoomWallpaperGradient {
     }
 
     static func frames(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [CGImage] {
-        let start = positions(from), end = positions(to)
-        let steps = morphSteps(duration: duration)
-        var images: [CGImage] = []
-        images.reserveCapacity(steps.count)
-        var previousStep: CGFloat?
-        for stepT in steps {
-            if stepT == previousStep, let previous = images.last {
-                images.append(previous)
-                continue
-            }
-            let morphed = morphedPositions(from: start, to: end, step: stepT)
-            if let image = image(size: size, colors: colors, positions: morphed) {
-                images.append(image)
-                previousStep = stepT
-            }
+        LoomWallpaperGradientPlan.morphFrames(from: positions(from), to: positions(to), duration: duration) { morphed in
+            image(size: size, colors: colors, positions: morphed)
         }
-        return images
     }
 
     static func apply(_ layer: LoomWallpaperLayer, rgb: [[Float]], phase: Int, duration: Double) {
-        let size = imageSize(layer.bounds.size)
-        guard size.width > 0, size.height > 0 else { return }
-        let sameColors = rgb == layer.colors
-        let sameSize = size == layer.pixelSize
-        if sameColors, sameSize, layer.phase == phase { return }
-        if let previous = layer.phase, sameColors, sameSize, duration > 0.001 {
-            let images = morph(size: size, colors: rgb, from: previous, to: phase, duration: duration)
+        let size: CGSize
+        switch LoomWallpaperGradientPlan.update(bounds: layer.bounds.size, rgb: rgb, phase: phase, duration: duration,
+                                                currentColors: layer.colors, currentSize: layer.pixelSize, currentPhase: layer.phase) {
+        case .ignore:
+            return
+        case let .animate(animatedSize, previous, next, duration):
+            let images = morph(size: animatedSize, colors: rgb, from: previous, to: next, duration: duration)
             if !images.isEmpty {
-                layer.phase = phase
+                layer.phase = next
                 layer.animateContents(images, duration: duration)
                 return
             }
+            size = animatedSize
+        case let .still(stillSize, _):
+            size = stillSize
         }
         layer.colors = rgb
         layer.pixelSize = size
@@ -151,7 +128,7 @@ extension LoomWallpaperBackground {
             layer.insertSublayer(g, at: 0)
         }
         LoomWallpaperFrame.set(g, layer.bounds, curve: curve)
-        let key = (top.components ?? []) + (bottom.components ?? []) + [rotation, layer.bounds.width, layer.bounds.height]
+        let key = LoomWallpaperBackground.linearKey(top: top.components ?? [], bottom: bottom.components ?? [], rotation: rotation, bounds: layer.bounds.size)
         guard key != g.key, layer.bounds.width > 0, layer.bounds.height > 0 else { return }
         g.key = key
         let (colors, locations) = linearColors(top: top, bottom: bottom)
@@ -168,10 +145,7 @@ extension LoomWallpaperBackground {
             parts.forEach { $0.removeFromSuperlayer() }
             return
         }
-        let height = layer.bounds.height
-        let rects = LoomWallpaperLayout.tileRects(bounds: layer.bounds.size, image: size, tiled: tiled).map { r in
-            fromBottom ? CGRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height) : r
-        }
+        let rects = LoomWallpaperBackground.tileFrames(bounds: layer.bounds.size, image: size, tiled: tiled, fromBottom: fromBottom)
         while parts.count > rects.count { parts.removeLast().removeFromSuperlayer() }
         while parts.count < rects.count {
             let p = LoomWallpaperPart()

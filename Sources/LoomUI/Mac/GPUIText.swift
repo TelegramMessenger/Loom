@@ -291,9 +291,9 @@ final class GPUIText: GPUIDrawing {
         if let known = box.gpuiText, known.key == plan.key, known.refused || known.text != nil { return known.text }
         var spots: [Spot] = []
         let text: GPUIText?
-        if let pixels = pixels(plan, scale: scale) {
+        if let pixels = pixels(plan, scale: scale, outset: box.outset) {
             let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
-            let left = at.x + (plan.mode == 0 ? TextLayer.outset.width : 0), top = at.y + TextLayer.outset.height
+            let left = at.x + (plan.mode == 0 ? box.outset.width : 0), top = at.y + box.outset.height
             let placement = box.canReuseWrappedLines && box.lines.count <= 512 && box.lines.count == box.origins.count
                 ? LinePlacement(box, context: LineContext(origin: CGPoint(x: left, y: top), width: pixels.width,
                                                          scale: scale, smooth: box.smoothFonts(at: scale), color: color,
@@ -361,10 +361,10 @@ final class GPUIText: GPUIDrawing {
         return (text, CGRect(x: CGFloat(left) / key.scale, y: CGFloat(top) / key.scale, width: CGFloat(right - left) / key.scale, height: CGFloat(bottom - top) / key.scale))
     }
 
-    private static func pixels(_ plan: TextRasterizer.Plan, scale: CGFloat) -> (width: Int, height: Int)? {
-        if plan.mode == 0 { return TextRasterizer.bitmapSize(plan.size, scale: scale).map { (width: $0.0, height: $0.1) } }
+    private static func pixels(_ plan: TextRasterizer.Plan, scale: CGFloat, outset: CGSize) -> (width: Int, height: Int)? {
+        if plan.mode == 0 { return TextRasterizer.bitmapSize(plan.size, scale: scale, outset: outset).map { (width: $0.0, height: $0.1) } }
         guard plan.size.width > 0, plan.size.height > 0, let size = LoomRuntimeLimits.bitmap(width: plan.size.width, height: plan.size.height, scale: scale) else { return nil }
-        let height = size.height + Int(TextLayer.outset.height * 2 * scale)
+        let height = size.height + Int(outset.height * 2 * scale)
         return size.width <= LoomRuntimeLimits.bitmapSide && height <= LoomRuntimeLimits.bitmapSide ? (size.width, height) : nil
     }
 

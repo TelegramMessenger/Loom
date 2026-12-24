@@ -322,6 +322,7 @@ public final class LayoutEngine {
     }
 
     private func answersAsBefore(_ x: Element, _ saved: SavedMeasures) -> Bool {
+        if x.kind == .text, saved.asksWiderSecond, size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
         if size(x, saved.p0) != saved.a0 || x.widthRange != saved.range0 { return false }
         if saved.count > 1, size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
         if saved.count > 2, size(x, saved.p2) != saved.a2 || x.widthRange != saved.range2 { return false }
@@ -519,10 +520,9 @@ public final class LayoutEngine {
 
     @inline(__always)
     static func sameAnswer(_ e: Element, _ m: CGSize, _ p: CGSize) -> Bool {
-        let s = e.storedStyle
-        guard m.width == p.width || s.width?.isFinite == true else { return false }
-        guard m.height == p.height || s.height?.isFinite == true else { return false }
-        return s.layoutBox == nil
+        guard m.width == p.width || e.storedStyle.width?.isFinite == true else { return false }
+        guard m.height == p.height || e.storedStyle.height?.isFinite == true else { return false }
+        return e.storedStyle.layoutBox == nil
     }
 
     @inline(__always)
@@ -561,8 +561,7 @@ public final class LayoutEngine {
     }
 
     static func fillsBox(_ e: Element) -> Bool {
-        let s = e.storedStyle
-        return s.maxWidth == .infinity && s.maxHeight == .infinity && s.width == nil && s.height == nil && s.aspect == nil && s.layoutBox == nil
+        return e.storedStyle.maxWidth == .infinity && e.storedStyle.maxHeight == .infinity && e.storedStyle.width == nil && e.storedStyle.height == nil && e.storedStyle.aspect == nil && e.storedStyle.layoutBox == nil
     }
 
     static func isFillingPicture(_ e: Element) -> Bool {
@@ -687,9 +686,8 @@ public final class LayoutEngine {
     }
 
     private func limitsCross(_ c: Element, vertical: Bool) -> Bool {
-        let s = c.storedStyle
-        if vertical { return s.width?.isFinite == true || s.widthPercent != nil || s.maxWidth != nil }
-        return s.height?.isFinite == true || s.heightPercent != nil || s.maxHeight != nil
+        if vertical { return c.storedStyle.width?.isFinite == true || c.storedStyle.widthPercent != nil || c.storedStyle.maxWidth != nil }
+        return c.storedStyle.height?.isFinite == true || c.storedStyle.heightPercent != nil || c.storedStyle.maxHeight != nil
     }
 
     private func sharesBaseline(_ c: Element) -> Bool {
@@ -1415,8 +1413,7 @@ public final class LayoutEngine {
     }
 
     private func columnBand(_ e: Element, _ children: [Element]) -> (lo: CGFloat, hi: CGFloat)? {
-        let s = e.storedStyle
-        guard s.height == nil, s.minHeight == nil, s.maxHeight == nil, s.layoutBox?.height == nil, s.aspect == nil, let band = visibleBand(e, horizontal: false) else { return nil }
+        guard e.storedStyle.height == nil, e.storedStyle.minHeight == nil, e.storedStyle.maxHeight == nil, e.storedStyle.layoutBox?.height == nil, e.storedStyle.aspect == nil, let band = visibleBand(e, horizontal: false) else { return nil }
         for c in children where c.storedStyle.layoutBox?.height != nil || isFlexible(c, vertical: true) { return nil }
         return band
     }
@@ -2484,6 +2481,8 @@ struct SavedMeasures {
         a2 = m.answer2
         count = 3
     }
+
+    var asksWiderSecond: Bool { count > 1 && p1.height == p0.height && p1.width > p0.width && p1.width.isFinite }
 }
 
 extension Element {

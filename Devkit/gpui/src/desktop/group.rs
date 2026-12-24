@@ -55,7 +55,7 @@ struct Spare {
 }
 
 #[derive(Default)]
-struct Kept {
+pub struct Kept {
     stack: Vec<Rc<EffectImage>>,
     drawn: Vec<Rc<EffectImage>>,
     spares: Vec<Spare>,
@@ -74,6 +74,10 @@ impl Kept {
         Rc::new(EffectImage { texture, contents: EffectContents::Kept })
     }
 
+}
+
+pub fn swap(other: &mut Kept) {
+    KEPT.with_borrow_mut(|kept| std::mem::swap(kept, other));
 }
 
 pub fn begin_frame() {

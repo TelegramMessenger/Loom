@@ -12,7 +12,7 @@ extension Screen: LoomAudioHost {
     var audioPlugin: LoomAudioPlugin? { sound }
 
     var loomIsVisible: Bool {
-        guard let parent else { return Desktop.screen === self }
+        guard let parent else { return Desktop.windows.values.contains { $0.screen === self } }
         return parent.loomIsVisible && parent.nested.values.contains { $0 === self }
     }
 }

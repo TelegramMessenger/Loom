@@ -230,10 +230,28 @@ public enum LoomText {
                 if wholeMatch(in: text, at: at, length: needle.count) { return true }
             }
         }
-        #if os(Linux) || os(Windows)
-        if part.utf8.contains(0) { return text.firstRange(of: part) != nil }
+        #if (os(Linux) || os(Windows)) && compiler(>=6.3)
+        if let isFound = containsBytes(text, part) { return isFound }
         #endif
-        return text.contains(part)
+        return firstMatch(of: part, in: text) != nil
+    }
+
+    #if (os(Linux) || os(Windows)) && compiler(>=6.3)
+    private static func containsBytes(_ text: String, _ part: String) -> Bool? {
+        var query = part.utf8Span, input = text.utf8Span
+        guard let at = find(input.span, query.span) else {
+            return query.checkForNFC(quickCheck: true) && input.checkForNFC(quickCheck: true) ? false : nil
+        }
+        return wholeMatch(in: text, at: text.utf8.index(text.startIndex, offsetBy: at), length: query.count) ? true : nil
+    }
+    #endif
+
+    static func firstMatch(of part: String, in text: String) -> Range<String.Index>? {
+        #if os(Linux) || os(Windows)
+        return text.firstRange(of: part)
+        #else
+        return text.range(of: part)
+        #endif
     }
 
     static func wholeMatch(in text: String, at index: String.Index, length: Int) -> Bool {
@@ -436,11 +454,11 @@ public enum LoomText {
     }
 }
 
-private enum LoomLinkDetector {
+enum LoomLinkDetector {
     #if canImport(ObjectiveC)
     static let dataDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     #endif
-    static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.(?i:ton)\b"#)
+    static let tonRegex = try? NSRegularExpression(pattern: #"(?<![a-zA-Z0-9.-])(?>[a-zA-Z0-9.-]*?\b)([a-zA-Z0-9.-]+\.(?i:ton)\b)"#)
     static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?i:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
     static let allowedSchemes: Set<String> = ["http", "https", "ftp", "tg", "mailto"]
     static let alphanumeric = CharacterSet.alphanumerics
@@ -514,7 +532,7 @@ private enum LoomLinkDetector {
             }
         }
         tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
-            if let range = match?.range, !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
+            if let range = match?.range(at: 1), !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
                 results.append(range)
             }
         }

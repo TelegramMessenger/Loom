@@ -1,6 +1,8 @@
 import AppKit
 import LoomCore
 
+public typealias LoomDrawingContext = CGContext
+
 public final class LoomTextKitParagraph {
     private let storage: NSTextStorage
     private let manager = NSLayoutManager()

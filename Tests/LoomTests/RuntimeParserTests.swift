@@ -108,4 +108,37 @@ final class RuntimeParserTests: XCTestCase {
         let short = (0..<200).map { "x == \($0) ? \($0) : " }.joined()
         XCTAssertNoThrow(try LoomCompiler.compile("state x = 1\nText(str(" + short + "0))"))
     }
+
+    func testExpansionStopsAtTheReaderNodeLimit() throws {
+        func doubling(_ levels: Int, _ leaf: String, _ body: (String) -> String) -> String {
+            let components = (1..<levels).map { "component C\($0)() { \(body("C\($0 - 1)")) }\n" }
+            return "component C0() { \(leaf) }\n" + components.joined() + "C\(levels - 1)() { Text(\"a\") }"
+        }
+        let patterns: [(name: String, source: (Int) -> String)] = [
+            ("component C0", { doubling($0, "Text(\"a\")") { "VStack { \($0)()\n\($0)() }" } }),
+            ("component C0", { doubling($0, "") { "\($0)()\n\($0)()" } }),
+            ("slot content", { doubling($0, "content") { "\($0)() { content\ncontent }" } })
+        ]
+        for (index, pattern) in patterns.enumerated() {
+            XCTAssertThrowsError(try LoomCompiler.compile(pattern.source(20)), "pattern \(index)") { error in
+                let error = error as? CompileError
+                XCTAssertEqual(error?.message, "\(pattern.name) expands the document to more than 200000 views", "pattern \(index)")
+                XCTAssertGreaterThan(error?.line ?? 0, 0, "pattern \(index)")
+            }
+            XCTAssertNoThrow(try Document(data: LoomCompiler.compile(pattern.source(10)).encoded()), "pattern \(index)")
+        }
+    }
+
+    func testExpansionJustUnderTheReaderNodeLimitIsRead() throws {
+        let items = "[" + (0..<256).map(String.init).joined(separator: ", ") + "]"
+        func grid(_ views: Int) -> String {
+            "VStack { inline for a in \(items) { inline for b in \(items) { " + String(repeating: "Text(\"a\")\n", count: views) + "} } }"
+        }
+        let document = try LoomCompiler.compile(grid(3))
+        XCTAssertEqual(document.nodes.count, 196_609)
+        XCTAssertEqual(try Document(data: document.encoded()).nodes.count, 196_609)
+        XCTAssertThrowsError(try LoomCompiler.compile(grid(4))) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "inline for expands the document to more than 200000 views")
+        }
+    }
 }

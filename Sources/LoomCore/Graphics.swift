@@ -63,6 +63,17 @@ public final class LoomPixelImage {
         self.bytesPerRow = bytesPerRow
         self.pixels = pixels
     }
+
+    public func cropping(to rect: CGRect) -> LoomPixelImage? {
+        guard !rect.isNull, rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite else { return nil }
+        let left = Int(max(0, min(CGFloat(width), rect.minX.rounded(.down)))), right = Int(max(0, min(CGFloat(width), rect.maxX.rounded(.up))))
+        let top = Int(max(0, min(CGFloat(height), rect.minY.rounded(.down)))), bottom = Int(max(0, min(CGFloat(height), rect.maxY.rounded(.up))))
+        guard right > left, bottom > top else { return nil }
+        var cropped: [UInt8] = []
+        cropped.reserveCapacity((right - left) * (bottom - top) * 4)
+        for row in top ..< bottom { cropped.append(contentsOf: pixels[row * bytesPerRow + left * 4 ..< row * bytesPerRow + right * 4]) }
+        return LoomPixelImage(width: right - left, height: bottom - top, bytesPerRow: (right - left) * 4, pixels: cropped)
+    }
 }
 #endif
 

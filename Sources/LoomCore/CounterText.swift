@@ -84,12 +84,7 @@ public enum LoomCounterText {
             appendCount(text[...])
             return out
         }
-        #if os(Linux) || os(Windows)
-        let found = count.isEmpty ? nil : count.utf8.contains(0) ? text.firstRange(of: count) : text.range(of: count)
-        #else
-        let found = count.isEmpty ? nil : text.range(of: count)
-        #endif
-        if let r = found {
+        if !count.isEmpty, let r = LoomText.firstMatch(of: count, in: text) {
             out.append(Segment(literal: String(text[..<r.lowerBound])))
             appendCount(text[r])
             out.append(Segment(literal: String(text[r.upperBound...])))

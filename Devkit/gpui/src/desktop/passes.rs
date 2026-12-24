@@ -25,6 +25,21 @@ pub fn read(values: &[f32]) -> Vec<Pass> {
     }).collect()
 }
 
+impl Pass {
+    pub fn fill_size(&mut self, size: [f32; 2], current: [u32; 2]) -> [u32; 2] {
+        self.within = self.within.filter(|&[x, y, w, h]| {
+            x.max(0.) < (x + w).min(size[0]) && y.max(0.) < (y + h).min(size[1])
+        });
+        from_fn(|axis| {
+            let radius = self.sigma[axis].clamp(0., 100.);
+            let side = (SOFTEST * size[axis] / radius).round().max(1.) as u32;
+            let count = current[axis].min(side);
+            self.sigma[axis] = radius.min(SOFTEST * size[axis] / count as f32);
+            count
+        })
+    }
+}
+
 pub fn finest(passes: &[Pass], sharp: bool) -> f32 {
     let widest: [f32; 2] = from_fn(|axis| passes.iter().map(|pass| pass.sigma[axis]).fold(0., f32::max));
     let [least, most] = [widest[0].min(widest[1]), widest[0].max(widest[1])];

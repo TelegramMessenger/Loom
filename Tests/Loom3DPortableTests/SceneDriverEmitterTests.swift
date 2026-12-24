@@ -232,6 +232,34 @@ final class SceneDriverEmitterTests: XCTestCase {
         XCTAssertEqual(stage.pixel(70), green)
     }
 
+    func testParticlesChangeNoColorBesideThem() throws {
+        let stage = try Stage("""
+        Light(.directional, direction: [-0.4, -0.6, -1])
+        Light(.point, color: "#ffb070", range: 8).position([1, 1, 3])
+        Mesh(.sphere).size(3).material(.pbr("#5f8fb0", roughness: 0.4))
+        for i in range(6) key i {
+            Mesh(.box).size(0.5).position([i * 0.4 - 0.6, i * 0.5 - 1.3, 2]).rotation([20, i * 15, i * 10]).material(.pbr("#b07a43", roughness: 0.2))
+        }
+        Emitter3D(image: "left", rate: 2, life: 3, velocity: 0, size: 2, warmUp: 0.6).position([0, 0, 5])
+        """)
+        XCTAssertTrue(stage.draw())
+        let without = stage.driver.pixels
+        stage.sprites["left"] = try XCTUnwrap(SceneSprite3D(width: 4, height: 1, bgra: [0, 0, 255, 255] + [UInt8](repeating: 0, count: 12)))
+        XCTAssertTrue(stage.draw())
+        let with = stage.driver.pixels
+        XCTAssertEqual(stage.pixel(8), red)
+        var colors: Set<[UInt8]> = [], changed = 0
+        for y in 0..<96 {
+            for x in 40..<96 {
+                let i = (y * 96 + x) * 4
+                colors.insert(Array(without[i..<i + 4]))
+                if with[i..<i + 4] != without[i..<i + 4] { changed += 1 }
+            }
+        }
+        XCTAssertGreaterThan(colors.count, 1000)
+        XCTAssertEqual(changed, 0)
+    }
+
     func testTheClockAdvancesThroughTheCellsOfOneImage() throws {
         let stage = try Stage("""
         Emitter3D(image: "sheet", frames: [2, 1], fps: 2, rate: 1, life: 3, velocity: 0, size: 0.5, warmUp: 1.05)

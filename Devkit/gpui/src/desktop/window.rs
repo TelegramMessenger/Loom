@@ -1,4 +1,4 @@
-use super::{access, drops, field, glass, glide::{Glide, Momentum}, media, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, media, panes, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
@@ -26,7 +26,7 @@ struct Input {
     key: extern "C" fn(u32, u32, u32),
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Pending {
     redraw: bool,
     quit: bool,
@@ -104,6 +104,55 @@ struct Shown {
     scene: stage::Scene,
 }
 
+#[derive(Default)]
+pub struct Kept {
+    modifiers: u32,
+    pending: Pending,
+    glide: Glide,
+    glide_frame: Option<GlideFrame>,
+    glide_generation: u64,
+    momentum: Momentum,
+    active: bool,
+    shown: Option<Shown>,
+    next: Option<Shown>,
+    staging: bool,
+    generation: u64,
+    staged_at: f64,
+    paced: Option<f64>,
+    following: bool,
+}
+
+impl Kept {
+    pub fn waits(&self) -> bool {
+        self.pending != Pending::default()
+    }
+}
+
+pub fn swap(kept: &mut Kept) {
+    use std::mem::swap;
+    PENDING.with_borrow_mut(|v| swap(v, &mut kept.pending));
+    GLIDE.with_borrow_mut(|v| swap(v, &mut kept.glide));
+    SHOWN.with_borrow_mut(|v| swap(v, &mut kept.shown));
+    NEXT.with_borrow_mut(|v| swap(v, &mut kept.next));
+    kept.modifiers = SCROLL_MODIFIERS.replace(kept.modifiers);
+    kept.glide_frame = GLIDE_FRAME.replace(kept.glide_frame);
+    kept.glide_generation = GLIDE_GENERATION.replace(kept.glide_generation);
+    kept.momentum = MOMENTUM.replace(kept.momentum);
+    kept.active = ACTIVE.replace(kept.active);
+    kept.staging = STAGING.replace(kept.staging);
+    kept.generation = GENERATION.replace(kept.generation);
+    kept.staged_at = STAGED_AT.replace(kept.staged_at);
+    kept.paced = PACED.replace(kept.paced);
+    kept.following = FOLLOWING.replace(kept.following);
+}
+
+pub fn share(kept: &mut Kept) {
+    PENDING.with_borrow(|asked| {
+        kept.pending.redraw |= asked.redraw;
+        kept.pending.wake = kept.pending.wake.into_iter().chain(asked.wake).reduce(f64::min);
+    });
+}
+
 fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<stage::Scene> {
     media::sweep(cx, window);
     text::install(window.text_system().clone());
@@ -138,6 +187,7 @@ fn queue_frame(window: &mut Window) {
         window.refresh();
     } else if !STAGING.replace(true) {
         window.on_next_frame(|window, cx| {
+            panes::enter(window);
             STAGING.set(false);
             advance(window, cx);
         });
@@ -147,6 +197,7 @@ fn queue_frame(window: &mut Window) {
 fn follow(window: &mut Window) {
     if !FOLLOWING.replace(true) {
         window.on_next_frame(|window, cx| {
+            panes::enter(window);
             FOLLOWING.set(false);
             match PACED.get() {
                 Some(due) if now() < due => follow(window),
@@ -237,6 +288,10 @@ fn input(f: impl FnOnce(Input)) {
     }
 }
 
+pub fn cancel_press() {
+    input(|h| (h.mouse)(4, 0., 0., 0, 0, 0));
+}
+
 fn secondary(m: Modifiers) -> bool {
     if cfg!(target_os = "macos") { m.platform } else { m.control }
 }
@@ -285,6 +340,7 @@ fn selected(_: &App) -> Option<String> {
 }
 
 pub fn settle(window: &mut Window, cx: &mut App) {
+    panes::enter(window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
         paste(cx);
     }
@@ -294,7 +350,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         }
     }
     field::attend(window, cx);
+    drag_out::settle(window);
     let pending = PENDING.take();
+    panes::settle_others(cx);
     if let Some(text) = pending.copy {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
@@ -305,7 +363,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         cx.open_url(&url);
     }
     if let Some(wanted) = pending.shield {
-        shield::settle(window, cx, wanted);
+        shield::settle(window, cx, panes::shield(wanted));
     }
     if let Some(title) = pending.title {
         window.set_window_title(&title);
@@ -351,14 +409,18 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(Duration::from_secs_f64(delay.min(3600.))).await;
-            if GENERATION.get() == generation && surface::request_redraw() {
-                let _ = cx.update(|window, _| request_frame(window));
-            }
+            let _ = cx.update(|window, _| {
+                panes::enter(window);
+                if GENERATION.get() == generation && surface::request_redraw() {
+                    request_frame(window);
+                }
+            });
         })
         .detach();
 }
 
 pub struct Screen {
+    pane: u32,
     focus: FocusHandle,
     _visibility: Subscription,
     _activation: Subscription,
@@ -366,6 +428,7 @@ pub struct Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        panes::closed(self.pane);
         surface::closed();
     }
 }
@@ -418,11 +481,13 @@ fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
 }
 
 impl Render for Screen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        panes::enter(window);
         drops::accept(div())
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                panes::enter(window);
                 GLIDE.with_borrow_mut(Glide::stop);
                 let (key, modifiers) = canonical(&event.keystroke);
                 let is_character = event.prefer_character_input;
@@ -442,6 +507,7 @@ impl Render for Screen {
                 access::Described(field::track(div().size_full()).child(
                 canvas(
                     |bounds, window, cx| {
+                        panes::enter(window);
                         let handle = window.window_handle();
                         let scale = window.scale_factor();
                         let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
@@ -462,9 +528,11 @@ impl Render for Screen {
                         scene
                     },
                     |_, scene, window, cx| {
+                        panes::enter(window);
                         scene.paint(window, cx);
                         listen(window);
                         drops::listen(window);
+                        drag_out::listen(window, cx);
                         field::install(window, cx);
                         window.defer(cx, settle);
                     },
@@ -472,15 +540,18 @@ impl Render for Screen {
                 .size_full(),
                 )),
             )
+            .children(drag_out::layer())
     }
 }
 
 fn glide(position: gpui::Point<Pixels>, window: &mut Window) {
+    panes::enter(window);
     if GLIDE_FRAME.replace(Some(GlideFrame::At(position))).is_some() {
         return;
     }
     let generation = GLIDE_GENERATION.get();
     window.on_next_frame(move |window, cx| {
+        panes::enter(window);
         if GLIDE_GENERATION.get() != generation {
             return;
         }
@@ -520,14 +591,19 @@ fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
-        if phase.bubble() && !cx.has_active_drag() {
+        if phase.bubble() && !cx.has_active_drag() && !drag_out::replaying() {
+            panes::enter(window);
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
             settle(window, cx);
         }
     });
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
-        if phase.bubble() {
+        if phase.bubble() && !drag_out::replaying() {
+            panes::enter(window);
+            if e.button == MouseButton::Left {
+                drag_out::pressed(e.position);
+            }
             GLIDE.with_borrow_mut(Glide::stop);
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(1, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
@@ -536,7 +612,11 @@ fn listen(window: &mut Window) {
         }
     });
     window.on_mouse_event(|e: &MouseUpEvent, phase, window, cx| {
+        if phase.bubble() && e.button == MouseButton::Left {
+            drag_out::released();
+        }
         if phase.bubble() && !cx.has_active_drag() {
+            panes::enter(window);
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(2, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             settle(window, cx);
@@ -544,12 +624,14 @@ fn listen(window: &mut Window) {
     });
     window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
         if phase.bubble() {
+            panes::enter(window);
             input(|h| (h.mouse)(3, e.position.x.into(), e.position.y.into(), 0, 0, 0));
             settle(window, cx);
         }
     });
     window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
         if phase.bubble() {
+            panes::enter(window);
             if e.touch_phase == gpui::TouchPhase::Cancelled {
                 GLIDE.with_borrow_mut(Glide::stop);
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
@@ -625,35 +707,51 @@ pub fn load_fonts(cx: &mut App) {
 pub fn load_fonts(_: &mut App) {}
 
 fn report_presence(window: &Window) {
+    let (active, visible) = panes::report(window);
     if let Some(changed) = PRESENCE.get() {
-        changed(window.is_window_active(), window.is_visible());
+        changed(active, visible);
     }
     #[cfg(target_os = "windows")]
     super::window_handle::report(window);
 }
 
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
+    pane_view(panes::free(), window, cx)
+}
+
+pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>) -> Screen {
+    panes::opened(pane, window);
     surface::opened();
     surface::set_visible(window.is_visible());
-    if let Some(id) = IDENTITY.take() {
+    if let Some(id) = IDENTITY.with_borrow(Option::clone) {
         window.set_app_id(&id);
     }
     let focus = cx.focus_handle();
     field::start(&focus);
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
+        panes::enter(window);
         surface::set_visible(visibility.is_visible());
         report_presence(window);
         if visibility.is_visible() {
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, _| {
+    let activation = cx.observe_window_activation(window, |_, window, _cx| {
+        panes::enter(window);
+        if !window.is_window_active() {
+            super::pointer_lock::loom_pointer_unlock();
+        }
         report_presence(window);
+        #[cfg(target_os = "linux")]
+        if window.is_window_active() && panes::windows().len() > 1 {
+            let handle = window.window_handle();
+            _cx.spawn(async move |_, cx| super::parent::name(handle, cx).await).detach();
+        }
         window.refresh();
     });
     report_presence(window);
-    Screen { focus, _visibility: visibility, _activation: activation }
+    Screen { pane, focus, _visibility: visibility, _activation: activation }
 }
 
 fn signals() -> futures::channel::mpsc::UnboundedReceiver<()> {
@@ -672,7 +770,9 @@ fn attend() {
         signals.waiting = false;
     }
     if let Some(work) = ATTEND.get() {
+        panes::enter_front();
         work();
+        panes::share_requests();
     }
 }
 
@@ -705,6 +805,36 @@ pub fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
     cx.new(|cx| screen_view(window, cx))
 }
 
+fn extent_of(width: f32, height: f32) -> gpui::Size<Pixels> {
+    size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)))
+}
+
+pub(super) fn open_asked(cx: &mut App) {
+    for asked in panes::asked() {
+        let options = options(asked.title, extent_of(asked.width, asked.height), cx);
+        let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
+        cx.spawn(async move |cx| {
+            let made = made.await;
+            cx.update(|cx| match made {
+                Ok(_) => panes::close_asked(cx),
+                Err(_) => panes::failed(asked.id),
+            });
+            made.map(|_| ())
+        })
+        .detach_and_log_err(cx);
+    }
+}
+
+fn options(title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
+        titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        #[cfg(feature = "capture")]
+        is_resizable: TICK.get().is_none(),
+        ..Default::default()
+    }
+}
+
 #[ffi_export]
 pub fn loom_host_run(
     title: char_p::Ref<'_>,
@@ -719,7 +849,7 @@ pub fn loom_host_run(
     #[cfg(target_os = "windows")]
     super::trace::install();
     let title = title.to_str().to_owned();
-    let extent = size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)));
+    let extent = extent_of(width, height);
     std::panic::catch_unwind(|| {
         let platform = gpui_platform::current_platform(false);
         text::install_platform(platform.text_system());
@@ -743,14 +873,8 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
-                titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
-                #[cfg(feature = "capture")]
-                is_resizable: TICK.get().is_none(),
-                ..Default::default()
-            };
-            let window = cx.open_window(options, screen);
+            let first = options(title, extent, cx);
+            let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
                 let window = window.await?;
@@ -764,13 +888,20 @@ pub fn loom_host_run(
                     if signalled {
                         attend();
                     }
-                    window.update(cx, |_, window, cx| {
-                        if signalled {
-                            settle(window, cx);
-                        } else if surface::request_redraw() {
-                            request_frame(window);
+                    cx.update(|cx| {
+                        panes::close_asked(cx);
+                        open_asked(cx);
+                        for handle in panes::windows() {
+                            let _ = handle.update(cx, |_, window, cx| {
+                                panes::enter(window);
+                                if signalled {
+                                    settle(window, cx);
+                                } else if surface::request_redraw() {
+                                    request_frame(window);
+                                }
+                            });
                         }
-                    })?;
+                    });
                 }
                 gpui::Result::<()>::Ok(())
             })

@@ -18,8 +18,8 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 - Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
 - With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
-- On LoomDesktop (Linux and Windows) a `MetalView` whose block is Loom shader is drawn on the CPU from the same program: at most 384 pixels on its longer side, or 128 while it animates, scaled up to the view.
-- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry. Effects (`.colorEffect`, `.layerEffect`, `.distortionEffect`) of your own are not drawn on LoomDesktop yet.
+- On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a `MetalView` (at most 1,024 pixels a side, fewer when costly) or as an effect over a view.
+- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry.
 
 ## Built-in shaders
 
@@ -357,6 +357,8 @@ Image("avatar").layerEffect("mosaic", [6, 4], 0.08, [2, 4], [0.5, 0.5], textures
 ```
 
 `animatesArgs: true` lets arguments follow the view's `.animation`: a colour set cross-fades and a number eases instead of jumping. Nothing is computed for shaders without these fields.
+
+`fps: 60` caps how often an animated shader or its argument tween draws, also on a 120 Hz display. The default is the display rate.
 
 ## Call backdrop: mesh gradient and blob mask
 

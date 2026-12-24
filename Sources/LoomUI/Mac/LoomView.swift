@@ -1766,7 +1766,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard e.kind == .text, e.style.counter.isEmpty else { return }
             if LoomHostText.id(e.style.spans) == nil {
                 guard let layer = e.renderObject as? TextLayer,
-                      TextRasterizer.tallBitmap(size: layer.bounds.size, scale: layer.contentsScale) != nil else { return }
+                      TextRasterizer.tallBitmap(size: layer.bounds.size, scale: layer.contentsScale, outset: layer.rasterOutset) != nil else { return }
                 e.dirty.insert(.paint)
             }
             e.invalidateLayout()
@@ -3751,18 +3751,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return nil
     }
 
-    func frameInRoot(_ e: Element) -> CGRect {
-        var r = e.frame
-        var p = e.parent
-        while let x = p {
-            if !x.kind.isTransparent {
-                r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
-                r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
-            }
-            p = x.parent
-        }
-        return r
-    }
+    func frameInRoot(_ e: Element) -> CGRect { e.layoutFrameInRoot }
 
     @discardableResult
     func openMenu(_ e: Element, event: NSEvent) -> Bool {

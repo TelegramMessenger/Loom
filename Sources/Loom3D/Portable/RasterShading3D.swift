@@ -21,6 +21,7 @@ struct RasterSurface3D {
     var flipsBack = false
     var casts = true
     var receives = true
+    var custom = false
 
     init(material: UInt8, roughness: UInt8, metalness: UInt8, ascii: Bool = false) {
         kind = material == SceneMaterialShader.kind && !ascii ? 1 : material & 3
@@ -48,9 +49,12 @@ struct RasterLight3D {
     var shadow: RasterShadow3D?
     var contacts = ContactShadows3D()
     var shadows = SceneShadows3D()
-    var fogs = false
+    var clouds: RasterClouds3D?
+    var sunClouds: RasterClouds3D? { sun == .zero ? nil : clouds }
+    var mist: Float = 0
+    var fogs: Bool { fogDepth > 0 || mist > 0 }
     var fogStart: Float = 0
-    var fogDepth: Float = 1
+    var fogDepth: Float = 0
     var fogColor = F4.zero
 
     @inline(__always)
@@ -69,6 +73,7 @@ struct RasterLight3D {
         let n = Self.unit(normal), facing = max(0, Self.dot(n, towardsSun))
         var visibility: Float = 1
         if let shadow, facing > 0 { visibility = shadow.visibility(F3(world.x, world.y, world.z), F3(n.x, n.y, n.z)) }
+        if let clouds = sunClouds, facing > 0 { visibility *= clouds.sunlight(at: world) }
         let weights = F4(0.3, 0.5, 0.2, 0)
         return 8 * facing * visibility * min(Self.dot(sun, weights), 2) + 2 * Self.dot(ambient, weights)
     }
@@ -76,55 +81,109 @@ struct RasterLight3D {
     func isUniform(_ surface: RasterSurface3D) -> Bool {
         guard surface.texture < 0 else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
-        return surface.kind == 1 && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
+        return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
 
     @inline(__always)
     func color(_ surface: RasterSurface3D, base: F4, occlusion: Float, world: F4, normal: F4) -> F4 {
-        surface.kind == RasterSurface3D.unlit ? base : lit(surface, base: base, occlusion: occlusion, world: world, normal: Self.unit(normal))
+        guard surface.kind != RasterSurface3D.unlit else { return base }
+        return lit(surface, base: RasterQuad3D(base), occlusion: F4(repeating: occlusion), world: RasterQuad3D(world),
+                   normal: RasterQuad3D(Self.unit(normal)), seen: SIMD4(0, 1, 2, 3) .< Int32(1)).first
+    }
+
+    @inline(__always)
+    func distanceFogged(_ color: F4, at world: F4) -> F4 {
+        fogDepth > 0 ? distanceFogged(RasterQuad3D(color), at: RasterQuad3D(world)).first : color
     }
 
     @inline(__always)
     func fogged(_ color: F4, at world: F4) -> F4 {
-        guard fogs else { return color }
-        let offset = eye - world
-        let share = min(1, max(0, (Self.dot(offset, offset).squareRoot() - fogStart) / fogDepth))
-        return color + (fogColor - color) * share
+        fogs ? fogged(RasterQuad3D(color), at: RasterQuad3D(world)).first : color
     }
 
     @inline(__always)
-    private func lit(_ surface: RasterSurface3D, base: F4, occlusion: Float, world: F4, normal: F4) -> F4 {
-        let facing = max(Self.dot(normal, towardsSun), 0)
-        var visibility: Float = 1, ambientKeep: Float = 1, sunKeep: Float = 1
+    func color(_ surface: RasterSurface3D, base: RasterQuad3D, occlusion: F4, world: RasterQuad3D, normal: RasterQuad3D,
+               seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        surface.kind == RasterSurface3D.unlit ? base : lit(surface, base: base, occlusion: occlusion, world: world, normal: normal.unit, seen: seen)
+    }
+
+    @inline(__always)
+    func fogged(_ color: RasterQuad3D, at world: RasterQuad3D) -> RasterQuad3D {
+        var result = distanceFogged(color, at: world)
+        if mist > 0 {
+            var amount = F4.zero
+            for i in 0..<4 { amount[i] = mist * 0.4 * exp(-max(world.y[i], 0) * 1.2) }
+            result = result + (RasterQuad3D(fogColor) - result) * amount
+        }
+        return result
+    }
+
+    @inline(__always)
+    func distanceFogged(_ color: RasterQuad3D, at world: RasterQuad3D) -> RasterQuad3D {
+        guard fogDepth > 0 else { return color }
+        let offset = RasterQuad3D(eye) - world
+        let share = Self.share((offset.dot(offset).squareRoot() - fogStart) / fogDepth)
+        return color + (RasterQuad3D(fogColor) - color) * share
+    }
+
+    @inline(__always)
+    private static func positive(_ v: F4) -> F4 { v.replacing(with: 0, where: v .<= 0) }
+
+    @inline(__always)
+    static func share(_ v: F4) -> F4 {
+        let low = F4.zero.replacing(with: v, where: v .>= 0)
+        return F4(repeating: 1).replacing(with: low, where: low .< 1)
+    }
+
+    @inline(__always)
+    private func lit(_ surface: RasterSurface3D, base: RasterQuad3D, occlusion: F4, world: RasterQuad3D, normal: RasterQuad3D,
+                     seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        let towardsSun = RasterQuad3D(towardsSun), sun = RasterQuad3D(sun), ambient = RasterQuad3D(ambient)
+        let facing = Self.positive(normal.dot(towardsSun))
+        var visibility = F4(repeating: 1), ambientKeep = visibility, sunKeep = visibility
         if let shadow, surface.receives {
-            if facing > 0 { visibility = shadow.visibility(F3(world.x, world.y, world.z), F3(normal.x, normal.y, normal.z)) }
-            let t = min(1, facing * 5)
+            for i in 0..<4 where seen[i] && facing[i] > 0 { visibility[i] = shadow.visibility(world[i], normal[i]) }
+            let steep = facing * 5
+            let t = F4(repeating: 1).replacing(with: steep, where: steep .< 1)
             ambientKeep = shadows.ambient + (1 - shadows.ambient) * visibility * t * t * (3 - 2 * t)
             sunKeep = 1 - shadows.strength * (1 - visibility)
         }
-        let contact = contacts.count > 0 ? contacts.ambient(at: world, normal: normal) : 1
+        if let clouds = sunClouds {
+            for i in 0..<4 where seen[i] && facing[i] > 0 { sunKeep[i] *= clouds.sunlight(at: F4(world[i], 0)) }
+        }
+        var contact = F4(repeating: 1)
+        if contacts.count > 0 {
+            for i in 0..<4 where seen[i] { contact[i] = contacts.ambient(at: F4(world[i], 0), normal: F4(normal[i], 0)) }
+        }
         var light = ambient * ((Self.skyShare + Self.slopeShare * normal.y) * occlusion * ambientKeep * contact)
-        light += sun * (facing * (Self.occludedSunShare + (1 - Self.occludedSunShare) * occlusion) * sunKeep)
+        light = light + sun * (facing * (Self.occludedSunShare + (1 - Self.occludedSunShare) * occlusion) * sunKeep)
         for point in points {
-            let offset = point.position - world
-            let distance = Self.dot(offset, offset).squareRoot()
-            let fade = min(1, max(0, 1 - distance / point.range))
-            var diffuse = max(Self.dot(normal, offset) / max(distance, 1e-4), 0) * fade * fade
-            if diffuse > 0, contacts.count > 0, surface.receives {
-                diffuse *= contacts.visibility(at: world, direction: offset / max(distance, 1e-4), distance: distance) * contact
+            let offset = RasterQuad3D(point.position) - world
+            let distance = offset.dot(offset).squareRoot()
+            let fade = Self.share(1 - distance / point.range)
+            let reach = distance.replacing(with: 1e-4, where: distance .<= 1e-4)
+            var diffuse = Self.positive(normal.dot(offset) / reach) * fade * fade
+            if contacts.count > 0, surface.receives {
+                let direction = offset / reach
+                for i in 0..<4 where seen[i] && diffuse[i] > 0 {
+                    diffuse[i] *= contacts.visibility(at: F4(world[i], 0), direction: F4(direction[i], 0), distance: distance[i]) * contact[i]
+                }
             }
-            light += point.color * diffuse
+            light = light + RasterQuad3D(point.color) * diffuse
         }
         guard surface.kind == 2 else { return base * light }
-        let towardsEye = Self.unit(eye - world)
-        let mirrored = Self.dot(normal, Self.unit(towardsEye + towardsSun))
-        let highlight = facing > 0 && mirrored > surface.highlightEdge ? pow(mirrored, surface.shininess) * (surface.shininess + 8) / 25 * facing : 0
-        let plastic = F4(repeating: Self.plasticReflectance)
-        let mirror = plastic + (base - plastic) * surface.metalness
-        let graze = 1 - max(Self.dot(normal, towardsEye), 0)
+        let towardsEye = (RasterQuad3D(eye) - world).unit
+        let mirrored = normal.dot((towardsEye + towardsSun).unit)
+        var highlight = F4.zero
+        for i in 0..<4 where seen[i] && facing[i] > 0 && mirrored[i] > surface.highlightEdge {
+            highlight[i] = pow(mirrored[i], surface.shininess) * (surface.shininess + 8) / 25 * facing[i]
+        }
+        let plastic = RasterQuad3D(F4(repeating: Self.plasticReflectance))
+        let mirror = plastic + (base - plastic) * F4(repeating: surface.metalness)
+        let graze = 1 - Self.positive(normal.dot(towardsEye))
         let squared = graze * graze
-        let reflected = mirror + (F4(repeating: 1) - mirror) * (squared * squared * graze * surface.gloss * Self.rimShare)
-        return base * light * (1 - surface.metalness) + reflected * (sun * (highlight * visibility) + ambient * (Self.ambientReflection * occlusion))
+        let reflected = mirror + (RasterQuad3D(F4(repeating: 1)) - mirror) * (squared * squared * graze * surface.gloss * Self.rimShare)
+        return base * light * F4(repeating: 1 - surface.metalness) + reflected * (sun * (highlight * visibility) + ambient * (Self.ambientReflection * occlusion))
     }
 }
 

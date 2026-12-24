@@ -119,6 +119,15 @@ final class GradientStopTests: XCTestCase {
         XCTAssertNotEqual(animated, try shot(base))
     }
 
+    func testKeyframesKeepTheColorOfAClearStop() throws {
+        let base = ##"gradient(colors: ["#ffffff", "#ffffff"], angle: 90)"##
+        for (from, to, middle) in [("#ffffff00", "#ffffff00", "#ffffff00"), ("#ffffff00", "#ff000000", "#ff808000"), ("#ffffff00", "#ff0000", "#ff808080")] {
+            let tracks = ##"keyframes(gradientColors: [["#ffffff", "\##(from)"], ["#ffffff", "\##(to)"]], duration: 1, curve: "linear")"##
+            let expected = try shot(##"gradient(colors: ["#ffffff", "\##(middle)"], angle: 90)"##)
+            XCTAssertEqual(try shot(base + "." + tracks + ".scrub(by: 0.5)"), expected, middle)
+        }
+    }
+
     func testInvalidGradientCountsLeaveTheModelAlone() throws {
         let base = ##"gradient(colors: ["#ff0000", "#0000ff"], angle: 90)"##
         let tracks = ##"keyframes(gradientColors: [["#ffffff"], ["#000000", "#000000", "#ffffff"]], gradientStops: [[0], [1]], duration: 1)"##
@@ -135,6 +144,38 @@ final class GradientStopTests: XCTestCase {
         for angle in [45, 90] {
             func band(_ middle: String) throws -> Data { try shot("gradient(colors: [\"#ff000000\", \"\(middle)\", \"#ff000000\"], angle: \(angle)).rotation(20)") }
             XCTAssertNotEqual(try band("#ff0000"), try band("#ff000000"))
+        }
+    }
+
+    func testAFadingGradientMixesColorsAndOpacityApart() throws {
+        let gray = 128.0
+        func mixed(_ from: [Double], _ to: [Double], _ t: Double) -> [Double] {
+            let ink = zip(from, to).map { $0 + ($1 - $0) * t }
+            return ink[..<3].map { $0 * ink[3] + gray * (1 - ink[3]) }
+        }
+        let white = [255.0, 255, 255, 1], orange = [255.0, 136, 0, 1], clear = [0.0, 0, 0, 0], blue = [0.0, 0, 255, 0], half = [0.0, 0, 255, 128.0 / 255]
+        let fades: [(names: [String], inks: [[Double]])] = [
+            (["#ffffff", "clear"], [white, clear]), (["#00000000", "#ff8800"], [clear, orange]), (["#ff8800", "#0000ff00"], [orange, blue]),
+            (["#ff8800", "#0000ff80"], [orange, half]), (["#ffffff", "#ffffff00"], [white, [255, 255, 255, 0]]), (["#ff8800", "clear", "#ffffff"], [orange, clear, white]),
+        ]
+        let shapes: [(style: String, accuracy: Double, at: (Double) -> (x: Double, y: Double))] = [
+            (", angle: 0)", 3, { ($0 * 160, 60) }), (", angle: 0).cornerRadius(12)", 3, { ($0 * 160, 60) }),
+            (", type: \"radial\")", 10, { (80 + $0 * 80, 60) }), (", type: \"radial\", start: [0, 0], end: [1, 1]).cornerRadius(12)", 3, { ($0 * 160 * 0.8, $0 * 120 * 0.6) }),
+        ]
+        for fade in fades {
+            for shape in shapes {
+                let colors = fade.names.map { "\"\($0)\"" }.joined(separator: ", ")
+                let source = "ZStack { Rect().gradient(colors: [\(colors)]\(shape.style).frame(width: 80, height: 60) }.fillWidth().fillHeight().background(\"#808080\")"
+                let picture = try XCTUnwrap(TestPNG.decode(try shot(source: source, scale: 2)))
+                for t in [0.15, 0.3, 0.45, 0.6, 0.75, 0.9] {
+                    let place = shape.at(t), x = Int(20 + place.x), y = Int(40 + place.y)
+                    let part = t * Double(fade.inks.count - 1), i = min(Int(part), fade.inks.count - 2)
+                    let expected = mixed(fade.inks[i], fade.inks[i + 1], part - Double(i)), found = picture.rgb(x, y)
+                    for (value, goal) in zip([found.r, found.g, found.b], expected) {
+                        XCTAssertEqual(Double(value), goal, accuracy: shape.accuracy, "\(fade.names)\(shape.style) at \(t)")
+                    }
+                }
+            }
         }
     }
 

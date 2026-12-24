@@ -1,0 +1,311 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCore
+import LoomCoreAnimation
+import LoomGeometry
+
+public enum LoomHostMotion {
+    static let timeline = LoomAnimationTimeline()
+    public static var now: () -> TimeInterval = { LoomHostClock.now }
+    public static var onNeedsFrame: (() -> Void)?
+    public static var isRunning: Bool { timeline.hasAnimations }
+
+    package private(set) static var latest = 0.0
+
+    public static func advance(to time: TimeInterval) {
+        latest = max(latest, time)
+        timeline.advance(to: time)
+    }
+
+    public static func requestFrame() { onNeedsFrame?() }
+}
+
+open class LoomHostView: NSObject, LoomFocusHost {
+    public enum Order { case above, below }
+
+    public struct AutoresizingMask: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let width = AutoresizingMask(rawValue: 1)
+        public static let height = AutoresizingMask(rawValue: 2)
+    }
+
+    public private(set) weak var superview: LoomHostView?
+    public private(set) var subviews: [LoomHostView] = []
+    public private(set) weak var window: LoomViewWindow?
+    public static let frameDidChangeNotification = Notification.Name("LoomHostViewFrameDidChange")
+    public var isEventLess = false
+    public var autoresizesSubviews = false
+    public var autoresizingMask: AutoresizingMask = []
+    public var userInteractionEnabled = true
+    public var masksToBounds = true { didSet { LoomHostMotion.requestFrame() } }
+    public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame() } }
+    open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame() } }
+    private let motion = LoomHostMotion.timeline.makeLayer()
+    private var slide = 0
+    private var fade = 0
+    public private(set) var isSliding = false
+    public private(set) var isFading = false
+
+    required public init(frame: CGRect) {
+        self.frame = Self.sanitized(frame)
+        super.init()
+    }
+
+    public override convenience init() { self.init(frame: .zero) }
+
+    deinit {
+        LoomHostMotion.timeline.remove(motion)
+        for view in subviews { view.superview = nil }
+    }
+
+    public var frame: CGRect {
+        didSet {
+            let fitted = Self.sanitized(frame)
+            if fitted != frame { frame = fitted }
+            guard frame != oldValue else { return }
+            LoomHostMotion.requestFrame()
+            if frame.size != oldValue.size { frameSizeDidChange(from: oldValue.size) }
+        }
+    }
+
+    public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
+
+    public var isHidden = false {
+        didSet { if isHidden != oldValue { LoomHostMotion.requestFrame() } }
+    }
+
+    public var alphaValue: CGFloat = 1 {
+        didSet {
+            stopFading()
+            LoomHostMotion.requestFrame()
+        }
+    }
+
+    open var shownColor: LoomColor { backgroundColor }
+    public var childHosts: [LoomHost] { subviews }
+    package var frameWindow: LoomHostWindow? { window }
+
+    package var isHiddenOrHasHiddenAncestor: Bool {
+        sequence(first: self) { $0.superview }.contains { $0.isHidden }
+    }
+
+    package func isInside(_ host: LoomHost) -> Bool {
+        sequence(first: self) { $0.superview }.contains { $0 === host }
+    }
+
+    public func isDescendant(of view: LoomHostView) -> Bool { isInside(view) }
+
+    public var shownFrame: CGRect {
+        frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY))
+    }
+
+    public var shownOpacity: Double { isFading ? motion.presentation.opacity : Double(alphaValue) }
+
+    open func frameSizeDidChange(from previous: CGSize) {
+        if autoresizesSubviews {
+            for view in subviews { view.resize(by: CGSize(width: frame.width - previous.width, height: frame.height - previous.height)) }
+        }
+        NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
+    }
+
+    private func resize(by change: CGSize) {
+        var next = frame
+        if autoresizingMask.contains(.width) { next.size.width += change.width }
+        if autoresizingMask.contains(.height) { next.size.height += change.height }
+        frame = next
+    }
+
+    open func layout() {}
+    open func viewWillMove(toWindow window: LoomViewWindow?) {}
+    open func viewDidMoveToWindow() {}
+
+    open func hitTest(_ point: CGPoint) -> LoomHostView? {
+        guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        let inside = bounds.contains(local)
+        guard inside || !masksToBounds else { return nil }
+        for view in subviews.reversed() {
+            if let hit = view.hitTest(local) { return hit }
+        }
+        return inside && !isEventLess ? self : nil
+    }
+
+    public func addSubview(_ view: LoomHostView) { addSubview(view, positioned: .above, relativeTo: nil) }
+
+    public func addSubview(_ view: LoomHostView, positioned order: Order, relativeTo other: LoomHostView?) {
+        guard view !== self, !isInside(view) else { return }
+        if view.superview !== self {
+            view.removeFromSuperview()
+        } else {
+            subviews.removeAll { $0 === view }
+        }
+        let edge = order == .above ? subviews.count : 0
+        let index = other.flatMap { other in subviews.firstIndex { $0 === other } }.map { order == .above ? $0 + 1 : $0 } ?? edge
+        subviews.insert(view, at: index)
+        LoomHostMotion.requestFrame()
+        guard view.superview !== self else { return }
+        view.superview = self
+        view.move(to: window)
+    }
+
+    public func removeFromSuperview() {
+        guard let superview else { return }
+        superview.subviews.removeAll { $0 === self }
+        self.superview = nil
+        move(to: nil)
+        stopSliding()
+        stopFading()
+        LoomHostMotion.requestFrame()
+    }
+
+    public func convert(_ point: CGPoint, from view: LoomHostView?) -> CGPoint {
+        let origin = windowOrigin, other = view?.windowOrigin ?? .zero
+        return CGPoint(x: point.x + other.x - origin.x, y: point.y + other.y - origin.y)
+    }
+
+    public func convert(_ point: CGPoint, to view: LoomHostView?) -> CGPoint {
+        let origin = windowOrigin, other = view?.windowOrigin ?? .zero
+        return CGPoint(x: point.x + origin.x - other.x, y: point.y + origin.y - other.y)
+    }
+
+    public func convert(_ rect: CGRect, from view: LoomHostView?) -> CGRect { CGRect(origin: convert(rect.origin, from: view), size: rect.size) }
+    public func convert(_ rect: CGRect, to view: LoomHostView?) -> CGRect { CGRect(origin: convert(rect.origin, to: view), size: rect.size) }
+
+    private var windowOrigin: CGPoint {
+        sequence(first: self) { $0.superview }.reduce(.zero) { CGPoint(x: $0.x + $1.frame.minX, y: $0.y + $1.frame.minY) }
+    }
+
+    func move(to next: LoomViewWindow?) {
+        guard window !== next else { return }
+        viewWillMove(toWindow: next)
+        if next == nil { window?.forget(self) }
+        window = next
+        viewDidMoveToWindow()
+        for view in subviews { view.move(to: next) }
+    }
+
+    func slide(from offset: CGPoint, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+        slide += 1
+        let turn = slide, now = LoomHostMotion.now()
+        LoomHostMotion.timeline.commit(at: now) {
+            $0.set(motion, .positionX, to: Double(offset.x))
+            $0.set(motion, .positionY, to: Double(offset.y))
+        }
+        isSliding = true
+        let along: LoomAnimationProperty = offset.x != 0 ? .positionX : .positionY
+        LoomHostMotion.timeline.commit(at: now) {
+            $0.set(motion, along == .positionX ? .positionY : .positionX, to: 0, timing: timing)
+            $0.set(motion, along, to: 0, timing: timing) { [weak self] finished in
+                if let self, self.slide == turn { self.isSliding = false }
+                completion?(finished)
+            }
+        }
+        LoomHostMotion.requestFrame()
+    }
+
+    func stopSliding() {
+        guard isSliding else { return }
+        slide += 1
+        isSliding = false
+        LoomHostMotion.timeline.commit(at: LoomHostMotion.now()) {
+            $0.set(motion, .positionX, to: 0)
+            $0.set(motion, .positionY, to: 0)
+        }
+    }
+
+    func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+        alphaValue = CGFloat(target)
+        fade += 1
+        let turn = fade, now = LoomHostMotion.now()
+        LoomHostMotion.timeline.commit(at: now) { $0.set(motion, .opacity, to: start) }
+        isFading = true
+        LoomHostMotion.timeline.commit(at: now) {
+            $0.set(motion, .opacity, to: target, timing: timing) { [weak self] finished in
+                if let self, self.fade == turn { self.isFading = false }
+                completion?(finished)
+            }
+        }
+        LoomHostMotion.requestFrame()
+    }
+
+    func stopFading() {
+        guard isFading else { return }
+        fade += 1
+        isFading = false
+        LoomHostMotion.timeline.commit(at: LoomHostMotion.now()) { $0.set(motion, .opacity, to: Double(alphaValue)) }
+    }
+
+    private static func sanitized(_ frame: CGRect) -> CGRect {
+        func finite(_ value: CGFloat) -> CGFloat { value.isFinite ? value : 0 }
+        return CGRect(x: finite(frame.origin.x), y: finite(frame.origin.y), width: max(0, finite(frame.size.width)), height: max(0, finite(frame.size.height)))
+    }
+}
+
+open class LoomViewWindow: NSObject, LoomHostWindow {
+    private static var numbers = 0
+    public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
+    public static let didResignKeyNotification = Notification.Name("LoomViewWindowDidResignKey")
+    public let root: LoomHostView
+    public var contentView: LoomHostView? { root }
+    public var firstResponder: LoomFocusTarget? { focusTarget }
+    public var mouseLocationOutsideOfEventStream = CGPoint(x: -1, y: -1)
+    public let windowNumber: Int
+    public var origin = CGPoint.zero
+    public var backingScaleFactor: CGFloat = 1
+    public var isVisible = true
+    public private(set) var focusTarget: LoomFocusTarget?
+    public var onFocusChange: ((LoomFocusTarget?) -> Void)?
+    public var isKeyWindow = true {
+        didSet {
+            guard isKeyWindow != oldValue else { return }
+            NotificationCenter.default.post(name: isKeyWindow ? Self.didBecomeKeyNotification : Self.didResignKeyNotification, object: self)
+         }
+    }
+
+    public init(size: CGSize) {
+        Self.numbers += 1
+        windowNumber = Self.numbers
+        root = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        super.init()
+        root.autoresizesSubviews = true
+        root.move(to: self)
+    }
+
+    deinit { root.move(to: nil) }
+
+    public var frame: CGRect {
+        get { CGRect(origin: origin, size: root.frame.size) }
+        set {
+            origin = newValue.origin
+            root.frame = CGRect(origin: .zero, size: newValue.size)
+        }
+    }
+
+    public func convertPoint(toScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x + origin.x, y: point.y + origin.y) }
+    public func convertPoint(fromScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
+    open func makeKeyAndOrderFront(_ sender: Any?) { isKeyWindow = true }
+
+    @discardableResult
+    open func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool {
+        guard focusTarget !== target else { return true }
+        focusTarget = target
+        onFocusChange?(target)
+        return true
+    }
+
+    func forget(_ view: LoomHostView) {
+        if focusTarget === view { makeFirstResponder(nil) }
+    }
+}
+
+package extension LoomHostWindow {
+    var focusedHost: LoomFocusHost? { focusTarget as? LoomFocusHost }
+
+    func focus(_ host: LoomFocusHost) -> Bool { (self as? LoomViewWindow)?.makeFirstResponder(host) ?? false }
+}
+
+public extension LoomHost {
+    var hostView: LoomHostView? { self as? LoomHostView }
+}
+#endif

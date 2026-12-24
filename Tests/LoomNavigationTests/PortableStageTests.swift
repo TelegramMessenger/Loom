@@ -1,0 +1,159 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCore
+import LoomGeometry
+@testable import LoomNavigation
+import XCTest
+
+final class PortableStageTests: XCTestCase {
+    private final class Screen {
+        let page: LoomPage<LoomHostView>
+
+        init(size: CGSize) {
+            let view = LoomHostView(frame: CGRect(origin: .zero, size: size)), backdrop = LoomHostView(frame: view.frame)
+            view.addSubview(backdrop)
+            page = LoomPage(view: view, backdrop: backdrop, opaque: true)
+        }
+    }
+
+    private static var clock = max(LoomHostClock.now, LoomHostMotion.latest)
+    private var time: Double {
+        get { Self.clock }
+        set { Self.clock = newValue }
+    }
+    private let size = CGSize(width: 800, height: 600)
+    private lazy var geometry = LoomStageGeometry(width: size.width)
+    private lazy var root = Screen(size: size)
+    private lazy var navigation = LoomNavigationController(root: root)
+    private var events: [String] = []
+
+    override func setUp() {
+        super.setUp()
+        Self.clock = max(Self.clock, LoomHostMotion.latest)
+        LoomHostMotion.now = { Self.clock }
+        navigation.stage.frame = CGRect(origin: .zero, size: size)
+        navigation.stage.attach(root.page.view)
+    }
+
+    override func tearDown() {
+        wait(60)
+        LoomHostMotion.now = { LoomHostClock.now }
+        LoomInterfaceDirection.isRightToLeft = false
+        super.tearDown()
+    }
+
+    private func wait(_ seconds: Double) {
+        time += seconds
+        LoomHostMotion.advance(to: time)
+    }
+
+    private func show(_ screen: Screen, over outgoing: Screen, push: Bool, name: String) {
+        navigation.display(screen, page: screen.page, replacing: outgoing.page, push: push, geometry: geometry, duration: 0.5, interactiveX: navigation.interactiveX,
+                           updateHeaders: {}, departed: { [unowned self] in events.append("departed \(name)"); outgoing.page.view.removeFromSuperview() },
+                           arrived: { [unowned self] in events.append("arrived \(name)") }, cleanup: {})
+    }
+
+    func testAPushSlidesBothPagesAndReleasesTheOutgoingOne() {
+        let next = Screen(size: size)
+        navigation.push(next)
+        show(next, over: root, push: true, name: "next")
+        XCTAssertTrue(navigation.displayed === next)
+        XCTAssertTrue(navigation.locked)
+        XCTAssertEqual(next.page.view.frame.minX, 0)
+        XCTAssertEqual(next.page.view.shownFrame.minX, 800)
+        XCTAssertEqual(root.page.view.shownFrame.minX, 0)
+        wait(0.1)
+        XCTAssertLessThan(next.page.view.shownFrame.minX, 800)
+        XCTAssertGreaterThan(next.page.view.shownFrame.minX, 0)
+        XCTAssertLessThan(root.page.view.shownFrame.minX, 0)
+        XCTAssertTrue(events.isEmpty)
+        wait(1)
+        XCTAssertEqual(next.page.view.shownFrame.minX, 0)
+        XCTAssertEqual(events.sorted(), ["arrived next", "departed next"])
+        XCTAssertFalse(navigation.locked)
+        XCTAssertNil(root.page.view.superview)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+    }
+
+    func testAPopBeforeThePushEndsStartsWhereThePageIsShown() {
+        let next = Screen(size: size)
+        navigation.push(next)
+        show(next, over: root, push: true, name: "next")
+        wait(0.1)
+        let shown = next.page.view.shownFrame.minX
+        navigation.pop()
+        show(root, over: next, push: false, name: "root")
+        XCTAssertEqual(next.page.view.shownFrame.minX, shown, accuracy: 0.001)
+        XCTAssertGreaterThan(shown, 1)
+        XCTAssertEqual(next.page.view.frame.minX, 800)
+        wait(1)
+        XCTAssertTrue(navigation.displayed === root)
+        XCTAssertNil(next.page.view.superview)
+        XCTAssertTrue(root.page.view.superview === navigation.stage)
+        XCTAssertFalse(navigation.locked)
+    }
+
+    func testASwipeBackFollowsThePointerAndReturns() {
+        let next = Screen(size: size)
+        navigation.push(next)
+        show(next, over: root, push: true, name: "next")
+        wait(1)
+        navigation.beginSwipe(active: next.page, previous: root.page, distanceThreshold: true)
+        XCTAssertTrue(navigation.stage.subviews.first === root.page.view)
+        XCTAssertEqual(navigation.trackSwipe(200, geometry: geometry), 200)
+        XCTAssertEqual(next.page.view.frame.minX, 200)
+        XCTAssertLessThan(root.page.view.frame.minX, 0)
+        navigation.cancelSwipe(geometry: geometry, duration: 0.5, curve: nil, animated: true)
+        XCTAssertEqual(next.page.view.shownFrame.minX, 200)
+        wait(1)
+        XCTAssertEqual(next.page.view.shownFrame.minX, 0)
+        XCTAssertNil(root.page.view.superview)
+        XCTAssertFalse(navigation.locked)
+    }
+
+    func testAHeaderLeavesUpwardsUnlessItReturns() {
+        let header = LoomHostView(frame: CGRect(x: 0, y: 0, width: 800, height: 40))
+        let place: (LoomHostView, CGRect) -> Void = { $0.frame = $1 }
+        navigation.stage.layoutHeaders([.init(view: header, height: 40, realHeight: 40)], x: 0, width: 800, place: place)
+        LoomNavigationStage.dismissHeader(header, height: 40, animated: true)
+        wait(0.05)
+        XCTAssertLessThan(header.shownFrame.minY, 0)
+        navigation.stage.layoutHeaders([.init(view: header, height: 40, realHeight: 40)], x: 0, width: 800, place: place)
+        wait(1)
+        XCTAssertTrue(header.superview === navigation.stage)
+        XCTAssertEqual(header.shownFrame.minY, 0)
+        LoomNavigationStage.dismissHeader(header, height: 40, animated: true)
+        wait(1)
+        XCTAssertNil(header.superview)
+    }
+
+    func testPagesMirrorInARightToLeftInterface() {
+        LoomInterfaceDirection.isRightToLeft = true
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
+        navigation.stage.attach(page)
+        navigation.stage.place(page, at: 0)
+        XCTAssertEqual(page.frame.minX, 500)
+        XCTAssertEqual(navigation.stage.logicalX(of: page), 0)
+    }
+
+    func testAViewTreeFindsTheFrontmostViewAndKeepsItsWindow() {
+        let window = LoomViewWindow(size: size)
+        let back = LoomHostView(frame: CGRect(x: 10, y: 10, width: 200, height: 200)), front = LoomHostView(frame: CGRect(x: 50, y: 50, width: 100, height: 100))
+        let inner = LoomHostView(frame: CGRect(x: 80, y: 0, width: 100, height: 20))
+        front.addSubview(inner)
+        window.root.addSubview(front)
+        window.root.addSubview(back, positioned: .below, relativeTo: front)
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 60, y: 100)) === front)
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 135, y: 55)) === inner)
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 155, y: 55)) === back)
+        XCTAssertTrue(inner.window === window)
+        XCTAssertEqual(inner.convert(CGPoint.zero, to: nil), CGPoint(x: 130, y: 50))
+        window.makeFirstResponder(inner)
+        front.isHidden = true
+        XCTAssertTrue(window.root.hitTest(CGPoint(x: 60, y: 100)) === back)
+        front.removeFromSuperview()
+        XCTAssertNil(inner.window)
+        XCTAssertNil(window.focusTarget)
+    }
+}
+#endif

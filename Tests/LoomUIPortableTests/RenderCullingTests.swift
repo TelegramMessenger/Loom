@@ -32,6 +32,26 @@ final class RenderCullingTests: XCTestCase {
         return e
     }
 
+    func testAControlThatAppearsInsideALayoutBoundaryIsSeenFromAbove() throws {
+        try load("""
+        state on = false
+        VStack {
+            HStack {
+                VStack { if on { Toggle(value: false) } else { Rect().frame(width: 20, height: 20) } }.frame(width: 60, height: 40).id("box")
+            }.id("row")
+        }
+        """)
+        let row = try view("row"), views = LoomPlainViews(hosting: [.toggle])
+        for on in [false, true, false] {
+            runtime.set("on", .bool(on))
+            _ = runtime.flush()
+            if on { XCTAssertEqual(runtime.root.boundaryCount, 1) }
+            XCTAssertEqual(views.isPlain(row), !on)
+            XCTAssertEqual(Flattener.hasFlatKinds(row), !on)
+            LayoutEngine(measurer: Measurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
+        }
+    }
+
     func testAViewIsDrawnNearTheScreenAndDroppedFarFromIt() {
         func check(_ frame: CGRect, new: LoomDrawnRows.Place, drawn: LoomDrawnRows.Place, line: UInt = #line) {
             XCTAssertEqual(window.place(of: frame, drawn: false, in: screen), new, "new", line: line)
@@ -157,14 +177,20 @@ final class RenderCullingTests: XCTestCase {
         XCTAssertTrue(views.isPlain(row))
         views.host([.toggle])
         XCTAssertFalse(views.isPlain(row))
-        for _ in 0..<(1 << 14) - 3 { views.host([]) }
+        for _ in 0..<(1 << 12) - 3 { views.host([]) }
         XCTAssertTrue(views.isPlain(row))
-        XCTAssertEqual(row.cullPlain, 0x8001)
+        XCTAssertEqual(row.cullPlain, 0x2001)
+        row.flatKinds = 2
+        XCTAssertEqual(row.cullPlain, 0x2001)
+        XCTAssertEqual(row.flatKinds, 2)
         toggle.storedStyle.offsetY = 9
         XCTAssertTrue(views.isPlain(row), "the last answer that fits is remembered too")
         views.host([])
         XCTAssertFalse(views.isPlain(row))
         XCTAssertEqual(row.cullPlain, 2)
+        XCTAssertEqual(row.flatKinds, 2)
+        row.cullPlain = 0
+        XCTAssertEqual(row.flatKinds, 0)
     }
 
     func testOnlyViewsThatNothingChangesFromOutsideMayRest() throws {

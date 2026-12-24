@@ -103,9 +103,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var frost: Float = 0
         var gust: Float = 1
         var wetness: Float = 0
-        var mist: Float = 0
-        var clouds = F4.zero
-        var cloudSpeed: F3?
+        var atmosphere = SceneAtmosphere3D()
         var linear = false
         var ticks = true
     }
@@ -181,7 +179,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         self.index = index
         let doc = view.runtime.document
         usesPanels = index == 0 && doc.nodes.contains { n in n.props.contains { $0.key == .panel3d } }
-        hostsSeveralScenes = index == 0 && LoomScenePlugin.hostsSeveralScenes(doc)
+        hostsSeveralScenes = index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         handlers = Set(doc.handlers.map { $0.name })
         keyParameters = doc.handlers.first(where: { $0.name == "key" })?.parameters ?? 1
         animationEventParameters = doc.handlers.first(where: { $0.name == "animationEvent" })?.parameters ?? 1
@@ -229,81 +227,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return nil
     }
 
-    public static func hostsSeveralScenes(_ document: Document) -> Bool {
-        var parents = [Int](repeating: -1, count: document.nodes.count)
-        var scenes: [Int] = []
-        for (i, n) in document.nodes.enumerated() {
-            for c in n.children where c >= 0 && Int(c) < parents.count { parents[Int(c)] = i }
-            if n.kind == .scene3D, n.props.contains(where: { $0.key == .scene3d }) { scenes.append(i) }
-        }
-        guard scenes.count == 1 else { return scenes.count > 1 }
-        var p = parents[scenes[0]]
-        var steps = 0
-        while p >= 0, steps < parents.count {
-            if [.forEach, .list, .hlist].contains(document.nodes[p].kind) { return true }
-            p = parents[p]
-            steps += 1
-        }
-        return false
-    }
-
-    public static let pluginEngine190 = "1.9.0"
-    public static let legacyParticleSystems = 16
-
-    public static func pluginEngine190Feature(_ document: Document) -> String? {
-        var particleSystems = 0
-        func unicode(_ v: Value?) -> Bool {
-            guard let s = v?.asString else { return false }
-            return !LoomGlyphScalars.extended(in: s).isEmpty
-        }
-        func glyphRecord(_ record: LoomRecord) -> String? {
-            if record["materialColors"] != nil { return "Model .materialColors" }
-            if record["kind"]?.asString == "particles" { particleSystems += 1 }
-            if case let .record(p)? = record["particles"] {
-                if unicode(p["glyphs"]) || unicode(p["splash"]) { return "Unicode glyphs in Particles3D" }
-                if case let .record(splash)? = p["splash"], unicode(splash["glyphs"]) { return "Unicode glyphs in Particles3D" }
-            }
-            if case let .record(g)? = record["grass"], unicode(g["glyphs"]) { return "Unicode glyphs in GlyphGrass" }
-            if case let .record(m)? = record["material"] {
-                if unicode(m["alphabet"]) { return "Unicode glyphs in .material(.glyphs) or .material(.water)" }
-                if case let .record(map)? = m["alphabets"] {
-                    for key in map.keys {
-                        if unicode(map[key]) { return "Unicode glyphs in .glyphs(alphabets:)" }
-                        if case let .record(variant)? = map[key], unicode(variant["alphabet"]) { return "Unicode glyphs in .glyphs(alphabets:)" }
-                    }
-                }
-            }
-            return nil
-        }
-        for node in document.nodes {
-            for prop in node.props where prop.key == .node3d {
-                switch prop.value {
-                case let .constant(.record(record)):
-                    if let feature = glyphRecord(record) { return feature }
-                case .constant, .binding, .action:
-                    continue
-                case let .expr(index):
-                    guard document.exprs.indices.contains(Int(index)) else { continue }
-                    var particles = false
-                    for instruction in document.exprs[Int(index)].code {
-                        switch instruction {
-                        case let .makeRecord(literal):
-                            if literal.keys.contains("materialColors") { return "Model .materialColors" }
-                        case let .push(value):
-                            if value.asString == "particles" { particles = true }
-                            if unicode(value) { return "Unicode glyphs in a 3D node" }
-                            if case let .record(record) = value, let feature = glyphRecord(record) { return feature }
-                        default:
-                            continue
-                        }
-                    }
-                    if particles { particleSystems += 1 }
-                }
-            }
-        }
-        if particleSystems > legacyParticleSystems { return "more than \(legacyParticleSystems) Particles3D systems in one document" }
-        return nil
-    }
+    public static func hostsSeveralScenes(_ document: Document) -> Bool { LoomSceneDocument.hostsSeveralScenes(document) }
+    public static func pluginEngine190Feature(_ document: Document) -> String? { LoomSceneDocument.pluginEngine190Feature(document) }
 
     static let releaseHiddenAfter: Double = 3
     static var trimModelsAfter: Double = 10
@@ -487,16 +412,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.frost = Scene3DModel.float(r["frost"], 0).clamped(0...1)
             c.gust = Scene3DModel.float(r["gust"], 1).clamped(0...6)
             c.wetness = Scene3DModel.float(r["wetness"], 0).clamped(0...1)
-            c.mist = Scene3DModel.float(r["mist"], 0).clamped(0...1)
-            if case let .record(cr)? = r["cloudShadows"] {
-                c.clouds = F4(Scene3DModel.float(cr["coverage"], 0.5).clamped(0...1), Scene3DModel.float(cr["scale"], 12).clamped(0.5...500),
-                              Scene3DModel.float(cr["softness"], 0.5).clamped(0...1), Scene3DModel.float(cr["darkness"], 0.6).clamped(0...1))
-                if let l = cr["speed"]?.asList, l.count >= 2 {
-                    c.cloudSpeed = F3(Scene3DModel.float(l[0], 0).clamped(-100...100), 0, Scene3DModel.float(l[1], 0).clamped(-100...100))
-                }
-            } else if r["cloudShadows"]?.isTruthy == true {
-                c.clouds = F4(0.5, 12, 0.5, 0.6)
-            }
+            c.atmosphere = SceneAtmosphere3D(r)
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -759,14 +675,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
             pushers[k * 4] = w.x; pushers[k * 4 + 1] = w.y; pushers[k * 4 + 2] = w.z; pushers[k * 4 + 3] = p.radius
         }
         uniforms.pushers = pushers
-        phases.advance(scene, gust: config.gust, cloudSpeed: config.cloudSpeed)
+        phases.advance(scene, gust: config.gust, cloudSpeed: config.atmosphere.cloudSpeed)
         let windDir = phases.direction
         scene.gust = Float(phases.gust)
         var rings: Float = 0
         for n in scene.particleNodes where n.shown { rings = max(rings, n.particles?.rings ?? 0) }
         uniforms.wind = F4(windDir.x, windDir.z, Float(phases.wind), rings)
-        uniforms.weather = F4(config.mist, config.frost, Float(phases.gust), config.wetness)
-        uniforms.clouds = config.clouds
+        uniforms.weather = F4(config.atmosphere.mist, config.frost, Float(phases.gust), config.wetness)
+        uniforms.clouds = config.atmosphere.clouds
         uniforms.cloudDrift = F4(Float(phases.clouds.x), Float(phases.clouds.y), 0, 0)
         let gustWraps = (phases.gustTurns / Self.clockWrap).rounded(.down)
         uniforms.phases = F4(Float((scene.time / Self.clockWrap).rounded(.down)), Float(gustWraps), Float(phases.gustTurns - gustWraps * Self.clockWrap), Float(phases.sway))
@@ -865,8 +781,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return lead.sceneOwning(p, view) === self
     }
 
-    func sceneHolding(_ args: [Value]) -> LoomScenePlugin {
-        guard !extras.isEmpty, let id = args.first?.asString, !id.isEmpty, scene.node(id) == nil else { return self }
+    func sceneHolding(_ name: String, _ args: [Value]) -> LoomScenePlugin {
+        guard !extras.isEmpty, let id = Scene3DModel.targetID(name, args), !id.isEmpty, scene.node(id) == nil else { return self }
         return extras.first { $0.scene.node(id) != nil } ?? self
     }
 
@@ -1020,13 +936,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func query(_ name: String, _ args: [Value]) -> Value {
-        sceneHolding(args).answer(name, args)
+        sceneHolding(name, args).answer(name, args)
     }
 
     func answer(_ name: String, _ args: [Value]) -> Value {
         if let result = queryGame(name, args) { return result }
         if let result = queryCustom(name, args) { return result }
-        func num(_ i: Int) -> Float? { args.finiteFloat(at: i) }
         switch name {
         case "g3d.keys":
             return .list(Set(heldKeyNames.values).sorted().map(Value.string))
@@ -1040,21 +955,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
         case "g3d.joints":
             guard let id = args.first?.asString, let n = scene.node(id), let skel = n.modelAsset?.skeleton else { return .list([]) }
             return .list(skel.joints.map { .string($0.name) })
-        case "g3d.pick":
-            guard let x = num(0), let y = num(1), let (o, d) = ray(CGPoint(x: CGFloat(x), y: CGFloat(y))), let hit = scene.pick(origin: o, direction: d) else { return .null }
-            if args.count > 2 && args[2].isTruthy {
-                return .record(LoomRecord(["id": .string(hit.id), "x": .double(Double(hit.point.x)),
-                                           "y": .double(Double(hit.point.y)), "z": .double(Double(hit.point.z))]))
-            }
-            return .string(hit.id)
         default:
-            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args) }
+            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
             return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
         }
     }
 
     public func perform(_ name: String, _ args: [Value]) {
-        sceneHolding(args).act(name, args)
+        sceneHolding(name, args).act(name, args)
     }
 
     func act(_ name: String, _ args: [Value]) {
@@ -1063,18 +971,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e6) }
         switch name {
         case "g3d.sculpt":
-            guard let id = args.first?.asString, let n = scene.terrainNode(id),
-                  let x = num(1), let z = num(2), let radius = num(3), radius > 0, let amount = num(4), amount != 0 else { return }
-            let supports = physics?.terrainSupports(n, x: x, z: z, radius: radius, scene: scene) ?? [:]
-            let changed = scene.sculpt(n, x: x, z: z, radius: radius, amount: amount)
-            guard !changed.isEmpty else { return }
-            if n.bodySpec != .null {
-                if let terrain = n.terrain, n.body >= 0 {
-                    for i in changed.sorted() where i < terrain.colliderShapes.count { physics?.world.refitHeightfield(terrain.colliderShapes[i]) }
-                }
-                physics?.wakeTerrainSupports(supports, on: n, scene: scene)
-                physicsAwake = true
-            }
+            guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return }
             needsDraw = true
             schedule()
             return

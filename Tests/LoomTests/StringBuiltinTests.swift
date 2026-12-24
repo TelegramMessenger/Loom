@@ -77,19 +77,36 @@ final class StringBuiltinTests: XCTestCase {
         assertSame(call(.trim, .string(padded)), VM.string(padded.trimmingCharacters(in: .whitespacesAndNewlines)), "padded")
     }
 
-    func testContainsMatchesFoundation() {
+    static func holds(_ text: String, _ part: String) -> Bool {
+        let text = Array(text), part = Array(part)
+        guard part.count <= text.count else { return false }
+        return (0 ... text.count - part.count).contains { start in part.indices.allSatisfy { text[start + $0] == part[$0] } }
+    }
+
+    func testContainsAndIndexOfAgreeOnWholeCharacters() {
+        for (text, part, index) in [
+            ("👨\u{200D}👩\u{200D}👧", "👩", -1), ("👨\u{200D}👩\u{200D}👧 👩", "👩", 2), ("👩\u{200D}💻 dev", "💻", -1), ("👩\u{200D}💻 dev", "👩\u{200D}💻", 0),
+            ("🏳\u{FE0F}\u{200D}🌈", "🌈", -1), ("🇩🇪🇫🇷", "🇪🇫", -1), ("🇩🇪🇫🇷", "🇫🇷", 1), ("कि", "क", -1), ("कि क", "क", 2), ("cafe\u{301}", "\u{301}", -1),
+            ("a\r\nb", "\n", -1), ("a\r\nb", "\r", -1), ("a\r\nb", "\r\n", 1), ("a\r\nb\nc", "\n", 3), ("x\u{200D}yx", "x", 2),
+        ] {
+            XCTAssertEqual(call(.indexOf, .string(text), .string(part)), .int(index), "\(text.debugDescription) \(part.debugDescription)")
+            XCTAssertEqual(call(.contains, .string(text), .string(part)), .bool(index >= 0), "\(text.debugDescription) \(part.debugDescription)")
+        }
+    }
+
+    func testContainsFindsWholeCharacters() {
         let texts = Self.corpus + Self.randomTexts()
         let parts = Self.corpus + Array(Self.randomTexts().prefix(120))
         for text in texts {
             for part in parts {
-                let expected = Value.bool(part.isEmpty || text.contains(part))
+                let expected = Value.bool(Self.holds(text, part))
                 XCTAssertEqual(call(.contains, .string(text), .string(part)), expected, "\(text.debugDescription) contains \(part.debugDescription)")
             }
         }
-        XCTAssertEqual(call(.contains, .string("cafe\u{301}"), .string("cafe")), .bool("cafe\u{301}".contains("cafe")))
-        XCTAssertEqual(call(.contains, .string("café"), .string("cafe\u{301}")), .bool("café".contains("cafe\u{301}")))
-        XCTAssertEqual(call(.contains, .string("Kelvin"), .string("\u{212A}")), .bool("Kelvin".contains("\u{212A}")))
-        XCTAssertEqual(call(.contains, .string("a\r\nb"), .string("\n")), .bool("a\r\nb".contains("\n")))
+        XCTAssertEqual(call(.contains, .string("cafe\u{301}"), .string("cafe")), .bool(false))
+        XCTAssertEqual(call(.contains, .string("café"), .string("cafe\u{301}")), .bool(true))
+        XCTAssertEqual(call(.contains, .string("Kelvin"), .string("\u{212A}")), .bool(true))
+        XCTAssertEqual(call(.contains, .string("a\r\nb"), .string("\n")), .bool(false))
         XCTAssertEqual(call(.contains, .int(12345), .string("234")), .bool(false))
         XCTAssertEqual(call(.contains, .string("12345"), .int(234)), .bool(true))
         XCTAssertEqual(call(.contains, .string("abc"), .null), .bool(true))
@@ -345,7 +362,7 @@ final class StringBuiltinTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "result"), .bool(false))
     }
 
-    func testContainsMatchesTheStandardLibraryAroundGraphemeAndSpellingEdges() {
+    func testContainsFindsWholeCharactersAroundGraphemeAndSpellingEdges() {
         let pieces = ["a", "e", "s", "k", "K", " ", ";", "`", "<", "\r", "\n", "п", "р", "и", "й", "е", "ё", "Я", "é", "ß", "\u{301}", "\u{306}", "\u{308}", "\u{338}", "\u{200D}",
                       "\u{FE0F}", "\u{600}", "\u{93C}", "\u{903}", "\u{212A}", "\u{37E}", "\u{1FEF}", "\u{AD}", "\u{85}", "👍", "🏽", "🇺", "🇦", "ا", "ل", "日", "ᄀ", "ᅡ", "क", "\u{94D}", "—", "…"]
         var state: UInt64 = 0x5EED_CAFE_BABE_0004
@@ -356,13 +373,13 @@ final class StringBuiltinTests: XCTestCase {
         func word(_ length: Int) -> String { (0 ..< length).map { _ in pieces[next(pieces.count)] }.joined() }
         for _ in 0 ..< 60_000 {
             let text = word(next(10)), part = word(1 + next(3))
-            XCTAssertEqual(LoomText.contains(text, part), text.contains(part), "\(text.unicodeScalars.map(\.value)) \(part.unicodeScalars.map(\.value))")
+            XCTAssertEqual(LoomText.contains(text, part), Self.holds(text, part), "\(text.unicodeScalars.map(\.value)) \(part.unicodeScalars.map(\.value))")
         }
         for text in pieces {
             for before in pieces {
                 for part in ["a", "s", "п", "и", "ри", "a s"] {
                     for candidate in [before + part + text, part + before + text, before + text + part] {
-                        XCTAssertEqual(LoomText.contains(candidate, part), candidate.contains(part), "\(candidate.unicodeScalars.map(\.value)) \(part)")
+                        XCTAssertEqual(LoomText.contains(candidate, part), Self.holds(candidate, part), "\(candidate.unicodeScalars.map(\.value)) \(part)")
                     }
                 }
             }

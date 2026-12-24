@@ -58,15 +58,15 @@ extension Codegen {
         case let .setIndex(_, i, e, _):
             return containsAwait(i) || containsAwait(e)
         case let .setField(_, i, _, e, _):
-            return i.map(containsAwait) == true || containsAwait(e)
+            return i.map(\.containsAwait) == true || containsAwait(e)
         case let .emit(_, args), let .host(_, args, _):
-            return args.contains(where: containsAwait)
+            return args.contains(where: \.containsAwait)
         case let .animate(_, inner):
             return needsCPS(inner)
         case let .ifElse(c, t, o):
             return containsAwait(c) || needsCPS(t) || needsCPS(o)
         case let .timer(_, key, delay, _, body, _):
-            return containsAwait(delay) || key.map(containsAwait) == true || needsCPS(body)
+            return containsAwait(delay) || key.map(\.containsAwait) == true || needsCPS(body)
         case .toggle, .cancelTimer:
             return false
         }
@@ -81,7 +81,7 @@ extension Codegen {
     }
 
     mutating func lowerOperands(_ operands: [ExprAST]) throws -> ([StmtAST], [ExprAST]) {
-        guard let lastAwait = operands.lastIndex(where: containsAwait) else { return ([], operands) }
+        guard let lastAwait = operands.lastIndex(where: \.containsAwait) else { return ([], operands) }
         var steps: [StmtAST] = []
         var values: [ExprAST] = []
         for (index, operand) in operands.enumerated() {
@@ -207,13 +207,13 @@ extension Codegen {
     mutating func awaitGroup(_ name: String, args: [ExprAST], timeout: ExprAST?, result: Int32, resume: Int32, scope: Scope, context: CPSContext, loc: Location) throws -> ActionOp {
         guard (2...8).contains(args.count) else { throw error("await \(name) takes two to eight library async calls", loc) }
         let branches = try args.map { branch in
-            guard case let .call(function, args, callLocation) = branch, function.contains("."), !args.contains(where: containsAwait) else {
+            guard case let .call(function, args, callLocation) = branch, function.contains("."), !args.contains(where: \.containsAwait) else {
                 throw error("expected a library async call in await \(name)", loc)
             }
             let index = try hostFunction(function, args.count, kind: .async, callLocation, module: scope.module)
-            return LoomAwaitBranch(function: index, args: try args.map { try exprRef($0, scope) })
+            return LoomAwaitBranch(function: index, args: try exprRefs(args, scope))
         }
-        let timeoutRef = try timeout.map { try exprRef($0, scope) } ?? -1
+        let timeoutRef = try exprRef(orNone: timeout, scope)
         return .awaitGroup(race: name == "race", branches: branches, timeout: timeoutRef, resultLocal: result, resume: resume, catchLocal: context.catchLocal, onError: context.catchAction)
     }
 
@@ -240,11 +240,11 @@ extension Codegen {
         return action
     }
 
-    private func writesLocal(_ op: ActionOp) -> Bool {
+    private static func writesLocal(_ op: ActionOp) -> Bool {
         switch op {
         case .setLocal: return true
-        case let .animate(_, body): return body.contains(where: writesLocal)
-        case let .ifElse(_, then, otherwise): return then.contains(where: writesLocal) || otherwise.contains(where: writesLocal)
+        case let .animate(_, body): return body.contains(where: Self.writesLocal)
+        case let .ifElse(_, then, otherwise): return then.contains(where: Self.writesLocal) || otherwise.contains(where: Self.writesLocal)
         default: return false
         }
     }
@@ -254,7 +254,7 @@ extension Codegen {
         while let item = pendingCPSActions.popLast() {
             let ops = try compileCPSRaw(item.statements, item.scope, item.context)
             let action = makeAction(ops, animDuration: item.context.animDuration, exclusive: item.action == entry && exclusive)
-            if item.action == entry && !action.usesV7 && ops.contains(where: writesLocal) {
+            if item.action == entry && !action.usesV7 && ops.contains(where: Self.writesLocal) {
                 let body = try addCPSAction(ops, animDuration: item.context.animDuration)
                 actions[Int(entry)] = Action(ops: [.jump(action: body)])
             } else {
@@ -300,7 +300,7 @@ extension Codegen {
                 guard !ctx.inTimer else { throw error("await is not allowed in a timer", callLoc) }
                 let declaredType = linkedType(declaredType, scope)
                 if let declaredType { try validateType(declaredType, loc) }
-                if args.contains(where: containsAwait) || timeout.map(containsAwait) == true {
+                if args.contains(where: \.containsAwait) || timeout.map(\.containsAwait) == true {
                     let (pre, loweredArgs, loweredTimeout) = try lowerAwaitArguments(args, timeout)
                     let call = ExprAST.awaitCall(name: fnName, args: loweredArgs, timeout: loweredTimeout, loc: callLoc)
                     ops += try compileLoweredLocal(name, mutable, declaredType, pre, call, scope, tail, ctx, loc)
@@ -318,8 +318,8 @@ extension Codegen {
                 }
                 if fnName.contains(".") {
                     let fnIdx = try hostFunction(fnName, args.count, kind: .async, callLoc, module: scope.module)
-                    let argRefs = try args.map { try exprRef($0, scope) }
-                    let timeoutRef = try timeout.map { try exprRef($0, scope) } ?? -1
+                    let argRefs = try exprRefs(args, scope)
+                    let timeoutRef = try exprRef(orNone: timeout, scope)
                     let resumeIdx = try compileTail(tail, inner, ctx)
                     ops.append(.awaitHost(function: fnIdx, args: argRefs, timeout: timeoutRef, resultLocal: resSlot, resume: resumeIdx, catchLocal: ctx.catchLocal, onError: ctx.catchAction))
                     return ops
@@ -330,7 +330,7 @@ extension Codegen {
 
             case let .awaitStmt(fnName, args, timeout, loc):
                 guard !ctx.inTimer else { throw error("await is not allowed in a timer", loc) }
-                if args.contains(where: containsAwait) || timeout.map(containsAwait) == true {
+                if args.contains(where: \.containsAwait) || timeout.map(\.containsAwait) == true {
                     let (pre, loweredArgs, loweredTimeout) = try lowerAwaitArguments(args, timeout)
                     let call = StmtAST.awaitStmt(name: fnName, args: loweredArgs, timeout: loweredTimeout, loc: loc)
                     ops += try compileLowered(pre + [call], scope, tail, ctx)
@@ -343,8 +343,8 @@ extension Codegen {
                 }
                 if fnName.contains(".") {
                     let fnIdx = try hostFunction(fnName, args.count, kind: .async, loc, module: scope.module)
-                    let argRefs = try args.map { try exprRef($0, scope) }
-                    let timeoutRef = try timeout.map { try exprRef($0, scope) } ?? -1
+                    let argRefs = try exprRefs(args, scope)
+                    let timeoutRef = try exprRef(orNone: timeout, scope)
                     let resumeIdx = try compileTail(tail, scope, ctx)
                     ops.append(.awaitHost(function: fnIdx, args: argRefs, timeout: timeoutRef, resultLocal: -1, resume: resumeIdx, catchLocal: ctx.catchLocal, onError: ctx.catchAction))
                     return ops
@@ -354,7 +354,7 @@ extension Codegen {
                 return ops
 
             case let .callAction(fnName, args, loc):
-                if args.contains(where: containsAwait) {
+                if args.contains(where: \.containsAwait) {
                     let (pre, loweredArgs) = try lowerOperands(args)
                     ops += try compileLowered(pre + [.callAction(name: fnName, args: loweredArgs, loc: loc)], scope, tail, ctx)
                     return ops
@@ -385,7 +385,7 @@ extension Codegen {
                     try validateType(declaredType, loc)
                     if !containsAwait(e) { try requireType(e, declaredType, scope: scope, loc: loc) }
                 }
-                if let target = closure(e, in: scope) {
+                if let target = Self.closure(e, in: scope) {
                     guard !mutable else { throw error("a closure needs an immutable let binding", loc) }
                     let inner = Scope(parent: scope)
                     inner.params[name] = (target.expression, target.scope)
@@ -408,7 +408,7 @@ extension Codegen {
                 scope = inner
 
             case let .timer(kind, key, delay, binding, body, loc):
-                guard !containsAwait(delay), key.map(containsAwait) != true else { throw error("await is not allowed in a timer", loc) }
+                guard !containsAwait(delay), key.map(\.containsAwait) != true else { throw error("await is not allowed in a timer", loc) }
                 let slotIdx = scope.localCount
                 let timer = try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, context: ctx, loc: loc)
                 if case let .timer(timerKind, keyRef, delayRef, .bind, inner) = timer {
@@ -477,7 +477,7 @@ extension Codegen {
                 ops.append(.setIndex(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
 
             case let .setField(name, i, f, e, loc):
-                if i.map(containsAwait) == true || containsAwait(e) {
+                if i.map(\.containsAwait) == true || containsAwait(e) {
                     let (pre, values) = try lowerOperands(i.map { [$0, e] } ?? [e])
                     let loweredIndex = i.map { _ in values[0] }
                     let loweredValue = values[values.count - 1]
@@ -487,21 +487,21 @@ extension Codegen {
                 ops.append(.setField(slot: try changedSlot(name, loc, scope: scope), index: try fieldIndexRef(i, scope), field: f, expr: try exprRef(e, scope)))
 
             case let .emit(name, args):
-                if args.contains(where: containsAwait) {
+                if args.contains(where: \.containsAwait) {
                     let (pre, out) = try lowerOperands(args)
                     ops += try compileLowered(pre + [.emit(name, out)], scope, tail, ctx)
                     return ops
                 }
-                ops.append(.emit(name: name, args: try args.map { try exprRef($0, scope) }))
+                ops.append(.emit(name: name, args: try exprRefs(args, scope)))
 
             case let .host(name, args, loc):
-                if args.contains(where: containsAwait) {
+                if args.contains(where: \.containsAwait) {
                     let (pre, out) = try lowerOperands(args)
                     ops += try compileLowered(pre + [.host(name, out, loc)], scope, tail, ctx)
                     return ops
                 }
                 let index = try hostFunction(name, args.count, kind: .action, loc, module: scope.module)
-                ops.append(.host(function: index, args: try args.map { try exprRef($0, scope) }))
+                ops.append(.host(function: index, args: try exprRefs(args, scope)))
 
             case let .ifElse(cond, thenStmts, elseStmts):
                 if containsAwait(cond) {

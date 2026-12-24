@@ -46,6 +46,10 @@ extension LoomLayer {
         if event == "transform", let a = (from as? NSValue)?.caTransform3DValue {
             return LoomTransformAction(curve: curve, from: a)
         }
+        if Renderer.glassMotionRecording == nil, animatedImageMask == nil {
+            if event == "position" { return LoomSharedMove.position.animation(from: from, curve: curve) }
+            if event == "bounds" { return LoomSharedMove.bounds.animation(from: from, curve: curve) }
+        }
         let animation = curve.animation(keyPath: event, from: from)
         if event == "position" || event == "bounds",
            let recording = Renderer.glassMotionRecording, recording.layer == ObjectIdentifier(self) {
