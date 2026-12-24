@@ -79,9 +79,9 @@ final class SceneRaster3D {
     }
 
     @discardableResult
-    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, sprites: [String: SceneSprite3D] = [:], points: SIMD2<Float>? = nil) -> Bool {
+    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, panels: [PanelQuad3D] = [], sprites: [String: SceneSprite3D] = [:], points: SIMD2<Float>? = nil) -> Bool {
         var view = view
-        if view.shadow != nil && !needsShadows(scene, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
+        if view.shadow != nil && !needsShadows(scene, panels, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
         let grass = frame.grass
         guard begin(view, width: width, height: height) else { return false }
         if !view.ascii, !view.linear, let glyphProvider, !scene.glyphTable.isEmpty {
@@ -91,7 +91,9 @@ final class SceneRaster3D {
         } else {
             frame.glyphs = nil
         }
+        for panel in panels { _ = frame.asciiSets?.index(panel.node) }
         frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
+        if !panels.isEmpty { frame.addPanels(panels, view) }
         animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
@@ -123,8 +125,9 @@ final class SceneRaster3D {
         }
     }
 
-    private func needsShadows(_ scene: Scene3DModel, ambient: Float, ascii: Bool) -> Bool {
-        var casts = ambient < 1, receives = false
+    private func needsShadows(_ scene: Scene3DModel, _ panels: [PanelQuad3D], ambient: Float, ascii: Bool) -> Bool {
+        var casts = ambient < 1 || panels.contains { $0.node.castShadow }, receives = panels.contains { $0.isLit && $0.node.receiveShadow }
+        if casts && receives { return true }
         for n in scene.nodes where n.hasBounds && n.visible && n.shown {
             if n.kind == .grass {
                 if n.receiveShadow, glyphProvider != nil { receives = true }
@@ -218,6 +221,8 @@ extension RasterFrame3D {
         triangles.removeAll(keepingCapacity: true)
         surfaces.removeAll(keepingCapacity: true)
         textures.removeAll(keepingCapacity: true)
+        firstPanel = .max
+        panels.removeAll(keepingCapacity: true)
         firstEmission = .max
         emissions.removeAll(keepingCapacity: true)
         let count = (height + RasterLane3D.bandHeight - 1) / RasterLane3D.bandHeight
@@ -496,7 +501,7 @@ extension RasterFrame3D {
         add(submesh.indices[range], base: base, surface, casters: casters)
     }
 
-    private mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
+    mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
         let count = vertices.count, index = surfaces.count, uniform = asciiSets == nil && light.isUniform(surface)
         surfaces.append(surface)
         let shadow = surface.casts ? light.shadow : nil

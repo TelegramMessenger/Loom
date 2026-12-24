@@ -651,6 +651,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if os(Linux) || os(Windows)
         if let scenes {
             scenes.sync()
+            if let panels = scenes.panels {
+                panels.bodies = physicsSimulation
+                painter.bodies = panels
+            }
             painter.scene = { [unowned self] in scenes.paint($0, $1, $2, $3, turn: painter.turn, visible: $4) }
         }
         #endif
@@ -871,6 +875,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if painter.childrenReach(within, in: e, look), let found = hitChildren(e, within, match) { return found }
         }
         guard inside else { return nil }
+        #if os(Linux) || os(Windows)
+        if !leaf, e.kind == .scene3D, let panels = scenes?.panels {
+            for panel in panels.hits(in: e, at: local) {
+                if let found = hit(panel, local, match) { return found }
+                if hit(panel, local, { painter.paints($0, at: $1, in: panel) }) != nil { break }
+            }
+        }
+        #endif
         if e.style.roundHit {
             let radius = min(e.frame.width, e.frame.height) / 2
             guard hypot(local.x - e.frame.width / 2, local.y - e.frame.height / 2) <= radius else { return nil }
@@ -1163,6 +1175,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
         let rests = !held && restsUnderPointer
+        #if os(Linux) || os(Windows)
+        scenes?.panels?.aim(at: p)
+        #endif
         if scrollPoint != p {
             endWindowScroll(.ended)
             if scrollRoute.isResolved { endScrollRoute(.ended) }
