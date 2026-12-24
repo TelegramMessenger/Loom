@@ -51,6 +51,7 @@ public class LoomPhysicsSimulation {
         var facing: Float = 1
         var walking = false
         var stamp: UInt32 = 0
+        var isMirrored = false
         var syncedAt = 0
     }
 
@@ -507,7 +508,8 @@ public class LoomPhysicsSimulation {
     private func syncBodies(in e: Element, at origin: CGPoint, _ walk: inout BodyWalk) {
         for child in e.children {
             let next = walk.next, frame = child.frame
-            if next < walk.known.count, walk.known[next].element === child, walk.known[next].stamp == child.styleStamp, walk.known[next].size == frame.size,
+            if next < walk.known.count, walk.known[next].element === child, walk.known[next].stamp == child.styleStamp,
+               walk.known[next].isMirrored == child.mirroredInParent, walk.known[next].size == frame.size,
                walk.known[next].layoutCenter == CGPoint(x: origin.x + frame.midX, y: origin.y + frame.midY),
                walk.known[next].dynamic || isInPlace(walk.known[next].id, walk.known[next].layoutStart) {
                 walk.next += 1
@@ -548,6 +550,7 @@ public class LoomPhysicsSimulation {
             walk.changed = true
         }
         bodies[walk.next].stamp = e.styleStamp
+        bodies[walk.next].isMirrored = e.mirroredInParent
         walk.first = walk.next
         walk.next += 1
     }

@@ -189,6 +189,56 @@ final class PhysicsSimulationTests: XCTestCase {
         }
     }
 
+    func testBodiesMoveWithTheirViewsWhenTheDirectionChanges() throws {
+        let host = try Host("""
+        VStack {
+            Physics(gravity: [0, 0], alignment: .top) {
+                Rectangle().frame(width: 100, height: 20).offset(x: 60, y: 200).body(.static).id("wall")
+                Rectangle().frame(width: 100, height: 20).offset(x: 60, y: 240).body(.kinematic).id("lift")
+            }.frame(width: 300, height: 300)
+        }
+        """)
+        XCTAssertEqual([try host.place("wall").x, try host.place("lift").x], [210, 210])
+        host.session.engine.rightToLeft = true
+        host.runtime.root.invalidateSubtreeLayout()
+        host.update()
+        XCTAssertEqual([try host.place("wall").x, try host.place("lift").x], [90, 90])
+        try assertBodiesMatchThePage(host, "right to left")
+    }
+
+    func testAnUnchangedBodyIsNotComparedAgain() throws {
+        let host = try Host("""
+        state tail = 0
+        Physics(gravity: [0, 0]) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 20, y: 20).body(.dynamic).id("still")
+            Rectangle().frame(width: 10, height: 10).offset(x: 60 + tail, y: 20).body(.dynamic).id("other")
+        }.frame(width: 400, height: 300)
+        """)
+        host.physics.bodies[0].joint = .int(1)
+        host.physics.bodies[1].joint = .int(1)
+        host.set("tail", .int(5))
+        XCTAssertEqual(host.physics.bodies.map(\.joint), [.int(1), .null])
+    }
+
+    func testAKinematicBodyAndAJointFollowTheirViews() throws {
+        let host = try Host("""
+        state x = 0
+        state holder = "lift"
+        Physics(gravity: [0, 0]) {
+            Rectangle().frame(width: 20, height: 20).offset(x: 40 + x, y: 100).body(.kinematic).id("lift")
+            Rectangle().frame(width: 20, height: 20).offset(x: 40, y: 200).body(.static).id("floor")
+            Rectangle().frame(width: 10, height: 10).offset(x: 200, y: 100).body(.dynamic).joint(.rope, to: holder, length: 60).id("load")
+        }.frame(width: 400, height: 300)
+        """)
+        let bodies = host.physics.bodies.map(\.id)
+        XCTAssertEqual(host.physics.records.map(\.target), [bodies[0]])
+        host.set("x", .int(70))
+        XCTAssertEqual(try host.place("lift"), CGPoint(x: 120, y: 110))
+        host.set("holder", .string("floor"))
+        XCTAssertEqual(host.physics.bodies.map(\.id), bodies)
+        XCTAssertEqual(host.physics.records.map(\.target), [bodies[1]])
+    }
+
     func testTheFirstOfTwoBodiesWithOneIdAnswersAlsoAfterARename() throws {
         let host = try Host("""
         state name = "one"
