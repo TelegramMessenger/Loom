@@ -97,50 +97,87 @@ struct Scatter {
     block: f32,
     salt: u32,
     time: f32,
-    size: [f32; 2],
     arguments: Arguments,
+    direction: [f32; 2],
+    far: f32,
 }
 
 impl Scatter {
-    fn piece(&self, index: u32) -> Option<Piece> {
+    fn new(shade: &Shade<'_>, grid: [u32; 2], block: f32, salt: u32) -> Self {
+        let mut a = shade.arguments;
+        for v in &mut a[1][..3] {
+            *v = v.max(0.);
+        }
+        a[3][1] = a[3][1].clamp(0., 1.);
+        a[4][2] = a[4][2].clamp(0., 2.);
+        a[4][3] = a[4][3].max(0.);
+        let low = positive(a[5][0], 0.5);
+        a[5] = [low, a[5][1].max(low), a[5][2].clamp(0., 0.99), a[5][3].max(0.)];
+        a[6] = [positive(a[6][0], 1.), positive(a[6][1], 1.), a[6][2], positive(a[6][3], 1.)];
+        a[7][1] = a[7][1].max(0.001);
+        let [x, y, ..] = a[2];
+        let given = length([x, y]);
+        let direction = if given > 0. { [x / given, y / given] } else { [1., 0.] };
+        let [w, h] = shade.size;
+        let far = length([x.abs().max((x - w).abs()), y.abs().max((y - h).abs())]).max(1.);
+        Self { grid, block, salt, time: shade.time, arguments: a, direction, far }
+    }
+
+    fn piece(&self, index: u32, origin: [f32; 2]) -> Option<Piece> {
         let a = &self.arguments;
         let cell = [(index % self.grid[0]) as f32, (index / self.grid[0]) as f32];
-        let origin = cell.map(|v| v * self.block);
-        let n: [f32; 2] = from_fn(|i| (cell[i] + 0.5) / self.grid[i] as f32);
         let key = index.wrapping_mul(8).wrapping_add(self.salt);
-        let r: [f32; 6] = from_fn(|i| scatter_hash(key.wrapping_add(i as u32)));
-        let speck = scatter_hash(key.wrapping_add(6)) >= 1. - a[7][0];
-        let (sweep, ragged, jitter, sway) = (a[1][0].max(0.), a[1][1].max(0.), a[1][2].max(0.), a[1][3]);
-        let (kick, floor_share) = (a[3][0], a[3][1].clamp(0., 1.));
-        let (spread, drag) = (a[4][2].clamp(0., 2.), a[4][3].max(0.));
-        let low = positive(a[5][0], 0.5);
-        let (high, fade_from, ramp) = (a[5][1].max(low), a[5][2].clamp(0., 0.99), a[5][3].max(0.));
-        let (scale_from, scale_to, glow_amount, glow_until) = (positive(a[6][0], 1.), positive(a[6][1], 1.), a[6][2], positive(a[6][3], 1.));
+        let r = |i| scatter_hash(key.wrapping_add(i));
+        let [sweep, ragged, jitter, sway] = a[1];
+        let [kick, floor_share, ..] = a[3];
+        let [_, _, spread, drag] = a[4];
+        let [low, high, fade_from, ramp] = a[5];
+        let [scale_from, scale_to, glow_amount, glow_until] = a[6];
+        let mut center = origin.map(|v| v + 0.5 * self.block);
+        let still = || Some(Piece { center, scale: 1., alpha: 1., glow: 0. });
+        let age_at = |front: f32, noise: f32, delay: f32| {
+            let moment = ((0.64 * front + ragged * noise + jitter * delay) / (0.64 + ragged + jitter)).clamp(0., 1.);
+            self.time - sweep * moment
+        };
+        let settled = |front| {
+            if age_at(front, -0.001, 0.) <= 0. {
+                return Some(still());
+            }
+            let latest = age_at(front, 1.001, 1.);
+            let life = (low + (high - low)).max(a[7][1] * (0.7 + 0.6));
+            (latest >= ramp && latest - ramp * 0.5 >= life).then_some(None)
+        };
         let (front, wave, wind, bias) = if a[2][2] > 0. {
             let middle = [a[2][0], a[2][1]];
             let rel: [f32; 2] = from_fn(|i| (cell[i] + 0.5) * self.block - middle[i]);
-            let [w, h] = self.size;
-            let far = [[0., 0.], [w, 0.], [0., h], [w, h]].iter().map(|corner| length([middle[0] - corner[0], middle[1] - corner[1]])).fold(0., f32::max);
             let distance = length(rel);
+            let front = distance / self.far;
+            if let Some(piece) = settled(front) {
+                return piece;
+            }
             let outward = if distance > 0.001 { rel.map(|v| v / distance) } else { [0., 1.] };
             let turn = rel[1].atan2(rel[0]) / TAU + 0.5;
-            let front = distance / far.max(1.);
             let wave = scatter_noise(turn * 11., self.salt.wrapping_add(41)) * 0.6 + scatter_noise(turn * 37. + front * 4., self.salt.wrapping_add(53)) * 0.4 - 0.5;
             (front, wave, outward.map(|v| v * a[4][0]), outward.map(|v| v * a[3][2]))
         } else {
-            let given = length([a[2][0], a[2][1]]);
-            let direction = if given > 0. { [a[2][0] / given, a[2][1] / given] } else { [1., 0.] };
+            let direction = self.direction;
+            let n: [f32; 2] = from_fn(|i| (cell[i] + 0.5) / self.grid[i] as f32);
             let front = (((n[0] - 0.5) * direction[0] + (n[1] - 0.5) * direction[1]) / (0.5 * (direction[0].abs() + direction[1].abs())) + 1.) * 0.5;
+            if let Some(piece) = settled(front) {
+                return piece;
+            }
             let (across, along) = (1. - front, n[0] * direction[1].abs() + n[1] * direction[0].abs());
             let wave = scatter_noise((along + across * 0.35) * 5., self.salt.wrapping_add(11)) * 0.65 + scatter_noise(along * 19. - across * 3., self.salt.wrapping_add(29)) * 0.35 - 0.5;
             (front, wave, [a[4][0], a[4][1]], [a[3][2], a[3][3]])
         };
-        let moment = ((0.64 * front + ragged * (wave + 0.5) + jitter * r[0]) / (0.64 + ragged + jitter)).clamp(0., 1.);
-        let age = self.time - sweep * moment;
+        let age = age_at(front, wave + 0.5, r(0));
         let own = if age <= 0. { 0. } else if ramp > 0. && age < ramp { age * age / (2. * ramp) } else { age - ramp * 0.5 };
-        let mut center = origin.map(|v| v + 0.5 * self.block);
-        if own > 0. && speck {
-            let progress = own / (a[7][1].max(0.001) * (0.7 + 0.6 * r[1]));
+        if own <= 0. {
+            return still();
+        }
+        let life = r(1);
+        if r(6) >= 1. - a[7][0] {
+            let progress = own / (a[7][1] * (0.7 + 0.6 * life));
             if progress >= 1. {
                 return None;
             }
@@ -152,19 +189,16 @@ impl Scatter {
             }
             return Some(Piece { center, scale: 1. - progress * progress, alpha: 1. - progress, glow: (1. - progress) * glow_amount * 0.55 });
         }
-        if own <= 0. {
-            return Some(Piece { center, scale: 1., alpha: 1., glow: 0. });
-        }
-        let progress = own / (low + (high - low) * r[1]);
+        let progress = own / (low + (high - low) * life);
         if progress >= 1. {
             return None;
         }
-        let (sin, cos) = (r[2] * TAU).sin_cos();
-        let strength = kick * (floor_share + (1. - floor_share) * r[3]);
+        let (sin, cos) = (r(2) * TAU).sin_cos();
+        let strength = kick * (floor_share + (1. - floor_share) * r(3));
         let push = [cos * strength + bias[0] * kick, sin * strength + bias[1] * kick];
-        let pull = wind.map(|v| v * (1. - spread * 0.5 + spread * r[4]));
+        let pull = wind.map(|v| v * (1. - spread * 0.5 + spread * r(4)));
         let swing = sway * progress * progress;
-        let swing = [(own * 5.3 + r[5] * TAU).sin() * swing, (own * 4.1 + r[1] * TAU).cos() * swing];
+        let swing = [(own * 5.3 + r(5) * TAU).sin() * swing, (own * 4.1 + life * TAU).cos() * swing];
         for i in 0..2 {
             center[i] += swing[i] + if drag > 0.0001 {
                 let terminal = pull[i] / drag;
@@ -184,7 +218,71 @@ fn lit([r, g, b, a]: Color, change: impl Fn(usize) -> f32) -> Color {
     [r, g, b, a]
 }
 
+struct ScatterRow<'a> {
+    first: &'a [[u8; 4]],
+    second: &'a [[u8; 4]],
+    columns: usize,
+    above: f32,
+    below: f32,
+}
+
+impl ScatterRow<'_> {
+    fn covered(&self, x: f32) -> bool {
+        if !(x > -1. && x < self.columns as f32) {
+            return false;
+        }
+        let left = (x + 1.) as i32 - 1;
+        let right = x - left as f32;
+        if right >= 0. && right < 1. && self.above > 0. && self.below >= 0.
+            && self.first.get(left as usize).is_some_and(|p| p[3] != 0)
+        {
+            return true;
+        }
+        self.sample::<1>(x)[0] > 0.
+    }
+
+    fn sample<const N: usize>(&self, x: f32) -> [f32; N] {
+        if !(x > -1. && x < self.columns as f32) {
+            return [0.; N];
+        }
+        let left = (x + 1.) as i32 - 1;
+        let right = x - left as f32;
+        let read = |pixel: &[u8; 4], i: usize| f32::from(pixel[4 - N + i]);
+        if right == 0. && self.below == 0. {
+            return self.first.get(left as usize).map_or([0.; N], |p| from_fn(|i| read(p, i) * self.above));
+        }
+        let mut color = [0.; N];
+        for (row, weight) in [(self.first, self.above), (self.second, self.below)] {
+            for (column, share) in [(left, (1. - right) * weight), (left + 1, right * weight)] {
+                if let Some(pixel) = row.get(column as usize) {
+                    for (i, sum) in color.iter_mut().enumerate() {
+                        *sum += read(pixel, i) * share;
+                    }
+                }
+            }
+        }
+        color
+    }
+}
+
 impl Content<'_> {
+    fn scatter_row(&self, y: f32) -> Option<ScatterRow<'_>> {
+        if !(y > -1. && y < self.rows as f32) {
+            return None;
+        }
+        let top = (y + 1.) as i32 - 1;
+        let bottom = y - top as f32;
+        let row = |i: i32| {
+            if i < 0 || i as usize >= self.rows {
+                return &self.pixels[..0];
+            }
+            let start = i as usize * self.columns;
+            &self.pixels[start..start + self.columns]
+        };
+        Some(ScatterRow { first: row(top), second: row(top + 1), columns: self.columns, above: (1. - bottom) / 255., below: bottom / 255. })
+    }
+
+
     fn texel(&self, x: i32, y: i32) -> Color {
         let inside = x >= 0 && y >= 0 && (x as usize) < self.columns;
         let pixel = if inside { self.pixels.get(y as usize * self.columns + x as usize) } else { None };
@@ -508,7 +606,6 @@ impl Shade<'_> {
     }
 
     fn scatter(&self, content: &Content<'_>) -> Vec<u8> {
-        let mut sum = vec![CLEAR; content.pixels.len()];
         let &[columns, rows, block, ..] = self.starts else { return vec![0; content.pixels.len() * 4] };
         let (columns, rows) = (columns.max(0.).min(4096. * 4096.) as u32, rows.max(0.).min(4096. * 4096.) as u32);
         let count = columns.saturating_mul(rows);
@@ -517,12 +614,24 @@ impl Shade<'_> {
         }
         let given = self.arguments[0][1];
         let salt = if given != 0. { given.max(0.) as u32 } else { columns.wrapping_mul(257).wrapping_add(rows.wrapping_mul(131)) % 60_000 };
-        let scatter = Scatter { grid: [columns, rows], block, salt, time: self.time, size: self.size, arguments: self.arguments };
+        let scatter = Scatter::new(self, [columns, rows], block, salt);
+        let mut sum = Vec::new();
+        let mut horizontal = vec![0.; content.columns];
         let pixels = [content.columns as f32, content.rows as f32];
         for index in 0..count {
             let origin = [(index % columns) as f32 * block, (index / columns) as f32 * block];
-            let empty = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].iter().all(|at| content.sample([origin[0] + at[0] * block, origin[1] + at[1] * block])[3] <= 0.);
-            let Some(piece) = (!empty).then(|| scatter.piece(index)).flatten() else { continue };
+            let sample = |axis: usize, offset: f32| (origin[axis] + offset * block) * content.density[axis] + content.origin[axis] - 0.5;
+            if !content.scatter_row(sample(1, 0.5)).is_some_and(|row| row.covered(sample(0, 0.5))) {
+                let (x0, x1, y0, y1) = (sample(0, 0.25), sample(0, 0.75), sample(1, 0.25), sample(1, 0.75));
+                if x1 <= -1. || x0 >= pixels[0] || y1 <= -1. || y0 >= pixels[1] {
+                    continue;
+                }
+                let empty = |y| content.scatter_row(y).is_none_or(|row| row.sample::<1>(x0)[0] <= 0. && row.sample::<1>(x1)[0] <= 0.);
+                if empty(y0) && empty(y1) {
+                    continue;
+                }
+            }
+            let Some(piece) = scatter.piece(index, origin) else { continue };
             let half = block * piece.scale * 0.5;
             if !(half > 0.) || piece.alpha <= 0. {
                 continue;
@@ -533,24 +642,55 @@ impl Shade<'_> {
                 (from as usize, (to.max(from + 1.)).min(pixels[axis]) as usize)
             };
             let ((left, right), (top, bottom)) = (span(0), span(1));
+            if left == right || top == bottom {
+                continue;
+            }
+            let source = |axis: usize, pixel: usize| {
+                let point = (pixel as f32 + 0.5 - content.origin[axis]) / content.density[axis];
+                sample(axis, ((point - piece.center[axis] + half) / (2. * half)).clamp(0., 1.))
+            };
+            let horizontal = &mut horizontal[left..right];
+            for (i, value) in horizontal.iter_mut().enumerate() {
+                *value = source(0, left + i);
+            }
+            let plain = piece.alpha == 1. && piece.glow == 0.;
             for y in top..bottom {
-                let point_y = (y as f32 + 0.5 - content.origin[1]) / content.density[1];
-                let source_y = origin[1] + ((point_y - piece.center[1] + half) / (2. * half)).clamp(0., 1.) * block;
-                for x in left..right {
-                    let point_x = (x as f32 + 0.5 - content.origin[0]) / content.density[0];
-                    let source_x = origin[0] + ((point_x - piece.center[0] + half) / (2. * half)).clamp(0., 1.) * block;
-                    let color = content.sample([source_x, source_y]);
-                    let glow = piece.glow * color[3];
-                    let color: Color = from_fn(|i| if i < 3 { (color[i] + glow).min(color[3]) * piece.alpha } else { color[3] * piece.alpha });
-                    let under = &mut sum[y * content.columns + x];
+                let Some(row) = content.scatter_row(source(1, y)) else { continue };
+                if sum.is_empty() {
+                    sum.resize(content.pixels.len(), CLEAR);
+                }
+                let start = y * content.columns + left;
+                for (under, &x) in sum[start..].iter_mut().zip(horizontal.iter()) {
+                    let mut color = row.sample::<4>(x);
+                    let alpha = color[3];
+                    if plain {
+                        if color == CLEAR {
+                            continue;
+                        }
+                        for v in &mut color[..3] {
+                            *v = v.min(alpha);
+                        }
+                        if alpha == 1. || *under == CLEAR {
+                            *under = color;
+                            continue;
+                        }
+                    } else {
+                        let glow = piece.glow * alpha;
+                        color = from_fn(|i| if i < 3 { (color[i] + glow).min(alpha) * piece.alpha } else { alpha * piece.alpha });
+                    }
                     *under = from_fn(|i| color[i] + under[i] * (1. - color[3]));
                 }
             }
         }
-        sum.iter().flat_map(|color| {
+        let mut out = vec![0; content.pixels.len() * 4];
+        for (pixel, color) in out.as_chunks_mut::<4>().0.iter_mut().zip(sum) {
+            if color[3] == 0. {
+                continue;
+            }
             let [r, g, b, a] = color.map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u8);
-            [r.min(a), g.min(a), b.min(a), a]
-        }).collect()
+            *pixel = [r.min(a), g.min(a), b.min(a), a];
+        }
+        out
     }
 
     fn glow(&self, content: &Content<'_>) -> Vec<u8> {
