@@ -37,7 +37,7 @@ final class RasterGlyph3D {
     private let levels: [Level]
     let bytes: Int
 
-    init?(_ code: Int, weight: Int, codes: GlyphCodes3D, mask: SceneGlyph3D) {
+    convenience init?(_ code: Int, weight: Int, codes: GlyphCodes3D, mask: SceneGlyph3D) {
         let index = code - GlyphCodes3D.firstExtended
         let scalar = index < 0 ? UInt32(code) : codes.scalars.indices.contains(index) ? codes.scalars[index] : 0
         let w = Self.width, h = Self.height
@@ -52,7 +52,12 @@ final class RasterGlyph3D {
                 }
             }
         }
-        var level = Level(width: w, height: h, pixels: image)
+        self.init(image)
+    }
+
+    init?(_ image: [UInt8]?) {
+        guard let image, image.count == Self.width * Self.height else { return nil }
+        var level = Level(width: Self.width, height: Self.height, pixels: image)
         var levels = [level]
         while level.width > 1 || level.height > 1 {
             level = level.reduced()
@@ -60,6 +65,33 @@ final class RasterGlyph3D {
         }
         self.levels = levels
         bytes = levels.reduce(0) { $0 + $1.pixels.capacity }
+    }
+
+    func ink(_ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
+        guard uv.x.isFinite, uv.y.isFinite else { return 0 }
+        let size = SIMD2(Float(Self.width), Float(Self.height))
+        let x = dx * size, y = dy * size, xx = (x * x).sum(), yy = (y * y).sum()
+        guard xx.isFinite, yy.isFinite else { return 0 }
+        let texels = max(xx, yy).squareRoot(), minor = max(1, min(xx, yy).squareRoot())
+        let taps = max(1, Int(min(4, texels / minor).rounded()))
+        let lod = min(Float(levels.count - 1), log2(max(minor, texels / Float(taps))))
+        let level = Int(lod), part = lod - Float(level)
+        func filtered(_ at: SIMD2<Float>) -> Float {
+            let a = levels[level].sample(at)
+            return part > 0 ? a + (levels[level + 1].sample(at) - a) * part : a
+        }
+        var a: Float = 0
+        if taps == 1 {
+            a = filtered(uv)
+        } else {
+            let axis = xx > yy ? dx : dy
+            for i in 0..<taps {
+                a += filtered(uv + axis * ((Float(i) + 0.5) / Float(taps) - 0.5))
+            }
+            a /= Float(taps)
+        }
+        let sharp = min(1, max(0, (a - 0.45) * 1.6 / min(1, max(texels, 0.04)) + 0.5))
+        return sharp + (min(1, a * 1.25) - sharp) * min(1, max(0, texels - 1.5))
     }
 
     struct Filter {

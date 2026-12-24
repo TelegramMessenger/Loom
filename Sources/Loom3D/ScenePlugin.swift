@@ -480,7 +480,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
-            c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.vignette = SceneVignette3D.intensity(Scene3DModel.float(r["vignette"], 0))
             c.tiltShift = TiltShift3D(r["tiltShift"])
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
             c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false

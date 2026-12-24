@@ -5,6 +5,13 @@ import LoomSIMD
 import protocol LoomUI.LoomModelAssetSource
 
 public final class SceneDriver3D {
+    public enum GlyphStyle {
+        case ascii(bold: Bool)
+        case surface(weight: Int)
+    }
+
+    public typealias GlyphProvider = (_ text: String, _ width: Int, _ height: Int, _ style: GlyphStyle) -> [UInt8]?
+
     public static let maxScenes = 4
     static let longestStep = 0.1
 
@@ -13,9 +20,19 @@ public final class SceneDriver3D {
     private var asciiConfig: Ascii3DConfig?
     private var asciiPass: AsciiPass3D?
     private var fogColor: UInt32 = 0
+    public var glyphProvider: GlyphProvider? {
+        get { raster.glyphProvider }
+        set {
+            raster.glyphProvider = newValue
+            asciiPass = nil
+            needsDraw = true
+        }
+    }
+
     public var glyphMask: SceneGlyph3D? {
-        didSet {
-            raster.glyphMask = glyphMask
+        get { raster.glyphMask }
+        set {
+            raster.glyphMask = newValue
             asciiPass = nil
             needsDraw = true
         }
@@ -116,11 +133,11 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating || liveGlyphs
     }
 
     private var asciiAnimating: Bool {
-        guard glyphMask != nil, let asciiConfig, asciiConfig.animate else { return false }
+        guard glyphProvider != nil, let asciiConfig, asciiConfig.animate else { return false }
         return asciiConfig.animatesWithoutNodes || scene.hasAnimatedAsciiNodes
     }
 
@@ -128,6 +145,14 @@ public final class SceneDriver3D {
         !sprites.isEmpty && scene.emitterNodes.contains { node in
             guard node.shown, let emitter = node.emitter, emitter.isActive else { return false }
             return sprites[emitter.spec.image] != nil
+        }
+    }
+
+    private var liveGlyphs: Bool {
+        guard scene.shimmering, glyphProvider != nil, !view.linear, asciiConfig == nil else { return false }
+        return scene.liveNodes.contains { node in
+            guard node.visible, node.shown, let glyph = node.glyph, !glyph.water else { return false }
+            return glyph.live.rate > 0 || glyph.variants.contains { $0.glyph.live.rate > 0 }
         }
     }
 
@@ -179,6 +204,9 @@ public final class SceneDriver3D {
         contactShadows = !view.linear && (fields?["contactShadows"]?.isTruthy ?? true)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
         if asciiConfig == nil { asciiPass = nil }
+        view.frost = Scene3DModel.float(fields?["frost"], 0).clamped(0...1)
+        view.wetness = Scene3DModel.float(fields?["wetness"], 0).clamped(0...1)
+        view.vignette = SceneVignette3D.intensity(Scene3DModel.float(fields?["vignette"], 0), linear: view.linear, ascii: asciiConfig != nil)
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
         budget.configure(fields, trust: scene.trust)
@@ -352,9 +380,9 @@ public final class SceneDriver3D {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
         updateWorld()
-        if asciiConfig != nil && glyphMask != nil { sprites.removeAll() } else { updateSprites(sprite) }
+        if asciiConfig != nil && glyphProvider != nil { sprites.removeAll() } else { updateSprites(sprite) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
-        if scene.hasGrass || !scene.swayNodes.isEmpty {
+        if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty {
             view.phases.advance(scene, gust: gust)
             scene.gust = Float(view.phases.gust)
         }

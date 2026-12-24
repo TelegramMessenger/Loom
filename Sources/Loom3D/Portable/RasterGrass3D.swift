@@ -116,14 +116,6 @@ final class RasterGrass3D {
         return bend
     }
 
-    private func gustWave(_ root: F3, _ time: Float, _ phases: ScenePhases3D) -> Float {
-        let phase = simd_dot(root, phases.direction) * 0.8
-        let first = Float(2 * Double.pi * 847 / ScenePhases3D.clockWrap)
-        let second = Float(2 * Double.pi * 1890 / ScenePhases3D.clockWrap)
-        let wave = -0.3 / first * cos(first * time - phase) - 0.15 / second * cos(second * time - phase * 1.7 + root.x * 0.3)
-        return Float(phases.wind * phases.gust) * wave
-    }
-
     private func add(_ node: Node3D, _ grass: GlyphGrass3D, _ scene: Scene3DModel, _ view: SceneView3D, half: SIMD2<Float>, mask: SceneGlyph3D, budget: Int, asciiSet: UInt8) -> Int {
         let step = Self.coprimeStep(grass.cards.count)
         var area = budget, index = 0
@@ -152,7 +144,7 @@ final class RasterGrass3D {
             var wave: Float = 0
             if live.enabled {
                 let motion = simd_length(SIMD2(push.x, push.z)) + push.y
-                wave = sin(cycle + live.wind * 1.5 * gustWave(root, time, phases) + live.motion * motion * 3 + phase)
+                wave = sin(cycle + live.wind * 1.5 * phases.gustWave(root, time) + live.motion * motion * 3 + phase)
             }
             let bent = F3(push.x, -min(push.y, 1) * 0.45, push.z)
             let rise = (up * (1 + 0.08 * wave) + right * sway + bent) * h
