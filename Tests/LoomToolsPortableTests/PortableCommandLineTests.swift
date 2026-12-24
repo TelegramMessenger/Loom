@@ -200,6 +200,130 @@ final class PortableCommandLineTests: XCTestCase {
         }
     }
 
+    func testCompilingCannotReplaceItsSourceWithBytecode() throws {
+        let folder = try makeDirectory()
+        let input = folder.appendingPathComponent("screen.loom")
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        for output in ["screen.loom", "./screen.loom"] {
+            try bytes.write(to: input)
+            let result = LoomPortableCommandLine.run(["loomc", "screen.loom", "-o", output], currentDirectory: folder)
+            XCTAssertEqual(result.exitCode, 2)
+            XCTAssertTrue(result.stderr.contains("overwrite"))
+            XCTAssertEqual(try Data(contentsOf: input), bytes)
+        }
+        let output = folder.appendingPathComponent("screen.loomb")
+        try bytes.write(to: output)
+        let compiled = LoomPortableCommandLine.run(["loomc", "screen.loom", "-o", output.path], currentDirectory: folder)
+        XCTAssertEqual(compiled.exitCode, 0, compiled.stderr)
+        XCTAssertNoThrow(try Document(data: Data(contentsOf: output)))
+        XCTAssertEqual(try Data(contentsOf: input), bytes)
+    }
+
+    #if !os(Windows)
+    func testCompilingCannotReplaceALinkedSource() throws {
+        let folder = try makeDirectory()
+        let input = folder.appendingPathComponent("screen.loom")
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        try bytes.write(to: input)
+        let symlink = folder.appendingPathComponent("soft.loomb"), hardlink = folder.appendingPathComponent("hard.loomb")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: input)
+        try FileManager.default.linkItem(at: input, to: hardlink)
+        for link in [symlink, hardlink] {
+            try bytes.write(to: input)
+            let result = LoomPortableCommandLine.run(["loomc", "screen.loom", "-o", link.path], currentDirectory: folder)
+            XCTAssertNotEqual(result.exitCode, 0)
+            XCTAssertEqual(try Data(contentsOf: input), bytes)
+        }
+    }
+    #endif
+
+    func testFolderBuildDoesNotClearSourcesAsBuildProducts() throws {
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        for withCache in [false, true] {
+            for relative in [".", "..", ".artwork", ".artwork/original.svg", "new/products"] {
+                let folder = try makeDirectory()
+                let source = folder.appendingPathComponent("Project/Screens", isDirectory: true)
+                let input = source.appendingPathComponent("screen.loom")
+                let assets = source.appendingPathComponent(".artwork", isDirectory: true)
+                let original = assets.appendingPathComponent("original.svg")
+                try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+                try bytes.write(to: input)
+                try bytes.write(to: original)
+                let overlap = source.appendingPathComponent(relative).standardizedFileURL
+                var errors: [String] = []
+                let build = LoomScreenBuild.buildFolder(source: source,
+                    output: withCache ? folder.appendingPathComponent("Output") : overlap,
+                    cache: withCache ? overlap : folder.appendingPathComponent("Cache"),
+                    identity: "test", prelude: "", libraries: { .standard }, log: { errors.append($0) })
+                XCTAssertFalse(build.ok)
+                XCTAssertFalse(errors.isEmpty)
+                XCTAssertEqual(try Data(contentsOf: input), bytes)
+                XCTAssertEqual(try Data(contentsOf: original), bytes)
+                if relative == "new/products" { XCTAssertFalse(FileManager.default.fileExists(atPath: overlap.path)) }
+            }
+        }
+    }
+
+    #if !os(Windows)
+    func testFolderBuildRecognizesTheSourceThroughALink() throws {
+        let root = try makeDirectory()
+        let project = root.appendingPathComponent("Project", isDirectory: true)
+        let sources = project.appendingPathComponent("Screens", isDirectory: true)
+        let alias = root.appendingPathComponent("linked-project", isDirectory: true)
+        let screen = sources.appendingPathComponent("screen.loom")
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: project)
+        let bytes = Data(#"Text("Only copy")"#.utf8)
+        try bytes.write(to: screen)
+        let build = LoomScreenBuild.buildFolder(source: alias.appendingPathComponent("Screens"), output: project,
+            cache: root.appendingPathComponent("Cache"), identity: "test", prelude: "", libraries: { .standard }, log: { _ in })
+        XCTAssertFalse(build.ok)
+        XCTAssertEqual(try Data(contentsOf: screen), bytes)
+        let oldOutput = root.appendingPathComponent("Build", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldOutput, withIntermediateDirectories: false)
+        let borrowedSource = oldOutput.appendingPathComponent("linked-sources", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: borrowedSource, withDestinationURL: sources)
+        let throughOutput = LoomScreenBuild.buildFolder(source: borrowedSource, output: oldOutput,
+            cache: root.appendingPathComponent("Cache"), identity: "test", prelude: "", libraries: { .standard }, log: { _ in })
+        XCTAssertFalse(throughOutput.ok)
+        XCTAssertEqual(try Data(contentsOf: borrowedSource.appendingPathComponent("screen.loom")), bytes)
+    }
+    #endif
+
+    #if os(Windows)
+    func testCommandsReadAndWriteOnAShare() throws {
+        let folder = try makeDirectory()
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "//localhost/C$"), "the drives of this computer are not shared")
+        let share = #"\\localhost\"# + folder.path.prefix(1) + "$" + folder.path.dropFirst(2).replacingOccurrences(of: "/", with: "\\")
+        let here = URL(fileURLWithPath: share, isDirectory: true)
+        func run(_ arguments: String..., in directory: URL = FileManager.default.temporaryDirectory) -> LoomPortableCommandLine.Result {
+            LoomPortableCommandLine.run(["loomc"] + arguments, host: sampleProfile(), currentDirectory: directory)
+        }
+
+        let created = run("new", "component", share + #"\Loom\badge"#)
+        XCTAssertEqual(created.exitCode, 0, created.stderr)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Loom/badge.loom").path), created.stdout)
+
+        try Data("component Tile(text) { Text(text) }\n".utf8).write(to: folder.appendingPathComponent("Loom/parts.loom"))
+        try Data("import parts from \"./parts.loom\"\nparts.Tile(text: \"Ready\").id(\"tile\")\n".utf8).write(to: folder.appendingPathComponent("Loom/home.loom"))
+        for (path, directory) in [(share + #"\Loom\home.loom"#, FileManager.default.temporaryDirectory), (#"Loom\home.loom"#, here)] {
+            let checked = run("check", path, in: directory)
+            XCTAssertEqual(checked.exitCode, 0, checked.stdout + checked.stderr)
+            let compiled = run(path, "-o", path + "b", in: directory)
+            XCTAssertEqual(compiled.exitCode, 0, compiled.stderr)
+            XCTAssertNoThrow(try FileManager.default.removeItem(at: folder.appendingPathComponent("Loom/home.loomb")))
+            let edited = run("ast", path, #"[{"op":"addModifier","element":"tile","value":"padding(8)"}]"#, "--output", path, in: directory)
+            XCTAssertEqual(edited.exitCode, 0, edited.stderr)
+        }
+
+        XCTAssertTrue(try String(contentsOf: folder.appendingPathComponent("Loom/home.loom"), encoding: .utf8).contains(".padding(8).padding(8)"))
+
+        let exported = run("export-profile", share + #"\profile"#)
+        XCTAssertEqual(exported.exitCode, 0, exported.stderr)
+        XCTAssertEqual(try LoomHostProfileFile.load(here.appendingPathComponent("profile")).name, "Shop")
+    }
+    #endif
+
     func testCompileDumpOutputAndSkipModules() throws {
         let folder = try makeDirectory()
         let screen = folder.appendingPathComponent("hello.loom")

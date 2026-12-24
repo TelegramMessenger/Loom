@@ -20,6 +20,20 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 `--sounds sounds.json` names the document's own sounds, such as `{"ding":"ding.wav"}` for `audio.play("ding")`. In an app they come from the package, from `LoomAudio.register` or from `LoomAudio.soundLoader`. File paths are relative to the manifest. Without the option LoomDesktop looks for `sounds/sounds.json` beside the screen and in the folders above it, like `media/media.json`. A file found this way may only name files in its folder. If it does more or isn't such a map, stderr says so and it isn't used. `--sounds folder` takes every sound file of a folder under its name with and without the extension, as in a plugin package. The files are decoded by [`LoomAudioPayload.decodeFile`](../../docs/audio.md), without `ffmpeg`, in the background from the start. A sound has one or two channels at 8 to 48 kHz. There can be up to 256 files of up to 32 MiB and ten minutes, and 128 MiB of decoded sound in all, which is almost six minutes of stereo at 48 kHz. A changed file is read again after a restart. A name without a file, and a file that can't be read, is reported once on stderr and stays silent. `builtin:` names always mean the built-in sounds.
 
+## Live reload
+
+On Linux and Windows `--watch` shows an edit as soon as the file is saved:
+
+```sh
+./LoomDesktop my.loom --watch --mock my.mock.json --prelude prelude.loom
+```
+
+It follows the screen and every card opened over it: their files, modules and SVG files, the prelude with its families, modules and contracts, the theme, strings and mock, and `components.loom` and the own version of the screen in the folder of `--overrides`. An edit is read when the size and date of all these files have stayed the same for one check, 0.15 seconds, so an editor that saves by renaming or in several writes is fine. While one of them is written without a pause, edits of the others wait. A linked file is followed to where it is.
+
+The document is compiled in the background, and the current one works until the new one takes over by the rules of `LoomView.reload`. State slots keep their values, except secret ones, so a new initial value of a known slot shows only after a restart. New slots start with their own, and `appear` handlers run again, so a page that opens a card in `onAppear` opens one more after every save. A list keeps its first visible row, other scroll views with an `id` their offset, and the focused field its focus and selection. Open cards stay. A popover finds its control again by `id`. In an edited mock only the slots whose value was changed are set again.
+
+An edit that doesn't compile is printed as `file:line:column: message` and the current screen goes on working. The next save is tried again, and an error that stays the same is printed once. `desktop.json`, `--icons`, `--media` and `--models` are read once, and a module removed from the prelude's `modules` stays until a restart. `--watch` needs a window, so it can't be combined with `--shot` or `--bench`. Without it nothing is read again. On macOS LoomDesktop doesn't have it: it says so and exits.
+
 ## Modals and popovers
 
 A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. It stays open under a popover that is opened from it, and closes together with it when the screen below opens another one. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.
@@ -34,7 +48,7 @@ A document without a `presentation` opens as a page over the whole window, by th
 
 `meta search` names a bool slot. While it is truthy, a band of 50 points with a search field and a cancel button slides in below the bar. It covers the top of the page, so the page makes room for it. Each change of the text runs `on search(text)`. The field takes the keyboard, and takes it back after a click on a row or when a modal above the page closes. Escape and the cancel button set the slot to false. The end of a search clears the text and runs `on search("")`. `on key` of the page gets the keys of the field first, for example `search` for Ctrl+F and `return`. If the document doesn't call `ui.pass`, the field keeps the keys that edit its text, Tab and Escape.
 
-The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. It needs a trackpad driver that reports when the fingers are lifted, so not on Windows. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
+The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
 
 A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons` or `search`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: `sections`, and reaching the buttons with Tab. Going back doesn't restore the focused field.
 
@@ -207,7 +221,7 @@ On Linux and Windows `--overrides folder` shows a screen with the changes in thi
 swift run LoomDesktop screens/settings.loom --overrides ~/my-loom
 ```
 
-`components.loom` changes constants and components of the prelude for every screen, for example `let pageInset = 24`. `<screen>.loom` replaces one screen and must keep its state slots. If a file can't be used, LoomDesktop shows the screen as it is and says why. A screen with `meta sensitive` never changes. Screens opened with `emit("open", …)` use the same folder. The files are read when a screen opens.
+`components.loom` changes constants and components of the prelude for every screen, for example `let pageInset = 24`. `<screen>.loom` replaces one screen and must keep its state slots. If a file can't be used, LoomDesktop shows the screen as it is and says why. A screen with `meta sensitive` never changes. Screens opened with `emit("open", …)` use the same folder. The files are read when a screen opens, and with `--watch` again after every save.
 
 ## App screens
 
@@ -224,6 +238,18 @@ navigation.viewDidAppear(false)
 try DesktopStage(window, title: "App").show()
 ```
 
+A program on Linux or Windows links the kit as the library product `LoomDesktopHost` of this package and `libloom_gpui` beside it, instead of copying these files. `LoomHostProgram` reads the window options, installs the platform services, the sounds and the speller, and keeps the main queue running while the window waits:
+
+```swift
+import LoomDesktop
+
+let program = try LoomHostProgram(Array(CommandLine.arguments.dropFirst()), size: CGSize(width: 900, height: 640))
+let window = LoomViewWindow(size: program.size)
+exit(try program.run(window, title: "App") ? 0 : 1)
+```
+
+It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
+
 Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
 ## Backdrops
@@ -236,7 +262,7 @@ On a renderer without effects the host draws what is below the view into a small
 
 When `Screen.draw` handles a span's image or emoji, `canvas.inlineInk` gives the colour of that run, including its link or inherited text colour. Ordinary pictures get `nil`. A host can pass the colour as the `tint` of `canvas.image` for a template and keep the original colours of other pictures. The canvas already applies opacity and spoiler reveal.
 
-`--media media.json` maps the names of `Media` to files. A name with [playback flags](../../Sources/LoomCompiler/Docs/hosting.md#runtime-media-data), such as `Media("lottie:duck:once")`, uses the file of `lottie:duck`. The flags pick what plays: `paused`, `still`, `once`, `manual`, `from=N`, `to=N`, `play=<token>` and `at=N`. The element's `onChange` gets the `load`, `frame`, `loop` and `end` events. A name without flags loops. In a window that is not active everything stands still and goes on at the same frame later.
+`--media media.json` maps the names of `Media` to files. A name with [playback flags](../../Sources/LoomCompiler/Docs/hosting.md#runtime-media-data), such as `Media("lottie:duck:once")`, uses the file of `lottie:duck`. The flags pick what plays: `paused`, `still`, `once`, `manual`, `from=N`, `to=N`, `play=<token>` and `at=N`. The element's `onChange` gets the `load`, `frame`, `loop` and `end` events. `tint` paints the picture in the `.color(...)` of the element, as in `Media("lottie:duck:tint").color(.accent)`; without a colour it keeps its own. A name without flags loops. In a window that is not active everything stands still and goes on at the same frame later.
 
 A still picture from a file is kept at the size it is shown at, not at the size of the file. The file is read again when a view shows the picture larger, and the smaller copy stays on screen until that is done. If the file is gone or was replaced, the smaller copy stays. Pictures under 256 KB, animations and pictures that an app hands over itself are kept as they are.
 
@@ -290,6 +316,8 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 
 The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out. On Linux with glibc 2.36 or newer the program has packed relocations and needs at least that glibc to run.
 
+On Linux x86_64 the package has the host library twice: for every processor, and in `glibc-hwcaps/x86-64-v3` for those with AVX2, which most have since 2013 (Intel) and 2015 (AMD). glibc 2.33 and newer loads the right one by itself, an older one takes the first. The second one takes as long to build as the first, and `LOOM_HOST_AVX2=0 ./package.sh` leaves it out. To try the first one on a processor with AVX2, start the program with `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2`.
+
 ## Check
 
 On Linux and Windows, a capture-enabled build can run [document tests](../../Sources/LoomCompiler/Docs/testing.md) without a window. Pass a screen, its test file or a directory. Each test starts with fresh state, a virtual clock and its own screen. The runner reports failures by file, line and test name. A failed test or an empty selection sets exit status 1.
@@ -311,7 +339,7 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 
 `--element id` cuts the picture of `--shot` to the visible part of one element, as it looks after the last step. If it can't be seen, LoomDesktop says why, saves nothing and exits with an error.
 
-`--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. It needs `--shot`.
+`--tree out.json` also saves what the screen consists of after the last step: a list with the kind, id, text, frame, clipping, colors and layout of every element, by the rules of LoomUI's inspector. Hidden elements are in it, and the text of secure fields is not. In a window of `LoomHostProgram` the list also has the elements of its views. It needs `--shot`.
 
 `--mouse-down x,y`, `--mouse-drag x,y` and `--mouse-up x,y` hold the button across steps, so a picture can be taken with a control held.
 
@@ -344,6 +372,8 @@ python3 Tests/selection/check.py dist/LoomDesktop
 ```sh
 ./LoomDesktop --bench chat-fling-live --frames 240 --json out.json
 ```
+
+`--size 1280x720` plays the scene in a window no larger than that. The clicks and the pointer move along. `stages` in the result says what every frame spent on the main thread, in processor time (`cpuMs`) and in time on the clock (`wallMs`), in the order of `names`. A stage inside another one takes only its own time. `frame` is what the host does around the document, `idle` everything else, for now also GPUI and its renderer, and `bench` the pictures that the bench makes itself. `switches` times `switchMs` is what the measuring cost. `graphics` names the graphics card and its driver.
 
 On Linux, check that the grid paints a resized photo. The command exits with status 0 at the first image paint or 1 if the scene finishes without one. Run it from the packaged directory. Leave out the debugger for timing.
 
@@ -413,6 +443,10 @@ While assistive technology is connected, every frame describes the screen to it:
 
 The text of a `TextField`, `SearchField` and `TokenField` can be read by characters, words and lines. The field that has the focus also gives its caret, its selection and the places of its visible lines, and a screen reader can set the caret and the selection. A secure or secret field gives none of this. A view that is `busy` is announced with `Loading` after 0.25 s and with `Done` at the end, as in LoomUI.
 
+A text with `accessibility(role: "sensitive")` and the text of `secretText` are in the tree only while the system says that a screen reader runs: `ScreenReaderEnabled` of `org.a11y.Status` on Linux, the screen reader flag of the system on Windows and VoiceOver on macOS. Another program that reads the tree doesn't get them, and they leave the tree when the screen reader stops, also in a window that is out of sight. NVDA and JAWS set the flag on Windows, but Narrator doesn't, so it doesn't read these texts.
+
+The frame of a view is cut by the window, by the scroll views around it and by clips. A view that is out of sight stays in the tree with an empty frame, so a screen reader can still press it or scroll to it. In an app document `accessibilityUnclippedFrame` gives the whole frame of a view that is partly visible, and the buttons of `Segments` always have their whole frames, as in LoomUI.
+
 The Linux check reads and operates a screen through AT-SPI in its own headless sway. Install `sway at-spi2-core gir1.2-atspi-2.0 python3-gi`:
 
 ```sh
@@ -453,7 +487,7 @@ LoomDesktop also installs the Windows monitors as `Platform.current.screens`. Th
 
 ## Windows file panels
 
-LoomDesktop installs the native open and save dialogs as `Platform.current.filePanels`. Each dialog runs on its own thread, so the window keeps drawing, and the result arrives on the main thread. A sheet is modal if its window is a `WindowsParentWindow`, and fails if that window is gone or belongs to another process. Other dialogs have no owner and leave the window usable. `cancel()` also closes a question on top of the dialog, such as the one about replacing a file. A `%` in the suggested name becomes `_`, because Windows expands variables such as `%TEMP%` there.
+LoomDesktop installs the native open and save dialogs as `Platform.current.filePanels`. Each dialog runs on its own thread, so the window keeps drawing, and the result arrives on the main thread. A sheet is modal if its window is a `WindowsParentWindow`, and fails if that window is gone or belongs to another process. Other dialogs have no owner and leave the window usable. `cancel()` also closes a question on top of the dialog, such as the one about replacing a file. A variable in the suggested name, such as `%TEMP%`, becomes `_TEMP_`, because Windows would put its value there. Any other `%` stays.
 
 Set `LOOM_DIALOG_SMOKE=1` to run `FileDialogTests` against real dialogs. They open and close by themselves on an unlocked desktop, so leave it alone until the tests finish.
 
@@ -465,7 +499,7 @@ Set `LOOM_DIALOG_SMOKE=1` to run `FileDialogTests` against real dialogs. They op
 
 ## Windows media keys
 
-LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. There is no artwork. If Windows can't open the controls, the panel stays empty until the next start.
+LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. The cover comes from `WindowsMediaControls` as a PNG with sides of up to 512 pixels. A track without a cover, or with one that can't be read, is shown without it. If Windows can't open the controls, the panel stays empty until the next start.
 
 `cargo test --manifest-path ../gpui/Cargo.toml --features capture --locked transport -- --ignored` reads the panel back from Windows and presses its buttons. `LOOM_MEDIA_SMOKE=1` lets `MediaControlsTests` press real media keys, so stop other players first.
 
@@ -551,7 +585,7 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 ## Windows links, files and sleep
 
-`Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. Locking the session and turning the display off are not reported. `WindowsPlatform.install(program:)` with the path of the program lets `becomeDefaultApplication(toOpenURLsWithScheme:)` register it for a link scheme. A packaged program is registered by its manifest instead.
+`Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. Showing files in Explorer does not wait for it, and if they are gone their folder opens. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. Locking the session and turning the display off are not reported. `WindowsPlatform.install(program:)` with the path of the program lets `becomeDefaultApplication(toOpenURLsWithScheme:)` register it for a link scheme. A packaged program is registered by its manifest instead.
 
 `frontmostApplication` and `runningApplication(processIdentifier:)` find the program in front and a program by its process ID, with the name from its version information. `activate()` restores a minimized window and brings it to the front. Windows allows that only while LoomDesktop is in front itself. A program that has ended stays ended, even if its ID is used again. `bundleIdentifier` is the app user model ID of a packaged program or of the window in front. Other programs have none.
 
@@ -588,6 +622,31 @@ A click or Tab gives the keys to the page. Tab goes into the page when nothing i
 The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. A page in a frame inside another frame can't send messages.
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
+
+On Linux the pages come from WebKitGTK in a program of its own, `loom-webkit` from `Devkit/webkit`. LoomDesktop starts it on the first use of `webViews` and talks to it over a socket pair, so it doesn't link GTK. The program lies next to `LoomDesktop`, or `LOOM_WEBKIT` names it. Without it, or without WebKitGTK 4.1, `webViews` is `nil`. `package.sh` adds it when the WebKitGTK headers are there.
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev
+cd Devkit/webkit && cargo build --release
+```
+
+The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data in `web` in the data folder of the app.
+
+The popup of a `<select>` is a Loom menu with the chosen row over the field. Input methods and dead keys work as in Loom's own fields: the helper reports the caret of the focused field, the unfinished text is drawn there, and only the finished text goes to the page, so a page gets no `compositionupdate` events.
+
+Pages run only in the sandbox of WebKit, which needs `bwrap` and `xdg-dbus-proxy` and a system that lets `bwrap` make user namespaces. Without them `loom-webkit` says so on standard error and ends, `webViews` is `nil`, and everything else works. Ubuntu 24.04 forbids user namespaces for programs without an AppArmor profile. To allow them for the pages, put this into `/etc/apparmor.d/loom-webkit`, with the path of your copy, and run `sudo apparmor_parser -r /etc/apparmor.d/loom-webkit`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
+  userns,
+}
+```
+
+Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+
+`WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
 ## Windows video and sound encoders
 
@@ -675,9 +734,13 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a camera session resolves the selection to its original device link and opens a shared, video-only MediaCapture reader. The UI thread starts initialization. A worker waits for the result and reads CPU NV12 frames. Both desktop hosts deliver I420 planes, colour information, rotation and a monotonic timestamp to the session. Stopping a session drops its subscription even when called inside a frame callback.
 
+`Platform.current.makeStoryCamera` and `cameraVideoRecorder` take photos and record stories from these sessions, with the rules of `PortableStoryCamera` and `PortableCameraRecorder`. `HostMovieWriter` writes an MP4 with the H.264 and AAC encoders of Windows. Every frame keeps its time, its color matrix and its range, and a turned camera gives an upright film. Width and height must be even. While 128 MB of frames wait for the encoder, further ones are skipped. A cancelled or failed film leaves no file. `videoMessageMovies` records round video messages through the same writer, and `HostMovieJoin` joins and trims their parts. LoomDesktop has no microphone reader of its own: `WindowsPlatform.install(microphone:)` takes a `WindowsMicrophoneHost`, and films are silent without one. `CameraLayer` shows the live picture as the `previewLayer`.
+
 ## Windows video files
 
 `Platform.current.makeVideoEncoder` writes an MP4 with the H.264 or HEVC encoder of Windows, on the graphics card when that takes the size. Without a graphics card that encodes HEVC, an HEVC export fails. The frame rate is the step between the first two frames. A longer step repeats a frame, and frames that come faster are dropped. Width and height must be even.
+
+`Platform.current.makeVideoEditSession` and `makeVideoFileExport` trim and crop a video for an avatar with the decoder and encoder of Windows. The session shows a video upright, so its `transform` is always the identity. `composition` takes a transform that moves, scales, mirrors or turns by quarters and keeps to the picture, and is `nil` for any other. `thumbnail` draws the frame at the exact time through the same transform. The export writes H.264 without sound, at the frame rate of the video and at most 30 frames per second. If the file is larger than `maximumBytes`, it is written again with a lower bit rate, and the export fails when that isn't enough. Frames and films keep the color standard and the range of the video. That is why both are made without the graphics card: Windows changes BT.709 colors when the card shrinks a picture. `play` reports the time without a picture, because `playbackLayer` is `nil`.
 
 `next` is called on the queue of the caller, one picture ahead of the encoder. The answer comes on the same queue once the file is closed. A cancelled or failed export removes its file, and a file that is already at the path stays as it is.
 

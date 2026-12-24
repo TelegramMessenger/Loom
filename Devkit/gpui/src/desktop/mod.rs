@@ -29,6 +29,8 @@ mod encoders;
 mod badge;
 mod blur;
 mod field;
+#[cfg(any(target_os = "windows", test))]
+mod file_name;
 #[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
@@ -64,6 +66,8 @@ mod pinch;
 mod place;
 mod pointer;
 mod pointer_lock;
+#[cfg(target_os = "windows")]
+mod movie;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "windows")]
@@ -86,6 +90,7 @@ mod processes;
 mod protection;
 #[cfg(target_os = "windows")]
 mod resources;
+mod screen_reader;
 mod scroll;
 #[cfg(target_os = "linux")]
 mod search;
@@ -110,6 +115,7 @@ mod sounds;
 #[cfg(target_os = "windows")]
 mod speech;
 mod stage;
+mod stages;
 mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
@@ -129,6 +135,8 @@ mod transport;
 mod video;
 #[cfg(target_os = "windows")]
 mod web;
+#[cfg(target_os = "linux")]
+mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;

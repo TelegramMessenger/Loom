@@ -2,10 +2,10 @@ use super::{Group, Held, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}
 use crate::desktop::{
     blend::{Blend, area, soft::Mixed},
     media,
-    stage::{Item, Shape, Stage, hidden},
+    stage::{Item, Shape, Stage, hidden, layer::is_on_grid},
 };
-use gpui::{Bounds, CornerCurve, Corners, EffectImage, Pixels, RenderImage, px};
-use std::{rc::Rc, sync::Arc};
+use gpui::{Bounds, CornerCurve, Corners, Pixels, RenderImage, px};
+use std::sync::Arc;
 use tiny_skia::Pixmap;
 
 const MOST_TEXELS: f32 = STILL_AREA / 4.;
@@ -28,14 +28,6 @@ pub(in crate::desktop) trait Look {
     }
 
     fn step(&self, _: f32) -> Option<f32> {
-        None
-    }
-
-    fn picture(&self) -> Option<Arc<RenderImage>> {
-        None
-    }
-
-    fn texture(&self) -> Option<Rc<EffectImage>> {
         None
     }
 
@@ -63,7 +55,7 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
     let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true)?;
     s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|read| area.intersect(read) == area);
-    (group.bounds, group.fit_pixels) = (area, true);
+    (group.bounds, group.fit_pixels, group.is_sharp) = (area, true, step == 1.);
     if group.is_partial && look.step(s.scale).is_none() {
         return None;
     }
@@ -88,10 +80,7 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
             bitmap(width, height, padded(&look.change(texels(&map), &Place { size: cells, start, texel }), cells, pad))
         });
         if let Some(image) = &image {
-            let mut pictures = group.pictures();
-            pictures.flat.extend(look.picture());
-            pictures.textures.extend(look.texture());
-            s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), pictures, painted: true });
+            s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), painted: true });
         }
         image
     };
@@ -154,7 +143,7 @@ pub(in crate::desktop::stage) fn mix_below(s: &mut Stage, start: usize, bounds: 
     if !is_drawable(&bounds, s.scale) {
         return false;
     }
-    group.bounds = bounds;
+    (group.bounds, group.is_sharp) = (bounds, is_on_grid(&bounds, s.scale));
     let Some(drawn) = picture(s, &group, bounds, None, &[]) else { return false };
     s.frame.items.truncate(start);
     s.layers.forget(start);

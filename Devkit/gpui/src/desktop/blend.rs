@@ -42,6 +42,7 @@ pub struct Pattern {
     pub tile: Bounds<Pixels>,
     pub columns: u32,
     pub opacity: f32,
+    pub id: u64,
     pub picture: Rc<EffectImage>,
 }
 
@@ -654,6 +655,7 @@ mod tests {
                 tile: rect(8., 16., 16., 40.),
                 columns: 2,
                 opacity: 1.,
+                id: 1,
                 picture: std::rc::Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) }),
             });
         });
