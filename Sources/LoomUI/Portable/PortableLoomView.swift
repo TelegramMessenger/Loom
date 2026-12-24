@@ -811,7 +811,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return true
     }
 
-    func noteActivation(_ event: LoomInputEvent) { (activationEvent, menuEvent) = (event, event.eventKind == .secondaryDown ? event : nil) }
+    private func withActivation(_ event: LoomInputEvent, _ handle: (LoomInputEvent) -> Bool) -> Bool {
+        let previous = (activationEvent, menuEvent)
+        defer { (activationEvent, menuEvent) = previous }
+        menuEvent = event.eventKind == .secondaryDown ? event : nil
+        activationEvent = event.eventKind == .primaryDown || event.eventKind == .primaryUp ? event : menuEvent
+        return handle(event)
+    }
+
     public var pressTapEvent: LoomInputEvent? { nil }
 
     public func secretField(_ name: String) -> LoomSecretField { surface.secretField(name) }
@@ -1080,7 +1087,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func rightMouseDown(with event: LoomInputEvent) {
-        if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
+        if !withActivation(event, takesSecondaryPress) { super.rightMouseDown(with: event) }
     }
 
     public override func deliver(_ event: LoomInputEvent) {
@@ -1090,7 +1097,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private weak var declinedEvent: LoomInputEvent?
 
     func takesOffered(_ event: LoomInputEvent) -> Bool {
-        let isTaken = takesPointer(event)
+        let isTaken = withActivation(event, takesPointer)
         declinedEvent = isTaken ? nil : event
         return isTaken
     }
@@ -1098,7 +1105,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func takesHostEvent(_ event: LoomInputEvent) -> Bool {
         let isDeclined = declinedEvent === event
         declinedEvent = nil
-        return (!isDeclined && takesPointer(event)) || surfaceTakes(event)
+        return withActivation(event) { (!isDeclined && takesPointer($0)) || surfaceTakes($0) }
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {

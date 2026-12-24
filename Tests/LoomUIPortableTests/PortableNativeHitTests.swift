@@ -23,6 +23,48 @@ final class PortableNativeHitTests: XCTestCase {
         return view
     }
 
+    func testDecliningAPressDoesNotKeepItsWindowAlive() throws {
+        let doc = try LoomCompiler.compile("Text(\"press\")")
+        weak var owner: LoomViewWindow?
+        do {
+            let window = LoomViewWindow(size: self.window.root.bounds.size)
+            owner = window
+            let view = LoomView(document: doc, frame: window.root.bounds)
+            window.root.addSubview(view)
+            XCTAssertIdentical(window.root.hitTest(point), view)
+            XCTAssertFalse(window.send(HostEvent(.secondaryDown, in: window, at: point)))
+            XCTAssertNil(view.menuEvent)
+            XCTAssertNil(view.activationEvent)
+        }
+        XCTAssertNil(owner)
+    }
+
+    func testNestedPressRestoresTheMenuEventOnlyUntilTheHandlerReturns() throws {
+        let slot = LoomViewSlot(LoomHostView())
+        slot.hitPolicy = .none
+        let view = try mount(slot)
+        view.onHostPrimaryPointer = { [unowned view] event, _ in
+            XCTAssertIdentical(view.activationEvent, event)
+            XCTAssertNil(view.menuEvent)
+            return true
+        }
+        view.onHostSecondaryPointer = { [unowned view, unowned window] event, _ in
+            XCTAssertIdentical(view.menuEvent, event)
+            XCTAssertTrue(window.send(HostEvent(.primaryDown, in: window, at: event.locationInWindow)))
+            XCTAssertIdentical(view.menuEvent, event)
+            XCTAssertIdentical(view.activationEvent, event)
+            return true
+        }
+        view.rightMouseDown(with: HostEvent(.secondaryDown, in: window, at: point))
+        XCTAssertNil(view.menuEvent)
+        XCTAssertNil(view.activationEvent)
+        XCTAssertTrue(window.send(HostEvent(.secondaryDown, in: window, at: point)))
+        XCTAssertNil(view.menuEvent)
+        XCTAssertNil(view.activationEvent)
+        XCTAssertTrue(window.send(HostEvent(.primaryUp, in: window, at: point)))
+        XCTAssertNil(view.activationEvent)
+    }
+
     func testOnlyTheAllowedPartsOfTheSlotTakeAPress() throws {
         let host = LoomHostView(), button = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
         host.addSubview(button)
