@@ -787,6 +787,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         if parent == nil, pinsLag { painter.again(0) }
+        #if os(Linux) || os(Windows)
+        if hostingView?.slotsLag == true { loom_host_redraw() }
+        #endif
         drawnDue = clock.next
         let due = [drawnDue, rootScreen === self ? flights?.next : nil].compactMap { $0 }.min().map { max(0, $0 - time) }
         if let next = [painter.wake, due, hinting, speaking, swiping || scrolling || !slides.isEmpty || elasticEdge?.isHeld == false ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }

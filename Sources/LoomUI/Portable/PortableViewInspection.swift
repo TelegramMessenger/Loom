@@ -26,6 +26,7 @@ public extension LoomHostView {
         var rect = bounds, view = self
         while let parent = view.superview {
             rect = rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY)
+            if let viewport = view.viewport { rect = rect.intersection(viewport) }
             if parent.masksToBounds { rect = rect.intersection(parent.bounds) }
             guard !rect.isNull else { return .zero }
             view = parent

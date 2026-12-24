@@ -41,6 +41,117 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    private final class Slot: LoomNativeControl {
+        let view = LoomHostView(frame: .zero)
+        var mountHost: LoomHost { view }
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func frame(for slot: CGRect) -> CGRect { slot }
+    }
+
+    private func slotted(_ source: String) throws -> (stage: DesktopStage, view: LoomView, slot: Slot) {
+        let drew = Desktop.drawsFrames, window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = Slot()
+        addTeardownBlock { Desktop.drawsFrames = drew }
+        prepareDesktopText()
+        Desktop.drawsFrames = true
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
+        window.root.addSubview(view)
+        return (try DesktopStage(window, title: "Slot"), view, slot)
+    }
+
+    private func drawFrames(of stage: DesktopStage) {
+        for _ in 0 ..< 3 {
+            stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: 0)
+            stage.screen.frame(CGSize(width: 100, height: 100), scale: 1, time: 0)
+        }
+    }
+
+    func testAMeasuredFrameReachesTheDocumentAndItsSlotBeforeTheFirstFrame() throws {
+        let (stage, view, slot) = try slotted("""
+        state size = nil
+        state log = []
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 40, height: 30).geometry($size).onAppear { log = log + ["in"] }
+            Rect().frame(width: 10, height: size?.width ?? 5)
+            Media("slot").frame(width: 20, height: 10).id("slot")
+        }
+        """)
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("in")]))
+        XCTAssertEqual(slot.view.frame, CGRect(x: 0, y: 80, width: 20, height: 10))
+        drawFrames(of: stage)
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("in")]))
+        XCTAssertEqual(slot.view.frame, view.rect(of: try XCTUnwrap(view.element(id: "slot"))))
+        XCTAssertEqual(slot.view.frame.minY, 80)
+    }
+
+    func testASlotFollowsAScrollAndWhatTheDocumentDerivesFromIt() throws {
+        let (stage, view, slot) = try slotted("""
+        state y = 0
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 10, height: y > 0 ? 20 : 10)
+            ScrollView(offset: $y) {
+                Media("slot").frame(width: 20, height: 10).id("slot")
+                Rect().frame(width: 10, height: 400)
+            }.grow().id("list")
+        }
+        """)
+        drawFrames(of: stage)
+        XCTAssertEqual(slot.view.frame.minY, 10)
+        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -30, precise: true)
+        drawFrames(of: stage)
+        XCTAssertEqual(try XCTUnwrap(view.element(id: "list")).scrollOffset.y, 30)
+        XCTAssertEqual(slot.view.frame.minY, -10)
+        XCTAssertEqual(slot.view.frame, view.rect(of: try XCTUnwrap(view.element(id: "slot"))))
+        XCTAssertEqual(slot.view.viewport, CGRect(x: 0, y: 20, width: 100, height: 80))
+        XCTAssertFalse(view.slotsLag)
+    }
+
+    func testASlotShowsAndTakesClicksOnlyInsideItsList() throws {
+        let (stage, view, slot) = try slotted("""
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 10, height: 20)
+            ScrollView {
+                Media("slot").frame(width: 20, height: 40)
+                Rect().frame(width: 10, height: 400)
+            }.grow()
+        }
+        """)
+        slot.view.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        drawFrames(of: stage)
+        XCTAssertTrue(view.hitTest(CGPoint(x: 5, y: 30)) === slot.view)
+        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -30, precise: true)
+        drawFrames(of: stage)
+        XCTAssertEqual(slot.view.frame, CGRect(x: 0, y: -10, width: 20, height: 40))
+        XCTAssertFalse(view.hitTest(CGPoint(x: 5, y: 10)) === slot.view)
+        XCTAssertTrue(view.hitTest(CGPoint(x: 5, y: 25)) === slot.view)
+        let shown = (stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap(\.fields).filter { $0["fill"]?.asString?.isEmpty == false }
+        XCTAssertEqual(shown.last?["y"], .double(20))
+        XCTAssertEqual(shown.last?["clipHeight"], .double(10))
+        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -60, precise: true)
+        drawFrames(of: stage)
+        XCTAssertFalse((stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap(\.fields).contains { $0["fill"] == shown.last?["fill"] })
+    }
+
+    func testEveryRowScrolledIntoALongListHasItsSlotInPlace() throws {
+        let window = LoomViewWindow(size: CGSize(width: 100, height: 100)), drew = Desktop.drawsFrames
+        addTeardownBlock { Desktop.drawsFrames = drew }
+        prepareDesktopText()
+        Desktop.drawsFrames = true
+        let source = "ScrollView { List { for i in range(200) key i { Media(\"row\").frame(width: 20, height: 20).id(\"r\\(i)\") } } }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in Slot() }, trust: .app)
+        window.root.addSubview(view)
+        let stage = try DesktopStage(window, title: "List")
+        drawFrames(of: stage)
+        XCTAssertNil(view.element(id: "r40"))
+        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -800, precise: true)
+        drawFrames(of: stage)
+        for row in 40 ..< 45 {
+            let element = try XCTUnwrap(view.element(id: "r\(row)")), slot = try XCTUnwrap(view.nativeView(for: element))
+            XCTAssertEqual(slot.frame, CGRect(x: 0, y: CGFloat(row - 40) * 20, width: 100, height: 20))
+            XCTAssertTrue(slot.superview === view)
+        }
+        XCTAssertFalse(view.slotsLag)
+    }
+
     func testAPaneGetsTheKeysAndAPressBesideItEndsThat() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), pane = Pane(frame: CGRect(x: 10, y: 10, width: 50, height: 50))
         let stage = try DesktopStage(window, title: "Panes")

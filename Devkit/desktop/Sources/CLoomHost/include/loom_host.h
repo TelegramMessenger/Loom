@@ -47,7 +47,7 @@ LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weigh
 typedef struct {
     float left, right;
     uint32_t start, glyphs;
-    bool backwards;
+    bool backwards, emoji;
 } LoomTextGlyph;
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, float gap, float kern);

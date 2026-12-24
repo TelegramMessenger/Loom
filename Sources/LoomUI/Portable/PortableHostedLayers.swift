@@ -7,6 +7,7 @@ final class LoomMountedLayer {
     let element: Element
     var source: String
     var size: CGSize?
+    var place = CGRect.zero
     let hosted: LoomHostedLayer
     let view: LoomLayerView
     private var shown = false
@@ -118,9 +119,20 @@ extension LoomView {
         }
     }
 
+    func moveHostedLayers() {
+        for mounted in mountedLayers where mounted.isCurrent {
+            let frame = rect(of: mounted.element)
+            guard mounted.size == frame.size else {
+                place(mounted)
+                continue
+            }
+            (mounted.place, mounted.view.frame, mounted.view.viewport) = (frame, frame, viewport(of: mounted.element, inStrips: true))
+        }
+    }
+
     private func place(_ mounted: LoomMountedLayer) {
         let element = mounted.element, frame = rect(of: element), layer = mounted.view.hosted
-        mounted.view.frame = frame
+        (mounted.place, mounted.view.frame, mounted.view.viewport) = (frame, frame, viewport(of: element, inStrips: true))
         mounted.view.alphaValue = CGFloat(element.style.opacity)
         let motion = mounted.hosted as? LoomHostedMotionLayer
         if motion == nil { layer.frame = CGRect(origin: .zero, size: frame.size) }

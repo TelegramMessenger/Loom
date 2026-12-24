@@ -147,6 +147,7 @@ public extension LoomView {
     func advanceScrolling() {
         advanceMoves()
         reportScrolling()
+        followScrolling()
     }
 
     var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager }

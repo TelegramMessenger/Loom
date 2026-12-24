@@ -492,7 +492,8 @@ final class DesktopStage {
 
     private func collect(_ view: LoomHostView, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         let frame = view.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
-        guard !view.isHidden, opacity > 0 else { return }
+        let clip = view.viewport.map { clip.intersection($0.offsetBy(dx: origin.x, dy: origin.y)) } ?? clip
+        guard !view.isHidden, opacity > 0, !clip.isNull else { return }
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
         var raisedDocument: Placed?

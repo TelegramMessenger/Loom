@@ -57,6 +57,54 @@ final class PortableLoomViewTests: XCTestCase {
 
     private func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x + 10, y: y + 10)) }
 
+    private func shown(_ source: String) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
+        window.root.addSubview(view)
+        return view
+    }
+
+    func testAMeasuredFrameIsInTheDocumentWhenTheUpdateReturns() throws {
+        let view = try shown("""
+        state size = nil
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().fillWidth().frame(height: 20).geometry($size)
+            Rect().frame(width: 10, height: (size?.width ?? 0) / 10).id("after")
+        }
+        """)
+        XCTAssertEqual(view.element(id: "after")?.frame.height, 10)
+        XCTAssertFalse(view.hasPendingUpdate)
+        view.frame.size.width = 200
+        XCTAssertEqual(view.element(id: "after")?.frame.height, 20)
+    }
+
+    func testAMeasurementThatFeedsItselfStops() throws {
+        let view = try shown("""
+        state size = nil
+        VStack { Rect().frame(width: size?.width == 100 ? 40 : 100, height: 10).geometry($size) }
+        """)
+        XCTAssertNotEqual(view.runtime.value(of: "size"), .null)
+        XCTAssertFalse(view.hasPendingUpdate)
+    }
+
+    func testAppearancesRunOnceWithTheMeasuredFrame() throws {
+        let view = try shown("""
+        state size = nil
+        state open = true
+        state log = []
+        VStack {
+            Rect().frame(width: 30, height: 10).geometry($size)
+            if open { Rect().frame(width: 10, height: 10).onAppear { log = log + [size?.width] }.onDisappear { log = log + ["out"] } }
+        }
+        """)
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.int(30)]))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.int(30)]))
+        view.runtime.set("open", .bool(false))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.int(30), .string("out")]))
+        XCTAssertFalse(view.hasPendingUpdate)
+    }
+
     func testElementsAreFoundWhereTheyAreDrawn() throws {
         let button = try XCTUnwrap(view.element(id: "button")), field = try XCTUnwrap(view.element(id: "field"))
         XCTAssertEqual(view.absoluteFrame(field), CGRect(x: 0, y: 20, width: 100, height: 20))

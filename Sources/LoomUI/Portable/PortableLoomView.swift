@@ -233,6 +233,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var mountedLayers: [LoomMountedLayer] = []
     weak var documentLayer: SimpleLayer?
     private var slots: LoomNativeSlotRegistry?
+    private var mountedHierarchy = (0, 0)
     private var mounted: [Element] = []
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var controlTimelineStop: (() -> Void)?
@@ -443,8 +444,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         applyScrollInsets()
         rebaseHeldRows()
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
-        _ = surface.session.layout(in: frame.size)
-        if placeHeldRows() { _ = surface.session.layout(in: frame.size) }
+        layOut()
+        settleLayout()
         scrolling.held.removeAll(where: \.once)
         insetScrollers()
         metrics.lastLayout = (LoomHostClock.now - started) * 1000
@@ -463,6 +464,18 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         recheckPendingMinimalReveal()
         schedulePendingReveal()
         if runtime.hasPendingChanges { enqueue() }
+    }
+
+    private func layOut() {
+        _ = surface.session.layout(in: frame.size)
+        if placeHeldRows() { _ = surface.session.layout(in: frame.size) }
+    }
+
+    private func settleLayout() {
+        for _ in 0 ..< LoomLazyAppearanceCoordinator.maximumFlushPasses {
+            guard runtime.publishGeometry(feedback: .heldUntilSettled) || surface.session.runAppearanceHandlers() else { return }
+            layOut()
+        }
     }
 
     public func updateNow(quietAppears: Bool) {
@@ -662,6 +675,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         released = released.filter { $0.value.element != nil }
         released[ObjectIdentifier(element)] = Released(element: element)
         mounted.removeAll { $0 === element }
+        host.hostView?.viewport = nil
         return host.hostView
     }
 
@@ -673,6 +687,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func mountSlots() {
+        mountedHierarchy = hierarchy
         guard let slots else { return }
         var live: [Element] = []
         func visit(_ element: Element) {
@@ -687,8 +702,48 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         mounted = live
         for element in live {
-            guard let control = slots.mount(element, frame: rect(of: element), theme: theme) as? LoomNativeAnimatedControl else { continue }
+            let control = slots.mount(element, frame: rect(of: element), theme: theme)
+            clipSlot(element)
+            guard let control = control as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(control, element, id: ObjectIdentifier(element))
+        }
+    }
+
+    public var slotsLag: Bool {
+        guard committed, slots != nil || hostedLayers != nil else { return false }
+        return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: rect(of: $0)) == false }
+            || mountedLayers.contains { $0.isCurrent && $0.place != rect(of: $0.element) }
+    }
+
+    func followScrolling() {
+        guard committed, !isUpdating, !hasPendingUpdate else { return }
+        if runtime.publishGeometry(feedback: .heldUntilSettled) { return updateNow() }
+        guard slotsLag else { return }
+        if mountedHierarchy != hierarchy {
+            mountSlots()
+            mountHostedLayers()
+            return
+        }
+        for element in mounted {
+            slots?.move(element, to: rect(of: element))
+            clipSlot(element)
+        }
+        moveHostedLayers()
+        syncHostedPlayback()
+    }
+
+    private var hierarchy: (Int, Int) { (runtime.hierarchyGeneration, layoutEngine.alternativeSwitchCount) }
+
+    private func clipSlot(_ element: Element) {
+        guard let host = slots?.host(of: element)?.hostView else { return }
+        host.viewport = viewport(of: element, inStrips: slots?.clipsToScrollViewport(element) == true)
+    }
+
+    func viewport(of element: Element, inStrips: Bool) -> CGRect? {
+        sequence(first: element, next: \.parent).dropFirst().reduce(nil) { shown, ancestor in
+            guard ancestor.kind == .scroll || HostedClipPlan.clip(of: ancestor, viewports: inStrips) != nil else { return shown }
+            let frame = rect(of: ancestor)
+            return shown.map { $0.intersection(frame) } ?? frame
         }
     }
 

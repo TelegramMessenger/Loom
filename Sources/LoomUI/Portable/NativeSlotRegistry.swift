@@ -65,7 +65,21 @@ public final class LoomNativeSlotRegistry {
         }
         guard let control = slot.control, synchronizeHost(of: slot, id: id, in: parent) else { return nil }
         control.update(element, theme: theme, animated: existing != nil && animated)
-        guard synchronizeHost(of: slot, id: id, in: parent), let host = slot.host else { return nil }
+        guard synchronizeHost(of: slot, id: id, in: parent) else { return nil }
+        return place(slot, id: id)
+    }
+
+    func isPlaced(_ element: Element, at frame: CGRect) -> Bool { slots[ObjectIdentifier(element)].map { $0.frame == frame } ?? true }
+
+    func move(_ element: Element, to frame: CGRect) {
+        let id = ObjectIdentifier(element)
+        guard let slot = slots[id], slot.frame != frame else { return }
+        slot.frame = frame
+        _ = place(slot, id: id)
+    }
+
+    private func place(_ slot: Slot, id: ObjectIdentifier) -> LoomNativeControl? {
+        guard let control = slot.control, let host = slot.host else { return nil }
         let requested = slot.frame
         let placement = control.frame(for: requested)
         guard slots[id] === slot, slot.host === host, control.mountHost === host else { return nil }
@@ -113,6 +127,8 @@ public final class LoomNativeSlotRegistry {
             slot.setPlaying(playable(slot.element, host, player))
         }
     }
+
+    func clipsToScrollViewport(_ element: Element) -> Bool { slots[ObjectIdentifier(element)]?.control?.clipsToScrollViewport == true }
 
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
 

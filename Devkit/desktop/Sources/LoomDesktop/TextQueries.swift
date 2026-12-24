@@ -8,9 +8,11 @@ struct GlyphEdges: Equatable {
     var start: Int
     var backwards = false
     var glyphs = 1
+    var emoji = false
 
     mutating func join(_ other: GlyphEdges) {
         glyphs += other.glyphs
+        emoji = emoji || other.emoji
         guard other.right > other.left else { return }
         (left, right) = right > left ? (min(left, other.left), max(right, other.right)) : (other.left, other.right)
     }
@@ -52,6 +54,8 @@ struct LaidText {
 }
 
 struct TextQueries {
+    static let emojiFont = "ColorEmoji"
+
     private struct Piece {
         let line: Int
         let bytes: Range<Int>
@@ -211,7 +215,7 @@ struct TextQueries {
                     "text": .string(text), "index": .int(unit), "length": .int(token ? 0 : text.utf16.count), "line": .int(piece.line),
                     "x": .double(edges.left), "caret": .double(edges.backwards ? edges.right : edges.left), "caretEnd": .double(edges.backwards ? edges.left : edges.right),
                     "width": .double(edges.right - edges.left), "top": .double(Double(piece.line) * block.height), "baseline": .double(block.baselines[piece.line]),
-                    "truncation": .bool(token), "font": .string(face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
+                    "truncation": .bool(token), "font": .string(edges.emoji ? Self.emojiFont : face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
                     "lineAscent": .double(block.ascent), "lineDescent": .double(block.descent),
                 ]))
                 index += edges.glyphs
