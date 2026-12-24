@@ -16,6 +16,8 @@ public protocol LoomViewSurface: AnyObject {
     var measuresMedia: LoomNativeControlMeasure? { get set }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func snapshot(scale: CGFloat) -> LoomPixelImage?
+    func reveal(_ element: Element, animated: Bool) -> Bool
+    func pointerMoved(_ event: LoomInputEvent?)
 }
 
 public extension LoomViewSurface {
@@ -30,6 +32,8 @@ public extension LoomViewSurface {
     }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
+    func reveal(_ element: Element, animated: Bool) -> Bool { false }
+    func pointerMoved(_ event: LoomInputEvent?) {}
     func report(to view: LoomRuntimeDelegate) { session.runtime.delegate = view }
 }
 
@@ -85,10 +89,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private struct Waiting { weak var view: LoomView? }
 
     public static var makeSurface: ((LoomViewSurfaceRequest) -> LoomViewSurface?)?
+    public static var releasePointerLocks: () -> Void = {}
     private static var waiting: [Waiting] = []
 
     public private(set) var surface: LoomViewSurface
-    public private(set) var trust: LoomTrust
+    public var trust: LoomTrust
     public private(set) var context: LoomUIContext
     public var runtime: LoomRuntime { surface.session.runtime }
     public var layoutEngine: LayoutEngine { surface.session.engine }

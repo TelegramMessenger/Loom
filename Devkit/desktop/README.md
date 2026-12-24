@@ -16,7 +16,7 @@ On Windows messages go to the terminal it is started from. A start from Explorer
 
 Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
-On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device, with the built-in sounds only. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
+On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device, with the built-in sounds only. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
 ## Modals and popovers
 
@@ -79,11 +79,11 @@ Shapes, strokes and linear gradients are painted directly. A drawing with a radi
 The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips.
 ## Turned views
 
-A view with `rotation`, a negative `scale`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. A matrix with perspective is drawn as the slanted rectangle nearest to its four corners, and clicks land on that rectangle. In a view with an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned, and any view on a renderer without effects, is drawn as before: shapes and their shadows turn, text and pictures only move.
+A view with `rotation`, a negative `scale`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. A matrix with perspective is drawn as the slanted rectangle nearest to its four corners, and clicks land on that rectangle. In a view with an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned is drawn as before: shapes and their shadows turn, text and pictures only move. On a renderer without effects the turned bitmap is drawn in software too, and a view that shows more than a million pixels is drawn coarser while it turns.
 
 ## Opacity
 
-A view with an `opacity` below 1 fades as one picture when its parts overlap: children, the text over a background, a border or a shadow do not show through each other. A child blend reads only the content inside its fading parent, even for a single child. Opacity on the blended view itself instead controls how strongly it mixes with its backdrop. A view that contains glass or a backdrop, and any view on a renderer without effects, fades part by part.
+A view with an `opacity` below 1 fades as one picture when its parts overlap: children, the text over a background, a border or a shadow do not show through each other. A child blend reads only the content inside its fading parent, even for a single child. Opacity on the blended view itself instead controls how strongly it mixes with its backdrop. A view that contains glass or a backdrop fades part by part. On a renderer without effects the picture is drawn in software and kept while nothing in it changes, and a view with a blend, an inner shadow or more than 4 million pixels fades part by part. A frame draws at most 16 million pixels this way.
 
 ## Shadows
 
@@ -103,7 +103,7 @@ On macOS LoomDesktop has no physics yet.
 
 ## Rounded clips
 
-A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. If a path, text, a shadow or a radial gradient reaches into a corner, the renderer masks the whole view. Without effects these are cut by the rectangle.
+A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. If a path, text, a shadow or a radial gradient reaches into a corner, the renderer masks the whole view. Without effects only the rows with the corners are masked, in software.
 
 ## Blur
 
@@ -157,7 +157,7 @@ A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazy
 
 `Text(value).glyphRange(from, to)` draws only the letters of a UTF-16 range. Measuring, wrapping, alignment and hit testing use the whole text, and the letters keep their ligatures, kerning and joined forms because the text is not shaped again. A cluster belongs to the range that contains its first unit, and the ellipsis of a shortened text has the index `-1`.
 
-`Text(value).alongPath(rect:, radius:, offset:, speed:, inset:, anchor:, tracking:, repeat:)` sets the shaped clusters on the edge of a rounded rectangle with the geometry LoomUI uses, so ligatures, joined letters, emoji and right-to-left runs keep their shapes and advances. Each letter is drawn once and then only [turned](#turned-views) and moved. On a renderer without effects a letter moves along the edge but stays upright. `speed` runs on the view's own clock; the text stands still with Reduce Motion, in an inactive window and in a fixture picture, and frames are asked for only while a letter is on screen. A new colour or size keeps the distance travelled, and a new argument starts again from `offset`. A text with inline images, spoilers, quotes or filled spans stays on its line.
+`Text(value).alongPath(rect:, radius:, offset:, speed:, inset:, anchor:, tracking:, repeat:)` sets the shaped clusters on the edge of a rounded rectangle with the geometry LoomUI uses, so ligatures, joined letters, emoji and right-to-left runs keep their shapes and advances. Each letter is drawn once and then only [turned](#turned-views) and moved. `speed` runs on the view's own clock; the text stands still with Reduce Motion, in an inactive window and in a fixture picture, and frames are asked for only while a letter is on screen. A new colour or size keeps the distance travelled, and a new argument starts again from `offset`. A text with inline images, spoilers, quotes or filled spans stays on its line.
 
 `replicate(count:, x:, y:, rotation:, scale:, delay:, opacity:)` repeats the content of a view, each copy moved, turned, scaled and faded from the previous one around the middle of the view. `delay` shows the keyframes, transitions, spinners and shimmers of a copy that much later. An untrusted document gets at most 64 copies and any other document 1000.
 
@@ -254,7 +254,7 @@ Radial and conic gradients of a box are drawn as usual. If a view contains glass
 ./package.sh
 ```
 
-The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`.
+The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
 
 The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out. On Linux with glibc 2.36 or newer the program has packed relocations and needs at least that glibc to run.
 

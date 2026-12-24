@@ -667,7 +667,6 @@ enum LoomShaderChain {
     }
 
     static func drawInstances(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture, uniforms: [Float], instances: MTLBuffer?, count: Int, inputs: [LoomShaderTexture?]) -> Bool {
-        let shaders = LoomShaders.shared
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -676,6 +675,12 @@ enum LoomShaderChain {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         defer { encoder.endEncoding() }
         guard count > 0, let instances else { return true }
+        encodeInstances(encoder, pipeline, uniforms: uniforms, instances: instances, count: count, inputs: inputs)
+        return true
+    }
+
+    static func encodeInstances(_ encoder: MTLRenderCommandEncoder, _ pipeline: MTLRenderPipelineState, uniforms: [Float], instances: MTLBuffer, count: Int, inputs: [LoomShaderTexture?]) {
+        let shaders = LoomShaders.shared
         var values = uniforms
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&values, length: values.count * MemoryLayout<Float>.size, index: 0)
@@ -688,6 +693,5 @@ enum LoomShaderChain {
         }
         encoder.setFragmentTexture(shaders.placeholder, index: 3)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
-        return true
     }
 }

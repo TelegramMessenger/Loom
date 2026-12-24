@@ -3923,7 +3923,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
+    func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }

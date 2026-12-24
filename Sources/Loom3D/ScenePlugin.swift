@@ -91,6 +91,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var shadows = SceneShadows3D()
         var paused = false
         var idleFps: Double = 0
+        var tickFps: Double = 0
         var gravity = F3(0, -9.81, 0)
         var fields: [LoomPhysicsField] = []
         var fieldSpec = Value.null
@@ -403,6 +404,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
+            c.tickFps = ScenePluginPolicy.tickFps(r["tickFps"])
             c.vignette = SceneVignette3D.intensity(Scene3DModel.float(r["vignette"], 0))
             c.tiltShift = TiltShift3D(r["tiltShift"])
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
@@ -586,10 +588,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func runTick(_ dt: Double, _ view: LoomView) {
-        let rate = scene.limits.ticksPerSecond
-        if rate > 0 {
-            guard scene.time - lastTick >= 1 / rate * 0.999 else { return }
-        }
+        guard scene.time - lastTick >= ScenePluginPolicy.tickInterval(limit: scene.limits.ticksPerSecond, tickFps: config.tickFps) else { return }
         let elapsed = min(scene.time - lastTick, 0.25)
         lastTick = scene.time
         stats.ticks += 1

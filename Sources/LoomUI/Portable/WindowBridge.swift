@@ -35,7 +35,7 @@ public extension LoomView {
         set { LoomAppearance.listBackgroundColor = newValue }
     }
     #if LOOM_PORTABLE
-    static var windowBridge = LoomWindowBridge.portable
+    static var windowBridge = LoomWindowBridge.routed
     #else
     static var windowBridge = LoomWindowBridge()
     #endif

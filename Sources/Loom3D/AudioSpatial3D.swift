@@ -1,6 +1,5 @@
 import LoomCore
 import LoomUI
-import LoomSIMD
 
 extension LoomScenePlugin: LoomSpatialAudioSource {
     public var spatialIs3D: Bool { true }
@@ -19,11 +18,6 @@ extension LoomScenePlugin: LoomSpatialAudioSource {
     }
 
     public func spatialListener() -> LoomAudioListener? {
-        let d = lookTarget - eye
-        let len = simd_length(d)
-        let forward = len > 1e-5 ? d / len : SIMD3<Float>(0, 0, -1)
-        var up = SIMD3<Float>(0, 1, 0)
-        if abs(simd_dot(forward, up)) > 0.999 { up = SIMD3<Float>(0, 0, -1) }
-        return LoomAudioListener(position: eye, forward: forward, up: up)
+        LoomAudioListener(eye: eye, target: lookTarget)
     }
 }

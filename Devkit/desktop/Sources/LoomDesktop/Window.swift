@@ -139,7 +139,9 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
             return
         }
-        if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true || Int(code) >= Screen.editKeys.count { return }
+        if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
+        if modifiers & 14 != 0 || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if Int(code) >= Screen.editKeys.count { return }
         if name == "escape", Desktop.card?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }

@@ -117,6 +117,7 @@ final class Scenes {
     var hearsKeys: Bool { handlers.contains("key") && images > 0 }
     var bufferBytes: Int { shown.reduce(0) { $0 + $1.driver.bufferBytes } }
     var images: Int { shown.count { $0.image != nil } }
+    var first: SceneDriver3D? { shown.first?.driver }
     var isRunning: Bool { shown.contains { $0.cancelFrames != nil } }
 
     func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
