@@ -1054,11 +1054,43 @@ final class Renderer {
         let hosts = retiringHosts.removeValue(forKey: ObjectIdentifier(layer)) ?? []
         guard layer.owner == nil else { return }
         ImageLayer.endRequests(under: layer)
+        if masks.isEmpty, hosts.isEmpty, reclaims(layer) {
+            reclaim(layer)
+            return
+        }
         layer.removeFromSuperlayer()
         for (owner, mask) in masks where owner.owner == nil && owner.slicedImageMask === mask {
             owner.mask = nil
         }
         for host in hosts { stopHosted(host) }
+    }
+
+    private func leavesUnseen(_ e: Element) -> Bool {
+        guard animation > 0, matched.isEmpty else { return false }
+        guard let l = e.renderObject as? LoomLayer else { return !e.children.isEmpty && e.children.allSatisfy(leavesUnseen) }
+        guard let content = l.superlayer, let scroll = content.superlayer as? ScrollLayer, scroll.content === content, let owner = scroll.owner else { return false }
+        let shown = LoomUnseenMotion.shown(from: scroll.presentedRect(offset: scroll.lastOffset, size: scroll.bounds.size),
+                                           at: owner.scrollOffset, size: owner.frame.size, ahead: scroll.glideAhead(at: owner.scrollOffset.y))
+        return Renderer.staysUnseen(l, reaching: l.frame, in: shown, running: l.animationKeys())
+    }
+
+    private static func staysUnseen(_ l: CALayer, reaching reach: CGRect, in shown: CGRect, running keys: [String]?) -> Bool {
+        LoomUnseenMotion.staysOutside(shown, reaching: reach, running: keys, now: { l.presentation()?.frame })
+    }
+
+    private func startsOrStaysBare(_ e: Element) -> Bool {
+        !e.style.transition.isEmpty && (e.renderObject == nil || e.renderObject is FlatLayer) && Flattener.isBareTextBox(e, theme: theme)
+    }
+
+    private func reclaims(_ l: CALayer) -> Bool {
+        guard let l = l as? LoomLayer, type(of: l) == LoomLayer.self || type(of: l) == TextLayer.self || type(of: l) == FlatLayer.self,
+              l.surface == nil, l.shader == nil, l.keyframes == nil, !l.modelHasMask, l.hosted == nil, !l.hasFilters, l.themeSlot < 0 else { return false }
+        return l.sublayers?.allSatisfy(reclaims) ?? true
+    }
+
+    private func reclaim(_ l: LoomLayer) {
+        for sub in l.sublayers ?? [] { (sub as? LoomLayer).map(reclaim) }
+        recycle(l)
     }
 
     private func exit(_ l: LoomLayer, side: LoomTransition.Side, owner: Element, masks: RetiringMasks) {
@@ -1373,6 +1405,8 @@ final class Renderer {
     }
 
     var scrollPath: [Element] = []
+    private var entersUnseen = false
+    private var entrances = LoomSharedEntrances()
     private(set) static var glassMotionRecording: (layer: ObjectIdentifier, clock: () -> CFTimeInterval)?
     var glassMotionPassStart: CFTimeInterval?
     var pendingBlendingGlass: [(layer: LoomLayer, slot: LoomHostedGlassSlot, spec: LoomGlassSpec)] = []
@@ -1568,7 +1602,7 @@ final class Renderer {
                 }
                 detach(e)
             } else {
-                (animation > 0 || e.style.ownFade != nil || Renderer.hasExit(e)) && allowsTransitions ? retire(e) : detach(e)
+                (animation > 0 || e.style.ownFade != nil || Renderer.hasExit(e)) && allowsTransitions && !leavesUnseen(e) ? retire(e) : detach(e)
             }
         }
         TextRasterizer.shared.beginSync()
@@ -1964,8 +1998,8 @@ final class Renderer {
 
     func addImplicit(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize) {
         let curve = structuralCurve
-        if from != to { l.add(curve.animation(keyPath: "position", from: NSValue(point: from)), forKey: "position") }
-        if oldSize != newSize { l.add(curve.animation(keyPath: "bounds", from: NSValue(rect: CGRect(origin: .zero, size: oldSize))), forKey: "bounds") }
+        if from != to { l.add(LoomSharedMove.position.animation(from: NSValue(point: from), curve: curve), forKey: "position") }
+        if oldSize != newSize { l.add(LoomSharedMove.bounds.animation(from: NSValue(rect: CGRect(origin: .zero, size: oldSize)), curve: curve), forKey: "bounds") }
     }
 
     static func convertImplicit(_ l: LoomLayer) {
@@ -2217,6 +2251,9 @@ final class Renderer {
                 }
             }
         }
+        let unseen = candidate && animation > 0 && !e.rendered && !entersUnseen && e.isLazyGridCell && visible.map { !e.frame.intersects($0) } == true
+        if unseen { entersUnseen = true }
+        defer { if unseen { entersUnseen = false } }
         guard forced || e.touched || revisit else { return }
         if !forced && !revisit && e.dirty.rawValue == 0, passesThrough(e, host: host) {
             counters.walked &+= 1
@@ -2262,13 +2299,15 @@ final class Renderer {
             swap(&layers, &shiftedLayers)
         }
         if candidate, animation > 0, let v = visible, let l = e.renderObject as? CALayer, l.superlayer === host {
-            still = !Renderer.moving(l) && !l.frame.offsetBy(dx: 0, dy: shift).union(frame).intersects(v.offsetBy(dx: offset.x, dy: offset.y))
+            still = Renderer.staysUnseen(l, reaching: l.frame.offsetBy(dx: 0, dy: shift).union(frame), in: v.offsetBy(dx: offset.x, dy: offset.y),
+                                         running: Renderer.moving(l) ? l.animationKeys() : nil)
+            if still, Renderer.moving(l) { for key in LoomUnseenMotion.moves { l.removeAnimation(forKey: key) } }
         }
         if !preservesFractionalFrame && flattenRows && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && !isSourceImage(e) && Flattener.isFlattenable(e) {
             renderFlat(e, host: host, frame: frame, still: still, shift: shift)
             return
         }
-        if !preservesFractionalFrame && flattenDrawnBoxes && Flattener.isDrawnTextBox(e) {
+        if !preservesFractionalFrame && flattenDrawnBoxes && (Flattener.isDrawnTextBox(e) || startsOrStaysBare(e)) {
             renderFlat(e, host: host, frame: frame, still: still, cached: true, shift: shift)
             return
         }
@@ -2292,7 +2331,9 @@ final class Renderer {
             var layer = e.renderObject as? LoomLayer
             let created = layer == nil
             if layer == nil || !LoomLayerRedirects.isClass(layer!, layerClass(e)) {
+                var painted: LoomPaintedCell?
                 if let old = layer {
+                    if animation > 0, old is FlatLayer, old.superlayer === host, Flattener.entersAsBareText(e) { painted = LoomPaintedCell(old) }
                     recycle(old)
                     liveLayers -= 1
                     if old is FlatLayer {
@@ -2314,6 +2355,10 @@ final class Renderer {
                 e.renderObject = l
                 liveLayers += 1
                 layer = l
+                if let painted {
+                    attach(l, e, to: host)
+                    painted.place(l, radius: e.style.cornerRadius)
+                }
             }
             let l = layer!
             let s = e.style
@@ -2916,7 +2961,7 @@ final class Renderer {
     }
 
     private func appear(_ e: Element, _ l: LoomLayer) {
-        if quietAppears { return }
+        if quietAppears || entersUnseen { return }
         if e.style.transition.isEmpty {
             var parent = e.parent
             while let element = parent {
@@ -2942,7 +2987,8 @@ final class Renderer {
         }
         let tracks = LoomEntranceTrack.tracks(side, duration: duration, curve: e.style.animationCurve, animation: animation, scale: Renderer.scale(of: l),
                                               outside: LoomEntranceTrack.outside(l.frame, containerWidth: l.superlayer?.bounds.width, mirrored: e.mirroredInParent))
-        for (key, track) in zip(["appear", "appearOpacity"], tracks) { l.add(Renderer.entrance(track, timing: timing), forKey: key) }
+        let textFade = l is FlatLayer && !e.style.transition.isEmpty ? animation : 0
+        for (key, track) in zip(["appear", "appearOpacity"], tracks) { l.add(entrances.animation(for: track, textFade: textFade, timing: timing, make: Renderer.entrance), forKey: key) }
     }
 
     private static func entrance(_ track: LoomEntranceTrack, timing: CAMediaTimingFunction) -> CAAnimation {
