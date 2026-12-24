@@ -12,7 +12,7 @@ public final class LoomLayoutSession {
     private var asked: LoomCurve?
     public var nextCurve: LoomCurve?
     private let visibleRowsOnly: Bool
-    private let margins: LoomRowMargins
+    private var margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedGroups: [PlacedRowGroup] = []
@@ -29,6 +29,13 @@ public final class LoomLayoutSession {
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
+    }
+
+    public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
+
+    public var lazyMargin: CGFloat? {
+        get { margins.list }
+        set { margins.list = newValue }
     }
 
     public func runAppearanceHandlers() -> Bool {

@@ -1166,6 +1166,32 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(wheels, 1)
     }
 
+    func testAScrollNobodyTookReachesTheHostWithItsEnd() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 100, height: 100)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 100, width: 100, height: 100), trust: .app)
+        var phases: [LoomEventPhase] = []
+        view.onUnconsumedScrollWheel = { event in
+            phases.append(event.eventPhase)
+            return true
+        }
+        try show(view)
+        let point = CGPoint(x: 110, y: 120)
+        func scroll(taken: Bool) {
+            XCTAssertFalse(stage.takesScroll(point, dx: 5, dy: 0))
+            stage.passesScroll(point, dx: 5, dy: 0, precise: true, taken: taken)
+        }
+        _ = stage.takesMouse(0, point, button: 0)
+        scroll(taken: false)
+        scroll(taken: false)
+        _ = stage.endScroll(.ended)
+        XCTAssertEqual(phases, [.began, .changed, .ended])
+        scroll(taken: true)
+        scroll(taken: false)
+        _ = stage.endScroll(.ended)
+        XCTAssertEqual(phases.count, 3)
+        stage.passesScroll(point, dx: 0, dy: 5, precise: false, taken: false)
+        XCTAssertEqual(phases.last, [])
+    }
+
     func testASourceActionAndReplyBelongToTheirOwnView() throws {
         let libraries = LoomLibraries([LoomLibrary(name: "draft", summary: "", functions: [
             LoomFunction("title", [], kind: .source, access: .app, summary: ""),

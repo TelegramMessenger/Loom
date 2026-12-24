@@ -58,7 +58,16 @@ extension LoomViewWindow: LoomRoutedWindow {
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
-        return sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).contains { ($0 as? LoomView)?.takesPointer(event) == true }
+        let views = views(under: event)
+        if event.eventKind == .primaryDown { router.dropsPress = !(isKeyWindow && LoomPortableInput.shared.isActive) && views.first?.takesFirstPress(event) == false }
+        if router.dropsPress, [.primaryDown, .primaryDragged, .primaryUp].contains(event.eventKind) { return true }
+        return views.contains { $0.takesPointer(event) }
+    }
+
+    public func offerUnconsumedScroll(_ event: LoomInputEvent) -> Bool { views(under: event).contains { $0.onUnconsumedScrollWheel?(event) == true } }
+
+    private func views(under event: LoomInputEvent) -> [LoomView] {
+        sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).compactMap { $0 as? LoomView }
     }
 }
 #endif

@@ -289,7 +289,8 @@ final class DesktopStage {
         let eventNumber = 0, clickCount = 0
         let deltaX: CGFloat = 0, deltaY: CGFloat = 0
         var scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
-        let hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
+        var hasPreciseScrollingDeltas = true
+        let isDirectionInvertedFromDevice = true
         var magnification: CGFloat = 0
         let rotation: Float = 0
         var keyCode: UInt16 = 0
@@ -378,6 +379,9 @@ final class DesktopStage {
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
+    private var scrollPhase = LoomEventPhase()
+    private var scrollIsTaken = false
+    private var passedScroll = false
     private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
@@ -713,9 +717,11 @@ final class DesktopStage {
     func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
         let began = !scrolling
         scrolling = true
+        if began { (scrollIsTaken, passedScroll) = (false, false) }
         cancelRest()
         if Screen.endsScrollAtRest { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
-        return send(began ? .began : .changed, p, dx: dx, dy: dy)
+        scrollPhase = began ? .began : .changed
+        return window.send(scroll(scrollPhase, p, dx: dx, dy: dy))
     }
 
     func endScroll(_ phase: LoomEventPhase) -> Bool {
@@ -723,15 +729,26 @@ final class DesktopStage {
         scrolling = false
         cancelRest()
         let swiping = window.router.isSwiping
-        _ = send(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
+        let event = scroll(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
+        if !window.send(event), passedScroll { _ = window.offerUnconsumedScroll(event) }
+        passedScroll = false
         return swiping
     }
 
-    private func send(_ phase: LoomEventPhase, _ p: CGPoint, dx: Double, dy: Double) -> Bool {
+    func passesScroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, taken: Bool) {
+        if precise, taken { scrollIsTaken = true }
+        guard !taken, !(precise && scrollIsTaken) else { return }
+        let event = scroll(precise ? scrollPhase : [], p, dx: dx, dy: dy)
+        event.hasPreciseScrollingDeltas = precise
+        if precise { passedScroll = true }
+        _ = window.offerUnconsumedScroll(event)
+    }
+
+    private func scroll(_ phase: LoomEventPhase, _ p: CGPoint, dx: Double, dy: Double) -> Input {
         let event = Input(.scroll, in: window, at: p)
         event.eventPhase = phase
         (event.scrollingDeltaX, event.scrollingDeltaY) = (CGFloat(dx), CGFloat(dy))
-        return window.send(event)
+        return event
     }
 
     fileprivate static func pinch(in window: LoomViewWindow?, at p: CGPoint, by magnification: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
@@ -761,5 +778,6 @@ final class DesktopStage {
     func scrollsPane(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) -> Bool { false }
     func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
     func endScroll(_: LoomEventPhase) -> Bool { false }
+    func passesScroll(_: CGPoint, dx _: Double, dy _: Double, precise _: Bool, taken _: Bool) {}
 }
 #endif

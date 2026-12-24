@@ -262,7 +262,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var accessibility = LoomHostAccessibility()
     public var accessibilityHitFallback: ((CGPoint) -> Any?)?
     public var usesAppKitAccessibility = false
-    public var pacesHostedStartsWhileScrolling = false
     public var companions: [ObjectIdentifier: AnyObject] = [:]
     public let contentLayer = LoomContentLayer()
     private struct Released { weak var element: Element? }
@@ -286,10 +285,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
     public var onHostMagnify: ((LoomInputEvent) -> Bool)?
+    public var onUnconsumedScrollWheel: ((LoomInputEvent) -> Bool)?
+    public var firstMouse: ((LoomInputEvent?) -> Bool)?
     var interactionViews: [String: LoomHostView] = [:]
     var concealed: Set<String> = []
     var backingHides = LoomBackingHides()
     let scrolling = LoomViewScrolling()
+    let paging = LoomViewPaging()
+    let hostedPace = LoomHostedPace()
     var keyframeMirrors: [LoomKeyframeMirror] = []
     var plugins: [LoomViewPlugin] = []
     public static var buttonPointer = false
@@ -416,7 +419,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func scrollWheel(with event: LoomInputEvent) {
-        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
+        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)), onUnconsumedScrollWheel?(event) != true { super.scrollWheel(with: event) }
     }
 
     public override func magnify(with event: LoomInputEvent) {
@@ -533,6 +536,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             applyTheme(previous: previous)
             return
         }
+        let margin = surface.session.lazyMargin
         let retired = runtime, secrets = retired.secretSlotNames
         var state: [String: Value] = [:]
         for slot in retired.document.state where !secrets.contains(slot.name) { state[slot.name] = retired.value(of: slot.name) }
@@ -547,7 +551,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.report(to: self)
         for (name, text) in secretTexts { surface.setSecretText(text, for: name) }
         retired.replacement = runtime
+        if surface.session.lazyMargin == nil { surface.session.lazyMargin = margin }
         dropScrolling()
+        endPaging()
         adoptHostSettings()
         surface.inputCaptureHint = inputCaptureHint
         surface.textFieldInset = textFieldInset
@@ -589,6 +595,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func followScroll() {
         scrollFollower.map(removeScrollObserver)
         scrollFollower = onScroll == nil ? nil : addScrollObserver { [weak self] in self?.onScroll?($0) }
+    }
+
+    public var lazyMargin: CGFloat {
+        get { surface.session.lazyMargin ?? LoomLayoutSession.standardLazyMargin }
+        set { surface.session.lazyMargin = newValue }
     }
 
     public func setScrollInsets(top: CGFloat, bottom: CGFloat) {
@@ -756,7 +767,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncThemeSources()
-        if window != nil { updateIfPending() }
+        if window != nil { updateIfPending() } else { endPaging() }
         syncHostedLayers()
         followsKeyWindow()
         plugins.forEach { $0.windowChanged(self) }
