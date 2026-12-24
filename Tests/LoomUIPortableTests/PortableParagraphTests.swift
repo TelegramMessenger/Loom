@@ -57,5 +57,28 @@ final class PortableParagraphTests: XCTestCase {
         XCTAssertEqual(shape.blocks.count, 1)
         XCTAssertEqual(shape.lines.count, 3)
     }
+
+    func testARequestIsLaidOutWithItsLinksEmojiAndLimit() throws {
+        var link = LoomRun(location: 0, length: 4), emoji = LoomRun(location: 5, length: 1)
+        link.link = "https://telegram.org"
+        emoji.emoji = "7"
+        let spans = LoomParsedSpans(LoomRichText(string: "link x and more words", runs: [link, emoji]))
+        let faces = LoomCoreTextBackend.NativeFaces(bold: font, italic: font, boldItalic: font, mono: font)
+        func layout(_ width: CGFloat, limit: Int = 0, mode: LoomTextLineMode = .compact) throws -> LoomCoreTextLayout {
+            var request = LoomTextRequest(text: spans, font: FontSpec(size: 13), maxWidth: width, lineLimit: limit, alignment: .leading)
+            request.lineMode = mode
+            return try XCTUnwrap(LoomCoreTextBackend.shared.coreLayout(request, theme: .light, nativeFont: font, nativeInk: .black, nativeFaces: faces))
+        }
+        let whole = try layout(1000)
+        XCTAssertEqual(whole.lineGeometry.map(\.range), [NSRange(location: 0, length: 21)])
+        XCTAssertEqual(whole.host.links.map(\.target), ["https://telegram.org"])
+        XCTAssertEqual(whole.host.emojis.map(\.id), ["7"])
+        XCTAssertEqual(whole.offset(ofCharacter: 5)?.x, 50)
+        XCTAssertEqual(whole.characterIndex(at: CGPoint(x: 52, y: 5)), 5)
+        XCTAssertFalse(whole.truncated)
+        let limited = try layout(100, limit: 1)
+        XCTAssertTrue(limited.truncated && limited.lineGeometry.count == 1)
+        XCTAssertGreaterThan(try layout(100, mode: .textView).lineGeometry.count, 1)
+    }
 }
 #endif

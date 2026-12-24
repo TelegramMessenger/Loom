@@ -28,7 +28,7 @@ final class LoomTabIconInk {
     var ink: LoomTabInk?
     var changed: () -> Void = {}
     private var hidden: [Hidden] = []
-    private var observed: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    private var observed: [ObjectIdentifier: [NSKeyValueObservation]] = [:]
     private var masks: (key: Int, inside: MTLTexture, outside: MTLTexture)?
     private let owners = (CALayer(), CALayer())
 
@@ -64,7 +64,7 @@ final class LoomTabIconInk {
             let id = ObjectIdentifier(layer)
             seen.insert(id)
             if observed[id] == nil {
-                observed[id] = layer.observe(\.contents) { [weak self] _, _ in self?.changed() }
+                observed[id] = [layer.observe(\.contents) { [weak self] _, _ in self?.changed() }, layer.observe(\.sublayers) { [weak self] _, _ in self?.changed() }]
             }
             h.combine(id)
             h.combine(layer.isHidden)
@@ -119,7 +119,7 @@ final class LoomTabIconInk {
                     copy.position = frame.origin
                     shape.addSublayer(copy)
                 }
-                fill.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+                fill.backgroundColor = CGColorSpace(name: CGColorSpace.sRGB).flatMap { CGColor(colorSpace: $0, components: [1, 1, 1, 1]) } ?? CGColor(gray: 1, alpha: 1)
                 fill.mask = shape
                 if outside { path.addRect(area) }
                 path.addPath(outline)

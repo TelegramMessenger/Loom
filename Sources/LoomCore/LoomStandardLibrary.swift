@@ -901,12 +901,7 @@ public enum LoomStandardLibrary {
         }
         l.implement("text.find") { args in
             guard args.count == 2, case let .string(text) = args[0], case let .string(target) = args[1], !target.isEmpty,
-                  text.utf16.count <= 65_536, target.utf16.count <= 65_536 else { return .null }
-            #if os(Linux) || os(Windows)
-            guard let range = text.firstRange(of: target) else { return .null }
-            #else
-            guard let range = text.range(of: target) else { return .null }
-            #endif
+                  text.utf16.count <= 65_536, target.utf16.count <= 65_536, let range = LoomText.firstMatch(of: target, in: text) else { return .null }
             return .int(text.utf16.distance(from: text.utf16.startIndex, to: range.lowerBound))
         }
         l.implement("text.replacing") { args in

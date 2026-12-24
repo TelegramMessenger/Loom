@@ -89,47 +89,74 @@ enum LoomSoftwarePasses {
 
     static func convolve(_ bitmap: inout Bitmap, horizontal: Bool, kernel: [Float], extendsEdges: Bool) {
         guard kernel.count > 1 else { return }
-        let w = bitmap.width, h = bitmap.height
-        let reach = kernel.count / 2
-        let source = bitmap.pixels
-        var out = [Float](repeating: 0, count: source.count)
-        let lines = horizontal ? h : w
-        let length = horizontal ? w : h
-        let along = horizontal ? 4 : w * 4
-        let across = horizontal ? w * 4 : 4
-        for line in 0..<lines {
-            let base = line * across
-            for i in 0..<length {
-                var r: Float = 0, g: Float = 0, b: Float = 0, a: Float = 0
-                for k in 0..<kernel.count {
-                    var j = i + k - reach
-                    if j < 0 || j >= length {
-                        guard extendsEdges else { continue }
-                        j = max(0, min(length - 1, j))
-                    }
-                    let p = base + j * along
-                    let weight = kernel[k]
-                    r += source[p] * weight
-                    g += source[p + 1] * weight
-                    b += source[p + 2] * weight
-                    a += source[p + 3] * weight
-                }
-                let o = base + i * along
-                out[o] = r
-                out[o + 1] = g
-                out[o + 2] = b
-                out[o + 3] = a
-            }
+        let width = bitmap.width, height = bitmap.height
+        guard width > 0, height > 0 else { return }
+        let source = colors(bitmap.pixels, count: width * height)
+        let lines = horizontal ? height : width, across = horizontal ? width : 1
+        for line in stride(from: 0, to: lines, by: 4) {
+            let starts = SIMD4(line, min(line + 1, lines - 1), min(line + 2, lines - 1), min(line + 3, lines - 1)) &* across
+            convolve(source, starts, step: horizontal ? 1 : width, count: horizontal ? width : height, kernel, extendsEdges, into: &bitmap.pixels)
         }
-        bitmap.pixels = out
+    }
+
+    private static func colors(_ pixels: [Float], count: Int) -> [SIMD4<Float>] {
+        precondition(count <= pixels.count / 4)
+        var colors = [SIMD4<Float>](repeating: .zero, count: count)
+        for index in 0..<count {
+            let place = index &* 4
+            colors[index] = SIMD4(pixels[place], pixels[place &+ 1], pixels[place &+ 2], pixels[place &+ 3])
+        }
+        return colors
+    }
+
+    @inline(__always)
+    private static func convolve(_ source: [SIMD4<Float>], _ starts: SIMD4<Int>, step: Int, count: Int, _ kernel: [Float], _ extendsEdges: Bool,
+                                 into out: inout [Float]) {
+        let (first, second, third, fourth) = (starts.x, starts.y, starts.z, starts.w)
+        let reach = kernel.count / 2
+        for index in 0..<count {
+            var a = SIMD4<Float>.zero, b = a, c = a, d = a
+            @inline(__always) func add(_ range: Range<Int>, from place: Int, by step: Int) {
+                var offset = place * step
+                for tap in range {
+                    let weight = kernel[tap]
+                    a += source[first &+ offset] * weight
+                    b += source[second &+ offset] * weight
+                    c += source[third &+ offset] * weight
+                    d += source[fourth &+ offset] * weight
+                    offset &+= step
+                }
+            }
+            let low = min(kernel.count, max(0, reach - index)), high = max(low, min(kernel.count, count - index + reach))
+            if extendsEdges { add(0..<low, from: 0, by: 0) }
+            add(low..<high, from: index + low - reach, by: step)
+            if extendsEdges { for tap in high..<kernel.count { add(tap..<(tap + 1), from: count - 1, by: step) } }
+            put(d, fourth + index * step, &out)
+            put(c, third + index * step, &out)
+            put(b, second + index * step, &out)
+            put(a, first + index * step, &out)
+        }
+    }
+
+    @inline(__always)
+    private static func put(_ color: SIMD4<Float>, _ index: Int, _ out: inout [Float]) {
+        let place = index * 4
+        out[place] = color.x
+        out[place + 1] = color.y
+        out[place + 2] = color.z
+        out[place + 3] = color.w
     }
 
     static func toLinear(_ bitmap: inout Bitmap) {
+        let steps = linearSteps
         var i = 0
         while i < bitmap.pixels.count {
             let a = bitmap.pixels[i + 3]
             if a > 0 {
-                for c in 0..<3 { bitmap.pixels[i + c] = linear(min(1, bitmap.pixels[i + c] / a)) * a }
+                for c in 0..<3 {
+                    let value = min(1, bitmap.pixels[i + c] / a), step = Int((max(0, value) * 255).rounded())
+                    bitmap.pixels[i + c] = (Float(step) / 255 == value ? steps[step] : linear(value)) * a
+                }
             }
             i += 4
         }
@@ -145,6 +172,8 @@ enum LoomSoftwarePasses {
             i += 4
         }
     }
+
+    private static let linearSteps = (0...255).map { linear(Float($0) / 255) }
 
     static func linear(_ c: Float) -> Float {
         c <= 0.04045 ? c / 12.92 : Float(pow(Double((c + 0.055) / 1.055), 2.4))

@@ -912,10 +912,11 @@ enum LoomFormatters {
             (.year, .year), (.month, .month), (.weekOfMonth, .week), (.day, .day), (.hour, .hour), (.minute, .minute), (.second, .second),
         ]
         let largest = units.first { (elapsed.value(for: $0.component) ?? 0) != 0 } ?? (.second, .second)
+        let count = elapsed.value(for: largest.component) ?? 0
         let start = Date(timeIntervalSinceReferenceDate: 0)
         calendar.timeZone = LoomDate.utc
-        let whole = calendar.date(byAdding: largest.component, value: elapsed.value(for: largest.component) ?? 0, to: start) ?? start
-        return Date.AnchoredRelativeFormatStyle(anchor: whole, allowedFields: [largest.field], presentation: .numeric, unitsStyle: .wide, locale: locale, calendar: calendar).format(start)
+        let end = calendar.date(byAdding: largest.component, value: abs(count), to: start) ?? start
+        return Date.AnchoredRelativeFormatStyle(anchor: count < 0 ? start : end, allowedFields: [largest.field], presentation: .numeric, unitsStyle: .wide, locale: locale, calendar: calendar).format(count < 0 ? end : start)
     }
 
     static func formatFileSize(_ value: Double, locale: Locale) -> String? {

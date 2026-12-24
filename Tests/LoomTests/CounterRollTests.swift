@@ -33,6 +33,11 @@ final class CounterRollTests: XCTestCase {
         XCTAssertEqual(LoomCounterText.segments("5 й\0!", count: "й\0").map(\.text), ["5 ", "й", "\0", "!"])
     }
 
+    func testACountInsideACharacterLeavesThatCharacterWhole() {
+        XCTAssertEqual(LoomCounterText.segments("👨\u{200D}👩\u{200D}👧 👩", count: "👩").map(\.text), ["👨\u{200D}👩\u{200D}👧 ", "👩"])
+        XCTAssertEqual(LoomCounterText.segments("a\r\nb", count: "\n").map(\.text), ["a\r\nb"])
+    }
+
     func testFractionWithoutAnIntegerDigitRollsInNumericOrder() throws {
         for (low, high) in [(".9", "1"), (",9", "1"), (".9K", "1K"), ("−1", "−.9"), ("-1", "-,9"),
                             (".125", ".6"), ("-.9", "-.125"), (",125", ",6"), ("-,9", "-,125")] {
