@@ -57,13 +57,10 @@ struct AsciiBuffer3D {
 
     @inline(__always)
     static func sample(_ surface: RasterSurface3D, eye: F4, world: F4, normal: F4) -> SIMD4<UInt8> {
-        func byte(_ value: Float) -> UInt8 {
-            UInt8(((value > 0 ? min(value, 1) : 0) * 255).rounded(.toNearestOrEven))
-        }
         let offset = eye - world
         let distance = RasterLight3D.dot(offset, offset).squareRoot()
         let n = normal / max(RasterLight3D.dot(normal, normal), 1e-8).squareRoot()
         let facing = RasterLight3D.dot(n, F4(0.36, 0.8, 0.48, 0)) * 0.5 + 0.5
-        return SIMD4(byte(distance / (distance + 8)), surface.asciiStyle, surface.asciiSet, byte(facing))
+        return SIMD4(AsciiColor.byte(distance / (distance + 8)), surface.asciiStyle, surface.asciiSet, AsciiColor.byte(facing))
     }
 }

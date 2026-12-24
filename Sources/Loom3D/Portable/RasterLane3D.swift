@@ -200,7 +200,7 @@ final class RasterLane3D {
         }
     }
 
-    private static func coverCenter(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int, _ buffer: inout AsciiBuffer3D, _ start: Int) {
+    private static func coverCenter(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int, _ depth: inout [Float], _ owner: inout [UInt32], _ start: Int) {
         let low = Double(t.minX), high = Double(t.maxX) + 1
         let first = max(top, Int(t.minY)), end = min(bottom, Int(t.maxY) + 1)
         guard first < end else { return }
@@ -215,9 +215,9 @@ final class RasterLane3D {
             let row = (y - top) * width
             for x in from...to {
                 let i = row + Int(x), z = base + t.depth.y * (Float(x - t.minX) + 0.5)
-                if z < buffer.depth[start + i] {
-                    buffer.depth[start + i] = max(0, z)
-                    buffer.owner[i] = id
+                if z < depth[start + i] {
+                    depth[start + i] = max(0, z)
+                    owner[i] = id
                 }
             }
         }
@@ -411,29 +411,37 @@ final class RasterLane3D {
     }
 
     private static func drawAscii(_ frame: RasterFrame3D, first: Int, step: Int, _ buffer: inout AsciiBuffer3D, _ pixels: inout [UInt8]) {
-        var start = 0
+        var start = 0, owner: [UInt32] = [], info: [SIMD4<UInt8>] = []
+        swap(&owner, &buffer.owner)
+        swap(&info, &buffer.info)
         for band in stride(from: first, to: frame.bands.count, by: step) {
             let top = band * bandHeight, bottom = min(frame.height, top + bandHeight)
             let area = (bottom - top) * frame.width
-            for i in 0..<area {
-                buffer.depth[start + i] = 1
-                buffer.owner[i] = 0
-            }
+            for i in start..<start + area { buffer.depth[i] = 1 }
+            for i in 0..<area { owner[i] = 0 }
             for index in frame.bands[band] {
-                coverCenter(frame.triangles[Int(index)], index &+ 1, top: top, bottom: bottom, width: frame.width, &buffer, start)
+                coverCenter(frame.triangles[Int(index)], index &+ 1, top: top, bottom: bottom, width: frame.width, &buffer.depth, &owner, start)
             }
             var brush = Brush(clear: frame.clear)
             for y in top..<bottom {
                 let row = (y - top) * frame.width
                 for x in 0..<frame.width {
                     let i = start + row + x
-                    let color = brush.asciiColor(frame, buffer.owner[row + x], x: x, y: y, info: &buffer.info[i])
+                    let color = brush.asciiColor(frame, owner[row + x], x: x, y: y, info: &info[i])
                     put(color, &pixels, i * 4)
                 }
             }
-            frame.grass?.drawAscii(frame, top: top, bottom: bottom, start: start, buffer: &buffer, pixels: &pixels)
+            if let grass = frame.grass {
+                swap(&owner, &buffer.owner)
+                swap(&info, &buffer.info)
+                grass.drawAscii(frame, top: top, bottom: bottom, start: start, buffer: &buffer, pixels: &pixels)
+                swap(&owner, &buffer.owner)
+                swap(&info, &buffer.info)
+            }
             start += area
         }
+        swap(&owner, &buffer.owner)
+        swap(&info, &buffer.info)
     }
 
     private static func shade(_ frame: RasterFrame3D, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ pixels: inout [UInt8], _ start: Int) {
