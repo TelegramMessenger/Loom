@@ -257,35 +257,73 @@ extension GLTFPNG.Image {
         var pixels = [UInt8](repeating: 0, count: width * 4)
         var current = -1
         let scale = Double(maxDimension) / Double(max(width, height))
-        let columns = Self.shares(width, max(1, Int((Double(width) * scale).rounded())))
-        let rows = Self.shares(height, max(1, Int((Double(height) * scale).rounded())))
-        var result = Self(width: columns.count, height: rows.count, pixels: [])
-        result.pixels.reserveCapacity(columns.count * rows.count * 4)
-        var line = [SIMD4<Float>](repeating: .zero, count: columns.count)
+        let outWidth = max(1, Int((Double(width) * scale).rounded()))
+        let outHeight = max(1, Int((Double(height) * scale).rounded()))
+        let (colStarts, colSources, colWeights) = Self.flatShares(width, outWidth)
+        let rows = Self.shares(height, outHeight)
+        var output = [UInt8](repeating: 0, count: outWidth * outHeight * 4)
+        var line = [SIMD4<Float>](repeating: .zero, count: outWidth)
+        var outOffset = 0
         for row in rows {
-            for index in line.indices { line[index] = .zero }
-            for (y, height) in row {
+            for index in 0..<outWidth { line[index] = .zero }
+            for (y, hWeight) in row {
                 if current != y {
                     draw(y, &pixels, 0)
                     current = y
                 }
-                for (x, column) in columns.enumerated() {
-                    var sum = line[x]
-                    for (source, width) in column {
-                        let pixel = SIMD4(pixels[source * 4], pixels[source * 4 + 1], pixels[source * 4 + 2], pixels[source * 4 + 3])
-                        sum += SIMD4<Float>(pixel) * width * height
+                for x in 0..<outWidth {
+                    var rowSum = SIMD4<Float>.zero
+                    var k = colStarts[x]
+                    let end = colStarts[x &+ 1]
+                    while k < end {
+                        let source = colSources[k]
+                        let pixel = SIMD4<Float>(
+                            Float(pixels[source]),
+                            Float(pixels[source &+ 1]),
+                            Float(pixels[source &+ 2]),
+                            Float(pixels[source &+ 3])
+                        )
+                        rowSum += pixel * colWeights[k]
+                        k &+= 1
                     }
-                    line[x] = sum
+                    line[x] += rowSum * hWeight
                 }
             }
-            for sum in line {
-                for channel in 0..<4 {
-                    let whole = Int(sum[channel]), level = sum[channel] - Float(whole) >= 0.5 ? whole + 1 : whole
-                    result.pixels.append(UInt8(min(255, max(0, level))))
-                }
+            for x in 0..<outWidth {
+                let sum = line[x]
+                let w0 = Int(sum[0]), l0 = sum[0] - Float(w0) >= 0.5 ? w0 &+ 1 : w0
+                let w1 = Int(sum[1]), l1 = sum[1] - Float(w1) >= 0.5 ? w1 &+ 1 : w1
+                let w2 = Int(sum[2]), l2 = sum[2] - Float(w2) >= 0.5 ? w2 &+ 1 : w2
+                let w3 = Int(sum[3]), l3 = sum[3] - Float(w3) >= 0.5 ? w3 &+ 1 : w3
+                output[outOffset] = UInt8(min(255, max(0, l0)))
+                output[outOffset &+ 1] = UInt8(min(255, max(0, l1)))
+                output[outOffset &+ 2] = UInt8(min(255, max(0, l2)))
+                output[outOffset &+ 3] = UInt8(min(255, max(0, l3)))
+                outOffset &+= 4
             }
         }
-        return result
+        return Self(width: outWidth, height: outHeight, pixels: output)
+    }
+
+    private static func flatShares(_ source: Int, _ target: Int) -> ([Int], [Int], [Float]) {
+        let step = Double(source) / Double(target)
+        var starts = [Int](repeating: 0, count: target + 1)
+        var sources: [Int] = []
+        var weights: [Float] = []
+        sources.reserveCapacity(source + target)
+        weights.reserveCapacity(source + target)
+        for index in 0..<target {
+            starts[index] = sources.count
+            let from = Double(index) * step
+            let to = min(Double(source), Double(index + 1) * step)
+            let upper = max(Int(from) + 1, min(source, Int(to.rounded(.up))))
+            for place in Int(from)..<upper {
+                sources.append(place &* 4)
+                weights.append(Float((min(to, Double(place + 1)) - max(from, Double(place))) / step))
+            }
+        }
+        starts[target] = sources.count
+        return (starts, sources, weights)
     }
 
     private static func shares(_ source: Int, _ target: Int) -> [[(Int, Float)]] {
