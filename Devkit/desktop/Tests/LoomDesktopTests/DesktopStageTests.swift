@@ -591,6 +591,32 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(calls.last?.origin)
     }
 
+    func testCancellingAScrollCanCallTheReplacementDocument() throws {
+        let libraries = LoomLibraries([LoomLibrary(name: "draft", summary: "", functions: [
+            LoomFunction("save", [], kind: .action, access: .app, summary: "")
+        ])])
+        weak var origin: AnyObject?
+        libraries.implementAction("draft.save") { _, call in origin = call.origin }
+        let context = context(libraries)
+        let list = try LoomCompiler.compile("Scroll { Rect().frame(width: 40, height: 400) }.frame(width: 40, height: 40)")
+        let next = try LoomCompiler.compile("""
+        import draft
+        on go() { draft.save() emit("saved") }
+        Text("Draft")
+        """, libraries: libraries)
+        let view = LoomView(document: list, context: context, frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        try show(view)
+        var events: [String] = []
+        view.onEmit = { name, _ in events.append(name) }
+        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 100, animated: true) { [weak view] finished in
+            XCTAssertFalse(finished)
+            XCTAssertTrue(view?.handle("go") == true)
+        }
+        view.update(context: context, document: next)
+        XCTAssertIdentical(origin, view)
+        XCTAssertEqual(events, ["saved"])
+    }
+
     func testAHostedDocumentKeepsItsFrameClockThemeAndMenu() throws {
         let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
         libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [
