@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -26,6 +27,32 @@ final class DesktopStageTests: XCTestCase {
         override var enableBack: Bool { true }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); events.append("shown") }
         override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); events.append("hidden") }
+    }
+
+    private final class Pane: LoomHostView, PlacedPane {
+        var places: [String] = []
+        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
+        func unplace() { places.append("gone") }
+    }
+
+    func testAPaneFollowsItsPlaceInPixelsUntilItLeaves() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), box = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
+        let pane = Pane(frame: CGRect(x: 0, y: -10, width: 100, height: 80))
+        window.root.addSubview(box)
+        box.addSubview(pane)
+        var stage: DesktopStage? = try DesktopStage(window, title: "Panes")
+        func arrange() { stage?.arrange(in: CGSize(width: 200, height: 100), scale: 2, time: 0) }
+        arrange()
+        XCTAssertEqual(pane.places, ["20,20 200x160 in 20,40 200x100"])
+        box.isHidden = true
+        arrange()
+        arrange()
+        XCTAssertEqual(pane.places.count, 2)
+        XCTAssertEqual(pane.places.last, "gone")
+        box.isHidden = false
+        arrange()
+        stage = nil
+        XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
     }
 
     private static let bar = """
@@ -163,6 +190,207 @@ final class DesktopStageTests: XCTestCase {
         _ = stage.endScroll(.ended)
         settle()
         XCTAssertTrue(navigation.controller === root)
+    }
+
+    private func shown(_ key: String) -> [LoomRecord] {
+        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
+        return items.compactMap { item in
+            guard case let .record(record) = item, record[key] != .string("") else { return nil }
+            return record
+        }
+    }
+
+    private func show(_ view: LoomHostView) throws {
+        window = LoomViewWindow(size: size)
+        window.root.addSubview(view)
+        stage = try DesktopStage(window, title: "Loom")
+        stage.show()
+        settle()
+    }
+
+    func testALayerDrawsItsPictureInsideItsClip() throws {
+        let parent = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), child = SimpleLayer(frame: CGRect(x: 30, y: 10, width: 20, height: 20))
+        parent.masksToBounds = true
+        parent.addSublayer(child)
+        child.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 128, count: 16))
+        child.opacity = 0.5
+        let view = LoomLayerView(parent)
+        view.frame = CGRect(x: 100, y: 200, width: 40, height: 40)
+        try show(view)
+        let drawn = shown("picture")
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertEqual(drawn.first?["x"], .double(130))
+        XCTAssertEqual(drawn.first?["y"], .double(210))
+        XCTAssertEqual(drawn.first?["clipWidth"], .double(10))
+        XCTAssertEqual(drawn.first?["pictureWidth"], .double(20))
+        XCTAssertEqual(drawn.first?["opacity"], .double(0.5))
+        child.isHidden = true
+        draw()
+        XCTAssertTrue(shown("picture").isEmpty)
+    }
+
+    private final class Pictures: LoomImageSource {
+        var asked: [String] = []
+        var deliver: ((LoomPixelImage?, Bool) -> Void)?
+        func handles(_ name: String) -> Bool { name.hasPrefix("peer:") }
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+            asked.append("\(name) \(Int(size.width))")
+            deliver = update
+            return LoomImageRequest {}
+        }
+    }
+
+    func testAHostedDocumentGetsPicturesFromItsHostOnce() throws {
+        let pictures = Pictures()
+        let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), images: pictures, trust: .app)
+        try show(view)
+        let surface = try XCTUnwrap(view.surface as? Screen), size = CGSize(width: 20, height: 20)
+        XCTAssertNil(surface.images.host?("other", size))
+        XCTAssertNil(surface.images.host?("peer:1", size))
+        XCTAssertNil(surface.images.host?("peer:1", size))
+        XCTAssertEqual(pictures.asked, ["peer:1 20"])
+        pictures.deliver?(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255]), false)
+        XCTAssertNotNil(surface.images.host?("peer:1", size))
+        for _ in 0..<121 { stage.arrange(in: self.size, scale: 1, time: 0) }
+        XCTAssertNil(surface.images.host?("peer:1", size))
+        XCTAssertEqual(pictures.asked.count, 2)
+    }
+
+    func testAHostedDocumentKeepsTheLimitsOfItsHost() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        XCTAssertNil((view.surface as? Screen)?.effectBudget)
+        view.effectBudget = .plugin
+        XCTAssertEqual((view.surface as? Screen)?.effectBudget, .plugin)
+    }
+
+    func testAHostedDocumentLeavesThePointerToItsHost() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 100, width: 40, height: 40), trust: .app)
+        var points: [CGPoint] = [], wheels = 0
+        view.onHostPrimaryPointer = { event, point in
+            points.append(point)
+            return event.eventKind == .primaryDown
+        }
+        view.onHostScrollWheel = { _ in
+            wheels += 1
+            return true
+        }
+        try show(view)
+        XCTAssertTrue(stage.takesMouse(1, CGPoint(x: 110, y: 120), button: 0))
+        XCTAssertFalse(stage.takesMouse(2, CGPoint(x: 110, y: 120), button: 0))
+        XCTAssertFalse(stage.takesMouse(1, CGPoint(x: 10, y: 10), button: 0))
+        XCTAssertEqual(points, [CGPoint(x: 10, y: 20), CGPoint(x: 10, y: 20)])
+        XCTAssertTrue(stage.takesScroll(CGPoint(x: 110, y: 120), dx: 0, dy: 5))
+        XCTAssertEqual(wheels, 1)
+    }
+
+    func testAHostDecidesWhetherItsDocumentTakesKeys() throws {
+        let source = "state keys = 0\non key(name) { keys = keys + 1 }\nRect().frame(width: 40, height: 40)"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        try show(view)
+        let surface = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertTrue(surface.takes("enter", modifiers: 0))
+        view.routesKeys = false
+        draw()
+        XCTAssertFalse(surface.takes("enter", modifiers: 0))
+        XCTAssertEqual(view.runtime.value(of: "keys"), .int(1))
+        view.inputCaptureHint = "Press Esc"
+        view.showInputCaptureHint()
+        XCTAssertEqual(surface.inputCaptureHint, "Press Esc")
+        XCTAssertNotNil(surface.captureHintStart)
+    }
+
+    private func iconView(_ theme: LoomTheme, _ body: String) throws -> (view: LoomView, screen: Screen) {
+        Desktop.drawsFrames = true
+        var context = LoomUIContext(theme: theme, localize: { $0 })
+        context.libraries = .standard
+        let view = LoomView(document: try LoomCompiler.compile(body), context: context, frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        return (view, try XCTUnwrap(view.surface as? Screen))
+    }
+
+    func testAnIconOfTheThemeIsDrawnFromItsPixelsAndFollowsTheTheme() throws {
+        func theme(_ level: UInt8) -> LoomTheme {
+            var theme = LoomTheme.light
+            theme.imageScale = 2
+            theme.images = { name in
+                name == "icon.test" ? LoomPixelImage(width: 4, height: 6, bytesPerRow: 20, pixels: (0..<6).flatMap { _ in [UInt8](repeating: level, count: 16) + [1, 2, 3, 4] }) : nil
+            }
+            return theme
+        }
+        func pixels(_ screen: Screen) throws -> [UInt8] {
+            guard case let .bitmap(id, scale)? = screen.images.art("icon.test") else { throw Failure("the icon has no picture") }
+            XCTAssertEqual(scale, 2)
+            var bytes = [UInt8](repeating: 0, count: 4 * 6 * 4)
+            XCTAssertTrue(loom_image_copy(id, &bytes, bytes.count))
+            return bytes
+        }
+        let (view, screen) = try iconView(theme(255), "HStack { Image(\"icon.test\").id(\"icon\") }")
+        XCTAssertEqual(screen.images.size("icon.test"), CGSize(width: 2, height: 3))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 2, height: 3))
+        XCTAssertEqual(try pixels(screen), [UInt8](repeating: 255, count: 96))
+        XCTAssertFalse(screen.images.takesInk("icon.test"))
+        XCTAssertNil(screen.images.art("icon.other"))
+        view.theme = theme(128)
+        XCTAssertEqual(try pixels(screen), [UInt8](repeating: 128, count: 96))
+    }
+
+    func testAThemeImageGoesBeforeTheIconSetAndTheIconSetTakesInk() throws {
+        let vector = try LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path d=\"M2 2h20v20H2z\"/></svg>").vector
+        let icons = LoomIconSet(table: try LoomVectorTable(bytes: LoomVectorTable.encode([("both", vector), ("packed", vector)])))
+        var theme = LoomTheme.light
+        theme.icons = icons
+        theme.images = { $0 == "both" ? LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255]) : nil }
+        let images = try iconView(theme, "HStack { Image(\"packed\") }").screen.images
+        guard case .bitmap? = images.art("both"), case .vector? = images.art("packed") else { return XCTFail("the order is wrong") }
+        XCTAssertFalse(images.takesInk("both"))
+        XCTAssertTrue(images.takesInk("packed"))
+        XCTAssertEqual(images.size("packed"), CGSize(width: 24, height: 24))
+    }
+
+    func testAnIconTheAppTintsItselfIsRasterizedForTheTheme() throws {
+        let vector = try LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"2\" viewBox=\"0 0 4 2\"><path d=\"M0 0h2v2H0z\" fill=\"#ffffff\"/></svg>").vector
+        var theme = LoomTheme.light
+        theme.imageScale = 2
+        theme.images = { name in LoomImage(vector: vector)?.precomposed(LoomTheme.rgb(name == "red" ? 0xff0000 : 0x0000ff), scale: 2) }
+        let images = try iconView(theme, "HStack { Image(\"red\") Image(\"blue\") }").screen.images
+        for (name, ink) in [("red", [0, 0, 255, 255]), ("blue", [255, 0, 0, 255])] as [(String, [UInt8])] {
+            guard case let .bitmap(id, _)? = images.art(name) else { return XCTFail(name) }
+            XCTAssertEqual(images.size(name), CGSize(width: 4, height: 2))
+            var bytes = [UInt8](repeating: 9, count: 8 * 4 * 4)
+            XCTAssertTrue(loom_image_copy(id, &bytes, bytes.count))
+            let row = (0..<4).flatMap { _ in ink } + [UInt8](repeating: 0, count: 16)
+            XCTAssertEqual(bytes, (0..<4).flatMap { _ in row }, name)
+        }
+    }
+
+    func testASearchFieldGivesItsIconsTheSizeOfTheThemesPictures() throws {
+        func place(_ theme: LoomTheme) throws -> (icon: CGRect, clear: CGRect) {
+            let (view, screen) = try iconView(theme, "state query = \"a\"\nSearchField(\"Find\", text: $query).frame(width: 200, height: 30).id(\"search\")")
+            let e = try XCTUnwrap(view.element(id: "search")), search = try XCTUnwrap(FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts).search)
+            return (try XCTUnwrap(search.icon), try XCTUnwrap(search.clear(scale: 2)))
+        }
+        let glyphs = try place(.light)
+        var theme = LoomTheme.light
+        theme.imageScale = 2
+        theme.images = { name in
+            let side = name == "icon.searchField" ? 24 : name == "icon.searchClear" ? 20 : 0
+            return side == 0 ? nil : LoomPixelImage(width: side, height: side, bytesPerRow: side * 4, pixels: [UInt8](repeating: 255, count: side * side * 4))
+        }
+        let pictures = try place(theme)
+        XCTAssertEqual(glyphs.icon.size, CGSize(width: 20, height: 20))
+        XCTAssertEqual(glyphs.clear.size, CGSize(width: 16, height: 16))
+        XCTAssertEqual(pictures.icon.size, CGSize(width: 12, height: 12))
+        XCTAssertEqual(pictures.clear.size, CGSize(width: 10, height: 10))
+        XCTAssertEqual(pictures.icon.midY, glyphs.icon.midY)
+    }
+
+    func testAPageKeepsItsOwnNightThemeInTheWindow() throws {
+        var night = context(.standard)
+        night.theme = .dark
+        let page = Page("Night", try LoomCompiler.compile("VStack { Text(\"Hello\") }"), night)
+        try start(page)
+        let screen = try XCTUnwrap(page.document.surface as? Screen)
+        XCTAssertTrue(screen.painter.palette.isDark)
+        XCTAssertEqual(screen.painter.palette.ink(ColorRef(string: "background"), "text"), Ink(LoomColor.loomSRGB(red: 0x1c / 255, green: 0x1c / 255, blue: 0x1e / 255, alpha: 1)))
     }
 
     func testAViewWaitsForTheRendererBeforeItMeasuresText() throws {

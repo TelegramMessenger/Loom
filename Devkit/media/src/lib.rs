@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod frames;
+mod gif;
 mod process;
 mod sound;
 mod stickers;
@@ -11,10 +12,7 @@ pub use stickers::{STICKER_REST, loom_media_rest};
 
 use flate2::read::GzDecoder;
 use frames::Frames;
-use image::{
-    AnimationDecoder, ColorType, ImageDecoder, ImageFormat, ImageReader, Limits,
-    codecs::gif::GifDecoder, metadata::Orientation,
-};
+use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use safer_ffi::{prelude::*, slice};
 use std::{
     collections::HashMap,
@@ -134,7 +132,7 @@ impl Media {
         limits.max_alloc = Some(128 << 20);
         let format = image::guess_format(data).ok()?;
         match format {
-            ImageFormat::Gif => Self::gif(data, limits),
+            ImageFormat::Gif => gif::decode(data),
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
@@ -157,48 +155,6 @@ impl Media {
             }
             _ => None,
         }
-    }
-
-    fn gif(data: &[u8], limits: Limits) -> Option<Self> {
-        let mut gif = GifDecoder::new(Cursor::new(data)).ok()?;
-        gif.set_limits(limits).ok()?;
-        let (width, height) = gif.dimensions();
-        let size = Size::new(width, height)?;
-        let mut starts = Vec::new();
-        let mut frames = Frames::new(size);
-        let mut duration = 0;
-        for frame in gif.into_frames() {
-            if frames.full() {
-                return None;
-            }
-            let frame = match frame {
-                Ok(frame) => frame,
-                Err(image::ImageError::IoError(error))
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof && !starts.is_empty() =>
-                {
-                    break;
-                }
-                Err(image::ImageError::Decoding(error))
-                    if error.format_hint()
-                        == image::error::ImageFormatHint::Exact(ImageFormat::Gif)
-                        && std::error::Error::source(&error).is_some_and(|source| {
-                            source.to_string() == "Unexpected End of File"
-                        })
-                        && !starts.is_empty() =>
-                {
-                    break;
-                }
-                Err(_) => return None,
-            };
-            let (num, den) = frame.delay().numer_denom_ms();
-            starts.push(duration);
-            duration += (u64::from(num) * 1000 / u64::from(den)).max(10_000);
-            if duration > MAX_DURATION {
-                return None;
-            }
-            frames.push_premultiplied(frame.into_buffer().into_raw())?;
-        }
-        Self::animation(starts, duration, frames)
     }
 
     fn still(size: Size, premultiplied: Vec<u8>) -> Option<Self> {

@@ -14,6 +14,14 @@ final class FieldTexts {
     }
 
     private var kept: [Key: String] = [:]
+    private var searches: [SearchDraft] = []
+
+    struct SearchDraft {
+        weak var element: Element?
+        let row: Value?
+        var text: String
+        var binding = LoomSearchFieldBinding()
+    }
 
     static func key(_ e: Element) -> Key? {
         let s = e.style
@@ -30,7 +38,41 @@ final class FieldTexts {
         set { kept[key] = newValue }
     }
 
-    func text(_ e: Element) -> String { Self.key(e).flatMap { kept[$0] } ?? e.style.text }
+    private func source(_ e: Element) -> String { Self.key(e).flatMap { kept[$0] } ?? e.style.text }
+
+    func text(_ e: Element) -> String { search(e)?.text ?? source(e) }
+
+    func search(_ e: Element) -> SearchDraft? {
+        guard e.kind == .searchField, !Field.secret(e) else { return nil }
+        return searches.first { $0.element === e }
+    }
+
+    func keepSearch(_ field: Field, in runtime: LoomRuntime) {
+        guard let e = field.element, e.kind == .searchField, field.ownsInput, !Field.secret(e),
+              !field.edit.text.isEmpty || search(e) != nil, LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) else { return }
+        var draft = SearchDraft(element: e, row: LoomLazyAnchor.rowKey(above: e, in: runtime), text: field.edit.text)
+        _ = draft.binding.edited(field.synced)
+        forgetSearch(e)
+        searches.append(draft)
+    }
+
+    func forgetSearch(_ e: Element) { searches.removeAll { $0.element === e } }
+
+    func syncSearches(in runtime: LoomRuntime) -> [Element] {
+        var closed: [Element] = []
+        searches = searches.compactMap { held in
+            guard let e = held.element, !Field.secret(e), LoomFocusTraversal.isVisible(e, in: runtime, forTab: false),
+                  held.row == LoomLazyAnchor.rowKey(above: e, in: runtime) else { return nil }
+            guard e.style.binding != nil || Self.key(e) != nil else { return held }
+            var draft = held
+            let query = source(e), change = draft.binding.received(query, fieldText: draft.text, state: .focus, isResponder: false)
+            if change.replaces { draft.text = query }
+            guard change.closes else { return draft }
+            closed.append(e)
+            return nil
+        }
+        return closed
+    }
 }
 
 final class Field {
@@ -51,14 +93,18 @@ final class Field {
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
+    #if os(Linux) || os(Windows)
+    var spelling = FieldSpelling()
+    #endif
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element
         secretName = element.style.secretField
         self.texts = texts
         self.since = since
-        synced = KeyEntry.holds(element) ? "" : texts.text(element)
-        editor = LoomFieldEditor(text: synced, multiline: Self.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
+        let draft = texts.search(element)
+        synced = draft?.binding.text ?? (KeyEntry.holds(element) ? "" : texts.text(element))
+        editor = LoomFieldEditor(text: draft?.text ?? synced, multiline: Self.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
         editor.edit.allow = element.style.allow
     }
 
@@ -180,7 +226,7 @@ struct FieldLayout {
         let plain = CGRect(x: e.rightToLeft ? edge : inset, y: 0, width: max(0, e.frame.width - edge - inset), height: e.frame.height)
         mirrored = e.rightToLeft && !multiline && (e.kind == .searchField || e.kind == .tokenField || e.style.textAlign == .end)
         block = Field.block(e, type, width: plain.width, text: edit.text)
-        search = e.kind == .searchField ? SearchLayout(e, block: block, focused: field != nil, hasText: !edit.text.isEmpty) : nil
+        search = e.kind == .searchField ? SearchLayout(e, block: block, images: type.images, focused: field != nil || texts.search(e) != nil, hasText: !edit.text.isEmpty) : nil
         area = search?.area ?? (e.kind == .tokenField ? type.tokens(e).area(e) : plain)
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
         top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height) / 2

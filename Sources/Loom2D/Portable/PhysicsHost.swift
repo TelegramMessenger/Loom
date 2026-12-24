@@ -8,6 +8,9 @@ public protocol LoomPhysicsHost: LoomFrameDriver {
     var effectBudget: LoomEffectBudget? { get }
     var physicsSimulation: LoomPhysicsSimulation? { get }
     var pixelsPerPoint: CGFloat { get }
+    var physicsTheme: LoomTheme { get }
+    var usesPortableEffects: Bool { get }
+    func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters?
     func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint?
     func interactiveElement(at point: CGPoint) -> Element?
     func element(withId id: String) -> Element?
@@ -18,6 +21,9 @@ public protocol LoomPhysicsHost: LoomFrameDriver {
 
 extension LoomPhysicsHost {
     public var pixelsPerPoint: CGFloat { 2 }
+    public var physicsTheme: LoomTheme { .light }
+    public var usesPortableEffects: Bool { false }
+    public func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? { nil }
     public func physicsPictureChanged() {}
 }
 
@@ -26,7 +32,12 @@ public enum Loom2D {
     public static let maxTicksPerSecond: [LoomTrust: Double] = [.untrusted: 15, .user: 30, .app: 60]
     public static let minReadBackMs: [LoomTrust: Double] = [.untrusted: 100, .user: 16, .app: 0]
     public static let maxJointsPerWorld: [LoomTrust: Int] = [.untrusted: 100, .user: 1000, .app: 4000]
+    public static let maxParticles: [LoomTrust: Int] = [.untrusted: 300, .user: 2000, .app: 6000]
     private static var registered = false
+
+    public static func particleLimit(trust: LoomTrust, budget: LoomEffectBudget?) -> Int {
+        min(maxParticles[trust] ?? 300, budget?.particles ?? .max)
+    }
 
     public static func registerFunctions() {
         guard !registered else { return }

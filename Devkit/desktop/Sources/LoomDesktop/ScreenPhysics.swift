@@ -13,8 +13,58 @@ struct BodySyncStamp: Equatable {
 }
 
 extension Screen: LoomPhysicsHost {
-    var effectBudget: LoomEffectBudget? { nil }
+    var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }
     var pixelsPerPoint: CGFloat { scale }
+    var usesPortableEffects: Bool { true }
+    var physicsTheme: LoomTheme { painter.palette.loomTheme }
+
+    func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? {
+        let key = ObjectIdentifier(element)
+        guard let letters = DesktopPhysicsLetters(element: element, type: type, onEnd: { [weak self] in
+            self?.physicsLetterSets.removeValue(forKey: key)
+        }) else { return nil }
+        physicsLetterSets[key] = WeakPhysicsLetters(value: letters)
+        return letters
+    }
+
+    func activePhysicsLetters(for element: Element) -> DesktopPhysicsLetters? {
+        let key = ObjectIdentifier(element)
+        guard let letters = physicsLetterSets[key]?.value, letters.isActive else {
+            physicsLetterSets.removeValue(forKey: key)
+            return nil
+        }
+        return letters
+    }
+
+    func paintConfetti(in container: Element, _ canvas: Canvas) {
+        guard container.style.physics != .null, let samples = physicsSimulation?.particleSamples(in: container), !samples.isEmpty else { return }
+        for sample in samples {
+            let ink = Ink(rgb: sample.rgb, Double(sample.alpha))
+            let px = Double(sample.px), py = Double(sample.py)
+            let axx = Double(sample.axx), axy = Double(sample.axy)
+            let ayx = Double(sample.ayx), ayy = Double(sample.ayy)
+            let polygon: [CGPoint]
+            if sample.shape == 1 {
+                polygon = (0..<12).map { step in
+                    let angle = 2 * Double.pi * Double(step) / 12
+                    let u = cos(angle), v = sin(angle)
+                    return CGPoint(x: px + u * axx + v * ayx, y: py + u * axy + v * ayy)
+                }
+            } else {
+                polygon = [
+                    CGPoint(x: px - axx - ayx, y: py - axy - ayy),
+                    CGPoint(x: px + axx - ayx, y: py + axy - ayy),
+                    CGPoint(x: px + axx + ayx, y: py + axy + ayy),
+                    CGPoint(x: px - axx + ayx, y: py - axy + ayy),
+                ]
+            }
+            canvas.fill(polygon, ink)
+        }
+    }
+
+    func paintPhysicsLetters(_ element: Element, _ placed: Typesetter.Placed, _ canvas: Canvas, _ visible: Area) -> Bool {
+        activePhysicsLetters(for: element)?.draw(placed, canvas, visible) == true
+    }
 
     func makePhysics() -> LoomPhysicsSimulation? {
         guard LoomPhysicsSimulation.applies(to: document) else { return nil }
@@ -39,6 +89,14 @@ extension Screen: LoomPhysicsHost {
     func releaseBody(at p: CGPoint) -> Bool { physicsSimulation?.pointerUp(at: p) == true }
 
     func cancelBody() { physicsSimulation?.pointerCancelled() }
+}
+
+private extension Palette {
+    var loomTheme: LoomTheme {
+        LoomTheme(colors: colors.mapValues {
+            LoomColor.loomSRGB(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: CGFloat($0.a))
+        }, isDark: isDark)
+    }
 }
 
 extension LoomPhysicsSimulation: ElementBodies {

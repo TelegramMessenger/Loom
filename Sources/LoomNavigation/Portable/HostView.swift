@@ -5,7 +5,7 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public enum LoomHostMotion {
-    static let timeline = LoomAnimationTimeline()
+    package static let timeline = LoomAnimationTimeline()
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
     public static var isRunning: Bool { timeline.hasAnimations }
@@ -86,7 +86,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var childHosts: [LoomHost] { subviews }
     package var frameWindow: LoomHostWindow? { window }
 
-    package var isHiddenOrHasHiddenAncestor: Bool {
+    public var isHiddenOrHasHiddenAncestor: Bool {
         sequence(first: self) { $0.superview }.contains { $0.isHidden }
     }
 
@@ -117,6 +117,9 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     open func layout() {}
+    open var isFlipped: Bool { true }
+    public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
+    public func setFrameSize(_ size: CGSize) { frame.size = size }
     open func viewWillMove(toWindow window: LoomViewWindow?) {}
     open func viewDidMoveToWindow() {}
 
@@ -289,7 +292,10 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     @discardableResult
     open func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool {
         guard focusTarget !== target else { return true }
+        let left = focusTarget
         focusTarget = target
+        (left as? LoomFocusObserver)?.focusChanged(false)
+        if focusTarget === target { (target as? LoomFocusObserver)?.focusChanged(true) }
         onFocusChange?(target)
         return true
     }

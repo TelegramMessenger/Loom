@@ -58,6 +58,7 @@ struct GLTFDocument {
     var textureForImage: [TextureKey: Int32] = [:]
     private var baseColorUV: [Int: GLTFTextureCoordinates] = [:]
     private var metalRoughAverages: [Int: (Float, Float)] = [:]
+    private var unreadableMetalRough: Set<Int> = []
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
@@ -332,6 +333,22 @@ struct GLTFDocument {
         return GLTFMath.translation(global[joint].columns.3) * transform
     }
 
+    private func readDraco(_ p: JObject, attributes: JObject, positions: Int, indices: Int?, mode: Int, what: String) throws {
+        let name = "KHR_draco_mesh_compression"
+        guard let raw = J.object(p["extensions"])?[name] else { return }
+        guard J.requires(json, [name]) || !store.hasData(positions) else { return }
+        guard let compressed = J.object(raw), let ids = J.object(compressed["attributes"]), let indices else { throw GLTFError.malformed("\(what) \(name) is invalid") }
+        guard mode == 4 else { throw GLTFError.unsupported("\(what) \(name) triangle strips are not supported") }
+        let view = try J.requiredIndex(compressed, "bufferView", below: store.views.count, what: "\(what) \(name)")
+        let list = try ids.map { key, value in
+            guard let id = J.index(value), let accessor = try J.optionalIndex(attributes, key, below: store.accessors.count, what: what) else {
+                throw GLTFError.malformed("\(what) \(name) attribute \(key.prefix(32)) is invalid")
+            }
+            return (id: id, accessor: accessor)
+        }
+        try store.readDraco(view: view, indices: indices, attributes: list, what: what)
+    }
+
     private mutating func primitive(_ p: JObject, node: Int, meshIndex: Int, what: String, copies: Int) throws -> ModelPreviewPayload.Mesh? {
         let mode = p["mode"] == nil ? 4 : try J.index(p["mode"]).orThrow("\(what) mode")
         guard mode <= 6 else { throw GLTFError.malformed("\(what) mode is invalid") }
@@ -347,6 +364,7 @@ struct GLTFDocument {
         guard triangles <= (limits.maxTriangles - triangleTotal) / copies else { throw GLTFError.limitExceeded("more than \(limits.maxTriangles) triangles") }
         vertexTotal += vc * copies
         triangleTotal += triangles * copies
+        try readDraco(p, attributes: attributes, positions: posIndex, indices: indexAccessor, mode: mode, what: what)
         var positions = try store.floats(posIndex, [.vec3], what: "\(what) POSITION")
         var normals: [Float] = []
         if let ni = try J.optionalIndex(attributes, "NORMAL", below: accessorCount, what: what) {
@@ -544,8 +562,8 @@ struct GLTFDocument {
     private func imageIndex(forTexture ti: Int) -> Int? {
         let t = texturesJSON[ti]
         if let s = J.index(t["source"]), s < imagesJSON.count { return s }
-        if let ext = J.object(t["extensions"]), let webp = J.object(ext["EXT_texture_webp"]), let s = J.index(webp["source"]), s < imagesJSON.count { return s }
-        return nil
+        let extensions = J.object(t["extensions"])
+        return ["EXT_texture_webp", "KHR_texture_basisu"].lazy.compactMap { J.index(J.object(extensions?[$0])?["source"]) }.first { $0 < imagesJSON.count }
     }
 
     private func imageData(_ ii: Int) throws -> Data? {
@@ -588,8 +606,12 @@ struct GLTFDocument {
     private mutating func averageMetalRough(_ ti: Int) throws -> (Float, Float)? {
         guard let ii = imageIndex(forTexture: ti) else { return nil }
         if let cached = metalRoughAverages[ii] { return cached }
+        guard !unreadableMetalRough.contains(ii) else { return nil }
         guard let data = try imageData(ii),
-              let small = GLTFImages.rgba(data, maxDimension: 32, maxSourcePixels: options.maxSourceImagePixels, keepsAlpha: false) else { return nil }
+              let small = GLTFImages.rgba(data, maxDimension: 32, maxSourcePixels: options.maxSourceImagePixels, keepsAlpha: false) else {
+            unreadableMetalRough.insert(ii)
+            return nil
+        }
         var g: Float = 0, b: Float = 0
         guard (1...32).contains(small.width), (1...32).contains(small.height) else { return nil }
         let pixels = small.width * small.height

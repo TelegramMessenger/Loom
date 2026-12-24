@@ -23,7 +23,7 @@ extension LoomTheme {
         return CGColor(colorSpace: space, components: ColorRef.mixedHSBComponents(from, to, fraction).map { CGFloat($0) })
     }
 
-    static func srgbComponents(_ c: CGColor) -> [Double]? {
+    public static func srgbComponents(_ c: CGColor) -> [Double]? {
         guard let converted = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil),
               let parts = converted.components, parts.count == 4 else { return nil }
         return parts.map { Double($0) }
