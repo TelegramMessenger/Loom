@@ -140,7 +140,7 @@ public class LoomReadingDirectoryHost: LoomReadingHost {
             let file = url.standardizedFileURL.resolvingSymlinksInPath()
             return (resolver.baselineModules(for: screenID, bundledURL: file), file.path)
         }
-        let sourceID = screenID.map { overrides.appendingPathComponent($0 + ".loom").standardizedFileURL.resolvingSymlinksInPath().path }
+        let sourceID = screenID.map { overrides.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent($0 + ".loom").path }
         return (resolver.overrideModuleResolver(for: screenID), sourceID)
     }
 

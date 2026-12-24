@@ -567,9 +567,10 @@ public struct LoomPortableCommandLine {
                 return Result(exitCode: 2, stderr: usage(command: command, preludeFlags: preludeFlags))
             }
             let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
-            let previous = LoomHostProfile.current
-            LoomHostProfile.current = env.profile
-            defer { LoomHostProfile.current = previous }
+            let previous = (LoomHostProfile.current, LoomCompilation.compile, LoomCompilation.compileWithModules)
+            defer { (LoomHostProfile.current, LoomCompilation.compile, LoomCompilation.compileWithModules) = previous }
+            LoomHostProfile.current = try applyProfileOptions(args: arguments, base: host, preludeFlags: preludeFlags, currentDirectory: currentDirectory).profile
+            LoomHostProfile.current.contractNames = env.profile.contractNames
             guard let name = parsed.positionals.first else {
                 return Result(exitCode: 0, stdout: LoomReadingTools.schemas + "\n")
             }

@@ -2,6 +2,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomTools
+import LoomUI
 import XCTest
 
 final class PortableAgentToolsTests: XCTestCase {
@@ -224,6 +225,9 @@ final class PortableAgentToolsTests: XCTestCase {
             XCTAssertEqual(try failure("loom_read_screen", try json(["id": id]), in: repo), "unknown screen \(id); see loom_list_screens")
             XCTAssertEqual(try failure("loom_check", try json(["id": id, "source": "Text(\"a\")"]), in: repo), "no screen \(id)")
         }
+        let broken = try tool("loom_check", try json(["id": "../secret", "source": "Text("]), in: repo)
+        XCTAssertNotNil(broken["errors"])
+        XCTAssertNil(broken["diff"])
     }
 
     func testModulesCannotLeaveTheFolder() throws {
@@ -257,5 +261,46 @@ final class PortableAgentToolsTests: XCTestCase {
         try write(screenPath("shop.large"), "Text(\"" + String(repeating: "a", count: 1 << 20) + "\")\n", in: repo)
         XCTAssertEqual(try failure("loom_read_screen", "{\"id\": \"shop.large\"}", in: repo), "no screen shop.large")
         #endif
+    }
+
+    func testScreensImportModulesFromALinkedOverridesFolder() throws {
+        #if os(Windows)
+        throw XCTSkip("Creating symbolic links needs a privilege on Windows")
+        #else
+        let repo = try makeRepository()
+        let folder = try makeDirectory()
+        try write("shop.parts.loom", "component Part() { Text(\"part\") }\n", in: folder)
+        try FileManager.default.removeItem(at: repo.appendingPathComponent("overrides"))
+        try FileManager.default.createSymbolicLink(at: repo.appendingPathComponent("overrides"), withDestinationURL: folder)
+        let source = "import \"./shop.parts.loom\"\nstate count = 1\nPart()\n"
+        let checked = try tool("loom_check", try json(["id": "shop.home", "source": source]), in: repo)
+        XCTAssertNil(checked["errors"], "\(checked)")
+        XCTAssertNotNil(checked["nodes"])
+        #endif
+    }
+
+    func testDocsSearchFindsLibrariesFromTheCommandLine() throws {
+        let repo = try makeRepository()
+        let manifest = """
+        {"name": "parcel", "summary": "Parcel tracking", "functions": [
+          {"name": "parcel.track", "parameters": ["code"], "optional": 0, "kind": "action", "access": "public", "summary": "Follows a zeppelin shipment."}
+        ]}
+        """
+        try write("parcel.json", manifest, in: repo)
+        LoomDocs.repositoryRoot = nil
+        defer { LoomDocs.repositoryRoot = nil }
+        let result = run(["tool", "loom_docs", "{\"topic\": \"search zeppelin shipment\"}", "--library", "parcel.json"], in: repo)
+        XCTAssertEqual(result.exitCode, 0, result.stderr)
+        XCTAssertTrue(result.stdout.contains("parcel.track"), result.stdout)
+    }
+
+    func testToolsRestoreTheCompilerOfTheProcess() throws {
+        let previous = (LoomCompilation.compile, LoomCompilation.compileWithModules)
+        defer { (LoomCompilation.compile, LoomCompilation.compileWithModules) = previous }
+        LoomCompilation.compile = { _, _, _, _ in throw LoomCompilation.Failure(message: "previous compiler") }
+        LoomCompilation.compileWithModules = nil
+        XCTAssertNotNil(try tool("loom_check", "{\"source\": \"Text(\\\"a\\\")\"}", in: makeRepository())["nodes"])
+        XCTAssertNil(LoomCompilation.compileWithModules)
+        XCTAssertThrowsError(try LoomCompilation.compile("", nil, nil, .app)) { XCTAssertEqual("\($0)", "previous compiler") }
     }
 }
