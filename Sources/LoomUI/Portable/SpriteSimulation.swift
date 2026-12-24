@@ -14,6 +14,7 @@ public final class LoomSpriteSimulation {
     private typealias Vector = SIMD2<Double>
 
     private struct Particle {
+        let number: Int
         let born: Double
         let lifetime: Double
         var position: Vector
@@ -22,10 +23,12 @@ public final class LoomSpriteSimulation {
         let scale: Double
         let alpha: Double
         var steps = 0
+        var partial = 0.0
 
         init(_ emission: SpriteEmission, seed: UInt64, number: Int, at born: Double, center: Vector) {
             var random = GPUIParticleRandom(seed ^ UInt64(number) &* 0xD1B5_4A32_D192_ED03)
             func offset(_ range: CGFloat) -> Double { Double((random.unit() - 0.5) * range) }
+            self.number = number
             self.born = born
             lifetime = min(600, emission.lifetime + offset(emission.lifetimeRange))
             position = center + Vector(offset(emission.spread.width), offset(emission.spread.height))
@@ -36,7 +39,7 @@ public final class LoomSpriteSimulation {
             alpha = min(1, max(0, 1 + offset(emission.alphaRange)))
         }
 
-        mutating func point(at age: Double, acceleration: Vector, center: Vector, field: LoomSpriteFieldPlan?) -> Vector {
+        mutating func point(at age: Double, acceleration: Vector, center: Vector, moved: Bool, field: LoomSpriteFieldPlan?) -> Vector {
             guard let field, field.strength.isFinite, field.strength != 0 else {
                 return position + velocity * age + acceleration * (age * age / 2)
             }
@@ -53,14 +56,24 @@ public final class LoomSpriteSimulation {
                 let dt = max(1.0 / 60, lifetime / 240)
                 let target = min(240, Int(age / dt))
                 while steps < target {
-                    let force = acceleration + field.force(position - center, at: born + Double(steps) * dt)
-                    position += velocity * dt + force * (dt * dt / 2)
-                    velocity += force * dt
+                    let force = acceleration + field.force(position - center, at: born + Double(steps) * dt + partial)
+                    let duration = max(0, dt - partial)
+                    position += velocity * duration + force * (duration * duration / 2)
+                    velocity += force * duration
+                    partial = 0
                     steps += 1
                 }
-                let elapsed = Double(steps) * dt, remaining = age - elapsed
-                let force = acceleration + field.force(position - center, at: born + elapsed)
-                return position + velocity * remaining + force * (remaining * remaining / 2)
+                let elapsed = Double(steps) * dt
+                let remaining = max(0, age - elapsed - partial)
+                guard remaining > 0 else { return position }
+                let force = acceleration + field.force(position - center, at: born + elapsed + partial)
+                let point = position + velocity * remaining + force * (remaining * remaining / 2)
+                if moved {
+                    position = point
+                    velocity += force * remaining
+                    partial = age - elapsed
+                }
+                return point
             }
         }
     }
@@ -80,8 +93,6 @@ public final class LoomSpriteSimulation {
     private let rate: Double
     private var live: [Particle] = []
     private var center: Vector?
-    private var previousCenter = Vector.zero
-    private var sampledAt: Double?
     private var emitted = 0
     private var playback = LoomSpritePlayback()
     private var stopped: Double?
@@ -118,16 +129,13 @@ public final class LoomSpriteSimulation {
         guard now.isFinite, now >= 0, rate > 0, emission.lifetime > 0, self.size > 0 else { return false }
         let place = SpriteParticles(options, image: "", foreground: nil).place
         let origin = Vector(place.x * size.width, place.y * size.height)
-        if sampledAt != now {
-            sampledAt = now
-            previousCenter = center ?? origin
-        }
+        let previous = center ?? origin
         center = origin
-        advance(options, at: now, center: origin)
+        advance(options, at: now, previous: previous, center: origin)
         let acceleration = SIMD2<Double>(emission.acceleration.x, -emission.acceleration.y)
         for i in live.indices {
             let age = max(0, now - live[i].born)
-            let p = live[i].point(at: age, acceleration: acceleration, center: previousCenter, field: field)
+            let p = live[i].point(at: age, acceleration: acceleration, center: previous, moved: previous != origin, field: field)
             let progress = age / live[i].lifetime
             let scale = scales?.sample(progress) ?? (live[i].scale + emission.scaleSpeed * age)
             let alpha = alphas?.sample(progress) ?? (live[i].alpha + emission.alphaSpeed * age)
@@ -138,8 +146,7 @@ public final class LoomSpriteSimulation {
         return !live.isEmpty || stopped == nil && (count == 0 || emitted < count)
     }
 
-    private func advance(_ options: Value, at now: Double, center: Vector) {
-        live.removeAll { now - $0.born >= $0.lifetime }
+    private func advance(_ options: Value, at now: Double, previous: Vector, center: Vector) {
         if let change = playback.update(options, particleCount: count, archived: false) {
             if change.birthRate == 0 {
                 stopped = now
@@ -155,14 +162,19 @@ public final class LoomSpriteSimulation {
         }
         let births = max(0, (stopped ?? now) - offset) * rate
         let total = stopped == nil ? births.rounded(.down) + 1 : births.rounded(.up)
-        guard let end = Int(exactly: count > 0 ? min(total, Double(count)) : total) else { return }
-        emitted = max(emitted, end - limit)
+        guard let end = Int(exactly: count > 0 ? min(total, Double(count)) : total) else {
+            live.removeAll()
+            return
+        }
+        let first = max(0, end - limit)
+        live.removeAll { $0.number < first || now >= $0.born + $0.lifetime }
+        emitted = max(emitted, first)
         while emitted < end {
             let born = offset + Double(emitted) / rate
-            let origin = born < now ? previousCenter : center
+            let origin = born < now ? previous : center
             let particle = Particle(emission, seed: seed, number: emitted, at: born, center: origin)
             emitted += 1
-            if live.count < limit, particle.lifetime > 0, now - particle.born < particle.lifetime { live.append(particle) }
+            if live.count < limit, particle.lifetime > 0, now < particle.born + particle.lifetime { live.append(particle) }
         }
     }
 }

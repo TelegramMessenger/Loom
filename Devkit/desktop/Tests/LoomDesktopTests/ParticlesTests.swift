@@ -407,5 +407,43 @@ final class ParticlesTests: XCTestCase {
         let first = try XCTUnwrap(step(scene, 0.125).sparks.first)
         XCTAssertEqual(try step(scene, 0.125).sparks, [first])
     }
+
+    func testMovingAFieldPreservesTheElapsedFractionOfALongStep() throws {
+        let scene = try open(source: """
+        state px = 0.5
+        on move() { px = 0.8 }
+        ZStack {
+            Particles(engine: "spritekit", x: px, velocity: 0, count: 1, lifetime: 600, field: "vortex", strength: 8)
+                .frame(width: 100, height: 100)
+        }
+        """)
+        XCTAssertTrue(scene.send("move"))
+        XCTAssertEqual(try step(scene, 1).sparks.first?.y, 50)
+        let next = try XCTUnwrap(step(scene, 1.0001).sparks.first)
+        XCTAssertEqual(next.y, 50.000000392, accuracy: 1e-10)
+        XCTAssertEqual(try XCTUnwrap(step(scene, 1.1).sparks.first).y, 50.392, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(step(scene, 2.5).sparks.first).y, 138.2, accuracy: 1e-9)
+    }
+
+    func testFullSpriteEmittersKeepTheSameBirthsWhenWalkingAndJumping() throws {
+        let palette = try Palette(file: nil, name: "Day")
+        for limit in [300, 1500] {
+            let e = try element(open("engine: \"spritekit\", birthRate: \(limit), lifetime: 1, velocity: 20, direction: 0"))
+            let walked = Particles()
+            for frame in 0...180 {
+                let time = Double(frame) / 60
+                XCTAssertTrue(walked.update(e, palette, time, in: size, limit: limit))
+                guard frame >= 60 else { continue }
+                let jumped = Particles()
+                XCTAssertTrue(jumped.update(e, palette, 0, in: size, limit: limit))
+                XCTAssertTrue(jumped.update(e, palette, time, in: size, limit: limit))
+                XCTAssertTrue(walked.sparks == jumped.sparks, "limit \(limit), frame \(frame)")
+                if frame == 61 {
+                    XCTAssertEqual(walked.sparks.count, limit)
+                    XCTAssertEqual(walked.sparks.last?.x, 50)
+                }
+            }
+        }
+    }
     #endif
 }
