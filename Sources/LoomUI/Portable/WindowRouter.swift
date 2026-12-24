@@ -14,17 +14,22 @@ public final class LoomWindowRouter {
         static func runsBefore(_ a: Self, _ b: Self) -> Bool { a.priority == b.priority ? a.order > b.order : a.priority > b.priority }
     }
 
+    private struct Swipe {
+        weak var owner: LoomHostView?
+        let update: (LoomInputEvent?) -> Void
+        var isEnding = false
+    }
+
     private static let keypadEnter: UInt16 = 76
     private weak var window: LoomViewWindow?
     private var keys: [UInt16: [Handler<(LoomInputEvent) -> KeyHandlerResult>]] = [:]
     private var scrolls: [Handler<(LoomInputEvent) -> Bool>] = []
     private var responders: [Handler<() -> LoomFocusTarget?>] = []
     private var order = 0
-    private weak var swipeOwner: LoomHostView?
-    private var swipe: ((LoomInputEvent?) -> Void)?
+    private var swipe: Swipe?
     public var blocksSwipe: ((LoomViewWindow) -> Bool)?
     public private(set) var isSwipeBlocked = false
-    public var isSwiping: Bool { swipe != nil && swipeOwner != nil }
+    public var isSwiping: Bool { swipe?.owner != nil }
 
     fileprivate init(_ window: LoomViewWindow) { self.window = window }
 
@@ -54,17 +59,17 @@ public final class LoomWindowRouter {
         for code in keys.keys { removeKey(code, owner) }
         scrolls.removeAll { $0.owner == nil || $0.owner === owner }
         removeResponder(owner)
+        if swipe?.owner === owner, swipe?.isEnding == false { abortSwipe() }
     }
 
     func track(_ owner: LoomHostView, _ update: @escaping (LoomInputEvent?) -> Void) {
-        swipeOwner = owner
-        swipe = update
+        swipe = Swipe(owner: owner, update: update)
     }
 
     public func abortSwipe() {
         let previous = swipe
         swipe = nil
-        previous?(nil)
+        previous?.update(nil)
     }
 
     public func applyResponder() {
@@ -113,8 +118,10 @@ public final class LoomWindowRouter {
             if handler.action(event) { return true }
         }
         guard isSwiping, !began else { return isSwiping }
-        swipe?(event)
-        if event.eventPhase == .ended || event.eventPhase == .cancelled { swipe = nil }
+        let ending = event.eventPhase == .ended || event.eventPhase == .cancelled
+        if ending { swipe?.isEnding = true }
+        swipe?.update(event)
+        if ending, swipe?.isEnding == true { swipe = nil }
         return true
     }
 }
