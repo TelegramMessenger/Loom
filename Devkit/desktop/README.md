@@ -268,6 +268,10 @@ A still picture from a file is kept at the size it is shown at, not at the size 
 
 `holdsFirst()` keeps a copy of the first picture the host's picture source returns for a name, so the host can close that picture or reuse it. It doesn't apply to pictures the host paints itself in `Screen.draw`.
 
+## Symbols
+
+On Linux and Windows `Image("star.fill")`, `.symbol(size:weight:)` and `symbolAvailable` know the names listed in [names.tsv](../gpui/symbols/names.tsv): 249 names drawn from [Phosphor Icons](../gpui/symbols/README.md) (MIT), not from Apple's SF Symbols. The weight picks a light, regular or bold drawing; names ending in `.fill` use the solid icon and grow heavier by a stroke. A name that is not in the list draws nothing, `symbolAvailable` is false and `fallback:` is used. A theme image, `--icons` or `--media` picture of the same name still comes first. Mirrored arrows in a right-to-left interface are asked for with `flipsForRightToLeft()`, as on macOS.
+
 ## Effects and flights
 
 `effects.play` and `effects.fly` draw a picture above the document, by the rules in [overlays](../../Sources/LoomCompiler/Docs/overlays.md#one-shot-effects-and-flights). The name is looked up like the name of an `Image`: in `--media`, then in `--icons`. An animated picture starts at its first frame and `effects.play` ends with its last one. A name without a picture draws nothing, and `then:` still runs.
