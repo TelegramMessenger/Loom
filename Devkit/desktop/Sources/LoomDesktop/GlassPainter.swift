@@ -15,7 +15,11 @@ extension Painter {
 
     func glassFill(_ e: Element, _ look: GlassLook, _ c: Canvas, _ resting: Affine, _ bounds: CGRect, _ radii: Radii, _ shown: Moving?, _ ink: Ink?, gradient: Gradient?) -> (() -> Void)? {
         c.fill(bounds, radii, ink, gradient: gradient)
-        return single(e, look, c, resting, bounds, corner: shown?.radii.tl) { surface(e.style.backdrop, c, bounds, radii) }
+        return single(e, look, c, resting, bounds, corner: shown?.radii.tl) {
+            guard e.style.backdrop == .null else { return surface(e.style.backdrop, c, bounds, radii) }
+            let plate = Self.glassRect(e, bounds)
+            c.fill(plate, Radii(Double(plate.height) / 2), palette.ink(.token("surface"), "surface"))
+        }
     }
 
     func flatOutline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame?) {
@@ -34,6 +38,10 @@ extension Painter {
 
     static func follows(_ t: Affine, _ factor: Double) -> Bool {
         abs(t.a - factor) < 1e-6 && abs(t.d - factor) < 1e-6 && abs(t.b) < 1e-6 && abs(t.c) < 1e-6
+    }
+
+    static func glassRect(_ e: Element, _ bounds: CGRect) -> CGRect {
+        e.kind == .segments ? inner(bounds, e.style.padding) : bounds
     }
 
     static func swell(_ scale: Double, _ size: CGSize) -> Affine {
@@ -65,13 +73,14 @@ extension Painter {
 
     func member(_ e: Element, _ look: GlassLook, _ base: Affine, _ bounds: CGRect, factor: Double, corner: Double?, frame: PathFrame? = nil) -> GlassMember? {
         guard Self.follows(base, factor) else { return nil }
+        let inner = Self.glassRect(e, bounds)
         var look = look
         let fields = e.style.backdrop.fields
-        if let corner, corner > 0, fields?["radius"] == nil, fields?["cornerRadius"] == nil { look.radius = min(corner, Double(min(bounds.width, bounds.height)) / 2) }
+        if let corner, corner > 0, fields?["radius"] == nil, fields?["cornerRadius"] == nil { look.radius = min(corner, Double(min(inner.width, inner.height)) / 2) }
         look.radius *= factor
         let press = swells[ObjectIdentifier(e)].flatMap { _ in pressState(e) }
         let shown = press.map { Self.swell($0.scale, bounds.size).then(base) } ?? base
-        let rect = shown.bounds(bounds)
+        let rect = shown.bounds(inner)
         var made = GlassMember(element: e, rect: rect, look: look, press: press)
         let data = e.style.pathData
         if !data.isEmpty {
@@ -148,6 +157,7 @@ extension Painter {
                     continue
                 }
                 let role = LoomBlendingGlassRole(child, in: document, mergesPaths: true, isRaised: false)
+                if !role.isBlocked { arrive(child, in: t) }
                 let shown = role.isBlocked ? nil : animated(child)
                 let opaque = shown?.opacity ?? Double(s.opacity) > 0.999
                 if role.isBlocked || !opaque || transitions.pose(child) != nil || s.hidesBackface && (shown?.turn ?? Turn(child)).facesAway || cubes.rest(child) != nil {
