@@ -14,6 +14,11 @@ enum ShaderFill: String {
         #endif
     }
 
+    static func hasPasses(_ shader: Value) -> Bool {
+        guard case let .record(fields) = shader, fields["fill"]?.isTruthy == true else { return false }
+        return fields["passes"]?.asList?.isEmpty == false
+    }
+
     fileprivate var raster: UInt32? {
         switch self {
         case .gradient: return 0
@@ -424,7 +429,7 @@ extension Painter {
         let turns = moving || portableFills.textures.movesPictures
         let bgra: [UInt8], width: Int
         if own > 0 {
-            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: turns, now: self.time, turn: turn) else { return false }
+            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: turns, loading: portableFills.textures.isLoading, now: self.time, turn: turn) else { return false }
             (bgra, width) = (made.bgra, made.width)
             if let wait = made.wait { again(wait) }
         } else {

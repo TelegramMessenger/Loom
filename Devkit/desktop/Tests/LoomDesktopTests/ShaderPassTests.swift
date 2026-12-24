@@ -68,7 +68,8 @@ final class ShaderPassTests: XCTestCase {
             let fills = painter.portableFills, inputs = fills.textures.bind(fields["textures"] ?? .null, for: fill, size: self.size, in: painter)
             let name = fields["value"]?.text ?? "", size = size ?? self.size, arguments = ShaderArguments(arguments, painter.palette)
             if !passes.isEmpty {
-                let made = try XCTUnwrap(fills.chain(name, passes, for: fill, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: 0, moving: moving, now: now, turn: turn))
+                let made = try XCTUnwrap(fills.chain(name, passes, for: fill, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: 0, moving: moving,
+                                                      loading: fills.textures.isLoading, now: now, turn: turn))
                 return (made.bgra, made.width, made.wait != nil)
             }
             let made = try XCTUnwrap(fills.picture(name, for: fill, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: 0, moving: moving, turn: turn))
@@ -256,6 +257,26 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertEqual(try sharpen(stage, size: Self.card, now: 17, arguments: [.int(4)]).width, 336)
     }
 
+    func testAPictureThatArrivesLateIsNoChange() throws {
+        let view = "MetalView(\"paint\", textures: [[\"asset\": \"art\"]], passes: [[\"shader\": \"slow\"]]).frame(width: 40, height: 20)"
+        for isKnown in [false, true] {
+            let id = loom_image_create()
+            defer { loom_image_close(id) }
+            let stage = try Stage(view) { $0.images.host = { _, _ in isKnown ? HostPicture(id: id) : nil } }, fills = stage.painter.portableFills
+            fills.drawsOneFrame = false
+            let empty = try stage.picture(size: Self.card, now: 100)
+            XCTAssertEqual(empty.bgra.max(), 0)
+            XCTAssertTrue(fills.textures.isLoading)
+            _ = fills.finish(turn: 0)
+            stage.painter.images.host = { _, _ in HostPicture(id: id) }
+            XCTAssertTrue(loom_image_show(id, 1, 1, [255, 102, 0, 255], 4))
+            let shown = try sharpen(stage, size: Self.card, now: 100.5)
+            XCTAssertEqual(shown.width, 336)
+            XCTAssertLessThan(shown.frames, 60)
+            XCTAssertGreaterThan(shown.bgra.max() ?? 0, 0)
+        }
+    }
+
     func testAChangeWhileAChainGetsSharpStartsItAgain() throws {
         let stage = try Stage(Self.costly), other = try Stage(Self.costly), fills = stage.painter.portableFills
         fills.drawsOneFrame = false
@@ -362,6 +383,7 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertEqual(color(try shot(card("")), 20), [255, 0, 255])
         let leaf = "ZStack { Rect().fill(\"#0000FF\").fillWidth().fillHeight() MetalView(\"nothing\", passes: [[\"shader\": \"ember\"]]).fillWidth().fillHeight().blend(\"plusL\") }"
         XCTAssertEqual(color(try shot(leaf + ".frame(width: 40, height: 20)"), 20), [255, 0, 255])
+        XCTAssertFalse(ShaderFill.hasPasses(.record(["value": .string("aurora"), "fill": .bool(true), "passes": .list([])])))
         XCTAssertEqual(color(try shot(card(".rotation(20)")), 20), [0, 0, 255])
     }
 

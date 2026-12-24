@@ -99,7 +99,7 @@ final class PortableFills {
     }
 
     func chain(_ name: String, _ passes: [LoomShaderPass], for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, inputs: [BoundInput] = [], time: Float, moving: Bool,
-               now: Double = 0, turn: Int) -> (bgra: [UInt8], width: Int, wait: Double?)? {
+               loading: Bool = false, now: Double = 0, turn: Int) -> (bgra: [UInt8], width: Int, wait: Double?)? {
         guard let shader = shaders[name], shader.kind == .fill, size.width > 0, size.height > 0 else { return nil }
         let steps = [ShaderStep(shader: shader, arguments: arguments.values)] + passes.map { ShaderStep($0, shaders) }
         let cost = steps.reduce(0) { $0 + $1.cost }
@@ -123,7 +123,7 @@ final class PortableFills {
             held.bgra = made.bgra
             held.width = made.width
             held.chain = quick == whole ? nil : chain(whole)
-            if !moving { held.changed = now }
+            if !moving, !loading { held.changed = now }
             held.sharpens = since < Self.runs ? now + 2 * Self.runs : since < Self.settles ? now + Self.settles : now
             computed += 1
         } else if let chain = held.chain, sharpened > 0, now >= held.sharpens {

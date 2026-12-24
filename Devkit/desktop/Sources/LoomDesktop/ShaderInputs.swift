@@ -80,10 +80,11 @@ final class ShaderTextures {
     private static var closed = 0
     private(set) var opened = 0
     private(set) var movesPictures = false
+    private(set) var isLoading = false
     var openCount: Int { held.count }
 
     func bind(_ value: Value, for e: Element, size: CGSize, magnitude: Double = 1, in painter: Painter) -> [BoundInput] {
-        movesPictures = false
+        (movesPictures, isLoading) = (false, false)
         guard value != .null, painter.trusted else { return [] }
         let id = ObjectIdentifier(e)
         var known: Parsed
@@ -118,12 +119,13 @@ final class ShaderTextures {
             let wanted = Self.request(size, magnitude), host = painter.images.host?(name, wanted)
             if let next = host?.next { painter.pace(next) }
             guard let image = host?.id ?? painter.images.picture(name) else {
+                isLoading = true
                 painter.spoil()
                 return 0
             }
             _ = loom_image_keep(image)
             painter.recordPicture(image, hosted: host.map { _ in (name, wanted) })
-            if host?.next != nil || loom_image_frame_count(image) > 1 { movesPictures = true }
+            if host?.next != nil { movesPictures = true }
             let key = Key.image(image, loom_image_stamp(image))
             var isRead = true
             let texture = keep(key, painter.turn) {
@@ -136,6 +138,7 @@ final class ShaderTextures {
                 return isRead ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0) : nil
             }
             if !isRead {
+                isLoading = true
                 painter.spoil()
                 if let last, let old = held[last]?.texture {
                     held[last]?.turn = painter.turn
