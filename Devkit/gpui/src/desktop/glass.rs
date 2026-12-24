@@ -313,9 +313,7 @@ pub fn set_window_effects(supported: bool) {
 
 #[ffi_export]
 pub fn loom_glass_supported() -> bool {
-    WINDOW_EFFECTS
-        .get()
-        .unwrap_or(cfg!(not(target_os = "windows")) && is_allowed())
+    WINDOW_EFFECTS.get().unwrap_or_else(is_allowed)
 }
 
 #[derive_ReprC]
@@ -581,7 +579,7 @@ mod tests {
     fn a_window_without_effects_answers_that_glass_is_unsupported() {
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
-        assert_eq!(loom_glass_supported(), cfg!(not(target_os = "windows")));
+        assert_eq!(loom_glass_supported(), is_allowed());
         set_window_effects(false);
         assert!(!loom_glass_supported());
         set_window_effects(true);
@@ -699,7 +697,7 @@ mod tests {
     fn surface_recycle_clears_decoded_programs_image_cache_label_scratch_and_window_effects() {
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
-        set_window_effects(!cfg!(not(target_os = "windows")));
+        set_window_effects(!is_allowed());
         assert!(loom_glass(sample_program(42, 9, 64).as_slice().into()));
         SCRATCH.with_borrow_mut(|scratch| {
             let _ = scratch.shared_family("IBM Plex Sans");
@@ -715,7 +713,7 @@ mod tests {
 
         assert_eq!(crate::glass::cached_totals(), (0, 0));
         assert_eq!(cached_program_totals(), (0, 0));
-        assert_eq!(loom_glass_supported(), cfg!(not(target_os = "windows")));
+        assert_eq!(loom_glass_supported(), is_allowed());
         SCRATCH.with_borrow(|scratch| {
             assert!(scratch.family.is_none());
             assert!(scratch.glyph_cache.is_empty());
