@@ -452,8 +452,9 @@ impl Draw {
     }
 
     pub fn paint(&self, window: &mut Window) {
+        let scale = window.scale_factor();
         let painted = window.with_element_opacity((self.opacity < 1.).then_some(self.opacity), |window| {
-            window.paint_image(self.bounds, self.image, self.radii, self.data.clone(), 0, false)
+            window.paint_image(stage::settled(self.bounds, scale), stage::settled(self.image, scale), self.radii, self.data.clone(), 0, false)
         });
         if let Err(e) = painted {
             eprintln!("Loom image: {e}");
