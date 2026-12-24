@@ -85,7 +85,7 @@ On Linux and Windows a `Physics` container runs its rigid bodies and joints, wit
 
 [2D games](../../docs/game-core.md) run too: the `camera:` of a container moves and zooms its views, and presses land where the views are shown. `Sprite` plays its sheet with its events, on its own or on a body. `Tilemap` shows its layers, collides, reports triggers and follows `p2d.setTile`. Pixels are enlarged to whole device pixels without smoothing. While a zoom moves, the last picture of a map is stretched, and the sharp one follows when the zoom rests. Pictures that left the screen are kept up to 32 MB, and a game that is no longer shown gives all of them back.
 
-Not simulated: letters and confetti. These views stay as they are laid out. Keys don't drive a `.platformer`, and `p2d.keys()` is empty. On macOS LoomDesktop has no physics yet.
+Not simulated: letters and confetti. These views stay as they are laid out. On macOS LoomDesktop has no physics yet.
 
 ## Rounded clips
 
@@ -107,7 +107,7 @@ The desktop simulation uses deterministic birth times and random ranges. Fields 
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
@@ -266,6 +266,10 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 `--mouse-down x,y`, `--mouse-drag x,y` and `--mouse-up x,y` hold the button across steps, so a picture can be taken with a control held.
 
 `--key name` presses a key by the names that `key("…")` has in [document tests](../../Sources/LoomCompiler/Docs/testing.md), such as `return`, `shift+left` or `cmd+a`. So `delete` removes the character before the caret and `forwardDelete` the one after it. GPUI's own keystrokes, such as `backspace` and `ctrl-c`, work too. `menu` is the Menu key: it opens the menu of the focused view or field, and so does `shift-f10` on Linux and Windows.
+
+`--key-down name` holds a key and `--key-up name` lets it go. While a `Physics` or `Scene3D` runs, `--wait` draws 60 frames for every second, so `--key-down right --wait 1` lets a character walk for a second.
+
+Games hear held keys by the [rules](../../Sources/LoomCompiler/Docs/physics.md) of LoomUI. Unlike LoomUI, LoomDesktop lets go of them when the window loses focus, when a field or a card takes the keyboard, and when an embedded document leaves the screen. A key with Ctrl, Alt or Command stays a shortcut.
 
 `--preedit text[@start,end]` sets marked text the way an input method does and `--commit text` commits it. A trailing `@start,end` with two numbers sets the selection in UTF-16 units. Other `@` characters stay in the marked text.
 

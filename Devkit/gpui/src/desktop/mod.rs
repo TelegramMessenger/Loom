@@ -32,6 +32,7 @@ mod fprint;
 mod glass;
 mod glide;
 mod group;
+mod held_keys;
 mod idle;
 #[cfg(target_os = "linux")]
 mod keyboard;
