@@ -100,7 +100,7 @@ extension GlassProgramBuilder {
         let lensU = GlassProgramBuilder.padded(MetalGlassPacker.pack(scene: ds, capture: plan.pyramid.geometry), 332)
         draw(.controls, .clipFrag, controlBindings(.frame, uniforms: platterU, params: controlParameters(target: area)), .texture(clip, mip: 0), area: nil)
         var d = [Float](repeating: 0, count: 23)
-        d.replaceSubrange(0..<7, with: displacement.parameters(scale: s))
+        d.replaceSubrange(0..<8, with: displacement.parameters(scale: s))
         d[22] = Float(s)
         draw(.controls, .displaceFrag, controlBindings(.frame, uniforms: lensU, params: controlParameters(d, aux: area), aux: .texture(clip)), .frame, area: area)
         return true

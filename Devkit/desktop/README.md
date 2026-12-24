@@ -24,7 +24,7 @@ A document with `presentation = "modal"` or `"popover"` is a card over the scree
 
 `emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back.
 
-Cards appear and disappear without an animation, and the edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
+Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
 
 ## Liquid Glass
 
@@ -51,7 +51,7 @@ Shapes, strokes and linear gradients are painted directly. A drawing with a radi
 The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips.
 ## Turned views
 
-A view with `rotation`, a negative `scale` or a skew is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths is turned without a bitmap. In a view with an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned, and any view on a renderer without effects, is drawn as before: shapes and their shadows turn, text and pictures only move.
+A view with `rotation`, a negative `scale`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. A matrix with perspective is drawn as the slanted rectangle nearest to its four corners, and clicks land on that rectangle. In a view with an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned, and any view on a renderer without effects, is drawn as before: shapes and their shadows turn, text and pictures only move.
 
 ## Opacity
 
@@ -83,9 +83,11 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md). The renderer skips glyph materials, grass, `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. The renderer skips glyph materials, `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
+
+`GlyphGrass` uses the host's monospaced font. The seeded cards follow the wind and bend around pushers. Only the ink writes depth, so the background and sprites show through gaps. See the [limits](../../docs/loom3d.md#loomdesktop) for dense fields.
 
 For `Model("hero.glb")`, pass `--models models.json` with `{"hero.glb":"hero.tgm3"}`. The keys are exact model names. File paths are relative to the manifest. Each file contains a [LoomModelPayload](../../docs/3d-models.md#pipeline) prepared by the host's importer outside the renderer. The manifest can list up to 64 models with a combined budget of 128 MiB, counting the larger of each file and its decoded asset. Sibling screens share the manifest. A clip can send markers to `on animationEvent(name, id, clip)`. The last two parameters are optional.
 

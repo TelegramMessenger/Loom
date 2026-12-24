@@ -14,10 +14,20 @@ final class TurnedTests: XCTestCase {
 
     func testTextTurnsAndMirrors() throws {
         for view in ["Text(\"Turned\").font(24)", "Text(\"Hi 👋\").font(24)", "HStack { Text(\"A\") Rect().fill(\"red\").frame(width: 30, height: 20) }", "Text(\"Turned\").mask(\"gradient\")"] {
-            let straight = try shot(view), shots = try [".rotation(180)", ".rotation(90)", ".rotation(20)", ".scale(x: -1, y: 1)", ".scale(x: 1, y: -1)"].map { try shot(view + $0) }
-            XCTAssertEqual(Set(shots + [straight]).count, 6, view)
+            let straight = try shot(view), shots = try [".rotation(180)", ".rotation(90)", ".rotation(20)", ".scale(x: -1, y: 1)", ".scale(x: 1, y: -1)", ".transform(matrix: [1, 0.3, -0.4, 1, 0, 0])", ".transform(matrix: [1.5, 0, 0, 0.8, 0, 0])"].map { try shot(view + $0) }
+            XCTAssertEqual(Set(shots + [straight]).count, 8, view)
             XCTAssertEqual(straight, try shot(view + ".rotation(0)"), view)
         }
+    }
+
+    func testAGradientTurnsWithItsView() throws {
+        let box = "Rect().gradient(colors: [\"#ff0000\", \"#ff0000\", \"#0000ff\", \"#0000ff\"], stops: [0, 0.5, 0.5, 1], angle: 0).frame(width: 80, height: 40)"
+        func halves(_ stack: String, _ colors: [String], _ size: String) throws -> Data {
+            try shot("\(stack)(spacing: 0) { \(colors.map { "Rect().fill(\"\($0)\").frame(\(size))" }.joined(separator: " ")) }")
+        }
+        let reversed = try halves("HStack", ["#0000ff", "#ff0000"], "width: 40, height: 40")
+        for half in [".rotation(180)", ".scale(x: -1, y: 1)", ".transform(matrix: [-1, 0, 0, -1, 0, 0])"] { XCTAssertEqual(try shot(box + half), reversed, half) }
+        XCTAssertEqual(try shot(box + ".rotation(90)"), try halves("VStack", ["#ff0000", "#0000ff"], "width: 40, height: 40"))
     }
 
     func testAShadowTurnsWithItsView() throws {
@@ -100,6 +110,21 @@ final class TurnedTests: XCTestCase {
     func testAViewThatCannotBeTurnedAsAWholeTurnsItsChildren() throws {
         let label = "Text(\"Turned\").font(24)", mixed = "Rect().fill(\"red\").frame(width: 20, height: 20).blend(\"multiply\").opacity(0.01)"
         XCTAssertNotEqual(try shot("VStack { \(label) \(mixed) }.rotation(180)"), try shot("VStack { \(mixed) \(label) }"))
+    }
+
+    func testASqueezedViewKeepsItsDetailInFewSizes() {
+        guard loom_glass_supported() else { return }
+        func size(_ t: Affine) -> Double {
+            var canvas = Canvas(), size = 0.0
+            canvas.t = t
+            _ = canvas.turned(Area(left: 0, top: 0, right: 100, bottom: 100)) { inner, _ in size = inner.t.a }
+            return size
+        }
+        for (across, down, expected) in [(1.0, 0.3, 1.0), (1.02, 0.2, 1), (0.1, 0.5, 0.5), (0.3, 0.7, 11 / 16), (4, 1, 2), (1e-3, 2e-3, 1 / 16)] {
+            XCTAssertEqual(size(.scale(across, down)), expected)
+            XCTAssertEqual(size(Affine.scale(across, down).then(.rotation(1))), expected)
+        }
+        XCTAssertEqual(size(Affine.scale(0.3, 0.3).then(.rotation(1))), 0.3, accuracy: 1 / 4096)
     }
 
     func testAPlaceIsKeptInTheWindowThroughTurns() {

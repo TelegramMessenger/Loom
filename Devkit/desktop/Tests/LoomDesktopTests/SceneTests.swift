@@ -60,6 +60,17 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(try shot(scene(box, ", background: \"#a8dcff\"") + whole), try shot(rect("#a8dcff", 200) + "; " + rect("#ce4145", 100)))
     }
 
+    func testGlyphSurfacesUseTheHostFontInTheCapturedScene() throws {
+        func glyphs(_ alphabet: String) throws -> Data {
+            let box = "Mesh(.box).size(3).material(.glyphs(\"#ffffff\", alphabet: \"\(alphabet)\", scale: 5, fill: 0, grain: 0, cutout: 0.3))"
+            return try shot(scene(box, ", background: \"#000000\"") + whole)
+        }
+        let marks = try glyphs("#")
+        XCTAssertNotEqual(marks, try shot(rect("#000000", 200)))
+        XCTAssertNotEqual(marks, try glyphs("+"))
+        XCTAssertEqual(marks, try glyphs("#"))
+    }
+
     func testTheSceneKeepsToItsClipAndOpacity() throws {
         let red = scene("Mesh(.box).size([20, 20, 1]).material(.unlit(\"#ff0000\"))") + ".frame(width: 100, height: 100)"
         for look in ["", ".cornerRadius(50).clip()", ".opacity(0.5)"] {
@@ -186,6 +197,15 @@ final class SceneTests: XCTestCase {
         screen.up(CGPoint(x: 20, y: 100), button: 0, clicks: 1, modifiers: 0)
         screen.frame(size, scale: 1, time: 0.1)
         XCTAssertEqual(events, ["hover box", "hover "])
+    }
+
+    func testHoverAsksForAFrameOnlyWhenTheNodeChanges() throws {
+        let screen = try open("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
+        for (x, asks) in [(20, true), (21, false), (100, true), (105, false), (30, true), (31, false)] {
+            screen.frame(size, scale: 1, time: 0)
+            screen.move(CGPoint(x: x, y: 100), held: false)
+            XCTAssertEqual(screen.awaitsFrame, asks, "\(x)")
+        }
     }
 
     func testKeysReachTheHandlerWithTheNamesOfLoomUI() throws {
