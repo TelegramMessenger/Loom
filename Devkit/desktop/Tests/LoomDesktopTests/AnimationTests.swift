@@ -61,6 +61,37 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try stage.paint(12).look.turn.x, 0, accuracy: 0.01)
     }
 
+    func testCulledStationaryVisualKeyframesSleepUntilRevealed() throws {
+        for track in ["opacity: [1, 0]", "maskRect: [[0, 0, 40, 40], [0, 0, 0, 0]]"] {
+            let stage = try box("""
+                .offset(x: on ? 0 : 400).keyframes(\(track), duration: 1, curve: "linear", repeat: true)
+                """)
+            XCTAssertNil(stage.draw(0), track)
+            XCTAssertNil(stage.draw(0.25), track)
+            let revealed = try stage.paint(0.5, ["on": .bool(true)])
+            XCTAssertNotNil(revealed.wake, track)
+            if track.hasPrefix("opacity") {
+                XCTAssertEqual(revealed.look.opacity, 0.5, accuracy: 0.01)
+            } else {
+                XCTAssertEqual(revealed.look.rectMask?.rect, CGRect(x: 0, y: 0, width: 20, height: 20))
+            }
+        }
+    }
+
+    func testVisibleKeyframesWakeFromZeroOpacityAndAMovingLeafWakesOutside() throws {
+        let visible = try box(".keyframes(opacity: [0, 1], duration: 1)")
+        XCTAssertNotNil(visible.draw(0))
+        XCTAssertNotNil(visible.draw(0.5))
+
+        let moving = try box(#".keyframes(x: [400, 0], duration: 1, curve: "linear")"#)
+        let outside = try moving.paint(0)
+        XCTAssertEqual(outside.look.turn.x, 400, accuracy: 0.01)
+        XCTAssertNotNil(outside.wake)
+        let inside = try moving.paint(0.75)
+        XCTAssertEqual(inside.look.turn.x, 100, accuracy: 0.01)
+        XCTAssertNotNil(inside.wake)
+    }
+
     func testPlayedKeyframesRestUntilTheyRestart() throws {
         let stage = try box(".keyframes(opacity: [1, 0, 1], duration: 1, restart: n)", state: "state n = 0")
         XCTAssertNotNil(stage.draw(0))

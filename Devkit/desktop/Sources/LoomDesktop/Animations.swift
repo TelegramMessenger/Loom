@@ -449,6 +449,7 @@ private final class DesktopKeyframes {
     let rectMask: RectMaskTrack?
     let path: PathTrack?
     let source: LoomKeyframes
+    let onlyOpacityAndRectMask: Bool
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
     let fill: KeyframeFill?
@@ -473,6 +474,10 @@ private final class DesktopKeyframes {
         }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
+        onlyOpacityAndRectMask = !k.sampled && k.timeline == nil && k.copies == nil &&
+            k.colors.isEmpty && k.params.isEmpty && k.events.isEmpty &&
+            k.values.keys.allSatisfy { $0 == "opacity" } &&
+            k.lists.keys.allSatisfy { $0 == "maskRect" }
         var start = clock(k.since.map { $0 - mediaOffset } ?? now) + k.delay
         if k.globalPhase && k.since == nil {
             let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1), begin = now + k.delay
@@ -906,6 +911,11 @@ final class Animations {
     }
 
     func play(_ e: Element, _ rest: Rest) { motions[ObjectIdentifier(e)]?.played = rest }
+
+    func canSleepWhenCulled(_ e: Element) -> Bool {
+        guard let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return false }
+        return motion.frames?.onlyOpacityAndRectMask == true
+    }
 
     func settle(_ e: Element, _ rest: Rest) {
         let id = ObjectIdentifier(e)

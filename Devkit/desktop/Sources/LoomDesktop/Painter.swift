@@ -485,7 +485,11 @@ final class Painter {
         }
         if !raised, let tabs, tabs.pickup === e { return }
         if let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
-        let shown = animated(e), swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
+        let leaf = !e.hasChildren
+        let (shown, wakesUnlessCulled) = animated(e, deferringWake: leaf)
+        var culled = false
+        defer { if wakesUnlessCulled, !culled { again(1.0 / 60) } }
+        let swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
         if tab?.moves == true || pin?.moves == true { again(1.0 / 60) }
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
         let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
@@ -527,9 +531,12 @@ final class Painter {
         let resting = c.place
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
-        let area = c.t.area(bounds), leaf = !e.hasChildren
+        let area = c.t.area(bounds)
         let blur = shown?.blur ?? look.blur
-        if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) { return spoil() }
+        if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) {
+            culled = true
+            return spoil()
+        }
         let wasGuarded = isGuarded
         isGuarded = wasGuarded || look.guarded
         defer { isGuarded = wasGuarded }
@@ -863,19 +870,24 @@ final class Painter {
 
     func cycles(_ e: Element) -> Bool { animations.cycles(e, rest(of: e)) }
 
-    func animated(_ e: Element) -> Moving? {
+    func animated(_ e: Element) -> Moving? { animated(e, deferringWake: false).look }
+
+    private func animated(_ e: Element, deferringWake: Bool) -> (look: Moving?, wakesUnlessCulled: Bool) {
         animations.follow(e)
-        guard animations.covers(e), !isFixture || e.style.scrub != nil else { return nil }
+        guard animations.covers(e), !isFixture || e.style.scrub != nil else { return (nil, false) }
         let rest = rest(of: e), known = animations.known(e)
-        if animations.rests(known, rest) { return nil }
+        if animations.rests(known, rest) { return (nil, false) }
         let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
         guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil || shown.look.rectMask != nil else {
             animations.settle(e, rest)
-            return nil
+            return (nil, false)
         }
         animations.play(e, rest)
-        if shown.running, !animations.stands(e) { again(1.0 / 60) }
-        return shown.look
+        if shown.running, !animations.stands(e) {
+            if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, true) }
+            again(1.0 / 60)
+        }
+        return (shown.look, false)
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
