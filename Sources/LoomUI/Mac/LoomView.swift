@@ -1207,7 +1207,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         hitDepthOrder = LoomHitDepthOrder()
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         adoptHostOptions(runtime.document.meta)
-        layoutEngine.fractionalFrames = runtime.document.meta["pixelSnap"] != nil
+        layoutEngine.fractionalFrames = runtime.document.usesFractionalFrames
         renderer.fractionalFrames = layoutEngine.fractionalFrames
         retired.replacement = runtime
         forgetWarmRanges()

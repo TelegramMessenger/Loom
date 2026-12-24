@@ -59,6 +59,7 @@ final class Look {
     let shadow: BoxShadow?
     let surface: Surface
     let isPlain: Bool
+    let isFractional: Bool
     let isFrameOnly: Bool
     let hasStateColor: Bool
     let hasMatrix: Bool
@@ -117,7 +118,8 @@ final class Look {
         hasMatrix = LoomTransform3D(e) != nil
         posed = holdsBody || hasMatrix || s.panel3d != .null || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
-        isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
+        isFractional = s.fractionalFrame && e.needsLayer
+        isPlain = !isFractional && path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null

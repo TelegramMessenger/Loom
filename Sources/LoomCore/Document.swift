@@ -926,6 +926,8 @@ public struct Document: Hashable {
 
     public var hasFlightTargets: Bool { uses(.flightTarget) }
 
+    public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
+
     private func findTooltipNodes() -> Set<Int32>? {
         var visited = [Bool](repeating: false, count: nodes.count)
         var found = Set<Int32>()

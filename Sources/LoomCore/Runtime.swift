@@ -1144,6 +1144,19 @@ public final class Element {
         return p
     }
 
+    public var needsLayer: Bool {
+        switch kind {
+        case .text, .image, .button, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments,
+             .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .colorPicker, .codeField, .keyEntry, .chart,
+             .chartPreview, .chartLegend, .glassWave:
+            return true
+        case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:
+            return mayPaint || style.needsLayer
+        case .spacer, .conditional, .forEach, .group, .bind:
+            return false
+        }
+    }
+
     public var isInBusySubtree: Bool {
         var p: Element? = self
         while let e = p {

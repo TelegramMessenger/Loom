@@ -482,7 +482,7 @@ final class Painter {
     }
 
     func pose(_ e: Element, _ turn: Turn?, _ frame: CGRect) -> Affine {
-        guard let turn else { return Self.pose(e, in: e.layerFrame, bodies) }
+        guard let turn else { return Self.pose(e, in: frame, bodies) }
         return bodies?.placement(of: e)?.pose(turn, frame) ?? turn.pose(frame)
     }
 
@@ -783,8 +783,8 @@ final class Painter {
         if let flights, flights.holdsBack(e) { return }
         if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         if !rowMoves.isEmpty, carried(e, canvas, { drawAfresh(e, look, $0, visible, raised: raised) }) { return }
-        var canvas = shaken(e, canvas), c = canvas
-        if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, externalGlassPresses.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
+        var canvas = look.isFractional && !canvas.isShifted ? shaken(e, canvas).anchored(above: e) : shaken(e, canvas), c = canvas
+        if isCalm, look.isPlain, !canvas.isShifted, look.children == nil, !isGuarded, swells.isEmpty, externalGlassPresses.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
             let frame = e.layerFrame, leaf = !e.hasChildren
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
             if look.isFrameOnly { return leaf ? () : drawChildren(e, c, visible) }
@@ -804,7 +804,7 @@ final class Painter {
         let swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
         if tab?.moves == true || pin?.moves == true { again(1.0 / 60) }
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
-        let frame = shown?.frame ?? e.layerFrame, side = cubes.face(e), turned = side?.face.pose(frame)
+        let frame = shown?.frame ?? (canvas.isShifted && !look.isFractional ? canvas.snapped(e) : e.layerFrame), side = cubes.face(e), turned = side?.face.pose(frame)
         if let side, let turned {
             if side.moving { again(1.0 / 60) }
             guard side.face.shows(turned) else { return }
@@ -951,7 +951,7 @@ final class Painter {
             return false
         }
         let fadesView = c.alpha < canvas.alpha * 0.999
-        if let blend = look.blend, turns || tilt?.color != nil || bend != nil || blurs || !leaf || look.draws || !e.style.pathData.isEmpty || fadesView || !Self.mixesFill(e.style) {
+        if let blend = look.blend, turns || look.isFractional || canvas.isShifted || tilt?.color != nil || bend != nil || blurs || !leaf || look.draws || !e.style.pathData.isEmpty || fadesView || !Self.mixesFill(e.style) {
             let mixed = c.mixed(e, blend) { canvas in
                 glass.capture {
                     softened {
@@ -986,7 +986,21 @@ final class Painter {
         if strips.count > scrolled { strips.removeLast(strips.count - scrolled) }
     }
 
+    private func inside(_ c: Canvas, _ visible: Area, _ bounds: CGRect, clip: Radii? = nil, _ body: (Canvas, Area) -> Void) {
+        var c = c
+        if c.isBetween {
+            let (seen, scrolled) = (showsGuarded, strips.count)
+            if c.turned(visible, clip: clip.map { (bounds, $0) }, body) { return }
+            rewind(seen, scrolled)
+            c.isBetween = false
+        }
+        guard let clip else { return body(c, visible) }
+        c.clipping(bounds, clip) { body($0, visible) }
+    }
+
     private func compose(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
+        var c = c
+        if look.isFractional || c.isShifted && e.needsLayer { (c.isBetween, c.isShifted) = (!c.isOnGrid(bounds), false) }
         func content() {
             if let mask = shown?.rectMask {
                 mask.draw(c, visible: visible) { clipped, region in
@@ -1034,7 +1048,7 @@ final class Painter {
             guard !isMasked else { return }
             rewind(seen, scrolled)
             if look.draws { content(e, look, c, bounds, look.padding, radii, visible, shown, blurred: false) }
-            if e.hasChildren { drawChildren(e, look, c, bounds, radii, visible) }
+            if e.hasChildren { drawChildren(e, look, c.descended, bounds, radii, visible) }
             return
         }
         let hasMask = usesMask && look.hasMask
@@ -1086,13 +1100,8 @@ final class Painter {
         case .custom: finishSurface = box(e, look, surface, bounds, radii, resting: resting, in: visible, blurred: &blurred)
         }
         if look.draws {
-            let area = shown == nil ? bounds : contentBounds(e, bounds)
-            func paint(_ c: Canvas) { content(e, look, c, area, look.padding, radii, visible, shown, blurred: blurred) }
-            if let cut = Self.contentClip(e, look, radii) {
-                c.clipping(bounds, cut, paint)
-            } else {
-                paint(c)
-            }
+            let area = shown != nil ? contentBounds(e, bounds) : e.kind == .text ? CGRect(origin: .zero, size: e.layerFrame.size) : bounds
+            inside(c, visible, bounds, clip: Self.contentClip(e, look, radii)) { content(e, look, $0, area, look.padding, radii, $1, shown, blurred: blurred) }
         }
         if look.hasParticleOverlay {
             if look.bounded {
@@ -1111,6 +1120,11 @@ final class Painter {
                 strips.append(e.link)
                 _ = e.takeRevealAnimation()
             }
+            if look.clips, !scrolls, !holdsRaised, !holdsContent, c.isBetween, !usesBlend || !blendPaths[Int(e.node)] {
+                inside(c, visible, bounds, clip: radii) { drawChildren(e, look, $0, bounds, radii, $1.shared($0.t.area(bounds))) }
+                if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
+                return
+            }
             if look.clips || scrolls {
                 let area = c.t.area(bounds)
                 let holdsParts = (holdsRaised || holdsContent) && look.clips
@@ -1118,6 +1132,7 @@ final class Painter {
                 defer { if holdsParts { heldClips.removeLast() } }
                 func descend(_ clipped: Canvas, _ area: Area, source: Bool = false) {
                     var inner = clipped
+                    inner.isBetween = false
                     let outer = animations.scrolled
                     if scrolls {
                         if animations.enter(e) { again(1.0 / 60) }
@@ -1168,7 +1183,7 @@ final class Painter {
                 if scrolls { scroller(e, c) }
                 return
             }
-            drawChildren(e, look, c, bounds, radii, visible)
+            drawChildren(e, look, c.descended, bounds, radii, visible)
         }
         if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
     }
