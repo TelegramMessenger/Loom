@@ -41,7 +41,7 @@ struct GLTFPNG {
             guard count <= bytes.count - cursor - 12 else { return nil }
             let type = number(bytes, cursor + 4)
             let body = cursor + 8
-            let isIntact = LoomInflater.crc32(bytes[(cursor + 4)..<(body + count)]) == number(bytes, body + count)
+            let isIntact = LoomInflater.crc32(bytes, (cursor + 4)..<(body + count)) == number(bytes, body + count)
             let isOptional = type & 0x2000_0000 != 0
             cursor = body + count + 4
             guard isIntact else {
@@ -84,7 +84,7 @@ struct GLTFPNG {
     }
 
     private static func number(_ bytes: [UInt8], _ index: Int) -> UInt32 {
-        bytes[index..<(index + 4)].reduce(0) { $0 << 8 | UInt32($1) }
+        UInt32(bytes[index]) << 24 | UInt32(bytes[index + 1]) << 16 | UInt32(bytes[index + 2]) << 8 | UInt32(bytes[index + 3])
     }
 
     private func decode(_ compressed: [UInt8], maxDimension: Int) -> Image? {
@@ -106,14 +106,32 @@ struct GLTFPNG {
                 guard Self.unfilter(&raw, at: start + row * stride, count: stride - 1, distance: max(1, bits / 8), hasRowAbove: row > 0) else { return nil }
             }
         }
-        return Image.render(width: width, height: height, maxDimension: maxDimension) { [raw] y, pixels, offset in
+        var table: [UInt32] = []
+        if kind == 0 || kind == 3, depth <= 8 {
+            for value in 0..<(1 << depth) { table.append(color(value)) }
+        }
+        return Image.render(width: width, height: height, maxDimension: maxDimension) { [raw, table] y, pixels, offset in
             for (pass, columns, _, stride, start) in passes where y >= pass.y && (y - pass.y) % pass.stepY == 0 {
                 let row = start + (y - pass.y) / pass.stepY * stride + 1
                 if depth == 8 && pass.stepX == 1 && (kind == 6 || (kind == 2 && clear.isEmpty)) {
+                    if kind == 2 {
+                        precondition(row >= 0 && row + columns * 3 <= raw.count)
+                        for column in 0..<columns {
+                            let source = row &+ column &* 3
+                            put(Self.joined(Int(raw[source]), Int(raw[source &+ 1]), Int(raw[source &+ 2]), 255), &pixels, offset + column * 4)
+                        }
+                    } else {
+                        precondition(row >= 0 && row + columns * 4 <= raw.count)
+                        for column in 0..<columns {
+                            let source = row &+ column &* 4
+                            store(Int(raw[source]), Int(raw[source &+ 1]), Int(raw[source &+ 2]), Int(raw[source &+ 3]), &pixels, offset + column * 4)
+                        }
+                    }
+                    continue
+                }
+                if !table.isEmpty {
                     for column in 0..<columns {
-                        let source = row + column * channels
-                        let alpha = kind == 6 ? Int(raw[source + 3]) : 255
-                        store(Int(raw[source]), Int(raw[source + 1]), Int(raw[source + 2]), alpha, &pixels, offset + column * 4)
+                        put(table[sample(raw, row, column)], &pixels, offset + (pass.x + column * pass.stepX) * 4)
                     }
                     continue
                 }
@@ -125,32 +143,38 @@ struct GLTFPNG {
     }
 
     private static func unfilter(_ raw: inout [UInt8], at start: Int, count: Int, distance: Int, hasRowAbove: Bool) -> Bool {
-        let filter = raw[start]
+        let filter = raw[start], row = start + 1, end = row + count, back = count + 1
         guard filter <= 4 else { return false }
-        let row = start + 1
-        let end = row + count
-        let second = min(row + distance, end)
-        let up = count + 1
-        switch filter {
-        case 0: break
-        case 1, 4 where !hasRowAbove:
-            for index in second..<end { raw[index] &+= raw[index - distance] }
-        case 2:
-            guard hasRowAbove else { break }
-            for index in row..<end { raw[index] &+= raw[index - up] }
-        case 3:
-            for index in row..<end {
-                let left = index < second ? 0 : Int(raw[index - distance])
-                let above = hasRowAbove ? Int(raw[index - up]) : 0
-                raw[index] &+= UInt8(truncatingIfNeeded: (left + above) / 2)
+        if filter == 0 || filter == 2 && !hasRowAbove { return true }
+        if filter == 2 {
+            for index in row..<end { raw[index] = raw[index] &+ raw[index - back] }
+            return true
+        }
+        let head = min(end, row + distance)
+        if hasRowAbove, filter > 2 {
+            for index in row..<head { raw[index] = raw[index] &+ (filter == 3 ? raw[index - back] / 2 : raw[index - back]) }
+        }
+        if filter == 1 || filter == 4 && !hasRowAbove {
+            for index in head..<end { raw[index] = raw[index] &+ raw[index - distance] }
+        } else if filter == 3 {
+            for index in head..<end {
+                let above = hasRowAbove ? Int(raw[index - back]) : 0
+                raw[index] = raw[index] &+ UInt8(truncatingIfNeeded: (Int(raw[index - distance]) + above) / 2)
             }
-        default:
-            for index in row..<second { raw[index] &+= raw[index - up] }
-            for index in second..<end {
-                let left = Int(raw[index - distance]), above = Int(raw[index - up]), corner = Int(raw[index - up - distance])
-                let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
-                let guess = toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner)
-                raw[index] &+= UInt8(truncatingIfNeeded: guess)
+        } else {
+            for channel in 0..<distance {
+                var index = head + channel
+                guard index < end else { break }
+                var left = Int(raw[index - distance]), corner = Int(raw[index - distance - back])
+                while index < end {
+                    let above = Int(raw[index - back])
+                    let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
+                    let guess = toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner)
+                    left = Int(raw[index] &+ UInt8(truncatingIfNeeded: guess))
+                    raw[index] = UInt8(truncatingIfNeeded: left)
+                    corner = above
+                    index += distance
+                }
             }
         }
         return true
@@ -170,22 +194,25 @@ struct GLTFPNG {
         clear.count == values.count * 2 && values.indices.allSatisfy { Int(clear[$0 * 2]) << 8 | Int(clear[$0 * 2 + 1]) == values[$0] }
     }
 
+    private func byte(_ value: Int) -> Int {
+        let top = (1 << depth) - 1
+        return depth == 8 ? value : (value * 255 + top / 2) / top
+    }
+
+    private func color(_ value: Int) -> UInt32 {
+        guard kind == 3 else {
+            let gray = byte(value)
+            return packed(gray, gray, gray, !clear.isEmpty && isClear(value) ? 0 : 255)
+        }
+        guard value * 3 + 2 < colors.count else { return packed(0, 0, 0, 255) }
+        return packed(Int(colors[value * 3]), Int(colors[value * 3 + 1]), Int(colors[value * 3 + 2]), value < clear.count ? Int(clear[value]) : 255)
+    }
+
     private func write(_ raw: [UInt8], row: Int, column: Int, to pixels: inout [UInt8], at target: Int) {
         let first = sample(raw, row, column * channels)
-        if kind == 3 {
-            guard first * 3 + 2 < colors.count else {
-                store(0, 0, 0, 255, &pixels, target)
-                return
-            }
-            store(Int(colors[first * 3]), Int(colors[first * 3 + 1]), Int(colors[first * 3 + 2]), first < clear.count ? Int(clear[first]) : 255, &pixels, target)
-            return
-        }
-        let top = (1 << depth) - 1
-        func byte(_ value: Int) -> Int { depth == 8 ? value : (value * 255 + top / 2) / top }
         switch kind {
         case 0:
-            let gray = byte(first)
-            store(gray, gray, gray, !clear.isEmpty && isClear(first) ? 0 : 255, &pixels, target)
+            put(color(first), &pixels, target)
         case 4:
             let gray = byte(first)
             store(gray, gray, gray, byte(sample(raw, row, column * 2 + 1)), &pixels, target)
@@ -197,12 +224,26 @@ struct GLTFPNG {
         }
     }
 
+    @inline(__always)
+    private func packed(_ red: Int, _ green: Int, _ blue: Int, _ alpha: Int) -> UInt32 {
+        guard keepsAlpha, alpha < 255 else { return Self.joined(red, green, blue, 255) }
+        return Self.joined((red * alpha + 127) / 255, (green * alpha + 127) / 255, (blue * alpha + 127) / 255, alpha)
+    }
+
+    @inline(__always)
+    private static func joined(_ red: Int, _ green: Int, _ blue: Int, _ alpha: Int) -> UInt32 {
+        UInt32(truncatingIfNeeded: red | (green << 8) | (blue << 16) | (alpha << 24))
+    }
+
+    @inline(__always)
     private func store(_ red: Int, _ green: Int, _ blue: Int, _ alpha: Int, _ pixels: inout [UInt8], _ target: Int) {
-        let alpha = keepsAlpha ? alpha : 255
-        pixels[target] = UInt8((red * alpha + 127) / 255)
-        pixels[target + 1] = UInt8((green * alpha + 127) / 255)
-        pixels[target + 2] = UInt8((blue * alpha + 127) / 255)
-        pixels[target + 3] = UInt8(alpha)
+        put(packed(red, green, blue, alpha), &pixels, target)
+    }
+
+    @inline(__always)
+    private func put(_ color: UInt32, _ pixels: inout [UInt8], _ target: Int) {
+        precondition(target >= 0 && target < pixels.count - 3)
+        for index in 0..<4 { pixels[target &+ index] = UInt8(truncatingIfNeeded: color &>> UInt32(index &* 8)) }
     }
 }
 

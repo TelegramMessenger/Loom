@@ -60,6 +60,7 @@ final class Images {
     private var arts: [String: Art?] = [:]
     private(set) var handles: [String: UInt32] = [:]
     private var paths: [String: LoomVector?] = [:]
+    var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
     private var registryObserver: NSObjectProtocol?
     private let iconSet: LoomIconCatalog?
@@ -93,7 +94,10 @@ final class Images {
     deinit {
         if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }
         for item in registeredImages.values { loom_image_close_lottie(item.image) }
-        if session == loom_image_session() { handles.values.forEach(close) }
+        if session == loom_image_session() {
+            handles.values.forEach(close)
+            for case let symbol? in symbols.values { loom_image_symbol_close(symbol.id) }
+        }
     }
 
     private func closeRegisteredImage(_ id: String) {

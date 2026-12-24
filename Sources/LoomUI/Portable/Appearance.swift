@@ -2,6 +2,10 @@ import Foundation
 import LoomCore
 import LoomCoreAnimation
 
+public protocol LoomAppearanceView: AnyObject {
+    func applyAppearance(_ theme: AnyObject)
+}
+
 public enum LoomAppearance {
     public static var backgroundColor: () -> LoomColor = { .clear }
     public static var listBackgroundColor: () -> LoomColor = { .clear }

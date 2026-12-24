@@ -190,6 +190,9 @@ bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, flo
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
 typedef struct { uint32_t id; uint64_t ticket; } LoomLottieImage;
+typedef struct { uint32_t id; float w, h; } LoomSymbolImage;
+LoomSymbolImage loom_image_symbol(const char *_Nonnull name, float points, float weight, float scale, bool fills_pixels);
+void loom_image_symbol_close(uint32_t id);
 size_t loom_image_lottie_limit(void);
 LoomLottieImage loom_image_open_lottie(LoomImageBytes json);
 bool loom_image_lottie_exists(LoomLottieImage image);

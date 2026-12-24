@@ -20,6 +20,7 @@ mod pattern;
 mod pixels;
 mod soft;
 mod still;
+mod symbol;
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -42,8 +43,12 @@ fn swap_red_blue(bytes: &[u8]) -> Vec<u8> {
 
 impl Pixmap {
     fn from_bgra(width: u32, height: u32, bytes: Vec<u8>) -> Option<Self> {
-        let image = BgraImage::keep_premultiplied(width, height, bytes).ok()?;
-        Some(Self { width, height, image: Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])) })
+        BgraImage::keep_premultiplied(width, height, bytes).ok().map(Self::from_image)
+    }
+
+    fn from_image(image: BgraImage) -> Self {
+        let size = image.size();
+        Self { width: size.width.0 as u32, height: size.height.0 as u32, image: Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])) }
     }
 
     fn from_rgba(width: u32, height: u32, mut bytes: Vec<u8>) -> Option<Self> {
@@ -357,6 +362,7 @@ struct Store {
 
 impl Store {
     fn place(&mut self, media: Media) -> u32 {
+        let media = Media { stamp: next_stamp(), ..media };
         if let Some(id) = self.vacant.pop() {
             self.items[id as usize] = media;
             return id;
