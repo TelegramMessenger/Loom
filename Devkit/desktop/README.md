@@ -119,9 +119,11 @@ LoomDesktop runs the programmatic `Particles(engine: "spritekit")` element in a 
 
 The desktop simulation uses deterministic birth times and random ranges. Fields approximate SpriteKit, including smooth procedural noise and turbulence. A particle lives for at most 600 seconds. The renderer keeps up to 1,500 live particles per emitter (300 in untrusted documents) and accepts up to 64 keys per track. Textures use the requested square `size`. Additive blending and rotated bitmaps use GPUI effects when available.
 
+All other particles use the emitter, as in LoomUI, also `.particles(engine: "spritekit")` on a view. Moving the emitter changes the origin of new particles only. Deactivating the window suspends emitters and spoiler dust. An emitter draws up to 1,500 particles and keeps the last 64 bursts and the last 1,500 positions. Spinning bitmaps with the same image, color and size step share one picture. These pictures use up to 1,048,576 device pixels per frame, and bitmaps over this limit are drawn upright, as are all bitmaps when the host has no GPU effects.
+
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
@@ -129,7 +131,7 @@ For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See 
 
 For `Model("hero.glb")`, pass `--models models.json` with `{"hero.glb":"hero.tgm3"}`. The keys are exact model names. File paths are relative to the manifest. Each file contains a [LoomModelPayload](../../docs/3d-models.md#pipeline) prepared by the host's importer outside the renderer. The manifest can list up to 64 models with a combined budget of 128 MiB, counting the larger of each file and its decoded asset. Sibling screens share the manifest. A clip can send markers to `on animationEvent(name, id, clip)`. The last two parameters are optional.
 
-For `Emitter3D` in an app document, supply the sprite image through the host or map its name to a local PNG in the `--media` file. A paused scene redraws when the host supplies a new image. Reusing the same image leaves the scene idle. [Image and draw limits](../../docs/loom3d.md) apply per scene.
+`Scene3D(linear: true)` lights `.gloss(...)` and every other surface in linear light. For `Emitter3D` and the pictures of `.gloss` in an app document, supply the image through the host or map its name to a local file in the `--media` file. A paused scene redraws when the host supplies a new image. Reusing the same image leaves the scene idle. [Image and draw limits](../../docs/loom3d.md) apply per scene.
 
 `Scene3D` runs rigid bodies, joints and motors on the same fixed steps as on macOS. In [Pebble Mill](../../Tests/Fixtures/demos/games/pebblemill.loom), press Space to throw the ball and R to reset the bodies. See [Loom3D](../../docs/loom3d.md#loomdesktop) for the available events and `g3d` operations.
 
@@ -204,7 +206,7 @@ navigation.viewDidAppear(false)
 try DesktopStage(window, title: "App").show()
 ```
 
-Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Icons come from `theme.images` and then `theme.icons`, as on macOS. `LoomView.images` and native controls that are not Loom views are not drawn yet.
+Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
 ## Backdrops
 
@@ -381,6 +383,8 @@ The first line needs no window or input method. The Linux run starts its own hea
 
 While assistive technology is connected, every frame describes the screen to it: roles, labels, values and actions, by the rules in [accessibility](../../Sources/LoomCompiler/Docs/accessibility.md). Without it the tree is not built. The text of a secure field is never described, except for the digits of a `CodeField`, which are read cell by cell like in LoomUI.
 
+The text of a `TextField`, `SearchField` and `TokenField` can be read by characters, words and lines. The field that has the focus also gives its caret, its selection and the places of its visible lines, and a screen reader can set the caret and the selection. A secure or secret field gives none of this. A view that is `busy` is announced with `Loading` after 0.25 s and with `Done` at the end, as in LoomUI.
+
 The Linux check reads and operates a screen through AT-SPI in its own headless sway. Install `sway at-spi2-core gir1.2-atspi-2.0 python3-gi`:
 
 ```sh
@@ -502,6 +506,14 @@ With PlatformServices, `Platform.current.power` reports the battery level and `P
 With PlatformServices, `Platform.current.power` follows UPower's display device on the system bus. The first subscriber starts the watch. Cancelling the last subscription stops it. A window with `--verbose` prints the level at startup and when it changes, or `battery: absent` when there is no battery. If UPower is missing or restarts, subscribers wait for the next valid reading. If the system bus is unavailable, the host retries in the background with a delay that doubles from 250 ms to a maximum of 30 seconds.
 
 Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in this folder for a private bus and a simulated UPower service. It needs `dbus-run-session`, `gdbus`, `python3-dbus` and `python3-gi`. Set `LOOM_PLATFORM_SERVICES` to the package path for a separate checkout and `LOOM_HOST_LIBRARY` to the folder containing `libloom_gpui.so` if built outside `../gpui/target/release`.
+
+## Linux sleep and screen lock
+
+`Platform.current.workspace.observe` reports sleep, wake, screen lock, a switch to another session and display sleep. The Rust host follows logind on the system bus. On the session bus it follows the screen saver, `org.gnome.ScreenSaver` or else `org.freedesktop.ScreenSaver`, and `PowerSaveMode` of Mutter. It listens only to the owner of each name and never starts a service. `LinuxSessionBus` of PlatformServices turns the signals into events.
+
+logind holds the sleep back until the observers of `willSleep` have run, for at most its `InhibitDelayMaxSec`. Without a session bus at start the installed workspace stays in place, and the host reports none of these events. If a service or the system bus is missing, only its own events are missing. A service that starts later or restarts is read again. A missing system bus, or a bus that is lost later, is tried again after 250 ms and then less often, down to once in 30 seconds.
+
+Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` in this folder for two private buses with simulated services. It needs `dbus-daemon`, `gdbus`, `python3-dbus` and `python3-gi`.
 
 ## Linux sounds
 

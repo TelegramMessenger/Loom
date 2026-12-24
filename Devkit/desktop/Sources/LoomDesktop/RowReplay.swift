@@ -8,6 +8,7 @@ final class RowRecording {
         let stamp: UInt32
         let hosted: (name: String, size: CGSize)?
         var isHeld = false
+        var isPending = false
     }
 
     struct Setting: Equatable {
@@ -118,6 +119,7 @@ extension Painter {
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
+                if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { return false }
                 let shown = images.host?(hosted.name, hosted.size)
                 if let next = shown?.next { expect(next) }
                 guard picture.isHeld || shown?.id ?? 0 == picture.id else { return false }

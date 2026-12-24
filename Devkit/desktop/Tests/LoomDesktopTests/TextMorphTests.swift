@@ -98,6 +98,25 @@ final class TextMorphTests: XCTestCase {
         XCTAssertTrue(leaving.allSatisfy { $0 > 0 && $0 < 1 })
     }
 
+    func testANewLookDoesNotEndTheMorph() throws {
+        let screen = try open("state faded = false\n" + label(".opacity(faded ? 0.5 : 1)"))
+        change(screen, "Following", at: 1)
+        screen.runtime.set("faded", .bool(true))
+        screen.frame(size, scale: 1, time: 1.1)
+        XCTAssertNotNil(try shown(screen).morph)
+        screen.frame(size, scale: 1, time: 1.4)
+        XCTAssertNil(try shown(screen).morph)
+    }
+
+    func testANewWidthEndsTheMorph() throws {
+        let screen = try open("state wide = false\n" + label(".textAlign(.center).frame(width: wide ? 260 : 200)"))
+        change(screen, "Following", at: 1)
+        XCTAssertNotNil(try shown(screen).morph)
+        screen.runtime.set("wide", .bool(true))
+        screen.frame(size, scale: 1, time: 1.1)
+        XCTAssertNil(try shown(screen).morph)
+    }
+
     func testTextThatCannotBeSplitFades() throws {
         let marked = "state text = \"Follow\"\nVStack { Text { Span(text).background(.red) }.contentTransition(\"textMorph\") }"
         for source in [label(".glyphRange(0, 3)"), label(".lineLimit(1).frame(width: 30)"), marked] {
