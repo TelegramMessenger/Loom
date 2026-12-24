@@ -1,3 +1,5 @@
+import LoomCore
+
 enum ScenePluginPolicy {
     static func premultipliedClearRGBA(packedBGRA bg: UInt32) -> (r: Double, g: Double, b: Double, a: Double) {
         let a = Double(bg >> 24) / 255
@@ -22,6 +24,20 @@ enum ScenePluginPolicy {
 
     static func targetFps(fullRate: Bool, idleFps: Double, ambientFps: Double) -> Double {
         fullRate ? 0 : (idleFps > 0 ? idleFps : ambientFps)
+    }
+
+    static func tickFps(_ value: Value?) -> Double {
+        guard let fps = value?.asDouble, fps.isFinite, fps > 0 else { return 0 }
+        return min(fps, 240)
+    }
+
+    static func tickInterval(limit: Double, tickFps: Double) -> Double {
+        let rates = [limit, tickFps].filter { $0 > 0 }
+        return rates.min().map { 1 / $0 * 0.999 } ?? 0
+    }
+
+    static func relaysDrawables(ticking: Bool, clockFps: Double) -> Bool {
+        ticking && (clockFps <= 0 || clockFps > 60)
     }
 
     static func textureSize(width: Double, height: Double) -> (width: Int, height: Int) {

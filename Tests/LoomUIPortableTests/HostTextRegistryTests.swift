@@ -1,0 +1,85 @@
+#if LOOM_PORTABLE && !canImport(CoreText)
+import Foundation
+import LoomCore
+@testable import LoomUI
+import XCTest
+
+final class HostTextRegistryTests: XCTestCase {
+    private final class Shaper: LoomTextShaper {
+        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+            text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10) }
+        }
+    }
+
+    private final class Cache: HostTextCache {
+        var removed: [String] = []
+        func remove(_ id: String, through generation: UInt64) { removed.append(id) }
+    }
+
+    private let font = LoomFont.systemFont(ofSize: 10), bold = LoomFont.systemFont(ofSize: 10, weight: .bold)
+
+    override func setUp() { LoomTextShapers.current = Shaper() }
+    override func tearDown() { LoomTextShapers.reset() }
+
+    private func layout(_ text: String = "one two three", width: CGFloat = 80, lineLimit: Int? = nil) throws -> LoomHostTextLayout {
+        try XCTUnwrap(LoomCoreTextBackend.Label(text, font: font, color: .black).layout(width: width, lineLimit: lineLimit))
+    }
+
+    func testTheOldestTextLeavesFirstAndItsCachesHearAboutIt() throws {
+        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), first = Cache(), second = Cache(), text = try layout()
+        registry.register("a", text)
+        registry.register("b", text)
+        XCTAssertNotNil(registry.entry("a", attaching: first))
+        XCTAssertNotNil(registry.entry("a", attaching: second))
+        XCTAssertNotNil(registry.entry("a", attaching: second))
+        registry.register("c", text)
+        XCTAssertNil(registry.layout("b"))
+        XCTAssertEqual(registry.count, 2)
+        let generation = registry.register("a", text)
+        XCTAssertEqual(first.removed, ["a"])
+        XCTAssertEqual(second.removed, ["a"])
+        XCTAssertTrue(registry.isCurrent("a", generation))
+        XCTAssertTrue(registry.isNewestRegistration(generation))
+        registry.unregister("a")
+        XCTAssertFalse(registry.isCurrent("a", generation))
+        registry.removeAll()
+        XCTAssertEqual(registry.count, 0)
+        XCTAssertEqual(registry.cost, 0)
+    }
+
+    func testAScopeLeavesAlone() throws {
+        let registry = LoomHostText(), text = try layout()
+        XCTAssertEqual(registry.admit([("row/1", text), ("row/2", text), ("rows/1", text)])?.count, 3)
+        XCTAssertNil(registry.admit([("row/1", text)]))
+        registry.removeScope("row")
+        XCTAssertNil(registry.layout("row/1"))
+        XCTAssertNotNil(registry.layout("rows/1"))
+    }
+
+    func testPiecesFollowStylesLinesAndCuts() throws {
+        let label = LoomCoreTextBackend.Label(spans: [LoomCoreTextBackend.Label.Span("one ", font: font), LoomCoreTextBackend.Label.Span("two three", font: bold)])
+        let text = try XCTUnwrap(label.layout(width: 80)), pieces = text.pieces
+        XCTAssertEqual(pieces.map(\.text), ["one ", "two ", "three"])
+        XCTAssertEqual(pieces.map { $0.style.font.face.weight }, [.regular, .bold, .bold])
+        XCTAssertEqual(pieces.map(\.frame.minX), [0, 40, 0])
+        XCTAssertEqual(pieces.map(\.baseline), [text.origins[0].y, text.origins[0].y, text.origins[1].y])
+        let cut = try layout(lineLimit: 1).pieces
+        XCTAssertEqual(cut.last?.text, "\u{2026}")
+        XCTAssertEqual(cut.last?.isMark, true)
+        XCTAssertEqual(try layout().frames(of: NSRange(location: 4, length: 9)).map { CGRect(x: $0.minX, y: 0, width: $0.width, height: 0) },
+                       [CGRect(x: 40, y: 0, width: 40, height: 0), CGRect(x: 0, y: 0, width: 50, height: 0)])
+    }
+
+    func testHiddenTextHasNoPieces() throws {
+        let text = try layout(width: 500).withSpoilers([(NSRange(location: 4, length: 3), CGRect(x: 40, y: 0, width: 30, height: 10))], color: .black)
+        XCTAssertEqual(text.pieces.map(\.text), ["one ", " three"])
+        XCTAssertEqual(text.pieces.map(\.frame.minX), [0, 70])
+    }
+
+    func testAFontKeepsItsLookAsASpec() {
+        XCTAssertEqual(FontSpec(bold), FontSpec(size: 10, weight: "bold"))
+        XCTAssertEqual(FontSpec(.systemFont(ofSize: 9, weight: .ultraLight)).weight, "ultraLight")
+        XCTAssertEqual(FontSpec(.monospacedDigitSystemFont(ofSize: 9, weight: .regular)).digits, true)
+    }
+}
+#endif

@@ -45,23 +45,4 @@ public struct InteractionContentAnchor {
         return Resolved(screenFrame: screenFrame)
     }
 }
-
-public enum LoomModalMorphContext {
-    private static let sources = ModalContextPolicy<AnyObject>()
-    private static let regions = ModalContextPolicy<InteractionContentAnchor.Region>()
-
-    public static var currentRegion: (() -> InteractionContentAnchor.Region?)? { regions.current }
-
-    public static func withRegion<Result>(_ region: (() -> InteractionContentAnchor.Region?)?, perform action: () throws -> Result) rethrows -> Result {
-        try regions.withSource(region, perform: action)
-    }
-
-    public static func withSource<Result>(_ source: (() -> AnyObject?)?, perform action: () throws -> Result) rethrows -> Result {
-        try sources.withSource(source, perform: action)
-    }
-
-    public static func withSource<Result>(host: AnyObject?, perform action: () throws -> Result) rethrows -> Result {
-        try sources.withSource(host: host as? LoomHost, perform: action)
-    }
-}
 #endif

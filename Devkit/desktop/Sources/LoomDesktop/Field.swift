@@ -93,6 +93,9 @@ final class Field {
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
+    #if os(Linux) || os(Windows)
+    var spelling = FieldSpelling()
+    #endif
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element
@@ -223,7 +226,7 @@ struct FieldLayout {
         let plain = CGRect(x: e.rightToLeft ? edge : inset, y: 0, width: max(0, e.frame.width - edge - inset), height: e.frame.height)
         mirrored = e.rightToLeft && !multiline && (e.kind == .searchField || e.kind == .tokenField || e.style.textAlign == .end)
         block = Field.block(e, type, width: plain.width, text: edit.text)
-        search = e.kind == .searchField ? SearchLayout(e, block: block, focused: field != nil || texts.search(e) != nil, hasText: !edit.text.isEmpty) : nil
+        search = e.kind == .searchField ? SearchLayout(e, block: block, images: type.images, focused: field != nil || texts.search(e) != nil, hasText: !edit.text.isEmpty) : nil
         area = search?.area ?? (e.kind == .tokenField ? type.tokens(e).area(e) : plain)
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
         top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height) / 2

@@ -98,10 +98,18 @@ open class SimpleLayer: LoomHostLayer {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: bounds.size) }
     }
 
-    public var shownOpacity: Double { fades > 0 ? motion.presentation.opacity : Double(opacity) }
+    var keyframes: LoomLayerKeyframes?
+
+    public var shownOpacity: Double { keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
+
+    public var shownScale: CGSize { keyframes?.pose.scale ?? CGSize(width: 1, height: 1) }
 
     public var shownFrame: CGRect {
-        slides > 0 ? frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : frame
+        let resting = slides > 0 ? frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : frame
+        guard let pose = keyframes?.pose else { return resting }
+        let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
+        return CGRect(x: resting.minX + pose.offset.x + anchorPoint.x * (resting.width - size.width), y: resting.minY + pose.offset.y + anchorPoint.y * (resting.height - size.height),
+                      width: size.width, height: size.height)
     }
 
     public func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: LoomStageCurve = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
@@ -386,5 +394,22 @@ open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider {
         isPlayable = playable
         playbackChanged()
     }
+}
+
+open class LoomLayerSlot {
+    public let view: LoomHostView
+    public var onResize: ((CGSize) -> Void)?
+    private var observer: NSObjectProtocol?
+
+    public init(content: LoomHostView? = nil, flipped: Bool = true, interactive: Bool = false) {
+        view = content ?? LoomHostView(frame: .zero)
+        view.isEventLess = !interactive
+        observer = NotificationCenter.default.addObserver(forName: LoomHostView.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.onResize?(self.view.frame.size)
+        }
+    }
+
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
 #endif

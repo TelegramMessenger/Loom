@@ -43,7 +43,7 @@ extension Desktop {
         made.emitted = { [weak made] name, args in
             guard let made, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
             do {
-                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made)
+                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made, asPage: false)
             } catch {
                 Log.warn("\(error)")
                 made.show(["problem": .string("\(error)")])
@@ -193,6 +193,10 @@ do {
     #endif
     #if os(Linux) || os(Windows)
     if options.shot == nil, options.bench == nil { HostAudio.install() }
+    if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
+        Screen.speller = Speller.make(inBackground: options.shot == nil)
+        Screen.speller?.onChange = { for window in Desktop.windows.values { window.perform { loom_host_redraw() } } }
+    }
     #endif
     let screen: Screen
     if let name = options.bench {

@@ -44,7 +44,7 @@ The compiler stores both lists as `meta requires` and `meta libraries`, so a doc
 
 ## Screen metadata
 
-- **Metadata.** `meta key = value` tells the host how to present the screen. `title "Key"` is the localised title. The app's screen host reads these keys; standalone `loomc` and a plain `LoomView` accept them and ignore them:
+- **Metadata.** `meta key = value` tells the host how to present the screen. `title "Key"` is the localised title. The app's screen host reads these keys. LoomDesktop reads those of modals, popovers and the navigation bar that its README names. Standalone `loomc` and a plain `LoomView` accept them and ignore them:
   - `presentation`: `"modal"`, `"popover"`, or push (the default). A popover is sized by `width` and `height`, honours `autoclose` and `popoverBackground`, has no bar, and takes no focus unless `acceptsFocus`.
   - `button`: a localisation key for the modal's primary button, which runs `on primary()`. `buttonStyle` (`"destructive"`) styles it.
   - `buttonState`: the name of a state slot holding `["title": key, "enabled": Bool, "destructive": Bool]`, applied to the primary button after every update; a missing key keeps the default. `buttonEnabled`: a state slot; the primary button is enabled while it is truthy.

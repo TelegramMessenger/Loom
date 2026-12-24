@@ -12,7 +12,8 @@ public typealias LoomPlatformResponder = LoomFocusTarget
 public typealias LoomPlatformModifiers = LoomModifierFlags
 
 extension LoomNavigation.LoomHostView {
-    func adoptLayer(_ wanted: Bool) {}
+    public func adoptLayer(_ wanted: Bool) {}
+    public func clipsContent(_ wanted: Bool) { masksToBounds = wanted }
     func showOverflow() { masksToBounds = false }
     func smoothCorners() {}
     var isInMotion: Bool { isSliding || isFading }
@@ -71,13 +72,6 @@ extension LoomView {
 
 public extension LoomNativeControl {
     var view: LoomPlatformView { mountHost.hostView ?? LoomPlatformView() }
-}
-
-public extension LoomDocumentModal {
-    static var presented: [LoomDocumentModal] { [] }
-    var presentingWindow: LoomPlatformWindow? { nil }
-    var content: LoomView? { nil }
-    func isPresented(in window: LoomPlatformWindow) -> Bool { false }
 }
 
 public extension LoomController {

@@ -919,7 +919,8 @@ public struct Document: Hashable {
     }
 
     package var tooltipNodes: Set<Int32>? {
-        facts.facts.tooltipNodes { findTooltipNodes() }
+        let used = uses(.tooltip)
+        return facts.facts.tooltipNodes { used ? findTooltipNodes() : nil }
     }
 
     package var tooltipNodeScans: Int { facts.facts.tooltipScans }
@@ -935,19 +936,33 @@ public struct Document: Hashable {
     public var hasFlightTargets: Bool { uses(.flightTarget) }
 
     private func findTooltipNodes() -> Set<Int32>? {
-        guard nodes.contains(where: { $0.prop(.tooltip) != nil }) else { return nil }
-        var visited = Set<Int32>()
+        var visited = [Bool](repeating: false, count: nodes.count)
         var found = Set<Int32>()
         func visit(_ index: Int32) {
-            guard index >= 0, Int(index) < nodes.count, visited.insert(index).inserted else { return }
-            let node = nodes[Int(index)]
-            for child in node.children { visit(child) }
-            if node.prop(.tooltip) != nil || node.children.contains(where: { found.contains($0) }) {
-                found.insert(index)
+            guard nodes.indices.contains(Int(index)), !visited[Int(index)] else { return }
+            visited[Int(index)] = true
+            var holds = nodes[Int(index)].props.contains { $0.key == .tooltip }
+            for child in nodes[Int(index)].children {
+                visit(child)
+                holds = holds || found.contains(child)
             }
+            if holds { found.insert(index) }
         }
         visit(root)
         return found.isEmpty ? nil : found
+    }
+
+    package func handlesAppearance(under list: Int32) -> Bool {
+        memoized("onAppear.\(list)") {
+            var visited = [Bool](repeating: false, count: nodes.count)
+            func visit(_ index: Int32) -> Bool {
+                guard nodes.indices.contains(Int(index)), !visited[Int(index)] else { return false }
+                visited[Int(index)] = true
+                return nodes[Int(index)].props.contains { $0.key == .onAppear || $0.key == .onDisappear }
+                    || nodes[Int(index)].children.contains(where: visit)
+            }
+            return nodes[Int(list)].children.contains(where: visit)
+        }
     }
 
     public func slot(named name: String) -> Int? {
