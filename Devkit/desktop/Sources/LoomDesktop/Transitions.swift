@@ -1,6 +1,19 @@
 import Foundation
 import LoomCore
 
+extension Document {
+    func paths(to selected: [Bool]) -> [Bool] {
+        var found = selected, grows = true
+        while grows {
+            grows = false
+            for index in found.indices.reversed() where !found[index] && nodes[index].children.contains(where: { found[Int($0)] }) {
+                (found[index], grows) = (true, true)
+            }
+        }
+        return found
+    }
+}
+
 final class Transitions {
     struct Pose {
         var opacity: Double
@@ -43,20 +56,9 @@ final class Transitions {
     init(_ document: Document) {
         (nodes, paths) = document.uses(.transition) ? document.memoized("transitionNodes") {
             let own = document.nodes.map { node in !node.kind.isTransparent && node.props.contains { $0.key == .transition } }
-            return own.contains(true) ? (own, Self.paths(to: own, in: document)) : ([], [])
+            return own.contains(true) ? (own, document.paths(to: own)) : ([], [])
         } : ([], [])
         swaps = document.containerTransitionNodes
-    }
-
-    private static func paths(to nodes: [Bool], in document: Document) -> [Bool] {
-        var found = nodes, grows = true
-        while grows {
-            grows = false
-            for index in found.indices.reversed() where !found[index] && document.nodes[index].children.contains(where: { found[Int($0)] }) {
-                (found[index], grows) = (true, true)
-            }
-        }
-        return found
     }
 
     var isEmpty: Bool { moving.isEmpty }

@@ -316,6 +316,11 @@ void loom_host_title(const char *_Nonnull text);
 void loom_host_on_window(void (*_Nonnull shown)(uint32_t id), void (*_Nonnull closed)(uint32_t id));
 void loom_host_open_window(uint32_t id, const char *_Nonnull title, float width, float height);
 void loom_host_close_window(uint32_t id);
+typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
+void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
+void loom_host_place_window(uint32_t id, LoomWindowPlace place);
+void loom_host_limit_window(uint32_t id, float width, float height);
+void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
 bool loom_host_capture(const char *_Nonnull path, float width, float height, float scale,
                        void (*_Nonnull frame)(float width, float height, float scale, double time),

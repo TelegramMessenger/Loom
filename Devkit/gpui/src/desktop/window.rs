@@ -1,9 +1,9 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, Pixels, canvas, div, px, size,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
+    Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -42,6 +42,7 @@ struct Pending {
     activate: bool,
     attention: bool,
     hide: bool,
+    full_screen: Option<Option<bool>>,
 }
 
 #[derive(Default)]
@@ -161,6 +162,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
     ACTIVE.set(window.is_window_active());
+    place::report(window);
     let drawn = surface::measure(w, h);
     if drawn {
         let time = now();
@@ -371,6 +373,13 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if pending.hide {
         window.minimize_window();
     }
+    #[cfg(feature = "capture")]
+    let turns = TICK.get().is_none();
+    #[cfg(not(feature = "capture"))]
+    let turns = true;
+    if let Some(wanted) = pending.full_screen.filter(|_| turns) {
+        place::turn(window, wanted);
+    }
     if pending.activate {
         window.activate_window();
         #[cfg(target_os = "linux")]
@@ -424,6 +433,7 @@ pub struct Screen {
     focus: FocusHandle,
     _visibility: Subscription,
     _activation: Subscription,
+    _bounds: Subscription,
 }
 
 impl Drop for Screen {
@@ -766,8 +776,12 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         }
         window.refresh();
     });
+    let bounds = cx.observe_window_bounds(window, |_, window, _| {
+        panes::enter(window);
+        place::report(window);
+    });
     report_presence(window);
-    Screen { pane, focus, _visibility: visibility, _activation: activation }
+    Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
 }
 
 fn signals() -> futures::channel::mpsc::UnboundedReceiver<()> {
@@ -821,13 +835,14 @@ pub fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
     cx.new(|cx| screen_view(window, cx))
 }
 
-fn extent_of(width: f32, height: f32) -> gpui::Size<Pixels> {
-    size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)))
+pub(super) fn ask_full_screen(wanted: Option<bool>) {
+    PENDING.with_borrow_mut(|p| p.full_screen = Some(wanted));
+    loom_host_signal();
 }
 
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let options = options(asked.title, extent_of(asked.width, asked.height), cx);
+        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {
             let made = made.await;
@@ -841,9 +856,11 @@ pub(super) fn open_asked(cx: &mut App) {
     }
 }
 
-fn options(title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+fn options(id: u32, title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+    let (bounds, least) = place::opening(id, extent, cx);
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
+        window_bounds: Some(bounds),
+        window_min_size: least,
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
@@ -865,7 +882,7 @@ pub fn loom_host_run(
     #[cfg(target_os = "windows")]
     super::trace::install();
     let title = title.to_str().to_owned();
-    let extent = extent_of(width, height);
+    let extent = place::extent(width, height);
     std::panic::catch_unwind(|| {
         let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
@@ -887,7 +904,7 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
-            let first = options(title, extent, cx);
+            let first = options(0, title, extent, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
