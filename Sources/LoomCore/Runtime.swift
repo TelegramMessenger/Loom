@@ -5336,6 +5336,23 @@ public final class LoomRuntime {
         itemsInDisplayOrder(e, rawItems(e, node: node))
     }
 
+    package func holdDisplayOrder(of e: Element) {
+        let node = nodes[Int(e.node)]
+        heldOrder = HeldOrder(loop: e, keys: rowKeys(e, node: node, items: rawItems(e, node: node)))
+    }
+
+    package func releaseDisplayOrder() { heldOrder = nil }
+
+    private func rowKeys(_ e: Element, node: Node, items: [Value]) -> [Value] {
+        items.enumerated().map { index, item in rowKey(node, locals: rowLocals(e, node: node, item: item, index: index), item: item) }
+    }
+
+    private func resetDisplayOrder(_ e: Element, node: Node, items: [Value]? = nil) {
+        guard e.displayOrder != nil else { return }
+        if let heldOrder, heldOrder.loop === e, rowKeys(e, node: node, items: items ?? rawItems(e, node: node)) == heldOrder.keys { return }
+        e.displayOrder = nil
+    }
+
     private func recordListReconciliation(_ e: Element, items: [Value]) {
         guard hasFlushListOps || !pendingListOps.isEmpty, let target = forEachBinding(e.node)?.target else { return }
         pendingListOps[target]?.recordReconciliation(of: e)
@@ -5471,6 +5488,13 @@ public final class LoomRuntime {
         recomputeSubtree(row)
         return row
     }
+
+    private struct HeldOrder {
+        weak var loop: Element?
+        let keys: [Value]
+    }
+
+    private var heldOrder: HeldOrder?
 
     public private(set) var geometryTargets: [LoomGeometryTarget] = []
 
@@ -6186,11 +6210,11 @@ public final class LoomRuntime {
                 ? applied == 0 && applyLazyOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
                 : applied == 0 && applyEagerOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
             if handled { return }
-            e.displayOrder = nil
+            let updatedItems = applied > 0 ? batch.activeItems : nil
+            resetDisplayOrder(e, node: node, items: updatedItems)
             let savedLocal = localPatchLocal
             localPatchLocal = -1
-            let updatedItems = applied > 0 ? batch.activeItems : nil
-            reconcile(e, node: node, changed: changed, localsChanged: localsChanged, updatedItems: updatedItems)
+            reconcile(e, node: node, changed: changed, localsChanged: localsChanged, updatedItems: updatedItems.map { itemsInDisplayOrder(e, $0) })
             localPatchLocal = savedLocal
             recomputeUp(e)
             return
@@ -6263,7 +6287,7 @@ public final class LoomRuntime {
             if e.isLazyGrid { e.captureGridAnchor(editing: true) }
             let node = nodes[Int(e.node)]
             let ordered = e.displayOrder == nil
-            e.displayOrder = nil
+            resetDisplayOrder(e, node: node)
             let savedLocal = localPatchLocal
             localPatchLocal = -1
             reconcile(e, node: node, changed: changed, localsChanged: localsChanged, previous: ordered && !wholeList ? previousItems : nil, edit: ordered ? precomputedEdit : nil)
