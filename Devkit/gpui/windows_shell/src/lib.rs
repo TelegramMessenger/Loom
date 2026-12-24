@@ -6,6 +6,7 @@ pub mod hello;
 pub mod raw_input;
 pub mod resources;
 pub mod speech;
+pub mod web;
 
 pub use pictures::{Picture, icon, thumbnail};
 use std::ffi::{c_void, OsStr};

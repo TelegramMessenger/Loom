@@ -9,7 +9,7 @@ import LoomUI
 
 extension Screen: LoomAudioHost {
     var bounds: CGRect { CGRect(origin: .zero, size: size) }
-    var sounds: LoomAudioAssetSource? { nil }
+    var sounds: LoomAudioAssetSource? { hostingView?.sounds }
     var spatialAudioSources: [LoomSpatialAudioSource] {
         let sources: [LoomSpatialAudioSource?] = [physicsSimulation, scenes?.first]
         return sources.compactMap { $0 }

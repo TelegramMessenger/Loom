@@ -872,15 +872,11 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn inactive_listen_returns_immediately_and_active_listen_registers_without_cloning() {
-        use gpui::{AppContext, TestAppContext, TestDispatcher, px, size};
+        use gpui::{AppContext, TestAppContext, px, size};
 
         let _guard = crate::desktop::media::tests::exclusive();
         reset();
-        let mut cx = TestAppContext::build_with_text_system(
-            TestDispatcher::new(0),
-            None,
-            gpui_platform::current_text_system(),
-        );
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(320.), px(240.)), crate::desktop::window::screen_view);
         cx.update_window(handle.into(), |_, window, _| {
             begin(window, 0.);
