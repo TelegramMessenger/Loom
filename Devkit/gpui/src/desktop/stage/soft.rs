@@ -3012,6 +3012,22 @@ mod shots {
     }
 
     #[test]
+    fn a_snapshot_keeps_the_colors_of_an_emoji() {
+        fn scene() {
+            loom_snapshot_begin();
+            written(c"👋", 1.);
+            let map = stage(|s| {
+                let start = s.layers.open.last().unwrap().start;
+                snapshot(s, start, rect(0., 0., 60., 60.))
+            });
+            let colored = map.unwrap().pixels().iter().filter(|pixel| pixel.alpha() > 200 && pixel.red().abs_diff(pixel.blue()) > 60).count();
+            assert!(colored > 100, "{colored}");
+            loom_snapshot_end(0, 0., 0., 60., 60.);
+        }
+        shot("emoji-snapshot", 60., scene);
+    }
+
+    #[test]
     fn a_colored_glyph_is_kept_once_for_every_ink() {
         thread_local! {
             static KEPT: Cell<usize> = const { Cell::new(0) };

@@ -323,4 +323,25 @@ mod tests {
         assert_eq!(&pixels[at..at + 4], &[255, 255, 0, 255]);
         reset();
     }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_glass_refracts_an_emoji_in_its_colors() {
+        use crate::desktop::{blend::capture::shot, stage::loom_text_paint, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
+
+        fn scene() {
+            assert!(loom_glass(shift_program(64, 2.).as_slice().into()));
+            assert!(loom_glass_content_begin());
+            loom_text_begin();
+            loom_text_span(c"👋".into(), c".SystemUIFont".into(), 24., 400., 0, 0x102030ff, 0., 0.);
+            loom_text_line(0, u32::MAX, false, 0, 0);
+            loom_text_paint(loom_text_end(), 0, 12., 40., 1., 1., false, 0);
+            assert!(loom_glass_content_end(0., 0., 60, 60));
+            let mut pixels = vec![0; 60 * 60 * 4];
+            assert!(loom_glass_content_read(pixels.as_mut_slice().into()));
+            let colored = pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 200 && pixel[0].abs_diff(pixel[2]) > 60).count();
+            assert!(colored > 100, "{colored}");
+        }
+        shot("glass-emoji", 60., scene);
+    }
 }
