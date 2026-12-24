@@ -1001,7 +1001,7 @@ final class Painter {
     private func model(_ e: Element) -> Shown {
         let s = e.style
         return Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil), sides: Self.sides(s), shadow: LoomShadowPlan(s))
+                     edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil), shadow: LoomShadowPlan(s))
     }
 
     func follow(_ session: LoomLayoutSession) {
@@ -1154,12 +1154,6 @@ final class Painter {
             finishGlass?()
             edge.paint(c, bounds, radii, line)
         }
-    }
-
-    static func sides(_ s: ElementStyle) -> Insets {
-        guard let sides = s.borderSides.fields else { return Insets() }
-        func side(_ name: String) -> CGFloat { max(0, sides[name]?.asCoordinate ?? 0) }
-        return Insets(top: side("top"), leading: side("leading"), bottom: side("bottom"), trailing: side("trailing"))
     }
 
     static func borderIntervals(_ pattern: [Double]) -> [Double]? {
@@ -1550,6 +1544,7 @@ final class Painter {
         let next = face(e, e.style.image)
         guard let shown = look.changes else { return paint(next, on: c) }
         if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
+        if shown.face != next { spoil() }
         guard let swap = shown.fade else { return paint(shown.face ?? next, on: c) }
         for (old, pose) in swap.leaving(at: time) { paint(old, on: c.moved(0, 0, opacity: pose.opacity), leaves: true) }
         let entering = swap.entering(at: time).opacity
@@ -1643,7 +1638,7 @@ final class Painter {
                 placeholder(name, c, rect, radii)
             }
             if loom_image_duration(id) > 0, loom_image_frame_count(id) > 1 { pace(1.0 / 60) }
-        case nil: if !symbol() { placeholder(name, c, rect, radii) }
+        case nil: if !symbol() { placeholder(name, c, rect, radii, stays: images.isMissing(name)) }
         }
     }
 
@@ -1719,8 +1714,8 @@ final class Painter {
         }, ink)
     }
 
-    private func placeholder(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
-        spoil()
+    private func placeholder(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, stays: Bool = false) {
+        if !stays { spoil() }
         guard !isFixture else { return }
         switch stand(name) {
         case .empty: break
@@ -1761,7 +1756,7 @@ final class Painter {
         let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture, turn: turn) : nil
         guard let shown = held ?? picture else {
             let pending = images.hostHandles(name)
-            if images.host != nil { recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked), isPending: pending)) }
+            recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked), isPending: pending))
             return pending
         }
         let id = shown.id

@@ -17,9 +17,9 @@ state speed = 0
 state jumps = 0
 
 Physics {
-    Circle().fill(.accent).frame(width: 24, height: 24).body(.dynamic).id("hero")
+    Circle().frame(width: 24, height: 24).body(.dynamic).id("hero")
         .sound("builtin:engine", loop: true, volume: 0.6, pitch: 0.8 + speed / 20)
-    Rect().fill("orange").frame(width: 40, height: 40).id("coin").sound("builtin:coin", trigger: level)
+    Rect().frame(width: 40, height: 40).id("coin").sound("builtin:coin", trigger: level)
 }
 .audio(music: level == 1 ? "builtin:music1" : "builtin:music2", crossfade: 2, paused: paused, listener: "hero")
 
@@ -118,7 +118,7 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 
 ## Tests and benchmark
 
-- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC, CAF and FLAC, format and sample validation, damaged files, and budget boundaries.
+- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC, CAF, FLAC and MP3, format and sample validation, damaged files, and budget boundaries.
 - `swift test --filter LoomTests.Audio`: the portable part on macOS, Linux and Windows: clip validation and reads, the cache (scopes, budgets, eviction order, shared loads), placement, configuration parsing and the built-in sounds.
 - `swift test --filter LoomAudioMixerTests`: the portable mixer rendered offline.
 - `swift test --filter LoomAudioTests` at the repository root on macOS: payload format and fuzzing, the engine in offline manual rendering (voices, limits, stealing, pan, pitch, 3D attenuation, crossfades, pause and hide, allocation-free updates, sessions created while the engine runs), the plugin (emitters, triggers, trust, listener, pause with the game loop), the compiler and the gallery pages.
