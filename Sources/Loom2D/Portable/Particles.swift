@@ -42,7 +42,6 @@ final class P2Particles {
         spin.resize(c, 0)
         phase.resize(c, 0)
         flipSpeed.resize(c, 0)
-        life.removeAll()
         life.resize(c, 0)
         maxLife.resize(c, 0)
         halfW.resize(c, 0)
