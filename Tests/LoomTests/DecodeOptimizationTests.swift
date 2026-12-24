@@ -436,7 +436,7 @@ final class DecodeOptimizationTests: XCTestCase {
         reader = Reader(highBit, limits: DecodeLimits())
         XCTAssertEqual(try reader.varint(), UInt64(1) << 63, "ten-byte high bit")
         XCTAssertEqual(reader.pos, 10, "ten-byte high bit")
-        let wideInteger = Document(exprs: [Expr(code: [.push(.int(1 << 62))])], nodes: [spacer])
+        let wideInteger = Document(exprs: [Expr(code: [.push(.double(4_611_686_018_427_387_904))])], nodes: [spacer])
         XCTAssertEqual(try Document(data: titleDocument([], integerOperand: highBit)), wideInteger, "ten-byte integer operand")
 
         for length in 0...9 {
@@ -462,7 +462,7 @@ final class DecodeOptimizationTests: XCTestCase {
             nodes: [Node(kind: .spacer)]
         )
         let decoded = try Document(data: document.encoded(formatVersion: 4))
-        XCTAssertEqual(decoded.state.first?.initial, .list(ints.map(Value.int)))
+        XCTAssertEqual(decoded.state.first?.initial, .list(ints.map { Value.exactInt($0).map(Value.int) ?? .double(Double($0)) }))
         let doubles = try XCTUnwrap(decoded.state.dropFirst().first?.initial.asList)
         XCTAssertEqual(doubles.count, patterns.count)
         for (value, bits) in zip(doubles, patterns) {

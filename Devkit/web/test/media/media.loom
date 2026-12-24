@@ -1,0 +1,46 @@
+title "Media"
+state playing = false
+
+component Section(title) { Text(title).font(size: 13).weight(.semibold).color(.secondary) }
+
+ScrollView {
+    VStack(spacing: 10, alignment: .leading) {
+        Text("Media in the browser host").font(size: 22).weight(.bold)
+        Text("Each picture below is a file the host decodes: no system player.").color(.secondary)
+
+        Section("Photo (JPEG) and the same photo blurred")
+        HStack(spacing: 12) {
+            Image("demo:photo").contentMode("fill").frame(width: 240, height: 180).cornerRadius(12)
+            Image("demo:photo").contentMode("fill").blur(10).frame(width: 240, height: 180).cornerRadius(12)
+        }
+
+        Section("Animated sticker (TGS) and video sticker (WebM, VP9 with alpha)")
+        HStack(spacing: 12) {
+            Media("demo:sticker").frame(width: 160, height: 160).background(.accent).cornerRadius(12)
+            Media("demo:webm").frame(width: 160, height: 160).background(.accent).cornerRadius(12)
+        }
+
+        Section("GIF")
+        Media("demo:gif").frame(width: 240, height: 180).cornerRadius(12)
+
+        Section("Video (MP4, H.264) and a long video played by a <video> element")
+        HStack(spacing: 12) {
+            Media("demo:video").frame(width: 320, height: 180).cornerRadius(12)
+            Media("demo:long").frame(width: 320, height: 180).cornerRadius(12)
+        }
+
+        Section("Voice message (Opus in Ogg)")
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                Rect().fill(.background).frame(width: 4, height: 14).cornerRadius(1)
+                Rect().fill(.background).frame(width: playing ? 4 : 0, height: 14).cornerRadius(1)
+            }.frame(width: 40, height: 40).background(.accent).cornerRadius(20).onTap { playing = !playing }
+            HStack(spacing: 2) {
+                for level in [3, 6, 9, 14, 10, 7, 12, 18, 22, 16, 9, 5, 8, 13, 19, 24, 17, 11, 6, 4, 7, 12, 15, 10, 6, 3] {
+                    Rect().fill(playing ? .accent : .secondary).frame(width: 3, height: level).cornerRadius(1.5)
+                }
+            }.frame(height: 26)
+            Text("0:03").font(size: 12).color(.secondary)
+        }.padding(h: 10, v: 8).background("surface").cornerRadius(18).id("voice")
+    }.padding(24)
+}

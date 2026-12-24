@@ -656,8 +656,7 @@ public enum VM {
             let lo = args.count > 1 ? (args[0].asInt ?? 0) : 0
             let hi = args.count > 1 ? (args[1].asInt ?? 0) : (args.first?.asInt ?? 0)
             guard hi > lo else { return 0 }
-            let (length, overflow) = hi.subtractingReportingOverflow(lo)
-            return (overflow ? collectionLimit : Swift.min(length, collectionLimit)) >> 4
+            return (Value.subtracting(hi, lo).map { Swift.min($0, collectionLimit) } ?? collectionLimit) >> 4
         case .entries:
             if case let .record(r)? = args.first { return r.count }
             return 0
@@ -1163,8 +1162,8 @@ public enum VM {
     }
 
     static func toInt(_ d: Double) -> Value {
-        guard d.isFinite, abs(d) < 9.2e18 else { return .double(d) }
-        return .int(Int(d))
+        guard d.isFinite, let i = Value.exactInt(d.rounded(.towardZero)) else { return .double(d) }
+        return .int(i)
     }
 
     static let entryShape = LoomShape.builder(["key", "value"])
@@ -1218,10 +1217,9 @@ public enum VM {
         }
     }
 
-    static func numeric(_ a: Value, _ b: Value, _ i: (Int, Int) -> (Int, Bool), _ d: (Double, Double) -> Double) -> Value {
+    static func numeric(_ a: Value, _ b: Value, _ i: (Int, Int) -> Int?, _ d: (Double, Double) -> Double) -> Value {
         if case let .int(x) = a, case let .int(y) = b {
-            let (r, overflow) = i(x, y)
-            return overflow ? .double(d(Double(x), Double(y))) : .int(r)
+            return i(x, y).map(Value.int) ?? .double(d(Double(x), Double(y)))
         }
         guard let x = a.asDouble, let y = b.asDouble else { return .null }
         return .double(d(x, y))
@@ -1321,15 +1319,9 @@ public enum VM {
 
     static func integers(_ op: BinaryOp, _ x: Int, _ y: Int) -> Value? {
         switch op {
-        case .add:
-            let (r, o) = x.addingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .sub:
-            let (r, o) = x.subtractingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .mul:
-            let (r, o) = x.multipliedReportingOverflow(by: y)
-            return o ? nil : .int(r)
+        case .add: return Value.adding(x, y).map(Value.int)
+        case .sub: return Value.subtracting(x, y).map(Value.int)
+        case .mul: return Value.multiplying(x, y).map(Value.int)
         case .mod:
             return y == 0 || (x == .min && y == -1) ? .null : .int(x % y)
         case .eq: return .bool(x == y)
@@ -1351,9 +1343,9 @@ public enum VM {
             if case let .string(x) = a { return joined(x, b.text) }
             if case let .string(y) = b { return joined(a.text, y) }
             if case let .list(x) = a, case let .list(y) = b, x.count + y.count <= collectionLimit { return admitted(.list(x + y)) }
-            return numeric(a, b, { $0.addingReportingOverflow($1) }, +)
-        case .sub: return numeric(a, b, { $0.subtractingReportingOverflow($1) }, -)
-        case .mul: return numeric(a, b, { $0.multipliedReportingOverflow(by: $1) }, *)
+            return numeric(a, b, Value.adding, +)
+        case .sub: return numeric(a, b, Value.subtracting, -)
+        case .mul: return numeric(a, b, Value.multiplying, *)
         case .div:
             if case let .int(x) = a, case let .int(y) = b {
                 if y == 0 { return .null }
@@ -1569,8 +1561,7 @@ public enum VM {
             let lo = args.count > 1 ? (a0.asInt ?? 0) : 0
             let hi = args.count > 1 ? (a1.asInt ?? 0) : (a0.asInt ?? 0)
             guard hi > lo else { return .list([]) }
-            let span = hi.subtractingReportingOverflow(lo)
-            let n = span.overflow ? collectionLimit : Swift.min(span.partialValue, collectionLimit)
+            let n = Value.subtracting(hi, lo).map { Swift.min($0, collectionLimit) } ?? collectionLimit
             return .list((0..<n).map { .int(lo + $0) })
         case .first: return a0.asList?.first ?? .null
         case .last: return a0.asList?.last ?? .null
@@ -1591,8 +1582,7 @@ public enum VM {
             var total = 0
             for index in list.indices {
                 if case let .int(integer) = list[index] {
-                    let (next, overflow) = total.addingReportingOverflow(integer)
-                    if !overflow {
+                    if let next = Value.adding(total, integer) {
                         total = next
                         continue
                     }

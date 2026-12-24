@@ -922,9 +922,9 @@ struct Parser {
         defer { depth -= 1 }
         if consume("!") { return .unary(.not, try unary()) }
         if consume("-") {
-            let isMinimumMagnitude = tok.integerMagnitude == Int.min.magnitude
+            let isMinimumMagnitude = tok.integerMagnitude == Value.maxExactInt.magnitude
             let operand = try unary()
-            if isMinimumMagnitude, case .literal(.double) = operand { return .literal(.int(.min)) }
+            if isMinimumMagnitude, case .literal(.double) = operand { return .literal(.int(-Value.maxExactInt)) }
             return .unary(.neg, operand)
         }
         if let l = consumeIdentifier("await") { return try awaitExpression(l) }
@@ -1044,8 +1044,9 @@ struct Parser {
         case let .number(v, isInt):
             let magnitude = tok.integerMagnitude
             next()
-            if let magnitude, let exact = Int(exactly: magnitude) { return .literal(.int(exact)) }
-            return .literal(isInt && v < 9e15 ? .int(Int(v)) : .double(v))
+            if let magnitude, let exact = Value.exactInt(magnitude) { return .literal(.int(exact)) }
+            if isInt, v < 9e15, let n = Value.exactInt(v) { return .literal(.int(n)) }
+            return .literal(.double(v))
         case let .string(s): return try stringLiteral(s, l)
         case .qualifiedCall: return try qualifiedCallExpression(l)
         case let .lambda(name): return try singleParameterLambda(name, l)

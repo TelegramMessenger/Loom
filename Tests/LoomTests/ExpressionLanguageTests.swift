@@ -573,39 +573,48 @@ final class ExpressionLanguageTests: XCTestCase {
 
     func testIntegerLiteralsKeepDigitsBeyondDoublePrecision() throws {
         let doc = try LoomCompiler.compile("""
+        let near = 9007199254740991
         let sticker = 5368324170671202286
         VStack {
-            Text("\\(sticker)")
-            Text(sticker == 5368324170671202287 ? "same" : "different")
+            Text("\\(near)")
+            Text(near == 9007199254740990 ? "same" : "different")
             Text(str(9000000000000001))
             Text(str(9_000_000_000_000_001))
+            Text("\\(sticker)")
+            Text(sticker == 5368324170671202287 ? "same" : "different")
         }
         """)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["5368324170671202286", "different", "9000000000000001", "9000000000000001"])
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root),
+                       ["9007199254740991", "different", "9000000000000001", "9000000000000001", "5368324170671202304", "same"])
     }
 
     func testMinimumIntegerLiteralFormatsExactly() throws {
-        let doc = try LoomCompiler.compile(#"Text(formatUnits(-9223372036854775808, 0, 0, 0, ".", ",") ?? "nil")"#)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["-9,223,372,036,854,775,808"])
+        let doc = try LoomCompiler.compile(#"VStack { Text(formatUnits(-9007199254740991, 0, 0, 0, ".", ",") ?? "nil"); Text(formatUnits("-9223372036854775808", 0, 0, 0, ".", ",") ?? "nil") }"#)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["-9,007,199,254,740,991", "-9,223,372,036,854,775,808"])
     }
 
     func testMinimumIntegerLiteralPreservesNumericBoundariesAndOperators() throws {
+        let max = 9_007_199_254_740_991
         let cases: [(String, Value)] = [
-            ("-9223372036854775808", .int(.min)),
-            ("- 0009223372036854775808", .int(.min)),
-            ("-9_223_372_036_854_775_808", .int(.min)),
-            ("-9223372036854775807", .int(Int.min + 1)),
-            ("-9223372036854775809", .double(Double(Int.min))),
-            ("9223372036854775807", .int(.max)),
+            ("-9007199254740991", .int(-max)),
+            ("- 0009007199254740991", .int(-max)),
+            ("-9_007_199_254_740_991", .int(-max)),
+            ("-9007199254740990", .int(-max + 1)),
+            ("-9007199254740992", .double(-9_007_199_254_740_992)),
+            ("9007199254740991", .int(max)),
+            ("9007199254740992", .double(9_007_199_254_740_992)),
+            ("-9223372036854775808", .double(Double(Int.min))),
+            ("9223372036854775807", .double(-Double(Int.min))),
             ("9223372036854775808", .double(-Double(Int.min))),
-            ("9223372036854775809", .double(-Double(Int.min))),
-            ("-9223372036854775808.0", .double(Double(Int.min))),
-            ("-9223372036854775808.5", .double(Double(Int.min))),
-            ("--9223372036854775808", .double(-Double(Int.min))),
-            ("---9223372036854775808", .double(Double(Int.min))),
-            ("0 - 9223372036854775808", .double(Double(Int.min))),
-            ("-1 - -9223372036854775808", .int(.max)),
-            ("-(9223372036854775808)", .double(Double(Int.min)))
+            ("-9007199254740991.0", .double(-9_007_199_254_740_991)),
+            ("-9007199254740991.5", .double(-9_007_199_254_740_991.5)),
+            ("--9007199254740991", .int(max)),
+            ("---9007199254740991", .int(-max)),
+            ("0 - 9007199254740991", .int(-max)),
+            ("0 - 9007199254740992", .double(-9_007_199_254_740_992)),
+            ("-1 - 9007199254740991", .double(-9_007_199_254_740_992)),
+            ("-1 - -9007199254740991", .int(max - 1)),
+            ("-(9007199254740992)", .double(-9_007_199_254_740_992))
         ]
         for (expression, expected) in cases {
             let doc = try LoomCompiler.compile("state value = \(expression)\nText(\"\")")

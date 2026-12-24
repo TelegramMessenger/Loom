@@ -244,7 +244,7 @@ enum KLoopStore {
         let c = cache
         var at: Int?
         if UInt32(truncatingIfNeeded: c >> 32) == rec.shape.id, UInt32(truncatingIfNeeded: c) != UInt32.max {
-            at = Int(UInt32(truncatingIfNeeded: c))
+            at = (Int(exactly: UInt32(truncatingIfNeeded: c)) ?? Int.max)
         } else if let i = rec.shape.index(of: name) {
             if rec.shape.id != UInt32.max {
                 cache = UInt64(rec.shape.id) << 32 | UInt64(i)

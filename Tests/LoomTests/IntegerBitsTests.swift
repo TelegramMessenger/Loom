@@ -34,12 +34,14 @@ final class IntegerBitsTests: XCTestCase {
 
     private static let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
+    private static func wrap53(_ w: Int) -> Int { (w << 11) >> 11 }
+
     func testBitOperationsMatchSwiftIntOnRandomInputs() throws {
         var generator = Generator(state: 11)
         var inputs: [[Int]] = []
         for k in 0 ..< 10_000 {
-            let a = k % 3 == 0 ? generator.next() % 100_000 : generator.next()
-            inputs.append([a, generator.next(), Int(UInt(bitPattern: generator.next()) % 70)])
+            let a = k % 3 == 0 ? generator.next() % 100_000 : generator.next() >> 11
+            inputs.append([a, generator.next() >> 11, Int(UInt(bitPattern: generator.next()) % 70)])
         }
         let out = try run("[bitAnd(v[0], v[1]), bitOr(v[0], v[1]), bitXor(v[0], v[1]), shiftLeft(v[0], v[2]), shiftRight(v[0], v[2]), wrapMul(v[0], v[1]), hash32(v[0], v[1])]", inputs: inputs)
         XCTAssertEqual(out.count, inputs.count)
@@ -49,7 +51,7 @@ final class IntegerBitsTests: XCTestCase {
             x ^= x >> 13
             x = x &* 0x5bd1_e995
             x ^= x >> 15
-            let want: [Value] = [.int(a & b), .int(a | b), .int(a ^ b), .int(a << n), .int(a >> n), .int(a &* b), .int(Int(x))]
+            let want: [Value] = [.int(a & b), .int(a | b), .int(a ^ b), .int(Self.wrap53(a << n)), .int(a >> n), .int(Self.wrap53(a &* b)), .int(Int(x))]
             XCTAssertEqual(value, .list(want), "\(input)")
         }
     }

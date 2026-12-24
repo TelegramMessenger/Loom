@@ -595,15 +595,9 @@ final class FastTree {
     @inline(__always)
     private static func integers(_ op: BinaryOp, _ x: Int, _ y: Int) -> Scalar? {
         switch op {
-        case .add:
-            let (r, o) = x.addingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .sub:
-            let (r, o) = x.subtractingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .mul:
-            let (r, o) = x.multipliedReportingOverflow(by: y)
-            return o ? nil : .int(r)
+        case .add: return Value.adding(x, y).map(Scalar.int)
+        case .sub: return Value.subtracting(x, y).map(Scalar.int)
+        case .mul: return Value.multiplying(x, y).map(Scalar.int)
         case .mod:
             return y == 0 || (x == .min && y == -1) ? .null : .int(x % y)
         case .eq: return .bool(x == y)

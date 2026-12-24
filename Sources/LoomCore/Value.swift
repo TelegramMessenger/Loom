@@ -74,11 +74,55 @@ public enum Value: Hashable {
     public var asInt: Int? {
         switch self {
         case let .int(i): return i
-        case let .double(d): return d.isFinite && Swift.abs(d) < 9.2e18 ? Int(d) : nil
+        case let .double(d): return d.isFinite ? Value.exactInt(d.rounded(.towardZero)) : nil
         case let .bool(b): return b ? 1 : 0
-        case let .string(s): return Int(s)
+        case let .string(s): return Int(s).flatMap(Value.exactInt)
         default: return nil
         }
+    }
+
+
+    @inlinable
+    public static var maxExactInt: Int {
+        @inline(__always) get { Int(clamping: 9_007_199_254_740_991 as Int64) }
+    }
+
+    @inlinable @inline(__always)
+    public static func isExactInt(_ i: Int) -> Bool { i >= -maxExactInt && i <= maxExactInt }
+
+    @inlinable @inline(__always)
+    public static func exactInt<T: BinaryInteger>(_ i: T) -> Int? {
+        guard let n = Int(exactly: i), isExactInt(n) else { return nil }
+        return n
+    }
+
+    @inlinable @inline(__always)
+    public static func exactInt(_ d: Double) -> Int? {
+        guard let n = Int(exactly: d), isExactInt(n) else { return nil }
+        return n
+    }
+
+    @inlinable @inline(__always)
+    public static func adding(_ a: Int, _ b: Int) -> Int? {
+        let (r, o) = a.addingReportingOverflow(b)
+        return o || !isExactInt(r) ? nil : r
+    }
+
+    @inlinable @inline(__always)
+    public static func subtracting(_ a: Int, _ b: Int) -> Int? {
+        let (r, o) = a.subtractingReportingOverflow(b)
+        return o || !isExactInt(r) ? nil : r
+    }
+
+    @inlinable @inline(__always)
+    public static func multiplying(_ a: Int, _ b: Int) -> Int? {
+        let (r, o) = a.multipliedReportingOverflow(by: b)
+        return o || !isExactInt(r) ? nil : r
+    }
+
+    @inlinable @inline(__always)
+    public static func wrap53(_ w: Int64) -> Int {
+        Int(truncatingIfNeeded: (w << 11) >> 11)
     }
 
     public var asString: String? {
@@ -97,7 +141,7 @@ public enum Value: Hashable {
         case let .bool(b): return b ? "true" : "false"
         case let .int(i): return String(i)
         case let .double(d):
-            if d.rounded() == d, abs(d) < 9.2e18 { return String(Int(d)) }
+            if d.rounded() == d, abs(d) < 9.2e18 { return String(Int64(d)) }
             return String(d)
         case let .string(s): return s
         case let .spans(s): return s.string

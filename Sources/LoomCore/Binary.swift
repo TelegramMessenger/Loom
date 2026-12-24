@@ -219,9 +219,9 @@ struct Reader {
         return Int(v)
     }
 
-    mutating func sint() throws -> Int {
+    mutating func sint64() throws -> Int64 {
         let v = try varint()
-        return Int(Int64(bitPattern: (v >> 1) ^ (0 &- (v & 1))))
+        return Int64(bitPattern: (v >> 1) ^ (0 &- (v & 1)))
     }
 
     mutating func index32(below count: Int) throws -> Int32 {
@@ -288,7 +288,9 @@ struct Reader {
         case 0: return .null
         case 1: return .bool(false)
         case 2: return .bool(true)
-        case 3: return .int(try sint())
+        case 3:
+            let v = try sint64()
+            return Value.exactInt(v).map(Value.int) ?? .double(Double(v))
         case 4: return .double(try double())
         case 5: return .string(try string())
         case 6:

@@ -84,7 +84,7 @@ final class DemoReplayPortableTests: XCTestCase {
     func testRecordedValuesAreSourceTheCompilerReads() throws {
         let values: [Value] = [
             .double(0.3 - 0.1 - 0.1 - 0.1), .double(-0.00005), .double(12.5), .double(1e16), .double(-1.7976931348623157e308), .double(5e-324),
-            .string("\"\u{FE0F}\\(name)\r\n\t😀"), .list([.record([String: Value]()), .int(.max)])
+            .string("\"\u{FE0F}\\(name)\r\n\t😀"), .list([.record([String: Value]()), .int(Value.maxExactInt)])
         ]
         for value in values {
             var log = DemoReplayLog()

@@ -32,7 +32,8 @@ final class FlatJSONEncodingTests: XCTestCase {
         let reference = numbers.map { $0 as Any } + [false, true, NSNull()]
         let actual = try XCTUnwrap(try export(items)?.asString)
         XCTAssertEqual(Data(actual.utf8), try foundationBytes(reference))
-        XCTAssertEqual(LoomJSON.decodeUTF8(Data(actual.utf8), maxBytes: 65_536, maxNodes: 8_192), .list(items))
+        let decoded = numbers.map { Value.exactInt($0).map(Value.int) ?? .double(Double($0)) } + [.bool(false), .bool(true), .null]
+        XCTAssertEqual(LoomJSON.decodeUTF8(Data(actual.utf8), maxBytes: 65_536, maxNodes: 8_192), .list(decoded))
     }
 
     func testFlatScalarEncodingPreservesNodeAndByteLimits() throws {

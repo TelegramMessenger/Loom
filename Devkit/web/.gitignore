@@ -1,0 +1,8 @@
+.build/
+.build-native/
+build/
+Sources/CLoomHost/include/loom_host.h
+Sources/CLoomTraceHost/stubs.c
+Sources/LoomTraceNative/*.swift
+!Sources/LoomTraceNative/main.swift
+!Sources/LoomTraceNative/Web.swift

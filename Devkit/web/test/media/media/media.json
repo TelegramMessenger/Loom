@@ -1,0 +1,8 @@
+{
+  "demo:photo": "photo.jpg",
+  "demo:sticker": "plane.tgs",
+  "demo:gif": "animation.gif",
+  "demo:webm": "sticker.webm",
+  "demo:video": "video.mp4",
+  "demo:long": "long.mp4"
+}

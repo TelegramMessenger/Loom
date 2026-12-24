@@ -32,10 +32,12 @@ final class NumericTextTests: XCTestCase {
         let limit32 = String(repeating: "0", count: 31) + "1"
         let limit64 = String(repeating: "0", count: 63) + "1"
         let output = try parse([.string(limit32), .string(limit32 + "0"), .string(limit64), .string(limit64 + "0"),
+                                "-9007199254740991", "9007199254740991", "9007199254740992",
                                 .string(String(Int.min)), .string(String(Int.max)), "-9223372036854775809", "-0.0"])
         let expected: [Value] = [
             [.int(1), .double(1)], [.null, .double(10)], [.null, .double(1)], [.null, .null],
-            [.int(Int.min), .double(Double(Int.min))], [.int(Int.max), .double(Double(Int.max))],
+            [.int(-9_007_199_254_740_991), .double(-9_007_199_254_740_991)], [.int(9_007_199_254_740_991), .double(9_007_199_254_740_991)],
+            [.null, .double(9_007_199_254_740_992)], [.null, .double(Double(Int.min))], [.null, .double(Double(Int.max))],
             [.null, .double(-9_223_372_036_854_775_809.0)], [.null, .double(-0.0)]
         ]
         XCTAssertEqual(output, expected)
@@ -43,13 +45,13 @@ final class NumericTextTests: XCTestCase {
     }
 
     func testParseIntChecksTheExactDoubleBoundsAfterTruncation() throws {
-        let lower = Double(Int.min)
-        let upper = -lower
-        let values = [lower.nextDown, lower, -2.75, upper.nextDown, upper]
+        let upper = 9_007_199_254_740_991.0
+        let values = [-upper - 1, -upper, -2.75, 4_503_599_627_370_495.5, upper, upper + 1, Double(Int.max)]
         let output = try parse(values.map(Value.double))
         let expected: [Value] = [
-            [.null, .double(lower.nextDown)], [.int(Int.min), .double(lower)], [.int(-2), .double(-2.75)],
-            [.int(Int.max - 1023), .double(upper.nextDown)], [.null, .double(upper)]
+            [.null, .double(-upper - 1)], [.int(-9_007_199_254_740_991), .double(-upper)], [.int(-2), .double(-2.75)],
+            [.int(4_503_599_627_370_495), .double(4_503_599_627_370_495.5)], [.int(9_007_199_254_740_991), .double(upper)],
+            [.null, .double(upper + 1)], [.null, .double(Double(Int.max))]
         ]
         XCTAssertEqual(output, expected)
     }

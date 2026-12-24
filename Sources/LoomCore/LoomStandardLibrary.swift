@@ -594,22 +594,22 @@ public enum LoomStandardLibrary {
         return String(text.filter { $0.isASCII && $0.isNumber })
     }
 
-    private static func parseDigitNumber(_ text: String) -> Int? {
+    private static func parseDigitNumber(_ text: String) -> Int64? {
         if text.utf8.allSatisfy({ $0 < 0x80 }) {
             var count = 0
-            var result = 0
+            var result: Int64 = 0
             for byte in text.utf8 where byte >= 48 && byte <= 57 {
-                result = result * 10 + Int(byte - 48)
+                result = result * 10 + Int64(byte - 48)
                 count += 1
                 if count == 18 { break }
             }
             return count > 0 ? result : nil
         }
         var count = 0
-        var result = 0
+        var result: Int64 = 0
         for ch in text where ch.isASCII && ch.isNumber {
             guard let scalar = ch.unicodeScalars.first else { continue }
-            result = result * 10 + Int(scalar.value - 48)
+            result = result * 10 + Int64(scalar.value - 48)
             count += 1
             if count == 18 { break }
         }
@@ -689,7 +689,7 @@ public enum LoomStandardLibrary {
             let resume = resumes(args, call, restartIndex: 2)
             var count = resume ? max(0, call.current.asInt ?? 0) : 0
             if !resume { emit(.int(0)) }
-            let cap = limit > 0 ? limit : Int.max
+            let cap = limit > 0 ? limit : Value.maxExactInt
             guard running, count < cap else { return {} }
             return clock(intervalMs: args.first?.asDouble ?? 1000, aligned: false) {
                 count += 1
@@ -805,7 +805,7 @@ public enum LoomStandardLibrary {
                 guard dt > 0 else { return }
                 elapsed += min(dt, 0.25) * 1000
                 let rounded = elapsed.rounded()
-                emit(exact ? .double(elapsed) : .int(rounded < Double(Int.max) ? Int(rounded) : Int.max))
+                emit(exact ? .double(elapsed) : Value.exactInt(rounded).map(Value.int) ?? .double(rounded))
             }
         }
         l.implement("format.dateTime") { args in
@@ -933,7 +933,7 @@ public enum LoomStandardLibrary {
             localeName(args) { $0.localizedString(forScriptCode: $1) }
         }
         l.implement("text.number") { args in
-            parseDigitNumber(args.first?.text ?? "").map { .int($0) } ?? .null
+            parseDigitNumber(args.first?.text ?? "").map { Value.exactInt($0).map(Value.int) ?? .double(Double($0)) } ?? .null
         }
         l.implement("format.bytes") { args in
             guard let n = args.first?.asDouble, n.isFinite else { return .null }
@@ -945,7 +945,7 @@ public enum LoomStandardLibrary {
         }
         l.implement("format.number") { args in
             if case let .int(integer)? = args.first {
-                return integer.magnitude < 1_000_000_000_000_000_000 ? .string(formatNumber(Int64(integer))) : .null
+                return UInt64(integer.magnitude) < 1_000_000_000_000_000_000 ? .string(formatNumber(Int64(integer))) : .null
             }
             guard let n = args.first?.asDouble, n.isFinite, abs(n) < 1e18 else { return .null }
             return .string(formatNumber(Int64(n.rounded())))

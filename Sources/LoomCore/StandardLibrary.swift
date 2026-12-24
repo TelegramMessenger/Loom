@@ -163,9 +163,9 @@ extension VM {
         case .parseInt:
             switch first {
             case let .int(n): return .int(n)
-            case let .double(d): return Int(exactly: d.rounded(.towardZero)).map(Value.int) ?? .null
+            case let .double(d): return Value.exactInt(d.rounded(.towardZero)).map(Value.int) ?? .null
             case let .string(s):
-                guard let text = numericText(s, limit: 32), let n = Int(text) else { return .null }
+                guard let text = numericText(s, limit: 32), let n = Int(text).flatMap(Value.exactInt) else { return .null }
                 return .int(n)
             default: return .null
             }
@@ -354,7 +354,7 @@ extension VM {
     static func exactInt(_ value: Value) -> Int? {
         switch value {
         case let .int(i): return i
-        case let .double(d): return Int(exactly: d)
+        case let .double(d): return Value.exactInt(d)
         default: return nil
         }
     }
@@ -373,10 +373,12 @@ extension VM {
         case .bitAnd: return .int(a & b)
         case .bitOr: return .int(a | b)
         case .bitXor: return .int(a ^ b)
-        case .shiftLeft: return .int(a << b)
-        case .shiftRight: return .int(a >> b)
-        case .wrapMul: return .int(a &* b)
-        case .hash32: return .int(Int(hash32(a, b)))
+        case .shiftLeft: return .int(Value.wrap53(Int64(a) << Int64(b)))
+        case .shiftRight: return .int(Value.wrap53(Int64(a) >> Int64(b)))
+        case .wrapMul: return .int(Value.wrap53(Int64(a) &* Int64(b)))
+        case .hash32:
+            let hash = hash32(a, b)
+            return Value.exactInt(hash).map(Value.int) ?? .double(Double(hash))
         default: return .null
         }
     }
