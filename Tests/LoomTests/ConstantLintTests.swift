@@ -19,6 +19,7 @@ final class ConstantLintTests: XCTestCase {
             (".animation(.easeOutt, delay: 1)", 21, ".animation doesn't know the curve \"easeOutt\" and runs with \"default\" (did you mean easeOut?)"),
             (".animation(\"easeInOt\")", 21, ".animation doesn't know the curve \"easeInOt\", so nothing animates (did you mean easeInOut?)"),
             (".colorAnimation(duration: 0.3, curve: wide ? \"snapy\" : \"linear\")", 41, ".colorAnimation doesn't know the curve \"snapy\" and runs with \"default\" (did you mean snappy?)"),
+            (".colorAnimation(duration: 0.3, curve: wide ? \"linear\" : \"snapy\")", 41, ".colorAnimation doesn't know the curve \"snapy\" and runs with \"default\" (did you mean snappy?)"),
             (".font(size: 12, weight: .italic)", 26, ".font doesn't know the weight \"italic\" and shows regular text; write Text { Span(text).italic() }"),
             (".font(size: 12, weight: 700)", 26, ".font doesn't know the weight \"700\" and shows regular text (did you mean bold?)"),
             (".fontWeight(\"Bold\")", 22, ".fontWeight doesn't know the weight \"Bold\" and shows regular text (did you mean bold?)"),
@@ -35,7 +36,7 @@ final class ConstantLintTests: XCTestCase {
 
     func testNamesThatWorkAndChangingOnesAreNotReported() throws {
         for modifier in [
-            ".animation(0.3)", ".animation(\"0.3\")", ".animation(true)", ".animation(\"none\")", ".animation(wide ? .bouncy : nil)", ".animation(.spring(response: 0.4))",
+            ".animation(0.3)", ".animation(1, delay: 2)", ".animation(\"0.3\")", ".animation(true)", ".animation(\"none\")", ".animation(wide ? .bouncy : nil)", ".animation(.spring(response: 0.4))",
             ".animation(0.3, curve: \"cubic-bezier(0.1, 0.2, 0.3, 1)\")", ".animation(duration: 0.3, curve: [0.42, 0, 0.58, 1])", ".animation(duration: 0.3, curve: name)",
             ".keyframes(opacity: [0, 1], duration: 1, curve: [0.42, 0, 0.58, 1])", ".keyframes(opacity: [0, 1], opacityCurve: \"easeIn\", duration: 1, curve: \"\\(name)\")", ".keyframes(maskWidth: [1, 2], maskCurve: \"continuous\", duration: 1)",
             ".font(size: 12, weight: wide ? .black : nil)", ".font(size: 12, weight: name)", ".fontWeight(.regular)", ".textAlign(.natural)", ".textAlign(\"end\")", ".textAlign(name)",
