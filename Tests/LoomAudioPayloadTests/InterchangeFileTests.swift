@@ -383,6 +383,7 @@ final class InterchangeFileTests: XCTestCase {
             extendedRaw(0x7fff, UInt64(1) << 63),
             extendedRaw(0x407d, UInt64(1) << 63),
             extendedRaw(0x800e, UInt64(44100) << 48),
+            extendedRaw(0xc00e, UInt64(44100) << 48),
             extendedRaw(1, UInt64(1) << 63),
             extendedRaw(1, 0)
         ]
