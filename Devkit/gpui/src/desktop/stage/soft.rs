@@ -24,11 +24,55 @@ use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
     collections::{HashMap, hash_map::Entry},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{BuildHasherDefault, Hasher},
     rc::Rc,
     sync::{Arc, LazyLock},
     time::Duration,
 };
+
+#[derive(Default)]
+struct FastHash(u64);
+
+fn mix_word(hash: u64, word: u64) -> u64 {
+    (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
+impl Hasher for FastHash {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        let (blocks, rest) = bytes.as_chunks::<32>();
+        if !blocks.is_empty() {
+            let mut lanes = [hash; 4];
+            for block in blocks {
+                for (lane, word) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+                    *lane = mix_word(*lane, u64::from_le_bytes(*word));
+                }
+            }
+            hash = lanes.into_iter().fold(hash, mix_word);
+        }
+        let (words, tail) = rest.as_chunks::<8>();
+        for word in words {
+            hash = mix_word(hash, u64::from_le_bytes(*word));
+        }
+        let mut last = [0; 8];
+        last[..tail.len()].copy_from_slice(tail);
+        self.0 = mix_word(hash, u64::from_le_bytes(last) ^ (bytes.len() as u64) << 56);
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.0 = mix_word(self.0, value as u64);
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = mix_word(self.0, u64::from(value));
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHash>>;
 use tiny_skia::{
     Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask, Paint, PathBuilder, Pattern, Pixmap, PixmapRef, Point, Rect, Shader, SpreadMode,
     Stroke, StrokeDash, Transform,
@@ -126,9 +170,9 @@ pub(super) struct Layers {
     open: Vec<Capture>,
     lenses: lens::Lenses,
     drawn: Vec<Drawn>,
-    held: HashMap<Vec<u32>, Held<Arc<RenderImage>>>,
-    turned: HashMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
-    canvases: HashMap<Vec<u32>, Canvas>,
+    held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
+    turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
+    canvases: FastMap<Vec<u32>, Canvas>,
     is_moving: bool,
     sources: Sources,
     glyphs: Glyphs,
@@ -567,10 +611,7 @@ impl Group {
                     }
                 }
                 Part::Glyph { origin, params, color } => {
-                    let mut hash = DefaultHasher::new();
-                    (params.font_id, params.glyph_id).hash(&mut hash);
-                    let hash = hash.finish();
-                    key.extend([4, hash as u32, (hash >> 32) as u32, f32::from(params.font_size).to_bits()]);
+                    key.extend([4, params.font_id.0 as u32, params.glyph_id.0, f32::from(params.font_size).to_bits()]);
                     key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color))]);
                 }
             }
@@ -734,25 +775,62 @@ impl Group {
 }
 
 fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
-    let share = |v: u8, part: f32| f32::from(v) * part;
     let pixels = map.data_mut().as_chunks_mut::<4>().0;
     let first = kept[0].data().as_chunks::<4>().0;
-    if let Layer::Mix(blend, opacity) = layer {
-        return blend.mix_layer(opacity, pixels, first);
-    }
-    let second = kept.last().unwrap_or(&kept[0]).data().as_chunks::<4>().0;
-    for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(second) {
-        let alpha = f32::from(drawn[3]) / 255.;
-        *drawn = [0, 1, 2, 3].map(|i| {
-            let v = match layer {
-                Layer::Keep { .. } | Layer::Mix(..) => f32::from(drawn[i]),
-                Layer::Mask => share(first[i], 1. - alpha) + share(second[i], alpha),
-                Layer::Over(opacity) => share(drawn[i], opacity) + share(first[i], 1. - alpha * opacity),
-                Layer::Erase => share(first[i], 1. - alpha),
-                Layer::Outside => share(drawn[i], 1. - f32::from(first[3]) / 255.),
-            };
-            (v + 0.5) as u8
-        });
+    match layer {
+        Layer::Keep { .. } => {}
+        Layer::Mix(blend, opacity) => blend.mix_layer(opacity, pixels, first),
+        Layer::Mask => {
+            let second = kept.last().unwrap_or(&kept[0]).data().as_chunks::<4>().0;
+            for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(second) {
+                match drawn[3] {
+                    0 => *drawn = *first,
+                    255 => *drawn = *second,
+                    a => {
+                        let alpha = f32::from(a) / 255.;
+                        let inv = 1. - alpha;
+                        *drawn = [0, 1, 2, 3].map(|i| (f32::from(first[i]) * inv + f32::from(second[i]) * alpha + 0.5) as u8);
+                    }
+                }
+            }
+        }
+        Layer::Over(opacity) => {
+            for (drawn, first) in pixels.iter_mut().zip(first) {
+                if *drawn == [0, 0, 0, 0] {
+                    *drawn = *first;
+                    continue;
+                }
+                if opacity == 1. && drawn[3] == 255 {
+                    continue;
+                }
+                let inv = 1. - (f32::from(drawn[3]) / 255.) * opacity;
+                *drawn = [0, 1, 2, 3].map(|i| (f32::from(drawn[i]) * opacity + f32::from(first[i]) * inv + 0.5) as u8);
+            }
+        }
+        Layer::Erase => {
+            for (drawn, first) in pixels.iter_mut().zip(first) {
+                match drawn[3] {
+                    0 => *drawn = *first,
+                    255 => *drawn = [0, 0, 0, 0],
+                    a => {
+                        let inv = 1. - f32::from(a) / 255.;
+                        *drawn = first.map(|v| (f32::from(v) * inv + 0.5) as u8);
+                    }
+                }
+            }
+        }
+        Layer::Outside => {
+            for (drawn, first) in pixels.iter_mut().zip(first) {
+                match first[3] {
+                    0 => {}
+                    255 => *drawn = [0, 0, 0, 0],
+                    a => {
+                        let inv = 1. - f32::from(a) / 255.;
+                        *drawn = drawn.map(|v| (f32::from(v) * inv + 0.5) as u8);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -889,15 +967,25 @@ fn shadow(size: [f32; 2], radii: [f32; 4], sigma: f32, color: Hsla, resolution: 
 }
 
 fn cover(map: &mut Pixmap, place: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
+    let scale = a / 255.;
+    let (pr, pg, pb) = (r * scale, g * scale, b * scale);
     lay(map, place, width, coverage, mask, |part, clip| {
-        let alpha = a * f32::from(*part) / 255. * clip;
-        (*part != 0).then_some([r * alpha, g * alpha, b * alpha, alpha])
+        if *part == 0 {
+            return None;
+        }
+        let weight = f32::from(*part) * clip;
+        Some([pr * weight, pg * weight, pb * weight, scale * weight])
     });
 }
 
 fn overlay(map: &mut Pixmap, place: [i32; 2], width: i32, pixels: &[u8], opacity: f32, mask: Option<&Mask>) {
+    let scale = opacity / 255.;
     lay(map, place, width, pixels.as_chunks::<4>().0, mask, |pixel, clip| {
-        (pixel[3] != 0).then(|| pixel.map(|v| f32::from(v) / 255. * opacity * clip))
+        if pixel[3] == 0 {
+            return None;
+        }
+        let factor = scale * clip;
+        Some(pixel.map(|v| f32::from(v) * factor))
     });
 }
 
@@ -906,22 +994,47 @@ fn lay<T>(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, cells: &[T], mask: Opt
         return;
     }
     let (columns, rows) = (map.width() as i32, map.height() as i32);
+    let stride = width as usize;
+    let total_rows = (cells.len() / stride) as i32;
+    let row_start = (-y).max(0);
+    let row_end = (rows - y).min(total_rows);
+    let col_start = (-x).max(0);
+    let col_end = (columns - x).min(width);
+    if row_start >= row_end || col_start >= col_end {
+        return;
+    }
     let pixels = map.data_mut().as_chunks_mut::<4>().0;
-    for (row, line) in cells.chunks_exact(width as usize).enumerate() {
-        let py = y + row as i32;
-        if !(0..rows).contains(&py) {
-            continue;
-        }
-        for (column, cell) in line.iter().enumerate() {
-            let px = x + column as i32;
-            if !(0..columns).contains(&px) {
-                continue;
+    let col_from = col_start as usize;
+    let col_to = col_end as usize;
+    let span = col_to - col_from;
+    match mask {
+        None => {
+            for row in row_start..row_end {
+                let src_row = row as usize * stride;
+                let src = &cells[src_row + col_from..src_row + col_to];
+                let dst_start = ((y + row) * columns + (x + col_start)) as usize;
+                for (under, cell) in pixels[dst_start..dst_start + span].iter_mut().zip(src) {
+                    let Some(over) = color(cell, 1.) else { continue };
+                    let inv = 1. - over[3];
+                    for (channel_out, channel_in) in under.iter_mut().zip(over) {
+                        *channel_out = round_channel(channel_in * 255. + f32::from(*channel_out) * inv);
+                    }
+                }
             }
-            let index = (py * columns + px) as usize;
-            let clip = mask.map_or(1., |mask| f32::from(mask.data()[index]) / 255.);
-            let Some(over) = color(cell, clip) else { continue };
-            for (under, channel) in pixels[index].iter_mut().zip(over) {
-                *under = round_channel(channel * 255. + f32::from(*under) * (1. - over[3]));
+        }
+        Some(mask) => {
+            let mask_data = mask.data();
+            for row in row_start..row_end {
+                let src_row = row as usize * stride;
+                let src = &cells[src_row + col_from..src_row + col_to];
+                let dst_start = ((y + row) * columns + (x + col_start)) as usize;
+                for ((under, cell), &alpha) in pixels[dst_start..dst_start + span].iter_mut().zip(src).zip(&mask_data[dst_start..dst_start + span]) {
+                    let Some(over) = color(cell, f32::from(alpha) / 255.) else { continue };
+                    let inv = 1. - over[3];
+                    for (channel_out, channel_in) in under.iter_mut().zip(over) {
+                        *channel_out = round_channel(channel_in * 255. + f32::from(*channel_out) * inv);
+                    }
+                }
             }
         }
     }
@@ -933,7 +1046,8 @@ pub(in crate::desktop) fn round_channel(value: f32) -> u8 {
 
 pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
+        let word = u32::from_le_bytes(*pixel);
+        *pixel = ((word & 0xff00_ff00) | ((word & 0x00ff_0000) >> 16) | ((word & 0x0000_00ff) << 16)).to_le_bytes();
     }
     let image = BgraImage::from_premultiplied_bgra(width, height, pixels).ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
@@ -3575,5 +3689,43 @@ mod mixing {
         let (shader, processor) = (shot("shapes", 320., || on_the_screen(shapes)), shot("shapes", 320., || in_a_picture(shapes)));
         let far = shader.pixels().zip(processor.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 3)).count();
         assert!(far < 200, "{far} pixels, the furthest {:?}", furthest(&shader, &processor));
+    }
+
+    #[test]
+    fn combine_fast_paths_match_general_formula() {
+        use super::{IntSize, Layer, Pixmap, combine};
+        let levels = [0u8, 1, 64, 127, 128, 191, 254, 255];
+        let mut drawn_bytes = Vec::new();
+        let mut first_bytes = Vec::new();
+        let mut second_bytes = Vec::new();
+        for &a in &levels {
+            for &b in &levels {
+                drawn_bytes.extend_from_slice(&[a / 2, a / 3, a, a]);
+                first_bytes.extend_from_slice(&[b / 3, b / 2, b, b]);
+                second_bytes.extend_from_slice(&[b, b / 4, b / 2, b]);
+            }
+        }
+        let side = levels.len() as u32;
+        let first = Pixmap::from_vec(first_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
+        let second = Pixmap::from_vec(second_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
+        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
+            let mut fast = Pixmap::from_vec(drawn_bytes.clone(), IntSize::from_wh(side, side).unwrap()).unwrap();
+            combine(&mut fast, layer, &[first.clone(), second.clone()]);
+            let mut reference = drawn_bytes.clone();
+            for ((d, f), s) in reference.as_chunks_mut::<4>().0.iter_mut().zip(first.data().as_chunks::<4>().0).zip(second.data().as_chunks::<4>().0) {
+                let alpha = f32::from(d[3]) / 255.;
+                *d = [0, 1, 2, 3].map(|i| {
+                    let v = match layer {
+                        Layer::Keep { .. } | Layer::Mix(..) => f32::from(d[i]),
+                        Layer::Mask => f32::from(f[i]) * (1. - alpha) + f32::from(s[i]) * alpha,
+                        Layer::Over(opacity) => f32::from(d[i]) * opacity + f32::from(f[i]) * (1. - alpha * opacity),
+                        Layer::Erase => f32::from(f[i]) * (1. - alpha),
+                        Layer::Outside => f32::from(d[i]) * (1. - f32::from(f[3]) / 255.),
+                    };
+                    (v + 0.5) as u8
+                });
+            }
+            assert_eq!(fast.data(), reference.as_slice(), "layer {index}");
+        }
     }
 }

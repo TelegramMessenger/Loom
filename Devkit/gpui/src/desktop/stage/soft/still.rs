@@ -6,7 +6,7 @@ use crate::desktop::{
 };
 use gpui::{Bounds, Pixels, point, px};
 use safer_ffi::prelude::*;
-use std::{array::from_fn, collections::HashMap, f32::consts::SQRT_2, ops::Range};
+use std::{array::from_fn, f32::consts::SQRT_2, ops::Range};
 use tiny_skia::Pixmap;
 
 const CLIP_GRID: f32 = 64.;
@@ -38,7 +38,7 @@ fn changed(old: (&[u32], &[Mark]), new: (&[u32], &[Mark])) -> Vec<Bounds<Pixels>
     let first = (0..least).take_while(|i| is_same(*i, *i)).count();
     let last = (1..=least - first).take_while(|i| is_same(marks.len() - i, next.len() - i)).count();
     let end = marks.len() - last;
-    let mut places: HashMap<&[u32], Vec<usize>> = HashMap::new();
+    let mut places: super::FastMap<&[u32], Vec<usize>> = super::FastMap::default();
     for i in (first..end).rev() {
         places.entry(&old[part(marks, i)]).or_default().push(i);
     }
