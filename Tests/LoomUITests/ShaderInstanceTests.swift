@@ -186,12 +186,17 @@ final class ShaderInstanceTests: XCTestCase {
         XCTAssertEqual(px(p, 8, 9), [0, 0, 0, 0])
         let measures = view.layoutEngine.measureCount
         let draws = state.draws
+        let firstPacked = try XCTUnwrap(state.packedInstanceBuffer)
         view.runtime.set("x", .int(8))
         view.runtime.set("spin", .int(90))
         view.updateNow()
         settle()
         XCTAssertEqual(view.layoutEngine.measureCount, measures)
         XCTAssertGreaterThan(state.draws, draws)
+        let packed = try XCTUnwrap(state.packedInstanceBuffer)
+        XCTAssertFalse(packed === firstPacked, "changed instances are packed again")
+        state.tick()
+        XCTAssertTrue(state.packedInstanceBuffer === packed, "a redraw with the same instances reuses their buffer")
         p = try pixels(state, width: 16, height: 16)
         XCTAssertEqual(px(p, 4, 4), [0, 0, 0, 0])
         XCTAssertEqual(px(p, 8, 4), [0, 0, 255, 255])

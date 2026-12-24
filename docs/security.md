@@ -61,6 +61,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 | Geometry | Lengths clamped to ±10⁷ pt, NaN ignored, infinity only where it means fill; font sizes up to 1,000 pt |
 | Action locals | 255 per action |
 | Source files | 1 MiB of UTF-8 |
+| Compiled views | 200,000 per document at every trust, checked as each component, slot and `inline for` row expands; past it the document does not compile |
 
 Element, layer and time limits apply below app trust. Bundled screens are bounded by the VM and value limits only. A budget error stops the current turn (`LoomRuntime.lastActionError`); changes made before it stay applied.
 

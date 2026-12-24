@@ -15,7 +15,30 @@ extension LoomFuzz {
         tri.meshes = [["primitives": [["attributes": ["POSITION": pos, "TEXCOORD_0": uv], "indices": idx, "material": 0]]]]
         tri.nodes = [["children": [1], "rotation": [0, 0.7071, 0, 0.7071]], ["mesh": 0, "scale": [2, 2, 2]]]
         tri.sceneNodes = [0]
-        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf()]
+        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad]
+    }()
+
+    private static let compressedQuad: Data = {
+        func view(_ from: Int, _ length: Int, count: Int, stride: Int, mode: String, at offset: Int) -> [String: Any] {
+            ["buffer": 1, "byteOffset": offset, "byteLength": count * stride, "extensions": ["EXT_meshopt_compression": [
+                "buffer": 0, "byteOffset": from, "byteLength": length, "count": count, "byteStride": stride, "mode": mode,
+            ]]]
+        }
+        let vertices = "oAAAAT8AAAD///8BPwAAAH59fgAAAQwAAAD/AQwAAAB+AAAAAQMAAAB+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        let points = LoomBase64.decode(vertices) ?? Data(), triangles = LoomBase64.decode("4fAQAHaHVmd4qYZliWiYAWkAAA==") ?? Data()
+        let root: [String: Any] = [
+            "asset": ["version": "2.0"], "extensionsRequired": ["EXT_meshopt_compression"],
+            "buffers": [["byteLength": points.count + triangles.count], ["byteLength": 60]],
+            "bufferViews": [
+                view(0, points.count, count: 4, stride: 12, mode: "ATTRIBUTES", at: 0),
+                view(points.count, triangles.count, count: 6, stride: 2, mode: "TRIANGLES", at: 48),
+            ],
+            "accessors": [
+                ["bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"], ["bufferView": 1, "componentType": 5123, "count": 6, "type": "SCALAR"],
+            ],
+            "meshes": [["primitives": [["attributes": ["POSITION": 0], "indices": 1]]]], "nodes": [["mesh": 0]], "scenes": [["nodes": [0]]], "scene": 0,
+        ]
+        return joinGLB(json: (try? JSONSerialization.data(withJSONObject: root)) ?? Data(), bin: points + triangles)
     }()
 
     static let gltfExtremes: [Any] = [-1, 0, 1, 2, 3, 255, 65535, 65536, 2_147_483_647, 4_294_967_295, 1e300, -1e300, 0.5, "", "SCALAR", "MAT4", "STEP", "CUBICSPLINE", [Any](), [String: Any](), NSNull(), true, [0, 0, 0], [1e30, 1e30, 1e30, 1e30]]

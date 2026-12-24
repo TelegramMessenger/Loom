@@ -81,7 +81,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
             name: "LoomAndroid",
             dependencies: ["CLoomHost", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom")],
             path: "Sources/LoomDesktop",
-            exclude: ["Cards.swift", "Window.swift", "main.swift"],
+            exclude: ["Cards.swift", "HostWindow.swift", "Window.swift", "main.swift"],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "ANativeActivity_onCreate", rust]),
                 .linkedLibrary("android"), .linkedLibrary("log"), .linkedLibrary("dl"), .linkedLibrary("m")

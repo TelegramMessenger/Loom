@@ -1,3 +1,4 @@
+#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 
@@ -14,14 +15,16 @@ extension TextSystem {
                     underlineRanges: [NSRange] = [], undecoratedRanges: [NSRange] = []) {
             label = source.hidingGlyphs(in: embeddedRanges)
             let (hasStrikethrough, hasUnderline) = label.decorationFlags
-            paragraph = LoomParagraph(label, shaped: hasStrikethrough ? label.removingStrikethrough() : label, blocks: blocks,
+            let text = label.paragraphText
+            paragraph = LoomParagraph(text, shaped: hasStrikethrough ? label.removingStrikethrough().paragraphText : text, blocks: blocks,
                                       embeddedRanges: embeddedRanges, underlineRanges: underlineRanges, undecoratedRanges: undecoratedRanges,
                                       hasDecorations: hasStrikethrough || !embeddedRanges.isEmpty || !underlineRanges.isEmpty || hasUnderline)
         }
 
         init(unmodified label: LoomCoreTextBackend.Label, blocks: [AttributedParagraphBlock]) {
             self.label = label
-            paragraph = LoomParagraph(label, shaped: label, blocks: blocks)
+            let text = label.paragraphText
+            paragraph = LoomParagraph(text, shaped: text, blocks: blocks)
         }
 
         public func shape(width: CGFloat, options: AttributedParagraphOptions = .init()) -> AttributedParagraphShape {
@@ -46,3 +49,4 @@ extension TextSystem {
         return AttributedParagraph(unmodified: text, blocks: blocks).shape(width: width, options: options)
     }
 }
+#endif

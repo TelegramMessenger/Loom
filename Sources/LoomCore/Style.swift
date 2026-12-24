@@ -1906,6 +1906,8 @@ public struct Style: Hashable {
         get { rare?.v.motion?.v.animationAppear ?? "" }
         set { mutateRare { $0.animationAppear = newValue } }
     }
+    var hasKeyframes: Bool { rare?.v.motion?.v.keyframes != nil }
+    var hasColorCurve: Bool { rare?.v.motion?.v.colorCurve != nil }
     public var keyframes: LoomKeyframes? {
         get { rare?.v.motion?.v.keyframes ?? nil }
         set { mutateRare { $0.keyframes = newValue } }

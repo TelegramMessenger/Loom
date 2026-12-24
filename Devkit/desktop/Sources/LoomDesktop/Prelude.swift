@@ -158,6 +158,7 @@ struct Prelude {
 
 final class Environment: LoomEnvironment {
     var strings: [String: String] = [:]
+    var fallback: LoomEnvironment?
     weak var type: Typesetter?
     var sizes: (String) -> CGSize? = { _ in nil }
     var symbols: (String) -> Bool = { _ in false }
@@ -200,11 +201,16 @@ final class Environment: LoomEnvironment {
 
     func localized(_ key: String) -> String {
         if let known = strings[key] { return known }
+        if let fallback { return fallback.localized(key) }
         if key.contains(".") { Log.missing("string", key) }
         return key
     }
 
+    var loomLocale: Locale { fallback?.loomLocale ?? LoomEnvironmentDefaults.locale }
+    var loomTimeZone: TimeZone { fallback?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone }
+
     func formatted(_ key: String, _ args: [Value]) -> String? {
+        if let fallback { return fallback.formatted(key, args) }
         let count = args.first?.asInt
         let template: String?
         if let count, key.hasSuffix("_other") {

@@ -143,6 +143,7 @@ public final class LoomClusterLine: LoomLineGeometry {
                                   descent: fonts.lazy.map { -$0.descender }.max() ?? 0, leading: fonts.lazy.map(\.leading).max() ?? 0)
     }
 
+    public var typographicBounds: LoomLineMetrics { metrics }
     public var startsRightToLeft: Bool { glyphs.first?.isRightToLeft ?? false }
     public var containsRightToLeft: Bool { glyphs.contains(where: \.isRightToLeft) }
     public var mixesDirections: Bool {

@@ -382,6 +382,7 @@ struct Codegen {
     var slots: [String: Int32] = [:]
     var focusSlot: Int32?
     var expansionDepth = 0
+    var expansions = 0
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -604,7 +605,7 @@ struct Codegen {
             guard let slot = slots[s.slot] else { throw error("unknown state \(s.slot)", s.loc) }
             guard !sources.contains(where: { $0.slot == slot }) else { throw error("state \(s.slot) already has a source", s.loc) }
             let index = try hostFunction(s.call, s.args.count, kind: .source, s.loc)
-            sources.append(Source(slot: slot, function: index, args: try s.args.map { try exprRef($0, global) }))
+            sources.append(Source(slot: slot, function: index, args: try exprRefs(s.args, global)))
         }
         var meta = LoomRecord()
         if !file.shaders.isEmpty { meta["shaders"] = try shaderTable() }
@@ -831,7 +832,7 @@ struct Codegen {
     mutating func lambda(_ op: EachOp, _ fn: ExprAST, element: LoomType?, _ scope: Scope, _ l: Location) throws -> Instr {
         let base = scope.localCount
         guard base + Int32(op.frame) <= Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", l) }
-        let resolved = closure(fn, in: scope)
+        let resolved = Self.closure(fn, in: scope)
         let inner = Scope(parent: resolved?.scope ?? scope)
         inner.localCount = base
         let params: [String]
@@ -890,7 +891,7 @@ struct Codegen {
                     try validateType(declaredType, l)
                     try requireType(e, declaredType, scope: inner, loc: l)
                 }
-                if let closure = closure(e, in: inner) {
+                if let closure = Self.closure(e, in: inner) {
                     if !props.isEmpty { break }
                     guard scope.depth < 128 else { throw error("too many closure bindings", l) }
                     let binding = Scope(parent: inner)
@@ -1474,8 +1475,18 @@ struct Codegen {
         return props
     }
 
+    static let maxNodes = DecodeLimits().maxNodes
+
+    mutating func countExpansion(_ name: @autoclosure () -> String, _ loc: Location) throws {
+        expansions += 1
+        guard max(expansions, nodes.count) <= Self.maxNodes else {
+            throw error("\(name()) expands the document to more than \(Self.maxNodes) views", loc)
+        }
+    }
+
     mutating func expand(_ comp: ComponentAST, args: [Arg], children: [ViewAST]?, modifiers: [Modifier], scope: Scope, loc: Location, module: Int) throws -> [Int32] {
         guard expansionDepth < 32 else { throw error("component \(comp.name) expands too deeply", loc) }
+        try countExpansion("component \(comp.name)", loc)
         expansionDepth += 1
         defer { expansionDepth -= 1 }
         let inner = Scope(parent: nil, module: module, inComponent: true)
@@ -2734,6 +2745,18 @@ struct Codegen {
         return internExpr(code)
     }
 
+    mutating func exprRef(orNone expression: ExprAST?, _ scope: Scope) throws -> Int32 {
+        guard let expression else { return -1 }
+        return try exprRef(expression, scope)
+    }
+
+    mutating func exprRefs(_ expressions: [ExprAST], _ scope: Scope) throws -> [Int32] {
+        var refs: [Int32] = []
+        refs.reserveCapacity(expressions.count)
+        for expression in expressions { refs.append(try exprRef(expression, scope)) }
+        return refs
+    }
+
     mutating func fieldIndexRef(_ index: ExprAST?, _ scope: Scope) throws -> Int32 {
         guard let index else { return internExpr([.push(.null)]) }
         let code = try expressionCode(index, scope)
@@ -3143,13 +3166,13 @@ struct Codegen {
         if name == "cubicBezier" { return .cubicBezier }
         if let (enumeration, member, values) = enumConstructor(name, args, scope) { return .enumConstructor(enumeration, member, values) }
         if name == "match" && userFunctions[name] == nil { return .match }
-        if let target = closure(named: name, in: scope) { return .closure(target.expression, target.scope) }
+        if let target = Self.closure(named: name, in: scope) { return .closure(target.expression, target.scope) }
         let resolvedName = modules?.symbol(name, module: scope.module) ?? name
         if file.functionTypes[resolvedName]?.isHigherOrder == true { return .higherOrder }
         if let f = userFunctions[resolvedName] { return .user(resolvedName, f.index, f.arity) }
         if name.utf8.contains(UInt8(ascii: ".")) { return .host }
         if let af = resolvedActionFunctions[name] { return .action(isAsync: af.isAsync) }
-        if let op = EachOp.named(name), args.contains(where: { closure($0, in: scope) != nil }) || (args.count == 2 && (Builtin.named(name) == nil || Codegen.readsField(op, args[1]))) { return .each(op) }
+        if let op = EachOp.named(name), args.contains(where: { Self.closure($0, in: scope) != nil }) || (args.count == 2 && (Builtin.named(name) == nil || Codegen.readsField(op, args[1]))) { return .each(op) }
         return .builtin
     }
 
@@ -3511,7 +3534,7 @@ struct Codegen {
                     try validateType(declaredType, l)
                     try requireType(e, declaredType, scope: scope, loc: l)
                 }
-                if let target = closure(e, in: scope) {
+                if let target = Self.closure(e, in: scope) {
                     guard !mutable else { throw error("a closure needs an immutable let binding", l) }
                     let inner = Scope(parent: scope)
                     inner.params[name] = (target.expression, target.scope)
@@ -3551,7 +3574,7 @@ struct Codegen {
                 ops.append(.setIndex(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
             case let .setField(name, i, f, e, l):
                 ops.append(.setField(slot: try changedSlot(name, l, scope: scope), index: try fieldIndexRef(i, scope), field: f, expr: try exprRef(e, scope)))
-            case let .emit(name, args): ops.append(.emit(name: name, args: try args.map { try exprRef($0, scope) }))
+            case let .emit(name, args): ops.append(.emit(name: name, args: try exprRefs(args, scope)))
             case let .timer(kind, key, delay, binding, body, loc):
                 ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, loc: loc))
             case let .cancelTimer(name, loc):
@@ -3576,7 +3599,7 @@ struct Codegen {
                 }
             case let .host(name, args, l):
                 let index = try hostFunction(name, args.count, kind: .action, l, module: scope.module)
-                ops.append(.host(function: index, args: try args.map { try exprRef($0, scope) }))
+                ops.append(.host(function: index, args: try exprRefs(args, scope)))
             case .awaitStmt, .forEach, .tryCatch, .callAction, .returnStmt:
                 break
             }

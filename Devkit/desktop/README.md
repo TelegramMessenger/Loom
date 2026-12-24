@@ -22,9 +22,15 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. It stays open under a popover that is opened from it, and closes together with it when the screen below opens another one. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.
 
-`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back.
+`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back. Emit `launchFlight` before `open` to let a view [fly](#flights-between-documents) into the opened document.
 
 Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
+
+## Windows
+
+`emit("openWindow", "name", arguments)` opens `name.loom` from the same folder in a window of its own, by the same rules as `emit("open", …)`. `emit("close")` in it closes the window, and Escape closes only its cards. Each window has its own size, scale, keyboard focus, cards and accessibility tree. LoomDesktop ends when its last window is closed. `demo/windows.loom` shows it.
+
+A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
 
 ## Liquid Glass
 
@@ -84,6 +90,12 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 ## Shaders
 
 `MetalView` draws `gradient`, `aurora`, `meshGradient` and `blob`. `.colorEffect`, `.distortionEffect`, `.layerEffect` and `.shader` draw the built-in effects over a view: `grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow` and `scatter`. `identity` and all of these take blur passes, `passes: [["blur": 8]]`. `.alphaMorphology` draws the silhouette of a view the same way. The limits are in [docs/shaders.md](../../docs/shaders.md#loomdesktop). A document's own `shader` blocks in Loom shader are drawn as well, full Metal is not.
+
+## Particles
+
+LoomDesktop runs the programmatic `Particles(engine: "spritekit")` element in a portable simulation. Archived `.sks` files still require SpriteKit. Set `playing: false` to stop new births while live particles finish. Resuming an explicit finite `count` starts a new burst. Moving the emitter changes the origin of new particles and the field center. Hiding the element or deactivating the window suspends its clock.
+
+The desktop simulation uses deterministic birth times and random ranges. Fields approximate SpriteKit, including smooth procedural noise and turbulence. A particle lives for at most 600 seconds. The renderer keeps up to 1,500 live particles per emitter (300 in untrusted documents) and accepts up to 64 keys per track. Textures use the requested square `size`. Additive blending and rotated bitmaps use GPUI effects when available.
 
 ## 3D scenes
 
@@ -149,6 +161,23 @@ python3 sync-fixtures.py <telegram checkout>
 
 This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
 
+## App screens
+
+A Swift package that opens its screens with `LoomView`, `LoomScreenHost` and `LoomNavigationHost` runs on Linux and Windows with the same code as on macOS. `LoomNavigationHost` lives in a `LoomViewWindow`, and `DesktopStage` shows that window here:
+
+```swift
+DesktopStage.install()
+let window = LoomViewWindow(size: CGSize(width: 420, height: 720))
+let navigation = LoomNavigationHost(root, window)
+navigation._frameRect = window.root.bounds
+navigation.view.autoresizingMask = [.width, .height]
+window.root.addSubview(navigation.view)
+navigation.viewDidAppear(false)
+try DesktopStage(window, title: "App").show()
+```
+
+Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. `theme.images`, `LoomView.images` and native controls that are not Loom views are not drawn yet.
+
 ## Backdrops
 
 `.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view, and any view on a renderer without effects, gets a panel instead, or nothing with `variableBlur`.
@@ -162,6 +191,26 @@ When `Screen.draw` handles a span's image or emoji, `canvas.inlineInk` gives the
 ## Effects and flights
 
 `effects.play` and `effects.fly` draw a picture above the document, by the rules in [overlays](../../Sources/LoomCompiler/Docs/overlays.md#one-shot-effects-and-flights). The name is looked up like the name of an `Image`: in `--media`, then in `--icons`. An animated picture starts at its first frame and `effects.play` ends with its last one. A name without a picture draws nothing, and `then:` still runs.
+
+## Flights between documents
+
+A view with `flightSource("id")` flies to the new views with `flightTarget("id")` in the documents of the same window, cards included, by the rules in [animation](../../Sources/LoomCompiler/Docs/animation.md#flightsource-flighttarget-onflight). A document starts it with an event:
+
+```loom
+Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks": true]); emit("open", "viewer") }
+```
+
+`parks`, `timeout` and `conceals` are optional. Launch before the change that shows the target and before `emit("open", …)`, because the opened document covers the one with the source. Launch before `emit("close")` too, a closed document starts no flight. Swift code calls `launchFlight` and `cancelFlight` on the `Screen` that has the source. There `drop`, `anchors` and `snapshotFrame` can be given too. All of them mean the same as in LoomUI, and `onFlight` gets the same `landing`.
+
+- The snapshot is a picture of the source at the launch, with the documents inside it. Glass and backdrops are drawn as a panel in it, and `.blend(...)` is not mixed.
+- Some sources fly without a snapshot: one with an emoji, an inner shadow, a wallpaper pattern or more than 4096 parts, and one with a path, text or shadow that the rounded corner of a `clip()` cuts. A view with `preventsCapture`, around the source or inside it, also means no snapshot. Then `landing.ghost` is null and nothing is parked.
+- The picture is released when the flight is over. After that `Image(landing.ghost)` draws nothing.
+- A view in the air is drawn above every document, but a click goes to what lies at its place without the flight.
+- A document that isn't drawn, such as one in a hidden view or a view with `opacity(0)`, catches nothing, and a flight that has landed in it ends.
+- A view that flies into an opening card is at its final place at once, while the card still moves there, as in LoomUI. A card that closes ends the flights to its views and catches no new ones.
+- A view in the air keeps its own `transform(matrix:)` and those of the views and documents around it, so it looks the same when it lands. In LoomUI it keeps only its own while it flies.
+- Each window has its own flights. A view never flies into another window, and a window that closes ends its flights.
+- A flight ends with a frame. In a window that draws none, such as a minimized one, it stays until the next frame. There is no notification that a flight has changed.
 
 ## Blending
 
@@ -576,6 +625,14 @@ For the native test, set `LOOM_PROGRAMS_SMOKE` to the process number of a progra
 An owner that doesn't answer for 2 seconds is given up. What was copied is gone when the program quits, unless the desktop has a clipboard manager. Pasting by middle click still goes through GPUI.
 
 For the native test, set `LOOM_CLIPBOARD_SMOKE` to an empty folder and run a program beside it that waits for the files `1` to `5`. Each names a format. The program reads the clipboard in that format and copies the result back, with `wl-paste` and `wl-copy` or with `xclip`. For `empty` it copies the text `empty`.
+
+## Linux fingerprint reader
+
+LoomDesktop on Linux also installs fingerprint checks through [fprintd](https://fprint.freedesktop.org) as `Platform.current.userVerification`. Without a system bus, fprintd, a reader or an enrolled finger no biometrics are offered.
+
+A result counts only if the owner of fprintd's name sends it for the reader that is being checked, after it accepted the start of this check and before the check is stopped. A match from another process or from an earlier check is dropped. Every call is answered once: by fprintd, at once when fprintd ends, or as refused after 10 seconds. A reader that is claimed only after that, or that reports `verify-disconnected`, is released, so that other programs can use it.
+
+For the native test, set `LOOM_FPRINT_SMOKE` to a program that operates a reader with one enrolled finger. libfprint's virtual device is enough. The program receives `match`, `wrong`, `retry`, `error` or `unplug` and does it when the reader waits for a finger. `restart` ends fprintd and starts it again. `reader` prints `free` when the reader can be claimed, or `gone` without a reader.
 
 ## Linux displays
 

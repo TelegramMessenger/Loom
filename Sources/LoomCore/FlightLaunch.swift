@@ -1,5 +1,5 @@
 import Foundation
-import LoomCore
+import LoomGeometry
 
 public struct LoomFlightDrop {
     public var scale: CGFloat
@@ -22,19 +22,26 @@ public struct LoomFlightDrop {
 }
 
 extension LoomFlightDrop {
-    struct Track: Equatable {
-        let keyPath: String
-        let to: CGFloat
-        let curve: LoomCurve
+    package struct Track: Equatable {
+        package let keyPath: String
+        package let to: CGFloat
+        package let curve: LoomCurve
     }
 
-    var tracks: [Track] {
+    package var tracks: [Track] {
         let kind: LoomCurve.Kind = spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing("easeInOut")
         let fade = Track(keyPath: "opacity", to: 0, curve: LoomCurve(kind: kind, duration: fadeDuration, delay: 0))
         return scale == 1 ? [fade] : [fade, Track(keyPath: "transform.scale", to: scale, curve: LoomCurve(kind: kind, duration: duration, delay: 0))]
     }
 
-    var span: Double { max(duration, fadeDuration) }
+    public var span: Double { max(duration, fadeDuration) }
+
+    public func look(at elapsed: Double) -> (opacity: Double, scale: Double) {
+        func value(_ keyPath: String) -> Double {
+            tracks.first { $0.keyPath == keyPath }.map { 1 + (Double($0.to) - 1) * $0.curve.progress(at: elapsed) } ?? 1
+        }
+        return (min(1, max(0, value("opacity"))), max(0, value("transform.scale")))
+    }
 }
 
 public struct LoomFlightLaunch {
@@ -63,22 +70,25 @@ public struct LoomFlightLaunch {
         self.conceals = conceals
     }
 
-    static func source(of id: String, in root: Element) -> Element? {
+    public var isVisible: Bool { frame.width > 0 && frame.height > 0 }
+    public var wait: Double { max(0.05, timeout) }
+
+    public static func source(of id: String, in root: Element, isRendered: (Element) -> Bool = \.rendered) -> Element? {
         if root.style.flightSource == id { return root }
         var source: Element?
         root.forEachDescendant { e in
-            if source == nil, e.style.flightSource == id, e.rendered { source = e }
+            if source == nil, e.style.flightSource == id, isRendered(e) { source = e }
         }
         return source
     }
 }
 
-struct LoomFlightTarget {
-    let hold: Double
-    let standsIn: Bool
+public struct LoomFlightTarget {
+    public let hold: Double
+    public let standsIn: Bool
     private let inset: CGRect?
 
-    init(_ value: Value) {
+    package init(_ value: Value) {
         guard case let .record(fields) = value else {
             hold = 0.5
             standsIn = false
@@ -92,19 +102,19 @@ struct LoomFlightTarget {
             ? CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]) : nil
     }
 
-    func content(in frame: CGRect) -> CGRect {
+    package func content(in frame: CGRect) -> CGRect {
         inset?.offsetBy(dx: frame.minX, dy: frame.minY) ?? frame
     }
 }
 
-struct LoomFlightArrival {
-    struct Spot {
-        let element: Element
-        let frame: CGRect
-        let target: LoomFlightTarget
-        let content: CGRect
+public struct LoomFlightArrival {
+    public struct Spot {
+        public let element: Element
+        public let frame: CGRect
+        public let target: LoomFlightTarget
+        package let content: CGRect
 
-        init(element: Element, frame: CGRect) {
+        package init(element: Element, frame: CGRect) {
             self.element = element
             self.frame = frame
             target = LoomFlightTarget(element.style.flightTarget)
@@ -112,14 +122,14 @@ struct LoomFlightArrival {
         }
     }
 
-    let spots: [Spot]
-    let source: CGRect
-    let snapshot: CGRect
-    let anchors: [String: CGPoint]
-    let since: TimeInterval
-    let union: CGRect
+    package let spots: [Spot]
+    package let source: CGRect
+    package let snapshot: CGRect
+    package let anchors: [String: CGPoint]
+    public let since: TimeInterval
+    package let union: CGRect
 
-    init(spots: [Spot], source: CGRect, snapshot: CGRect, anchors: [String: CGPoint], since: TimeInterval) {
+    package init(spots: [Spot], source: CGRect, snapshot: CGRect, anchors: [String: CGPoint], since: TimeInterval) {
         self.spots = spots
         self.source = source
         self.snapshot = snapshot
@@ -128,16 +138,23 @@ struct LoomFlightArrival {
         union = spots.reduce(CGRect.null) { $0.union($1.content) }
     }
 
-    static func spots(for record: LoomFlightRecord, in root: Element, visible: CGRect, frame: (Element) -> CGRect) -> [Spot] {
+    public init(of record: LoomFlightRecord, at spots: [Spot], since: TimeInterval, rect: (CGRect) -> CGRect, point: (CGPoint) -> CGPoint) {
+        let launch = record.launch
+        self.init(spots: spots, source: rect(launch.frame), snapshot: rect(launch.snapshotFrame ?? launch.frame), anchors: launch.anchors.mapValues(point), since: since)
+    }
+
+    public func standInEnd(at spot: Spot, of record: LoomFlightRecord) -> TimeInterval { since + spot.target.hold + record.launch.timeout }
+
+    public static func spots(for record: LoomFlightRecord, in root: Element, visible: CGRect, isRendered: (Element) -> Bool = { $0.rendered && $0.renderObject != nil }, frame: (Element) -> CGRect) -> [Spot] {
         var spots: [Spot] = []
         root.forEachDescendant { e in
-            guard e.style.flightTargetId == record.launch.id, e.rendered, e.renderObject != nil, !record.isKnown(e) else { return }
+            guard e.style.flightTargetId == record.launch.id, !record.isKnown(e), isRendered(e) else { return }
             spots.append(Spot(element: e, frame: frame(e)))
         }
         return spots.allSatisfy { $0.frame.width > 0 && $0.frame.height > 0 && visible.contains($0.frame.insetBy(dx: 1, dy: 1)) } ? spots : []
     }
 
-    func landing(at index: Int, of record: LoomFlightRecord) -> LoomRecord {
+    public func landing(at index: Int, of record: LoomFlightRecord) -> LoomRecord {
         let spot = spots[index]
         let origin = spot.frame.origin
         func point(_ x: CGFloat, _ y: CGFloat) -> [String: Value] {
@@ -152,7 +169,7 @@ struct LoomFlightArrival {
         fields["tw"] = .double(Double(spot.frame.width))
         fields["th"] = .double(Double(spot.frame.height))
         fields["anchors"] = .record(LoomRecord(anchors.mapValues { .record(LoomRecord(point($0.x, $0.y))) }))
-        fields["ghost"] = record.launch.snapshot == nil ? .null : .string(record.ghost)
+        fields["ghost"] = record.hasSnapshot ? .string(record.ghost) : .null
         fields["snapshot"] = .record(LoomRecord(rect(snapshot)))
         fields["content"] = .record(LoomRecord(rect(spot.content)))
         fields["union"] = .record(LoomRecord(rect(union)))
@@ -162,7 +179,7 @@ struct LoomFlightArrival {
         return LoomRecord(fields)
     }
 
-    func crop(_ frame: CGRect) -> CGRect? {
+    public func crop(_ frame: CGRect) -> CGRect? {
         guard union.width > 0, union.height > 0 else { return nil }
         let shown = frame.intersection(union)
         guard !shown.isEmpty else { return nil }
@@ -172,7 +189,20 @@ struct LoomFlightArrival {
 }
 
 extension Element {
-    var flightHandler: (element: Element, action: Int32)? {
+    public var layoutFrameInRoot: CGRect {
+        var r = frame
+        var p = parent
+        while let x = p {
+            if !x.kind.isTransparent {
+                r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
+                r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
+            }
+            p = x.parent
+        }
+        return r
+    }
+
+    public var flightHandler: (element: Element, action: Int32)? {
         var holder: Element? = self
         while let current = holder {
             if let action = current.style.onFlight { return (current, action) }

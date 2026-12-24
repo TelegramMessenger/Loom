@@ -89,6 +89,37 @@ final class SyntaxAPITests: XCTestCase {
         }
     }
 
+    func testManyDifferentCharactersKeepTheirPlaces() throws {
+        let names = (0..<400).map { String(Unicode.Scalar(UInt32(0x4E00 + $0))!) }
+        let source = names.enumerated().map { "\($1) \"\($1)я\($0)\" // \($1)\r\n" }.joined()
+        var lexer = Lexer(source, recordRestartPoints: true)
+        let tokens = try lexer.tokens()
+        XCTAssertEqual(tokens.map(\.kind), names.enumerated().flatMap { [TokenKind.ident($1), .string("\($1)я\($0)")] } + [.eof])
+        XCTAssertEqual(tokens.map(\.loc.line), names.indices.flatMap { [$0 + 1, $0 + 1] } + [401])
+        XCTAssertEqual(tokens.map(\.loc.column), names.indices.flatMap { _ in [1, 3] } + [1])
+        let units = Array(source.utf16)
+        for (i, name) in names.enumerated() {
+            XCTAssertEqual(String(decoding: units[tokens[i * 2].loc.offset..<tokens[i * 2].end], as: UTF16.self), name)
+            XCTAssertEqual(String(decoding: units[tokens[i * 2 + 1].loc.offset..<tokens[i * 2 + 1].end], as: UTF16.self), "\"\(name)я\(i)\"")
+            XCTAssertEqual(String(decoding: units[lexer.comments[i].0..<lexer.comments[i].1], as: UTF16.self), "// \(name)")
+        }
+        XCTAssertEqual(lexer.comments.count, 400)
+        XCTAssertEqual(tokens.last?.end, units.count)
+    }
+
+    func testEquivalentCharactersKeepTheirOwnScalars() throws {
+        let forms = ["й", "и\u{306}", "é", "e\u{301}", "\u{212B}", "\u{C5}", "A\u{30A}", "\u{37E}", ";"]
+        let source = forms.map { "\"\($0)\"" }.joined(separator: "\n")
+        var lexer = Lexer(source)
+        let tokens = try lexer.tokens()
+        let strings = tokens.compactMap { token -> String? in
+            guard case let .string(value) = token.kind else { return nil }
+            return value
+        }
+        XCTAssertEqual(strings.map { Array($0.utf8) }, forms.map { Array($0.utf8) })
+        XCTAssertEqual(tokens.last?.end, source.utf16.count)
+    }
+
     func testCompactInputWithUnicodeAtBothEnds() throws {
         let source = "é" + String(repeating: " ", count: 507) + "值"
         XCTAssertEqual(source.utf8.count, 512)

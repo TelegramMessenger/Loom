@@ -69,6 +69,29 @@ final class AsciiBuffer3DTests: XCTestCase {
         XCTAssertEqual(raster.asciiInfo, [SIMD4(73, 0, 0, 197)])
     }
 
+    func testEveryPixelOfARowKeepsItsOwnInfo() {
+        let view = view(width: 32, height: 1), raster = SceneRaster3D()
+        XCTAssertTrue(raster.begin(view, width: 32, height: 1))
+        var colors = [UInt32](repeating: 0xFF00_0000, count: 32), info = [SIMD4<UInt8>](repeating: AsciiBuffer3D.clear, count: 32), start = 1
+        for (i, width) in [1, 2, 3, 4, 5, 6].enumerated() {
+            let left = Float(start) - 16, right = left + Float(width), z = Float(i), color = 0xFF00_0000 | UInt32(i + 1) * 0x0011_2233
+            var panel = MeshData(), surface = RasterSurface3D(material: 0, roughness: 0, metalness: 0)
+            panel.vertices = [F3(left, -1, z), F3(right, -1, z), F3(right, 1, z), F3(left, 1, z)].map { Vertex3D($0, F3(0, 0, 1), 0xFFFF_FFFF) }
+            panel.indices = [0, 1, 2, 0, 2, 3]
+            surface.asciiStyle = UInt8(i + 1)
+            raster.add(panel, M3D.identity, color: color, surface, view)
+            for x in start..<start + width {
+                let distance = simd_length(F3(Float(x) - 15.5, 0, z) - view.eye)
+                colors[x] = color
+                info[x] = SIMD4(UInt8((distance / (distance + 8) * 255).rounded(.toNearestOrEven)), surface.asciiStyle, 0, 189)
+            }
+            start += width + 1
+        }
+        raster.finish()
+        XCTAssertEqual(raster.pixels, colors.flatMap { color in (0..<4).map { UInt8(truncatingIfNeeded: color >> ($0 * 8)) } })
+        XCTAssertEqual(raster.asciiInfo, info)
+    }
+
     func testMeshesVoxelsAndDoubleSidedModelsShareNodeSets() throws {
         let mesh = ModelPreviewPayload.Mesh(positions: [-0.5, -0.5, 0, 0, 0.5, 0, 0.5, -0.5, 0],
                                             normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], texcoords: [], indices: [0, 1, 2], material: 0)

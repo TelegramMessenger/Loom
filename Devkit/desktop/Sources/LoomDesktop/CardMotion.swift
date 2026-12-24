@@ -65,7 +65,7 @@ struct CardMotion {
 
 extension Painter {
     func paintDepartures(on canvas: Canvas) {
-        for card in departures { card.window.repaint(in: screen, at: time, on: canvas) }
+        for card in departures { card.window.repaint(in: screen, at: time, on: canvas, flights) }
     }
 
     func host(_ child: Painter, isBelow: Bool, in rect: CGRect, _ shift: Affine, on canvas: Canvas) {
@@ -97,22 +97,25 @@ extension Screen {
     func depart(_ closed: ArraySlice<Desktop.Layer>, fades: Bool) {
         parent = nil
         for layer in closed {
+            Desktop.screen?.flights?.end(in: layer.document)
             if fades, let card = layer.card, card.leave() { departures.append(card) }
             departures += layer.screen.departures
             layer.screen.departures = []
         }
     }
 
-    fileprivate func repaint(in size: CGSize, at time: Double, on canvas: Canvas) {
+    fileprivate func repaint(in size: CGSize, at time: Double, on canvas: Canvas, _ flights: Flights?) {
         painter.time = time
         painter.hostMenu = nil
+        (painter.flights, painter.flightsPaint) = (flights, nil)
         painter.embed = { [weak self] name, _, canvas, rect, radii in
             guard let child = self?.nested[name] else { return false }
             child.painter.holdsMenus = false
-            canvas.clipping(rect, radii) { child.repaint(in: rect.size, at: time, on: $0.moved(Double(rect.minX), Double(rect.minY), opacity: 1)) }
+            canvas.clipping(rect, radii) { child.repaint(in: rect.size, at: time, on: $0.moved(Double(rect.minX), Double(rect.minY), opacity: 1), flights) }
             return true
         }
         let root = session.layout(in: size)
         if let wake = painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) { loom_host_wake(wake) }
+        if flights != nil { painter.animations.end() }
     }
 }

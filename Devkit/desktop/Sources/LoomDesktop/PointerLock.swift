@@ -21,12 +21,13 @@ final class PointerLock {
     private(set) static var current: PointerLock?
 
     static var active: PointerLock? {
-        guard let look = current else { return nil }
+        guard let look = current, look.window === Desktop.window else { return nil }
         if look.isValid { return look }
         look.release()
         return nil
     }
 
+    private let window = Desktop.window
     private weak var screen: Screen?
     private weak var root: Screen?
     private weak var element: Element?
@@ -80,6 +81,7 @@ final class PointerLock {
     }
 
     static func frame(scale: Double) {
+        guard current == nil || current?.window === Desktop.window else { return }
         Self.scale = scale
         guard let look = active else { return }
         guard look.collect() else { return look.release() }
@@ -100,6 +102,11 @@ final class PointerLock {
             return nil
         default: return nil
         }
+    }
+
+    static func end(in window: HostWindow) {
+        guard let current, current.window === window else { return }
+        current.release()
     }
 
     func start(at p: CGPoint) { spot = spot ?? p }

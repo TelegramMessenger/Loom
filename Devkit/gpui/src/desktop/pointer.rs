@@ -4,7 +4,7 @@ use safer_ffi::prelude::*;
 use std::cell::RefCell;
 
 #[derive(Default)]
-struct Pointer {
+pub struct Pointer {
     page: u32,
     asked: Option<u32>,
     held: Option<u32>,
@@ -22,6 +22,10 @@ impl Pointer {
 
 thread_local! {
     static POINTER: RefCell<Pointer> = RefCell::default();
+}
+
+pub fn swap(kept: &mut Pointer) {
+    POINTER.with_borrow_mut(|p| std::mem::swap(p, kept));
 }
 
 pub fn show(page: u32) -> u32 {

@@ -655,9 +655,19 @@ enum LoomShaderChain {
         return buffer
     }
 
+    static func instanceBuffer(_ data: [Float]) -> MTLBuffer? {
+        guard let device = LoomShaders.shared.device, !data.isEmpty else { return nil }
+        return device.makeBuffer(bytes: data, length: data.count * MemoryLayout<Float>.size, options: device.loomUnifiedMemory ? .storageModeShared : .storageModeManaged)
+    }
+
     static func drawInstances(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture, uniforms: [Float], data: [Float], count: Int, inputs: [LoomShaderTexture?]) -> Bool {
+        guard count > 0 else { return drawInstances(buffer, pipeline, into: target, uniforms: uniforms, instances: nil, count: 0, inputs: inputs) }
+        guard let instances = instanceBuffer(data) else { return false }
+        return drawInstances(buffer, pipeline, into: target, uniforms: uniforms, instances: instances, count: count, inputs: inputs)
+    }
+
+    static func drawInstances(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture, uniforms: [Float], instances: MTLBuffer?, count: Int, inputs: [LoomShaderTexture?]) -> Bool {
         let shaders = LoomShaders.shared
-        guard let device = shaders.device else { return false }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -665,9 +675,7 @@ enum LoomShaderChain {
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         defer { encoder.endEncoding() }
-        guard count > 0 else { return true }
-        let length = data.count * MemoryLayout<Float>.size
-        guard length > 0, let instances = device.makeBuffer(bytes: data, length: length, options: device.loomUnifiedMemory ? .storageModeShared : .storageModeManaged) else { return false }
+        guard count > 0, let instances else { return true }
         var values = uniforms
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&values, length: values.count * MemoryLayout<Float>.size, index: 0)

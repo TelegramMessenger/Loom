@@ -1,10 +1,10 @@
 import Foundation
 
-struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
-    struct Pass {
-        fileprivate(set) var dropped: [Poster] = []
-        fileprivate(set) var fading: [Poster] = []
-        fileprivate(set) var schedulesNext = false
+public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
+    public struct Pass {
+        public fileprivate(set) var dropped: [Poster] = []
+        public fileprivate(set) var fading: [Poster] = []
+        public fileprivate(set) var schedulesNext = false
     }
 
     private struct Entry {
@@ -16,13 +16,15 @@ struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
     private var entries: [Entry] = []
     private var isPolling = false
 
-    mutating func add(_ poster: Poster, over picture: Picture, until: Double) {
+    public init() {}
+
+    public mutating func add(_ poster: Poster, over picture: Picture, until: Double) {
         entries.append(Entry(poster: poster, picture: picture, until: until))
     }
 
-    mutating func pollFired() { isPolling = false }
+    public mutating func pollFired() { isPolling = false }
 
-    mutating func check(at now: Double, covers: (Poster, Picture) -> Bool, isDrawn: (Picture) -> Bool) -> Pass {
+    public mutating func check(at now: Double, covers: (Poster, Picture) -> Bool, isDrawn: (Picture) -> Bool) -> Pass {
         var pass = Pass()
         entries.removeAll { entry in
             guard let poster = entry.poster else { return true }
@@ -42,11 +44,11 @@ struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
     }
 }
 
-enum LoomPictureSample {
-    static let side = 8
-    static let bytes = side * side * 4
+package enum LoomPictureSample {
+    package static let side = 8
+    package static let bytes = side * side * 4
 
-    static func isVisible(rgba: Data) -> Bool {
+    package static func isVisible(rgba: Data) -> Bool {
         guard rgba.count >= bytes else { return false }
         return stride(from: rgba.startIndex + 3, to: rgba.startIndex + bytes, by: 4).contains { rgba[$0] > 0 }
     }

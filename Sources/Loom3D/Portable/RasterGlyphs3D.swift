@@ -1,6 +1,11 @@
 import Foundation
 import LoomSIMD
 
+extension GlyphGPU {
+    var isWater: Bool { countSparseInk.w >= 4 }
+    var maskOffset: Int { 256 * (Int(countSparseInk.w) & 3) }
+}
+
 final class RasterGlyphs3D {
     struct Vertex {
         var point: F3
@@ -14,12 +19,13 @@ final class RasterGlyphs3D {
     private var masks = [RasterGlyph3D?](repeating: nil, count: 3 * 256)
     private var vertices: [Vertex] = []
     private(set) var time = 0.0
+    private(set) var water = RasterWater3D()
     private var phases = ScenePhases3D()
     private(set) var frost: Float = 0, wetness: Float = 0
 
     var bytes: Int {
         vertices.capacity * MemoryLayout<Vertex>.stride + masks.capacity * MemoryLayout<RasterGlyph3D?>.stride
-            + masks.reduce(0) { $0 + ($1?.bytes ?? 0) }
+            + water.bytes + masks.reduce(0) { $0 + ($1?.bytes ?? 0) }
     }
 
     func begin(_ model: Scene3DModel, _ view: SceneView3D, mask: SceneDriver3D.GlyphProvider) {
@@ -28,27 +34,32 @@ final class RasterGlyphs3D {
         frost = view.frost
         wetness = view.wetness
         time = model.time
+        water.update(model)
         guard scene !== model || version != model.glyphTableVersion else { return }
         if scene !== model { masks = Array(repeating: nil, count: masks.count) }
         scene = model
         version = model.glyphTableVersion
         table = model.glyphTable
         let extended = model.glyphCodes.scalars
-        for g in table where g.countSparseInk.w < 4 {
-            for i in 0..<Int(g.countSparseInk.x) {
-                let slot = Self.slot(g, i)
-                guard masks[slot] == nil else { continue }
-                let code = slot & 255, index = code - GlyphCodes3D.firstExtended
-                let value = extended.indices.contains(index) ? extended[index] : UInt32(code)
-                guard code > 32, code < 127 || extended.indices.contains(index), let scalar = Unicode.Scalar(value) else { continue }
-                masks[slot] = RasterGlyph3D(mask(String(scalar), RasterGlyph3D.width, RasterGlyph3D.height, .surface(weight: slot >> 8)))
+        func prepare(_ slot: Int) {
+            guard masks[slot] == nil else { return }
+            let code = slot & 255, index = code - GlyphCodes3D.firstExtended
+            let value = extended.indices.contains(index) ? extended[index] : UInt32(code)
+            guard code > 32, code < 127 || extended.indices.contains(index), let scalar = Unicode.Scalar(value) else { return }
+            masks[slot] = RasterGlyph3D(mask(String(scalar), RasterGlyph3D.width, RasterGlyph3D.height, .surface(weight: slot >> 8)))
+        }
+        for g in table {
+            for i in 0..<Int(g.countSparseInk.x) { prepare(Self.slot(g, i)) }
+            if g.isWater {
+                prepare(g.maskOffset + RasterWater3D.dash)
+                prepare(g.maskOffset + RasterWater3D.doubleDash)
             }
         }
     }
 
     static func slot(_ g: GlyphGPU, _ index: Int) -> Int {
         let code = (g.codes[index >> 2] >> ((index & 3) * 8)) & 255
-        return Int(code) + 256 * min(2, Int(g.countSparseInk.w))
+        return Int(code) + g.maskOffset
     }
 
     static func hash(_ x: UInt32, _ y: UInt32) -> UInt32 {
@@ -65,7 +76,11 @@ final class RasterGlyphs3D {
 
     func ink(_ g: GlyphGPU, _ hash: UInt32, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
         let index = Int(((hash & 65535) * UInt32(g.countSparseInk.x)) >> 16)
-        return masks[Self.slot(g, index)]?.ink(uv, dx, dy) ?? 0
+        return ink(Self.slot(g, index), uv, dx, dy)
+    }
+
+    func ink(_ slot: Int, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
+        masks[slot]?.ink(uv, dx, dy) ?? 0
     }
 
     func append(_ v: Vertex) -> Int {
@@ -78,11 +93,18 @@ final class RasterGlyphs3D {
         return append(Vertex(point: x.point + (y.point - x.point) * t, normal: x.normal + (y.normal - x.normal) * t, card: x.card))
     }
 
-    func cutout(_ index: Int) -> Bool { table.indices.contains(index) && table[index].extra.x > 0 }
+    func usesLocalSpace(_ index: Int) -> Bool { table.indices.contains(index) && !table[index].isWater }
 
-    func triangle(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
-        guard table.indices.contains(surface.glyph), a >= 0, b >= 0, c >= 0 else { return nil }
-        return RasterGlyphTriangle3D(atlas: self, g: table[surface.glyph], motion: surface.motion, a: vertices[a], b: vertices[b], c: vertices[c])
+    func cutout(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.x > 0 }
+
+    func triangle(_ a: RasterVertex3D, _ b: RasterVertex3D, _ c: RasterVertex3D, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
+        guard table.indices.contains(surface.glyph) else { return nil }
+        let g = table[surface.glyph]
+        guard g.isWater || (a.glyph >= 0 && b.glyph >= 0 && c.glyph >= 0) else { return nil }
+        func vertex(_ v: RasterVertex3D) -> Vertex {
+            g.isWater ? Vertex(point: v.world, normal: .zero) : vertices[v.glyph]
+        }
+        return RasterGlyphTriangle3D(atlas: self, g: g, motion: surface.motion, a: vertex(a), b: vertex(b), c: vertex(c))
     }
 }
 
@@ -105,31 +127,37 @@ struct RasterGlyphTriangle3D {
         return sample(w, t.weightX / sum, t.weightY / sum, world: world, normal: normal, light: frame.light).ink >= g.extra.x
     }
 
-    func color(_ mark: (ink: Float, grain: Float), _ light: RasterLight3D, _ surface: RasterSurface3D, base: F4, occlusion: Float, world: F4, normal: F4, turned: Bool) -> F4 {
-        let stroke = base * mark.grain, fill = g.cellFillGrain.z
-        var albedo = stroke * (fill + (g.countSparseInk.z - fill) * mark.ink)
+    @inline(never)
+    func color(_ marks: (ink: F4, grain: F4), _ light: RasterLight3D, _ surface: RasterSurface3D, base: RasterQuad3D, occlusion: F4,
+               world: RasterQuad3D, normal: RasterQuad3D, turned: Bool, seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        let stroke = base * marks.grain, fill = g.cellFillGrain.z
+        var albedo = stroke * (fill + (g.countSparseInk.z - fill) * marks.ink)
         if atlas.frost > 0 || atlas.wetness > 0 {
-            let up = min(1, max(0, RasterLight3D.unit(normal).y * 1.5 - 0.3))
-            albedo += (F4(repeating: 0.92) - albedo) * (atlas.frost * up * mark.ink)
-            albedo *= 1 - 0.28 * atlas.wetness * (0.4 + 0.6 * up)
+            let up = RasterLight3D.share(normal.unit.y * 1.5 - 0.3)
+            albedo = albedo + (RasterQuad3D(F4(repeating: 0.92)) - albedo) * (atlas.frost * up * marks.ink)
+            albedo = albedo * (1 - 0.28 * atlas.wetness * (0.4 + 0.6 * up))
         }
-        let lit = light.color(surface, base: albedo, occlusion: occlusion, world: world, normal: turned ? -normal : normal)
+        let lit = light.color(surface, base: albedo, occlusion: occlusion, world: world, normal: turned ? -normal : normal, seen: seen)
         var result = light.fogged(lit, at: world)
         if atlas.wetness > 0 {
-            let n = RasterLight3D.unit(normal), view = RasterLight3D.unit(light.eye - world)
-            let reflected = n * (2 * RasterLight3D.dot(n, view)) - view
-            let spec = pow(max(0, RasterLight3D.dot(reflected, light.towardsSun)), 40)
-            let sheen = light.sun * (spec * 0.3 * atlas.wetness * max(0, n.y))
-            let capped = pointwiseMin(sheen, result * 0.3), room = pointwiseMax(F4.zero, 1 - result)
-            result += capped * room / pointwiseMax(room + capped, F4(repeating: 1e-3))
+            let n = normal.unit, view = (RasterQuad3D(light.eye) - world).unit
+            let reflected = n * (2 * n.dot(view)) - view, facing = reflected.dot(RasterQuad3D(light.towardsSun))
+            var spec = F4.zero
+            for i in 0..<4 where seen[i] { spec[i] = pow(max(0, facing[i]), 40) }
+            let sheen = RasterQuad3D(light.sun) * (spec * 0.3 * atlas.wetness * pointwiseMax(F4.zero, n.y))
+            let capped = sheen.lower(result * F4(repeating: 0.3)), room = RasterQuad3D(F4.zero).higher(RasterQuad3D(F4(repeating: 1)) - result)
+            let sum = (room + capped).higher(RasterQuad3D(F4(repeating: 1e-3)))
+            result = result + RasterQuad3D(capped.x * room.x / sum.x, capped.y * room.y / sum.y, capped.z * room.z / sum.z)
         }
-        if g.extra.y > 0, mark.ink > 0 {
-            result = pointwiseMax(result, light.fogged(stroke * g.extra.y, at: world) * mark.ink)
+        if g.extra.y > 0 {
+            let glow = result.higher(light.fogged(stroke * F4(repeating: g.extra.y), at: world) * marks.ink), inked = marks.ink .> 0
+            result = RasterQuad3D(result.x.replacing(with: glow.x, where: inked), result.y.replacing(with: glow.y, where: inked),
+                                  result.z.replacing(with: glow.z, where: inked))
         }
         return result
     }
 
-    private static func pick(_ hash: UInt32, _ slot: UInt32) -> UInt32 {
+    static func pick(_ hash: UInt32, _ slot: UInt32) -> UInt32 {
         var x = hash ^ (slot &* 0x9e3779b9)
         x = (x ^ (x >> 16)) &* 0x7feb352d
         return x ^ (x >> 15)
@@ -147,6 +175,17 @@ struct RasterGlyphTriangle3D {
         guard t < fade else { return now }
         let old = atlas.ink(g, Self.pick(hash, slot &- 1), uv, dx, dy)
         return old + (now - old) * (t / fade)
+    }
+
+    @inline(never)
+    func sample(_ shares: RasterQuad3D, _ t: RasterTriangle3D, _ sum: F4, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D,
+                seen: SIMDMask<SIMD4<Int32>>) -> (ink: F4, grain: F4) {
+        var marks = (ink: F4.zero, grain: F4.zero)
+        for i in 0..<4 where seen[i] {
+            let inverse: Float = sum[i] > 0 ? 1 / sum[i] : 0
+            (marks.ink[i], marks.grain[i]) = sample(shares[i], t.weightX * inverse, t.weightY * inverse, world: F4(world[i], 0), normal: F4(normal[i], 0), light: light)
+        }
+        return marks
     }
 
     func sample(_ share: F3, _ dx: F3, _ dy: F3, world: F4 = .zero, normal: F4 = .zero, light: RasterLight3D? = nil) -> (ink: Float, grain: Float) {

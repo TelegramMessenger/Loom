@@ -26,6 +26,8 @@ mod blur;
 mod field;
 #[cfg(target_os = "linux")]
 mod files;
+#[cfg(target_os = "linux")]
+mod fprint;
 mod glass;
 mod glide;
 mod group;
@@ -44,6 +46,7 @@ mod media;
 mod monitors;
 #[cfg(target_os = "windows")]
 mod network;
+mod panes;
 #[cfg(target_os = "linux")]
 mod parent;
 mod passes;

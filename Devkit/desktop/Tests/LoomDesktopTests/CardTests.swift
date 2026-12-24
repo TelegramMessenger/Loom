@@ -941,4 +941,62 @@ final class CardTests: XCTestCase {
         try press("escape")
         XCTAssertTrue(Desktop.screen === page)
     }
+
+    private func landing(_ document: Screen?, _ keys: String...) -> [Double?] {
+        let fields = document?.runtime.value(of: "arrival")?.fields
+        return keys.map { fields?[$0]?.asDouble }
+    }
+
+    func testADocumentLaunchesAFlightWithAnEvent() throws {
+        try write("page", """
+        state arrival = nil
+        state rows = []
+        ZStack(alignment: .topLeading) {
+            for m in slice(rows, 0, 20) key m.id {
+                Rect().frame(width: m.w, height: 32).margin(leading: 200, top: 100).flightTarget("send", hold: 0.3).onFlight { arrival = mergeRecord(landing, ["k": m.id]) }
+            }
+            Rect().frame(width: 120, height: 40).cornerRadius(8).margin(leading: 20, top: 500).flightSource("send")
+                .onTap { emit("launchFlight", "send", ["parks": true]); rows = rows + [["id": 7, "w": 140]] }.id("send")
+            Rect().frame(width: 40, height: 40).margin(leading: 20, top: 560).onTap { emit("launchFlight", "send", ["timeout": 5]) }.id("wait")
+            Rect().frame(width: 40, height: 40).margin(leading: 80, top: 560).onTap { emit("launchFlight", "missing") }.id("miss")
+        }.fillWidth().fillHeight()
+        """)
+        try start()
+        try tap("miss")
+        XCTAssertNil(page?.flights)
+        try tap("send")
+        XCTAssertEqual(landing(page, "k", "x", "y", "w", "h", "r"), [7, -180, 400, 120, 40, 8])
+        XCTAssertEqual(page?.isFlightLanding("send"), true)
+        draw(after: 0.4)
+        XCTAssertEqual(page?.isFlightLanding("send"), false)
+        try tap("wait")
+        draw(after: 2)
+        XCTAssertEqual(page?.isFlightPending("send"), true)
+        draw(after: 4)
+        XCTAssertEqual(page?.isFlightPending("send"), false)
+    }
+
+    func testAViewFliesFromThePageIntoTheDocumentThatOpens() throws {
+        for presentation in ["meta presentation = \"modal\"\nmeta width = 300\nmeta height = 200\n", ""] {
+            try write("page", """
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 60, height: 40).margin(leading: 20, top: 500).flightSource("photo").onTap { emit("launchFlight", "photo"); emit("open", "next") }.id("photo")
+            }.fillWidth().fillHeight()
+            """)
+            try write("next", presentation + """
+            state arrival = nil
+            ZStack(alignment: .topLeading) { Rect().frame(width: 120, height: 80).flightTarget("photo", hold: 0.3).onFlight { arrival = landing }.id("large") }.fillWidth().fillHeight()
+            """)
+            try start()
+            try tap("photo")
+            XCTAssertEqual(Desktop.layers.count, 2)
+            let place = try place("large")
+            XCTAssertEqual(landing(top, "x", "y", "w", "h"), [20 - Double(place.minX), 500 - Double(place.minY), 60, 40], presentation)
+            XCTAssertEqual(top?.isFlightLanding("photo"), true)
+            draw(after: 0.4)
+            XCTAssertEqual(top?.isFlightLanding("photo"), false)
+            try press("escape")
+            XCTAssertTrue(Desktop.screen === page)
+        }
+    }
 }

@@ -13,7 +13,7 @@ enum ShaderEffect: String {
         self = Self(rawValue: name) ?? .document
     }
 
-    fileprivate static func passes(of shader: Value) -> [LoomShaderPass]? {
+    static func passes(of shader: Value) -> [LoomShaderPass]? {
         let value = shader.fields?["passes"] ?? .null
         return value == .null ? [] : LoomShaderPass.list(value, trusted: false) { _ in [] }
     }
@@ -67,6 +67,10 @@ enum ShaderEffect: String {
         case .glow: return 24
         }
     }
+}
+
+extension LoomShaderPass {
+    var blurFlags: UInt32 { (extendsEdges ? 1 : 0) | (linearLight ? 2 : 0) | (within == nil ? 0 : 4) }
 }
 
 struct EffectShade {
@@ -172,7 +176,7 @@ struct EffectShade {
         for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
         for pass in passes {
             let band = pass.within ?? .zero
-            loom_effect_pass(pass.radius, pass.radiusY, (pass.extendsEdges ? 1 : 0) | (pass.linearLight ? 2 : 0) | (pass.within == nil ? 0 : 4), band.x, band.y, band.z, band.w)
+            loom_effect_pass(pass.radius, pass.radiusY, pass.blurFlags, band.x, band.y, band.z, band.w)
         }
         _ = loom_effect_finish(
             code, Float(min(seconds, end).truncatingRemainder(dividingBy: 3600)),
