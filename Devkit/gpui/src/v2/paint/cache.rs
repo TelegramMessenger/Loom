@@ -45,6 +45,9 @@ impl Hasher for Fast {
 
 pub(in crate::v2) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
 
+#[cfg(has_paths)]
+type Stroke = (Rc<[u8]>, crate::paths::Outline, bool);
+
 struct FrameUse {
     used: bool,
     has_gradient: bool,
@@ -81,6 +84,7 @@ pub(super) struct Layer {
     pub size: (u32, u32),
     rounded: bool,
     first: u64,
+    order: u32,
     usage: FrameUse,
 }
 
@@ -137,6 +141,7 @@ pub(in crate::v2) struct Cache {
     layer_seen: Map<(u64, u64), (u64, u64)>,
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
+    lookups: u32,
     layer_budget: usize,
     pool: Map<(u32, u32), Vec<(Option<GpuTexture>, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
@@ -167,6 +172,12 @@ pub(in crate::v2) struct Cache {
     paths: Map<Vec<u8>, (Rc<[u8]>, Option<gpui::PaintedPath>, bool)>,
     #[cfg(has_paths)]
     path_key: Vec<u8>,
+    // Outlines of whole strokes before their transform, by commands, scale
+    // and style without color. Entries own their commands as well.
+    #[cfg(has_paths)]
+    strokes: Map<Vec<u8>, Stroke>,
+    #[cfg(has_paths)]
+    trimmed: crate::paths::Trimmed,
     outlines: Map<Vec<u8>, (Rc<slice::Outline>, bool)>,
     outline_key: Vec<u8>,
     pub(super) retained_texts: Vec<Text>,
@@ -189,6 +200,10 @@ const LOOKUP_KEY_CAPACITY_LIMIT: usize = 64 * 1024;
 
 fn texture_bytes((w, h): (u32, u32)) -> usize {
     w as usize * h as usize * 4
+}
+
+fn is_large(size: (u32, u32)) -> bool {
+    texture_bytes(size) >= crate::budget::scratch_page_bytes(crate::budget::SHORT_PAGE_HEIGHT)
 }
 
 fn keep_exact(sized: &mut Vec<SizedTarget>, exact: (u32, u32), frame: u64) {
@@ -310,6 +325,7 @@ impl Cache {
             usage.begin();
         }
         self.frame += 1;
+        self.lookups = 0;
         self.raster_budget = RASTER_BUDGET;
         self.gradient_damage.clear();
     }
@@ -404,6 +420,8 @@ impl Cache {
         }
         #[cfg(has_paths)]
         {
+            self.strokes.retain(|_, (_, _, used)| std::mem::take(used));
+            self.trimmed = None;
             self.paths.retain(|_, (_, _, used)| std::mem::take(used));
             if self.paths.len() > PATH_LIMIT {
                 let mut excess = self.paths.len() - PATH_LIMIT;
@@ -597,6 +615,49 @@ impl Cache {
         self.take_target(size, false).flatten()
     }
 
+    pub(super) fn next_lookup(&mut self) -> u32 {
+        self.lookups += 1;
+        self.lookups
+    }
+
+    pub(super) fn take_replaced(&mut self, size: (u32, u32), order: u32) -> Option<GpuTexture> {
+        if order == 0 || !is_large(size) {
+            return None;
+        }
+        let (_, layer) = self
+            .layers
+            .extract_if(|_, layer| {
+                layer.order == order && layer.size == size && layer.mask.is_none() && !layer.usage.used
+            })
+            .next()?;
+        self.layer_bytes -= Self::layer_size(&layer);
+        self.drop_spares(size);
+        Some(layer.content)
+    }
+
+    pub(super) fn make_way(&mut self, size: (u32, u32)) {
+        let needed = if is_large(size) { texture_bytes(size) } else { 0 };
+        let mut freed = 0;
+        while freed < needed {
+            let largest = self
+                .pool
+                .keys()
+                .copied()
+                .filter(|(w, h)| *w.max(h) == PAGE && 2 * w.min(h) >= PAGE)
+                .max_by_key(|page| texture_bytes(*page));
+            let Some(page) = largest else { return };
+            let spares = self.pool.get_mut(&page).map_or(0, |spares| {
+                spares.pop();
+                spares.len()
+            });
+            if spares == 0 {
+                self.pool.remove(&page);
+            }
+            freed += texture_bytes(page);
+            self.pool_bytes = self.pool_bytes.saturating_sub(texture_bytes(page));
+        }
+    }
+
     fn take_target(&mut self, size: (u32, u32), defer: bool) -> Option<Option<GpuTexture>> {
         if size.0.max(size.1) > PAGE {
             self.large_sizes.entry(size).or_insert((self.frame, self.frame)).1 = self.frame;
@@ -628,7 +689,7 @@ impl Cache {
         w: u32,
         h: u32,
     ) -> Result<Option<(usize, u32, u32)>> {
-        let tall = crate::budget::padded(h) > PAGE / 2 && crate::budget::padded(w) <= PAGE / 2;
+        let tall = crate::budget::is_tall(crate::budget::padded(w), crate::budget::padded(h));
         let (w, h) = if tall { (h, w) } else { (w, h) };
         let padded_height = crate::budget::padded(h);
         if crate::budget::padded(w) > PAGE || padded_height > PAGE {
@@ -737,6 +798,7 @@ impl Cache {
         exact: Option<(u32, u32)>,
         bounds: [f32; 4],
         isolated: bool,
+        order: u32,
     ) -> Option<&Layer> {
         let layer = self.layers.get_mut(self.lookup_key.as_slice())?;
         if let Some(exact) = exact
@@ -746,6 +808,7 @@ impl Cache {
             keep_exact(&mut self.sized, exact, self.frame);
             return None;
         }
+        layer.order = order;
         layer
             .usage
             .draw(bounds, isolated, &mut self.gradient_damage);
@@ -764,6 +827,7 @@ impl Cache {
             size,
             rounded: false,
             first: self.frame,
+            order: 0,
             usage: FrameUse::new(false),
         });
     }
@@ -778,6 +842,7 @@ impl Cache {
         content: GpuTexture,
         mask: Option<GpuTexture>,
         has_gradient: bool,
+        order: u32,
     ) {
         let layer = Layer {
             content,
@@ -785,6 +850,7 @@ impl Cache {
             size,
             rounded,
             first: self.frame,
+            order,
             usage: FrameUse::new(has_gradient),
         };
         let bytes = Self::layer_size(&layer);
@@ -854,11 +920,55 @@ impl Cache {
             *used = true;
             return Ok(path.clone());
         }
-        let path = crate::paths::build(commands, &item.p[16..], affine, mask)
+        let key = key.clone();
+        let style = &item.p[16..];
+        // The cut of a trimmed stroke usually changes in every frame.
+        let whole = (word(style, 28), word(style, 32)) == (0, 1f32.to_bits());
+        let outline = if word(style, 0) == 1 && whole {
+            self.stroke(commands, style, affine)
+        } else {
+            crate::paths::outline(commands, style, affine, &mut self.trimmed)
+        };
+        let path = outline
+            .and_then(|outline| match outline {
+                Some(outline) => {
+                    crate::paths::build(outline, word(style, 4), affine, mask).map(Some)
+                }
+                None => Some(None),
+            })
             .context("path paint failed")?;
         self.paths
-            .insert(key.clone(), (commands.clone(), path.clone(), true));
+            .insert(key, (commands.clone(), path.clone(), true));
         Ok(path)
+    }
+
+    /// Returns the outline of a stroke, made again only when its commands,
+    /// style or scale change. Moving, clipping or coloring a stroke keeps it.
+    #[cfg(has_paths)]
+    fn stroke(
+        &mut self,
+        commands: &Rc<[u8]>,
+        style: &[u8],
+        affine: [f32; 6],
+    ) -> Option<Option<crate::paths::Outline>> {
+        let key = &mut self.path_key;
+        key.clear();
+        key.extend((Rc::as_ptr(commands) as *const u8 as usize).to_le_bytes());
+        key.extend((commands.len() as u64).to_le_bytes());
+        key.extend(crate::paths::stroke_scale(affine).to_le_bytes());
+        key.extend_from_slice(&style[8..]);
+        if let Some((_, outline, used)) = self.strokes.get_mut(key.as_slice()) {
+            *used = true;
+            return Some(Some(outline.clone()));
+        }
+        let outline = crate::paths::outline(commands, style, affine, &mut self.trimmed)?;
+        if let Some(outline) = &outline
+            && self.strokes.len() < PATH_LIMIT
+        {
+            self.strokes
+                .insert(key.clone(), (commands.clone(), outline.clone(), true));
+        }
+        Some(outline)
     }
 
     /// Returns a cached bitmap for a gradient that has kept its parameters
@@ -1120,6 +1230,103 @@ mod tests {
         assert_eq!(cache.outlines.len(), 1);
         cache.finish();
         assert_eq!(look(&mut cache, item(&style, &commands), scale(2., 2.), 8.), 6);
+    }
+
+    #[test]
+    #[cfg(has_paths)]
+    fn a_stroke_is_outlined_once_while_it_moves() {
+        let bars = |count: u32| -> Rc<[u8]> {
+            let bar = |i: u32| {
+                let (x, half) = (2. + i as f32 * 3.4, 1. + (i * 7 % 11) as f32);
+                [(0u32, 12. - half), (1, 12. + half)]
+                    .map(|(verb, y)| [verb, x.to_bits(), y.to_bits(), 0, 0, 0, 0])
+            };
+            (0..count)
+                .flat_map(bar)
+                .flatten()
+                .flat_map(u32::to_le_bytes)
+                .collect()
+        };
+        let draw = |cache: &mut Cache,
+                    commands: &Rc<[u8]>,
+                    [x, y, scale, right]: [f32; 4],
+                    color: u32,
+                    width: f32,
+                    to: f32| {
+            let mut style = [0; 60];
+            for (at, value) in [
+                (16, 1),
+                (20, color),
+                (24, width.to_bits()),
+                (28, 1),
+                (40, 10f32.to_bits()),
+                (48, to.to_bits()),
+            ] {
+                style[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            let item = Record {
+                path: Some(commands),
+                ..Record::leaf(6, &style)
+            };
+            let state = State {
+                matrix: Transform::from_row(scale, 0., 0., scale, x, y),
+                clip: rect(0., 0., right, 300.),
+                alpha: 1.,
+                rounded: None,
+            };
+            cache.path(&item, state).unwrap().unwrap()
+        };
+        let fresh = |commands: &Rc<[u8]>, place, color, width, to| {
+            draw(&mut Cache::default(), commands, place, color, width, to)
+        };
+        let mut cache = Cache::default();
+        let wave = bars(60);
+        for step in 0..12 {
+            let place = [
+                10.3 + step as f32 * 0.37,
+                90.1 - step as f32 * 7.25,
+                2.,
+                500.,
+            ];
+            let played = [place[0], place[1], 2., 40.5 + step as f32 * 9.];
+            for (place, color) in [(place, 0xff0000ff), (played, 0x00ff0080)] {
+                assert_eq!(
+                    draw(&mut cache, &wave, place, color, 2., 1.),
+                    fresh(&wave, place, color, 2., 1.)
+                );
+            }
+            assert_eq!(cache.strokes.len(), 1);
+            cache.finish();
+        }
+
+        // The kept outline is what a moved stroke paints.
+        let place = [33.3, 44.4, 2., 500.];
+        let mut wide = Cache::default();
+        draw(&mut wide, &wave, place, 0xff0000ff, 4., 1.);
+        cache.strokes.values_mut().next().unwrap().1 = wide.strokes.into_values().next().unwrap().1;
+        assert_eq!(
+            draw(&mut cache, &wave, place, 0xff0000ff, 2., 1.),
+            fresh(&wave, place, 0xff0000ff, 4., 1.)
+        );
+
+        // Another width, scale or path has its own outline, and a cut has none.
+        let larger = [33.3, 44.4, 2.5, 500.];
+        let other = bars(59);
+        for (commands, place, width, to, kept) in [
+            (&wave, place, 3., 1., 2),
+            (&wave, larger, 2., 1., 3),
+            (&other, place, 2., 1., 4),
+            (&wave, place, 2., 0.4, 4),
+        ] {
+            assert_eq!(
+                draw(&mut cache, commands, place, 0xff0000ff, width, to),
+                fresh(commands, place, 0xff0000ff, width, to)
+            );
+            assert_eq!(cache.strokes.len(), kept);
+        }
+        cache.finish();
+        cache.finish();
+        assert!(cache.strokes.is_empty() && cache.paths.is_empty());
     }
 
     #[test]

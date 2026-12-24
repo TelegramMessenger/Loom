@@ -129,15 +129,16 @@ do {
     #endif
     #if os(macOS)
     ReducedMotion.install()
+    ReducedMotion.followVoiceOver()
     if options.followsSystem { ReducedMotion.followTransparency() }
     #endif
     GlassSetting.requested = options.glass
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
+    HostWebViews.makePane = { WebPane() }
     #if os(Linux)
     LinuxPlatform.install()
     Desktop.running = LinuxPlatform.run
     #else
-    HostWebViews.makePane = { WebPane() }
     WindowsPlatform.install()
     Desktop.running = WindowsPlatform.run
     loom_host_attend { WindowsPlatform.drain() }
@@ -192,7 +193,11 @@ do {
     }
     #endif
     #if os(Linux) || os(Windows)
-    if options.shot == nil, options.bench == nil { HostAudio.install() }
+    if options.shot == nil, options.bench == nil {
+        SoundFiles.advice = ", --sounds can name its file"
+        options.sounds?.prepare()
+        HostAudio.install()
+    }
     if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
         Screen.speller = Speller.make(inBackground: options.shot == nil)
         Screen.speller?.onChange = { for window in Desktop.windows.values { window.perform { loom_host_redraw() } } }

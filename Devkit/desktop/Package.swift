@@ -54,7 +54,7 @@ let package = Package(
         .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], swiftSettings: capture, linkerSettings: secondTestLink),
         .executableTarget(
             name: "LoomDesktop",
-            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom2D", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
+            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomAudioPayload", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom2D", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
             swiftSettings: capture,
             linkerSettings: hostLink
         ),
@@ -107,9 +107,10 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     }
     #if os(Linux)
     let linux: [Target.Dependency] = ["CLoomHost", "HostInput", .product(name: "PlatformServices", package: "PlatformServices"), .product(name: "PlatformLinux", package: "PlatformServices")]
+    let sounds: [Target.Dependency] = [.product(name: "LoomAudioPayload", package: "Loom")]
     package.targets += [
-        .target(name: "LinuxPortal", dependencies: linux),
-        .testTarget(name: "LinuxPortalTests", dependencies: linux + ["LinuxPortal"], linkerSettings: hostLink),
+        .target(name: "LinuxPortal", dependencies: linux + sounds),
+        .testTarget(name: "LinuxPortalTests", dependencies: linux + sounds + ["LinuxPortal"], linkerSettings: hostLink),
     ]
     package.targets.first { $0.name == "LoomDesktop" }?.dependencies.append("LinuxPortal")
     #endif

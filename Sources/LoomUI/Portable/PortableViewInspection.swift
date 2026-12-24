@@ -154,18 +154,17 @@ public extension LoomView {
 
     func scrollWheel(with event: LoomInputEvent) { _ = surface.scroll(event, at: convert(event.locationInWindow, from: nil)) }
 
-    @_spi(LoomDesktop) func snapshotPixels(scale: CGFloat) -> (width: Int, height: Int, scale: CGFloat)? {
-        AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale)
-    }
-
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
-        return surface.snapshot(scale: scale)
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
+        return surface.snapshot(scale: pixels.scale)
     }
 
     @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {
         LoomElementReach(element, in: bounds) { self.renderedFrame($0) }.isVisible
     }
+
+    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? { interactionView(id: id) }
 
     func interactionView(id: String) -> LoomHostView? {
         updateIfPending()
@@ -181,10 +180,11 @@ public extension LoomView {
 
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
+        if event.eventKind == .primaryDown || event.eventKind == .secondaryDown { noteActivation(event) }
         switch event.eventKind {
-        case .primaryDown, .primaryDragged, .primaryUp: return onHostPrimaryPointer?(event, point) == true
+        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
-        case .scroll: return onHostScrollWheel?(event) == true
+        case .scroll: return shouldScroll?(event) == false || onHostScrollWheel?(event) == true
         default: return false
         }
     }

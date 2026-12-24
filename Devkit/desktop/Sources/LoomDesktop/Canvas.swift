@@ -65,7 +65,6 @@ struct Gradient {
 struct Canvas {
     var t = Affine()
     var alpha = 1.0
-    var pressFactor = 1.0
     var scale = 1.0
     var clips: [RoundedClip] = []
     var blend: Blend?
@@ -195,6 +194,14 @@ struct Canvas {
     }
 
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
+
+    func fill(_ rects: [CGRect], _ ink: Ink) {
+        guard rects.count > 1, clips.isEmpty, blend == nil else { return rects.forEach { fill($0, ink) } }
+        guard alpha > 0, ink.a > 0 else { return }
+        loom_path_begin()
+        for rect in rects where !rect.isEmpty { contour(rect, Radii()) }
+        loom_path_fill(ink.faded(alpha).packed, false)
+    }
 
     func fill(_ polygon: [CGPoint], _ ink: Ink) {
         guard let first = polygon.first, alpha > 0, ink.a > 0 else { return }
@@ -550,15 +557,15 @@ struct Canvas {
     }
 
     func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
-        guard supportsBlendCapture, loom_glass_supported(), t.isStraight, !isFlat, loom_fade_begin() else { return false }
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
     }
 
-    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
+    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil, lines: Range<Int>? = nil) {
         let ink = (tint ?? .clear).packed, rise = (block.ascent - block.descent) / 2
-        for line in 0..<block.lines {
+        for line in lines ?? 0..<block.lines {
             let p = t.line(x + block.lead(line, width: width, align: align), y + block.baselines[line], width: block.widths[line], rise: rise)
             guard p.scale > 0 else { continue }
             loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), Float(p.scale), Float(alpha), tint != nil, ink)
@@ -589,7 +596,7 @@ struct Canvas {
         let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         if c.isSmooth { loom_smooth_corners(true) }
         let drawn = loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha))
+                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha), Float(max(1, 1 / t.magnitude)))
         if c.isSmooth { loom_smooth_corners(false) }
         return drawn || unseen
     }
