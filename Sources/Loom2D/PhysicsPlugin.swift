@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-import LoomDeformables
 import LoomGame
 import LoomSIMD
 import LoomUI
@@ -34,6 +33,7 @@ extension LoomView: LoomPhysicsHost {
 }
 
 extension LoomRopeShape: P2RopeDrawing {}
+extension LoomDeformableShape: P2DeformableDrawing {}
 
 extension LoomPhysicsSimulation.JointRecord {
     var rope: LoomRopeShape? { drawing as? LoomRopeShape }
@@ -97,10 +97,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     weak var view: LoomView?
     private let layered: LoomGame2D
     override var game: LoomGame2D { layered }
-    var deformables: [P2Deformable] = []
-    var deformableTime = 0.0
-    var deformableAlpha: Float = 1
-    var grabbedDeformable: (model: P2Deformable, offset: SIMD3<Float>)?
     var stopChunkFrames: (() -> Void)?
     var particles: P2Particles?
     var particleRenderer: P2ParticleRenderer?
@@ -113,7 +109,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     var focusObservers: [NSObjectProtocol] = []
     @_spi(Benchmark) public var isFocused: (LoomView) -> Bool = LoomPhysicsPlugin.focused
     var runGate = LoomUserActionGate(runsPerAction: 1)
-    private var deformableSeen = Set<ObjectIdentifier>()
     private var pausedAnimations = false
     let usesCamera: Bool
 
@@ -163,15 +158,13 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         endAllLetters()
         releaseParticles()
         for r in records { r.rope?.remove() }
-        while !deformables.isEmpty { removeDeformable(deformables.count - 1) }
+        super.detachExtras()
     }
 
-    override var hasExtras: Bool { (particles?.count ?? 0) > 0 || !letterSets.isEmpty || deformablesAwake }
-    override var extraBodies: Int { deformables.count }
+    override var hasExtras: Bool { (particles?.count ?? 0) > 0 || !letterSets.isEmpty || super.hasExtras }
 
     override func beginSync() {
         letterHosts.removeAll(keepingCapacity: true)
-        deformableSeen.removeAll(keepingCapacity: true)
         super.beginSync()
     }
 
@@ -213,20 +206,13 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
             letterHosts[ObjectIdentifier(e)] = LetterHost(element: e, origin: CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY))
             return true
         }
-        guard let kind = spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) else { return false }
-        if syncDeformable(e, origin: parent, kind: kind, spec: spec) { changed = true }
-        deformableSeen.insert(ObjectIdentifier(e))
-        return true
+        return super.takesExtraBody(e, spec: spec, parent: parent, at: origin, changed: &changed)
     }
 
     override func finishElements() {
-        super.finishElements()
-        guard !deformables.isEmpty else { return }
-        for i in deformables.indices.reversed() {
-            guard let e = deformables[i].element, deformableSeen.contains(ObjectIdentifier(e)) else { removeDeformable(i); continue }
-        }
+        guard !deformables.isEmpty else { return super.finishElements() }
         LoomLayerTransaction.begin(animated: false)
-        renderDeformables(alpha: 1)
+        super.finishElements()
         LoomLayerTransaction.commit()
     }
 
@@ -262,7 +248,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     override func hideBrokenBody(_ e: Element) { (e.renderObject as? LoomPluginLayer)?.opacity = 0 }
 
     override func willStart() {
-        deformableTime = 0
+        super.willStart()
         endChunkFrames()
     }
 
@@ -270,17 +256,15 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     override func stopExtras() { endAllLetters() }
 
     override func releaseExtras() {
-        while !deformables.isEmpty { removeDeformable(deformables.count - 1) }
+        super.releaseExtras()
         endChunkFrames()
     }
 
-    override func wakeExtras() { wakeDeformables() }
 
     override func advanceExtras(_ elapsed: Double) -> [(String, [Value])] {
-        let deformation = stepDeformables(elapsed)
-        deformableAlpha = deformation.alpha
+        let events = super.advanceExtras(elapsed)
         if let p = particles, p.count > 0 { stepParticles(p, Float(min(elapsed, 0.05))) }
-        return deformation.events
+        return events
     }
 
     override func didRest(stopped: Bool) {
@@ -299,29 +283,8 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         if handlers.contains("key") || handlers.contains("keyUp") || drivesKeys, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
     }
 
-    override func grabsExtra(at q: CGPoint) -> Bool {
-        let point = SIMD3(Float(q.x), Float(q.y), 0)
-        guard let model = hitDeformable(point), model.drag, let e = model.element else { return false }
-        let wasSleeping = model.body.sleeping
-        guard let offset = model.body.beginGrab(at: point) else { return false }
-        grabbedDeformable = (model, offset)
-        if wasSleeping { queueDeformableWake(model) }
-        pressed = (e, q, false)
-        startIfNeeded()
-        return true
-    }
-
-    override func dragExtra(to q: CGPoint) {
-        if let grab = grabbedDeformable { grab.model.body.updateGrab(SIMD3(Float(q.x), Float(q.y), 0) + grab.offset) }
-    }
-
-    override func releaseExtra() {
-        grabbedDeformable?.model.body.updateGrab(nil)
-        grabbedDeformable = nil
-    }
-
     override func knowsExtra(_ id: String) -> Bool {
-        letterSet(id) != nil || deformables.contains { $0.element?.style.id == id } || super.knowsExtra(id)
+        letterSet(id) != nil || super.knowsExtra(id)
     }
 
     override func extraTargets(_ id: String) -> [Int32]? {
@@ -329,25 +292,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     }
 
     override func performExtra(_ name: String, _ args: [Value]) -> Bool {
-        if performDeformable(name, args) {
-            startIfNeeded()
-            return true
-        }
-        return super.performExtra(name, args) || performConfetti(name, args)
-    }
-
-    override func queryExtra(_ name: String, _ args: [Value]) -> Value? { queryDeformable(name, args) ?? super.queryExtra(name, args) }
-
-    override func appendExtraIDs(from a: V2, to b: V2, into result: inout [String]) { appendDeformableIDs(from: a, to: b, into: &result) }
-
-    override func nearestExtra(from a: V2, to b: V2, mask: UInt32, within fraction: Float) -> (fraction: Float, normal: V2, id: String)? {
-        var nearest: (fraction: Float, normal: V2, id: String)?
-        for model in deformables where model.body.category & mask != 0 {
-            if let hit = model.body.raycast(from: SIMD3(a.x, a.y, 0), to: SIMD3(b.x, b.y, 0)), hit.fraction < nearest?.fraction ?? fraction {
-                nearest = (hit.fraction, V2(hit.normal.x, hit.normal.y), model.element?.style.id ?? "")
-            }
-        }
-        return nearest
+        super.performExtra(name, args) || performConfetti(name, args)
     }
 
     override func ropeDrawing(_ record: JointRecord) -> P2RopeDrawing? {
@@ -403,7 +348,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
             if !records.isEmpty { drawRopes(alpha: settling ? 1 : alpha) }
         }
         if !letterSets.isEmpty { awake += stepLetters(alpha: alpha) }
-        if !deformables.isEmpty { renderDeformables(alpha: deformableAlpha) }
+        if !deformables.isEmpty { showDeformables(alpha: deformableAlpha) }
         if usesGame || game.camera != nil { renderGame(alpha) }
         LoomLayerTransaction.commit()
         if movesHostedViews && (awake > 0 || settling) { view.pluginMovedLayers() }
@@ -431,7 +376,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     }
 
     func transformHere(for element: Element) -> LoomPluginTransform? {
-        if !deformables.isEmpty, let model = deformables.first(where: { $0.element === element }) { return deformableTransform(model) }
+        if let model = deformable(for: element) { return deformableTransform(model) }
         guard let i = index[ObjectIdentifier(element)] else { return nil }
         bodies[i].shown = true
         bodies[i].plain = !(view?.hasLocalTransform(element) ?? false)
@@ -439,7 +384,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     }
 
     func hitTransformHere(for element: Element) -> LoomPluginTransform? {
-        if !deformables.isEmpty, let model = deformables.first(where: { $0.element === element }) { return deformableTransform(model) }
+        if let model = deformable(for: element) { return deformableTransform(model) }
         guard let i = index[ObjectIdentifier(element)], bodies[i].shown else { return nil }
         return transform(bodies[i], alpha: 1)
     }
@@ -729,40 +674,28 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         for w in worlds { w.startIfNeeded() }
         return true
     }
-}
 
-extension LoomPhysicsPlugin {
-    func renderDeformables(alpha: Float) {
-        guard let host = container?.renderObject as? LoomPluginLayer else { return }
-        for model in deformables where model.dirty {
-            guard let element = model.element, let layer = element.renderObject as? LoomPluginLayer else { continue }
-            let state = model.body
-            let fraction: Float = state.sleeping ? 1 : alpha
-            let positions = state.positions.indices.map { state.sample($0, alpha: fraction) }
-            let center = positions.reduce(.zero, +) / Float(positions.count)
-            model.displayedCenter = center
-            func point(_ p: SIMD3<Float>) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
-            switch state.kind {
-            case .soft:
-                let inset = SIMD3(Float(layer.bounds.midX), Float(layer.bounds.midY), 0)
-                let transform = deformableTransform(model)
-                model.shape.drawBody(positions.map(point), clip: positions.map { point($0 - center + inset) },
-                                     transform: view?.composedTransform(element, from: self, transform) ?? transform, of: layer)
-            case .rope, .chain, .cloth:
-                model.shape.drawEdges(state.edges.filter(\.intact).map { (point(positions[$0.a]), point(positions[$0.b])) },
-                                      width: state.kind == .cloth ? 2 : CGFloat(state.radius * 2), of: layer)
-            case .fluid, .particles:
-                model.shape.drawParticles(positions.map(point), radius: CGFloat(state.radius * (state.kind == .fluid ? 1.45 : 1)), of: layer)
-            }
-            model.shape.show(in: host, opacity: Float(element.style.opacity))
-            model.dirty = false
+    override func drawDeformable(_ model: P2Deformable) -> Bool {
+        guard let host = container?.renderObject as? LoomPluginLayer, let element = model.element, let layer = element.renderObject as? LoomPluginLayer else { return false }
+        let shape = model.drawing as? LoomDeformableShape ?? LoomDeformableShape()
+        model.drawing = shape
+        switch model.form {
+        case let .body(outline):
+            let dx = layer.bounds.midX - CGFloat(model.displayedCenter.x), dy = layer.bounds.midY - CGFloat(model.displayedCenter.y)
+            let transform = deformableTransform(model)
+            shape.drawBody(outline, clip: outline.map { CGPoint(x: $0.x + dx, y: $0.y + dy) },
+                           transform: view?.composedTransform(element, from: self, transform) ?? transform, of: layer)
+        case let .edges(edges, width): shape.drawEdges(edges, width: width, of: layer)
+        case let .particles(centers, radius): shape.drawParticles(centers, radius: radius, of: layer)
         }
+        shape.show(in: host, opacity: Float(element.style.opacity))
+        return true
     }
 
     func deformableTransform(_ model: P2Deformable) -> LoomPluginTransform {
         var t = LoomPluginLayerPose.identity
-        t.m41 = CGFloat(model.displayedCenter.x) - model.layout.x
-        t.m42 = CGFloat(model.displayedCenter.y) - model.layout.y
+        t.m41 = model.shift.x
+        t.m42 = model.shift.y
         return t
     }
 }

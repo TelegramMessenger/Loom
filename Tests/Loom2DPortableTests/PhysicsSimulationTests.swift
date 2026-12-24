@@ -332,21 +332,115 @@ final class PhysicsSimulationTests: XCTestCase {
         XCTAssertEqual(try host.place("held").x, 170, accuracy: 2)
     }
 
-    func testExtrasStayViewsWithoutABodyOnAPortableHost() throws {
+    func testLettersStayViewsWithoutABodyOnAPortableHost() throws {
         let host = try Host("""
         import p2d
         Physics {
-            Circle().frame(width: 40, height: 40).body(.soft).id("soft")
-            Rect().frame(width: 40, height: 40).body(.cloth, pinned: true).id("cloth")
             Text("hop").letters().id("word")
             Rect().frame(width: 10, height: 10).body(.dynamic).id("box")
         }.frame(width: 200, height: 200)
         """)
         XCTAssertEqual(host.physics.bodies.map(\.element.style.id), ["box"])
-        for id in ["soft", "cloth", "word"] { XCTAssertNil(host.physics.pose(of: try XCTUnwrap(host.element(withId: id)))) }
+        XCTAssertNil(host.physics.pose(of: try XCTUnwrap(host.element(withId: "word"))))
         host.physics.perform("p2d.jump", [.string("word")])
         host.physics.perform("p2d.burst", [.int(1), .int(1)])
         host.run(2)
+        XCTAssertTrue(host.frames.isEmpty)
+    }
+
+    private func look(_ host: Host, _ id: String) throws -> LoomDeformableLook.Form {
+        try XCTUnwrap(host.physics.deformableLook(of: try XCTUnwrap(host.element(withId: id)))).form
+    }
+
+    func testEverySoftKindFallsKeepsItsShapeAndRests() throws {
+        let host = try Host("""
+        import p2d
+        state sleeps = []
+        on physicsSleep(id) { sleeps = sleeps + [id] }
+        Physics(gravity: [0, 900]) {
+            Circle().frame(width: 60, height: 60).offset(x: 20, y: 20).body(.soft).id("soft")
+            Rect().frame(width: 60, height: 8).offset(x: 120, y: 20).body(.rope).id("rope")
+            Rect().frame(width: 60, height: 60).offset(x: 200, y: 20).body(.cloth, pinned: true).id("cloth")
+            Rect().frame(width: 40, height: 40).offset(x: 300, y: 20).body(.fluid, particles: 12).id("fluid")
+        }.frame(width: 400, height: 300)
+        """)
+        XCTAssertEqual(host.physics.bodies.count, 0)
+        let container = try XCTUnwrap(host.physics.container)
+        XCTAssertEqual(host.physics.deformableLooks(in: container).map(\.element.style.id), ["soft", "rope", "cloth", "fluid"])
+        let start = try host.place("soft").y
+        host.run(1)
+        XCTAssertGreaterThan(try host.place("soft").y, start + 100)
+        guard case let .body(outline) = try look(host, "soft"), case let .edges(_, rope) = try look(host, "rope"),
+              case let .edges(threads, cloth) = try look(host, "cloth"), case let .particles(drops, radius) = try look(host, "fluid") else { return XCTFail("forms") }
+        XCTAssertGreaterThan(outline.count, 7)
+        XCTAssertGreaterThan(threads.count, 4)
+        XCTAssertEqual(cloth, 2)
+        XCTAssertGreaterThan(rope, 0)
+        XCTAssertEqual(drops.count, 12)
+        XCTAssertTrue((outline + drops).allSatisfy { (0...400).contains($0.x) && (0...300).contains($0.y) })
+        XCTAssertGreaterThan(radius, 0)
+        host.run(20)
+        XCTAssertTrue(host.frames.isEmpty)
+        XCTAssertTrue(host.events.contains("physicsSleep soft"))
+        let body = try XCTUnwrap(host.element(withId: "soft")), pose = try XCTUnwrap(host.physics.pose(of: body)), place = try host.place("soft")
+        XCTAssertEqual(Double(body.frame.midX + pose.dx), Double(place.x), accuracy: 0.01)
+        XCTAssertEqual(Double(body.frame.midY + pose.dy), Double(place.y), accuracy: 0.01)
+    }
+
+    func testASoftBodyIsFoundPushedAndDraggedWhereItIs() throws {
+        let host = try Host("""
+        import p2d
+        on physicsWake(id) { }
+        Physics(gravity: [0, 0]) {
+            Circle().frame(width: 60, height: 60).offset(x: 20, y: 20).body(.soft, drag: true).id("soft")
+        }.frame(width: 400, height: 300)
+        """)
+        host.run(8)
+        XCTAssertTrue(host.frames.isEmpty)
+        XCTAssertEqual(host.physics.query("p2d.pointQuery", [.int(50), .int(50)]), .string("soft"))
+        XCTAssertNotEqual(host.physics.query("p2d.pointQuery", [.int(200), .int(200)]), .string("soft"))
+        host.physics.perform("p2d.place", [.string("soft"), .int(200), .int(150)])
+        host.run(0.1)
+        XCTAssertTrue(host.events.contains("physicsWake soft"))
+        XCTAssertEqual(try host.place("soft").x, 200, accuracy: 2)
+        XCTAssertEqual(host.physics.query("p2d.pointQuery", [.int(200), .int(150)]), .string("soft"))
+        XCTAssertTrue(host.physics.pointerDown(at: CGPoint(x: 200, y: 150)))
+        XCTAssertTrue(host.physics.pointerDragged(to: CGPoint(x: 300, y: 150)))
+        host.run(1)
+        XCTAssertGreaterThan(try host.place("soft").x, 260)
+        XCTAssertTrue(host.physics.pointerUp(at: CGPoint(x: 300, y: 150)))
+        host.run(1)
+        let left = try host.place("soft").x
+        XCTAssertFalse(host.physics.pointerDragged(to: CGPoint(x: 50, y: 50)))
+        host.run(1)
+        XCTAssertEqual(try host.place("soft").x, left, accuracy: 1)
+    }
+
+    func testAnUntrustedDocumentGetsFewerParticles() throws {
+        let source = """
+        import p2d
+        Physics {
+            Rect().frame(width: 60, height: 60).body(.fluid, particles: 90).id("a")
+            Rect().frame(width: 60, height: 60).body(.fluid, particles: 90).id("b")
+        }.frame(width: 400, height: 300)
+        """
+        XCTAssertEqual(try Host(source).physics.deformables.map(\.body.positions.count), [90, 90])
+        XCTAssertLessThanOrEqual(try Host(source, trust: .untrusted).physics.deformables.reduce(0) { $0 + $1.body.positions.count }, 96)
+    }
+
+    func testRemovingASoftBodyRemovesItsShape() throws {
+        let host = try Host("""
+        import p2d
+        state on = true
+        Physics(gravity: [0, 900]) {
+            if on { Circle().frame(width: 60, height: 60).body(.soft).id("soft") }
+        }.frame(width: 400, height: 300)
+        """)
+        let container = try XCTUnwrap(host.physics.container)
+        XCTAssertEqual(host.physics.deformableLooks(in: container).count, 1)
+        host.set("on", .bool(false))
+        XCTAssertEqual(host.physics.deformableLooks(in: container).count, 0)
+        host.run(0.5)
         XCTAssertTrue(host.frames.isEmpty)
     }
 
