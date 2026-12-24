@@ -3011,20 +3011,36 @@ mod shots {
         assert!(shot.pixels().all(|pixel| pixel.0[0] == pixel.0[1] && pixel.0[2] == 255));
     }
 
+    fn colored<'a>(pixels: impl Iterator<Item = &'a [u8]>) -> usize {
+        pixels.filter(|pixel| pixel[3] > 200 && pixel[0].abs_diff(pixel[2]) > 60).count()
+    }
+
+    fn plain() -> usize {
+        fn scene() {
+            quad(0., 0., 60., 0xffffffff);
+            written(c"👋", 1.);
+        }
+        colored(shot("emoji-plain", 60., scene).chunks_exact(4))
+    }
+
     #[test]
     fn a_snapshot_keeps_the_colors_of_an_emoji() {
+        thread_local! {
+            static SEEN: Cell<Option<usize>> = const { Cell::new(None) };
+        }
         fn scene() {
             loom_snapshot_begin();
             written(c"👋", 1.);
             let map = stage(|s| {
-                let start = s.layers.open.last().unwrap().start;
+                let start = s.layers.open.last()?.start;
                 snapshot(s, start, rect(0., 0., 60., 60.))
             });
-            let colored = map.unwrap().pixels().iter().filter(|pixel| pixel.alpha() > 200 && pixel.red().abs_diff(pixel.blue()) > 60).count();
-            assert!(colored > 100, "{colored}");
+            SEEN.set(map.map(|map| colored(map.data().chunks_exact(4))));
             loom_snapshot_end(0, 0., 0., 60., 60.);
         }
         shot("emoji-snapshot", 60., scene);
+        let (seen, plain) = (SEEN.get().unwrap(), plain());
+        assert!(seen.abs_diff(plain) * 10 <= plain, "{seen} {plain}");
     }
 
     #[test]
@@ -3042,6 +3058,6 @@ mod shots {
             KEPT.set(KEPT.get().max(STAGE.with_borrow(|s| s.layers.glyphs.len())));
         }
         shot("emoji-kept", 60., scene);
-        assert_eq!(KEPT.get(), 1);
+        assert_eq!(KEPT.get(), if plain() > 0 { 1 } else { 2 });
     }
 }

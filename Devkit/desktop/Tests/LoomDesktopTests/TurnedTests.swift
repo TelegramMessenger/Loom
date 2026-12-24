@@ -38,7 +38,7 @@ final class TurnedTests: XCTestCase {
 
     func testATextWithAnEmojiIsBlurredRecoloredAndCastsItsOwnShadow() throws {
         let text = "Text(\"Hi 👋\").font(24).color(\"white\")"
-        let shots = try [".blur(3)", ".colorEffect(\"grayscale\", 1)", ".shadow(color: \"black\", radius: 3, opacity: 0.8, path: false)", ""].map { try shot(text + $0) }
+        let shots = try [".blur(3)", ".colorEffect(\"tint\", \"#0000FF\")", ".shadow(color: \"black\", radius: 3, opacity: 0.8, path: false)", ""].map { try shot(text + $0) }
         XCTAssertEqual(Set(shots).count, 4)
     }
 
