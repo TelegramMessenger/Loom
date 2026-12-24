@@ -1,6 +1,7 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import LoomAudioPayload
 import PlatformServices
 import PlatformWindows
 
@@ -28,7 +29,7 @@ final class HostSounds: WindowsSoundHost {
         return (try? Data(contentsOf: fileURL)).flatMap(makeSound(data:))
     }
 
-    func makeSound(data: Data) -> WindowsSoundPlayback? { data.isEmpty ? nil : HostSound([UInt8](data)) }
+    func makeSound(data: Data) -> WindowsSoundPlayback? { data.isEmpty ? nil : HostSound(data) }
 }
 
 extension HostSounds: WindowsCursorHost {
@@ -37,18 +38,26 @@ extension HostSounds: WindowsCursorHost {
 }
 
 private final class HostSound: WindowsSoundPlayback {
-    private let bytes: [UInt8]
+    private let data: Data
     private var id: UInt32 = 0
     var volume: Float = 1 {
         didSet { loom_sound_volume(id, volume) }
     }
 
-    init(_ bytes: [UInt8]) { self.bytes = bytes }
+    init(_ data: Data) { self.data = data }
 
     func play() -> Bool {
         stop()
-        id = loom_play_bytes(bytes, bytes.count, volume)
-        return id != 0
+        id = loom_sound_open(volume)
+        guard id != 0 else { return false }
+        DispatchQueue.global(qos: .userInitiated).async { [data, id] in
+            if let sound = DecodedSounds.shared.sound(data) {
+                loom_start_samples(id, sound.samples, sound.samples.count, UInt32(sound.channels), UInt32(sound.sampleRate))
+            } else {
+                loom_start_bytes(id, [UInt8](data), data.count)
+            }
+        }
+        return true
     }
 
     @discardableResult

@@ -106,7 +106,11 @@ mod silhouette;
 #[cfg(target_os = "linux")]
 mod sound_player;
 #[cfg(target_os = "windows")]
+mod sound_rate;
+#[cfg(target_os = "windows")]
 mod sounds;
+#[cfg(target_os = "windows")]
+mod speaker;
 #[cfg(target_os = "windows")]
 mod speech;
 mod stage;
