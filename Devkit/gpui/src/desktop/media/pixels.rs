@@ -1,6 +1,6 @@
 use super::super::stage::{self, corners, rect};
-use super::Draw;
-use gpui::{BgraImage, ImageFrame, RenderImage};
+use super::{Draw, enlarged::Enlarged};
+use gpui::{BgraImage, Bounds, ImageFrame, Pixels, RenderImage, Window};
 use safer_ffi::prelude::*;
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
@@ -30,11 +30,12 @@ impl Held {
 #[derive(Default)]
 pub struct Cache {
     buckets: HashMap<u64, Vec<Held>>,
+    enlarged: Enlarged,
 }
 
 impl Cache {
     fn clear(&mut self) {
-        self.buckets.clear();
+        *self = Self::default();
     }
 
     fn sweep(&mut self) -> Vec<Arc<RenderImage>> {
@@ -50,6 +51,7 @@ impl Cache {
             });
             !bucket.is_empty()
         });
+        self.enlarged.sweep(&mut retired);
         retired
     }
 
@@ -91,6 +93,15 @@ pub fn swap(kept: &mut Cache) {
 
 pub fn sweep() -> Vec<Arc<RenderImage>> {
     HELD.with_borrow_mut(Cache::sweep)
+}
+
+pub fn enlarged(draw: &Draw, window: &Window) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
+    HELD.with_borrow_mut(|held| held.enlarged.find(&draw.data, draw.bounds, draw.image, window))
+}
+
+#[cfg(test)]
+pub fn with_enlarged<T>(read: impl FnOnce(&mut Enlarged) -> T) -> T {
+    HELD.with_borrow_mut(|held| read(&mut held.enlarged))
 }
 
 fn image(width: u32, bgra: &[u8]) -> Option<Arc<RenderImage>> {
