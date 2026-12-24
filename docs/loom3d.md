@@ -136,7 +136,7 @@ LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same sce
 - The `.ascii` pass uses the scene's cell size, depth and normals to choose glyphs. LoomDesktop supplies the masks from its monospaced font. An embedded `SceneDriver3D` needs a `glyphMask` provider for this pass. Without one it draws the ordinary scene. The pass skips `Emitter3D`, as on Metal. It is off for linear scenes.
 - `GlyphGrass` shares the scene's card limit across visible fields (20,000, 80,000 or 250,000 by trust level). It samples 40 × 64 glyph masks from the desktop text host, receives directional shadows and skips linear scenes. An embedded driver needs a `glyphMask` provider. Projected card bounds share a per-frame limit of 16 screen areas, with a minimum of 65,536 pixels.
 - The renderer skips cloud shadows, glyph materials, `Particles3D`, tilt-shift and `Panel3D`.
-- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `mist`, `vignette` and `idleFps` are ignored.
+- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `mist` and `idleFps` are ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests

@@ -179,6 +179,7 @@ public final class SceneDriver3D {
         contactShadows = !view.linear && (fields?["contactShadows"]?.isTruthy ?? true)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
         if asciiConfig == nil { asciiPass = nil }
+        view.vignette = SceneVignette3D.intensity(Scene3DModel.float(fields?["vignette"], 0), linear: view.linear, ascii: asciiConfig != nil)
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
         budget.configure(fields, trust: scene.trust)
