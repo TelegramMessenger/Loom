@@ -67,6 +67,8 @@ final class GPUIFlatScene: GPUIDrawing {
             let limit = min(rect.width, rect.height) / 2
             func radius(_ value: CGFloat) -> Float { Float(max(0, min(value, limit))) }
             let radii = GPUIRadii(topLeft: radius(corners.topLeading), topRight: radius(corners.topTrailing), bottomRight: radius(corners.bottomTrailing), bottomLeft: radius(corners.bottomLeading))
+            if !radii.isZero, LoomGPUIFlatScenePlan.canCacheDrawnFill(rect, scale: scale),
+               let cached = drawn(op, scale: scale, space: space) { return cached }
             return .quad(GPUIQuad(rect: rect, radii: radii, fill: GPUIColor.packed(color)))
         case let .stroke(rect, color, width, radius):
             let clamped = LoomGPUIFlatScenePlan.strokeRadius(requested: radius, width: rect.width, height: rect.height, strokeWidth: width)
