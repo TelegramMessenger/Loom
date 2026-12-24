@@ -292,6 +292,8 @@ public enum LoomStandardLibrary {
         return calendar
     }()
 
+    private static let groupedIntegers = LocaleIntegerText(grouping)
+
     static let grouping: NumberFormatter = {
         let f = NumberFormatter()
         f.locale = LoomEnvironmentDefaults.locale
@@ -471,6 +473,7 @@ public enum LoomStandardLibrary {
     private static func formatNumber(_ value: Int64) -> String {
         formatLock.lock()
         defer { formatLock.unlock() }
+        if value.magnitude <= LocaleIntegerText.largest, let text = groupedIntegers?.text(Int(value)) { return text }
         return grouping.string(from: LoomFormatters.exactNumber(value)) ?? String(value)
     }
 
