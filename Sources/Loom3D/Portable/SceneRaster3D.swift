@@ -346,7 +346,7 @@ extension RasterFrame3D {
         add(data.indices[...], base: base, surface)
         let (blocks, shared) = blocks(start..<triangles.count, flat: RasterMaterials3D.isFlat(machine))
         materials.append(RasterMaterial3D(node: ObjectIdentifier(node), slot: slot, arguments: RasterMaterials3D.arguments(shader.args), model: model, eye: view.eye,
-                                          localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: -view.lighting.direction,
+                                          localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: F4(-view.lighting.direction, view.shadows.active(view.lighting, linear: view.linear) ? 1 : 0),
                                           viewport: half * 2, time: Float(scene.time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
                                           cost: machine.cost + RasterMaterials3D.perRun, plain: plain, triangles: start..<triangles.count, vertices: base..<vertices.count,
                                           blocks: blocks, shared: shared))

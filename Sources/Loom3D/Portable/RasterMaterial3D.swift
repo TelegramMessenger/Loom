@@ -8,7 +8,7 @@ struct RasterMaterial3D {
     let model: (F3, F3, F3)
     let eye: F3
     let localEye: F3
-    let light: F3
+    let light: F4
     let viewport: SIMD2<Float>
     let time: Float
     let scale: Float
@@ -28,7 +28,7 @@ struct RasterMaterial3D {
     func bind(_ machine: LoomShaderMachine) {
         let (x, y, z) = model
         machine.set(.camera, SIMD4(eye, 1))
-        machine.set(.light, SIMD4(light, 1))
+        machine.set(.light, light)
         machine.set(.viewport, SIMD4(viewport.x, viewport.y, 0, 0))
         machine.set(.time, SIMD4(time, 0, 0, 0))
         machine.set(.scale, SIMD4(scale, 0, 0, 0))

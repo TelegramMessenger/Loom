@@ -154,6 +154,14 @@ final class PortableMaterial3DTests: XCTestCase {
         XCTAssertGreaterThan(seen, 1000)
     }
 
+    func testAShaderSeesWhetherTheSceneCastsShadows() throws {
+        for (shadows, expected) in [("true", 191.0), ("false", 64.0)] {
+            let source = Self.material("return half4(half3(0.25 + 0.5 * u.light.w), 1);", "Mesh(geometry: \(Self.square)).material(.shader(\"made\"))")
+            let driver = try draw(.user, source.replacingOccurrences(of: "background: \"#000000\"", with: "background: \"#000000\", shadows: \(shadows)"))
+            XCTAssertEqual(Double(pixel(driver, 50, 50).x), expected, accuracy: 1, shadows)
+        }
+    }
+
     func testNodesWithOneShaderKeepTheirArgumentsAndColors() throws {
         let nodes = (0 ..< 10).map { i in
             "Mesh(geometry: [\"positions\": [-2, 0, 0, 2, 0, 0, 2, 0.2, 0, -2, 0.2, 0], \"indices\": [0, 1, 2, 0, 2, 3]]).position([0, \(Double(i) * 0.4 - 2), 0]).color(\"\(i % 2 == 0 ? "#FF0000" : "#00FF00")\").material(.shader(\"made\", args: [\(Double(i) / 10)]))"
@@ -261,9 +269,9 @@ final class PortableMaterial3DTests: XCTestCase {
     }
 
     func testAFrameRunsItsShadersNoMoreThanTheLimitAllows() throws {
-        func check(_ positions: [Double], _ turns: Int, _ name: String) throws -> Int {
+        func check(_ positions: [Double], _ turns: Int, _ name: String, camera: String = ".ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])") throws -> Int {
             let body = "float sum = 0; for (int i = 0; i < \(turns); i++) { for (int k = 0; k < \(turns); k++) { sum = sum * 0.5 + 0.25; } } return half4(half3(surface.local * sum), 1);"
-            let driver = try draw(.user, Self.material(body, "Mesh(geometry: [\"positions\": \(positions.map { ($0 * 10_000).rounded() / 10_000 })]).material(.shader(\"made\"))")), materials = driver.raster.materials
+            let driver = try draw(.user, Self.material(body, "Mesh(geometry: [\"positions\": \(positions.map { ($0 * 10_000).rounded() / 10_000 })]).material(.shader(\"made\"))", camera: camera)), materials = driver.raster.materials
             XCTAssertLessThanOrEqual(Double(materials.runs) * (materials.machines.first?.cost ?? 0), RasterMaterials3D.work, name)
             return materials.runs
         }
@@ -284,6 +292,11 @@ final class PortableMaterial3DTests: XCTestCase {
         let thin = try check(halves, 1, "two strips in one row of pixels")
         XCTAssertGreaterThan(thin, 200)
         XCTAssertLessThanOrEqual(thin, 450)
+        for turns in [1, 8, 24] {
+            let behind = try check([-9, -1, 9, 9, -1, 9, 9, -1, -9, -9, -1, 9, 9, -1, -9, -9, -1, -9], turns, "a floor behind the camera, \(turns) turns",
+                                   camera: ".perspective(fov: 90, position: [0, 0, 2], target: [0, 0, 0])")
+            XCTAssertGreaterThan(behind, 0)
+        }
         var state: UInt64 = 7
         func random() -> Double {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407

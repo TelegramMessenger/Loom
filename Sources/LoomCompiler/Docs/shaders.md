@@ -315,7 +315,7 @@ ZStack {
 | `surface.local`, `surface.localNormal` | Position and unit normal in the mesh's own coordinates, before the node's transform |
 | `surface.localView` | Unit vector from the surface to the camera in the mesh's coordinates |
 | `surface.model` | The node's transform without translation, as a `float3x3` from mesh to world coordinates |
-| `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: intensity) |
+| `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: 1 when the scene casts shadows, otherwise 0) |
 | `u.time`, `u.scale`, `u.viewport` | Scene clock, backing scale, drawable pixels |
 | `u.args[i]`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv)` | As in other shaders |
 
