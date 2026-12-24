@@ -53,6 +53,27 @@ final class WindowRouterTests: XCTestCase {
         XCTAssertEqual(press(13, [.command, .shift]), .invoked)
     }
 
+    func testAnObjectThatGoesAwayWithItsHandlerMayCallTheRouter() {
+        final class Leaving {
+            let router: LoomWindowRouter, other: AnyObject
+            init(_ router: LoomWindowRouter, _ other: AnyObject) { (self.router, self.other) = (router, other) }
+            deinit { router.removeAll(of: other) }
+            func keep() {}
+        }
+        func leaving() -> (LoomInputEvent?) -> KeyHandlerResult {
+            let object = Leaving(router, other)
+            return { _ in object.keep(); return .rejected }
+        }
+        router.setKey(53, with: owner, priority: .low, leaving())
+        router.setShortcut("close", with: owner, priority: .low, leaving())
+        router.setPointer(.moved, with: owner, priority: .low, leaving())
+        let responder = leaving(), copy = leaving()
+        router.setResponder(with: owner, priority: .low) { _ = responder(nil); return nil }
+        router.setCopy(with: owner) { _ = copy(nil) }
+        router.removeAll(of: owner)
+        XCTAssertNil(press(53))
+    }
+
     func testReturnAlsoMeansTheKeypad() {
         set("return", 36, .low, nil, .invoked)
         XCTAssertEqual(press(76), .invoked)
