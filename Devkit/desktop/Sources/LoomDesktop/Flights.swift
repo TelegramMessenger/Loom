@@ -13,7 +13,7 @@ final class FlightPicture {
     }
 
     static func taken(of e: Element, in screen: Screen) -> FlightPicture? {
-        guard !screen.protects(around: e), !screen.protects(inside: e) else { return nil }
+        guard screen.canCapture(e) else { return nil }
         let picture = FlightPicture(loom_image_create()), painter = screen.painter
         guard picture.id > 0, let back = (painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.pose(e)).inverse else { return nil }
         var canvas = Canvas(t: back)
@@ -285,11 +285,13 @@ extension Screen {
         return own.intersection(back.bounds(parent.placement.bounds(shown)))
     }
 
-    fileprivate func protects(around e: Element) -> Bool {
+    func canCapture(_ e: Element) -> Bool { !protects(around: e) && !protects(inside: e) }
+
+    private func protects(around e: Element) -> Bool {
         sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
     }
 
-    fileprivate func protects(inside e: Element) -> Bool {
+    private func protects(inside e: Element) -> Bool {
         e.style.preventsCapture || child(in: e).map { $0.protects(inside: $0.runtime.root) } == true || e.children.contains(where: protects(inside:))
     }
 
@@ -300,7 +302,7 @@ extension Screen {
 
     private func child(in e: Element) -> Screen? { e.kind == .media ? shownDocuments[Painter.source(e)] : nil }
 
-    fileprivate func betweenFrames(_ draw: () -> Void) {
+    func betweenFrames(_ draw: () -> Void) {
         painter.betweenFrames(embed: { [unowned self] _, element, canvas, rect, radii in
             guard let child = child(in: element) else { return false }
             canvas.clipping(rect, radii) { inner in

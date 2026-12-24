@@ -22,6 +22,9 @@ final class PortableRowMembersTests: XCTestCase {
 
         func wear(_ theme: LoomTheme) {}
         func closeSwipedRow() { holdsSwipedRow = false }
+        func isGliding(_ element: Element) -> Bool { log.contains("glide") }
+        func stopGlide(of element: Element) { log.removeAll { $0 == "glide" } }
+        func skipNextAppearances() { log.append("quiet") }
         func finishMotion(of element: Element) { log.append("finish \(element.style.id)") }
         func conceal(_ element: Element, _ hidden: Bool) { log.append("\(hidden ? "hide" : "show") \(element.style.id)") }
         func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? {
@@ -43,6 +46,67 @@ final class PortableRowMembersTests: XCTestCase {
         ScrollView { List(spacing: 0) { for row in range(first, 40) key row { Rect().frame(width: 50, height: 20).id("row" + str(row)) } } }.frame(height: 100).id("list")
         """)
         return (view, try XCTUnwrap(view.element(id: "list")))
+    }
+
+    func testAnAnchorHoldsItsRowForOneUpdate() throws {
+        let (view, scroll) = try list()
+        view.anchorNextUpdate(try XCTUnwrap(view.scrollPosition()), in: scroll)
+        XCTAssertTrue(view.handle("grow"))
+        XCTAssertEqual(scroll.scrollOffset.y, 60)
+        scroll.scrollOffset.y = 0
+        view.updateNow()
+        XCTAssertTrue(view.handle("grow"))
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
+    func testScrollsAreFoundByTheirIdUntilTheyLeave() throws {
+        let view = try view("""
+        state shown = true
+        on hide() { shown = false }
+        VStack { if shown { ScrollView { Rect().frame(height: 500).id("box") }.frame(height: 100).id("list") } }
+        """)
+        let scroll = try XCTUnwrap(view.scrollElement(id: "list"))
+        XCTAssertTrue(view.scrollElement(id: "list") === scroll)
+        XCTAssertNil(view.scrollElement(id: "box"))
+        XCTAssertNotNil(view.element(id: "box", within: scroll))
+        XCTAssertNil(view.element(id: "list", within: try XCTUnwrap(view.element(id: "box"))))
+        XCTAssertTrue(view.handle("hide"))
+        XCTAssertNil(view.scrollElement(id: "list"))
+    }
+
+    func testAUserScrollIsReportedFromItsStartToItsEnd() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let (view, scroll) = try list(), surface = try XCTUnwrap(view.surface as? Surface)
+        XCTAssertFalse(view.observesLiveScroll)
+        var events: [String] = []
+        let id = view.addLiveScrollObserver { events.append("\($0.style.id) \($1)") }
+        XCTAssertTrue(view.observesLiveScroll)
+        view.liveScrolled(scroll, started: true)
+        XCTAssertTrue(view.isScrollTouched(scroll))
+        surface.log.append("glide")
+        XCTAssertTrue(view.isGliding(scroll))
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        view.scrollByUser(scroll, by: 30)
+        XCTAssertFalse(view.isGliding(scroll))
+        XCTAssertEqual(scroll.scrollOffset.y, 30)
+        view.liveScrolled(scroll, started: false)
+        XCTAssertFalse(view.isScrollTouched(scroll))
+        view.removeLiveScrollObserver(id)
+        view.liveScrolled(scroll, started: true)
+        XCTAssertEqual(events, ["list true", "list false"])
+    }
+
+    func testRowsMoveWithTheAskedDurationForOneUpdate() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let (view, _) = try list(), surface = try XCTUnwrap(view.surface as? Surface)
+        var durations: [Double] = []
+        surface.session.onAnimatedUpdate = { durations.append($0.curve.duration) }
+        view.runtime.set("first", .int(-1))
+        view.updateNow(movingRows: 0.3)
+        view.runtime.set("first", .int(-2))
+        view.updateNow(quietAppears: false)
+        XCTAssertEqual(durations, [0.3])
+        XCTAssertEqual(surface.log, ["quiet"])
     }
 
     func testAHeldRowStaysWhenRowsAppearAboveIt() throws {

@@ -1869,8 +1869,9 @@ final class Painter {
             if lens.lifted { return }
             c.alpha *= 1 - slide.lift
         }
-        c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 1, Ink(0, 0, 0, 0.2))
-        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, disabled ? 0.6 : 1))
+        let solid = disabled ? 0.6 : 1
+        c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 0.5, Ink(0, 0, 0, 0.12 * solid))
+        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, solid))
     }
 
     private static func fraction(_ e: Element) -> CGFloat {
@@ -1918,11 +1919,13 @@ final class Painter {
             let shift = self.search(e, search, layout.block, c)
             c.t = Affine.translation(shift, 0).then(c.t)
         }
-        c.clipping(layout.area, Radii()) { inner in
+        c.clipping(layout.clip, Radii()) { inner in
             if let edit = active?.edit {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
-            if layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
+            let dots = layout.dots
+            for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
+            if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             #if os(Linux) || os(Windows)
             spelling(active, e, layout, inner)
             #endif

@@ -139,6 +139,7 @@ pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Opti
             }
             None => place,
         };
+        group.is_sharp = true;
         if !is_drawable(&place, scale) {
             return false;
         }
@@ -176,6 +177,7 @@ pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: 
             continue;
         }
         group.bounds = place;
+        group.is_sharp = true;
         let Some(data) = picture(s, &group, place, None, &[(clip, radii)]) else { return };
         drawn.push((place, data));
     }

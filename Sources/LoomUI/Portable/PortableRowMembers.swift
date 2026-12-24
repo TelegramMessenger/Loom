@@ -82,6 +82,11 @@ public extension LoomView {
         if updateImmediately, committed { updateNow() }
     }
 
+    func anchorNextUpdate(_ position: LoomScrollPosition, in scroll: Element) {
+        scrolling.held.removeAll { $0.scroll == nil || $0.scroll === scroll }
+        scrolling.held.append(.init(scroll: scroll, row: LoomHeldRow(key: position.key, offset: position.offset), once: true))
+    }
+
     @discardableResult
     func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) -> Bool {
         guard let scroll = element(id: id), scroll.kind == .scroll else { return false }
