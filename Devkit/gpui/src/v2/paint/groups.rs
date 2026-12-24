@@ -9,15 +9,24 @@ fn transform(p: &[u8]) -> Transform {
 }
 
 fn map(bounds: Rect, m: Transform) -> Rect {
-    tiny_skia::Rect::from_xywh(
-        bounds.left().0,
-        bounds.top().0,
-        bounds.size.width.0,
-        bounds.size.height.0,
-    )
-    .and_then(|r| r.transform(m))
-    .map(|r| rect(r.left(), r.top(), r.width(), r.height()))
-    .unwrap_or_default()
+    let (x, y, w, h) = (bounds.left().0, bounds.top().0, bounds.size.width.0, bounds.size.height.0);
+    if w <= 0. || h <= 0. {
+        return Rect::default();
+    }
+    if m.kx == 0. && m.ky == 0. && m.sx > 0. && m.sy > 0. {
+        let left = m.sx * x + m.tx;
+        let right = m.sx * (x + w) + m.tx;
+        let top = m.sy * y + m.ty;
+        let bottom = m.sy * (y + h) + m.ty;
+        if left.is_finite() && right.is_finite() && top.is_finite() && bottom.is_finite() {
+            return rect(left, top, right - left, bottom - top);
+        }
+        return Rect::default();
+    }
+    tiny_skia::Rect::from_xywh(x, y, w, h)
+        .and_then(|r| r.transform(m))
+        .map(|r| rect(r.left(), r.top(), r.width(), r.height()))
+        .unwrap_or_default()
 }
 
 fn scaled(r: Rect, [x, y]: [f32; 2]) -> Rect {

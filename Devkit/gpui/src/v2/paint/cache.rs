@@ -231,11 +231,20 @@ fn keep_exact(sized: &mut Vec<SizedTarget>, exact: (u32, u32), frame: u64) {
 }
 
 fn digest_key(bytes: &[u8]) -> (u64, u64) {
-    let mut a = Fast(0);
-    a.write(bytes);
-    let mut b = Fast(0x9e37_79b9_7f4a_7c15);
-    b.write(bytes);
-    (a.finish(), b.finish())
+    let mut a = 0u64;
+    let mut b = 0x9e37_79b9_7f4a_7c15u64;
+    let (words, tail) = bytes.as_chunks::<8>();
+    for word in words {
+        let value = u64::from_le_bytes(*word);
+        a = mix(a, value);
+        b = (b.rotate_left(7) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    let mut last = [0u8; 8];
+    last[..tail.len()].copy_from_slice(tail);
+    let end = u64::from_le_bytes(last) ^ ((bytes.len() as u64) << 56);
+    a = mix(a, end);
+    b = (b.rotate_left(7) ^ end).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (a ^ (a >> 32), b ^ (b >> 32))
 }
 
 impl Cache {
