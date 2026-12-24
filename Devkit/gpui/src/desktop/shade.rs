@@ -734,15 +734,22 @@ impl Shade<'_> {
             }
         }
         let alphas: Vec<_> = content.pixels.iter().map(|pixel| f32::from(pixel[3])).collect();
+        let spans: Vec<_> = alphas.chunks_exact(content.columns).map(|row| {
+            let first = row.iter().position(|a| *a != 0.)?;
+            let last = row.iter().rposition(|a| *a != 0.)?;
+            Some((first as isize, &row[first..=last]))
+        }).collect();
         let mut near = vec![0.; content.columns];
         let mut out = Vec::with_capacity(content.pixels.len() * 4);
         for (y, row) in content.pixels.chunks_exact(content.columns).enumerate() {
             near.fill(0.);
             for (dx, dy, share) in &taps {
                 let Some(from) = y.checked_add_signed(*dy).filter(|from| *from < content.rows) else { continue };
-                let source = &alphas[from * content.columns..][..content.columns];
-                let (skip, start) = ((-dx).max(0) as usize, (*dx).max(0) as usize);
-                for (sum, alpha) in near.iter_mut().skip(skip).zip(source.iter().skip(start)) {
+                let Some((first, source)) = spans[from] else { continue };
+                let offset = first - dx;
+                let Some(target) = near.get_mut(offset.max(0) as usize..) else { continue };
+                let Some(source) = source.get((-offset).max(0) as usize..) else { continue };
+                for (sum, alpha) in target.iter_mut().zip(source) {
                     *sum += alpha * share;
                 }
             }
