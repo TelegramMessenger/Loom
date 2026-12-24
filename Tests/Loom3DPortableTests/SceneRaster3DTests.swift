@@ -304,6 +304,106 @@ final class SceneRaster3DTests: XCTestCase {
         XCTAssertEqual(covered(first) / 160_000, covered(scene(100)) / 10_000, accuracy: 0.001)
     }
 
+    func testBarsInFrontChangeNoColorBetweenThem() throws {
+        let width = 97, height = 48
+        var random = Random(state: 23), facets = MeshData()
+        for i in 0..<36 {
+            let corner = F3(random.signed(3), random.signed(1.5), random.signed(2)), normal = simd_normalize(F3(random.signed(1), random.signed(1), 1))
+            facets.vertices.append(Vertex3D(corner, normal, UInt32(random.next() * 16_777_215) | UInt32(random.next() * 255) << 24))
+            facets.indices.append(UInt32(i))
+        }
+        var view = perspective(fov: 45, from: F3(0, 1, 6), aspect: Float(width) / Float(height))
+        let lights = [light(.directional, color: F3(1, 0.9, 0.7), direction: F3(-0.5, -1, -0.6)), light(.ambient, intensity: 0.3),
+                      light(.point, color: F3(0.3, 0.6, 1), at: F3(1, 1, 3), range: 6)]
+        let walker = Node3D(Element(node: 0, kind: .rect, scope: .empty)), rig = try Model3DAsset(id: "rig", payload: DemoRig3D.payload())
+        (walker.kind, walker.modelAsset, walker.hasBounds, walker.lo, walker.hi) = (.model, rig, true, F3(0.1, -1, -0.5), F3(1.1, 1, 0.5))
+        var bar = surface()
+        bar.casts = false
+        for (i, (kind, fog, shadows)) in [(UInt8(0), Float(0), false), (0, 9, false), (1, 0, false), (1, 9, true), (2, 0, true), (2, 9, false)].enumerated() {
+            view.lighting = SceneLighting3D(i % 3 == 2 ? lights + [walker] : lights, contactTarget: .zero)
+            if fog > 0 { (view.fog, view.fogColor) = ((3, fog), F3(0.6, 0.7, 0.8)) } else { view.fog = nil }
+            view.shadow = shadows ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj, distance: 6, ortho: false, fogFar: nil) : nil
+            var both = surface(kind)
+            (both.culls, both.flipsBack) = (false, true)
+            func scene(_ raster: SceneRaster3D) {
+                raster.add(Primitives.sphere(), self.place(F3(-1, 0, 0), F3(2, 2, 2)), color: Self.white, self.surface(kind), view)
+                raster.add(facets, M3D.identity, color: Self.white, both, view)
+            }
+            for ascii in [false, true] {
+                view.ascii = ascii
+                let whole = draw(view, width: width, height: height, scene), clear = Pixel(0, 0, 0, ascii ? 255 : 0)
+                for _ in 0..<3 {
+                    let bars = (0..<14).map { _ in self.place(F3(random.signed(0.5), 1, 5), F3(0.002 + random.next() * 0.02, 2, 0.01), turn: F3(0, 0, random.signed(4))) }
+                    func fence(_ raster: SceneRaster3D) { for place in bars { raster.add(Primitives.box(), place, color: Self.red, bar, view) } }
+                    let alone = draw(view, width: width, height: height, fence), fenced = draw(view, width: width, height: height) {
+                        scene($0)
+                        fence($0)
+                    }
+                    var seen = 0, changed = 0
+                    for y in 0..<height {
+                        for x in 0..<width where pixel(alone, x, y) == clear {
+                            if pixel(whole, x, y) != clear { seen += 1 }
+                            if pixel(fenced, x, y) != pixel(whole, x, y) { changed += 1 }
+                        }
+                    }
+                    XCTAssertGreaterThan(seen, 500)
+                    XCTAssertEqual(changed, 0, "kind \(kind), fog \(fog), shadows \(shadows), ascii \(ascii)")
+                }
+            }
+        }
+    }
+
+    func testSunAndFogStopAtTheirLimits() {
+        let ambient = light(.ambient, intensity: 0.5), behind = light(.directional, direction: F3(0, 0, 1))
+        for kind: UInt8 in 1...2 { XCTAssertEqual(brightness([ambient, behind], kind: kind), brightness([ambient], kind: kind)) }
+        XCTAssertEqual(brightness([ambient], fog: (20, 30)), brightness([ambient]))
+    }
+
+    func testAMetalInTheShadowReflectsNoSun() {
+        var view = view(from: F3(6, 8, 0))
+        view.lighting = SceneLighting3D([light(.directional, direction: F3(0.6, -0.8, 0))])
+        view.shadow = SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj, distance: 10, ortho: true, fogFar: nil)
+        let metal = RasterSurface3D(material: 2, roughness: 204, metalness: 255)
+        func reflected(_ blocker: F3) -> UInt8 {
+            pixel(draw(view) {
+                $0.add(Primitives.box(), self.place(F3(0, -1, 0), F3(8, 2, 8)), color: Self.white, metal, view)
+                $0.add(Primitives.box(), self.place(blocker, F3(1, 0.1, 1)), color: Self.red, self.surface(), view)
+            }, 32, 32).x
+        }
+        XCTAssertEqual(reflected(F3(-1.5, 2, 0)), 0)
+        XCTAssertGreaterThan(reflected(F3(-1.5, 2, 3)), 100)
+    }
+
+    func testColorsAreReadAtThePixelCenters() {
+        let view = view()
+        var mesh = triangle(F3(-2, -2, 0), F3(6, -2, 0), F3(-2, 6, 0), 0xFF00_0000)
+        (mesh.vertices[1].color, mesh.vertices[2].color) = (Self.red, Self.green)
+        let raster = draw(view) { $0.add(mesh, M3D.identity, color: Self.white, self.surface(), view) }
+        for y in 0..<64 {
+            for x in 0..<64 {
+                let color = pixel(raster, x, y)
+                XCTAssertEqual(Float(color.x), (Float(x) + 0.5) / 128 * 255, accuracy: 0.51)
+                XCTAssertEqual(Float(color.y), (63.5 - Float(y)) / 128 * 255, accuracy: 0.51)
+            }
+        }
+    }
+
+    func testOneRasterFollowsEveryNewSizeAndBackground() {
+        let raster = SceneRaster3D()
+        let pictures: [(Int, Int, UInt32, Pixel)] = [(64, 40, 0xFF00_00FF, Pixel(255, 0, 0, 255)), (64, 40, 0, Pixel(0, 0, 0, 0)), (37, 90, 0x8000_00FF, Pixel(128, 0, 0, 128)),
+                                                     (90, 37, 0x8000_00FF, Pixel(128, 0, 0, 128)), (400, 330, 0xFF00_FF00, Pixel(0, 255, 0, 255)), (400, 330, 0xFFFF_FFFF, Pixel(255, 255, 255, 255))]
+        for (width, height, background, clear) in pictures {
+            var view = view(aspect: Float(width) / Float(height))
+            view.background = background
+            func box(_ raster: SceneRaster3D) { raster.add(Primitives.box(), self.place(.zero, turn: F3(20, 30, 0)), color: Self.red, self.surface(), view) }
+            XCTAssertTrue(raster.begin(view, width: width, height: height))
+            box(raster)
+            raster.finish()
+            XCTAssertEqual(raster.pixels, draw(view, width: width, height: height, box).pixels)
+            for (x, y) in [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1), (0, height / 2)] { XCTAssertEqual(pixel(raster, x, y), clear) }
+        }
+    }
+
     private func cast(_ origin: SIMD3<Double>, _ direction: SIMD3<Double>, _ a: F3, _ b: F3, _ c: F3) -> Double? {
         let p = SIMD3<Double>(a), e = SIMD3<Double>(b) - p, f = SIMD3<Double>(c) - p, side = simd_cross(direction, f), scale = simd_dot(e, side)
         guard scale > 1e-12 else { return nil }

@@ -105,26 +105,32 @@ struct RasterGlyphTriangle3D {
         return sample(w, t.weightX / sum, t.weightY / sum, world: world, normal: normal, light: frame.light).ink >= g.extra.x
     }
 
-    func color(_ mark: (ink: Float, grain: Float), _ light: RasterLight3D, _ surface: RasterSurface3D, base: F4, occlusion: Float, world: F4, normal: F4, turned: Bool) -> F4 {
-        let stroke = base * mark.grain, fill = g.cellFillGrain.z
-        var albedo = stroke * (fill + (g.countSparseInk.z - fill) * mark.ink)
+    @inline(never)
+    func color(_ marks: (ink: F4, grain: F4), _ light: RasterLight3D, _ surface: RasterSurface3D, base: RasterQuad3D, occlusion: F4,
+               world: RasterQuad3D, normal: RasterQuad3D, turned: Bool, seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        let stroke = base * marks.grain, fill = g.cellFillGrain.z
+        var albedo = stroke * (fill + (g.countSparseInk.z - fill) * marks.ink)
         if atlas.frost > 0 || atlas.wetness > 0 {
-            let up = min(1, max(0, RasterLight3D.unit(normal).y * 1.5 - 0.3))
-            albedo += (F4(repeating: 0.92) - albedo) * (atlas.frost * up * mark.ink)
-            albedo *= 1 - 0.28 * atlas.wetness * (0.4 + 0.6 * up)
+            let up = RasterLight3D.share(normal.unit.y * 1.5 - 0.3)
+            albedo = albedo + (RasterQuad3D(F4(repeating: 0.92)) - albedo) * (atlas.frost * up * marks.ink)
+            albedo = albedo * (1 - 0.28 * atlas.wetness * (0.4 + 0.6 * up))
         }
-        let lit = light.color(surface, base: albedo, occlusion: occlusion, world: world, normal: turned ? -normal : normal)
+        let lit = light.color(surface, base: albedo, occlusion: occlusion, world: world, normal: turned ? -normal : normal, seen: seen)
         var result = light.fogged(lit, at: world)
         if atlas.wetness > 0 {
-            let n = RasterLight3D.unit(normal), view = RasterLight3D.unit(light.eye - world)
-            let reflected = n * (2 * RasterLight3D.dot(n, view)) - view
-            let spec = pow(max(0, RasterLight3D.dot(reflected, light.towardsSun)), 40)
-            let sheen = light.sun * (spec * 0.3 * atlas.wetness * max(0, n.y))
-            let capped = pointwiseMin(sheen, result * 0.3), room = pointwiseMax(F4.zero, 1 - result)
-            result += capped * room / pointwiseMax(room + capped, F4(repeating: 1e-3))
+            let n = normal.unit, view = (RasterQuad3D(light.eye) - world).unit
+            let reflected = n * (2 * n.dot(view)) - view, facing = reflected.dot(RasterQuad3D(light.towardsSun))
+            var spec = F4.zero
+            for i in 0..<4 where seen[i] { spec[i] = pow(max(0, facing[i]), 40) }
+            let sheen = RasterQuad3D(light.sun) * (spec * 0.3 * atlas.wetness * pointwiseMax(F4.zero, n.y))
+            let capped = sheen.lower(result * F4(repeating: 0.3)), room = RasterQuad3D(F4.zero).higher(RasterQuad3D(F4(repeating: 1)) - result)
+            let sum = (room + capped).higher(RasterQuad3D(F4(repeating: 1e-3)))
+            result = result + RasterQuad3D(capped.x * room.x / sum.x, capped.y * room.y / sum.y, capped.z * room.z / sum.z)
         }
-        if g.extra.y > 0, mark.ink > 0 {
-            result = pointwiseMax(result, light.fogged(stroke * g.extra.y, at: world) * mark.ink)
+        if g.extra.y > 0 {
+            let glow = result.higher(light.fogged(stroke * F4(repeating: g.extra.y), at: world) * marks.ink), inked = marks.ink .> 0
+            result = RasterQuad3D(result.x.replacing(with: glow.x, where: inked), result.y.replacing(with: glow.y, where: inked),
+                                  result.z.replacing(with: glow.z, where: inked))
         }
         return result
     }
@@ -147,6 +153,17 @@ struct RasterGlyphTriangle3D {
         guard t < fade else { return now }
         let old = atlas.ink(g, Self.pick(hash, slot &- 1), uv, dx, dy)
         return old + (now - old) * (t / fade)
+    }
+
+    @inline(never)
+    func sample(_ shares: RasterQuad3D, _ t: RasterTriangle3D, _ sum: F4, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D,
+                seen: SIMDMask<SIMD4<Int32>>) -> (ink: F4, grain: F4) {
+        var marks = (ink: F4.zero, grain: F4.zero)
+        for i in 0..<4 where seen[i] {
+            let inverse: Float = sum[i] > 0 ? 1 / sum[i] : 0
+            (marks.ink[i], marks.grain[i]) = sample(shares[i], t.weightX * inverse, t.weightY * inverse, world: F4(world[i], 0), normal: F4(normal[i], 0), light: light)
+        }
+        return marks
     }
 
     func sample(_ share: F3, _ dx: F3, _ dy: F3, world: F4 = .zero, normal: F4 = .zero, light: RasterLight3D? = nil) -> (ink: Float, grain: Float) {
