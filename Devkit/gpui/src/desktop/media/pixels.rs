@@ -2,7 +2,26 @@ use super::super::stage::{self, corners, rect};
 use super::{Draw, enlarged::Enlarged};
 use gpui::{BgraImage, Bounds, ImageFrame, Pixels, RenderImage, Window};
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, hash::{BuildHasherDefault, Hasher}, sync::Arc, time::Duration};
+
+#[derive(Default)]
+struct IdentityHash(u64);
+
+impl Hasher for IdentityHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+}
 
 const MAX_BYTES: usize = 1 << 22;
 
@@ -29,7 +48,7 @@ impl Held {
 
 #[derive(Default)]
 pub struct Cache {
-    buckets: HashMap<u64, Vec<Held>>,
+    buckets: HashMap<u64, Vec<Held>, BuildHasherDefault<IdentityHash>>,
     enlarged: Enlarged,
 }
 
