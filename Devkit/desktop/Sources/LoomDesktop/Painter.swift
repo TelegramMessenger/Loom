@@ -589,13 +589,18 @@ final class Painter {
     }
 
     private func compose(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        guard let shadow = shadow(look, shown), !shadow.plan.usesPath, shadow.ink.a > 0 else {
-            return draw(e, look, shown, c, bounds, radii, resting: resting, visible)
+        func content() {
+            if let mask = shown?.rectMask {
+                mask.draw(c, visible: visible) { clipped, region in
+                    draw(e, look, shown, clipped, bounds, radii, resting: resting, region)
+                }
+            } else {
+                draw(e, look, shown, c, bounds, radii, resting: resting, visible)
+            }
         }
+        guard let shadow = shadow(look, shown), !shadow.plan.usesPath, shadow.ink.a > 0 else { return content() }
         let plan = shadow.plan
-        c.shaded(dx: Double(plan.offset.width), dy: Double(plan.offset.height), radius: Double(plan.radius), shadow.ink) {
-            draw(e, look, shown, c, bounds, radii, resting: resting, visible)
-        }
+        c.shaded(dx: Double(plan.offset.width), dy: Double(plan.offset.height), radius: Double(plan.radius), shadow.ink, content)
     }
 
     private func draw(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
@@ -864,7 +869,7 @@ final class Painter {
         let rest = rest(of: e), known = animations.known(e)
         if animations.rests(known, rest) { return nil }
         let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
-        guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil else {
+        guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil || shown.look.rectMask != nil else {
             animations.settle(e, rest)
             return nil
         }
