@@ -1819,7 +1819,7 @@ mod tests {
             }
             let (width, limit) = ([1_f32, 4., 9.][round % 3], [10_f32, 4., 40.][round / 3 % 3]);
             let style = PathStyleKey::Stroke { width: width.to_bits(), cap: 0, join: 0, miter: limit.to_bits() };
-            let area = build(&mut stage, style, |_| PathBuilder::stroke(px(width))).unwrap().area;
+            let area = build(&mut stage, style, |_, _| PathBuilder::stroke(px(width))).unwrap().area;
             let drawn = soft::outline(&stage.steps).unwrap().stroke(&soft::stroke(width, limit, 0, 0, &[], 0.), 1.).unwrap().bounds();
             let drawn = rect(drawn.left(), drawn.top(), drawn.width(), drawn.height());
             assert!(drawn.is_contained_within(&area), "{drawn:?} leaves {area:?} in round {round}");
