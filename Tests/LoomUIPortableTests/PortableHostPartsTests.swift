@@ -57,6 +57,35 @@ final class PortableHostPartsTests: XCTestCase {
         XCTAssertNil(control.view.superview)
     }
 
+    private final class Dial: LoomNativeAnimatedControl {
+        let view = LoomHostView(frame: .zero)
+        var mountHost: LoomHost { view }
+        var levels: [Double] = []
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func apply(_ values: [String: Double]) { levels += values["level"].map { [$0] } ?? [] }
+    }
+
+    func testKeyframesOfAHostedViewDriveItsParametersUntilItLeaves() throws {
+        let now = LoomHostMotion.now
+        defer { LoomHostMotion.now = now }
+        var time = 100.0
+        LoomHostMotion.now = { time }
+        let view = try view("state shown = true\nVStack { if shown { Media(\"dial\").frame(width: 20, height: 20).keyframes(duration: 1, params: [\"level\": [0, 10]]) } }"), dial = Dial()
+        view.media = { _, _ in dial }
+        window.root.addSubview(view)
+        view.updateNow()
+        XCTAssertEqual(dial.levels, [0])
+        time += 0.5
+        view.tickControlTimelines()
+        XCTAssertEqual(try XCTUnwrap(dial.levels.last), 5, accuracy: 0.01)
+        view.runtime.set("shown", .bool(false))
+        view.updateNow()
+        XCTAssertTrue(view.controlTimelines.isEmpty)
+        time += 0.5
+        view.tickControlTimelines()
+        XCTAssertEqual(try XCTUnwrap(dial.levels.last), 5, accuracy: 0.01)
+    }
+
     func testOnlyTheSelectedSectionIsMountedAndASelectionMovesToTheNextOne() {
         let pages = (0 ..< 3).map { _ in LoomHostView(frame: .zero) }
         let sections = LoomSections(frame: CGRect(x: 0, y: 0, width: 100, height: 80), pages: pages, selected: 1)

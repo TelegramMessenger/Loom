@@ -60,6 +60,15 @@ open class SimpleLayer: LoomHostLayer {
     open var contentsGravity = LoomLayerGravity.resize { didSet { if contentsGravity != oldValue { changed() } } }
     open var contentsScale: CGFloat = SimpleLayer.screenScale { didSet { if contentsScale != oldValue { changed() } } }
     public var contentsTint: LoomColor? { didSet { changed() } }
+    open var mask: SimpleLayer? {
+        didSet {
+            guard mask !== oldValue else { return }
+            oldValue?.masked = nil
+            mask?.masked = self
+            changed()
+        }
+    }
+    private weak var masked: SimpleLayer?
     public var isOpaque = false
     public var cornerCurve = CornerCurve.continuous
     public var compositingFilter: String?
@@ -124,6 +133,21 @@ open class SimpleLayer: LoomHostLayer {
     public var pictureFrame: CGRect? {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: bounds.size) }
     }
+
+    private var stencil: (image: LoomPixelImage, layer: SimpleLayer)? {
+        guard contents == nil, let mask, let image = mask.picture else { return nil }
+        return (image, mask)
+    }
+
+    public var paintedPicture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)? {
+        if let stencil, let frame = stencil.layer.pictureFrame {
+            return (stencil.image, frame.offsetBy(dx: stencil.layer.frame.minX, dy: stencil.layer.frame.minY), backgroundColor)
+        }
+        guard let picture, let frame = pictureFrame else { return nil }
+        return (picture, frame, contentsTint)
+    }
+
+    public var paintedFill: LoomColor? { stencil == nil ? backgroundColor : nil }
 
     var keyframes: LoomLayerKeyframes?
 
@@ -237,7 +261,9 @@ open class SimpleLayer: LoomHostLayer {
 
     private func changed() { redraw() }
 
-    func redraw() { if isInHierarchy { LoomHostMotion.requestFrame() } }
+    func redraw() {
+        if isInHierarchy { LoomHostMotion.requestFrame() } else { masked?.redraw() }
+    }
 
     private func hierarchyChanged() {
         let inside = superlayer?.isInHierarchy ?? (hostView != nil)
@@ -308,7 +334,7 @@ public final class LoomLayerHost {
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero, images: LoomImageSource? = nil,
                 layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true) {
         view = LoomView(document: document, context: context, initialState: initialState, frame: CGRect(origin: .zero, size: size), images: images, trust: trust,
-                        startsSources: startsSources, rendersInitially: false)
+                        startsSources: false, rendersInitially: false)
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         view.passesThroughUnpainted = true
@@ -319,6 +345,7 @@ public final class LoomLayerHost {
         layer.anchorPoint = .zero
         layer.bounds.size = size
         if let scale { layer.contentsScale = scale }
+        if startsSources { view.startSources() }
         view.onEmit = { [weak self] name, arguments in self?.onEmit?(name, arguments) }
         view.onUpdate = { [weak self] _ in self?.documentDidUpdate() }
         if rendersInitially { updateNow() }
@@ -388,6 +415,7 @@ public final class LoomLayerHost {
     }
 
     public func element(id: String) -> Element? { view.element(id: id) }
+    public func shownShaderFrames(id: String) -> Int { element(id: id).map(view.surface.shownShaderFrames) ?? 0 }
     public func frame(of element: Element) -> CGRect { view.rect(of: element) }
     public func element(at point: CGPoint, where match: (Element) -> Bool = { _ in true }) -> Element? { view.deepestElement(at: point, where: match) }
     public func takesClick(at point: CGPoint) -> Bool { view.takesClick(at: point) }

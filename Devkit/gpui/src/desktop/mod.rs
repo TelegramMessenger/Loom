@@ -130,6 +130,8 @@ mod transport;
 mod video;
 #[cfg(target_os = "windows")]
 mod web;
+#[cfg(target_os = "linux")]
+mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;

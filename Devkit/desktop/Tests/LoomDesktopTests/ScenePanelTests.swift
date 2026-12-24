@@ -210,6 +210,43 @@ final class ScenePanelTests: XCTestCase {
         }
     }
 
+    func testPaddedSliderAccessibilityKeepsItsLayerFrameWhenThePointerMoves() throws {
+        let camera = ".perspective(fov: 50, position: [2, 2, 5], target: [0, 0, 0])"
+        let view = "Slider(value: $value, min: 0, max: 1).padding(leading: 12, top: 8).frame(width: 60, height: 40).id(\"slider\")"
+        let screen = try open("state value = 0.0\n" + scene(panel(view, ".rotation([0, 30, 0])"), camera: camera))
+        screen.frame(size, scale: 1, time: 0)
+        let element = try XCTUnwrap(screen.runtime.root.children.first)
+        let projection = try XCTUnwrap(screen.scenes?.panels?.driver?.panelProjection(of: element))
+        let control = try XCTUnwrap(screen.element(withId: "slider"))
+        XCTAssertTrue(control.parent === element)
+        XCTAssertGreaterThan(control.frame.width, control.layerFrame.width)
+        XCTAssertGreaterThan(control.frame.height, control.layerFrame.height)
+        func projected(_ point: CGPoint) throws -> CGPoint {
+            let t = try XCTUnwrap(projection.tangent(at: point))
+            return CGPoint(x: t.a * point.x + t.c * point.y + t.tx, y: t.b * point.x + t.d * point.y + t.ty)
+        }
+        let middle = CGPoint(x: control.layerFrame.midX, y: control.layerFrame.midY)
+        screen.move(try projected(middle), held: false)
+        let local = CGRect(origin: .zero, size: control.layerFrame.size)
+        let initial = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
+        XCTAssertFalse(initial.isEmpty)
+        let expected = screen.layer(control).bounds(local)
+        XCTAssertEqual(initial.minX, expected.minX, accuracy: 1e-6)
+        XCTAssertEqual(initial.minY, expected.minY, accuracy: 1e-6)
+        XCTAssertEqual(initial.width, expected.width, accuracy: 1e-6)
+        XCTAssertEqual(initial.height, expected.height, accuracy: 1e-6)
+        let localCenter = try XCTUnwrap(projection.unproject(CGPoint(x: initial.midX, y: initial.midY)))
+        XCTAssertEqual(localCenter.x, middle.x, accuracy: 1e-5)
+        XCTAssertEqual(localCenter.y, middle.y, accuracy: 1e-5)
+        for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
+            screen.move(try projected(point), held: false)
+            let native = screen.layer(control).bounds(local)
+            let actual = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
+            XCTAssertEqual(actual, initial)
+            XCTAssertGreaterThan(abs(native.width - initial.width) + abs(native.height - initial.height), 0.1)
+        }
+    }
+
     func testASlantedViewInAPanelIsDrawnAndTappedInItsPlace() throws {
         let screen = try open(scene(panel(button.replacingOccurrences(of: ".onTap", with: ".transform(matrix: [1, 0, 1, 1, 0, 0]).onTap"))))
         screen.frame(size, scale: 1, time: 0)
