@@ -354,8 +354,21 @@ final class Painter {
         Affine().inside(e, bodies).then(window(e, bodies))
     }
 
-    func pose(_ e: Element) -> Affine {
-        let offset = swipes.offset(e), own = offset == 0 ? Self.pose(e, bodies) : Affine.translation(Double(offset), 0).then(Self.pose(e, bodies))
+    func pose(_ e: Element) -> Affine { pose(e, stableAnchor: nil) }
+
+    func pose(_ e: Element, stableAnchor: CGPoint?) -> Affine {
+        let offset = swipes.offset(e)
+        let base: Affine
+        #if os(Linux) || os(Windows)
+        if let stableAnchor, let panels = bodies as? ScenePanels, e.style.panel3d != .null {
+            base = panels.placement(of: e, stableAnchor: stableAnchor)?.pose(Turn(e), e.frame) ?? Cubes.Face(e)?.pose(e.frame) ?? Turn(e).pose(e.frame)
+        } else {
+            base = Self.pose(e, bodies)
+        }
+        #else
+        base = Self.pose(e, bodies)
+        #endif
+        let own = offset == 0 ? base : Affine.translation(Double(offset), 0).then(base)
         return rowPins?.shift(of: e).map { own.then(.translation(0, Double($0))) } ?? own
     }
 
