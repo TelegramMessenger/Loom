@@ -425,7 +425,7 @@ Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in th
 
 ## Windows Hello
 
-`Platform.current.userVerification` installs `WindowsUserVerification`, and `Platform.current.biometricsAvailable` reads its current biometry availability. The Rust host reads availability from WinRT `UserConsentVerifier` and reads installed and enrolled biometric factors from `winbio.dll` loaded from `System32` at run time. Verification prompts attach to the app's own foreground window through `IUserConsentVerifierInterop`, cancel through the underlying `IAsyncOperation`, and refuse to show over another program's window. All callbacks arrive on the main thread.
+`Platform.current.userVerification` installs `WindowsUserVerification`, and `Platform.current.biometricsAvailable` reads its current biometry availability. The Rust host reads availability from WinRT `UserConsentVerifier` and reads installed and enrolled biometric factors from the Windows Biometric Framework (`winbio.dll`). Verification prompts attach to the app's own foreground window through `IUserConsentVerifierInterop`, cancel through the underlying `IAsyncOperation`, and refuse to show over another program's window. All callbacks arrive on the main thread.
 
 ## Windows notifications
 

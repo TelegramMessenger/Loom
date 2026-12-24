@@ -1,7 +1,6 @@
 use super::APARTMENT;
 use std::{
     ffi::c_void,
-    mem::transmute,
     ptr::null_mut,
     slice,
     sync::LazyLock,
@@ -9,17 +8,19 @@ use std::{
 use windows::{
     Security::Credentials::UI::UserConsentVerifier,
     Win32::{
-        Devices::BiometricFramework::{WINBIO_IDENTITY, WINBIO_IDENTITY_0, WINBIO_IDENTITY_0_0, WINBIO_POOL_SYSTEM, WINBIO_UNIT_SCHEMA},
-        Foundation::{CloseHandle, FreeLibrary, HANDLE, HMODULE, HWND},
+        Devices::BiometricFramework::{
+            WINBIO_IDENTITY, WINBIO_IDENTITY_0, WINBIO_IDENTITY_0_0, WINBIO_POOL_SYSTEM, WINBIO_UNIT_SCHEMA, WinBioCloseSession,
+            WinBioEnumBiometricUnits, WinBioEnumEnrollments, WinBioFree, WinBioOpenSession,
+        },
+        Foundation::{CloseHandle, HANDLE, HWND},
         Security::{CopySid, GetLengthSid, GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser},
         System::{
-            LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
             Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcessToken},
             WinRT::IUserConsentVerifierInterop,
         },
         UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsWindow},
     },
-    core::{GUID, HRESULT, HSTRING, Interface, PCSTR, Result, factory, s, w},
+    core::{GUID, HSTRING, Interface, Result, factory},
 };
 
 pub const FACE: u32 = 0x02;
@@ -32,20 +33,6 @@ const WINBIO_FLAG_DEFAULT: u32 = 0;
 const WINBIO_DB_DEFAULT: *const GUID = 1usize as *const GUID;
 const MAX_SID_BYTES: usize = 68;
 
-type EnumUnitsFn = unsafe extern "system" fn(u32, *mut *mut WINBIO_UNIT_SCHEMA, *mut usize) -> HRESULT;
-type OpenSessionFn = unsafe extern "system" fn(u32, u32, u32, *mut u32, usize, *const GUID, *mut u32) -> HRESULT;
-type CloseSessionFn = unsafe extern "system" fn(u32) -> HRESULT;
-type EnumEnrollmentsFn = unsafe extern "system" fn(u32, u32, *mut WINBIO_IDENTITY, *mut *mut u8, *mut usize) -> HRESULT;
-type FreeFn = unsafe extern "system" fn(*mut c_void) -> HRESULT;
-
-struct Library(HMODULE);
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        let _ = unsafe { FreeLibrary(self.0) };
-    }
-}
-
 struct OwnedHandle(HANDLE);
 
 impl Drop for OwnedHandle {
@@ -54,55 +41,22 @@ impl Drop for OwnedHandle {
     }
 }
 
-struct BioBuffer {
-    free: FreeFn,
-    ptr: *mut c_void,
-}
+struct BioBuffer(*const c_void);
 
 impl Drop for BioBuffer {
     fn drop(&mut self) {
-        if !self.ptr.is_null() {
-            let _ = unsafe { (self.free)(self.ptr) };
+        if !self.0.is_null() {
+            let _ = unsafe { WinBioFree(self.0) };
         }
     }
 }
 
-struct BioSession {
-    close: CloseSessionFn,
-    handle: u32,
-}
+struct BioSession(u32);
 
 impl Drop for BioSession {
     fn drop(&mut self) {
-        if self.handle != 0 {
-            let _ = unsafe { (self.close)(self.handle) };
-        }
-    }
-}
-
-struct WinBio {
-    _library: Library,
-    enum_units: EnumUnitsFn,
-    open_session: OpenSessionFn,
-    close_session: CloseSessionFn,
-    enum_enrollments: EnumEnrollmentsFn,
-    free: FreeFn,
-}
-
-impl WinBio {
-    fn load() -> Option<Self> {
-        let module = unsafe { LoadLibraryExW(w!("winbio.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
-        let library = Library(module);
-        unsafe {
-            let symbol = |name: PCSTR| GetProcAddress(library.0, name);
-            Some(Self {
-                enum_units: transmute(symbol(s!("WinBioEnumBiometricUnits"))?),
-                open_session: transmute(symbol(s!("WinBioOpenSession"))?),
-                close_session: transmute(symbol(s!("WinBioCloseSession"))?),
-                enum_enrollments: transmute(symbol(s!("WinBioEnumEnrollments"))?),
-                free: transmute(symbol(s!("WinBioFree"))?),
-                _library: library,
-            })
+        if self.0 != 0 {
+            let _ = unsafe { WinBioCloseSession(self.0) };
         }
     }
 }
@@ -112,17 +66,24 @@ pub fn ensure_apartment() {
 }
 
 fn current_user_identity() -> Option<WINBIO_IDENTITY> {
+    const { assert!(align_of::<u64>() >= align_of::<TOKEN_USER>()) };
     unsafe {
         let mut raw_token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token).ok()?;
         let token = OwnedHandle(raw_token);
         let mut needed = 0u32;
         let _ = GetTokenInformation(token.0, TokenUser, None, 0, &mut needed);
-        if needed == 0 {
+        let needed = needed as usize;
+        if needed < size_of::<TOKEN_USER>() {
             return None;
         }
-        let mut buffer = vec![0u8; needed as usize];
-        GetTokenInformation(token.0, TokenUser, Some(buffer.as_mut_ptr().cast()), needed, &mut needed).ok()?;
+        let words = needed.div_ceil(size_of::<u64>());
+        let mut buffer = vec![0u64; words];
+        let mut actual = 0u32;
+        GetTokenInformation(token.0, TokenUser, Some(buffer.as_mut_ptr().cast()), (words * size_of::<u64>()) as u32, &mut actual).ok()?;
+        if (actual as usize) < size_of::<TOKEN_USER>() {
+            return None;
+        }
         let user = &*(buffer.as_ptr() as *const TOKEN_USER);
         let sid = user.User.Sid;
         let sid_len = GetLengthSid(sid) as usize;
@@ -142,11 +103,10 @@ fn current_user_identity() -> Option<WINBIO_IDENTITY> {
 
 pub fn biometric_factors() -> (u32, u32) {
     ensure_apartment();
-    let Some(bio) = WinBio::load() else { return (0, 0) };
     let mut raw_units: *mut WINBIO_UNIT_SCHEMA = null_mut();
     let mut count = 0usize;
-    let status = unsafe { (bio.enum_units)(ALL_FACTORS, &mut raw_units, &mut count) };
-    let _units_guard = BioBuffer { free: bio.free, ptr: raw_units.cast() };
+    let status = unsafe { WinBioEnumBiometricUnits(ALL_FACTORS, &mut raw_units, &mut count) };
+    let _units_guard = BioBuffer(raw_units.cast());
     if status.is_err() || raw_units.is_null() || count == 0 {
         return (0, 0);
     }
@@ -155,7 +115,7 @@ pub fn biometric_factors() -> (u32, u32) {
     for unit in units {
         present |= unit.BiometricFactor & ALL_FACTORS;
     }
-    let Some(mut identity) = current_user_identity() else {
+    let Some(identity) = current_user_identity() else {
         return (present, 0);
     };
     let mut enrolled = 0u32;
@@ -163,30 +123,21 @@ pub fn biometric_factors() -> (u32, u32) {
         if present & factor == 0 {
             continue;
         }
-        let mut session_handle = 0u32;
-        let opened = unsafe {
-            (bio.open_session)(
-                factor,
-                WINBIO_POOL_SYSTEM.0,
-                WINBIO_FLAG_DEFAULT,
-                null_mut(),
-                0,
-                WINBIO_DB_DEFAULT,
-                &mut session_handle,
-            )
+        let Ok(session_handle) = (unsafe { WinBioOpenSession(factor, WINBIO_POOL_SYSTEM, WINBIO_FLAG_DEFAULT, None, Some(WINBIO_DB_DEFAULT)) }) else {
+            continue;
         };
-        if opened.is_err() || session_handle == 0 {
+        if session_handle == 0 {
             continue;
         }
-        let _session_guard = BioSession { close: bio.close_session, handle: session_handle };
+        let _session_guard = BioSession(session_handle);
         for unit in units {
             if unit.BiometricFactor != factor {
                 continue;
             }
             let mut sub_factors: *mut u8 = null_mut();
             let mut sub_count = 0usize;
-            let queried = unsafe { (bio.enum_enrollments)(session_handle, unit.UnitId, &mut identity, &mut sub_factors, &mut sub_count) };
-            let _sub_guard = BioBuffer { free: bio.free, ptr: sub_factors.cast() };
+            let queried = unsafe { WinBioEnumEnrollments(session_handle, unit.UnitId, &identity, &mut sub_factors, Some(&mut sub_count)) };
+            let _sub_guard = BioBuffer(sub_factors.cast());
             if queried.is_ok() && sub_count > 0 {
                 enrolled |= factor;
                 break;
