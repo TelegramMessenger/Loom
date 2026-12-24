@@ -1198,7 +1198,7 @@ final class Painter {
         case .chart: chart(e, c, bounds)
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
-        case .particles: particles(e, c, bounds, Particles.of(e))
+        case .particles: particles(e, c, bounds, Particles.of(e), visible)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
         case .timePicker: if look.clips { c.clipping(bounds, Radii()) { timePicker(e, $0) } } else { timePicker(e, c) }
         case .glassWave: if glassWave(e, c, bounds) { again(1.0 / 60) }
@@ -1209,28 +1209,54 @@ final class Painter {
         if look.isGame, game?(e, c, bounds, visible) == false { again(0) }
     }
 
-    private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles) {
-        if particles.update(e, palette, time, in: bounds.size) { again(Particles.frame) }
+    private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area = .everywhere) {
+        let seen = !c.t.area(bounds).shared(visible).isEmpty
+        let running = seen && !reducesMotion && (active || glass.keyWindow())
+        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, active: running, turn: turn) { again(Particles.frame) }
+        if particles.isSprite {
+            guard seen, !reducesMotion else { return }
+            c.clipping(bounds, Radii()) { drawParticles(e, $0, particles) }
+        } else {
+            drawParticles(e, c, particles)
+        }
+    }
+
+    private func drawParticles(_ e: Element, _ c: Canvas, _ particles: Particles) {
+        let blend = particles.additive ? Blend("plusL") : nil
+        var remainingPixels = dustLimit == nil ? 8_388_608.0 : 1_048_576.0
         for (cell, range) in particles.ranges.enumerated() where !range.isEmpty {
             let name = particles.names[cell], side = CGSize(width: particles.sides[cell], height: particles.sides[cell])
-            let art = name.isEmpty ? nil : images.art(name), base = name.isEmpty ? side : images.size(name) ?? side
+            let art = name.isEmpty ? nil : images.art(name), base = name.isEmpty || particles.isSprite ? side : images.size(name) ?? side
             for spark in particles.sparks[range] {
-                let ink = spark.ink.opaque(1), tint = particles.tinted[cell] ? ink : nil
                 let size = CGSize(width: base.width * spark.scale, height: base.height * spark.scale)
                 let rect = CGRect(x: spark.x - size.width / 2, y: spark.y - size.height / 2, width: size.width, height: size.height)
-                switch art {
-                case let .vector(vector, icon)?:
-                    var rotated = c
-                    rotated.alpha *= spark.ink.a
-                    rotated.t = Affine.translation(-spark.x, -spark.y).then(.rotation(spark.turn)).then(.translation(spark.x, spark.y)).then(c.t)
-                    rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
-                case let .bitmap(id, _)?:
-                    var faded = c
-                    faded.alpha *= spark.ink.a
-                    _ = faded.image(id, rect, picture: rect, Radii(), time: time, tint: tint)
-                case nil:
-                    c.fill(rect, Radii(Double(min(size.width, size.height)) / 2), spark.ink)
+                if particles.isSprite {
+                    let pixels = size.width * size.height * pow(c.t.magnitude * c.scale, 2)
+                    guard pixels.isFinite, pixels <= remainingPixels else { continue }
+                    remainingPixels -= pixels
                 }
+                guard let art else {
+                    var dot = c
+                    if let blend { dot.blend = blend }
+                    dot.fill(rect, Radii(Double(min(size.width, size.height)) / 2), spark.ink)
+                    continue
+                }
+                let ink = spark.ink.opaque(1), tint = particles.tinted[cell] ? ink : nil
+                func paint(_ canvas: Canvas) {
+                    var rotated = canvas
+                    rotated.alpha *= spark.ink.a
+                    rotated.t = Affine.translation(-spark.x, -spark.y).then(.rotation(spark.turn)).then(.translation(spark.x, spark.y)).then(canvas.t)
+                    switch art {
+                    case let .vector(vector, icon):
+                        rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
+                    case let .bitmap(id, _):
+                        func image(_ c: Canvas) { _ = c.image(id, rect, picture: rect, Radii(), time: time, tint: tint) }
+                        if particles.isSprite, spark.turn != 0, rotated.turned(rotated.t.area(rect), { c, _ in image(c) }) { return }
+                        image(canvas.opaque(rotated.alpha))
+                    }
+                }
+                if let blend, c.mixed(e, blend, { paint($0); return true }) { continue }
+                paint(c)
             }
         }
     }

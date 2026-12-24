@@ -168,7 +168,12 @@ A host can hand media bytes to a document at run time instead of naming a bundle
 ### Particles engine
 
 A particle emitter fills its frame and takes the arguments of `particles(…)`. The default Core Animation emitter (CAEmitterLayer) runs on the render server and freezes when its window is occluded, miniaturized or not key. A window that cannot become key counts as key.
-Either `Particles("name.sks")` (an Xcode particle file in the host bundle) or `engine: "spritekit"` selects a hosted SpriteKit view. It pauses when hidden, culled or occluded and is released on removal. Give it a `.frame`.
+On Apple platforms, either `Particles("name.sks")` (an Xcode particle file in the host bundle) or `engine: "spritekit"` selects a hosted SpriteKit view. It pauses when hidden, culled or occluded and is released on removal. Give it a `.frame`.
+
+LoomDesktop on Linux and Windows runs the programmatic `Particles(engine: "spritekit")` element in a portable simulation. Archived `.sks` files still require SpriteKit. Set `playing: false` to stop new births while live particles finish. Resuming an explicit finite `count` starts a new burst. Moving the emitter changes the origin of new particles and the field center. Hiding the element or deactivating the window suspends its clock.
+
+The desktop simulation uses deterministic birth times and random ranges. Fields approximate SpriteKit, including smooth procedural noise and turbulence. A particle lives for at most 600 seconds. The renderer keeps up to 1,500 live particles per emitter (300 in untrusted documents) and accepts up to 64 keys per track. Textures use the requested square `size`. Additive blending and rotated bitmaps use GPUI effects when available.
+
 - **Colour over life on Core Animation.** `colors: […]` with `times: […]` keyframes every particle's colour over its life (`colors: ["#FFFFFF00", "#FFFFFF94", "#FFFFFF00"]` fades each speck in to 0.58 and out again).
   `times` are fractions of the life, one per colour, rising and clamped to 0…1; without them, or with another count, the colours are evenly spaced. Each channel is linear between keyframes and holds before the first and after the last.
   The keyframes run on the render server through the emitter's per-life value behaviours, replace the cell's `color` (set to the first keyframe), `colorRange`, `alphaRange` and `alphaSpeed`, and apply to every cell of the emitter (give the top-level `colors:`, not a `cells` record's).
