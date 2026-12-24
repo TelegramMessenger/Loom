@@ -160,8 +160,12 @@ public enum LoomCompiler {
         var opaquePreludeScreens: Set<String> = []
         var preludeTypesOnly = false
         var preludeFamilies: [String] = []
+        var preludeValues: [String: Value] = [:]
+        var ownDeclarations: (types: [String: TypeDeclaration], components: [String: ComponentAST])?
         if let prepared = try preparePrelude() {
             let prelude = try prepared.resolved(referencing: referencing)
+            if prelude.typesAreChecked { ownDeclarations = (file.types, file.components) }
+            preludeValues = prelude.constants.values
             preludeFamilies = prepared.familyNames
             graph?.prelude = prelude.components
             if !prelude.components.isEmpty {
@@ -177,7 +181,7 @@ public enum LoomCompiler {
             }
             if !prelude.types.isEmpty {
                 preludeTypesOnly = file.types.isEmpty
-                file.types.merge(prelude.types) { local, _ in local }
+                file.types.fill(from: prelude.types)
             }
             let declared = Set(file.functions.map(\.name)).union(file.actionFunctions.keys)
             for function in prelude.functions(reachableFrom: referencing) {
@@ -195,7 +199,7 @@ public enum LoomCompiler {
                     graph = linked
                 }
             }
-            if !prelude.constants.isEmpty {
+            if !prelude.constants.ordered.isEmpty {
                 var linked = graph ?? ModuleGraph()
                 linked.prelude = prelude.components
                 linked.addPreludeConstants(prelude.constants)
@@ -207,6 +211,8 @@ public enum LoomCompiler {
         gen.preludeFamilies = preludeFamilies
         gen.preludeTypesOnly = preludeTypesOnly
         gen.modules = graph
+        gen.moduleValues = preludeValues
+        gen.ownDeclarations = ownDeclarations
         gen.libraries = libraries ?? LoomLibraries.standard
         gen.trust = trust
         gen.resources = resources
@@ -400,6 +406,7 @@ struct Codegen {
     var modules: ModuleGraph?
     var constantStack: Set<String> = []
     var moduleValues: [String: Value] = [:]
+    var ownDeclarations: (types: [String: TypeDeclaration], components: [String: ComponentAST])?
     var userFunctions: [String: (index: Int32, arity: Int)] = [:]
     var inlineBodies: [String: InlineBody] = [:]
     var inlining: Set<String> = []
@@ -2883,7 +2890,12 @@ struct Codegen {
         return try constant(e, scope, &code)
     }
 
-    private func literalData(_ e: ExprAST, budget: inout Int) -> Value? {
+    static func literalValue(_ e: ExprAST) -> Value? {
+        var budget = VM.collectionLimit * 4
+        return literalData(e, budget: &budget)
+    }
+
+    private static func literalData(_ e: ExprAST, budget: inout Int) -> Value? {
         budget -= 1
         guard budget >= 0 else { return nil }
         switch e {
@@ -2900,7 +2912,7 @@ struct Codegen {
             }
             return .list(values)
         case let .record(fields):
-            guard fields.count <= Self.literalChunk * 2, Set(fields.map(\.0)).count == fields.count else { return nil }
+            guard fields.count <= literalChunk * 2, Set(fields.map(\.0)).count == fields.count else { return nil }
             var code: [Instr] = []
             for (_, field) in fields {
                 guard let value = literalData(field, budget: &budget) else { return nil }
@@ -2908,7 +2920,7 @@ struct Codegen {
             }
             code.append(.makeRecord(fields.map(\.0)))
             var work = 0
-            let value = VM.eval(Expr(code: code), slots: [], locals: [], env: nil, program: exprs, work: &work)
+            let value = VM.eval(Expr(code: code), slots: [], locals: [], env: nil, program: [], work: &work)
             return value.isNull ? nil : value
         default: return nil
         }
@@ -2916,9 +2928,7 @@ struct Codegen {
 
     func foldedLiteral(_ e: ExprAST) -> Value? {
         switch e {
-        case .list, .record:
-            var budget = VM.collectionLimit * 4
-            return literalData(e, budget: &budget)
+        case .list, .record: return Self.literalValue(e)
         default: return nil
         }
     }
