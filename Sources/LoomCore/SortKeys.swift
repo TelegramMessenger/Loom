@@ -3,7 +3,7 @@ enum LoomSortKeys {
     static func order(of keys: [Value]) -> [Int]? {
         guard keys.count >= 32, keys.count <= VM.collectionLimit else { return nil }
         switch keys[0] {
-        case .double: return numbers(keys)
+        case .double: return ordered(keys, else: numbers)
         case let .string(first): return keys.count >= 64 || isForeign(first) ? names(keys) : nil
         case .int: return keys.count >= 64 ? integers(keys) : nil
         default: return nil
@@ -11,11 +11,44 @@ enum LoomSortKeys {
     }
 
     private static func integers(_ keys: [Value]) -> [Int]? {
-        isFraction(keys[keys.count / 2]) || isFraction(keys[keys.count - 1]) ? numbers(keys) : nil
+        isFraction(keys[keys.count / 2]) || isFraction(keys[keys.count - 1]) ? ordered(keys, else: numbers) : nil
     }
 
     private static func names(_ keys: [Value]) -> [Int]? {
-        isForeign(keys[0]) || isForeign(keys[keys.count / 2]) || isForeign(keys[keys.count - 1]) ? texts(keys) : nil
+        isForeign(keys[0]) || isForeign(keys[keys.count / 2]) || isForeign(keys[keys.count - 1]) ? ordered(keys, else: texts) : nil
+    }
+
+    private static func ordered(_ keys: [Value], else sort: ([Value]) -> [Int]?) -> [Int]? {
+        var run = 1
+        while run < keys.count, !VM.precedes(keys[run], keys[run - 1], earlier: false) { run += 1 }
+        if run == keys.count { return Array(keys.indices) }
+        guard keys.count - run <= min(32, keys.count / 8), isOneKind(keys) else { return sort(keys) }
+        var order = Array(0..<run)
+        order.reserveCapacity(keys.count)
+        for place in run..<keys.count {
+            var low = 0, high = place
+            while low < high {
+                let middle = (low + high) / 2
+                if VM.precedes(keys[place], keys[order[middle]], earlier: false) { high = middle } else { low = middle + 1 }
+            }
+            order.insert(place, at: low)
+        }
+        return order
+    }
+
+    private static func isOneKind(_ keys: [Value]) -> Bool {
+        if case .string = keys[0] {
+            for key in keys { guard case .string = key else { return false } }
+            return true
+        }
+        for key in keys {
+            switch key {
+            case .int: continue
+            case let .double(number) where !number.isNaN: continue
+            default: return false
+            }
+        }
+        return true
     }
 
     private static func isFraction(_ key: Value) -> Bool {
@@ -47,16 +80,22 @@ enum LoomSortKeys {
 
     private static func texts(_ keys: [Value]) -> [Int]? {
         let limit = min(64 * keys.count, 4 << 20)
+        var size = 0
+        for key in keys {
+            guard case let .string(text) = key else { return nil }
+            size += text.utf8.count
+            guard size <= limit, isComposed(text) else { return nil }
+        }
         var bytes: [UInt8] = []
         var starts = [0]
         var ranks: [(prefix: UInt64, place: Int)] = []
+        bytes.reserveCapacity(size)
         starts.reserveCapacity(keys.count + 1)
         ranks.reserveCapacity(keys.count)
         for key in keys {
+            guard case let .string(text) = key else { return nil }
             let start = bytes.count
-            guard case let .string(text) = key, text.utf8.count <= limit - start else { return nil }
             bytes += text.utf8
-            guard isComposed(bytes[start...]) else { return nil }
             var prefix: UInt64 = 0
             for place in start..<start + 8 { prefix = prefix << 8 | (place < bytes.count ? UInt64(bytes[place]) : 0) }
             ranks.append((prefix, ranks.count))
@@ -76,17 +115,17 @@ enum LoomSortKeys {
         return ranks.map(\.place)
     }
 
-    private static func isComposed(_ bytes: ArraySlice<UInt8>) -> Bool {
-        var place = bytes.startIndex
-        while place < bytes.endIndex {
-            let next = place + 1 < bytes.endIndex ? bytes[place + 1] : 0
-            switch bytes[place] {
-            case 0..<0x80: place += 1
-            case 0xc2...0xca, 0xd0, 0xd1, 0xd3: place += 2
-            case 0xe2 where next == 0x80 && bytes[place + 2] >= 0x82: place += 3
-            case 0xe4...0xe9: place += 3
-            case 0xef where next == 0xb8 && bytes[place + 2] == 0x8f: place += 3
-            case 0xf0 where next == 0x9f: place += 4
+    private static func isComposed(_ text: String) -> Bool {
+        var bytes = text.utf8.makeIterator()
+        while let lead = bytes.next() {
+            if lead < 0x80 { continue }
+            guard let second = bytes.next() else { return false }
+            switch lead {
+            case 0xc2...0xca, 0xd0, 0xd1, 0xd3: continue
+            case 0xe2: guard second == 0x80, let third = bytes.next(), third >= 0x82 else { return false }
+            case 0xe4...0xe9: guard bytes.next() != nil else { return false }
+            case 0xef: guard second == 0xb8, bytes.next() == 0x8f else { return false }
+            case 0xf0: guard second == 0x9f, bytes.next() != nil, bytes.next() != nil else { return false }
             default: return false
             }
         }

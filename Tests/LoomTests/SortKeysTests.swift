@@ -85,12 +85,24 @@ final class SortKeysTests: XCTestCase {
         for round in 0 ..< 600 {
             let count = 64 + dice.roll(137), isText = round % 2 == 0, kind = isText ? names : numbers
             var keys = (0 ..< count).map { _ in kind[dice.roll(kind.count)] }
+            if round % 3 == 0 {
+                keys = today(keys).map { keys[$0] }
+                for _ in 0 ..< dice.roll(4) { keys.swapAt(count - 1 - dice.roll(6), dice.roll(4) == 0 ? dice.roll(count) : count - 1 - dice.roll(6)) }
+            }
             keys[0] = isText ? .string("Adam") : .int(7)
             keys[isText ? count / 2 : count - 1] = isText ? .string("Яна") : .double(2.25)
             let order = try XCTUnwrap(LoomSortKeys.order(of: keys), "round \(round)")
             XCTAssertEqual(order, today(keys), "round \(round)")
             if round % 20 < 2 { XCTAssertTrue(try check(keys, "quick round \(round)")) }
         }
+    }
+
+    func testOrderedListsAreOnlyLookedThrough() {
+        let names = (0 ..< 80).map { Value.string("Имя \(100 + $0)") }
+        XCTAssertEqual(LoomSortKeys.order(of: names), Array(0 ..< 80))
+        XCTAssertEqual(LoomSortKeys.order(of: Array(repeating: .string("Имя"), count: 80)), Array(0 ..< 80))
+        XCTAssertEqual(LoomSortKeys.order(of: names + [.string("Имя 100"), .string("Аня")]), [81, 0, 80] + Array(1 ..< 80))
+        XCTAssertNil(LoomSortKeys.order(of: names + [.int(1), .string("Аня")]))
     }
 
     func testListsAboveTheCollectionLimitAreLeftToTodaysCode() {
@@ -133,6 +145,10 @@ final class SortKeysTests: XCTestCase {
         XCTAssertNil(LoomSortKeys.order(of: (0 ..< 200).map { .string("name \($0)") }))
         XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 21 ? .int(3) : .string("Имя \($0)") }))
         XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 20 ? .null : .double(Double($0)) }))
-        XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 21 ? .double(.nan) : .double(Double($0)) }))
+        for place in [1, 21, 39] {
+            let ordered = (0 ..< 40).map { Value.double($0 == place ? .nan : Double($0)) }, mixed = (0 ..< 40).map { Value.double($0 == place ? .nan : Double($0 * 7 % 40)) }
+            XCTAssertEqual(LoomSortKeys.order(of: ordered) ?? today(ordered), today(ordered))
+            XCTAssertNil(LoomSortKeys.order(of: mixed))
+        }
     }
 }
