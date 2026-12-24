@@ -634,6 +634,9 @@ private struct ShaderChecker {
             switch op {
             case "-":
                 guard v.t.isNumeric else { throw fail("- takes a number", e) }
+                if v.t == .uint, case let .uint(value) = v.e, value == UInt32(Int32.max) &+ 1 {
+                    return Typed(e: .int(Int32.min), t: .int, literal: true)
+                }
                 if v.t.scalar == .uint { throw fail("- does not apply to uint", e) }
                 if case let .float(x) = v.e { return Typed(e: .float(-x), t: .float, literal: true) }
                 if case let .int(x) = v.e, x != Int32.min { return Typed(e: .int(-x), t: .int, literal: true) }
