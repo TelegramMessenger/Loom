@@ -47,6 +47,10 @@ public final class LoomUserPrelude {
         }
     }
 
+    private struct Instance {
+        weak var prelude: LoomUserPrelude?
+    }
+
     private struct Host {
         let resolver: LoomScreenResolver
         let abi: () -> String
@@ -209,19 +213,25 @@ public final class LoomUserPrelude {
     private var storedLaunchIndex: Data?
 
     private static let instancesLock = NSLock()
-    private static let instances = NSHashTable<LoomUserPrelude>.weakObjects()
+    private static var instances: [ObjectIdentifier: Instance] = [:]
 
     public init() {
         let key = Data((0..<LoomOverrideSigner.keyLength).map { _ in UInt8.random(in: 0...255) })
         sessionSigner = LoomOverrideSigner { key }
         Self.instancesLock.lock()
-        Self.instances.add(self)
+        Self.instances[ObjectIdentifier(self)] = Instance(prelude: self)
+        Self.instancesLock.unlock()
+    }
+
+    deinit {
+        Self.instancesLock.lock()
+        Self.instances[ObjectIdentifier(self)] = nil
         Self.instancesLock.unlock()
     }
 
     static func purgeRetained() {
         instancesLock.lock()
-        let all = instances.allObjects
+        let all = instances.values.compactMap(\.prelude)
         instancesLock.unlock()
         for prelude in all { prelude.locked { prelude.dropAllRetained() } }
     }
@@ -259,6 +269,8 @@ public final class LoomUserPrelude {
     }
 
     public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true) {
+        var resolver = resolver
+        resolver.preludeLookup = nil
         locked {
             host = Host(resolver: resolver, abi: abi, cacheDirectory: cacheDirectory, servedKey: servedKey, screens: screens)
             cacheSigner = nil
@@ -725,7 +737,9 @@ public final class LoomUserPrelude {
     }
 
     private func relieveAllocator() {
+        #if !LOOM_PORTABLE
         DispatchQueue.main.async { LoomCaches.relieveAllocatorSoon(after: 1) }
+        #endif
     }
 
     private func warm(_ list: [Screen]?, skin: LoomScreenResolver.Skin?, ids: Set<String>?, prelude: LoomPreludeText, preludeKey: String, generation: Int, host: Host, started: Date) {
@@ -1077,6 +1091,10 @@ public final class LoomUserPrelude {
 }
 
 extension LoomUserPrelude: LoomPreludeLookup {}
+
+#if !canImport(ObjectiveC)
+private func autoreleasepool(invoking body: () -> Void) { body() }
+#endif
 
 extension LoomScreenResolver {
     public var userPrelude: LoomUserPrelude? {

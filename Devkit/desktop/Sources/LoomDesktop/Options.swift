@@ -37,7 +37,7 @@ struct Options {
     #endif
 
     #if os(Linux) || os(Windows)
-    private static let modelsUsage = " [--models file.json]"
+    private static let modelsUsage = " [--models file.json] [--overrides folder]"
     private static let spellUsage = """
 
            LoomDesktop --spell text
@@ -91,6 +91,7 @@ struct Options {
     var media: URL?
     #if os(Linux) || os(Windows)
     var models: LoomModelAssetSource?
+    var overrides: URL?
     #endif
     var size: CGSize?
     var minimumSize: CGSize?
@@ -273,6 +274,10 @@ struct Options {
             case "--media": media = URL(fileURLWithPath: value)
             #if os(Linux) || os(Windows)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
+            case "--overrides":
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: value, isDirectory: &isFolder), isFolder.boolValue else { throw Failure("--overrides needs a folder") }
+                overrides = URL(fileURLWithPath: value)
             #endif
             case "--size":
                 let v = try numbers(value, 2, argument)
@@ -462,7 +467,7 @@ struct Options {
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media) = (icons, strings, media)
         #if os(Linux) || os(Windows)
-        next.models = models
+        (next.models, next.overrides) = (models, overrides)
         #endif
         return next
     }
