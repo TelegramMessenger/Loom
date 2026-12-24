@@ -125,7 +125,7 @@ public final class SceneDriver3D {
     }
 
     public static func applies(to document: Document) -> Bool {
-        document.nodes.contains { node in node.props.contains { $0.key == .scene3d } }
+        document.uses(.scene3d)
     }
 
     public var wantsClock: Bool {

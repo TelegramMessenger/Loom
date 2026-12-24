@@ -169,9 +169,8 @@ final class Painter {
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
         self.clock = clock
-        func uses(_ keys: Set<PropKey>) -> Bool { document.nodes.contains { $0.props.contains { keys.contains($0.key) } } }
-        hoverColors = uses([.hoverColor])
-        stateContent = uses([.hoverImage, .pressImage, .hoverTint, .pressTint])
+        hoverColors = document.uses(.hoverColor)
+        stateContent = document.uses(.hoverImage, .pressImage, .hoverTint, .pressTint)
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
         self.images = images
@@ -179,11 +178,11 @@ final class Painter {
         tilts = PointerTilts(document)
         cubes = Cubes(document)
         tabs = TabGroup(document)
-        rowPins = uses([.rowPin]) ? RowPins() : nil
-        stacks = uses([.zIndex])
-        usesBlend = uses([.blend])
-        usesMask = uses([.mask])
-        repeats = uses([.replicate])
+        rowPins = document.uses(.rowPin) ? RowPins() : nil
+        stacks = document.uses(.zIndex)
+        usesBlend = document.uses(.blend)
+        usesMask = document.uses(.mask)
+        repeats = document.uses(.replicate)
         headers = LoomHeaderPins(document)
         transitions = Transitions(document)
         portableFills = PortableFills(document)

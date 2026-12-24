@@ -111,7 +111,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public static func applies(to document: Document) -> Bool {
-        document.nodes.contains { n in n.props.contains { $0.key == .scene3d } }
+        document.uses(.scene3d)
     }
 
     weak var view: LoomView?
@@ -180,7 +180,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         self.view = view
         self.index = index
         let doc = view.runtime.document
-        usesPanels = index == 0 && doc.nodes.contains { n in n.props.contains { $0.key == .panel3d } }
+        usesPanels = index == 0 && doc.uses(.panel3d)
         hostsSeveralScenes = index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         handlers = Set(doc.handlers.map { $0.name })
         keyParameters = doc.handlers.first(where: { $0.name == "key" })?.parameters ?? 1
