@@ -581,6 +581,12 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 `LOOM_SOUND_SMOKE=1` makes `swift test --filter SoundTests` play the beep and `Glass` on the default audio device. It needs `ffmpeg` and the theme.
 
+## Linux video files
+
+`Platform.current.makeVideoEncoder` writes an MP4 with the `ffmpeg` program, H.264 through libx264 or libopenh264 and HEVC through libx265. The host writes two black pictures to a temporary file first. The encoder is `nil` if that takes more than 10 seconds or fails, because `ffmpeg` or the encoder is missing or doesn't take the size, or because `ffmpeg` is older than 6.1 and gives the last picture a wrong length. Width and height must be even.
+
+Each picture keeps the time that `next` gives it, also when the steps differ, and the last one stays until the time of `finished`. `next` is called on the queue of the caller, one picture ahead of the encoder, and the answer comes on the same queue once the file is closed. A cancelled or failed export ends `ffmpeg` and removes its file. A file that is already at the path stays as it is, and the export fails. The export also fails if `ffmpeg` takes nothing for 15 to 30 seconds or needs more than two minutes after the last picture. `swift test --filter VideoEncoderTests` needs `ffmpeg` with libx264 and libx265.
+
 ## Windows links, files and sleep
 
 `Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. Locking the session and turning the display off are not reported. `WindowsPlatform.install(program:)` with the path of the program lets `becomeDefaultApplication(toOpenURLsWithScheme:)` register it for a link scheme. A packaged program is registered by its manifest instead.

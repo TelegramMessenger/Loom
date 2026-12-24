@@ -50,6 +50,8 @@ mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
 mod monitors;
+#[cfg(target_os = "linux")]
+mod movies;
 #[cfg(target_os = "windows")]
 mod network;
 mod panes;
