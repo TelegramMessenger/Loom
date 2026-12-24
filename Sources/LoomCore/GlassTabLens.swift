@@ -77,7 +77,9 @@ public struct GlassTabLens {
     }
 
     public func backdrop(canvas: [Double], scale: Double) -> GlassSegmentedPasses.Displacement? {
-        progress > 0 ? displacement(9 * progress, height: fullHeight * 36 / 70, ovalization: 0.5, canvas: canvas, scale: scale) : nil
+        guard progress > 0, var step = displacement(9 * progress, height: fullHeight * 36 / 70, ovalization: 0.5, canvas: canvas, scale: scale) else { return nil }
+        step.inside = true
+        return step
     }
 
     public func icons(canvas: [Double], scale: Double) -> [GlassSegmentedPasses.Displacement] {

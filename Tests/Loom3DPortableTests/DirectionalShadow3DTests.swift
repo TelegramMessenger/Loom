@@ -57,6 +57,18 @@ final class DirectionalShadow3DTests: XCTestCase {
         XCTAssertFalse(driver.draw(width: 100, height: 100))
     }
 
+    func testGlyphCutoutsAlsoCutTheirDirectionalShadow() throws {
+        let runtime = try stage("Mesh(.box).size([0.8, 1, 0.8]).position([boxX, 1, 0]).material(.glyphs(\"#ffffff\", alphabet: \"X\", cutout: 0.5))")
+        driver.glyphProvider = { _, w, h, _ in [UInt8](repeating: 255, count: w * h) }
+        try draw(runtime)
+        let shaded = brightness(75)
+        XCTAssertGreaterThan(brightness(25) - shaded, 60)
+        driver.glyphProvider = { _, w, h, _ in [UInt8](repeating: 0, count: w * h) }
+        try draw(runtime)
+        XCTAssertEqual(brightness(25), brightness(75), accuracy: 1)
+        XCTAssertGreaterThan(brightness(75) - shaded, 60)
+    }
+
     func testShadowSwitchesClearTheShadowAndRestoreIt() throws {
         let runtime = try stage()
         try draw(runtime)

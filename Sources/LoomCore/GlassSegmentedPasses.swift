@@ -41,6 +41,7 @@ public struct GlassSegmentedPasses {
         public let height: Double
         public let amount: Float
         public let flex: Float
+        public var inside = false
 
         init(scene: MetalGlassScene, lens: CGRect, height: Double, amount: Float, flex: Float) {
             (self.scene, self.lens, self.height, self.amount, self.flex) = (scene, lens, height, amount, flex)
@@ -53,7 +54,7 @@ public struct GlassSegmentedPasses {
         }
 
         public func parameters(scale: Double) -> [Float] {
-            [Float(lens.minX * scale), Float(lens.minY * scale), Float(lens.maxX * scale), Float(lens.maxY * scale), Float(height), amount, flex]
+            [Float(lens.minX * scale), Float(lens.minY * scale), Float(lens.maxX * scale), Float(lens.maxY * scale), Float(height), amount, flex, inside ? 1 : 0]
         }
     }
 

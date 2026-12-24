@@ -1492,7 +1492,9 @@ fragment float4 gc_displace_native_frag(GCOut in [[stage_in]], float4 dst [[colo
     if (float(z) < 0.003921569) return dst;
     v = half2(float2(v) * shape_disp_scale(U));
     constexpr sampler sl(coord::pixel, address::clamp_to_edge, filter::linear);
-    half4 c = half4(snap.sample(sl, lg_sub_origin(px + D[5] * float2(v), in.org.xy))) * z;
+    float2 at = px + D[5] * float2(v);
+    if (D[7] > 0.0) at = clamp(at, ceil(float2(D[0], D[1]) - 0.001) + 0.5, floor(float2(D[2], D[3]) + 0.001) - 0.5);
+    half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
     return dst * (1.0 - k * c8.a) + k * c8;
@@ -1549,7 +1551,9 @@ fragment float4 gc_displace_native_frag_tex(GCOut in [[stage_in]], texture2d<flo
     if (float(z) < 0.003921569) return dst;
     v = half2(float2(v) * shape_disp_scale(U));
     constexpr sampler sl(coord::pixel, address::clamp_to_edge, filter::linear);
-    half4 c = half4(snap.sample(sl, lg_sub_origin(px + D[5] * float2(v), in.org.xy))) * z;
+    float2 at = px + D[5] * float2(v);
+    if (D[7] > 0.0) at = clamp(at, ceil(float2(D[0], D[1]) - 0.001) + 0.5, floor(float2(D[2], D[3]) + 0.001) - 0.5);
+    half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
     return dst * (1.0 - k * c8.a) + k * c8;

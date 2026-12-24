@@ -277,6 +277,18 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(page?.runtime.value(of: "keys"), .int(1))
     }
 
+    func testAModalFindsAViewWhereItsMatrixDrawsIt() throws {
+        _ = try openModal("""
+        state taps = 0
+        ZStack { Rect().frame(width: 40, height: 20).transform(matrix: [0, 1, -1, 0, 100, 0]).onTap { taps = taps + 1 }.id("moved") }.fillWidth().frame(height: 80)
+        """)
+        let place = try place("moved")
+        XCTAssertEqual(place.size, CGSize(width: 20, height: 40))
+        click(CGPoint(x: place.midX, y: place.minY + 2))
+        click(CGPoint(x: place.midX - 100, y: place.midY))
+        XCTAssertEqual(top?.runtime.value(of: "taps"), .int(1))
+    }
+
     func testAModalTakesTheKeyboardAndThePointerFromThePage() throws {
         try write("page", """
         state text = ""

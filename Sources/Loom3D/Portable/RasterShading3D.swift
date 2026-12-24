@@ -14,6 +14,9 @@ struct RasterSurface3D {
     var shininess: Float = 0
     var highlightEdge: Float = 0
     var texture = -1
+    var glyph = -1
+    var motion: Float = 0
+    var cutout = false
     var culls = true
     var flipsBack = false
     var casts = true
@@ -60,6 +63,14 @@ struct RasterLight3D {
     static func unit(_ v: F4) -> F4 {
         let squared = dot(v, v)
         return squared > 0 ? v / squared.squareRoot() : v
+    }
+
+    func glyphLevel(_ world: F4, _ normal: F4) -> Float {
+        let n = Self.unit(normal), facing = max(0, Self.dot(n, towardsSun))
+        var visibility: Float = 1
+        if let shadow, facing > 0 { visibility = shadow.visibility(F3(world.x, world.y, world.z), F3(n.x, n.y, n.z)) }
+        let weights = F4(0.3, 0.5, 0.2, 0)
+        return 8 * facing * visibility * min(Self.dot(sun, weights), 2) + 2 * Self.dot(ambient, weights)
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {

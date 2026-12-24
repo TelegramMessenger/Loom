@@ -50,6 +50,15 @@ public struct LoomTransform3D: Equatable, Sendable {
         )
     }
 
+    public func interpolated(to b: LoomTransform3D, by k: CGFloat) -> LoomTransform3D {
+        func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * k }
+        return LoomTransform3D(
+            m11: m(m11, b.m11), m12: m(m12, b.m12), m13: m(m13, b.m13), m14: m(m14, b.m14),
+            m21: m(m21, b.m21), m22: m(m22, b.m22), m23: m(m23, b.m23), m24: m(m24, b.m24),
+            m31: m(m31, b.m31), m32: m(m32, b.m32), m33: m(m33, b.m33), m34: m(m34, b.m34),
+            m41: m(m41, b.m41), m42: m(m42, b.m42), m43: m(m43, b.m43), m44: m(m44, b.m44))
+    }
+
     public func concatenating(_ b: LoomTransform3D) -> LoomTransform3D {
         let a = self
         return LoomTransform3D(
