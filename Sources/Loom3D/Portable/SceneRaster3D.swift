@@ -116,21 +116,43 @@ final class SceneRaster3D {
         let width = frame.width, height = frame.height, time = Float(scene.time.truncatingRemainder(dividingBy: 3600))
         guard pixels.count == width * height * 4 else { return }
         for front in [false, true] {
-            var layer: [SIMD4<Float>] = []
+            var jobs: [(sprites: Sprites3D, fragment: LoomShaderMachine, placer: LoomShaderMachine)] = []
             for node in scene.spriteNodes where node.shown {
                 guard let sprites = node.sprites, sprites.front == front, sprites.count > 0,
                       let fragment = materials.machine(sprites.name, kind: .instance, in: scene),
                       let placer = materials.machine(sprites.place, kind: .place, in: scene) else { continue }
-                if layer.isEmpty { layer = Array(repeating: .zero, count: width * height) }
-                LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
-                                       time: time, arguments: sprites.shown, into: &layer)
+                jobs.append((sprites, fragment, placer))
             }
-            for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 {
-                let o = at * 4, a = min(v.w, 1)
-                let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
-                let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
-                let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
-                for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
+            guard !jobs.isEmpty else { continue }
+            var coverage = LoomPlacedSpriteCoverage(width: width, height: height, size: points)
+            let sparse = jobs.allSatisfy { job in
+                coverage?.add(placer: job.placer, count: job.sprites.count, time: time, arguments: job.sprites.shown) == true
+            }
+            if sparse, let layer = LoomPlacedSpriteLayer(width: width, height: height) {
+                for (sprites, fragment, placer) in jobs {
+                    LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
+                                           time: time, arguments: sprites.shown, into: layer)
+                }
+                layer.forEachPixel { at, v in
+                    let o = at * 4, a = min(v.w, 1)
+                    let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
+                    let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
+                    let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
+                    for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
+                }
+            } else {
+                var layer = [SIMD4<Float>](repeating: .zero, count: width * height)
+                for (sprites, fragment, placer) in jobs {
+                    LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
+                                           time: time, arguments: sprites.shown, into: &layer)
+                }
+                for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 {
+                    let o = at * 4, a = min(v.w, 1)
+                    let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
+                    let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
+                    let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
+                    for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
+                }
             }
         }
     }
