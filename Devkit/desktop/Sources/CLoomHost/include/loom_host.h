@@ -305,6 +305,14 @@ bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
+typedef struct { uint32_t state, width, height; } LoomPanel;
+void loom_panel_begin(float width, float height);
+LoomPanel loom_panel_end(uint32_t id, float resolution);
+bool loom_panel_read(uint32_t id, LoomMaskBuffer rgba);
+static inline bool loom_panel_copy(uint32_t id, void *_Nonnull data, size_t length) {
+    return length > 0 && loom_panel_read(id, (LoomMaskBuffer){(uint8_t *)data, length});
+}
+void loom_panel_close(uint32_t id);
 typedef struct { const float *_Nonnull data; size_t length; } LoomBendValues;
 void loom_reveal_begin(void);
 bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y);
@@ -734,6 +742,7 @@ void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y,
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);
+void loom_host_on_scroll_start(void (*_Nonnull start)(void));
 void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_paste(void);
