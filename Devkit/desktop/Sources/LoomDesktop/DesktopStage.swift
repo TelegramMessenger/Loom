@@ -616,14 +616,8 @@ final class DesktopStage {
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
-        event.eventModifiers = Self.modifiers(modifiers)
+        event.eventModifiers = Screen.flags(name == "tab" ? modifiers & ~16 : modifiers)
         return window.send(event)
-    }
-
-    private static func modifiers(_ flags: UInt32) -> LoomModifierFlags {
-        var result: LoomModifierFlags = []
-        for (bit, flag) in [(1, .shift), (2, .control), (4, .option), (8, .command)] as [(UInt32, LoomModifierFlags)] where flags & bit != 0 { result.insert(flag) }
-        return result
     }
 
     private func pane(at p: CGPoint) -> PaintedPane? {

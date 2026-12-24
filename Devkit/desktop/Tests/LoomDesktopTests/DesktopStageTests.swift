@@ -460,7 +460,9 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(stage.takesKey("tab", modifiers: 1))
         XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
         XCTAssertFalse(stage.takesKey("q", modifiers: 2))
-        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -"])
+        XCTAssertTrue(stage.takesKey("w", modifiers: 2 | 16))
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 2 | 16))
+        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -", "w 8 w", "tab 2 -"], "Ctrl is Command off the Mac, except in Ctrl+Tab")
     }
 
     func testAClickOpensAPageThatSlidesInAndTheBarGoesBack() throws {

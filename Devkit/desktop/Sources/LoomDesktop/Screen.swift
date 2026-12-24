@@ -995,7 +995,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
     }
 
-    private static func flags(_ mask: UInt32) -> LoomModifierFlags {
+    static func flags(_ mask: UInt32) -> LoomModifierFlags {
         var flags: LoomModifierFlags = []
         if mask & 1 != 0 { flags.insert(.shift) }
         if mask & 4 != 0 { flags.insert(.option) }
