@@ -27,6 +27,7 @@ final class SceneRaster3D {
     static let maxLanes = 6
     static let maxSide = 16_384
 
+    private let vignette = SceneVignette3D.Gains()
     private var frame = RasterFrame3D()
     private var lanes: [RasterLane3D] = []
     private(set) var materials = RasterMaterials3D()
@@ -61,7 +62,7 @@ final class SceneRaster3D {
     var height: Int { frame.height }
     var bytes: Int {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
-        return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
+        return ascii + vignette.bytes + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
             + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0) + materials.bytes
             + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride + frame.locals.capacity * MemoryLayout<RasterGlyphs3D.Vertex>.stride
             + frame.partSlots.capacity * MemoryLayout<UInt32>.stride
@@ -72,6 +73,7 @@ final class SceneRaster3D {
     func release() {
         (frame, lanes, pixels, materials) = (RasterFrame3D(), [], [], RasterMaterials3D())
         animatesClouds = false
+        vignette.clear()
         releaseAscii()
     }
 
@@ -98,7 +100,11 @@ final class SceneRaster3D {
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
         if !view.ascii, !scene.spriteNodes.isEmpty { drawSprites(scene, points: points ?? SIMD2(Float(width), Float(height))) }
-        if !view.ascii && view.vignette > 0 { SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels) }
+        if !view.ascii && view.vignette > 0 {
+            SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels, gains: vignette)
+        } else if vignette.bytes > 0 {
+            vignette.clear()
+        }
         return true
     }
 
