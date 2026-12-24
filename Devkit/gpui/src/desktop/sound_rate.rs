@@ -36,22 +36,30 @@ impl Filter {
         (self.from, self.to) == (from, to)
     }
 
-    pub(super) fn read(&self, frames: &[[f32; 2]], place: f64) -> [f32; 2] {
+    pub(super) fn read(&self, frames: &[[f32; 2]], count: usize, place: f64) -> [f32; 2] {
         let (at, taps) = (place as usize, 2 * self.reach);
         let phase = place.fract() * PHASES as f64;
         let (row, part) = (phase as usize, phase.fract() as f32);
         let (near, far) = self.rows[row * taps..(row + 2) * taps].split_at(taps);
         let first = (at + 1).saturating_sub(self.reach);
         let skipped = first + self.reach - at - 1;
-        let heard = frames.get(first..).unwrap_or_default();
-        let mut sides = [0.; 2];
-        for ((frame, near), far) in heard.iter().zip(&near[skipped..]).zip(&far[skipped..]) {
-            let weight = near + (far - near) * part;
-            sides[0] += frame[0] * weight;
-            sides[1] += frame[1] * weight;
+        let heard = count.min(at + 1 + self.reach).saturating_sub(first);
+        let start = first.checked_rem(frames.len()).unwrap_or(0);
+        let weights = near[skipped..].iter().zip(&far[skipped..]).map(|(near, far)| near + (far - near) * part);
+        match frames.get(start..start + heard) {
+            Some(round) => weigh(round.iter(), weights),
+            None => weigh(frames.iter().cycle().skip(start).take(heard), weights),
         }
-        sides
     }
+}
+
+fn weigh<'a>(frames: impl Iterator<Item = &'a [f32; 2]>, weights: impl Iterator<Item = f32>) -> [f32; 2] {
+    let mut sides = [0.; 2];
+    for (frame, weight) in frames.zip(weights) {
+        sides[0] += frame[0] * weight;
+        sides[1] += frame[1] * weight;
+    }
+    sides
 }
 
 #[cfg(test)]
@@ -65,7 +73,7 @@ mod tests {
     fn converted(frames: &[[f32; 2]], from: u32, to: u32) -> Vec<f32> {
         let (filter, step) = (Filter::new(from, to), f64::from(from) / f64::from(to));
         let count = (frames.len() as f64 / step) as usize;
-        (0..count).map(|at| filter.read(frames, at as f64 * step)[0]).collect()
+        (0..count).map(|at| filter.read(frames, frames.len(), at as f64 * step)[0]).collect()
     }
 
     fn error(pitch: f64, from: u32, to: u32) -> f64 {
@@ -104,9 +112,25 @@ mod tests {
         let filter = Filter::new(44_100, 48_000);
         for at in 0..1_000 {
             let place = 40. + f64::from(at) * 0.011;
-            assert!((filter.read(&[[0.5, -0.25]; 100], place)[0] - 0.5).abs() < 1e-6);
-            assert_eq!(filter.read(&[[0.; 2]; 100], place), [0.; 2]);
+            let [left, right] = filter.read(&[[0.5, -0.25]; 100], 100, place);
+            assert!((left - 0.5).abs() < 1e-6 && (right + 0.25).abs() < 1e-6);
+            assert_eq!(filter.read(&[[0.; 2]; 100], 100, place), [0.; 2]);
         }
+    }
+
+    #[test]
+    fn a_repeated_tone_goes_on_without_a_seam() {
+        let (round, whole) = (tone(1_000., 44_100, 441), tone(1_000., 44_100, 1_323));
+        for (from, to) in [(44_100, 48_000), (44_100, 22_050)] {
+            let (filter, step) = (Filter::new(from, to), f64::from(from) / f64::from(to));
+            for at in 0..(1_323. / step) as usize {
+                let place = at as f64 * step;
+                let (made, wanted) = (filter.read(&round, 1_323, place)[0], filter.read(&whole, 1_323, place)[0]);
+                assert!((made - wanted).abs() < 1e-5, "{from} to {to}, {place}: {made} {wanted}");
+            }
+        }
+        let filter = Filter::new(192_000, 8_000);
+        assert!((filter.read(&[[0.5; 2]], usize::MAX, 1e9)[0] - 0.5).abs() < 1e-5);
     }
 
     #[test]
@@ -115,7 +139,7 @@ mod tests {
             let filter = Filter::new(from, to);
             for frames in [&[][..], &[[1.; 2]], &[[1.; 2]; 40]] {
                 for place in [0., 0.999_999_999, 1., 15.5, 39.9, 40., 1e6] {
-                    assert!(filter.read(frames, place).iter().all(|side| side.abs() < 1.5));
+                    assert!(filter.read(frames, frames.len(), place).iter().all(|side| side.abs() < 1.5));
                 }
             }
         }

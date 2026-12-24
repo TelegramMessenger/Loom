@@ -110,17 +110,23 @@ pub fn loom_sound_open(volume: f32) -> u32 {
 }
 
 #[ffi_export]
+pub fn loom_sound_holds(id: u32) -> bool {
+    SPEAKER.holds(id)
+}
+
+#[ffi_export]
 pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>) {
+    let bytes = bytes.to_vec();
     SPEAKER.hand_over(id, |volume| {
         LazyLock::force(&STEPS);
-        send(id, Step::Play(bytes.to_vec(), volume));
+        send(id, Step::Play(bytes, volume));
     });
 }
 
 #[ffi_export]
-pub fn loom_sound_start_samples(id: u32, samples: c_slice::Ref<'_, f32>, channels: u32, rate: u32) {
+pub fn loom_sound_start_samples(id: u32, samples: c_slice::Ref<'_, f32>, channels: u32, rate: u32, repeats: i32) {
     match frames(&samples, channels as usize) {
-        Some(frames) if RATES.contains(&rate) => SPEAKER.start(id, frames, rate),
+        Some(frames) if RATES.contains(&rate) => SPEAKER.start(id, frames, rate, repeats),
         _ => _ = SPEAKER.stop(id),
     }
 }
@@ -171,9 +177,19 @@ mod tests {
         for (samples, channels, rate) in [(&[][..], 1, 48_000), (&[0.1; 2], 3, 48_000), (&[0.1; 2], 1, 0), (&[0.1; 2], 1, u32::MAX)] {
             let id = loom_sound_open(1.);
             assert_ne!(id, 0);
-            loom_sound_start_samples(id, samples.into(), channels, rate);
+            loom_sound_start_samples(id, samples.into(), channels, rate, 0);
             assert!(!SPEAKER.stop(id));
         }
+    }
+
+    #[test]
+    fn the_first_file_starts_the_worker() {
+        let id = loom_sound_open(0.);
+        assert!(loom_sound_holds(id));
+        loom_sound_start(id, b"not a sound"[..].into());
+        assert!(!loom_sound_holds(id));
+        assert!(LazyLock::get(&STEPS).is_some());
+        loom_sound_stop(id);
     }
 
     #[test]

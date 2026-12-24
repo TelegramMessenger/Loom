@@ -415,13 +415,14 @@ void loom_sound_volume(uint32_t id, float volume);
 void loom_sound_stop(uint32_t id);
 #ifdef _WIN32
 uint32_t loom_sound_open(float volume);
+bool loom_sound_holds(uint32_t id);
 void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
-void loom_sound_start_samples(uint32_t id, LoomAudioSamples samples, uint32_t channels, uint32_t rate);
+void loom_sound_start_samples(uint32_t id, LoomAudioSamples samples, uint32_t channels, uint32_t rate, int32_t repeats);
 static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
     loom_sound_start(id, (LoomSoundBytes){data, length});
 }
-static inline void loom_start_samples(uint32_t id, const float *_Nonnull data, size_t length, uint32_t channels, uint32_t rate) {
-    loom_sound_start_samples(id, (LoomAudioSamples){data, length}, channels, rate);
+static inline void loom_start_samples(uint32_t id, const float *_Nonnull data, size_t length, uint32_t channels, uint32_t rate, int32_t repeats) {
+    loom_sound_start_samples(id, (LoomAudioSamples){data, length}, channels, rate, repeats);
 }
 #else
 uint32_t loom_sound_play(LoomSoundBytes bytes, float volume);
