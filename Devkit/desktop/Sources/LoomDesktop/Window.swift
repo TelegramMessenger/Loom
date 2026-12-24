@@ -97,6 +97,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     screen.frame(size, scale: Double(scale), time: now)
     _ = PointerLock.active
     if Desktop.screen === screen { Desktop.followPopoverAnchors(in: size, at: now) }
+    Desktop.stopLeftTimers()
 }
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
@@ -111,7 +112,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     }
     Desktop.trackPopovers(at: kind < 3 ? p : nil, held: kind == 0 && button == 1)
     if kind == 1 { Desktop.leavePopovers(at: p) }
-    if Desktop.stage?.takesMouse(kind, p, button: button) == true { return }
+    if Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true { return }
     guard let screen = Desktop.screen else { return }
     switch kind {
     case 0: screen.move(p, held: button == 1, modifiers: modifiers)
@@ -127,6 +128,7 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.leavePopovers(at: p)
+    if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true { return }
     Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
 }
@@ -155,6 +157,12 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
 
 func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end < start ? nil : Int(start)..<Int(end) }
 
+private func cancelHostScroll() {
+    guard Desktop.stage?.endScroll(.cancelled) != true else { return }
+    _ = Desktop.liftScroll(cancelled: true)
+    Desktop.screen?.cancelScroll()
+}
+
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
@@ -179,11 +187,8 @@ func listen() {
     loom_host_on_key_up { Desktop.screen?.keyUp(String(cString: $0)) }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
     loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
-    loom_host_on_scroll_cancel {
-        guard Desktop.stage?.endScroll(.cancelled) != true else { return }
-        _ = Desktop.liftScroll(cancelled: true)
-        Desktop.screen?.cancelScroll()
-    }
+    loom_host_on_scroll_start(cancelHostScroll)
+    loom_host_on_scroll_cancel(cancelHostScroll)
     loom_host_on_pinch { kind, x, y, magnification in
         guard let phase = Screen.Pinch(rawValue: kind) else { return }
         if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }

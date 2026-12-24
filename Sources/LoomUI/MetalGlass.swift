@@ -344,7 +344,7 @@ final class LoomMetalGlassGroup {
         let growth = first.layer.map { Double(Self.growth(of: first, frame: Self.rootFrame($0, in: root, live: live))) } ?? 1
         guard owner.superlayer != nil,
               let (core, group) = layout.plan(size: root.bounds.size, scale: Double(scale), gamma: gamma,
-                                              pressScale: growth, members: members.count) else { return nil }
+                                              pressScale: growth, members: members.count, tabBar: glasses.contains { $0.keepsClean }) else { return nil }
         var plan = Plan(core)
         if layout.single, layout.look.contentLensing, let layer = first.layer {
             let lens = core.lens(frame: Self.rootFrame(layer, in: root, live: live), bounds: layer.bounds)
@@ -611,7 +611,7 @@ final class LoomMetalGlassGroup {
                 guard let ink = entry.glass.icons?.ink else { continue }
                 let accent = ink.components(ink.selected, in: space.cgSpace)
                 for (matrix, mask) in [(GlassTabInk.neutral(dark: dark), entry.masks.outside), (GlassTabInk.selected(accent, dark: dark), entry.masks.inside)] {
-                    guard pipelines.vibrant(cb, out, MetalGlassVibrant(matrix: matrix, clamp: 0, mask: plan.canvas), mask: mask, canvas: canvas, scale: s, gamma: gamma) else { return false }
+                    guard pipelines.vibrant(cb, out, MetalGlassVibrant(matrix: matrix, clamp: 0, mask: plan.canvas, floors: true), mask: mask, canvas: canvas, scale: s, gamma: gamma) else { return false }
                 }
             }
             return true
@@ -1548,6 +1548,17 @@ final class LoomMetalGlassPipelines {
 
     func gcC(_ canvas: CGSize) -> [Float] { [Float(canvas.width), Float(canvas.height)] + gcOrigin }
 
+    func copy(_ cb: MTLCommandBuffer, _ parts: [[Int]], from: MTLTexture, to: MTLTexture) -> Bool {
+        guard !parts.isEmpty else { return true }
+        guard let blit = cb.makeBlitCommandEncoder() else { return false }
+        for p in parts {
+            blit.copy(from: from, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: p[0], y: p[1], z: 0), sourceSize: MTLSize(width: p[2], height: p[3], depth: 1),
+                      to: to, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: p[0], y: p[1], z: 0))
+        }
+        blit.endEncoding()
+        return true
+    }
+
     func copy(_ cb: MTLCommandBuffer, from src: MTLTexture, to dst: MTLTexture) -> Bool {
         guard let blit = cb.makeBlitCommandEncoder() else { return false }
         blit.copy(from: src, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: min(src.width, dst.width), height: min(src.height, dst.height), depth: 1),
@@ -2151,7 +2162,7 @@ extension LoomMetalGlassPipelines {
     func soften(_ source: MTLTexture, inside rect: CGRect, scale: Double, _ cb: MTLCommandBuffer) -> MTLTexture? {
         guard let half = cached("control.soft0", source.width, source.height, source.pixelFormat), let whole = cached("control.soft1", source.width, source.height, source.pixelFormat) else { return nil }
         let x = Double(gcOrigin[0]), y = Double(gcOrigin[1]), size = CGSize(width: source.width, height: source.height)
-        let box = [(Double(rect.minX) * scale - x).rounded(.down), (Double(rect.minY) * scale - y).rounded(.down), (Double(rect.maxX) * scale - x).rounded(.up), (Double(rect.maxY) * scale - y).rounded(.up)].map(Float.init)
+        let box = [(Double(rect.minX) * scale - x - 0.001).rounded(.up), (Double(rect.minY) * scale - y - 0.001).rounded(.up), (Double(rect.maxX) * scale - x + 0.001).rounded(.down), (Double(rect.maxY) * scale - y + 0.001).rounded(.down)].map(Float.init)
         let sigma = Float(GlassTabInk.highlightBlur * scale)
         guard controlPass(cb, half, "gc_soften_frag", canvas: size, params: box + [1, 0, sigma], texture: source, clears: true),
               controlPass(cb, whole, "gc_soften_frag", canvas: size, params: box + [0, 1, sigma], texture: half, clears: true) else { return nil }
@@ -2371,6 +2382,12 @@ extension LoomMetalGlassPipelines {
                 guard let snap = self.snapshot(cb, target, role: "control.snap") else { return false }
                 return self.bend(snap, step, cb, onto: target, inside: snap, plan: plan, canvas: canvas, scale: scale)
             }
+            func spread(_ target: MTLTexture) -> Bool {
+                guard let step else { return true }
+                guard let solid = self.snapshot(cb, out, role: "control.snap"), let moved = self.cached("control.spread", out.width, out.height, out.pixelFormat) else { return false }
+                return self.bend(target, step, cb, onto: moved, inside: solid, plan: plan, canvas: canvas, scale: scale, clears: true)
+                    && self.controlPass(cb, target, "gc_most_frag", canvas: size, params: [0], texture: moved)
+            }
             let pill = MetalGlassVibrant(matrix: GlassTabInk.highlight(dark: dark), clamp: 0, opacity: 1 - tabs.optics, shape: (rect, Double(min(rect.width, rect.height)) / 2))
             func lit(_ target: MTLTexture, mask: MTLTexture? = nil) -> Bool {
                 guard let (state, frame, radius) = sheets.press else { return true }
@@ -2384,7 +2401,7 @@ extension LoomMetalGlassPipelines {
             let same = MetalGlassVibrant(matrix: GlassTabInk.same, shape: pill.shape, glow: true)
             func neutral(_ target: MTLTexture) -> Bool {
                 guard let ink = sheets.neutral else { return true }
-                return self.vibrant(cb, target, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area), mask: ink.mask, canvas: size, scale: scale, gamma: gamma)
+                return self.vibrant(cb, target, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area, floors: true), mask: ink.mask, canvas: size, scale: scale, gamma: gamma)
             }
             func around() -> Bool {
                 neutral(out) && (sheets.neutral == nil || lit(out, mask: sheets.neutral?.mask)) && flat(sheets.rest, onto: out)
@@ -2414,18 +2431,18 @@ extension LoomMetalGlassPipelines {
             var lifted = sheets.inside
             if let ink = sheets.selected {
                 guard let bar = self.snapshot(cb, out, role: "control.under") else { return false }
-                var color = MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area, glow: true)
+                var color = MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area, glow: true, floors: true)
                 if let early {
                     let tint = color
                     func inked(_ target: MTLTexture) -> Bool { self.vibrant(cb, target, tint, mask: ink.mask, canvas: size, scale: scale, gamma: gamma) }
-                    guard inked(early.picture), lit(early.picture), self.copy(cb, from: early.picture, to: bar),
+                    guard inked(early.picture), lit(early.picture), self.copy(cb, from: early.picture, to: bar), bent(early.picture),
                           self.highlight(cb, early.picture, pill, over: early.clean, canvas: size, scale: scale, gamma: gamma), inked(early.picture),
                           self.controlPass(cb, early.picture, "gc_mix_frag", canvas: size, params: [Float(tabs.iconOpacity)], texture: bar),
                           self.copy(cb, from: early.picture, to: bar) else { return false }
                     color = MetalGlassVibrant(matrix: GlassTabInk.same, mask: area, glow: true)
                 }
                 guard let made = layer(color, over: bar, mask: ink.mask, into: "control.ink"),
-                      early == nil || self.controlPass(cb, made, "gc_lift_frag", canvas: size, params: [0], texture: bar, texture1: out),
+                      early == nil || spread(made), early == nil || self.controlPass(cb, made, "gc_lift_frag", canvas: size, params: [0], texture: bar, texture1: out),
                       flat(lifted, onto: made) else { return false }
                 lifted = made
             }
@@ -2436,7 +2453,10 @@ extension LoomMetalGlassPipelines {
                     $0.lens(rect: rect, canvas: canvas, scale: scale, progress: tabs.optics, dark: dark, drawsPill: false, followsTabs: true, parts: parts, plan: plan.core)
                 }) || self.encode(plan, source: out, out: out, commandBuffer: cb, foregroundAspect: Double(z.width / z.height), parts: parts)
             }
-            return glass(.body) && (lifted.map { self.bend($0, shade: shades ? sheets.below : nil, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } ?? true) && glass([.fringe, .rim])
+            guard glass(.body), lifted.map({ self.bend($0, shade: shades ? sheets.below : nil, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) }) ?? true,
+                  let kept = self.cached("control.edges", out.width, out.height, out.pixelFormat) else { return false }
+            let edges = tabs.missedEdges(scale: scale, origin: plan.originPixels, size: [out.width, out.height])
+            return self.copy(cb, edges, from: out, to: kept) && glass([.fringe, .rim]) && self.copy(cb, edges, from: kept, to: out)
         }
     }
 }

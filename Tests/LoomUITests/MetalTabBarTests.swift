@@ -693,6 +693,22 @@ final class MetalTabBarTests: XCTestCase {
         }
     }
 
+    func testIconColorsStopAtBlackBeforeTheyMix() {
+        let ink = MetalGlassVibrant(matrix: GlassTabInk.neutral(dark: false), clamp: 0)
+        XCTAssertEqual(ink.parameters(canvas: CGSize(width: 10, height: 10), scale: 2, gamma: 2.2)[74], 0)
+        var floored = ink
+        floored.floors = true
+        XCTAssertEqual(floored.parameters(canvas: CGSize(width: 10, height: 10), scale: 2, gamma: 2.2)[74], 1)
+    }
+
+    func testTheFringesLeavePixelsAloneWhoseCenterIsOutsideTheLens() {
+        let half = CGFloat(0.5)
+        let lens = GlassTabLens(rect: CGRect(x: 10 + half * 0.6, y: 4, width: 90, height: 60 + half * 0.4), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
+        XCTAssertEqual(GlassTabLens.wholePixels(lens.rect, scale: 2), [21, 8, 201, 128])
+        XCTAssertEqual(lens.missedEdges(scale: 2, origin: [0, 0], size: [400, 200]), [[20, 7, 1, 122], [201, 7, 1, 122], [20, 7, 182, 1], [20, 128, 182, 1]])
+        XCTAssertEqual(lens.missedEdges(scale: 2, origin: [21, 8], size: [180, 120]), [])
+    }
+
     func testTheLensBendsOnlyWholePixelsInsideItself() {
         let tabs = GlassTabLens(rect: CGRect(x: 10, y: 4, width: 90, height: 60), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
         XCTAssertEqual(tabs.backdrop(canvas: [400, 80], scale: 2)?.parameters(scale: 2).last, 1)

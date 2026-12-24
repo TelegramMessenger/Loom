@@ -40,6 +40,8 @@ extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
+        maximumElements = request.context.maximumElements
+        startsSourcesOnOpen = false
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
@@ -81,6 +83,31 @@ extension Screen: LoomViewSurface {
 
     func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
 
+    func snapshot(scale: CGFloat) -> LoomPixelImage? { picture(of: runtime.root, in: CGRect(origin: .zero, size: hostingView?.frame.size ?? size), scale: scale) }
+    func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { picture(of: element, in: element.frame, scale: scale) }
+
+    private func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        let area = Area(CGRect(origin: .zero, size: frame.size)), painter = painter
+        guard case let .drawn(width, height, texels) = PictureSheet().draw(frame.size, scale: Double(scale), with: painter, { canvas in
+            var canvas = canvas
+            canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
+            painter.draw(element, painter.look(element), canvas, area)
+        }) else { return nil }
+        return LoomBitmap.image(texels.flatMap { [$0.z, $0.y, $0.x, $0.w] }, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+    }
+
+    var holdsSwipedRow: Bool { painter.swipes.open != nil }
+    var isReordering: Bool { painter.reorder?.drag.isActive == true }
+    var allowsSwipe: ((CGFloat) -> Bool)? {
+        get { painter.swipes.allows }
+        set { painter.swipes.allows = newValue }
+    }
+
+    func closeSwipedRow() {
+        painter.swipes.close()
+        loom_host_redraw()
+    }
+
     private func hostedText(_ spans: Value) -> HostedText? {
         guard let found = hostingView?.hostText(spans) else { return nil }
         if let known = hostedTexts[found.id], known.generation == found.generation { return known }
@@ -104,7 +131,7 @@ extension Screen: LoomViewSurface {
         host = view
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
-        images.host = { [weak self] name, size in self?.hostingView.flatMap { Desktop.stage?.picture(name, size, of: $0) } }
+        images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
             view.loomRuntime(self.runtime, emitted: name, args: arguments)
@@ -217,9 +244,13 @@ final class DesktopStage {
     private var pictures: [String: Picture] = [:]
     private var loaded: [Asked: Loaded] = [:]
     private var turn = 0
+    private var painted: [String: UInt32] = [:]
+    private weak var hoveredPane: PaintedPane?
+    private weak var pressedPane: PaintedPane?
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
+    private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
 
@@ -228,7 +259,7 @@ final class DesktopStage {
         screen = try Screen(document: Self.chrome.get(), title: title, size: window.root.frame.size, state: [:])
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
-        screen.images.host = { [weak self] name, _ in self?.pictures[name].map { HostPicture(id: $0.id) } }
+        screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
     }
 
     deinit { panes.values.forEach { $0.unplace() } }
@@ -255,26 +286,50 @@ final class DesktopStage {
         Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
     }
 
+    private static var embedded = LoomWeakSet<DesktopStage>()
+    fileprivate static func holding(_ view: LoomView) -> DesktopStage? { embedded.live.first { $0.window === view.window } ?? Desktop.stage }
+
+    func embed() -> Screen {
+        Self.embedded.insert(self)
+        screen.arranged = { [weak self] in self?.arrange(in: $0, scale: $1, time: $2) }
+        return screen
+    }
+
     private var keyScreen: Screen? {
         if let view = window.focusTarget as? LoomView ?? (window.focusTarget as? LoomViewInput)?.view, view.window === window { return view.surface as? Screen }
         return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
     }
 
+    private func follow(_ size: CGSize) {
+        guard window.root.frame.size != size else { return }
+        if arranged {
+            window.inLiveResize = true
+            resizeEnd?.cancel()
+            let end = DispatchWorkItem { [weak self] in self?.window.inLiveResize = false }
+            resizeEnd = end
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizePause, execute: end)
+        }
+        window.root.frame.size = size
+    }
+
     func arrange(in size: CGSize, scale: Double, time: Double) {
+        defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
         SimpleLayer.screenScale = CGFloat(scale)
-        if window.root.frame.size != size { window.root.frame.size = size }
+        follow(size)
         let input = LoomPortableInput.shared
         (input.isActive, input.reducesMotion) = (Screen.isWindowActive(), LoomStandardLibrary.reduceMotion)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order { view.advanceScrolling() }
         LoomView.updateWaiting()
+        follow(active: Screen.isWindowActive())
         var placed: [Placed] = []
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
         place(placed.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
         hosted = [:]
         order = []
         var drawn: [String: Picture] = [:]
+        painted = [:]
         let views = placed.map { item -> Value in
             let id = item.id
             var hosts = false, pictureFrame = CGRect.zero
@@ -283,6 +338,10 @@ final class DesktopStage {
                 picture.show(image)
                 drawn[id] = picture
                 pictureFrame = frame
+            }
+            if let picture = (item.pane as? PaintedPane)?.picture {
+                painted[id] = picture
+                pictureFrame = CGRect(origin: .zero, size: item.frame.size)
             }
             if let view = item.document {
                 view.updateIfPending()
@@ -301,7 +360,7 @@ final class DesktopStage {
             return .record([
                 "id": .string(id), "hosts": .bool(hosts), "fill": .string(ink.a > 0 ? ink.text : ""), "opacity": .double(item.opacity), "radius": number(item.radius),
                 "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
-                "picture": .string(drawn[id] == nil ? "" : id), "tint": item.picture?.contentsTint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
+                "picture": .string(drawn[id] == nil && painted[id] == nil ? "" : id), "tint": item.picture?.contentsTint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
                 "pictureX": number(pictureFrame.minX), "pictureY": number(pictureFrame.minY), "pictureWidth": number(pictureFrame.width), "pictureHeight": number(pictureFrame.height),
                 "left": number(item.frame.minX - item.clip.minX), "top": number(item.frame.minY - item.clip.minY), "width": number(item.frame.width), "height": number(item.frame.height),
             ])
@@ -327,6 +386,19 @@ final class DesktopStage {
         for (pane, frame, clip) in next { pane.place(pixels(frame), clip: pixels(clip), in: Desktop.window.id) }
     }
 
+    func follow(active: Bool) {
+        defer { isActive = active }
+        if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
+    }
+
+    private func entersPane(back: Bool) -> Bool {
+        guard keyScreen?.focused == nil, let pane = window.focusTarget as? PlacedPane ?? order(of: window.root).first(where: { panes[ObjectIdentifier($0)] != nil }) else { return false }
+        pane.takeFocus(step: back ? -1 : 1)
+        return true
+    }
+
+    private func order(of view: LoomHostView) -> [PlacedPane] { (view as? PlacedPane).map { [$0] } ?? view.subviews.flatMap(order) }
+
     private func collect(_ view: LoomHostView, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         let frame = view.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
         guard !view.isHidden, opacity > 0 else { return }
@@ -337,11 +409,14 @@ final class DesktopStage {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
-        if let view = view as? LoomLayerView { collect(view.layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
+        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        for child in view.paintedSubviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
     }
 
     private static let keptTurns = 120
+    private static let resizePause = 0.25
+    private var arranged = false
+    private var resizeEnd: DispatchWorkItem?
 
     func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
         guard let source = view.images, source.handles(name) else { return nil }
@@ -384,10 +459,11 @@ final class DesktopStage {
         let inner = layer.masksToBounds ? own : clip
         guard !inner.isNull else { return }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        for child in layer.paintedSublayers { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        if name == "tab", modifiers & 14 == 0, entersPane(back: modifiers & 1 != 0) { return true }
         guard let code = LoomKeyNames.code(of: name) else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
@@ -402,8 +478,44 @@ final class DesktopStage {
         return result
     }
 
-    func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
+    private func pane(at p: CGPoint) -> PaintedPane? {
+        guard !panes.isEmpty, Desktop.screen === screen, screen.painter.menu == nil, screen.painter.hostMenu == nil else { return nil }
+        return window.root.hitTest(p) as? PaintedPane
+    }
+
+    private func paneTakesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) -> Bool {
+        let hit = kind < 3 ? pressedPane ?? pane(at: p) : nil
+        if let left = hoveredPane, left !== hit { left.mouse(3, at: left.convert(p, from: nil), button: 0, clicks: 0, modifiers: modifiers) }
+        if kind == 1, let focused = window.focusTarget as? PaintedPane, focused !== hit { window.makeFirstResponder(nil) }
+        guard let hit else {
+            hoveredPane = nil
+            return false
+        }
+        if hoveredPane !== hit { screen.exit() }
+        hoveredPane = hit
+        if kind == 1 {
+            pressedPane = hit
+            screen.blurAll()
+            window.makeFirstResponder(hit)
+        } else if kind == 2 {
+            pressedPane = nil
+        }
+        window.mouseLocationOutsideOfEventStream = p
+        hit.mouse(kind, at: hit.convert(p, from: nil), button: button, clicks: clicks, modifiers: modifiers)
+        loom_cursor(hit.cursor)
+        return true
+    }
+
+    func scrollsPane(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
+        guard !scrolling, let pane = pane(at: p) else { return false }
+        pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
+        return true
+    }
+
+    func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        if paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         guard kind < 3 else { return false }
+        if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
         return window.send(Input(kinds[Int(kind)], in: window, at: p))
     }
@@ -436,7 +548,8 @@ final class DesktopStage {
 final class DesktopStage {
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
-    func takesMouse(_: UInt32, _: CGPoint, button _: UInt32) -> Bool { false }
+    func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) -> Bool { false }
+    func scrollsPane(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) -> Bool { false }
     func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
     func endScroll(_: LoomEventPhase) -> Bool { false }
 }

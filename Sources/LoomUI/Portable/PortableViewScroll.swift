@@ -24,7 +24,13 @@ final class LoomViewScrolling {
         var offset: CGPoint
     }
 
+    struct Held {
+        weak var scroll: Element?
+        var row: LoomHeldRow
+    }
+
     var moves: [Move] = []
+    var held: [Held] = []
     var watched: [Watched] = []
     var generation = -1
     var observers: [LoomScrollObserverRegistry.Entry] = []
@@ -56,6 +62,7 @@ public extension LoomView {
 
     func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
         updateIfPending()
+        release(element)
         let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: element.maxScrollOffset), from = element.scrollOffset.y
         let active = scrolling.index(of: element)
         if animated, duration > 0, let index = active, scrolling.moves[index].shown == from, scrolling.moves[index].to == target {
@@ -96,6 +103,7 @@ public extension LoomView {
 
     func scrollByUser(_ element: Element, by dy: CGFloat) {
         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
+        release(element)
         show(element, at: LoomScrollNavigationPlan.clampedTarget(element.scrollOffset.y + dy, maxOffset: element.maxScrollOffset))
         stopped?.finish(false)
     }
@@ -121,10 +129,13 @@ public extension LoomView {
     }
 
     internal func dropScrolling() {
+        scrolling.held = []
         let moves = scrolling.moves
         (scrolling.moves, scrolling.watched, scrolling.generation) = ([], [], -1)
         for move in moves { move.finish(false) }
     }
+
+    private func release(_ element: Element) { scrolling.held.removeAll { $0.scroll === element } }
 
     private func show(_ element: Element, at y: CGFloat) {
         guard element.scrollOffset.y != y else { return }
