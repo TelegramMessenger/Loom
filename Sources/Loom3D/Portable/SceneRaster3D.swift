@@ -163,7 +163,7 @@ final class SceneRaster3D {
         if lanes.count > count { lanes.removeLast(lanes.count - count) }
         let ascii = frame.asciiSets != nil
         for (i, lane) in lanes.enumerated() { lane.resize(width: frame.width, bands: (bands - i + count - 1) / count, ascii: ascii) }
-        let frames = frame.materials.isEmpty ? Array(repeating: frame, count: count) : materials.lanes(count, width: frame.width).prefix(count).map { shading in
+        let frames = frame.materials.isEmpty ? Array(repeating: frame, count: count) : materials.lanes(count, width: frame.width, isCoarse: frame.materials.contains { $0.step > 1 }).prefix(count).map { shading in
             var frame = frame
             frame.shading = shading
             return frame
@@ -348,7 +348,8 @@ extension RasterFrame3D {
         materials.append(RasterMaterial3D(node: ObjectIdentifier(node), slot: slot, arguments: RasterMaterials3D.arguments(shader.args), model: model, eye: view.eye,
                                           localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: -view.lighting.direction,
                                           viewport: half * 2, time: Float(scene.time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
-                                          cost: machine.cost, plain: plain, triangles: start..<triangles.count, blocks: blocks, shared: shared))
+                                          cost: machine.cost + RasterMaterials3D.perRun, plain: plain, triangles: start..<triangles.count, vertices: base..<vertices.count,
+                                          blocks: blocks, shared: shared))
     }
 
     private func blocks(_ range: Range<Int>, flat: Bool) -> (count: SIMD8<Double>, shared: Int) {
@@ -383,12 +384,28 @@ extension RasterFrame3D {
             && normal == locals[b.glyph].normal && normal == locals[c.glyph].normal
     }
 
+    private func color(at v: RasterVertex3D, _ material: RasterMaterial3D, _ machine: LoomShaderMachine) -> F4 {
+        let local = locals[v.glyph], w: Float = v.clip.w != 0 ? v.clip.w : 1
+        let screen = SIMD2<Float>(v.clip.x, -v.clip.y) / w * 0.5 + 0.5
+        let made = material.color(machine, world: v.world, normal: v.normal, base: v.color, screen: screen, local: local.point, localNormal: local.normal)
+        return F4(made.x.isFinite ? made.x : 0, made.y.isFinite ? made.y : 0, made.z.isFinite ? made.z : 0, 1)
+    }
+
     mutating func settle(_ shaders: RasterMaterials3D) {
         shaders.settle(&materials)
+        var left = RasterMaterials3D.work
         for material in materials where !material.triangles.isEmpty {
             let machine = shaders.machines[material.slot]
             if material.isPlain {
-                surfaces[Int(triangles[material.triangles.lowerBound].surface)] = material.plain
+                let surface = Int(triangles[material.triangles.lowerBound].surface), work = material.cost * Double(material.vertices.count)
+                if work <= left {
+                    left -= work
+                    material.bind(machine)
+                    for i in material.vertices { vertices[i].color = color(at: vertices[i], material, machine) }
+                    surfaces[surface].shader = RasterSurface3D.shadedAtVertices
+                } else {
+                    surfaces[surface] = material.plain
+                }
             } else if RasterMaterials3D.isFlat(machine) {
                 material.bind(machine)
                 for i in material.triangles where isFlat(triangles[i]) {

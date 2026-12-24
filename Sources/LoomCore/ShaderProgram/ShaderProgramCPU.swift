@@ -782,6 +782,10 @@ struct LoomShaderMachineBuilder {
         let n = kind.components
         let dst = try alloc(t.components)
         let integer = kind.scalar != .float
+        switch k {
+        case .exp, .exp2, .log, .log2, .sin, .cos, .tan, .asin, .acos, .atan, .sinh, .cosh, .tanh, .pow, .atan2: cost += Double(15 * n)
+        default: break
+        }
         let first = codes[0], second = codes.count > 1 ? codes[1] : nil, third = codes.count > 2 ? codes[2] : nil
         let a = at[0], b = at.count > 1 ? at[1] : 0, c = at.count > 2 ? at[2] : 0
         @inline(__always) func run(_ body: @escaping (inout LoomShaderLanes) -> Void) -> (Code?, Int) {

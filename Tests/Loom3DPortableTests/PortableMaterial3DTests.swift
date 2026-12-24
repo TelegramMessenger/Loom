@@ -313,10 +313,9 @@ final class PortableMaterial3DTests: XCTestCase {
             let row: Int = y / 4 * 4
             for x in 28 ..< 72 {
                 let column: Int = x / 4 * 4
-                guard abs(column + row - 96) > 8 else { continue }
                 XCTAssertEqual(Double(pixel(fine, x, y).x), level(x), accuracy: 1, "\(x) \(y)")
-                XCTAssertEqual(Double(pixel(coarse, x, y).x), level(x / 4 * 4), accuracy: 1, "\(x) \(y)")
-                XCTAssertEqual(Double(pixel(coarse, x, y).y), 255 - level(y / 4 * 4), accuracy: 1, "\(x) \(y)")
+                XCTAssertEqual(Double(pixel(coarse, x, y).x), level(column + 2), accuracy: 1, "\(x) \(y)")
+                XCTAssertEqual(Double(pixel(coarse, x, y).y), 255 - level(row + 2), accuracy: 1, "\(x) \(y)")
             }
         }
         let row = (0 ..< 16).map { "Mesh(geometry: \(Self.square)).scale(0.25).position([\(Double($0 % 4) - 1.5), \(Double($0 / 4) - 1.5), 0]).color(\"#FF0000\").material(.shader(\"made\"))" }.joined(separator: "\n")
@@ -344,6 +343,17 @@ final class PortableMaterial3DTests: XCTestCase {
             }
         }
         XCTAssertEqual(try whites(5, 24), 0)
+        let squares = (0 ..< 64).map { i -> String in
+            let x: Double = Double(i % 8) * 0.5 - 1.75, y: Double = Double(i / 8) * 0.5 - 1.75
+            return "Mesh(geometry: \(Self.square)).scale(0.24).position([\(x), \(y), 0]).material(.shader(\"made\"))"
+        }.joined(separator: "\n")
+        let slow = body(190).replacingOccurrences(of: "half3((surface.local.xy * 0.5 + 0.5) * sum * 2, 0)", with: "half3(0, sum * 2, surface.local.x * 0)")
+        let held = try draw(.user, Self.material(slow, squares))
+        for i in 0 ..< 64 {
+            let x: Int = i % 8 * 25 / 2 + 6, y: Int = i / 8 * 25 / 2 + 6
+            let shown = pixel(held, x, y)
+            XCTAssertEqual(SIMD3(shown.x, shown.y, shown.z), SIMD3(0, 255, 0), "\(i)")
+        }
         let lost = try whites(10, 200)
         XCTAssertGreaterThan(lost, 0)
         XCTAssertLessThan(lost, 100)

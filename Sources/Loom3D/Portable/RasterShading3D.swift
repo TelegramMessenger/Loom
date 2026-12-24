@@ -22,6 +22,7 @@ struct RasterSurface3D {
     var casts = true
     var receives = true
     var shader = -1
+    static let shadedAtVertices = -2
 
     init(material: UInt8, roughness: UInt8, metalness: UInt8, ascii: Bool = false) {
         kind = material == SceneMaterialShader.kind && !ascii ? 1 : material & 3
