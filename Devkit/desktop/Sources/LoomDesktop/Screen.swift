@@ -108,6 +108,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var traced = ""
     private var longPress: (() -> Void)?
     let tooltips: Tooltips
+    var hostTooltip: (CGPoint) -> AnyObject? = { _ in nil }
     private static var sessions: UInt32 = 0
     var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
@@ -1064,7 +1065,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let top = topHit.flatMap { !isBusy($0.element) ? $0 : nil }
         if hoverSegments(p, top: top?.element) { acted = true }
         if hoverScrub(p) { acted = true }
-        tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil }, p)
+        tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil } ?? (showsTooltip ? p.flatMap(hostTooltip) : nil), p)
         painter.hovered = top?.element
         #if os(Linux) || os(Windows)
         if scenes?.hover(p) == true { acted = true }
@@ -1142,13 +1143,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         window(e).inverse?.apply(p).applying(.init(translationX: painter.swipes.offset(e), y: 0))
     }
 
-    static var reportsLift: Bool = {
-        #if os(Windows)
-        return false
-        #else
-        return true
-        #endif
-    }()
+    static var reportsLift = true
 
     private func swipe(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         let swipes = painter.swipes, now = clock.now
@@ -2735,7 +2730,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return path.last === runtime.root && !path.contains { $0.style.hidden } && !e.isInactiveAlternative
     }
 
-    private static func nextSession() -> UInt32 {
+    static func nextSession() -> UInt32 {
         sessions = sessions == .max ? 1 : sessions + 1
         return sessions
     }
@@ -3311,6 +3306,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func publish() {
+        if parent == nil, painter.field == nil, painter.timeEntry == nil, Desktop.stage?.publishText(on: self) == true { return }
         if let entry = painter.timeEntry { return loom_host_field(entry.session, "", true, 0, 0, .max, .max, 0, 0, 0, 0) }
         if painter.field == nil, parent != nil || nested.values.contains(where: \.editing) { return }
         let e = painter.field?.element, edit = painter.field?.edit, secure = painter.field?.ownsInput == false || (e.map { Field.secret($0) || Field.takesKeys($0) } ?? false)

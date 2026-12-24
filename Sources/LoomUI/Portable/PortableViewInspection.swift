@@ -60,11 +60,6 @@ public extension LoomView {
         return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
     }
 
-    func textInputResponder(id: String) -> LoomFocusTarget? {
-        updateIfPending()
-        return element(id: id).flatMap(LoomInputLookup.input).map { LoomViewInput($0, in: self) }
-    }
-
     func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
         RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
     }
@@ -152,7 +147,6 @@ public extension LoomView {
 
     func hideFromAccessibility() { isAccessibilityHidden = true }
 
-    func scrollWheel(with event: LoomInputEvent) { _ = surface.scroll(event, at: convert(event.locationInWindow, from: nil)) }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()

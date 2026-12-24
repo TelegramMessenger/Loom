@@ -14,6 +14,8 @@ public protocol LoomViewSurface: AnyObject {
     func showInputCaptureHint()
     func releasePointerLock()
     func conceal(_ element: Element, _ hidden: Bool)
+    func press(_ element: Element, _ pressed: Bool)
+    func dragFiles(_ paths: [String]) -> Bool
     var measuresMedia: LoomNativeControlMeasure? { get set }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func snapshot(scale: CGFloat) -> LoomPixelImage?
@@ -35,6 +37,8 @@ public extension LoomViewSurface {
     func showInputCaptureHint() {}
     func releasePointerLock() {}
     func conceal(_ element: Element, _ hidden: Bool) {}
+    func press(_ element: Element, _ pressed: Bool) {}
+    func dragFiles(_ paths: [String]) -> Bool { false }
     var measuresMedia: LoomNativeControlMeasure? {
         get { nil }
         set {}
@@ -109,10 +113,10 @@ private final class LoomEmptyMeasurer: TextMeasurer {
 }
 #endif
 
-final class LoomHostTooltips {
+public final class LoomHostTooltips {
     struct Held { weak var tips: LoomHostTooltips? }
     let rects: [CGRect]
-    let text: () -> String
+    public let text: () -> String
     init(_ rects: [CGRect], _ text: @escaping () -> String) { (self.rects, self.text) = (rects, text) }
 }
 
@@ -162,6 +166,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onKeyboardFocus: ((Bool) -> Void)?
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
     public var accessibility = LoomHostAccessibility()
+    public var accessibilityHitFallback: ((CGPoint) -> Any?)?
+    public var usesAppKitAccessibility = false
+    public var pacesHostedStartsWhileScrolling = false
+    public var companions: [ObjectIdentifier: AnyObject] = [:]
+    public let contentLayer = LoomContentLayer()
+    private struct Released { weak var element: Element? }
+    private var released: [ObjectIdentifier: Released] = [:]
     public var hostAccessibilityIsElement: (() -> Bool)?
     public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?
     public var hostedAccessibilityList: LoomHostedAccessibilityList?
@@ -307,6 +318,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
+    public override func scrollWheel(with event: LoomInputEvent) {
+        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
+    }
+
     public func performPresentationUpdate(_ changes: () -> Void) {
         guard !changesPresentation else { return changes() }
         changesPresentation = true
@@ -447,8 +462,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public func hostTooltip(at point: CGPoint) -> String? {
-        tooltips.lazy.compactMap(\.tips).first { $0.rects.contains { $0.contains(point) } }.map { $0.text() }.flatMap { $0.isEmpty ? nil : $0 }
+        hostTooltips(at: point).map { $0.text() }.flatMap { $0.isEmpty ? nil : $0 }
     }
+
+    public func hostTooltips(at point: CGPoint) -> LoomHostTooltips? { tooltips.lazy.compactMap(\.tips).first { $0.rects.contains { $0.contains(point) } } }
 
     private func followScroll() {
         scrollFollower.map(removeScrollObserver)
@@ -510,17 +527,51 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             guard let self else { return }
             if let change = element.style.onChange { self.runtime.perform(action: change, on: element, arguments: [value], directInput: true) }
         })
-        if committed { mountSlots() }
+        slots?.onPlaybackEvent = { [weak self] element, event in
+            guard let self, let action = element.style.onChange else { return }
+            self.runtime.perform(action: action, on: element, arguments: [event])
+        }
+        if committed {
+            mountSlots()
+            syncNativePlayback()
+        }
+    }
+
+    func syncNativePlayback() {
+        lazy var viewport = visibleRect
+        slots?.syncPlayback { element, host, player in
+            guard playbackActive, window?.isVisible == true, host.hostView?.superview === self, !host.isHidden,
+                  player.playsInBackgroundWindow || !isInactiveForPause(element),
+                  !viewport.isEmpty, !host.frame.isEmpty else { return false }
+            guard player.clipsToScrollViewport else { return host.frame.intersects(viewport) }
+            return LoomImageVisibility.isVisible(host.frame, of: element, in: viewport) { rect(of: $0) }
+        }
     }
 
     public func nativeView(for element: Element) -> LoomHostView? { slots?.host(of: element)?.hostView }
+
+    @discardableResult
+    public func releaseNative(for element: Element) -> LoomHostView? {
+        guard let host = slots?.release(element) else { return nil }
+        released = released.filter { $0.value.element != nil }
+        released[ObjectIdentifier(element)] = Released(element: element)
+        mounted.removeAll { $0 === element }
+        return host.hostView
+    }
+
+    public func textInputResponder(id: String) -> LoomFocusTarget? {
+        updateIfPending()
+        guard let element = element(id: id) else { return nil }
+        if let target = slots?.focusTarget(of: element) { return target }
+        return LoomInputLookup.input(at: element).map { LoomViewInput($0, in: self) }
+    }
 
     private func mountSlots() {
         guard let slots else { return }
         var live: [Element] = []
         func visit(_ element: Element) {
             guard !element.style.hidden else { return }
-            if element.kind == .media, !offersHostedLayer(element) { live.append(element) }
+            if element.kind == .media, !offersHostedLayer(element), released[ObjectIdentifier(element)]?.element !== element { live.append(element) }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
         }
         visit(runtime.root)

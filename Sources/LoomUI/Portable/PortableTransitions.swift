@@ -40,4 +40,13 @@ public extension LoomParabola {
         return overlay
     }
 }
+
+public extension LoomHost {
+    func shake(beep: Bool = true) {
+        if beep { LoomModalMorph.beep() }
+        guard let layer = hostView?.layer else { return }
+        let frames = LoomKeyframes(values: ["x": [-3, 3]], duration: 0.04, repeatCount: 4, autoreverse: true, delay: 0, timing: .named("easeInOut"))
+        layer.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: 1, maximumRepeats: 4), completion: nil)
+    }
+}
 #endif

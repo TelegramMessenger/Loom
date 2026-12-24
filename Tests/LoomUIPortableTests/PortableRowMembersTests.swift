@@ -167,5 +167,25 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertEqual(ended, [true])
         XCTAssertTrue(window.root.subviews.isEmpty)
     }
+
+    func testAShakenViewComesBack() {
+        let view = LoomHostView(frame: CGRect(x: 10, y: 10, width: 20, height: 20)), window = LoomViewWindow(size: CGSize(width: 100, height: 100))
+        window.root.addSubview(view)
+        let now = LoomHostMotion.now, beep = LoomModalMorph.beep
+        defer { (LoomHostMotion.now, LoomModalMorph.beep) = (now, beep) }
+        var time = 5.0, beeps = 0
+        LoomHostMotion.now = { time }
+        LoomModalMorph.beep = { beeps += 1 }
+        view.shake()
+        view.shake(beep: false)
+        XCTAssertEqual(beeps, 1)
+        XCTAssertEqual(view.pose?()?.offset.x ?? 0, -3, accuracy: 0.01)
+        time = 5.04
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(view.pose?()?.offset.x ?? 0, 3, accuracy: 0.2)
+        time = 6
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(view.pose?()?.offset.x ?? 0, 0)
+    }
 }
 #endif

@@ -46,6 +46,7 @@ extension Screen: LoomViewSurface {
         keepsTheme = true
         images.wear(request.context.theme)
         images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
         images.hostSize = { [weak self] name in
             guard let view = self?.hostingView else { return nil }
             let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
@@ -82,6 +83,11 @@ extension Screen: LoomViewSurface {
     }
 
     func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
+    func dragFiles(_ paths: [String]) -> Bool { Desktop.dragFiles(paths, from: self) }
+    func press(_ element: Element, _ pressed: Bool) {
+        if pressed { painter.presses.begin(element, at: clock.now, reducesMotion: reducesMotion) } else if painter.presses.target === element { painter.presses.end(at: clock.now) }
+        loom_host_redraw()
+    }
 
     func snapshot(scale: CGFloat) -> LoomPixelImage? {
         guard measuresText, let root = runtime.root else { return nil }
@@ -183,6 +189,7 @@ final class DesktopStage {
             ZStack(alignment: .topLeading) {
                 if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") }
                 if view.picture != "" { Image(view.picture).tint(view.tint).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
+                if view.text != "" { Text(view.text).fontSize(view.fontSize).underline().color(view.ink).lineLimit(1).frame(height: view.textHeight).background(view.paper).margin(leading: view.textX, top: view.textY) }
                 if view.hosts { Media(view.id).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top) }
             }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(view.radius).clip().opacity(view.opacity).margin(leading: view.x, top: view.y)
         }
@@ -235,8 +242,7 @@ final class DesktopStage {
         let id: String
         let fill: LoomColor
         let document: LoomView?
-        var picture: SimpleLayer?
-        var pictureFrame: CGRect?
+        var picture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)?
         var pane: PlacedPane?
         let frame: CGRect
         let clip: CGRect
@@ -259,6 +265,8 @@ final class DesktopStage {
     private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
+    private weak var typedPane: PaintedPane?
+    private var session: UInt32 = 0
 
     init(_ window: LoomViewWindow, title: String) throws {
         self.window = window
@@ -339,11 +347,11 @@ final class DesktopStage {
         let views = placed.map { item -> Value in
             let id = item.id
             var hosts = false, pictureFrame = CGRect.zero
-            if let layer = item.picture, let image = layer.picture, let frame = item.pictureFrame {
+            if let shown = item.picture {
                 let picture = pictures[id] ?? Picture()
-                picture.show(image)
+                picture.show(shown.image)
                 drawn[id] = picture
-                pictureFrame = frame
+                pictureFrame = shown.frame
             }
             if let picture = (item.pane as? PaintedPane)?.picture {
                 painted[id] = picture
@@ -363,13 +371,14 @@ final class DesktopStage {
             }
             let ink = Ink(item.fill) ?? .clear
             func number(_ value: CGFloat) -> Value { .double(Double(value)) }
-            return .record([
+            let fields: [String: Value] = [
                 "id": .string(id), "hosts": .bool(hosts), "fill": .string(ink.a > 0 ? ink.text : ""), "opacity": .double(item.opacity), "radius": number(item.radius),
                 "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
-                "picture": .string(drawn[id] == nil && painted[id] == nil ? "" : id), "tint": item.picture?.contentsTint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
+                "picture": .string(drawn[id] == nil && painted[id] == nil ? "" : id), "tint": item.picture?.tint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
                 "pictureX": number(pictureFrame.minX), "pictureY": number(pictureFrame.minY), "pictureWidth": number(pictureFrame.width), "pictureHeight": number(pictureFrame.height),
                 "left": number(item.frame.minX - item.clip.minX), "top": number(item.frame.minY - item.clip.minY), "width": number(item.frame.width), "height": number(item.frame.height),
-            ])
+            ]
+            return .record(fields.merging(writing(over: item)) { field, _ in field })
         }
         pictures = drawn
         turn += 1
@@ -410,8 +419,16 @@ final class DesktopStage {
         guard !view.isHidden, opacity > 0 else { return }
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
+        var raisedDocument: Placed?
+        defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
-            placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, pane: view as? PlacedPane, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
+            let radius = own == frame ? radius : 0
+            if let raised = view as? LoomView, raised.contentLayer.zPosition > 0 {
+                placed.append(Placed(id: Self.id(raised.contentLayer), fill: view.shownColor, document: nil, frame: frame, clip: own, radius: radius, opacity: opacity))
+                raisedDocument = Placed(id: Self.id(view), fill: .clear, document: raised, frame: frame, clip: own, radius: radius, opacity: opacity)
+            } else {
+                placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, pane: view as? PlacedPane, frame: frame, clip: own, radius: radius, opacity: opacity))
+            }
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
@@ -455,12 +472,12 @@ final class DesktopStage {
     private func collect(_ layer: SimpleLayer, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
         let frame = scaled(layer.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
-        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.pictureFrame.map { scaled($0, scale) }
+        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: scaled($0.frame, scale), tint: $0.tint) }
         guard !layer.isHidden, opacity > 0 else { return }
         let radius = layer.cornerRadius > 0 ? layer.cornerRadius : radius, own = frame.intersection(clip)
-        let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0) } != false ? own : clip
-        if !shown.isNull, shown.width > 0, shown.height > 0, layer.picture != nil || (layer.backgroundColor?.alpha ?? 0) > 0 {
-            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, pictureFrame: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
+        let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0.frame) } != false ? own : clip
+        if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
+            placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
         }
         let inner = layer.masksToBounds ? own : clip
         guard !inner.isNull else { return }
@@ -512,6 +529,53 @@ final class DesktopStage {
         return true
     }
 
+    private func writing(over item: Placed) -> [String: Value] {
+        let typed = (item.pane as? PaintedPane).flatMap { $0 === window.focusTarget && $0.text?.isSecret == false ? $0.text : nil }
+        let caret = (typed?.caret ?? .zero).offsetBy(dx: item.frame.minX - item.clip.minX, dy: item.frame.minY - item.clip.minY)
+        return [
+            "text": .string(typed?.composed ?? ""), "fontSize": .double(typed?.fontSize ?? 13), "ink": .string(typed?.ink.text ?? ""), "paper": .string(typed?.paper.text ?? ""),
+            "textX": .double(Double(caret.minX)), "textY": .double(Double(caret.minY)), "textHeight": .double(Double(caret.height)),
+        ]
+    }
+
+    private var typing: (pane: PaintedPane, text: PaneText)? {
+        guard screen.painter.menu == nil, screen.painter.hostMenu == nil, let pane = window.focusTarget as? PaintedPane, pane.window === window, let text = pane.text else { return nil }
+        return (pane, text)
+    }
+
+    func publishText(on screen: Screen) -> Bool {
+        guard screen === self.screen, let (pane, text) = typing else {
+            typedPane = nil
+            session = 0
+            return false
+        }
+        if typedPane !== pane || session == 0 {
+            typedPane = pane
+            session = Screen.nextSession()
+        }
+        let caret = pane.convert(text.caret, to: nil), length = UInt32(text.isSecret ? 0 : text.composed.utf16.count)
+        loom_host_field(session, text.isSecret ? "" : text.composed, text.isSecret, length, length, length == 0 ? .max : 0, length == 0 ? .max : length,
+                        Float(caret.minX), Float(caret.minY), Float(caret.width), Float(caret.height))
+        return true
+    }
+
+    func caret(_ asked: UInt32) -> CGRect? {
+        guard asked != 0, asked == session, let (pane, text) = typing else { return nil }
+        return pane.convert(text.caret, to: nil)
+    }
+
+    func takesText(_ kind: UInt32, session asked: UInt32, text: String) -> Bool {
+        guard asked != 0, asked == session, let (pane, shown) = typing else { return false }
+        switch kind {
+        case 1: pane.edit(.compose(text))
+        case 2: if !shown.composed.isEmpty { pane.edit(.insert(shown.composed)) }
+        case 4: pane.edit(.paste(text))
+        case 0, 9: pane.edit(text.isEmpty ? .compose("") : .insert(text))
+        default: break
+        }
+        return true
+    }
+
     func scrollsPane(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
         guard !scrolling, let pane = pane(at: p) else { return false }
         pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
@@ -555,6 +619,9 @@ final class DesktopStage {
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) -> Bool { false }
+    func publishText(on _: Screen) -> Bool { false }
+    func caret(_: UInt32) -> CGRect? { nil }
+    func takesText(_: UInt32, session _: UInt32, text _: String) -> Bool { false }
     func scrollsPane(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) -> Bool { false }
     func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
     func endScroll(_: LoomEventPhase) -> Bool { false }

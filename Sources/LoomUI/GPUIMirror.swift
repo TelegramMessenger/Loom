@@ -15,11 +15,13 @@ protocol GPUIMirrorHook: AnyObject {
     func paint(_ node: GPUIMirrorNode, in mirror: GPUIMirror) -> GPUIMirrorPainted
     func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)?
     func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer?
+    func advance(_ shown: CALayer, delay: Double, in mirror: GPUIMirror) -> Bool
 }
 
 extension GPUIMirrorHook {
     func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? { nil }
     func shown(_ layer: CALayer, delay: Double, in mirror: GPUIMirror) -> CALayer? { nil }
+    func advance(_ shown: CALayer, delay: Double, in mirror: GPUIMirror) -> Bool { false }
 }
 
 extension GPUIMirrorSpace: GPUIDrawnSpace {}
@@ -425,6 +427,10 @@ final class GPUIMirror {
         resources.edit.open()
         if delay != 0 || layer is CAShapeLayer, let delayed = hook?.shown(layer, delay: delay, in: self) { return delayed }
         return layer.presentation() ?? layer
+    }
+
+    func advance(_ shown: CALayer, delay: Double) -> Bool {
+        hook?.advance(shown, delay: delay, in: self) ?? false
     }
 
     func color(_ color: CGColor?) -> UInt32 { colors.color(color) }

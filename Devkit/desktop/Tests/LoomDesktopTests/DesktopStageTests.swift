@@ -136,7 +136,10 @@ final class DesktopStageTests: XCTestCase {
     private final class Sheet: LoomHostView, PaintedPane {
         var picture: UInt32?
         let cursor: UInt32 = 2
+        var text: PaneText?
+        var edits: [PaneEdit] = []
         var log: [String] = []
+        func edit(_ change: PaneEdit) { edits.append(change) }
         func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
         func unplace() {}
         func takeFocus(step: Int32) { log.append("take \(step)") }
@@ -169,6 +172,56 @@ final class DesktopStageTests: XCTestCase {
         scroll(80, 30, 0, -40, false)
         XCTAssertEqual(sheet.log, ["mouse 3 70,10", "blur"])
         XCTAssertNil(window.focusTarget)
+    }
+
+    func testAPaneTakesComposedTextAtItsCaret() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = Sheet(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
+        window.root.addSubview(sheet)
+        let stage = try DesktopStage(window, title: "Typing")
+        stage.show()
+        sheet.picture = loom_image_create()
+        defer { sheet.picture.map(loom_image_close) }
+        func show(_ composed: String, isSecret: Bool = false) {
+            sheet.text = PaneText(caret: CGRect(x: 5, y: 10, width: 1, height: 16), fontSize: 14, ink: Ink(0, 0, 0, 1), paper: Ink(1, 1, 1, 1), isSecret: isSecret, composed: composed)
+            stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+            stage.screen.frame(CGSize(width: 200, height: 100), scale: 1, time: 0)
+        }
+        func texts() -> [String] { (stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap { $0.fields?["text"]?.asString }.filter { !$0.isEmpty } }
+        show("")
+        XCTAssertFalse(stage.publishText(on: stage.screen))
+        window.makeFirstResponder(sheet)
+        XCTAssertTrue(stage.publishText(on: stage.screen))
+        let session = Screen.nextSession() - 1
+        XCTAssertEqual(stage.caret(session), CGRect(x: 15, y: 30, width: 1, height: 16))
+        XCTAssertNil(stage.caret(session + 1))
+        XCTAssertFalse(stage.takesText(0, session: session + 1, text: "a"))
+        XCTAssertTrue(stage.takesText(1, session: session, text: "に"))
+        show("に")
+        XCTAssertEqual(texts(), ["に"])
+        for (kind, text) in [(0, "日本"), (2, ""), (0, ""), (4, "copied")] as [(UInt32, String)] { XCTAssertTrue(stage.takesText(kind, session: session, text: text)) }
+        XCTAssertEqual(sheet.edits, [.compose("に"), .insert("日本"), .insert("に"), .compose(""), .paste("copied")])
+        show("p", isSecret: true)
+        XCTAssertEqual(texts(), [])
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(stage.publishText(on: stage.screen))
+        XCTAssertNil(stage.caret(session))
+    }
+
+    func testAListCoversItsFieldWithTheCheckedRow() throws {
+        let stage = try DesktopStage(LoomViewWindow(size: CGSize(width: 300, height: 200)), title: "List")
+        stage.show()
+        stage.arrange(in: CGSize(width: 300, height: 200), scale: 1, time: 0)
+        let area = CGRect(x: 40, y: 90, width: 180, height: 20)
+        let rows = ["One", "Two", "Three"].enumerated().map { Value.record(["id": .int($0), "title": .string($1), "checked": .bool($0 == 1)]) }
+        var picked: [Value?] = []
+        XCTAssertTrue(stage.screen.showMenu(rows, covering: area) { picked.append($0) })
+        let level = try XCTUnwrap(stage.screen.hostMenu?.levels.first)
+        XCTAssertEqual(level.frame(of: 1).midY, area.midY)
+        XCTAssertEqual(level.selected, 1)
+        XCTAssertEqual(level.frame.minX, area.minX)
+        XCTAssertEqual(level.frame.width, area.width)
+        stage.screen.hostMenu?.finish(nil)
+        XCTAssertEqual(picked, [nil])
     }
 
     private static let bar = """
@@ -454,6 +507,47 @@ final class DesktopStageTests: XCTestCase {
         child.isHidden = true
         draw()
         XCTAssertTrue(shown("picture").isEmpty)
+    }
+
+    func testAPictureMaskIsDrawnInTheFillOfItsLayer() throws {
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), mask = SimpleLayer(frame: CGRect(x: 10, y: 10, width: 20, height: 20))
+        layer.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        layer.mask = mask
+        mask.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
+        try show(LoomLayerView(layer))
+        let drawn = try XCTUnwrap(shown("picture").first)
+        XCTAssertEqual(drawn["fill"], .string(""))
+        XCTAssertNotEqual(drawn["tint"], .null)
+        XCTAssertEqual(drawn["pictureX"], .double(10))
+        XCTAssertEqual(drawn["pictureWidth"], .double(20))
+    }
+
+    func testADocumentWithARaisedContentLayerIsDrawnOverItsSubviews() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        layer.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 128, count: 16))
+        view.addSubview(LoomLayerView(layer))
+        try show(view)
+        func order() -> [Bool] { shown("id").filter { $0["hosts"] == .bool(true) || $0["picture"] != .string("") }.map { $0["hosts"] == .bool(true) } }
+        XCTAssertEqual(order(), [true, false])
+        view.contentLayer.zPosition = 1
+        draw()
+        XCTAssertEqual(order(), [false, true])
+    }
+
+    func testAHostGivesItsViewTooltipsWhileItKeepsThem() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        try show(view)
+        let surface = try XCTUnwrap(view.surface as? Screen)
+        var tooltip: AnyObject? = view.hostTooltips([CGRect(x: 10, y: 10, width: 20, height: 20)]) { "Yesterday" }
+        XCTAssertTrue(surface.hostTooltip(CGPoint(x: 15, y: 15)) === tooltip)
+        XCTAssertNil(surface.hostTooltip(CGPoint(x: 45, y: 15)))
+        surface.tooltips.aim(at: tooltip, CGPoint(x: 15, y: 15))
+        XCTAssertNil(surface.tooltip)
+        surface.clock.advance(to: surface.clock.now + Tooltips.delay + 0.1)
+        XCTAssertEqual(surface.tooltip?.text, "Yesterday")
+        tooltip = nil
+        XCTAssertNil(surface.tooltip)
+        XCTAssertNil(surface.hostTooltip(CGPoint(x: 15, y: 15)))
     }
 
     private final class Pictures: LoomImageSource {
