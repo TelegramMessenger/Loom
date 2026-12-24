@@ -49,12 +49,14 @@ public final class SceneDriver3D {
     private(set) var physics: ScenePhysics?
     private weak var container: Element?
     private var spec = Value.null
-    private var camera = SceneCamera3D()
+    private(set) var camera = SceneCamera3D()
     private var view = SceneView3D()
     private var gust: Float = 1
     private var contactShadows = true
-    private var paused = false
+    private(set) var paused = false
+    private(set) var looked: (eye: F3, target: F3)?
     private var ticking = true
+    private var tickFps: Double = 0
     private var size = CGSize.zero
     private var looksAt: F3?
     private var settled = true
@@ -62,6 +64,7 @@ public final class SceneDriver3D {
     private var lastTick = 0.0
     private var unseen = 0.0
     private var needsUpdate = true
+    private var commandsPending = false
     public private(set) var needsDraw = true
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
@@ -119,7 +122,7 @@ public final class SceneDriver3D {
     public static func materials(in document: Document) -> [String: LoomShaderProgram] {
         var out: [String: LoomShaderProgram] = [:]
         for info in LoomShaderCode.shaders(in: document.meta) {
-            if let program = LoomShaderCode.program(info), program.kind == .material { out[info.name] = program }
+            if let program = LoomShaderCode.program(info), [.material, .instance, .place].contains(program.kind) { out[info.name] = program }
         }
         return out
     }
@@ -175,7 +178,10 @@ public final class SceneDriver3D {
         }
         var changed = element.style.scene3d != spec
         if changed { configure(element.style.scene3d) }
-        if scene.sync(element) { (needsUpdate, needsDraw, changed) = (true, true, true) }
+        if scene.sync(element) {
+            (needsUpdate, needsDraw, changed) = (true, true, true)
+            scene.dropEventsOfReplacedModels()
+        }
         if scene.hasPendingModels, scene.refreshPendingModels() { (needsUpdate, needsDraw, changed) = (true, true, true) }
         syncPhysics()
         if scene.batchesDirty { scene.rebuildBatches() }
@@ -220,6 +226,7 @@ public final class SceneDriver3D {
         paused = fields?["paused"]?.isTruthy ?? false
         let ticked = ticking
         ticking = fields?["ticks"]?.isTruthy ?? true
+        tickFps = ScenePluginPolicy.tickFps(fields?["tickFps"])
         if ticking, !ticked { lastTick = scene.time }
         hoverPaused = fields?["hoverPaused"]?.isTruthy ?? false
         needsDraw = true
@@ -287,13 +294,16 @@ public final class SceneDriver3D {
     }
 
     private func updateWorld() {
-        guard needsUpdate else { return }
+        guard needsUpdate || commandsPending else { return }
+        stirred = stirred || scene.swaying
         scene.update()
         needsUpdate = false
+        commandsPending = false
     }
 
     private func worldQuery(_ name: String, _ args: [Value]) -> Value {
         var projection = view.viewProj
+        if name == "g3d.jointPosition" && needsUpdate || commandsPending && !wantsClock { updateWorld() }
         if name == "g3d.pick", needsDraw {
             updateWorld()
             projection = cameraProjection(after: unseen, drawing: false)
@@ -306,10 +316,14 @@ public final class SceneDriver3D {
         if name == "g3d.sculpt" {
             updateWorld()
             guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return false }
+        } else if let command = ModelCommand3D(rawValue: name) {
+            if needsUpdate { updateWorld() }
+            guard command.apply(args, in: scene) else { return false }
+            commandsPending = true
         } else {
             guard let effect = physics?.applyBodyCommand(name, args, in: scene, gravity: &gravity) else { return false }
             physicsAwake = effect.awake
-            needsUpdate = true
+            commandsPending = true
         }
         needsDraw = true
         return true
@@ -330,14 +344,15 @@ public final class SceneDriver3D {
         scene.update(dt: Float(step))
         if let physics, physics.staticTweens > 0 { physics.placeStaticTweens() }
         needsUpdate = false
+        commandsPending = false
         needsDraw = needsDraw || isLively
         defer {
             scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
             physicsEvents()
         }
         guard primary, ticking, let tick else { return }
-        let rate = scene.limits.ticksPerSecond, passed = scene.time - lastTick
-        guard rate <= 0 || passed >= 1 / rate * 0.999 else { return }
+        let passed = scene.time - lastTick
+        guard passed >= ScenePluginPolicy.tickInterval(limit: scene.limits.ticksPerSecond, tickFps: tickFps) else { return }
         lastTick = scene.time
         tick((min(passed, 0.25) * 10_000).rounded() / 10_000)
     }
@@ -397,7 +412,7 @@ public final class SceneDriver3D {
                             width: width, height: height, scale: scale, mask: glyphMask) else { return false }
             asciiPass = pass
         } else {
-            guard raster.draw(scene, view, width: width, height: height, sprites: sprites) else { return false }
+            guard raster.draw(scene, view, width: width, height: height, sprites: sprites, points: SIMD2(Float(size.width), Float(size.height))) else { return false }
         }
         needsDraw = false
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
@@ -430,6 +445,7 @@ public final class SceneDriver3D {
             ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: projection, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
             : nil
         view.eye = position
+        looked = (position, target)
         view.right = F3(turn.columns.0.x, turn.columns.1.x, turn.columns.2.x)
         view.up = F3(turn.columns.0.y, turn.columns.1.y, turn.columns.2.y)
         scene.viewPlanes = M3D.frustumPlanes(projection)

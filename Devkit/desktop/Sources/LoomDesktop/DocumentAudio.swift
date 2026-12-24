@@ -1,14 +1,19 @@
 #if os(Linux) || os(Windows)
 import CLoomHost
 import Foundation
+import Loom2D
+import Loom3D
 import LoomAudio
 import LoomCore
 import LoomUI
 
 extension Screen: LoomAudioHost {
     var bounds: CGRect { CGRect(origin: .zero, size: size) }
-    var sounds: LoomAudioAssetSource? { nil }
-    var spatialAudioSources: [LoomSpatialAudioSource] { [] }
+    var sounds: LoomAudioAssetSource? { hostingView?.sounds }
+    var spatialAudioSources: [LoomSpatialAudioSource] {
+        let sources: [LoomSpatialAudioSource?] = [physicsSimulation, scenes?.first]
+        return sources.compactMap { $0 }
+    }
     var audioPlugin: LoomAudioPlugin? { sound }
 
     var loomIsVisible: Bool {

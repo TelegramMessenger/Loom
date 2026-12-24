@@ -48,7 +48,7 @@ public struct LoomCommandLine {
           \(command) docs [topic|Name|search text|id]  embedded documentation: start, state, lists, overlays, testing, …; one view or modifier; a ranked search in English; one section by id
           \(command) tools                        the agent tools as JSON schemas
           \(command) tool <name> ['<json args>']  runs one agent tool, prints JSON (e.g. \(command) tool loom_render '{"id":"\(host.profile.tooling.exampleScreenID)"}')
-          \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling] [--out dir]
+          \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling,zstandard] [--out dir]
                                              fuzzes in child processes; saves the input of every crash or hang, exits 1 on any
         options for docs/tool: --repo <checkout root> --overrides <dir> --out <render dir>
 
@@ -65,8 +65,7 @@ public struct LoomCommandLine {
         lazy var bundledScreens = root.map { LoomDirectoryHost.repositoryScreens(root: $0) } ?? [:]
         let overrides = option("--overrides").map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(host.overridesFolderName)
         let out = option("--out").map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-renders")
-        let themeDirs = [overrides.appendingPathComponent("theme")] + (root.flatMap { root in host.profile.tooling.themeDirectory.map { [root.appendingPathComponent($0)] } } ?? [])
-        let themeDir = themeDirs.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("themes.json").path) }
+        let themeDir = LoomDirectoryHost.themeDirectory(overrides: overrides, root: root, tooling: host.profile.tooling)
         let exported = themeDir.map { LoomTheme.importThemes(from: $0) } ?? []
         var themes: [(name: String, theme: LoomTheme)] = exported.isEmpty ? [("Light", .light), ("Dark", .dark)] : exported
         if let bytes = host.profile.iconTable, let icons = try? LoomIconSet(bytes: Array(bytes)) {
@@ -82,7 +81,7 @@ public struct LoomCommandLine {
             overrides: overrides,
             renderDirectory: out,
             prelude: host.profile.prelude,
-            vocabulary: .init(colors: first.colors.keys.sorted(), fonts: first.fontSizes.keys.sorted(), images: themeDir.map { LoomTheme.exportedImageNames(in: $0) } ?? []),
+            vocabulary: LoomDirectoryHost.vocabulary(first, themeDirectory: themeDir),
             context: { context },
             themes: { themes },
             strings: { strings }
@@ -148,13 +147,7 @@ public struct LoomCommandLine {
             }
             exit(result["ok"] as? Bool == true ? 0 : 1)
         case "tools":
-            let specs: [[String: Any]] = LoomAgentTools.specs.map { spec in
-                var properties: [String: Any] = [:]
-                for p in spec.parameters { properties[p.name] = ["type": p.type, "description": p.description] }
-                return ["name": spec.name, "description": spec.description, "input_schema": ["type": "object", "properties": properties, "required": spec.required]]
-            }
-            let data = try! JSONSerialization.data(withJSONObject: specs, options: [.prettyPrinted, .sortedKeys])
-            print(String(decoding: data, as: UTF8.self))
+            print(LoomAgentTools.schemas)
             exit(0)
         case "tool":
             guard args.count >= 3 else {
