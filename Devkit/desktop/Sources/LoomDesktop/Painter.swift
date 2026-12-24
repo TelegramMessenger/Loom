@@ -110,6 +110,8 @@ final class Painter {
     var ripples = Ripples()
     var shakes = Shakes()
     let rowMoves = RowMoves()
+    private weak var followed: LoomLayoutSession?
+    private var exactFrames: Set<String> = []
     weak var carriedRow: Element?
     var field: Field?
     var selection: TextSelection?
@@ -264,6 +266,7 @@ final class Painter {
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
+        exactFrames = followed?.hostRules.fractionalFrameIDs ?? []
         turn &+= 1
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
@@ -272,7 +275,7 @@ final class Painter {
             again(1.0 / 60)
         }
         prepareExternalGlassPresses(in: root)
-        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
+        skipsContainers = reusesChildren && !usesBlend && !pinsHeaders && transitions.isEmpty && rowMoves.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
         startRows()
         fireTimerEvents.removeAll(keepingCapacity: true)
@@ -362,7 +365,7 @@ final class Painter {
     }
 
     func shownChildren(_ e: Element, backwards: Bool = false, cutting: Bool = false) -> ShownChildren {
-        let isSorted = e.isPager || stacks && e.raisesChildren
+        let isSorted = e.isPager || stacks && e.raisesChildren || rowMoves.hasLifts
         return ShownChildren(painter: self, parent: e, children: isSorted ? ordered(e) : e.children, isSorted: isSorted, backwards: backwards, cutting: cutting)
     }
 
@@ -414,7 +417,9 @@ final class Painter {
     func ordered(_ e: Element) -> [Element] {
         var children: [Element] = []
         if e.isPager { children = e.layoutChildren.filter { e.pageAttached($0) && !look($0).skipped } } else { gather(e, into: &children) }
-        return Element.stackedByDepth(children)
+        let stacked = Element.stackedByDepth(children)
+        guard rowMoves.hasLifts else { return stacked }
+        return stacked.filter { !rowMoves.isLifted($0) } + stacked.filter(rowMoves.isLifted)
     }
 
     func below(_ target: Element?, _ e: Element) -> Bool {
@@ -498,6 +503,10 @@ final class Painter {
             return
         }
         let canvas = viewed(e, canvas)
+        if !rowMoves.isEmpty, rowMoves.isFading(under: e) {
+            rowMoves.paint(on: canvas, at: time, under: e)
+            again(1.0 / 60)
+        }
         chains(in: e, canvas)
         defer { confetti?(e, canvas) }
         if isCalm, !usesBlend, showsPlainly(e) {
@@ -574,6 +583,8 @@ final class Painter {
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
         if drawsGone, animations.isTaken(e) { return }
+        var canvas = canvas
+        if canvas.isExact || !exactFrames.isEmpty { canvas.isExact = exactFrames.contains(e.style.id) }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
         guard takesRows, isRow(e), canvas.t.isEven else { return drawAfresh(e, look, canvas, visible, raised: raised) }
@@ -1082,13 +1093,24 @@ final class Painter {
     }
 
     func follow(_ session: LoomLayoutSession) {
+        followed = session
+        animations.holdsStill = { [weak session] in session?.holdsRowContent($0) == true }
         session.runtime.willChange = { [weak self] in self?.record($0) }
         session.onAnimatedUpdate = { [weak self] update in
             guard let self else { return }
             for place in update.places where wasShown(place.element) { animations.leave(place.element, place.element.layerFrame(in: place.frame)) }
             for scroll in update.scrolls { animations.shift(scroll.element, carried: scroll.carried, slid: scroll.slid) }
             animations.lend(update.curve, onlyMoves: update.onlyMoves)
+            moveRows(update)
         }
+    }
+
+    private func moveRows(_ update: LoomAnimatedUpdate) {
+        let duration = update.curve.delay + update.curve.duration
+        if !update.lifted.isEmpty, moveBackdrop != nil { rowMoves.lift(update.lifted, duration: duration) }
+        guard !update.fades.isEmpty, reorder == nil else { return }
+        for row in update.fades.flatMap({ [$0.row, $0.arrives].compactMap { $0 } }) { animations.forget(row) }
+        rowMoves.fade(update.fades, along: update.curve)
     }
 
     private func wasShown(_ e: Element) -> Bool {
@@ -1191,7 +1213,12 @@ final class Painter {
         #endif
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
-        let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
+        var ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
+        if let under = liftedBackdrop(e), (ink?.a ?? 0) < 1 {
+            c.fill(bounds, radii, under)
+            ink = nil
+            again(1.0 / 60)
+        }
         let backdrop = e.kind == .segments ? e.glassBackdrop : s.desktopBackdrop, isFlat = look == nil && !(e.kind == .segments && glassSegments(e) != nil), baked = isFlat && GlassLook.isBaked(backdrop)
         if baked {
             if let ink, !hasStencil { c.fill(bounds, radii, ink) }
@@ -1225,6 +1252,10 @@ final class Painter {
             edge.paint(c, bounds, radii, line)
         }
     }
+
+    private var moveBackdrop: Ink? { palette.ink(followed?.hostRules.moveBackdrop.map(ColorRef.token)) }
+
+    private func liftedBackdrop(_ e: Element) -> Ink? { rowMoves.isLifted(e) && animations.slides(e) ? moveBackdrop : nil }
 
     static func borderIntervals(_ pattern: [Double]) -> [Double]? {
         guard pattern.contains(0) else { return pattern }

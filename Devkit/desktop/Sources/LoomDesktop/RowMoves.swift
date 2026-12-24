@@ -20,13 +20,56 @@ final class RowMoves {
         let frame: CGRect
         let start: Double
         let duration: Double
+        var host: ElementLink?
+        var curve: LoomCurve?
+
+        func opacity(at time: Double) -> Double {
+            let passed = max(0, time - start)
+            return 1 - min(1, max(0, curve?.progress(at: passed) ?? RowMoves.fade.value(at: passed / duration)))
+        }
+    }
+
+    private struct Lift {
+        let link: ElementLink
+        let until: Double
     }
 
     private var moves: [ObjectIdentifier: Move] = [:]
     private var ghosts: [AnyHashable: Ghost] = [:]
-    private static let fade = LoomTimingCurve(.named("easeOut"))
+    private var lifts: [ObjectIdentifier: Lift] = [:]
+    private var queued: [(Double) -> Void] = []
+    var pictures: [ObjectIdentifier: FlightPicture] = [:]
+    fileprivate static let fade = LoomTimingCurve(.named("easeOut"))
 
-    var isEmpty: Bool { moves.isEmpty && ghosts.isEmpty }
+    var isEmpty: Bool { moves.isEmpty && ghosts.isEmpty && lifts.isEmpty && queued.isEmpty }
+    var hasLifts: Bool { !lifts.isEmpty }
+    func isLifted(_ e: Element) -> Bool { !lifts.isEmpty && lifts[ObjectIdentifier(e)]?.link.element === e }
+    func isFading(under host: Element) -> Bool { ghosts.values.contains { $0.host?.element === host } }
+
+    func fade(_ fades: [LoomListFade], along curve: LoomCurve) {
+        let taken = pictures
+        pictures = [:]
+        queued.append { [unowned self] time in
+            for fade in fades {
+                if let row = fade.row, let frame = fade.departs, let picture = taken[ObjectIdentifier(row)] {
+                    ghosts[ObjectIdentifier(row)] = Ghost(picture: picture, frame: frame, start: time, duration: curve.delay + curve.duration, host: fade.host.link, curve: curve)
+                }
+                if let row = fade.arrives { add(row, offset: 0, fades: true, height: nil, duration: curve.duration, curve: "easeOut", at: time) }
+            }
+        }
+    }
+
+    func lift(_ rows: [Element], duration: Double) {
+        var targets: [Element] = []
+        func take(_ e: Element) {
+            if e.kind.isTransparent { e.children.forEach(take) } else { targets.append(e) }
+        }
+        rows.forEach(take)
+        guard !targets.isEmpty else { return }
+        queued.append { [unowned self] time in
+            for e in targets { lifts[ObjectIdentifier(e)] = Lift(link: e.link, until: time + duration) }
+        }
+    }
 
     func add(_ e: Element, offset: CGFloat, fades: Bool, height: CGFloat?, duration: Double, curve: String, at time: Double) {
         moves[ObjectIdentifier(e)] = Move(link: e.link, start: time, duration: duration, curve: LoomTimingCurve(.named(curve)), offset: offset, fades: fades, height: height)
@@ -40,8 +83,12 @@ final class RowMoves {
 
     func removeSettled(at time: Double) {
         guard !isEmpty else { return }
+        let starting = queued
+        queued = []
+        starting.forEach { $0(time) }
         moves = moves.filter { !$0.value.isOver(at: time) }
         ghosts = ghosts.filter { time - $0.value.start < $0.value.duration }
+        lifts = lifts.filter { $0.value.link.element != nil && time < $0.value.until }
     }
 
     func pose(of e: Element, at time: Double) -> (shift: CGFloat, opacity: Double, height: CGFloat?)? {
@@ -50,9 +97,9 @@ final class RowMoves {
         return (move.offset * left, move.fades ? Self.fade.value(at: passed) : 1, move.height.map { e.frame.height + ($0 - e.frame.height) * left })
     }
 
-    func paint(on canvas: Canvas, at time: Double) {
-        for ghost in ghosts.values {
-            _ = canvas.opaque(canvas.alpha * (1 - Self.fade.value(at: max(0, time - ghost.start) / ghost.duration))).image(ghost.picture.id, ghost.frame, picture: ghost.frame, Radii(), time: 0, tint: nil)
+    func paint(on canvas: Canvas, at time: Double, under host: Element? = nil) {
+        for ghost in ghosts.values where ghost.host == nil ? host == nil : ghost.host?.element === host {
+            _ = canvas.opaque(canvas.alpha * ghost.opacity(at: time)).image(ghost.picture.id, ghost.frame, picture: ghost.frame, Radii(), time: 0, tint: nil)
         }
     }
 }
@@ -83,6 +130,10 @@ extension Screen {
         guard abs(offset) > 0.25 || fades || height != nil else { return }
         painter.rowMoves.add(row, offset: offset, fades: fades, height: height, duration: duration, curve: curve, at: clock.now)
         loom_host_redraw()
+    }
+
+    func pictureMovingRows(_ rows: [Element]) {
+        painter.rowMoves.pictures = Dictionary(uniqueKeysWithValues: rows.compactMap { row in FlightPicture.taken(of: row, in: self).map { (ObjectIdentifier(row), $0) } })
     }
 
     func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }
