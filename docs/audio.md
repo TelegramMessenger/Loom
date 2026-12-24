@@ -106,7 +106,7 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 - One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC and MP3 samples past ±4 are cut there.
 - An MP3 begins with an ID3v2 tag or a frame, zero bytes before it are skipped. One valid frame at the start is enough, so other data that begins with the same bytes can give a short noise. Layers I and II are refused, with `badMagic` or, behind an ID3 tag, with `badFormat`. ID3 and APE tags are skipped, checksums are not compared.
 - Damage does not refuse an MP3: bytes between frames are skipped, the part of a frame that needs data from before a gap or before the start is silent, and a damaged frame plays what its bits say. A file cut out of a longer one therefore starts with silence. When mono and stereo frames follow each other, the mono ones play on both sides.
-- AIFF: a rate that isn't a whole number, such as the 22254.5 Hz of old Mac sounds, is rounded. If the file ends early, the whole frames that are there are kept. Refused with `badFormat`: IMA 4:1, MACE, QDesign and other compressed types.
+- AIFF: a rate that isn't a whole number, such as the 22254.5 Hz of old Mac sounds, is rounded. If the file ends early, the whole frames that are there are kept, and a damaged chunk behind the sound is ignored. Refused with `badFormat`: IMA 4:1, MACE, QDesign and other compressed types.
 
 Decoding stops at the end that the container names. The limits also apply to the silence before the sound, so at most twice the allowed length is decoded and only the sound is kept. This is still a parser of foreign bytes: decode the files of plugins in the sandbox, as below.
 

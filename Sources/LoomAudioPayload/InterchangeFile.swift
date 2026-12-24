@@ -23,18 +23,17 @@ struct InterchangeFile {
         var comm: Range<Int>?
         var ssnd: Range<Int>?
         while offset < bytes.count {
-            guard bytes.count - offset >= 8 else { throw LoomAudioPayloadError.truncated }
+            guard bytes.count - offset >= 8 else {
+                if comm != nil, ssnd != nil { break }
+                throw LoomAudioPayloadError.truncated
+            }
             let id = Self.word(bytes, offset)
             let size = Self.word(bytes, offset + 4)
             offset += 8
             let remaining = bytes.count - offset
-            let length: Int
-            if id == 0x5353_4e44 {
-                length = UInt64(size) <= UInt64(remaining) ? Int(size) : remaining
-            } else {
-                guard UInt64(size) <= UInt64(remaining) else { throw LoomAudioPayloadError.truncated }
-                length = Int(size)
-            }
+            let isWhole = UInt64(size) <= UInt64(remaining)
+            guard isWhole || id == 0x5353_4e44 || comm != nil && ssnd != nil else { throw LoomAudioPayloadError.truncated }
+            let length = isWhole ? Int(size) : remaining
             let body = offset..<(offset + length)
             if id == 0x434f_4d4d {
                 guard comm == nil else { throw LoomAudioPayloadError.badFormat }

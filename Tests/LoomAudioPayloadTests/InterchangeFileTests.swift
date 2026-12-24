@@ -434,8 +434,9 @@ final class InterchangeFileTests: XCTestCase {
         reject(soundFile(frames: 2, bits: 16, data: [0]), .truncated)
         reject(form([comm, chunk("NOPE", [1, 2, 3, 4], size: 100), ssnd]), .truncated)
         for tail in 1...7 {
-            reject(form([comm, ssnd]) + Data(repeating: 0, count: tail), .truncated)
+            reject(form([ssnd]) + Data(repeating: 0, count: tail), .truncated)
         }
+        reject(form([ssnd, chunk("COMM", commBody(frames: 2, bits: 16), size: 100)]), .truncated)
         reject(form([chunk("NAME", [1, 2, 3], pad: false) + comm + ssnd]), .truncated)
         reject(form([comm, chunk("COMM", commBody(frames: 2, bits: 16), size: 18) + Array("junk".utf8) + ssnd]), .badFormat)
     }
@@ -487,6 +488,16 @@ final class InterchangeFileTests: XCTestCase {
         changed = exact
         changed.maxPayloadBytes = Int.max
         XCTAssertEqual(try decode(input, limits: changed).samples.count, 8)
+    }
+
+    func testAFileThatEndsAfterItsSoundKeepsTheSound() throws {
+        let comm = chunk("COMM", commBody(frames: 2, bits: 16)), ssnd = chunk("SSND", ssndBody(data: [0x40, 0x00, 0xc0, 0x00]))
+        for file in [form([comm, ssnd]), form([ssnd, comm])] {
+            for tail in 0...7 { XCTAssertEqual(try decode(file + Data(repeating: 0, count: tail)).samples, [0.5, -0.5]) }
+            for size in [5, 256, 0xffff_ffff] {
+                XCTAssertEqual(try decode(file + Data(chunk("ID3 ", [1, 2, 3, 4], size: size))).samples, [0.5, -0.5])
+            }
+        }
     }
 
     func testEveryCutOfASmallFileIsSafe() throws {
