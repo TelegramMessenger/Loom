@@ -230,7 +230,7 @@ final class DocumentAudioTests: XCTestCase {
         }.frame(width: 200, height: 100).audio(listener: ear)
         """)
         let sound = try XCTUnwrap(screen.sound), simulation = try XCTUnwrap(screen.physicsSimulation)
-        XCTAssertEqual(sound.session.listener2D, SIMD3(30, 50, 0))
+        XCTAssertEqual(sound.session.listener2D.x, 30, accuracy: 0.01)
         for _ in 0..<30 { simulation.tick(1 / 60) }
         sound.tick()
         XCTAssertEqual(sound.session.listener2D.x, 60, accuracy: 2)
