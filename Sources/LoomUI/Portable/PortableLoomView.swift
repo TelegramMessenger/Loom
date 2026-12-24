@@ -212,6 +212,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public static var releasePointerLocks: () -> Void = {}
     private static var waiting: [Waiting] = []
 
+    private var contextEnvironment: ContextEnvironment
     public private(set) var surface: LoomViewSurface
     public var trust: LoomTrust
     public private(set) var context: LoomUIContext
@@ -347,7 +348,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         self.hostTextRegistry = hostTextRegistry
         self.media = media
         hostedLayers = layers
-        surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
+        contextEnvironment = ContextEnvironment(context)
+        surface = Self.surface(environment: contextEnvironment, for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
         attachPlugins()
@@ -371,8 +373,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     deinit { runtime.stopSources() }
 
-    private static func surface(for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust) -> LoomViewSurface {
-        let request = LoomViewSurfaceRequest(document: document, context: context, state: state, trust: trust, environment: context.makeEnvironment())
+    private static func surface(environment: ContextEnvironment, for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust) -> LoomViewSurface {
+        let request = LoomViewSurfaceRequest(document: document, context: context, state: state, trust: trust, environment: environment)
         return makeSurface.flatMap { $0(request) } ?? LoomPlainSurface(request)
     }
 
@@ -529,7 +531,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let previous = theme
         self.context = context
         guard next != runtime.document else {
-            (runtime.environment as? ContextEnvironment)?.theme = context.theme
+            contextEnvironment.refresh(context)
+            runtime.refreshEnvironment()
+            runtime.invalidateAllLayout()
             applyTheme(previous: previous)
             return
         }
@@ -543,7 +547,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         #if os(Linux) || os(Windows)
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         #endif
-        surface = Self.surface(for: next, context: context, state: state, trust: trust)
+        contextEnvironment = ContextEnvironment(context)
+        surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust)
         surface.report(to: self)
         for (name, text) in secretTexts { surface.setSecretText(text, for: name) }
         retired.replacement = runtime
