@@ -79,7 +79,7 @@ final class SortKeysTests: XCTestCase {
     }
 
     func testListsThatTakeTheQuickWayHaveTodaysOrder() throws {
-        let names = ["Zoe", "Анна", "«Анна»", "Борис — друг", "ёлка", "Ёлка", "漢字", "你好", "Иван 🎉", "Ольга ❤\u{fe0f}".replacingOccurrences(of: "❤", with: "🎈"), "", "é", "Анна\u{a0}Б"].map(Value.string)
+        let names = ["Zoe", "Анна", "«Анна»", "Борис — друг", "ёлка", "Ёлка", "漢字", "你好", "Иван 🎉", "Ольга ❤\u{fe0f}", "⭐ Анна", "✅ Борис", "Қазақстан", "Việt Nam", "𝓐𝓷𝓷𝓪", "", "é", "Анна\u{a0}Б"].map(Value.string)
         let numbers: [Value] = [.int(3), .double(0.5), .double(-0.0), .int(0), .double(0), .double(.infinity), .double(-1e300), .int(-(1 << 53)), .double(3)]
         var dice = Dice(state: 23)
         for round in 0 ..< 600 {
@@ -95,6 +95,23 @@ final class SortKeysTests: XCTestCase {
             XCTAssertEqual(order, today(keys), "round \(round)")
             if round % 20 < 2 { XCTAssertTrue(try check(keys, "quick round \(round)")) }
         }
+    }
+
+    func testOnlyCharactersThatNormalizationLeavesAloneTakeTheQuickWay() {
+        var accepted = 0
+        for value in UInt32(0x80) ... 0x10ffff {
+            guard let scalar = Unicode.Scalar(value), LoomSortKeys.isComposed(String(scalar)) else { continue }
+            accepted += 1
+            XCTAssertEqual(scalar.properties.canonicalCombiningClass, .notReordered, String(value, radix: 16))
+            XCTAssertTrue(String(scalar).precomposedStringWithCanonicalMapping.unicodeScalars.elementsEqual([scalar]), String(value, radix: 16))
+            for first in ["a", "и", "é", "你"] {
+                let pair = first + String(scalar)
+                XCTAssertTrue(pair.precomposedStringWithCanonicalMapping.unicodeScalars.elementsEqual(pair.unicodeScalars), String(value, radix: 16))
+            }
+        }
+        XCTAssertGreaterThan(accepted, 25_000)
+        for title in ["❤️ Семья", "⭐️ Новости", "✅ Работа", "⚡️ Срочно", "👨‍👩‍👧 Дом", "🇩🇪 Berlin", "Қала", "Đà Nẵng", "𝓛𝓸𝓿𝓮", "«Мир» — чат"] { XCTAssertTrue(LoomSortKeys.isComposed(title), title) }
+        for title in ["1️⃣ План", "и\u{306}", "Αθήνα", "سلام", "\u{212b}", "\u{2126}", "\u{2329}", "\u{2adc}", "\u{2000}", "\u{483}"] { XCTAssertFalse(LoomSortKeys.isComposed(title), title) }
     }
 
     func testOrderedListsAreOnlyLookedThrough() {

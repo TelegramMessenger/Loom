@@ -115,20 +115,33 @@ enum LoomSortKeys {
         return ranks.map(\.place)
     }
 
-    private static func isComposed(_ text: String) -> Bool {
+    static func isComposed(_ text: String) -> Bool {
         var bytes = text.utf8.makeIterator()
         while let lead = bytes.next() {
             if lead < 0x80 { continue }
             guard let second = bytes.next() else { return false }
             switch lead {
             case 0xc2...0xca, 0xd0, 0xd1, 0xd3: continue
-            case 0xe2: guard second == 0x80, let third = bytes.next(), third >= 0x82 else { return false }
+            case 0xd2: guard second >= 0x8a else { return false }
+            case 0xe1: guard (0xb8...0xbb).contains(second), bytes.next() != nil else { return false }
+            case 0xe2: guard let third = bytes.next(), isPlainSymbol(second, third) else { return false }
             case 0xe4...0xe9: guard bytes.next() != nil else { return false }
             case 0xef: guard second == 0xb8, bytes.next() == 0x8f else { return false }
-            case 0xf0: guard second == 0x9f, bytes.next() != nil, bytes.next() != nil else { return false }
+            case 0xf0: guard let third = bytes.next(), bytes.next() != nil, second == 0x9f || (second == 0x9d && third >= 0x90) else { return false }
             default: return false
             }
         }
         return true
+    }
+
+    private static func isPlainSymbol(_ second: UInt8, _ third: UInt8) -> Bool {
+        switch second {
+        case 0x80: return third >= 0x82
+        case 0x83: return false
+        case 0x84: return third != 0xa6 && third != 0xaa && third != 0xab
+        case 0x8c: return third != 0xa9 && third != 0xaa
+        case 0xab: return third != 0x9c
+        default: return second <= 0xaf
+        }
     }
 }
