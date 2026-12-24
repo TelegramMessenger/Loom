@@ -1122,11 +1122,12 @@ final class Painter {
     }
 
     func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame? = nil) -> (VectorContent, VectorNode, Canvas)? {
-        let s = e.style
-        guard let vector = images.path(s.pathData), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = vector.content.box(node) else { return nil }
+        let s = e.style, look = self.look(e)
+        if look.outline == nil { look.outline = images.path(s.pathData) }
+        guard let shape = look.outline else { return nil }
         var inner = c
-        if s.contentMode != "original" { inner.t = PathFrame.fit(box, in: bounds.size).then(c.t) }
-        return (frame?.content ?? vector.content, frame?.node ?? node, inner)
+        if s.contentMode != "original" { inner.t = PathFrame.fit(shape.box, in: bounds.size).then(c.t) }
+        return (frame?.content ?? shape.content, frame?.node ?? shape.node, inner)
     }
 
     private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
