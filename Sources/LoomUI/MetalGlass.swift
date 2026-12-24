@@ -2381,9 +2381,18 @@ extension LoomMetalGlassPipelines {
                 }
             }
             let same = MetalGlassVibrant(matrix: GlassTabInk.same, shape: pill.shape, glow: true)
+            func neutral(_ target: MTLTexture) -> Bool {
+                guard let ink = sheets.neutral else { return true }
+                return self.vibrant(cb, target, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area), mask: ink.mask, canvas: size, scale: scale, gamma: gamma)
+            }
+            func around() -> Bool {
+                neutral(out) && (sheets.neutral == nil || lit(out, mask: sheets.neutral?.mask)) && flat(sheets.rest, onto: out)
+            }
+            let raised = tabs.optics > 0.001
+            guard !raised || around() else { return false }
             var early: (picture: MTLTexture, clean: MTLTexture)?
             if tabs.optics < 1 {
-                guard let base = self.snapshot(cb, out, role: "control.bar"), put(sheets.clean, onto: base), bent(base), bent(out) else { return false }
+                guard let base = self.snapshot(cb, out, role: "control.bar"), put(sheets.clean, onto: base), !raised || neutral(base), bent(base), bent(out) else { return false }
                 if tabs.optics > 0, tabs.iconOpacity < 1 {
                     guard let picture = self.snapshot(cb, base, role: "control.early"), self.highlight(cb, picture, pill, over: base, canvas: size, scale: scale, gamma: gamma),
                           let first = self.snapshot(cb, picture, role: "control.first"), lit(first),
@@ -2416,21 +2425,14 @@ extension LoomMetalGlassPipelines {
                 guard let made = layer(color, over: bar, mask: ink.mask, into: "control.ink"), flat(lifted, onto: made) else { return false }
                 lifted = made
             }
-            func around() -> Bool {
-                if let ink = sheets.neutral {
-                    guard self.vibrant(cb, out, MetalGlassVibrant(matrix: ink.matrix, clamp: 0, mask: area), mask: ink.mask, canvas: size, scale: scale, gamma: gamma) else { return false }
-                    guard lit(out, mask: ink.mask) else { return false }
-                }
-                return flat(sheets.rest, onto: out)
-            }
-            guard tabs.optics > 0.001 else { return flat(lifted, onto: out) && around() }
+            guard raised else { return flat(lifted, onto: out) && around() }
             let z = MetalGlassPress.tabLensSourceSize(lens: rect, stretch: plan.core.root.shapeTransform, canvas: canvas, scale: scale)
             func glass(_ parts: GlassProgramParts) -> Bool {
                 self.drawsGPUI(plan, over: out, commandBuffer: cb, build: {
                     $0.lens(rect: rect, canvas: canvas, scale: scale, progress: tabs.optics, dark: dark, drawsPill: false, followsTabs: true, parts: parts, plan: plan.core)
                 }) || self.encode(plan, source: out, out: out, commandBuffer: cb, foregroundAspect: Double(z.width / z.height), parts: parts)
             }
-            return around() && glass(.body) && (lifted.map { self.bend($0, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } ?? true) && glass([.fringe, .rim])
+            return glass(.body) && (lifted.map { self.bend($0, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } ?? true) && glass([.fringe, .rim])
         }
     }
 }

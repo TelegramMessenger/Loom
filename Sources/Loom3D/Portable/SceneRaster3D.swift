@@ -79,7 +79,7 @@ final class SceneRaster3D {
     }
 
     @discardableResult
-    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, sprites: [String: SceneSprite3D] = [:]) -> Bool {
+    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, sprites: [String: SceneSprite3D] = [:], points: SIMD2<Float>? = nil) -> Bool {
         var view = view
         if view.shadow != nil && !needsShadows(scene, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
         let grass = frame.grass
@@ -95,8 +95,32 @@ final class SceneRaster3D {
         animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
+        if !view.ascii, !scene.spriteNodes.isEmpty { drawSprites(scene, points: points ?? SIMD2(Float(width), Float(height))) }
         if !view.ascii && view.vignette > 0 { SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels) }
         return true
+    }
+
+    private func drawSprites(_ scene: Scene3DModel, points: SIMD2<Float>) {
+        let width = frame.width, height = frame.height, time = Float(scene.time.truncatingRemainder(dividingBy: 3600))
+        guard pixels.count == width * height * 4 else { return }
+        for front in [false, true] {
+            var layer: [SIMD4<Float>] = []
+            for node in scene.spriteNodes where node.shown {
+                guard let sprites = node.sprites, sprites.front == front, sprites.count > 0,
+                      let fragment = materials.machine(sprites.name, kind: .instance, in: scene),
+                      let placer = materials.machine(sprites.place, kind: .place, in: scene) else { continue }
+                if layer.isEmpty { layer = Array(repeating: .zero, count: width * height) }
+                LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
+                                       time: time, arguments: sprites.shown, into: &layer)
+            }
+            for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 {
+                let o = at * 4, a = min(v.w, 1)
+                let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
+                let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
+                let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
+                for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
+            }
+        }
     }
 
     private func needsShadows(_ scene: Scene3DModel, ambient: Float, ascii: Bool) -> Bool {

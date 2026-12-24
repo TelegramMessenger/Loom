@@ -571,7 +571,7 @@ final class Renderer {
     private func takePooled(_ id: ObjectIdentifier) -> LoomLayer? {
         var all: [ObjectIdentifier: [LoomLayer]] = [:]
         swap(&all, &pool)
-        let l = all[id]?.popLast()
+        let l = all[id, default: []].popLast()
         swap(&all, &pool)
         return l
     }

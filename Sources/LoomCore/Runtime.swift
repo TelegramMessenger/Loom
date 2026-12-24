@@ -2081,8 +2081,8 @@ public final class LoomRuntime {
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
         let id = ObjectIdentifier(list)
-        guard !refreshing, let match = parkedLazyRowIndex(list, node: node, item: item, index: index),
-              let entry = parkedLazyRows[id]?.remove(at: match) else { return nil }
+        guard !refreshing, let match = parkedLazyRowIndex(list, node: node, item: item, index: index) else { return nil }
+        let entry = parkedLazyRows[id, default: []].remove(at: match)
         if parkedLazyRows[id]?.isEmpty == true { parkedLazyRows[id] = nil }
         let row = entry.row
         guard !row.subtreeDeps.intersects(activeSlotChanges),

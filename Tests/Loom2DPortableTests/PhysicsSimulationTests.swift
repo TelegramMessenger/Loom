@@ -91,6 +91,24 @@ final class PhysicsSimulationTests: XCTestCase {
         try XCTUnwrap(Host("Physics { \(source).id(\"it\") }.frame(width: 400, height: 600)").element(withId: "it"))
     }
 
+    func testASoundIsHeardWhereTheCameraShowsItsBody() throws {
+        let host = try Host("""
+        VStack { Physics(bounds: false, camera: .fixed(at: [600, 50])) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 595, y: 45).body(.static).id("bell")
+            Rectangle().frame(width: 10, height: 10).offset(x: 615, y: 65).id("lamp")
+        }.frame(width: 200, height: 100) }
+        """)
+        host.run(0.1)
+        let origin = LoomFocusTraversal.absoluteFrame(try XCTUnwrap(host.physics.container)).origin
+        for (id, x, y) in [("bell", 100.0, 50.0), ("lamp", 120.0, 70.0)] {
+            let element = try XCTUnwrap(host.element(withId: id))
+            XCTAssertTrue(host.physics.spatialContains(element), id)
+            let position = try XCTUnwrap(host.physics.spatialPosition(of: element), id)
+            XCTAssertEqual(Double(position.x), Double(origin.x) + x, accuracy: 0.6, id)
+            XCTAssertEqual(Double(position.y), Double(origin.y) + y, accuracy: 0.6, id)
+        }
+    }
+
     func testContainerArgumentsStayInTheirRanges() {
         let wild = P2Configuration(record(("scale", .double(0)), ("gravity", .list([.double(.nan), .double(1e30)])), ("substeps", .double(1e30)), ("hz", .double(-4)),
                                           ("seed", .double(-1e300)), ("maxBodies", .double(1e18)), ("inertia", .double(7)), ("bounds", .bool(false)), ("paused", .bool(true))), trust: .app, budget: nil)

@@ -60,11 +60,11 @@ final class UserPreludeTests: XCTestCase {
         let counter = self.counter
         LoomCompilation.compile = { source, prelude, libraries, trust in
             counter.record()
-            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust)
+            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: nil, sourceID: nil, moduleParseCache: nil, shaderError: { _ in nil })
         }
         LoomCompilation.compileWithModules = { source, prelude, libraries, trust, modules, sourceID in
             counter.record()
-            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID)
+            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID, moduleParseCache: nil, shaderError: { _ in nil })
         }
         LoomScreenResolver.lockedScreen = { $0 == "settings.locked" }
     }

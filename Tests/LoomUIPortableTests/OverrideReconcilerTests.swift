@@ -27,7 +27,7 @@ final class OverrideReconcilerTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        LoomCompilation.useInProcessCompiler()
+        LoomCompilation.useCompiler { _ in nil }
         build = "100"
         abi = String(repeating: "a", count: 64)
         revision = 0

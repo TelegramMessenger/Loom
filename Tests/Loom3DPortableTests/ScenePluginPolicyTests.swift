@@ -44,5 +44,15 @@ final class ScenePluginPolicyTests: XCTestCase {
         XCTAssertEqual(ScenePluginPolicy.targetFps(fullRate: true, idleFps: 10, ambientFps: 60), 0)
         XCTAssertEqual(ScenePluginPolicy.targetFps(fullRate: false, idleFps: 10, ambientFps: 60), 10)
         XCTAssertEqual(ScenePluginPolicy.targetFps(fullRate: false, idleFps: 0, ambientFps: 60), 60)
+        XCTAssertEqual(ScenePluginPolicy.tickFps(.int(10)), 10)
+        XCTAssertEqual(ScenePluginPolicy.tickFps(.int(1000)), 240)
+        XCTAssertEqual(ScenePluginPolicy.tickFps(.double(-3)), 0)
+        XCTAssertEqual(ScenePluginPolicy.tickInterval(limit: 0, tickFps: 0), 0, "app scenes tick every frame")
+        XCTAssertEqual(ScenePluginPolicy.tickInterval(limit: 0, tickFps: 10), 0.0999, accuracy: 1e-9)
+        XCTAssertEqual(ScenePluginPolicy.tickInterval(limit: 30, tickFps: 60), 1 / 30 * 0.999, accuracy: 1e-9, "the trust limit still caps a faster request")
+        XCTAssertTrue(ScenePluginPolicy.relaysDrawables(ticking: true, clockFps: 0), "a scene at the display rate never waits for a drawable on the main thread")
+        XCTAssertTrue(ScenePluginPolicy.relaysDrawables(ticking: true, clockFps: 90))
+        XCTAssertFalse(ScenePluginPolicy.relaysDrawables(ticking: true, clockFps: 60), "at 60 fps or less the last drawable is free well before the next frame")
+        XCTAssertFalse(ScenePluginPolicy.relaysDrawables(ticking: false, clockFps: 0), "one-off renders keep the synchronous path")
     }
 }

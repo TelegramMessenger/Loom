@@ -94,6 +94,79 @@ final class MaterialShaderTests: XCTestCase {
         XCTAssertEqual(px(p, 120, 124), [0, 255, 0])
     }
 
+    static let sprites = #"""
+    shader paint """
+    LOOM_INSTANCE(paint) { return half4(half3(instance.args.rgb), 1.0h); }
+    """
+    shader paintPlace """
+    LOOM_PLACE(paintPlace) {
+        float4 at = u.args[0];
+        return float4x4(float4(u.size.x * at.x, u.size.y * at.y, u.size.y * at.z, 0.0), u.args[1], float4(0.0), float4(1.0, 0.0, 0.0, 0.0));
+    }
+    """
+    """#
+
+    func testSpritesAdmission() throws {
+        let scene = #"Scene3D { Sprites3D("paint", [0.5, 0.5, 0.5, 0], [1, 0, 0, 1], instances: 1, place: "paintPlace", depth: .back) }.frame(width: 40, height: 40)"#
+        XCTAssertNoThrow(try LoomCompiler.compile(Self.sprites + scene, trust: .user))
+        XCTAssertThrowsError(try LoomCompiler.compile(Self.sprites + #"Scene3D { Sprites3D("paint", instances: 1) }"#, trust: .app))
+        XCTAssertThrowsError(try LoomCompiler.compile(Self.sprites + #"Scene3D { Sprites3D("paint", place: "paintPlace") }"#, trust: .app))
+        XCTAssertThrowsError(try LoomCompiler.compile(Self.sprites + #"Scene3D { Sprites3D("paintPlace", instances: 1, place: "paint") }"#, trust: .app))
+        XCTAssertThrowsError(try LoomCompiler.compile(Self.sprites + #"Scene3D { Sprites3D("paint", instances: 1, place: "paintPlace", depth: .middle) }"#, trust: .app))
+        XCTAssertThrowsError(try LoomCompiler.compile(Self.sprites + #"Scene3D { Sprites3D("paint", instances: 600, place: "paintPlace") }"#, trust: .user))
+    }
+
+    @MainActor func testSpritesDrawBehindAndInFrontOfMeshesInTheScenePass() throws {
+        let document = try LoomCompiler.compile(Self.sprites + ##"""
+        state shade = 0.0
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000", shadows: false) {
+            Sprites3D("paint", [0.5, 0.5, 0.8, 0], [1, 0, 0, 1], instances: 1, place: "paintPlace", depth: .back)
+            Mesh(.box).size([1, 1, 1]).material(.unlit).color("#00FF00")
+            Sprites3D("paint", [0.5, 0.5, 0.1, 0], [0, 0, shade, 1], instances: 1, place: "paintPlace", depth: .front).animation(duration: 1, curve: "linear")
+        }.frame(width: 100, height: 100)
+        """##, trust: .user)
+        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .user)
+        let window = SnapshotWindow(hosting: view)
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        guard let plugin = view.plugin(LoomScenePlugin.self), let renderer = plugin.renderer else { throw XCTSkip("Metal unavailable") }
+        let deadline = Date().addingTimeInterval(10)
+        while LoomShaders.spritePipeline("paint", place: "paintPlace", library: view.shaderLibraryKey, samples: Metal3D.sampleCount) == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        view.updateNow()
+        guard LoomShaders.spritePipeline("paint", place: "paintPlace", library: plugin.scene.shaderLibrary, samples: Metal3D.sampleCount) != nil else { throw XCTSkip("LoomUI shader library unavailable") }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 200, height: 200, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .shared
+        let target = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d))
+        func frame(_ dt: Double = 0) -> [UInt8] {
+            plugin.render(dt: dt, snapshot: target)
+            renderer.waitIdle()
+            var p = [UInt8](repeating: 0, count: 200 * 200 * 4)
+            target.getBytes(&p, bytesPerRow: 800, from: MTLRegionMake2D(0, 0, 200, 200), mipmapLevel: 0)
+            return p
+        }
+        func px(_ p: [UInt8], _ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 200 + x) * 4 ..< (y * 200 + x) * 4 + 3]) }
+        var p = frame()
+        XCTAssertEqual(px(p, 30, 100), [0, 0, 255], "the back sprite shows around the mesh")
+        XCTAssertEqual(px(p, 85, 100), [0, 255, 0], "the mesh covers the back sprite")
+        XCTAssertEqual(px(p, 100, 100), [0, 0, 0], "the front sprite covers the mesh")
+        XCTAssertEqual(px(p, 2, 2), [0, 0, 0])
+        XCTAssertEqual(renderer.stats.drawCalls > 0, true)
+        view.runtime.set("shade", .double(1))
+        view.updateNow()
+        plugin.scene.time += 0.5
+        plugin.scene.update(dt: 0)
+        p = frame()
+        XCTAssertEqual(Double(px(p, 100, 100)[0]), 127, accuracy: 3, "front sprite arguments tween on the node's curve")
+        plugin.scene.time += 0.6
+        plugin.scene.update(dt: 0)
+        p = frame()
+        XCTAssertEqual(px(p, 100, 100), [255, 0, 0])
+    }
+
     @MainActor func testLocalInputsMatchTheCPUOnCustomGeometry() throws {
         var document = try LoomCompiler.compile(#"""
         shader sides """

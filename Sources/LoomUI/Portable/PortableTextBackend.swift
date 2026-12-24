@@ -50,6 +50,12 @@ public final class LoomCoreTextBackend {
             storage = result
         }
 
+        public static func spans(_ spans: Value, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme) -> Self? {
+            let rich = LoomSpans.parse(spans)
+            guard !rich.string.isEmpty, let shaped = LoomSpanShaper.attributed(rich, font: font, color: color, theme: theme, resolvesInk: true) else { return nil }
+            return Self(input: shaped.text)
+        }
+
         public static func markdown(_ text: String, font: LoomFont, boldFont: LoomFont, color: LoomColor, linkColor: LoomColor) -> Self {
             let parsed = LoomMarkdown.parse(text)
             let result = NSMutableAttributedString(string: parsed.string, attributes: [.font: font, .foregroundColor: color])

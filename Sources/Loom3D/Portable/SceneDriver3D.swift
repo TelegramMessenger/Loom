@@ -49,12 +49,14 @@ public final class SceneDriver3D {
     private(set) var physics: ScenePhysics?
     private weak var container: Element?
     private var spec = Value.null
-    private var camera = SceneCamera3D()
+    private(set) var camera = SceneCamera3D()
     private var view = SceneView3D()
     private var gust: Float = 1
     private var contactShadows = true
-    private var paused = false
+    private(set) var paused = false
+    private(set) var looked: (eye: F3, target: F3)?
     private var ticking = true
+    private var tickFps: Double = 0
     private var size = CGSize.zero
     private var looksAt: F3?
     private var settled = true
@@ -120,7 +122,7 @@ public final class SceneDriver3D {
     public static func materials(in document: Document) -> [String: LoomShaderProgram] {
         var out: [String: LoomShaderProgram] = [:]
         for info in LoomShaderCode.shaders(in: document.meta) {
-            if let program = LoomShaderCode.program(info), program.kind == .material { out[info.name] = program }
+            if let program = LoomShaderCode.program(info), [.material, .instance, .place].contains(program.kind) { out[info.name] = program }
         }
         return out
     }
@@ -224,6 +226,7 @@ public final class SceneDriver3D {
         paused = fields?["paused"]?.isTruthy ?? false
         let ticked = ticking
         ticking = fields?["ticks"]?.isTruthy ?? true
+        tickFps = ScenePluginPolicy.tickFps(fields?["tickFps"])
         if ticking, !ticked { lastTick = scene.time }
         hoverPaused = fields?["hoverPaused"]?.isTruthy ?? false
         needsDraw = true
@@ -348,8 +351,8 @@ public final class SceneDriver3D {
             physicsEvents()
         }
         guard primary, ticking, let tick else { return }
-        let rate = scene.limits.ticksPerSecond, passed = scene.time - lastTick
-        guard rate <= 0 || passed >= 1 / rate * 0.999 else { return }
+        let passed = scene.time - lastTick
+        guard passed >= ScenePluginPolicy.tickInterval(limit: scene.limits.ticksPerSecond, tickFps: tickFps) else { return }
         lastTick = scene.time
         tick((min(passed, 0.25) * 10_000).rounded() / 10_000)
     }
@@ -409,7 +412,7 @@ public final class SceneDriver3D {
                             width: width, height: height, scale: scale, mask: glyphMask) else { return false }
             asciiPass = pass
         } else {
-            guard raster.draw(scene, view, width: width, height: height, sprites: sprites) else { return false }
+            guard raster.draw(scene, view, width: width, height: height, sprites: sprites, points: SIMD2(Float(size.width), Float(size.height))) else { return false }
         }
         needsDraw = false
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
@@ -442,6 +445,7 @@ public final class SceneDriver3D {
             ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: projection, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
             : nil
         view.eye = position
+        looked = (position, target)
         view.right = F3(turn.columns.0.x, turn.columns.1.x, turn.columns.2.x)
         view.up = F3(turn.columns.0.y, turn.columns.1.y, turn.columns.2.y)
         scene.viewPlanes = M3D.frustumPlanes(projection)

@@ -1,12 +1,13 @@
-# Glossy objects and particles in 3D
+# Glossy objects, particles and sprites in 3D
 
-`Scene3D(linear: true)` with `.material(.gloss(…))` draws product-like objects (emblems, coins, badges) in linear light, and `Emitter3D` throws picture particles in any scene. Read [scene3d](scene3d.md) first.
+`Scene3D(linear: true)` with `.material(.gloss(…))` draws product-like objects (emblems, coins, badges) in linear light, `Emitter3D` throws picture particles in any scene, and `Sprites3D` draws shader sprites in the scene's own pass. Read [scene3d](scene3d.md) first.
 
 ### Linear light and glossy surfaces
 
 - `Scene3D(linear: true)` lights and blends the scene in linear light, into an sRGB target with 4× antialiasing, for product-like objects: emblems, coins, badges. Colours are sRGB in the document and decoded before lighting. A linear scene draws meshes, voxels, models in their bind pose and emitters; it has no shadows, fog, panels, terrain, glyphs or ASCII.
   Its `Light(.directional)` and `Light(.point)` use a physically based model with no hidden fill: a point light gives `intensity / d²` and fades out at `range`. `intensity` goes up to 10 000.
 - `Scene3D(ticks: busy)` runs `on tick` only while `busy` is true, so a scene whose motion is all in emitters and slides costs no script. The first tick afterwards counts from the moment it was turned on.
+  `tickFps: busy ? 0 : 10` runs `on tick` at most 10 times a second while the scene keeps drawing its tweens and shaders at its own rate.
 - `.material(.gloss(color, texture:, emissive:, emission: 1, metalness: 0, roughness: 0.5, clearcoat: 0, coatRoughness: 0, fill: 0))` is a glossy surface with an optional clear coat, in linear scenes. `fill` adds that share of the surface's own colour from every side, so an object keeps its colour away from the lights.
   `texture:` colours the surface and `emissive:` glows over it, times `emission`. Each is a picture name, or `["asset": name, "wrap": "clamp" | "repeat" | "mirror", "filter": "linear" | "trilinear", "offset": [u, v], "scale": 1]`. The model's UVs are multiplied by `scale`, then moved by `offset`, so changing `offset` slides a shine or a gradient over the object.
   `"slide": ["by": [u, v], "wait": 0, "span": 1, "every": 0, "power": 1, "back": false, "from": 0]` does it without a script: after `wait` seconds the picture moves by `by` in `span` seconds, and starts again after `every` seconds. `power` above 1 slows the end, `back: true` returns the same way, `from` starts that many seconds into the cycle.
@@ -19,6 +20,12 @@ Scene3D(camera: .perspective(fov: 40, position: [0, 0, 6]), linear: true) {
     Mesh(.sphere).size(2).material(.gloss("#8a6cff", emissive: ["asset": "shine.png", "offset": [1, 0], "slide": ["by": [-2, 0], "wait": 1, "every": 3, "power": 1.7]], emission: 0.2, roughness: 0.3, clearcoat: 0.7, fill: 0.5))
 }.frame(width: 200, height: 200)
 ```
+
+### Sprites3D
+
+- `Sprites3D("spark", args…, instances: 64, place: "sparkPlace", depth: .back)` draws the [placed instances](shaders.md#placed-instances) of a `LOOM_INSTANCE` shader in the scene's own pass and drawable: `.back` before the meshes, which cover it, and `.front` (the default) over everything. An object with 2D stars, glints or a halo around it costs one drawable instead of a layer per effect.
+- `u.size` is the scene's size in points, `u.time` the scene clock and `u.args` the arguments, with the limits of `MetalView` (8 arguments, 512 instances below app trust). `.animation` tweens the arguments like a node's transform.
+- The CPU renderers draw it too. Sprites take no depth, light, fog or shadows. Colour names don't resolve in the arguments, so pass numbers, e.g. from `theme.components(...)`.
 
 ### Emitter3D
 
