@@ -967,25 +967,15 @@ fn shadow(size: [f32; 2], radii: [f32; 4], sigma: f32, color: Hsla, resolution: 
 }
 
 fn cover(map: &mut Pixmap, place: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
-    let scale = a / 255.;
-    let (pr, pg, pb) = (r * scale, g * scale, b * scale);
     lay(map, place, width, coverage, mask, |part, clip| {
-        if *part == 0 {
-            return None;
-        }
-        let weight = f32::from(*part) * clip;
-        Some([pr * weight, pg * weight, pb * weight, scale * weight])
+        let alpha = a * f32::from(*part) / 255. * clip;
+        (*part != 0).then_some([r * alpha, g * alpha, b * alpha, alpha])
     });
 }
 
 fn overlay(map: &mut Pixmap, place: [i32; 2], width: i32, pixels: &[u8], opacity: f32, mask: Option<&Mask>) {
-    let scale = opacity / 255.;
     lay(map, place, width, pixels.as_chunks::<4>().0, mask, |pixel, clip| {
-        if pixel[3] == 0 {
-            return None;
-        }
-        let factor = scale * clip;
-        Some(pixel.map(|v| f32::from(v) * factor))
+        (pixel[3] != 0).then(|| pixel.map(|v| f32::from(v) / 255. * opacity * clip))
     });
 }
 
@@ -994,47 +984,22 @@ fn lay<T>(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, cells: &[T], mask: Opt
         return;
     }
     let (columns, rows) = (map.width() as i32, map.height() as i32);
-    let stride = width as usize;
-    let total_rows = (cells.len() / stride) as i32;
-    let row_start = (-y).max(0);
-    let row_end = (rows - y).min(total_rows);
-    let col_start = (-x).max(0);
-    let col_end = (columns - x).min(width);
-    if row_start >= row_end || col_start >= col_end {
-        return;
-    }
     let pixels = map.data_mut().as_chunks_mut::<4>().0;
-    let col_from = col_start as usize;
-    let col_to = col_end as usize;
-    let span = col_to - col_from;
-    match mask {
-        None => {
-            for row in row_start..row_end {
-                let src_row = row as usize * stride;
-                let src = &cells[src_row + col_from..src_row + col_to];
-                let dst_start = ((y + row) * columns + (x + col_start)) as usize;
-                for (under, cell) in pixels[dst_start..dst_start + span].iter_mut().zip(src) {
-                    let Some(over) = color(cell, 1.) else { continue };
-                    let inv = 1. - over[3];
-                    for (channel_out, channel_in) in under.iter_mut().zip(over) {
-                        *channel_out = round_channel(channel_in * 255. + f32::from(*channel_out) * inv);
-                    }
-                }
-            }
+    for (row, line) in cells.chunks_exact(width as usize).enumerate() {
+        let py = y + row as i32;
+        if !(0..rows).contains(&py) {
+            continue;
         }
-        Some(mask) => {
-            let mask_data = mask.data();
-            for row in row_start..row_end {
-                let src_row = row as usize * stride;
-                let src = &cells[src_row + col_from..src_row + col_to];
-                let dst_start = ((y + row) * columns + (x + col_start)) as usize;
-                for ((under, cell), &alpha) in pixels[dst_start..dst_start + span].iter_mut().zip(src).zip(&mask_data[dst_start..dst_start + span]) {
-                    let Some(over) = color(cell, f32::from(alpha) / 255.) else { continue };
-                    let inv = 1. - over[3];
-                    for (channel_out, channel_in) in under.iter_mut().zip(over) {
-                        *channel_out = round_channel(channel_in * 255. + f32::from(*channel_out) * inv);
-                    }
-                }
+        for (column, cell) in line.iter().enumerate() {
+            let px = x + column as i32;
+            if !(0..columns).contains(&px) {
+                continue;
+            }
+            let index = (py * columns + px) as usize;
+            let clip = mask.map_or(1., |mask| f32::from(mask.data()[index]) / 255.);
+            let Some(over) = color(cell, clip) else { continue };
+            for (under, channel) in pixels[index].iter_mut().zip(over) {
+                *under = round_channel(channel * 255. + f32::from(*under) * (1. - over[3]));
             }
         }
     }
@@ -1046,8 +1011,7 @@ pub(in crate::desktop) fn round_channel(value: f32) -> u8 {
 
 pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        let word = u32::from_le_bytes(*pixel);
-        *pixel = ((word & 0xff00_ff00) | ((word & 0x00ff_0000) >> 16) | ((word & 0x0000_00ff) << 16)).to_le_bytes();
+        pixel.swap(0, 2);
     }
     let image = BgraImage::from_premultiplied_bgra(width, height, pixels).ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
