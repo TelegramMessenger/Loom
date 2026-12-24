@@ -18,7 +18,6 @@ final class GlyphReferenceTests: XCTestCase {
         mutating func image() -> [UInt8] { (0..<RasterGlyph3D.width * RasterGlyph3D.height).map { _ in UInt8.random(in: 0...255, using: &self) } }
     }
 
-    /// The coverage of a letter worked out for one point.
     private struct Reference {
         var levels: [(width: Int, height: Int, pixels: [UInt8])]
 

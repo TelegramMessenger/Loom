@@ -7,7 +7,6 @@ final class RasterGlyph3D {
     static let texelCount = 3411
     private static let lastLevel: Float = 6
 
-    /// Every level from 40 x 64 down to one texel. An entry holds a texel, the one to its right and the two below them.
     let texels: [UInt32]
     var bytes: Int { texels.capacity * 4 }
 
@@ -106,7 +105,6 @@ final class RasterGlyph3D {
         }
     }
 
-    /// The coverage of a letter at four points. `letters` says where the texels of each point's letter start.
     @inline(never)
     static func ink(_ texels: [UInt32], _ letters: SIMD4<Int32>, _ at: RasterPoint3D, _ dx: RasterPoint3D, _ dy: RasterPoint3D,
                     seen: SIMDMask<SIMD4<Int32>>) -> F4 {
@@ -171,7 +169,6 @@ final class RasterGlyph3D {
         return (a * (1 - dy) + b * dy) / 255
     }
 
-    /// The coverage of a letter at a point that is alone among its neighbors.
     static func ink(_ texels: [UInt32], _ letter: Int32, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
         let slot = SIMD2(Float(width), Float(height)), x = dx * slot, y = dy * slot, xx = x.x * x.x + x.y * x.y, yy = y.x * y.x + y.y * y.y
         guard uv.x.isFinite, uv.y.isFinite, xx.isFinite, yy.isFinite else { return 0 }

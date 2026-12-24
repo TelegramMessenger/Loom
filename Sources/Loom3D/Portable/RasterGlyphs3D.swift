@@ -16,7 +16,6 @@ final class RasterGlyphs3D {
     private weak var scene: Scene3DModel?
     private var version = -1
     private var table: [GlyphGPU] = []
-    /// The texels of all letters behind a blank one, where the letters of each weight start in it, and the sixteen letters of each material.
     private(set) var texels = [UInt32](repeating: 0, count: RasterGlyph3D.texelCount)
     private var starts = [Int32](repeating: 0, count: 3 * 256)
     private var letters: [Int32] = []
@@ -98,7 +97,6 @@ final class RasterGlyphs3D {
         return phases.gustTurns + Double(phases.gustWave(F3(world.x, world.y, world.z), t))
     }
 
-    /// Where the texels of the letters that the hashes pick for a material start.
     @inline(__always)
     func picked(_ material: Int, _ count: UInt32, _ hash: SIMD4<UInt32>) -> SIMD4<Int32> {
         let i: SIMD4<UInt32> = ((hash & 65535) &* count) &>> 16, row = material * 16
@@ -157,7 +155,6 @@ struct RasterGlyphTriangle3D {
         return inside .& (ink(shares, across, down, world: world, normal: normal, light: frame.light, seen: inside) .>= F4(repeating: g.extra.x))
     }
 
-    /// Which of four points of a shadow map a letter with cut out gaps covers. The points lie `steps` along `dx` from `origin`.
     func covers(_ origin: F3, _ dx: F3, _ dy: F3, steps: F4, seen: SIMDMask<SIMD4<Int32>>) -> SIMDMask<SIMD4<Int32>> {
         let across = RasterQuad3D(F4(dx, 0)), shares = RasterQuad3D(F4(origin, 0)) + across * steps
         let nowhere = RasterQuad3D(.zero)
@@ -200,7 +197,6 @@ struct RasterGlyphTriangle3D {
         return x ^ (x >> 15)
     }
 
-    /// Which letter in a row a cell that changes with time shows, and how far it has faded in over the one before.
     private func turned(_ hash: UInt32, _ world: F3, _ normal: F3, _ light: RasterLight3D) -> (slot: UInt32, share: Float)? {
         let idle = atlas.time * Double(g.live.x) + Double((hash >> 8) & 255) / 255
         var driven = Double((hash >> 12) & 255) / 255 + Double(motion * g.live.y)

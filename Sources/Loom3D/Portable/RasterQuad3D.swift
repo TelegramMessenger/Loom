@@ -64,7 +64,6 @@ struct RasterQuad3D {
     }
 }
 
-/// Two coordinates of four points.
 struct RasterPoint3D {
     var x: F4
     var y: F4
@@ -80,7 +79,6 @@ struct RasterPoint3D {
 }
 
 extension SIMDMask where Storage == SIMD4<Int32> {
-    /// The place of the only point that is set.
     @inline(__always)
     var only: Int? {
         let bits = Storage.zero.replacing(with: Storage(1, 2, 4, 8), where: self).wrappedSum()
@@ -89,7 +87,6 @@ extension SIMDMask where Storage == SIMD4<Int32> {
 }
 
 extension SIMD4 where Scalar == Float {
-    /// Added to a number below 2^22, it leaves the nearest whole number in the low bits.
     private static var shift: Float { 12_582_912 }
 
     @inline(__always)
@@ -110,14 +107,12 @@ extension SIMD4 where Scalar == Float {
     @inline(__always)
     func within(_ most: Float) -> Self { within(Self(repeating: most)) }
 
-    /// The next whole number down, for numbers between -2^22 and 2^22.
     @inline(__always)
     var wholeBelow: Self {
         let near = self + Self.shift - Self.shift
         return near.replacing(with: near - 1, where: near .> self)
     }
 
-    /// The bits of whole numbers between -2^22 and 2^22 as integers.
     @inline(__always)
     var smallInteger: SIMD4<Int32> {
         let near = self + Self.shift
@@ -125,7 +120,6 @@ extension SIMD4 where Scalar == Float {
                             Int32(bitPattern: near.z.bitPattern), Int32(bitPattern: near.w.bitPattern)) &- 0x4B40_0000
     }
 
-    /// Integers from 0 to 2^22.
     @inline(__always)
     init(small v: SIMD4<UInt32>) {
         let bits = v | 0x4B00_0000
