@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomLayoutPlans
 
 enum NavigationLayout {
@@ -41,9 +42,14 @@ enum NavigationLayout {
         return (frame.dimension("position"), frame.dimension("previous"), Float(frame.dimension("opacity")))
     }
 
-    static func spring(duration: TimeInterval) -> (stiffness: CGFloat, damping: CGFloat, duration: TimeInterval, speed: Float, curve: String) {
+    static func spring(duration: TimeInterval) -> (mass: CGFloat, stiffness: CGFloat, damping: CGFloat, duration: TimeInterval, speed: Float, curve: String) {
         let style = metrics
         let base = Double(style.dimension("duration"))
-        return (style.dimension("stiffness"), style.dimension("damping"), base, Float(base / duration), style.layoutName("springCurve"))
+        return (3, style.dimension("stiffness"), style.dimension("damping"), base, Float(base / duration), style.layoutName("springCurve"))
+    }
+
+    static func timing(duration: TimeInterval) -> LoomAnimationTiming {
+        let spring = spring(duration: duration)
+        return LoomAnimationTiming(kind: .spring(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, springDuration: spring.duration), duration: duration, delay: 0)
     }
 }

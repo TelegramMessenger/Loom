@@ -43,7 +43,7 @@ extension Desktop {
         made.emitted = { [weak made] name, args in
             guard let made, name == "open", let index = args.first?.asInt, screens.indices.contains(index) else { return false }
             do {
-                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made)
+                try show(Screen(Options([screens[index].file.path]), cache: cache), from: made, asPage: false)
             } catch {
                 Log.warn("\(error)")
                 made.show(["problem": .string("\(error)")])

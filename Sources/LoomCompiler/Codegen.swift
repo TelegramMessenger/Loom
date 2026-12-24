@@ -1175,7 +1175,7 @@ struct Codegen {
             guard var kind = NodeKind.named(name) else {
                 if !in3D {
                     switch name {
-                    case "Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D", "Emitter3D":
+                    case "Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D", "Emitter3D", "Sprites3D":
                         if let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
                             if let site = site { for o in out { sourceMap?[o] = site } }
                             return out

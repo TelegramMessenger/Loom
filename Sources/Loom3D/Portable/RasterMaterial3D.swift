@@ -146,9 +146,13 @@ final class RasterMaterials3D {
     var bytes: Int { machines.reduce(0) { $0 + $1.bytes } + lanes.reduce(0) { $0 + $1.bytes } }
     var runs: Int { lanes.reduce(0) { $0 + $1.runs } }
 
-    func slot(_ name: String, in scene: Scene3DModel) -> Int? {
+    func machine(_ name: String, kind: LoomShaderKind, in scene: Scene3DModel) -> LoomShaderMachine? {
+        slot(name, kind: kind, in: scene).map { machines[$0] }
+    }
+
+    func slot(_ name: String, kind: LoomShaderKind = .material, in scene: Scene3DModel) -> Int? {
         if let known = slots[name] { return known }
-        guard let program = scene.portableMaterials[name], program.kind == .material, let machine = try? LoomShaderMachine(program) else {
+        guard let program = scene.portableMaterials[name], program.kind == kind, let machine = try? LoomShaderMachine(program) else {
             slots[name] = .some(nil)
             return nil
         }

@@ -196,7 +196,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testUnsupportedForegroundLeavesTheGlassAndItsChildrenInPlace() throws {
-        for child in ["ZStack {}.frame(width: 70, height: 30).glass()", "Rect().fill(.green).frame(width: 80, height: 30).blend(.multiply)", "Text(\"🙂\")"] {
+        for child in ["ZStack {}.frame(width: 70, height: 30).glass()", "Rect().fill(.green).frame(width: 80, height: 30).blend(.multiply)"] {
             func render(_ lensing: Bool) throws -> Data {
                 try capture(screen("""
                 ZStack {

@@ -81,6 +81,7 @@ final class Look {
     var slide: SwitchSlide?
     var linear: LinearBar?
     var reach: Area?
+    var traced: TracedPath?
     let path: LoomTextPathSpec?
     var pathText: TextAlongPath?
 

@@ -73,6 +73,8 @@ extension Screen: LoomPhysicsHost {
 
     func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint? { window(container).inverse?.apply(point) }
 
+    func shownPoint(_ point: CGPoint, of container: Element) -> CGPoint { window(container).apply(point) }
+
     func interactiveElement(at point: CGPoint) -> Element? { hit(point, Self.interactive)?.element }
 
     func handlePhysics(_ name: String, _ arguments: [Value]) { _ = runtime.handle(name, arguments) }

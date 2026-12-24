@@ -182,6 +182,7 @@ public struct MetalGlassOptions: Hashable {
     public var pyramidApronK: Double = 3.0.squareRoot()
     public var pyramidEdgeMode: Int = 2
     public var pyramidExtraOutset: Double = 0
+    public var pyramidCoversStretch = false
     public var pyramidYUp: Bool = true
     public var pyramidCaptureFormat: String = "auto"
     public var pyramidNoBaseMip: Int = -1
@@ -994,6 +995,7 @@ public struct MetalGlassPyramidPlan: Equatable {
         let eps = 1e-6
         yUp = opts.pyramidYUp
         var u = scene.unionFrame
+        if opts.pyramidCoversStretch, let x = scene.shapeTransform, x.count == 4, x[2] > 0, x[3] > 0 { u = [x[0] + (u[0] - x[0]) * x[2], x[1] + (u[1] - x[1]) * x[3], u[2] * x[2], u[3] * x[3]] }
         if yUp { u[1] = scene.canvas[1] - u[1] - u[3] }
         let m = scene.marginWidth + opts.pyramidExtraOutset
         let lo = [u[0] - m, u[1] - m], hi = [u[0] + u[2] + m, u[1] + u[3] + m]
