@@ -47,12 +47,7 @@ public final class LoomShape {
             a.keys.elementsEqual(b.keys, by: LoomText.identical)
         }
 
-        func hash(into h: inout Hasher) {
-            for key in keys {
-                h.combine(key.utf8.count)
-                for byte in key.utf8 { h.combine(byte) }
-            }
-        }
+        func hash(into h: inout Hasher) { h.combine(keys) }
     }
 
     static let lock = NSLock()

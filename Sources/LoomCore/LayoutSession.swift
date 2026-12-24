@@ -11,6 +11,7 @@ public final class LoomLayoutSession {
     public var structuralAnimation: Double
     private var asked: LoomCurve?
     private let visibleRowsOnly: Bool
+    private let margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedRows: [PlacedRow] = []
@@ -20,6 +21,7 @@ public final class LoomLayoutSession {
                 trust: LoomTrust = .untrusted, visibleRowsOnly: Bool = false,
                 imageSizes: ((String) -> CGSize?)? = nil) {
         self.visibleRowsOnly = visibleRowsOnly
+        margins = LoomRowMargins(document)
         structuralAnimation = document.meta["structuralAnimation"]?.asFiniteDouble ?? 0
         headers = LoomHeaderPins(document)
         runtime = LoomRuntime(document: document, environment: environment, initialState: state,
@@ -164,11 +166,11 @@ public final class LoomLayoutSession {
     private func realizeVisibleRows(in viewport: CGSize) -> Bool {
         var changed = false
         for rows in runtime.lazyForEaches where rows.rowCount > 0 && !rows.isConcealed && !isHeld(rows) {
-            let window = RowWindow(rows, in: viewport)
+            let window = RowWindow(rows, in: viewport), ahead = margins.ahead(of: rows)
             let offsets = window == nil ? [CGFloat](repeating: 0, count: rows.rowCount) : rows.rowOffsets
-            let limit = window.map { $0.top + $0.length * 1.5 } ?? 0
+            let limit = window.map { $0.top + $0.length * (1 + ahead) } ?? 0
             let needsEstimate = window != nil && rows.estimatedRowHeight == 0 && rows.realizedSpan == nil
-            var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * 0.5) } ?? 0
+            var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * ahead) } ?? 0
             while true {
                 index = rows.firstUnrealizedLazyRow(from: index, offsets: offsets, limit: limit, forward: true)
                 guard index < offsets.count, offsets[index] <= limit, runtime.realize(rows, row: index) != nil else { break }
@@ -188,8 +190,9 @@ public final class LoomLayoutSession {
         var changed = false
         for rows in runtime.lazyForEaches where !rows.isConcealed && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), let span = rows.realizedSpan else { continue }
-            let first = window.firstBuiltRow(from: window.top - window.length * 1.5)
-            let end = max(first, rows.rowOffsets.upperBound(of: window.top + window.length * 2.5))
+            let keep = max(1.5, margins.ahead(of: rows) + 1)
+            let first = window.firstBuiltRow(from: window.top - window.length * keep)
+            let end = max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + keep)))
             guard span.lowerBound < first || span.upperBound >= end else { continue }
             let header = headers.headerIndex(of: rows)
             for row in rows.children {
