@@ -264,5 +264,13 @@ final class PortableRowMembersTests: XCTestCase {
         scroll.offset.y = -50
         XCTAssertEqual(scroll.offset.y, -20)
     }
+
+    func testALayerGivesThePictureItShows() throws {
+        let image = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255])), parent = SimpleLayer(), child = SimpleLayer()
+        XCTAssertNil(LoomLayerSnapshot.image(of: parent))
+        parent.addSublayer(child)
+        child.contents = image
+        XCTAssertTrue(LoomLayerSnapshot.image(of: parent) === image)
+    }
 }
 #endif

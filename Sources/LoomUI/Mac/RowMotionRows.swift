@@ -19,6 +19,12 @@ public extension LoomRowMotion {
     }
 }
 
+public extension LoomLayerSnapshot {
+    @_disfavoredOverload static func image(of layer: LoomHostLayer, native: (scale: CGFloat, space: CGColorSpace)? = nil) -> CGImage? {
+        layer.appKitLayer.flatMap { image(of: $0, native: native) }
+    }
+}
+
 public extension LoomView {
     func isLifted(_ element: Element) -> Bool { unprojectedFrame(of: element) != nil }
     func setPointerCursor(_ name: ((CGPoint) -> String?)?) { pointerCursor = name.map { find in { find($0).flatMap(LoomHostCursor.named) } } }
