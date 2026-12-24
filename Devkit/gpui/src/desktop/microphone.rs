@@ -2,7 +2,7 @@ use alsa::{
     Direction, PCM, ValueOr,
     pcm::{Access, Format, HwParams},
 };
-use pulseaudio::protocol::{self, Command, Prop, ProtocolError, PulseError, SourceInfo};
+use pulseaudio::protocol::{self, Command, Prop, ProtocolError, PulseError, SourceInfo, SubscriptionEventFacility, SubscriptionEventType, SubscriptionMask};
 use safer_ffi::{prelude::*, slice};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -48,7 +48,7 @@ struct Server {
 }
 
 enum Input {
-    Server(Server, u32),
+    Server(Server, u32, u32),
     Card(PCM),
 }
 
@@ -125,9 +125,9 @@ fn open_card(card: &str) -> alsa::Result<PCM> {
 fn open_server(connection: UnixStream, number: Option<u32>) -> Result<Input, ProtocolError> {
     connection.set_read_timeout(Some(ANSWER))?;
     let mut server = Server { connection: BufReader::new(connection), version: protocol::MAX_VERSION };
-    let channel = server.record(number)?;
+    let (channel, source) = server.record(number)?;
     server.connection.get_ref().set_read_timeout(None)?;
-    Ok(Input::Server(server, channel))
+    Ok(Input::Server(server, channel, source))
 }
 
 fn open(number: Option<u32>) -> Result<Input, ProtocolError> {
@@ -137,9 +137,19 @@ fn open(number: Option<u32>) -> Result<Input, ProtocolError> {
     }
 }
 
+fn ends(command: &Command, source: u32) -> bool {
+    match command {
+        Command::RecordStreamKilled(_) | Command::RecordStreamMoved(_) => true,
+        Command::SubscribeEvent(event) => {
+            event.event_facility == SubscriptionEventFacility::Source && event.event_type == SubscriptionEventType::Removed && event.index == Some(source)
+        }
+        _ => false,
+    }
+}
+
 fn start(id: u32, number: Option<u32>, changed: Changed) -> Result<(), ProtocolError> {
     let input = open(number)?;
-    let connection = if let Input::Server(server, _) = &input { Some(server.connection.get_ref().try_clone()?) } else { None };
+    let connection = if let Input::Server(server, ..) = &input { Some(server.connection.get_ref().try_clone()?) } else { None };
     let microphone = Arc::new(Microphone { id, changed, recording: Mutex::new(Recording { connection, ..Default::default() }) });
     lock(&OPEN).insert(id, microphone.clone());
     thread::Builder::new().name("microphone".into()).spawn(move || microphone.run(input)).inspect_err(|_| drop(lock(&OPEN).remove(&id)))?;
@@ -160,7 +170,7 @@ impl Microphone {
 
     fn run(&self, input: Input) {
         let _ = match input {
-            Input::Server(mut server, channel) => self.follow(&mut server.connection, server.version, channel),
+            Input::Server(mut server, channel, source) => self.follow(&mut server.connection, server.version, channel, source),
             Input::Card(card) => self.follow_card(&card).map_err(|error| failed(error).into()),
         };
         self.change(|recording| recording.lost = true);
@@ -179,7 +189,7 @@ impl Microphone {
         }
     }
 
-    fn follow(&self, input: &mut impl BufRead, version: u16, channel: u32) -> Result<(), ProtocolError> {
+    fn follow(&self, input: &mut impl BufRead, version: u16, channel: u32, source: u32) -> Result<(), ProtocolError> {
         let mut message = Vec::new();
         loop {
             let header = protocol::read_descriptor(input)?;
@@ -193,7 +203,8 @@ impl Microphone {
                     return Ok(());
                 }
             } else if header.channel == u32::MAX
-                && let Ok((_, Command::RecordStreamKilled(_) | Command::RecordStreamMoved(_))) = Command::read_tag_prefixed(&mut message.as_slice(), version)
+                && let Ok((_, command)) = Command::read_tag_prefixed(&mut message.as_slice(), version)
+                && ends(&command, source)
             {
                 return Ok(());
             }
@@ -215,7 +226,7 @@ impl Server {
         Ok(protocol::read_reply_message(&mut self.connection, self.version)?.1)
     }
 
-    fn record(&mut self, number: Option<u32>) -> Result<u32, ProtocolError> {
+    fn record(&mut self, number: Option<u32>) -> Result<(u32, u32), ProtocolError> {
         let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok()).filter(|cookie| cookie.len() == COOKIE).unwrap_or(vec![0; COOKIE]);
         let greeting: protocol::AuthReply = self.ask(&Command::Auth(protocol::AuthParams { version: self.version, supports_shm: false, supports_memfd: false, cookie }))?;
         self.version = self.version.min(greeting.version);
@@ -234,7 +245,8 @@ impl Server {
             flags: protocol::stream::StreamFlags { no_move: true, adjust_latency: true, ..Default::default() },
             ..Default::default()
         }))?;
-        Ok(stream.channel)
+        protocol::write_command_message(self.connection.get_mut(), 0, &Command::Subscribe(SubscriptionMask::SOURCE), self.version)?;
+        Ok((stream.channel, source))
     }
 }
 
@@ -303,9 +315,18 @@ mod tests {
     fn follow(messages: &[Vec<u8>]) -> (Vec<i16>, usize) {
         let (microphone, bytes) = (microphone(), messages.concat());
         let mut input = bytes.as_slice();
-        microphone.follow(&mut input, protocol::MAX_VERSION, 5).unwrap();
+        microphone.follow(&mut input, protocol::MAX_VERSION, 5, 7).unwrap();
         let samples = lock(&microphone.recording).samples.make_contiguous().as_chunks().0.iter().copied().map(i16::from_le_bytes).collect();
         (samples, input.len())
+    }
+
+    #[test]
+    fn the_recording_ends_when_its_own_source_is_removed() {
+        use {SubscriptionEventFacility::*, SubscriptionEventType::*};
+        let event = |event_facility, event_type, index| notice(Command::SubscribeEvent(protocol::SubscriptionEvent { event_facility, event_type, index: Some(index) }));
+        let others = [event(Source, Removed, 8), event(Source, Changed, 7), event(Sink, Removed, 7)].concat();
+        let messages = [data(5, &[1]), others, data(5, &[2]), event(Source, Removed, 7), data(5, &[3])];
+        assert_eq!(follow(&messages), (vec![1, 2], messages[4].len()));
     }
 
     #[test]
