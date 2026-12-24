@@ -144,6 +144,9 @@ struct Palette {
         let dark = entry?.isDark ?? (name == "Night" || name == "dark")
         isDark = dark
         colors = Self.base.mapValues { Ink(rgb: dark ? $0.1 : $0.0) }
+        #if os(macOS)
+        colors.merge(SystemColors.inks(dark: dark)) { $1 }
+        #endif
         colors["clear"] = .clear
         colors["overlay"] = Ink(rgb: 0, dark ? 0.6 : 0.4)
         for (key, text) in entry?.colors ?? [:] {
