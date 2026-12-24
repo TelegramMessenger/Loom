@@ -100,6 +100,7 @@ final class ScrollState {
     var contentLead: CGFloat = 0
     var elastic = false
     var resizeDeferred = false
+    var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? = nil
 
     func invalidateCreatedRange() {
         createdRange = 0..<0
@@ -166,6 +167,7 @@ final class ScrollState {
         contentLead = 0
         elastic = false
         resizeDeferred = false
+        hostScrollerInsets = nil
     }
 }
 
@@ -235,6 +237,11 @@ public final class Element {
         guard case let .record(r) = storedStyle.scrollerInsets else { return nil }
         return (r["top"].flatMap(Style.finite) ?? 0, r["bottom"].flatMap(Style.finite) ?? 0)
     }
+    public var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? {
+        get { scroll?.hostScrollerInsets }
+        set { if newValue != nil || scroll != nil { scrollState.hostScrollerInsets = newValue } }
+    }
+    public var shownScrollerInsets: (top: CGFloat, bottom: CGFloat) { styleScrollerInsets ?? hostScrollerInsets ?? (0, 0) }
     public var anchorsBottom: Bool { kind == .scroll && style.anchor.asString == "bottom" }
     public var sticksToBottom: Bool {
         get { anchorsBottom && (scroll?.sticksToBottom ?? true) }
@@ -1023,10 +1030,25 @@ public final class Element {
         return k
     }
 
-    package var isInRow: Bool {
+    public var isInRow: Bool {
         switch layoutParent?.kind {
         case .hstack, .button, .hlist, .hscroll: return true
         default: return false
+        }
+    }
+
+    public var insetsLayer: Bool {
+        switch kind {
+        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
+        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
+        default: return false
+        }
+    }
+
+    public var roundsLayer: Bool {
+        switch kind {
+        case .divider, .toggle, .colorPicker, .progress, .slider, .stepSlider, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .fireTimer, .chart, .chartPreview, .chartLegend, .glassWave: return false
+        default: return true
         }
     }
 
@@ -8205,6 +8227,15 @@ extension LoomRuntime {
                 exceeded = "frame instruction limit"
                 profiler.record(LoomRuntimeFault(message: "frame instruction limit", frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
                 return .null
+            }
+            if work >= nextCheck {
+                nextCheck = work + 65_536
+                if meterExpired {
+                    let message = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
+                    exceeded = message
+                    profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
+                    return .null
+                }
             }
         }
         let probe = profiler.probe

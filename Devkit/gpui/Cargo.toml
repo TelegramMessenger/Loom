@@ -61,6 +61,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 tiny-skia-path = "0.12"
 
 [dev-dependencies]
+gpui_renderer_cpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "c30724f2f7d477f31b220eb07bafa46583f27848", features = ["headless-renderer"] }
 naga = { version = "31.0.1", features = ["wgsl-in"] }
 
 [lib]
@@ -74,3 +75,6 @@ windows = { version = "0.62", features = ["Media_Control", "Media_Editing", "Med
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 png = "0.18"
+
+[profile.release.package.gpui_renderer_cpu]
+codegen-units = 1
