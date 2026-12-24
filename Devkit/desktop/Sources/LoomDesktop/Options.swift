@@ -37,7 +37,7 @@ struct Options {
     #endif
 
     #if os(Linux) || os(Windows)
-    private static let modelsUsage = " [--models file.json]"
+    private static let modelsUsage = " [--models file.json] [--sounds file.json|folder]"
     private static let watchUsage = " [--watch]"
     private static let spellUsage = """
 
@@ -94,6 +94,7 @@ struct Options {
     var media: URL?
     #if os(Linux) || os(Windows)
     var models: LoomModelAssetSource?
+    var sounds: SoundFiles?
     #endif
     var size: CGSize?
     var minimumSize: CGSize?
@@ -286,6 +287,7 @@ struct Options {
             case "--media": media = URL(fileURLWithPath: value)
             #if os(Linux) || os(Windows)
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
+            case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
             #endif
             case "--size":
                 let v = try numbers(value, 2, argument)
@@ -468,6 +470,9 @@ struct Options {
         icons = icons ?? find("icons") ?? find("icons.lvt")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
+        #if os(Linux) || os(Windows)
+        sounds = sounds ?? find("sounds/sounds.json").flatMap(SoundFiles.found)
+        #endif
     }
 
     var files: [URL] { [screen, mock, theme, strings].compactMap { $0 } + (prelude.map(Prelude.files) ?? []) }
@@ -481,6 +486,7 @@ struct Options {
         (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
         #if os(Linux) || os(Windows)
         next.models = models
+        next.sounds = sounds
         #endif
         return next
     }
