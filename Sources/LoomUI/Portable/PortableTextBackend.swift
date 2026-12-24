@@ -20,7 +20,9 @@ public enum LoomLabelLineBreak: Int {
     case byWordWrapping, byCharWrapping, byClipping, byTruncatingHead, byTruncatingTail, byTruncatingMiddle
 }
 
-public enum TextSystem {}
+public enum TextSystem {
+    public typealias AttributedTextAlignment = LoomTextAlignment
+}
 
 public final class LoomCoreTextBackend {
     static let alignmentKey = NSAttributedString.Key("LoomAlignment")
@@ -46,6 +48,12 @@ public final class LoomCoreTextBackend {
             let result = NSMutableAttributedString(string: "")
             for span in spans where !span.text.isEmpty { result.append(NSAttributedString(string: span.text, attributes: span.fields(fallback: color))) }
             storage = result
+        }
+
+        public static func spans(_ spans: Value, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme) -> Self? {
+            let rich = LoomSpans.parse(spans)
+            guard !rich.string.isEmpty, let shaped = LoomSpanShaper.attributed(rich, font: font, color: color, theme: theme, resolvesInk: true) else { return nil }
+            return Self(input: shaped.text)
         }
 
         public static func markdown(_ text: String, font: LoomFont, boldFont: LoomFont, color: LoomColor, linkColor: LoomColor) -> Self {

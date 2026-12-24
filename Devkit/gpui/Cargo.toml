@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-desktop = ["dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_properties", "dep:icu_segmenter", "dep:image", "dep:linuxvideo", "dep:log", "dep:loom_media", "dep:png", "dep:raw-window-handle", "dep:resvg", "dep:rustix", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
+desktop = ["dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_properties", "dep:icu_segmenter", "dep:image", "dep:linuxvideo", "dep:log", "dep:loom_media", "dep:lyon_path", "dep:png", "dep:raw-window-handle", "dep:resvg", "dep:rustix", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
 pipewire-camera = ["desktop", "dep:pipewire"]
 demo = []
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support", "gpui_platform/text-system"]
@@ -18,6 +18,7 @@ icu_properties = { version = "2.3", default-features = false, features = ["compi
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
 image = { version = "0.25", default-features = false, features = ["ico", "png"], optional = true }
 loom_media = { path = "../media", optional = true }
+lyon_path = { version = "1.0.19", optional = true }
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 unicode-bidi = "0.3.18"
@@ -64,6 +65,9 @@ naga = { version = "31.0.1", features = ["wgsl-in"] }
 
 [lib]
 crate-type = ["staticlib", "rlib"]
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 windows = { version = "0.62", features = ["Media_Control", "Media_Editing", "Media_SpeechSynthesis"] }

@@ -364,3 +364,7 @@ public extension LoomView {
 }
 
 typealias LoomPressedGlass = GlassPressEntry<Element, CALayer, CATransform3D, NSView>
+
+enum LoomNativeTextInk {
+    static func value(_ color: LoomColor) -> Any { color.native }
+}

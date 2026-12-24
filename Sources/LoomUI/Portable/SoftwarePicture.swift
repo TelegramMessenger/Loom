@@ -367,6 +367,7 @@ struct LoomSoftwarePicture {
         let clears = source == nil
         var row = area?.row(over: columns), cutRow = cut?.area.row(over: columns)
         var coverage = [Float](repeating: 1, count: columns.count), colors = [SIMD4<Float>](repeating: .zero, count: columns.count)
+        let replaces = step.blend == .copy && !isOpaque
         var plain: SIMD4<UInt8>?, copied: LoomPixelSampler?
         switch source {
         case nil: plain = levels(.zero)
@@ -374,7 +375,7 @@ struct LoomSoftwarePicture {
             let color = color * opacity
             for index in colors.indices { colors[index] = color }
             if step.blend == .copy || step.blend == .normal && color.w == 1 { plain = levels(color * 255) }
-        case let .picture(sampler)? where sampler.isCopied && step.blend == .normal && opacity == 1: copied = sampler
+        case let .picture(sampler)? where sampler.isCopied && opacity == 1 && (step.blend == .normal || replaces): copied = sampler
         default: break
         }
         for y in area?.rows(in: height) ?? 0 ..< height {
@@ -399,7 +400,7 @@ struct LoomSoftwarePicture {
             if let copied {
                 for (index, x) in columns.enumerated() where coverage[index] > 0 {
                     let bytes = copied.bytes(x: x, y: y)
-                    if coverage[index] == 1, bytes.w == 255 {
+                    if coverage[index] == 1, replaces || bytes.w == 255 {
                         put(bytes, at: start + index * 4)
                     } else {
                         blend(SIMD4<Float>(Float(bytes.x), Float(bytes.y), Float(bytes.z), Float(bytes.w)) / 255, step.blend, coverage: coverage[index], at: start + index * 4)

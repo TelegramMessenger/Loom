@@ -281,6 +281,17 @@ pub fn loom_glass(program: c_slice::Ref<'_, u8>) -> bool {
     true
 }
 
+#[cfg(feature = "capture")]
+pub fn is_allowed() -> bool {
+    static ALLOWED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("LOOM_HOST_EFFECTS").is_none_or(|value| value != "0"));
+    *ALLOWED
+}
+
+#[cfg(not(feature = "capture"))]
+pub fn is_allowed() -> bool {
+    true
+}
+
 pub fn set_window_effects(supported: bool) {
     WINDOW_EFFECTS.set(Some(supported));
 }
@@ -289,7 +300,7 @@ pub fn set_window_effects(supported: bool) {
 pub fn loom_glass_supported() -> bool {
     WINDOW_EFFECTS
         .get()
-        .unwrap_or(cfg!(not(target_os = "windows")))
+        .unwrap_or(cfg!(not(target_os = "windows")) && is_allowed())
 }
 
 #[derive_ReprC]

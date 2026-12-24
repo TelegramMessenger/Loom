@@ -108,6 +108,24 @@ final class ShaderTests: XCTestCase {
         XCTAssertNil(LoomShaders.renderImage("no_such_shader", content: nil, size: CGSize(width: 8, height: 8), scale: 1))
     }
 
+    func testTweenedArgumentsDrawThroughTheMetalLayerUntilTheyLand() throws {
+        guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
+        let (view, window) = try render("""
+        state k = 0
+        MetalView("aurora", k, animatesArgs: true).frame(width: 40, height: 30).animation(duration: 0.5, curve: "linear").id("tweened")
+        """)
+        let state = try XCTUnwrap(try layer(view, id: "tweened").shader)
+        XCTAssertNil(state.metalLayer, "a settled view shows one surface frame")
+        view.runtime.set("k", .double(1))
+        view.updateNow()
+        settle()
+        XCTAssertNotEqual(state.shownArgs, state.args, "the arguments are still on their way")
+        let metal = try XCTUnwrap(state.metalLayer, "moving arguments present drawables instead of a new surface on every commit")
+        XCTAssertFalse(metal.isHidden)
+        XCTAssertTrue(state.frameLayer.isHidden)
+        _ = window
+    }
+
     func testShadedViewCapturesItsOwnPaintAndChildrenUpright() throws {
         let (view, window) = try render("""
         ZStack(alignment: .top) {

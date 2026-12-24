@@ -22,16 +22,9 @@ package final class LoomAppearanceTracker {
 
     package init() {}
 
-    private func listHasHandlers(_ list: Element, nodes: [Node]) -> Bool {
+    private func listHasHandlers(_ list: Element, document: Document) -> Bool {
         if let known = nodesWithHandlers[list.node] { return known }
-        var visited = Set<Int32>()
-        func visit(_ index: Int32) -> Bool {
-            guard nodes.indices.contains(Int(index)), visited.insert(index).inserted else { return false }
-            let node = nodes[Int(index)]
-            if node.props.contains(where: { $0.key == .onAppear || $0.key == .onDisappear }) { return true }
-            return node.children.contains(where: visit)
-        }
-        let found = nodes[Int(list.node)].children.contains(where: visit)
+        let found = document.handlesAppearance(under: list.node)
         nodesWithHandlers[list.node] = found
         return found
     }
@@ -48,7 +41,7 @@ package final class LoomAppearanceTracker {
         guard runtime.hierarchyGeneration != generation || switches != alternativeSwitches else { return false }
         generation = runtime.hierarchyGeneration
         alternativeSwitches = switches
-        let nodes = runtime.document.nodes
+        let document = runtime.document
         var appeared: [(Element, Int32)] = []
         var disappeared: [View] = []
         var live = Set<ObjectIdentifier>()
@@ -59,7 +52,7 @@ package final class LoomAppearanceTracker {
             return View(element: e, position: position)
         }
         func visit(_ e: Element) {
-            if e.isLazy, listHasHandlers(e, nodes: nodes) {
+            if e.isLazy, listHasHandlers(e, document: document) {
                 track(list: e)
                 return
             }

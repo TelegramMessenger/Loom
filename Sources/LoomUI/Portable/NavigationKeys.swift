@@ -1,18 +1,6 @@
+@_exported import enum LoomNavigation.HandlerPriority
+@_exported import enum LoomNavigation.KeyHandlerResult
 import LoomCore
-
-public enum HandlerPriority: Int, Comparable {
-    case gesture = -1, low = 0, medium = 1, high = 2, modal = 3, supreme = 4
-
-    public static func < (lhs: HandlerPriority, rhs: HandlerPriority) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
-}
-
-public enum KeyHandlerResult {
-    case invoked
-    case rejected
-    case invokeNext
-}
 
 enum NavigationKey: UInt16 {
     case commandBack = 33, submit = 36, escape = 53, back = 123, next = 124

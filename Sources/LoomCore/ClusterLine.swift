@@ -91,11 +91,11 @@ public final class LoomClusterLine: LoomLineGeometry {
     let clusters: [Cluster]
     private let styles: [LoomClusterStyle]
     private let logical: [Int]
-    private let isRightToLeft: Bool
+    private let readsRightToLeft: Bool
 
     fileprivate init(_ unplaced: [Cluster], styles: [LoomClusterStyle], range: NSRange, isRightToLeft: Bool, cut: Range<Int>?, measuring: Bool, levels known: [Int]? = nil) {
         self.styles = styles
-        self.isRightToLeft = isRightToLeft
+        readsRightToLeft = isRightToLeft
         self.cut = cut
         characterRange = range
         var simple = !isRightToLeft && known?.contains { $0 > 0 } != true, hasTabs = false
@@ -241,8 +241,8 @@ public final class LoomClusterLine: LoomLineGeometry {
         let start = head.last.map { NSMaxRange($0.range) } ?? characterRange.location
         let end = max(start, tail.first?.range.location ?? NSMaxRange(characterRange))
         var levels: [Int]?
-        if !clusters.isEmpty, isRightToLeft || clusters.contains(where: { $0.direction == .rightToLeft }) {
-            var whole = Self.levels(clusters, isRightToLeft: isRightToLeft)
+        if !clusters.isEmpty, readsRightToLeft || clusters.contains(where: { $0.direction == .rightToLeft }) {
+            var whole = Self.levels(clusters, isRightToLeft: readsRightToLeft)
             let word = tail.firstIndex { !$0.isWhitespace }
             let hidden = clusters[head.count..<(word == nil ? clusters.count : tail.startIndex)]
             var beside = (word == nil ? hidden.firstIndex { !$0.isWhitespace } : hidden.lastIndex { !$0.isWhitespace }) ?? max(0, head.count - 1)
@@ -250,10 +250,10 @@ public final class LoomClusterLine: LoomLineGeometry {
                 if whole[word] % 2 == 0 {
                     beside = word
                     for space in tail.startIndex..<word { whole[space] = whole[word] }
-                    if isRightToLeft, let last = head.lastIndex(where: { !$0.isWhitespace }), whole[last] == whole[word] {
+                    if readsRightToLeft, let last = head.lastIndex(where: { !$0.isWhitespace }), whole[last] == whole[word] {
                         for space in (last + 1)..<head.count { whole[space] = whole[word] }
                     }
-                } else if isRightToLeft, whole[head.count - 1] == 2 {
+                } else if readsRightToLeft, whole[head.count - 1] == 2 {
                     beside = head.count - 1
                 }
             }
@@ -262,7 +262,7 @@ public final class LoomClusterLine: LoomLineGeometry {
             placed.append(contentsOf: whole[tail.indices])
             levels = placed
         }
-        return LoomClusterLine(head + token + tail, styles: styles + mark.styles, range: characterRange, isRightToLeft: isRightToLeft, cut: start..<end,
+        return LoomClusterLine(head + token + tail, styles: styles + mark.styles, range: characterRange, isRightToLeft: readsRightToLeft, cut: start..<end,
                                measuring: measuring, levels: levels)
     }
 

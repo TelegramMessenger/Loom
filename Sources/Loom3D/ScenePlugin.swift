@@ -91,6 +91,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var shadows = SceneShadows3D()
         var paused = false
         var idleFps: Double = 0
+        var tickFps: Double = 0
         var gravity = F3(0, -9.81, 0)
         var fields: [LoomPhysicsField] = []
         var fieldSpec = Value.null
@@ -122,7 +123,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var triedMetal = false
     var stopFrames: (() -> Void)?
     var handlers: Set<String> = []
-    var keyParameters = 1
     var animationEventParameters = 1
     private var handlesTick = false
     var ticking: Bool { handlesTick && config.ticks }
@@ -140,8 +140,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var followTarget: F3?
     var followSettled = true
     var cameraOverride: (eye: F3, target: F3, up: F3, fov: Float?)?
-    var keysDown: Set<UInt16> = []
-    var heldKeyNames: [UInt16: String] = [:]
+    let gameKeys: LoomGameKeys
     var focused = false
     var uniforms = Uniforms3D()
     var planes: [F4] = Array(repeating: F4(0, 0, 0, 0), count: 6)
@@ -181,7 +180,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         usesPanels = index == 0 && doc.uses(.panel3d)
         hostsSeveralScenes = index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         handlers = Set(doc.handlers.map { $0.name })
-        keyParameters = doc.handlers.first(where: { $0.name == "key" })?.parameters ?? 1
+        gameKeys = LoomGameKeys(doc, hearsKeyUp: false)
         animationEventParameters = doc.handlers.first(where: { $0.name == "animationEvent" })?.parameters ?? 1
         handlesTick = index == 0 && handlers.contains("tick")
         game.fixedTicking = index == 0 && handlers.contains("fixedTick")
@@ -405,6 +404,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
+            c.tickFps = ScenePluginPolicy.tickFps(r["tickFps"])
             c.vignette = SceneVignette3D.intensity(Scene3DModel.float(r["vignette"], 0))
             c.tiltShift = TiltShift3D(r["tiltShift"])
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
@@ -451,7 +451,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     private var lastTickAt: Double = 0
 
     var wantsFullRate: Bool {
-        let input = ScenePluginPolicy.isInputActive(now: mediaTime(), lastInteraction: lastInteraction, ambientAfter: Self.ambientAfter, pressing: pressing, hasKeysDown: !keysDown.isEmpty, gesture: view?.pointerGestureActive ?? false)
+        let input = ScenePluginPolicy.isInputActive(now: mediaTime(), lastInteraction: lastInteraction, ambientAfter: Self.ambientAfter, pressing: pressing, hasKeysDown: gameKeys.hasTaken, gesture: view?.pointerGestureActive ?? false)
         return ScenePluginPolicy.wantsFullRate(input: input, pending: scene.hasTerrainWork || renderer?.resourcesPending == true, idleFps: config.idleFps,
                                                motion: !followSettled || physicsAwake || game.fixedTicking || ticking || panelAnimating || !(physics?.navAgents.isEmpty ?? true))
     }
@@ -588,10 +588,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func runTick(_ dt: Double, _ view: LoomView) {
-        let rate = scene.limits.ticksPerSecond
-        if rate > 0 {
-            guard scene.time - lastTick >= 1 / rate * 0.999 else { return }
-        }
+        guard scene.time - lastTick >= ScenePluginPolicy.tickInterval(limit: scene.limits.ticksPerSecond, tickFps: config.tickFps) else { return }
         let elapsed = min(scene.time - lastTick, 0.25)
         lastTick = scene.time
         stats.ticks += 1
@@ -745,7 +742,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     @_spi(Benchmark) public var cadenceReport: String {
-        let flags: [(String, Bool)] = [("input", ScenePluginPolicy.recentInput(now: mediaTime(), lastInteraction: lastInteraction, ambientAfter: Self.ambientAfter)), ("pressing", pressing), ("keys", !keysDown.isEmpty), ("follow", !followSettled), ("physics", physicsAwake), ("fixedTicking", game.fixedTicking), ("ticking", ticking), ("panels", panelAnimating), ("terrain", scene.hasTerrainWork), ("glyphs", renderer?.glyphsPending == true), ("nav", !(physics?.navAgents.isEmpty ?? true)), ("gesture", view?.pointerGestureActive ?? false)]
+        let flags: [(String, Bool)] = [("input", ScenePluginPolicy.recentInput(now: mediaTime(), lastInteraction: lastInteraction, ambientAfter: Self.ambientAfter)), ("pressing", pressing), ("keys", gameKeys.hasTaken), ("follow", !followSettled), ("physics", physicsAwake), ("fixedTicking", game.fixedTicking), ("ticking", ticking), ("panels", panelAnimating), ("terrain", scene.hasTerrainWork), ("glyphs", renderer?.glyphsPending == true), ("nav", !(physics?.navAgents.isEmpty ?? true)), ("gesture", view?.pointerGestureActive ?? false)]
         return "clockFps \(clockFps) full: " + flags.filter { $0.1 }.map { $0.0 }.joined(separator: ",")
     }
 
@@ -912,13 +909,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
         noteInteraction()
         guard let c = container, let root = view.runtime.root, LoomScenePlugin.contains(root, c) else { return false }
-        if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
-        guard handlers.contains("key") else { return false }
-        if event.isARepeat { return keysDown.contains(event.keyCode) }
-        guard view.handleTaking("key", [.string(LoomScenePlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys) else { return false }
-        keysDown.insert(event.keyCode)
-        schedule()
-        return true
+        let taken = gameKeys.press(String(event.keyCode), name: LoomScenePlugin.keyName(event), isRepeat: event.isARepeat) {
+            view.handleTaking("key", $0, directInput: view.routesShortcutKeys)
+        }
+        if taken, !event.isARepeat { schedule() }
+        return taken
     }
 
     static func contains(_ root: Element, _ e: Element) -> Bool {
@@ -928,9 +923,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
-        heldKeyNames[event.keyCode] = nil
-        guard keysDown.remove(event.keyCode) != nil else { return false }
-        if keyParameters >= 2 { _ = view.handle("key", [.string(LoomScenePlugin.keyName(event)), .bool(false)]) }
+        guard let released = gameKeys.release(String(event.keyCode)) else { return false }
+        for event in released.events { _ = view.handle(event.name, event.arguments) }
         schedule()
         return true
     }
@@ -942,7 +936,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     func answer(_ name: String, _ args: [Value]) -> Value {
         if let result = queryGame(name, args) { return result }
         if let result = queryCustom(name, args) { return result }
-        if name == "g3d.keys" { return .list(Set(heldKeyNames.values).sorted().map(Value.string)) }
+        if name == "g3d.keys" { return gameKeys.list }
         if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
         return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
     }

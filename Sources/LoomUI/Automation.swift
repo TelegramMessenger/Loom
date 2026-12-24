@@ -47,9 +47,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) @discardableResult public func glassSegmentsPointer(id: String, phase: Int, x: CGFloat, y: CGFloat) -> Int? {
-        var found: Element?
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        guard let l = found?.renderObject as? SegmentsLayer, let native = l.native else { return nil }
+        guard let l = LoomElementLookup.findElement(in: runtime.root, id: id)?.renderObject as? SegmentsLayer, let native = l.native else { return nil }
         let cs = native.layout.controlSize
         let p = AutomationActionPolicy.pointerPoint(x: x, y: y, bounds: l.bounds.size, control: cs)
         switch AutomationActionPolicy.pointerPhase(phase) {
@@ -63,9 +61,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) @discardableResult public func glassSegmentsSelect(id: String, index: Int, animated: Bool) -> Bool {
-        var found: Element?
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        guard let l = found?.renderObject as? SegmentsLayer, let native = l.native else { return false }
+        guard let l = LoomElementLookup.findElement(in: runtime.root, id: id)?.renderObject as? SegmentsLayer, let native = l.native else { return false }
         native.select(index, animated: animated)
         return true
     }

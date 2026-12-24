@@ -3,6 +3,7 @@ import LoomCompiler
 @testable import LoomCore
 import LoomModelPayload
 import LoomSIMD
+import LoomUI
 import XCTest
 
 final class SceneDriver3DTests: XCTestCase {
@@ -42,6 +43,20 @@ final class SceneDriver3DTests: XCTestCase {
     }
 
     private let red = SIMD4<UInt8>(255, 0, 0, 255), blue = SIMD4<UInt8>(0, 0, 255, 255)
+
+    func testTheCameraIsTheEar() throws {
+        let stage = try Stage(scene("Mesh(.box).position([2, 1, 0]).id(\"horn\"); Mesh(.box).id(\"hero\")", "camera: .follow(\"hero\", offset: [0, 9, 0])"))
+        let ear = LoomAudioListener(position: F3(0, 9, 0), forward: F3(0, -1, 0), up: F3(0, 0, -1))
+        XCTAssertEqual(stage.driver.spatialListener(), ear)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.driver.spatialListener(), ear)
+        var horn: Element?
+        stage.runtime.root.forEachDescendant { if $0.style.id == "horn" { horn = $0 } }
+        let element = try XCTUnwrap(horn)
+        XCTAssertTrue(stage.driver.spatialContains(element))
+        XCTAssertEqual(stage.driver.spatialPosition(of: element), F3(2, 1, 0))
+        XCTAssertFalse(stage.driver.spatialContains(stage.runtime.root))
+    }
 
     func testAStillSceneIsDrawnOnce() throws {
         let stage = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))

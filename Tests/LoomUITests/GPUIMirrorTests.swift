@@ -612,6 +612,31 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.resources.imageCount, 1)
     }
 
+    func testOnlyPicturesThatNeedConversionArePreparedOutOfSight() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let stored = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 200, count: 64), width: 4, height: 4, bytesPerRow: 16, space: space))
+        let layer = box(0, 2000, 40, 40)
+        layer.contents = try image(4, 4)
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+        layer.contents = stored
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 0, "its pixels are ready, a copy made ahead would only hold memory")
+        layer.frame.origin.y = 0
+        record()
+        XCTAssertEqual(sink.uploads.map(\.pixels.count), [64])
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+    }
+
+    func testAPictureCutFromALargerOneIsPreparedOutOfSight() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let large = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 200, count: 1024), width: 64, height: 4, bytesPerRow: 256, space: space))
+        let layer = box(0, 2000, 40, 40)
+        layer.contents = try XCTUnwrap(large.cropping(to: CGRect(x: 8, y: 0, width: 4, height: 4)))
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+    }
+
     func testALayerShowsAnImageAnotherLayerStoppedWaitingFor() throws {
         let first = box(0, 2000, 40, 40), second = box(0, 2100, 40, 40), shared = try image(4, 4)
         first.contents = shared

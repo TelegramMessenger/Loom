@@ -243,7 +243,7 @@ final class CodegenDispatchTests: XCTestCase {
         XCTAssertEqual(compileErrorMessage("Panel3D(.texture) { Text(\"hi\") }"), "unknown view Panel3D")
         XCTAssertEqual(
             compileErrorMessage("Scene3D(camera: .perspective) { Text(\"hi\") }"),
-            "only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Emitter3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); Text is not a 3D node"
+            "only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Emitter3D, Sprites3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); Text is not a 3D node"
         )
         XCTAssertEqual(compileErrorMessage("NoSuchView()"), "unknown view NoSuchView")
     }
