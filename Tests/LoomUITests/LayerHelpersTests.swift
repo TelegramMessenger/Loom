@@ -105,6 +105,31 @@ final class LayerHelpersTests: XCTestCase {
         XCTAssertNil(kept.layer.animationKeys())
     }
 
+    func testALensFrameSetAtOnceEqualsItsTwoSeparateUpdates() {
+        let direct = LoomLensLayers.plain(), separate = LoomLensLayers.plain()
+        let frames = [CGRect(x: 3, y: 4, width: 50, height: 20), CGRect(x: 3, y: 4, width: 50, height: 20), CGRect(x: 9, y: 4, width: 50, height: 20), CGRect(x: 9, y: 4, width: 61.5, height: 22), .zero]
+        for running in [false, true] {
+            for (index, frame) in frames.enumerated() {
+                let origin = CGPoint(x: index, y: 0)
+                for layer in [direct, separate] where running {
+                    for key in ["position", "bounds", "opacity"] {
+                        let animation = CABasicAnimation(keyPath: key)
+                        animation.duration = 5
+                        layer.add(animation, forKey: key)
+                    }
+                }
+                LoomLensAnimation.immediate.frame(direct, frame, boundsOrigin: origin)
+                LoomLensAnimation.immediate.update(separate, key: "position", value: NSValue(point: frame.origin))
+                LoomLensAnimation.immediate.update(separate, key: "bounds", value: NSValue(rect: CGRect(origin: origin, size: frame.size)))
+                XCTAssertEqual(direct.position, frame.origin)
+                XCTAssertEqual(direct.position, separate.position)
+                XCTAssertEqual(direct.bounds, separate.bounds)
+                XCTAssertEqual(direct.animationKeys(), separate.animationKeys())
+                XCTAssertEqual(direct.animationKeys(), running ? ["opacity"] : nil)
+            }
+        }
+    }
+
     private func lens<T>(_ value: T?) throws -> T {
         guard let value else { throw XCTSkip("no liquid glass lens on this system") }
         return value
