@@ -36,6 +36,8 @@ final class GlassRenderer {
     var keyWindow: () -> Bool = { GlassHost.capturing || loom_host_active() }
     private(set) var builds = 0
     private(set) var paints = 0
+    private(set) var contentCaptures = 0
+    private(set) var contentBuilds = 0
     private var cache: [GlassCacheID: (key: GlassKey, bytes: [UInt8]?, frame: Int)] = [:]
     private var frame = 0
     private var captures = false
@@ -101,13 +103,37 @@ final class GlassRenderer {
         }
     }
 
+    func captureContent(_ member: GlassMember, opacity: Double) -> (() -> Void)? {
+        #if os(Linux) || os(Windows)
+        let id = GlassCacheID(element: ObjectIdentifier(member.element), part: 0)
+        guard cache[id]?.bytes?.isEmpty == false, GlassSceneLayout.usable(member.rect) else { return nil }
+        let scale = GlassHost.scale
+        let box = MetalGlassForeground.contentOffscreen(glassPixels: member.rect.glassBox.map { $0 * scale })
+        let width = box[2], height = box[3]
+        guard width <= 4096, height <= 4096, width * height <= 1 << 21, loom_glass_content_begin() else { return nil }
+        contentCaptures += 1
+        return { [self] in
+            guard loom_glass_content_end(Float(Double(box[0]) / scale), Float(Double(box[1]) / scale), UInt32(width), UInt32(height)) else { return }
+            var rgba = [UInt8](repeating: 0, count: width * height * 4)
+            guard loom_glass_content_copy(&rgba, rgba.count) else { return }
+            contentBuilds += 1
+            let rect = box.map { Double($0) / scale }
+            let content = GlassProgramContent(rgba: rgba, width: width, height: height, rect: rect)
+            guard let bytes = Self.build([member], spacing: nil, opacity: opacity, content: content) else { return }
+            _ = loom_glass_content_paint(bytes, bytes.count)
+        }
+        #else
+        return nil
+        #endif
+    }
+
     private static func radius(_ m: GlassMember) -> Double {
         max(0, min(m.look.radius * (m.press?.scale ?? 1), Double(min(m.rect.width, m.rect.height)) / 2))
     }
 
-    static func build(_ members: [GlassMember], spacing: Double?, opacity: Double) -> [UInt8]? {
+    static func build(_ members: [GlassMember], spacing: Double?, opacity: Double, content: GlassProgramContent? = nil) -> [UInt8]? {
         var look = members[0].look
-        look.contentLensing = false
+        look.contentLensing = content != nil
         let scale = GlassHost.scale
         let hasPath = members.contains { $0.path != nil }
         var layout = GlassSceneLayout(look: look, spacing: CGFloat(spacing ?? -1), single: members.count == 1)
@@ -146,8 +172,10 @@ final class GlassRenderer {
         let presses = members.compactMap { m in
             m.press.map { GlassProgramPress(state: $0, frame: m.rect, radius: radius(m), dark: m.look.dark) }
         }
+        var local = content
+        if let content { local?.rect = plan.localRect(content.rect).glassBox }
         return program(plan) {
-            $0.glass(GlassProgramGlass(plan: plan, shape: shape, opacity: opacity < 1 ? opacity : nil, press: presses))
+            $0.glass(GlassProgramGlass(plan: plan, shape: shape, content: local, opacity: opacity < 1 ? opacity : nil, press: presses))
         }
     }
 }

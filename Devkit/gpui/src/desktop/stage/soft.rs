@@ -1,3 +1,5 @@
+mod lens;
+
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blur::{self, blur},
@@ -103,6 +105,7 @@ struct Canvas {
 #[derive(Default)]
 pub(super) struct Layers {
     open: Vec<Capture>,
+    lenses: lens::Lenses,
     drawn: Vec<Drawn>,
     held: HashMap<Vec<u32>, Held<Arc<RenderImage>>>,
     turned: HashMap<Vec<u32>, Held<Rc<EffectImage>>>,
@@ -151,6 +154,7 @@ impl Layers {
 
     pub(super) fn begin(&mut self) {
         self.open.clear();
+        self.lenses.begin();
         self.drawn.clear();
         self.clips.clear();
     }
@@ -165,6 +169,7 @@ impl Layers {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
         self.sources.retain(|_, source| std::mem::take(&mut source.used));
@@ -473,6 +478,11 @@ impl Group {
     fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
         let [left, top, right, bottom] = edges(&self.bounds);
         let size = [right - left, bottom - top].map(|side| (side * resolution).ceil().max(1.) as u32);
+        self.draw_sized(size, resolution, drawn, sources, glyphs, detailed)
+    }
+
+    fn draw_sized(&self, size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        let [left, top, ..] = edges(&self.bounds);
         let mut map = Pixmap::new(size[0], size[1])?;
         let view = Transform::from_row(resolution, 0., 0., resolution, -left * resolution, -top * resolution);
         let mut mask: Option<(Bounds<Pixels>, Mask)> = None;

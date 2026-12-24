@@ -657,19 +657,19 @@ final class Painter {
 
     private func paint(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
         let leaf = !e.hasChildren
-        var paintBorder: (() -> Void)?
+        var finishSurface: (() -> Void)?
         var blurred = false
         var plainBorder: (width: Double, ink: Ink)?
         var surface = c
         surface.blend = c.frame == nil && c.mixing !== e ? look.blend : nil
         switch look.surface {
-        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): paintBorder = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
+        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
         case .none: break
         case let .plain(ink, border, line):
             surface.fill(bounds, radii, ink)
             if border > 0 { plainBorder = (border, line) }
-        case let .custom(box?): paintBorder = box.paint(surface, bounds, radii, palette)
-        case .custom: paintBorder = box(e, look, surface, bounds, radii, resting: resting, in: visible, blurred: &blurred)
+        case let .custom(box?): finishSurface = box.paint(surface, bounds, radii, palette)
+        case .custom: finishSurface = box(e, look, surface, bounds, radii, resting: resting, in: visible, blurred: &blurred)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown, blurred: blurred) }
         if look.hasParticleOverlay {
@@ -737,13 +737,13 @@ final class Painter {
                 } else {
                     descend(c, visible)
                 }
-                if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { paintBorder?() }
+                if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
                 if scrolls { scroller(e, c) }
                 return
             }
             drawChildren(e, look, c, bounds, radii, visible)
         }
-        if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { paintBorder?() }
+        if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
     }
 
     private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
@@ -963,7 +963,11 @@ final class Painter {
         if !s.pathData.isEmpty {
             if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
             path(e, c, bounds, shown)
-            if let look { glassPath(e, look, c, resting, bounds, shown) }
+            if let look {
+                return single(e, look, c, resting, bounds, corner: shown?.radii.tl, frame: shown?.pathFrame) {
+                    flatOutline(e, c, bounds, frame: shown?.pathFrame)
+                }
+            }
             return nil
         }
         let stencil = e === maskOwner ? nil : s.mask.fields?["image"]?.asString.flatMap { images.picture($0) }
@@ -1000,8 +1004,9 @@ final class Painter {
             return nil
         }
         if let shader, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
+        var finishGlass: (() -> Void)?
         if let look {
-            glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
+            finishGlass = glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient)
         } else if let wallpaper {
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
@@ -1012,9 +1017,12 @@ final class Painter {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
         if e.kind == .rect, shader == nil, fillInstances(e, c, bounds, radii, in: visible) { again(1.0 / 60) }
-        guard let edge = BoxEdge(e, shown) else { return nil }
+        guard let edge = BoxEdge(e, shown) else { return finishGlass }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        return { edge.paint(c, bounds, radii, line) }
+        return { [finishGlass] in
+            finishGlass?()
+            edge.paint(c, bounds, radii, line)
+        }
     }
 
     static func sides(_ s: ElementStyle) -> Insets {
