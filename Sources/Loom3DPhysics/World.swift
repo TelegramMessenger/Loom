@@ -108,7 +108,7 @@ struct P3BodyFlags {
 }
 
 struct P3BodyState {
-    var v4 = SIMD4<Float>()
+    var v4 = SIMD4<Float>(0, 0, 0, 1)
     var w4 = SIMD4<Float>()
     var dp4 = SIMD4<Float>()
     var dq = SIMD4<Float>(0, 0, 0, 1)
@@ -130,8 +130,8 @@ struct P3BodyState {
         @inline(__always) set { dq = newValue.vector }
     }
     var flags: UInt32 {
-        @inline(__always) get { v4.w.bitPattern }
-        @inline(__always) set { v4.w = Float(bitPattern: newValue) }
+        @inline(__always) get { v4.w.bitPattern & 0x7F_FFFF }
+        @inline(__always) set { v4.w = Float(bitPattern: 0x3F80_0000 | newValue) }
     }
 }
 
@@ -276,6 +276,14 @@ public final class P3World {
     var joints = P3Buffer<P3Joint>(capacity: 16)
     var freeJoints = P3Buffer<Int32>(capacity: 4)
     var activeJoints = P3Buffer<Int32>(capacity: 16)
+    var jointImpulses = P3Buffer<Float>(capacity: 16)
+    var jointLevels = P3Buffer<Int32>(capacity: 16)
+    var jointStarts = P3Buffer<Int32>(capacity: 64)
+    var jointOrder = P3Buffer<P3JointPlace>(capacity: 16)
+    var jointSort = P3Buffer<P3JointPlace>(capacity: 16)
+    var jointBundles = P3Buffer<P3JointBundle>(capacity: 4)
+    var jointRows = P3Buffer<P3JointRow>(capacity: 4)
+    var wideImpulses = P3Buffer<FW>(capacity: 16)
     var islandParent = P3Buffer<Int32>(capacity: 64)
     var islandMin = P3Buffer<Float>(capacity: 64)
     var solvedContacts = P3Buffer<Int32>(capacity: 64)
@@ -309,6 +317,7 @@ public final class P3World {
         collideResults.free(); finalizeResults.free(); sweepResults.free()
         bundles.free(); bundlePoints.free(); bundleMeta.free(); colorCounts.free(); colorStart.free(); slots.free()
         joints.free(); freeJoints.free(); activeJoints.free(); islandParent.free(); islandMin.free(); solvedContacts.free()
+        jointImpulses.free(); jointLevels.free(); jointStarts.free(); jointOrder.free(); jointSort.free(); jointBundles.free(); jointRows.free(); wideImpulses.free()
     }
 
     public var memoryReport: [(String, Int)] {
@@ -329,6 +338,7 @@ public final class P3World {
             ("bundles", bundles.bytes), ("bundlePoints", bundlePoints.bytes), ("bundleMeta", bundleMeta.bytes),
             ("colorBits", colorBits.capacity * MemoryLayout<UInt32>.stride), ("slots", slots.bytes),
             ("joints", joints.bytes + activeJoints.bytes), ("islands", islandParent.bytes + islandMin.bytes), ("solvedContacts", solvedContacts.bytes),
+            ("jointBundles", jointImpulses.bytes + jointLevels.bytes + jointStarts.bytes + jointOrder.bytes + jointSort.bytes + jointBundles.bytes + jointRows.bytes + wideImpulses.bytes),
             ("events", beginEvents.capacity * MemoryLayout<P3ContactEvent>.stride + endEvents.capacity * MemoryLayout<P3ContactEvent>.stride + sensorBeginEvents.capacity * MemoryLayout<P3ContactEvent>.stride + sensorEndEvents.capacity * MemoryLayout<P3ContactEvent>.stride),
         ]
     }
@@ -642,34 +652,29 @@ public final class P3World {
     func addPoly(_ b: P3HullBuild, isBox: Bool = false) -> Int32 {
         guard b.verts.count >= 3, b.verts.count <= p3MaxPolyVertices, !b.faces.isEmpty,
               b.faces.count <= p3MaxPolyFaces, b.planes.count == b.faces.count,
-              b.faces.allSatisfy({ (3...b.verts.count).contains($0.count) && $0.allSatisfy { b.verts.indices.contains(Int($0)) } }),
+              b.faces.allSatisfy({ (3...b.verts.count).contains(Int($0.count)) }),
+              b.faceVerts.allSatisfy({ b.verts.indices.contains(Int($0)) }),
               b.edges.count <= 4 * p3MaxPolyVertices,
               b.edges.allSatisfy({ b.verts.indices.contains(Int($0.v1)) && b.verts.indices.contains(Int($0.v2))
                   && b.faces.indices.contains(Int($0.f1)) && b.faces.indices.contains(Int($0.f2)) }) else { return -1 }
-        let faceVerts = b.faces.flatMap { $0 }
-        let reused = freeHullPolys[SIMD4(Int32(b.verts.count), Int32(b.faces.count), Int32(faceVerts.count), Int32(b.edges.count))]?.popLast()
+        let reused = freeHullPolys.isEmpty ? nil : freeHullPolys[SIMD4(Int32(b.verts.count), Int32(b.faces.count), Int32(b.faceVerts.count), Int32(b.edges.count))]?.popLast()
         if reused == nil {
             guard polys.count < p3MaxGeometryRows, polyVerts.count <= p3MaxGeometryRows - p3MaxPolyVertices,
                   polyPlanes.count <= p3MaxGeometryRows - p3MaxPolyFaces,
                   polyEdges.count <= p3MaxGeometryRows - 4 * p3MaxPolyVertices,
                   polyFaces.count <= p3MaxGeometryRows - b.faces.count,
-                  polyFaceVerts.count <= p3MaxGeometryRows - faceVerts.count else { return -1 }
+                  polyFaceVerts.count <= p3MaxGeometryRows - b.faceVerts.count else { return -1 }
         }
         let old = reused.map { polys[$0] }
         let vStart = old?.vStart ?? Int32(polyVerts.count)
         let planeStart = old?.planeStart ?? Int32(polyPlanes.count)
         let faceStart = old?.faceStart ?? Int32(polyFaces.count)
         let eStart = old?.eStart ?? Int32(polyEdges.count)
-        var first = old.map { polyFaces[Int($0.faceStart)].first } ?? Int32(polyFaceVerts.count)
-        write(faceVerts, into: &polyFaceVerts, at: first)
-        var faces: [P3Face] = []
-        for f in b.faces {
-            faces.append(P3Face(first: first, count: Int32(f.count)))
-            first += Int32(f.count)
-        }
+        let first = old.map { polyFaces[Int($0.faceStart)].first } ?? Int32(polyFaceVerts.count)
+        write(b.faceVerts, into: &polyFaceVerts, at: first)
         write(b.verts, into: &polyVerts, at: vStart)
         write(b.planes, into: &polyPlanes, at: planeStart)
-        write(faces, into: &polyFaces, at: faceStart)
+        write(b.faces.map { P3Face(first: first + $0.first, count: $0.count) }, into: &polyFaces, at: faceStart)
         write(b.edges, into: &polyEdges, at: eStart)
         var lo = b.verts[0], hi = b.verts[0]
         for v in b.verts { lo = vmin3(lo, v); hi = vmax3(hi, v) }
@@ -819,14 +824,11 @@ public final class P3World {
         case .sphere: m = P3Mass.sphere(sh.radius, density: sh.density)
         case .capsule: m = P3Mass.capsule(halfHeight: sh.halfHeight, radius: sh.radius, density: sh.density)
         case .poly:
-            let p = polys[sh.poly]
-            var faces: [[Int32]] = []
-            for f in 0..<Int(p.fCount) {
-                let face = polyFaces[Int(p.faceStart) + f]
-                faces.append((0..<Int(face.count)).map { polyFaceVerts[Int(face.first) + $0] })
-            }
-            let verts = (0..<Int(p.vCount)).map { polyVerts[Int(p.vStart) + $0] }
-            m = P3HullBuilder.mass(P3HullBuild(verts: verts, faces: faces, planes: [], edges: []), density: sh.density)
+            let p = polys[sh.poly], faces = Int(p.faceStart)..<Int(p.faceStart + p.fCount)
+            let first = polyFaces[faces.lowerBound].first, last = polyFaces[faces.upperBound - 1]
+            let build = P3HullBuild(verts: Array(polyVerts[Int(p.vStart)..<Int(p.vStart + p.vCount)]), faces: polyFaces[faces].map { P3Face(first: $0.first - first, count: $0.count) },
+                                    faceVerts: Array(polyFaceVerts[Int(first)..<Int(last.first + last.count)]), planes: [], edges: [])
+            m = P3HullBuilder.mass(build, density: sh.density)
         case .triangle, .heightfield: m = P3MassData(mass: 0, center: .zero, inertia: M3(0))
         }
         return P3Mass.transformed(m, sh.local)
@@ -1182,7 +1184,7 @@ public final class P3World {
         switch (sa.kind, sb.kind) {
         case (_, .heightfield):
             guard let patch = heightfieldPatch(sb.poly) else { return P3LocalManifold() }
-            return heightfieldManifold(a, patch, xf, xfB.invMul(xfA), rows, &scratch)
+            return heightfieldManifold(sa, sa.kind == .poly ? polys[sa.poly] : nil, patch, xf, xfB.invMul(xfA), rows, &scratch)
         case (.sphere, .sphere):
             return P3Collide.spheres(sa.radius, xf.p, sb.radius)
         case (.sphere, .capsule):

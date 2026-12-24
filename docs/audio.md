@@ -17,9 +17,9 @@ state speed = 0
 state jumps = 0
 
 Physics {
-    Circle().frame(width: 24, height: 24).body(.dynamic).id("hero")
+    Circle().fill(.accent).frame(width: 24, height: 24).body(.dynamic).id("hero")
         .sound("builtin:engine", loop: true, volume: 0.6, pitch: 0.8 + speed / 20)
-    Rect().frame(width: 40, height: 40).id("coin").sound("builtin:coin", trigger: level)
+    Rect().fill("orange").frame(width: 40, height: 40).id("coin").sound("builtin:coin", trigger: level)
 }
 .audio(music: level == 1 ? "builtin:music1" : "builtin:music2", crossfade: 2, paused: paused, listener: "hero")
 
@@ -50,7 +50,8 @@ The portable build has the same session, voices, music, limits and plugin. `Loom
 - `LoomAudioMixer` mixes every session into interleaved 48 kHz stereo Float32, resamples clips with cubic interpolation and ramps gains over 256 frames so that changes don't click.
 - A host sets `LoomAudioMixer.makeDevice` to a `LoomAudioDevice` and calls `render(into:)` from the device's own thread, not from a real-time callback, because the mixer takes a lock. It calls `deviceLost()` on the main thread when the output goes away.
 - `LoomAudioTimers.shared` supplies timers and main-thread calls. Replace it when the host does not run the main dispatch queue.
-- The view implements `LoomAudioHost`, owns a `LoomAudioPlugin` and calls `didRender()` after each layout. LoomDesktop does this in `DocumentAudio.swift` and plays through `cpal`.
+- The view implements `LoomAudioHost`, owns a `LoomAudioPlugin` and calls `didRender()` after each layout. LoomDesktop does this in `DocumentAudio.swift` and plays through `cpal`. Its option `--sounds` gives a document its own sounds ([README](../Devkit/desktop/README.md)).
+- Bodies of a `Physics` container, views its camera moves and nodes of the first `Scene3D` are heard from their place, as on macOS. `LoomPhysicsSimulation` and `SceneDriver3D` are the `LoomSpatialAudioSource`s of such a host, which returns them from `spatialAudioSources`.
 - Differences from macOS: `spatial: .hrtf` uses the same panning as `.panning`, and pitch is limited only by the session.
 
 ## Limits

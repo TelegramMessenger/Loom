@@ -761,15 +761,22 @@ impl Shade<'_> {
             }
         }
         let alphas: Vec<_> = content.pixels.iter().map(|pixel| f32::from(pixel[3])).collect();
+        let spans: Vec<_> = alphas.chunks_exact(content.columns).map(|row| {
+            let first = row.iter().position(|a| *a != 0.)?;
+            let last = row.iter().rposition(|a| *a != 0.)?;
+            Some((first as isize, &row[first..=last]))
+        }).collect();
         let mut near = vec![0.; content.columns];
         let mut out = Vec::with_capacity(content.pixels.len() * 4);
         for (y, row) in content.pixels.chunks_exact(content.columns).enumerate() {
             near.fill(0.);
             for (dx, dy, share) in &taps {
                 let Some(from) = y.checked_add_signed(*dy).filter(|from| *from < content.rows) else { continue };
-                let source = &alphas[from * content.columns..][..content.columns];
-                let (skip, start) = ((-dx).max(0) as usize, (*dx).max(0) as usize);
-                for (sum, alpha) in near.iter_mut().skip(skip).zip(source.iter().skip(start)) {
+                let Some((first, source)) = spans[from] else { continue };
+                let offset = first - dx;
+                let Some(target) = near.get_mut(offset.max(0) as usize..) else { continue };
+                let Some(source) = source.get((-offset).max(0) as usize..) else { continue };
+                for (sum, alpha) in target.iter_mut().zip(source) {
                     *sum += alpha * share;
                 }
             }
@@ -800,6 +807,29 @@ mod tests {
         let content = Content { pixels: &pixels, columns: side, rows: side, origin: [0.; 2], density: [1.; 2] };
         let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len(), passes: &[] };
         shade.draw(&content).unwrap().as_chunks::<4>().0.to_vec()
+    }
+
+    #[test]
+    fn a_glow_is_the_same_wherever_its_view_stands() {
+        let glow = |side: usize, x: usize, y: usize| {
+            let block = |column: usize, row: usize| {
+                let (column, row) = (column.wrapping_sub(x), row.wrapping_sub(y));
+                if column < 6 && row < 4 && column != row { RED } else { EMPTY }
+            };
+            draw(Kind::Glow, 0., &[[1.; 4], [8., 0., 0., 0.]], &[], side, block)
+        };
+        let middle = glow(48, 20, 22);
+        assert!(middle[22 * 48 + 14][3] > 0 && middle[22 * 48 + 20][3] > 0);
+        for (side, x, y) in [(48, 0, 0), (48, 42, 44), (48, 3, 40), (12, 0, 5), (12, 6, 8), (7, 1, 3)] {
+            let moved = glow(side, x, y);
+            for row in 0..side {
+                for column in 0..side {
+                    let from = (row + 22).checked_sub(y).zip((column + 20).checked_sub(x)).filter(|(row, column)| *row < 48 && *column < 48);
+                    let expected = from.map_or(EMPTY, |(row, column)| middle[row * 48 + column]);
+                    assert_eq!(moved[row * side + column], expected, "{side} {x} {y} {column} {row}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -139,7 +139,9 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
             return
         }
-        if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true || Int(code) >= Screen.editKeys.count { return }
+        if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
+        if modifiers & 14 != 0 || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if Int(code) >= Screen.editKeys.count { return }
         if name == "escape", Desktop.card?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
@@ -152,6 +154,12 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
 }
 
 func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end < start ? nil : Int(start)..<Int(end) }
+
+private func cancelHostScroll() {
+    guard Desktop.stage?.endScroll(.cancelled) != true else { return }
+    _ = Desktop.liftScroll(cancelled: true)
+    Desktop.screen?.cancelScroll()
+}
 
 func listen() {
     Desktop.followWindows()
@@ -177,11 +185,8 @@ func listen() {
     loom_host_on_key_up { Desktop.screen?.keyUp(String(cString: $0)) }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
     loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
-    loom_host_on_scroll_cancel {
-        guard Desktop.stage?.endScroll(.cancelled) != true else { return }
-        _ = Desktop.liftScroll(cancelled: true)
-        Desktop.screen?.cancelScroll()
-    }
+    loom_host_on_scroll_start(cancelHostScroll)
+    loom_host_on_scroll_cancel(cancelHostScroll)
     loom_host_on_pinch { kind, x, y, magnification in
         guard let phase = Screen.Pinch(rawValue: kind) else { return }
         if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }

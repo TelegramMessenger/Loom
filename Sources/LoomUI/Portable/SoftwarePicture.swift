@@ -310,9 +310,10 @@ struct LoomSoftwarePicture {
     private(set) var pixels: [UInt8]
     private let isOpaque: Bool
 
-    init?(_ drawing: LoomPictureDrawing, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+    init?(_ drawing: LoomPictureDrawing, packedRows: Bool = false, grid: (LoomPixelImage) -> LoomPixelGrid?) {
         guard let (width, height) = LoomRuntimeLimits.bitmap(width: CGFloat(drawing.pixelWidth), height: CGFloat(drawing.pixelHeight), scale: 1) else { return nil }
-        (self.width, self.height, bytesPerRow, isOpaque) = (width, height, LoomBitmapPlan.rowBytes(width), drawing.isOpaque)
+        (self.width, self.height, isOpaque) = (width, height, drawing.isOpaque)
+        bytesPerRow = packedRows ? width * 4 : LoomBitmapPlan.rowBytes(width)
         pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
         if isOpaque { for index in stride(from: 3, to: pixels.count, by: 4) { pixels[index] = 255 } }
         let base = CGAffineTransform(a: drawing.scale, b: 0, c: 0, d: -drawing.scale, tx: 0, ty: CGFloat(height))
@@ -324,6 +325,15 @@ struct LoomSoftwarePicture {
             }
             if mask == nil || cut != nil { draw(step, transform: step.transform.concatenating(base), cut: cut, grid: grid) }
         }
+    }
+
+    var grid: LoomPixelGrid {
+        LoomPixelGrid(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+    }
+
+    consuming func adjusted(_ adjust: (inout [UInt8], Int, Int, Int) -> Void) -> LoomPixelGrid {
+        adjust(&pixels, width, height, bytesPerRow)
+        return grid
     }
 
     static func premultiplied(_ color: SIMD4<Float>) -> SIMD4<Float> {
@@ -367,6 +377,7 @@ struct LoomSoftwarePicture {
         let clears = source == nil
         var row = area?.row(over: columns), cutRow = cut?.area.row(over: columns)
         var coverage = [Float](repeating: 1, count: columns.count), colors = [SIMD4<Float>](repeating: .zero, count: columns.count)
+        let replaces = step.blend == .copy && !isOpaque
         var plain: SIMD4<UInt8>?, copied: LoomPixelSampler?
         switch source {
         case nil: plain = levels(.zero)
@@ -374,7 +385,7 @@ struct LoomSoftwarePicture {
             let color = color * opacity
             for index in colors.indices { colors[index] = color }
             if step.blend == .copy || step.blend == .normal && color.w == 1 { plain = levels(color * 255) }
-        case let .picture(sampler)? where sampler.isCopied && step.blend == .normal && opacity == 1: copied = sampler
+        case let .picture(sampler)? where sampler.isCopied && opacity == 1 && (step.blend == .normal || replaces): copied = sampler
         default: break
         }
         for y in area?.rows(in: height) ?? 0 ..< height {
@@ -399,7 +410,7 @@ struct LoomSoftwarePicture {
             if let copied {
                 for (index, x) in columns.enumerated() where coverage[index] > 0 {
                     let bytes = copied.bytes(x: x, y: y)
-                    if coverage[index] == 1, bytes.w == 255 {
+                    if coverage[index] == 1, replaces || bytes.w == 255 {
                         put(bytes, at: start + index * 4)
                     } else {
                         blend(SIMD4<Float>(Float(bytes.x), Float(bytes.y), Float(bytes.z), Float(bytes.w)) / 255, step.blend, coverage: coverage[index], at: start + index * 4)

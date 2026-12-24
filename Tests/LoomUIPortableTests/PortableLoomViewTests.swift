@@ -27,7 +27,7 @@ final class PortableLoomViewTests: XCTestCase {
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
-        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomPixelImage(width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, pixels: [UInt8](repeating: 0, count: Int(scale) * 4)) }
+        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
     private static let source = """
@@ -94,6 +94,17 @@ final class PortableLoomViewTests: XCTestCase {
         view.passEvent()
         XCTAssertTrue(view.handleTaking("key", [.string("b")]))
         XCTAssertEqual(view.runtime.value(of: "keys"), .int(2))
+    }
+
+    func testAnUntrustedDocumentStopsAtTheElementLimitOfItsContext() throws {
+        LoomView.makeSurface = nil
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.maximumElements = 64
+        context.virtualizesLists = false
+        let document = try LoomCompiler.compile("VStack { for i in range(500) key i { Rect() } }")
+        let runtime = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .untrusted).runtime
+        XCTAssertNotNil(runtime.exceeded)
+        XCTAssertLessThanOrEqual(runtime.liveElements, 64)
     }
 
     func testPresentationChangesUpdateOnce() {
@@ -200,6 +211,20 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(LoomHostMotion.isRunning)
         XCTAssertFalse(player.play("missing", [], [.play("carrier", on: layer)]) { ended += 1 })
         XCTAssertEqual(ended, 2)
+    }
+
+    func testAViewDrivesFramesWhileItIsShown() {
+        var ticks: [Double] = []
+        let stop = view.loomFrames(maxFps: 10) { ticks.append($0) }
+        let start = LoomHostMotion.now() + 1
+        for step in 0 ..< 5 { LoomHostMotion.advance(to: start + Double(step) * 0.05) }
+        XCTAssertEqual(ticks.count, 3)
+        view.isHidden = true
+        LoomHostMotion.advance(to: start + 1)
+        XCTAssertEqual(ticks.count, 3)
+        XCTAssertTrue(LoomHostMotion.isRunning)
+        stop()
+        XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
     func testPlaybackAndTheCaptureHintReachTheSurface() {

@@ -165,7 +165,7 @@ final class NavigationHostTests: XCTestCase {
     private func send(_ phase: LoomEventPhase, _ delta: CGFloat = 0) -> Bool {
         let event = Input()
         (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, Self.clock)
-        let handled = window.router.send(event)
+        let handled = window.send(event)
         wait(0.02)
         return handled
     }
@@ -285,9 +285,9 @@ final class NavigationHostTests: XCTestCase {
         let event = Input()
         (event.eventKind, event.keyCode) = (.keyDown, 53)
         window.isKeyWindow = false
-        XCTAssertFalse(window.router.send(event))
+        XCTAssertFalse(window.send(event))
         window.isKeyWindow = true
-        XCTAssertTrue(window.router.send(event))
+        XCTAssertTrue(window.send(event))
         XCTAssertTrue(navigation.controller === root)
     }
 

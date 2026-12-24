@@ -91,6 +91,187 @@ final class PhysicsSimulationTests: XCTestCase {
         try XCTUnwrap(Host("Physics { \(source).id(\"it\") }.frame(width: 400, height: 600)").element(withId: "it"))
     }
 
+    func testASoundIsHeardWhereTheCameraShowsItsBody() throws {
+        let host = try Host("""
+        VStack { Physics(bounds: false, camera: .fixed(at: [600, 50])) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 595, y: 45).body(.static).id("bell")
+            Rectangle().frame(width: 10, height: 10).offset(x: 615, y: 65).id("lamp")
+        }.frame(width: 200, height: 100) }
+        """)
+        host.run(0.1)
+        let origin = LoomFocusTraversal.absoluteFrame(try XCTUnwrap(host.physics.container)).origin
+        for (id, x, y) in [("bell", 100.0, 50.0), ("lamp", 120.0, 70.0)] {
+            let element = try XCTUnwrap(host.element(withId: id))
+            XCTAssertTrue(host.physics.spatialContains(element), id)
+            let position = try XCTUnwrap(host.physics.spatialPosition(of: element), id)
+            XCTAssertEqual(Double(position.x), Double(origin.x) + x, accuracy: 0.6, id)
+            XCTAssertEqual(Double(position.y), Double(origin.y) + y, accuracy: 0.6, id)
+        }
+    }
+
+    private func assertBodiesMatchThePage(_ host: Host, _ message: String) throws {
+        let physics = host.physics, container = try XCTUnwrap(physics.container)
+        var count = 0
+        func check(_ e: Element, _ origin: CGPoint) {
+            for child in e.children {
+                let corner = CGPoint(x: origin.x + child.frame.minX, y: origin.y + child.frame.minY)
+                guard child.style.body != .null else {
+                    check(child, corner)
+                    continue
+                }
+                guard !child.style.hidden else { continue }
+                count += 1
+                guard let i = physics.index[ObjectIdentifier(child)], physics.bodies.indices.contains(i) else { return XCTFail("\(message): no body for \(child.style.id)") }
+                let body = physics.bodies[i], place = CGPoint(x: origin.x + child.frame.midX + child.style.offsetX, y: origin.y + child.frame.midY + child.style.offsetY)
+                XCTAssertTrue(body.element === child, message)
+                XCTAssertEqual(body.spec, child.style.body, message)
+                XCTAssertEqual(body.size, child.frame.size, message)
+                XCTAssertEqual(body.joint, child.style.joint, message)
+                XCTAssertEqual(body.layoutStart, place, message)
+                XCTAssertEqual(physics.byBody[body.id], i, message)
+                if physics.world.bodyType(body.id) == .static {
+                    XCTAssertEqual(physics.world.position(body.id), V2(Float(place.x), Float(place.y)) / physics.config.scale, "\(message): \(child.style.id)")
+                }
+            }
+        }
+        check(container, .zero)
+        XCTAssertEqual(physics.bodies.count, count, message)
+        XCTAssertEqual(physics.index.count, count, message)
+    }
+
+    func testBodiesFollowEveryChangeOfThePage() throws {
+        let host = try Host("""
+        state n = 12
+        state shift = 0
+        state wide = 20
+        state pick = 0
+        state hide = -1
+        state kind = 0
+        state group = 1
+        state pad = 0
+        state deep = false
+        state link = false
+        state first = 0
+        state soft = false
+        VStack(spacing: 0) {
+            Rectangle().frame(width: 10, height: 10 + pad)
+            Physics(gravity: [0, 900], bounds: true) {
+                for i in range(n) key i + first {
+                    if i % 5 == 4 && deep {
+                        ZStack { Rectangle().frame(width: wide, height: 18).body(.dynamic).id("b\\(i)") }.frame(width: 60, height: 40).offset(x: 20 + i * 22, y: 30)
+                    } else {
+                        Rectangle().frame(width: i == pick ? wide : 20, height: 18 + i % 4 * 5)
+                            .offset(x: 20 + i * 22 + (i == pick ? shift : 0), y: 40 + (i % 3) * 50 + pad)
+                            .body(i % 4 == 0 ? (kind == 1 ? .dynamic : .static) : i % 4 == 1 ? (kind == 2 ? .static : .kinematic) : .dynamic, category: i == pick ? group : 1)
+                            .hidden(i == hide).id("b\\(i)")
+                    }
+                }
+                if link { Rectangle().frame(width: 12, height: 12).offset(x: 200, y: 20).body(.dynamic).joint(.rope, to: "b2", length: 80).id("tail") }
+            }.frame(width: 390, height: 320 + pad)
+        }
+        """)
+        var state: UInt64 = 5
+        func random(_ n: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(n))
+        }
+        let edits: [(String, () -> Value)] = [
+            ("n", { .int(random(17)) }), ("shift", { .int(random(60) - 30) }), ("wide", { .int(8 + random(40)) }), ("pick", { .int(random(14)) }),
+            ("hide", { .int(random(16) - 2) }), ("kind", { .int(random(3)) }), ("group", { .int(1 + random(3)) }), ("pad", { .int(random(3) * 7) }),
+            ("deep", { .bool(random(2) == 0) }), ("link", { .bool(random(2) == 0) }), ("first", { .int(random(4)) }),
+        ]
+        for step in 0..<400 {
+            let (name, value) = edits[random(edits.count)]
+            host.runtime.set(name, value())
+            if random(3) == 0 { host.physics.perform("p2d.place", [.string("b\(random(12))"), .int(random(300)), .int(random(300))]) }
+            if random(4) == 0 { host.run(1 / 60) } else { host.update() }
+            try assertBodiesMatchThePage(host, "step \(step), \(name)")
+        }
+    }
+
+    func testBodiesMoveWithTheirViewsWhenTheDirectionChanges() throws {
+        let host = try Host("""
+        VStack {
+            Physics(gravity: [0, 0], alignment: .top) {
+                Rectangle().frame(width: 100, height: 20).offset(x: 60, y: 200).body(.static).id("wall")
+                Rectangle().frame(width: 100, height: 20).offset(x: 60, y: 240).body(.kinematic).id("lift")
+            }.frame(width: 300, height: 300)
+        }
+        """)
+        XCTAssertEqual([try host.place("wall").x, try host.place("lift").x], [210, 210])
+        host.session.engine.rightToLeft = true
+        host.runtime.root.invalidateSubtreeLayout()
+        host.update()
+        XCTAssertEqual([try host.place("wall").x, try host.place("lift").x], [90, 90])
+        try assertBodiesMatchThePage(host, "right to left")
+    }
+
+    func testABodyGetsTheNewSizeThatItsParentGivesIt() throws {
+        let host = try Host("""
+        state inset = 0
+        Physics(gravity: [0, 0]) {
+            ZStack { Rectangle().frame(maxWidth: 1000, height: 20).body(.static).id("bar") }.padding(horizontal: inset).frame(width: 200, height: 40)
+        }.frame(width: 400, height: 300)
+        """)
+        let place = try host.place("bar")
+        XCTAssertEqual(host.physics.bodies.map(\.size.width), [200])
+        host.set("inset", .int(30))
+        XCTAssertEqual(host.physics.bodies.map(\.size.width), [140])
+        XCTAssertEqual(try host.place("bar"), place)
+    }
+
+    func testAnUnchangedBodyIsNotComparedAgain() throws {
+        let host = try Host("""
+        state tail = 0
+        Physics(gravity: [0, 0]) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 20, y: 20).body(.dynamic).id("still")
+            Rectangle().frame(width: 10, height: 10).offset(x: 60 + tail, y: 20).body(.dynamic).id("other")
+        }.frame(width: 400, height: 300)
+        """)
+        host.physics.bodies[0].joint = .int(1)
+        host.physics.bodies[1].joint = .int(1)
+        host.set("tail", .int(5))
+        XCTAssertEqual(host.physics.bodies.map(\.joint), [.int(1), .null])
+    }
+
+    func testAKinematicBodyAndAJointFollowTheirViews() throws {
+        let host = try Host("""
+        state x = 0
+        state holder = "lift"
+        Physics(gravity: [0, 0]) {
+            Rectangle().frame(width: 20, height: 20).offset(x: 40 + x, y: 100).body(.kinematic).id("lift")
+            Rectangle().frame(width: 20, height: 20).offset(x: 40, y: 200).body(.static).id("floor")
+            Rectangle().frame(width: 10, height: 10).offset(x: 200, y: 100).body(.dynamic).joint(.rope, to: holder, length: 60).id("load")
+        }.frame(width: 400, height: 300)
+        """)
+        let bodies = host.physics.bodies.map(\.id)
+        XCTAssertEqual(host.physics.records.map(\.target), [bodies[0]])
+        host.set("x", .int(70))
+        XCTAssertEqual(try host.place("lift"), CGPoint(x: 120, y: 110))
+        host.set("holder", .string("floor"))
+        XCTAssertEqual(host.physics.bodies.map(\.id), bodies)
+        XCTAssertEqual(host.physics.records.map(\.target), [bodies[1]])
+    }
+
+    func testTheFirstOfTwoBodiesWithOneIdAnswersAlsoAfterARename() throws {
+        let host = try Host("""
+        state name = "one"
+        Physics(gravity: [0, 0]) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 20, y: 20).body(.dynamic).id(name)
+            Rectangle().frame(width: 10, height: 10).offset(x: 120, y: 20).body(.dynamic).id("two")
+            Rectangle().frame(width: 10, height: 10).offset(x: 220, y: 20).body(.dynamic).id("two")
+        }.frame(width: 400, height: 300)
+        """)
+        XCTAssertEqual(host.physics.body(named: "two"), 1)
+        XCTAssertNil(host.physics.body(named: "three"))
+        host.set("name", .string("two"))
+        XCTAssertEqual(host.physics.body(named: "two"), 0)
+        XCTAssertNil(host.physics.body(named: "one"))
+        host.physics.perform("p2d.velocity", [.string("two"), .int(60), .int(0)])
+        host.run(0.5)
+        XCTAssertEqual(host.physics.bodies.map { host.physics.world.linearVelocity($0.id).x > 0 }, [true, false, false])
+    }
+
     func testContainerArgumentsStayInTheirRanges() {
         let wild = P2Configuration(record(("scale", .double(0)), ("gravity", .list([.double(.nan), .double(1e30)])), ("substeps", .double(1e30)), ("hz", .double(-4)),
                                           ("seed", .double(-1e300)), ("maxBodies", .double(1e18)), ("inertia", .double(7)), ("bounds", .bool(false)), ("paused", .bool(true))), trust: .app, budget: nil)
@@ -761,6 +942,46 @@ final class PhysicsSimulationTests: XCTestCase {
         }
         XCTAssertNil(map.pixels(of: chunk, LoomPixelRect(x: 0, y: 8, width: 32, height: 8), width: 32, height: 8, atlases: atlases))
         XCTAssertNil(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: [nil]))
+    }
+
+    func testALargePictureIsDrawnInTexelsAndThenEnlarged() throws {
+        var state: UInt64 = 11
+        func next(_ limit: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        for round in 0..<18 {
+            let (width, height) = [(2, 3), (3, 2), (4, 4)][round % 3]
+            let sets = [LoomTileset(firstGid: 1, image: "a", tileWidth: width, tileHeight: height, columns: 6, tileCount: 6),
+                        LoomTileset(firstGid: 7, image: "b", tileWidth: width + 2, tileHeight: height + 3, columns: 6, tileCount: 6)]
+            let atlases = sets.map { set in
+                LoomGamePixels(width: 6 * set.tileWidth, height: set.tileHeight, bytes: (0..<6 * set.tileWidth * set.tileHeight).flatMap { _ -> [UInt8] in
+                    let alpha = [0, 255, 255, 128 + next(128)][next(4)]
+                    return (0..<3).map { _ in UInt8(next(alpha + 1)) } + [UInt8(alpha)]
+                })
+            }
+            let layers = (0..<3).map { layer in
+                LoomTileLayer(name: "\(layer)", width: 20, height: 18, gids: (0..<360).map { _ in next(3) == 0 ? 0 : UInt32(next(12) + 1) | UInt32(next(8)) << 29 },
+                              opacity: [1, 0.5, 0.2, 0][next(4)])
+            }
+            let map = LoomTilemap(width: 20, height: 18, tileWidth: width, tileHeight: height, tilesets: sets, layers: layers)
+            var tiles = LoomGameRules2D.Tilemap(element: nil, mapValue: .null, map: map, origin: .zero, atlasKeys: ["a", "b"], drawing: nil)
+            tiles.changed()
+            let picture = LoomTilemapPicture(tiles, visible: CGRect(x: 0, y: 0, width: 200, height: 200), arts: [:]), chunk = picture.chunks[next(picture.chunks.count)]
+            let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight), x = next(whole.width), y = next(whole.height)
+            let native = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, atlases: atlases)?.bytes ?? [UInt8](repeating: 0, count: whole.width * whole.height * 4)
+            for part in [whole, LoomPixelRect(x: x, y: y, width: next(whole.width - x) + 1, height: next(whole.height - y) + 1)] {
+                for (width, height) in [(part.width, part.height), (2 * part.width, 3 * part.height), (next(90) + 1, next(90) + 1), (1, 2 * part.height + 1), (2 * part.width + 1, 1)] {
+                    let nearest = (0..<width * height).flatMap { pixel -> ArraySlice<UInt8> in
+                        let column = part.x + (2 * (pixel % width) + 1) * part.width / (2 * width), row = part.y + (2 * (pixel / width) + 1) * part.height / (2 * height)
+                        return native[(row * whole.width + column) * 4..<(row * whole.width + column + 1) * 4]
+                    }
+                    let shown = nearest.contains { $0 != 0 }, drawn = picture.drawn(chunk, part, width: width, height: height, atlases: atlases)
+                    XCTAssertEqual(picture.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, shown ? nearest : nil, "\(round) \(part) \(width) \(height)")
+                    XCTAssertLessThan((drawn?.bytes.count ?? 0) / 4, 2 * part.width * part.height, "\(round) \(part) \(width) \(height)")
+                }
+            }
+        }
     }
 
     func testAPictureIsEnlargedByWholePixels() throws {

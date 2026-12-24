@@ -1,0 +1,249 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCore
+import LoomCoreAnimation
+import LoomGeometry
+import LoomNavigation
+
+public final class LoomMenuPanel: LoomHostView {
+    public typealias Backdrop = LoomMenuBackdrop
+    public typealias Shadow = LoomMenuShadow
+
+    public static let cornerRadius: CGFloat = 12
+    public static let appearScale = LoomMenuBubble.appearScale
+    public static let submenuAppearScale: CGFloat = 0.55
+    public static let fadeDuration = LoomMenuBubble.fadeDuration
+    public static var motion: LoomMenuMotion?
+    public static var supportsGlass: Bool { false }
+
+    public let content: LoomHostView
+    public let backdrop: Backdrop
+    public var view: LoomHostView { self }
+    package var moved: ((LoomInputEvent) -> Void)?
+    package var exited: ((LoomInputEvent) -> Void)?
+
+    public init(content: LoomHostView, backdrop: Backdrop, fill: LoomColor, cornerRadius: CGFloat) {
+        self.content = content
+        self.backdrop = LoomMenuPanelLook(backdrop, hasGlass: Self.supportsGlass, dark: false, scale: 1, glassHostsContent: false, rasterizesVeil: false).backdrop
+        super.init(frame: CGRect(origin: .zero, size: content.frame.size))
+        self.cornerRadius = cornerRadius
+        backgroundColor = fill
+        addSubview(content)
+    }
+
+    required convenience init(frame: CGRect) { self.init(content: LoomHostView(frame: frame), backdrop: .veil, fill: .clear, cornerRadius: Self.cornerRadius) }
+
+    public override func frameSizeDidChange(from previous: CGSize) {
+        super.frameSizeDidChange(from: previous)
+        content.frame = bounds
+    }
+
+    public func animateShow(anchor: CGPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) { appear(Self.motion?.show ?? LoomMenuBubble.duration) }
+
+    package func appear(_ seconds: Double = LoomMenuPanel.fadeDuration) {
+        guard seconds > 0 else { return }
+        fade(from: 0, to: 1, .named("easeOut", seconds), completion: nil)
+    }
+}
+
+public final class LoomMenuSurface {
+    public static let inset = LoomMenuPlacement.inset
+    public let panel: LoomMenuPanel
+    package let view = LoomHostView(frame: .zero)
+
+    package init(content: LoomHostView, style: (backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: LoomColor, radius: CGFloat, rim: Bool), size: CGSize, scale: CGFloat) {
+        panel = LoomMenuPanel(content: content, backdrop: style.backdrop, fill: style.fill, cornerRadius: style.radius)
+        (view.isEventLess, view.masksToBounds) = (true, false)
+        view.addSubview(panel)
+        frame = CGRect(origin: .zero, size: LoomMenuPlacement.surfaceSize(content: size))
+    }
+
+    public var frame: CGRect {
+        get { view.frame }
+        set {
+            view.frame = newValue
+            panel.frame = view.bounds.insetBy(dx: Self.inset, dy: Self.inset)
+        }
+    }
+
+    package func contains(_ screenPoint: CGPoint) -> Bool { panel.bounds.contains(panel.point(fromScreen: screenPoint)) }
+    package func fadeIn() { panel.appear() }
+
+    package func dismiss(completion: @escaping () -> Void) {
+        view.userInteractionEnabled = false
+        view.leave(after: LoomMenuPanel.motion?.hide ?? LoomMenuPanel.fadeDuration, completion)
+    }
+}
+
+extension LoomAnimationTiming {
+    static func named(_ curve: String, _ seconds: Double) -> LoomAnimationTiming { LoomAnimationTiming(kind: .timing(curve), duration: seconds, delay: 0) }
+}
+
+extension LoomHostView {
+    func leave(after seconds: Double, _ completion: @escaping () -> Void) {
+        fade(from: Double(shownOpacity), to: 0, .named("linear", seconds)) { [self] _ in
+            removeFromSuperview()
+            completion()
+        }
+    }
+}
+
+public final class LoomMenuWindow: NSObject, LoomHostWindow {
+    private weak var parent: LoomViewWindow?
+    private let overlay = LoomHostView(frame: .zero)
+    private weak var topPanel: LoomHostView?
+    private weak var hovered: LoomMenuPanel?
+    private var isLeaving = false
+    private static var leaving: [LoomMenuWindow] = []
+
+    package init(over parent: LoomHostWindow?, dark: Bool) {
+        self.parent = parent as? LoomViewWindow
+        super.init()
+        (overlay.isEventLess, overlay.autoresizingMask) = (true, [.width, .height])
+        overlay.frame = self.parent?.root.bounds ?? .zero
+    }
+
+    public var frame: CGRect { parent?.frame ?? .zero }
+    public var windowNumber: Int { parent?.windowNumber ?? 0 }
+    public var backingScaleFactor: CGFloat { parent?.backingScaleFactor ?? 1 }
+    public var isKeyWindow: Bool { parent?.isKeyWindow == true }
+    public var focusTarget: LoomFocusTarget? { parent?.focusTarget }
+    public func convertPoint(toScreen point: CGPoint) -> CGPoint { parent?.convertPoint(toScreen: point) ?? point }
+    public func convertPoint(fromScreen point: CGPoint) -> CGPoint { parent?.convertPoint(fromScreen: point) ?? point }
+    public func makeKeyAndOrderFront(_ sender: Any?) { parent?.makeKeyAndOrderFront(sender) }
+
+    func convertToScreen(_ rect: CGRect) -> CGRect { LoomMenuScreen.flipped(CGRect(origin: convertPoint(toScreen: rect.origin), size: rect.size)) }
+
+    func convertFromScreen(_ rect: CGRect) -> CGRect {
+        let shown = LoomMenuScreen.flipped(rect)
+        return CGRect(origin: convertPoint(fromScreen: shown.origin), size: shown.size)
+    }
+
+    package func show(asMain: Bool) { parent?.root.addSubview(overlay) }
+    package func add(_ surface: LoomMenuSurface) { overlay.addSubview(surface.view) }
+    package func fit() {}
+
+    package func dismiss(over owner: LoomHostWindow?, animated: Bool) {
+        overlay.userInteractionEnabled = false
+        guard animated else { return finishDismissal() }
+        isLeaving = true
+        Self.leaving.append(self)
+        overlay.leave(after: LoomMenuPanel.motion?.hide ?? LoomMenuPanel.fadeDuration) { [weak self] in self?.finishDismissal() }
+    }
+
+    private func finishDismissal() {
+        Self.leaving.removeAll { $0 === self }
+        overlay.removeFromSuperview()
+        for view in overlay.subviews { view.removeFromSuperview() }
+    }
+
+    package static func finishDismissals(over owner: LoomHostWindow) {
+        for window in leaving where window.parent === owner { window.finishDismissal() }
+    }
+
+    package func addTopPanel(_ panel: LoomHost, frame: CGRect, inset: CGFloat, below surface: LoomMenuSurface) {
+        guard let view = panel.hostView else { return }
+        let container = LoomHostView(frame: convertFromScreen(frame)), size = view.frame.size
+        (container.isEventLess, container.masksToBounds) = (true, false)
+        view.removeFromSuperview()
+        view.frame = CGRect(x: 0, y: frame.height - inset - size.height, width: size.width, height: size.height)
+        container.addSubview(view)
+        overlay.addSubview(container, positioned: .below, relativeTo: surface.view)
+        topPanel = container
+    }
+
+    package func moveTopPanel(to frame: CGRect) { topPanel?.frame = convertFromScreen(frame) }
+
+    package func showTopPanel(menu: CGRect, frame: CGRect, cursor: CGPoint) {
+        topPanel?.fade(from: 0.1, to: 1, .named("easeOut", LoomTopPanelGrowth.seconds), completion: nil)
+    }
+
+    private func hit(_ event: LoomInputEvent) -> LoomHostView? {
+        guard event.eventWindow === parent, overlay.superview != nil else { return nil }
+        return overlay.hitTest(event.locationInWindow)
+    }
+
+    package func takes(_ event: LoomInputEvent) -> Bool { hit(event) != nil }
+    package func isTopPanel(_ event: LoomInputEvent, view: LoomHost?) -> Bool { view?.hostView.flatMap { view in hit(event).map { $0.isDescendant(of: view) } } ?? false }
+
+    package func route(_ event: LoomInputEvent) -> LoomInputEvent? {
+        guard event.eventKind == .moved else { return event }
+        let panel = hit(event).flatMap { hit in sequence(first: hit) { $0.superview }.lazy.compactMap { $0 as? LoomMenuPanel }.first }
+        if hovered !== panel { hovered?.exited?(event) }
+        hovered = panel
+        panel?.moved?(event)
+        return event
+    }
+}
+
+package struct LoomMenuScreen {
+    package let visibleFrame: CGRect
+    package let scale: CGFloat
+
+    package static var main: LoomMenuScreen? { nil }
+    package static var pointer: CGPoint { flipped(LoomPortableInput.shared.pointer) }
+    static func flipped(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x, y: -point.y) }
+    static func flipped(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX, y: -rect.maxY, width: rect.width, height: rect.height) }
+}
+
+extension LoomHostWindow {
+    package var menuFrame: CGRect { LoomMenuScreen.flipped(frame) }
+    package var menuScreen: LoomMenuScreen? { LoomMenuScreen(visibleFrame: menuFrame, scale: backingScaleFactor) }
+    package var fillsScreen: Bool { false }
+    package func menuPoint(_ point: CGPoint) -> CGPoint { LoomMenuScreen.flipped(convertPoint(toScreen: point)) }
+}
+
+extension LoomHost {
+    package var owningWindow: LoomHostWindow? { hostView?.window }
+    package var ownsMorphs: Bool { false }
+    package var attachedBounds: CGRect? { owningWindow == nil ? nil : bounds }
+
+    package func windowScreenRect(_ rect: CGRect) -> CGRect {
+        guard let view = hostView, let window = view.window else { return rect }
+        return CGRect(origin: window.convertPoint(toScreen: view.convert(rect.origin, to: nil)), size: rect.size)
+    }
+
+    package var screenFrame: CGRect? { owningWindow == nil ? nil : screenRect(bounds) }
+    package func screenRect(_ rect: CGRect) -> CGRect { LoomMenuScreen.flipped(windowScreenRect(rect)) }
+
+    package func point(fromScreen point: CGPoint) -> CGPoint {
+        guard let view = hostView, let window = view.window else { return point }
+        return view.convert(window.convertPoint(fromScreen: LoomMenuScreen.flipped(point)), from: nil)
+    }
+
+    package func isInside(_ host: LoomHost) -> Bool { host.hostView.map { hostView?.isDescendant(of: $0) == true } ?? false }
+    package func postLayoutChange() {}
+}
+
+package final class LoomMenuMonitor: LoomEventMonitor {
+    private var monitors: [LoomEventMonitor] = []
+    private static var press: LoomEventMonitor?
+
+    package init(over parent: LoomHostWindow?, crossings: Bool, owns: @escaping (LoomHostWindow) -> Bool, handle: @escaping (LoomInputEvent) -> LoomInputEvent?,
+                 closeAll: @escaping () -> Void, close: @escaping () -> Void) {
+        let input = LoomPortableInput.shared
+        monitors = [input.monitor([.keyDown, .primaryDown, .primaryUp, .secondaryDown, .secondaryUp, .otherDown, .moved, .scroll]) { handle($0) == nil },
+                    input.onDeactivation(closeAll)]
+        if let parent { monitors.append(input.onKeyLoss(of: parent, closeAll)) }
+    }
+
+    package func cancel() {
+        monitors.forEach { $0.cancel() }
+        monitors = []
+    }
+
+    deinit { cancel() }
+
+    package static func followPress(_ event: LoomInputEvent, _ decide: @escaping (_ sameButton: Bool, _ drag: Bool, _ up: Bool) -> (swallows: Bool, ends: Bool)) {
+        let kinds: [LoomEventKind: [LoomEventKind]] = [.primaryDown: [.primaryDown, .primaryDragged, .primaryUp], .secondaryDown: [.secondaryDown, .secondaryDragged, .secondaryUp],
+                                                      .otherDown: [.otherDown, .otherDragged, .otherUp]]
+        guard let own = kinds[event.eventKind] else { return }
+        press = LoomPortableInput.shared.monitor(Set(kinds.values.joined())) { next in
+            let decision = decide(own.contains(next.eventKind), [.primaryDragged, .secondaryDragged, .otherDragged].contains(next.eventKind),
+                                  [.primaryUp, .secondaryUp, .otherUp].contains(next.eventKind))
+            if decision.ends { press = nil }
+            return decision.swallows
+        }
+    }
+}
+#endif

@@ -33,6 +33,45 @@ final class DesktopStageTests: XCTestCase {
         var places: [String] = []
         func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
         func unplace() { places.append("gone") }
+        var steps: [Int32] = []
+        func takeFocus(step: Int32) {
+            window?.makeFirstResponder(self)
+            steps.append(step)
+        }
+    }
+
+    func testAPaneGetsTheKeysAndAPressBesideItEndsThat() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), pane = Pane(frame: CGRect(x: 10, y: 10, width: 50, height: 50))
+        let stage = try DesktopStage(window, title: "Panes")
+        XCTAssertFalse(stage.takesKey("tab", modifiers: 0))
+        window.root.addSubview(pane)
+        stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+        XCTAssertFalse(stage.takesKey("tab", modifiers: 2))
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 0))
+        XCTAssertTrue(window.focusTarget === pane)
+        _ = stage.takesMouse(0, CGPoint(x: 150, y: 50), button: 0)
+        XCTAssertTrue(window.focusTarget === pane)
+        _ = stage.takesMouse(1, CGPoint(x: 150, y: 50), button: 0)
+        XCTAssertNil(window.focusTarget)
+        stage.follow(active: true)
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 1))
+        stage.follow(active: true)
+        stage.follow(active: false)
+        stage.follow(active: true)
+        XCTAssertEqual(pane.steps, [1, -1, 0])
+        pane.isHidden = true
+        window.makeFirstResponder(nil)
+        stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+        XCTAssertFalse(stage.takesKey("tab", modifiers: 0))
+    }
+
+    func testAnUntrustedViewStopsAtTheElementLimitOfItsContext() throws {
+        var limited = context(.standard)
+        limited.maximumElements = 64
+        let document = try LoomCompiler.compile("VStack { for i in range(500) key i { Rect() } }")
+        let runtime = LoomView(document: document, context: limited, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .untrusted).runtime
+        XCTAssertNotNil(runtime.exceeded)
+        XCTAssertLessThanOrEqual(runtime.liveElements, 64)
     }
 
     func testAPaneFollowsItsPlaceInPixelsUntilItLeaves() throws {
@@ -53,6 +92,28 @@ final class DesktopStageTests: XCTestCase {
         arrange()
         stage = nil
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
+    }
+
+    func testAStageInsideADocumentFillsItsPlaceAndTakesItsClicks() throws {
+        let window = LoomViewWindow(size: CGSize(width: 10, height: 10))
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight().onTap { emit(\"tapped\") }"), context: context(.standard), frame: window.root.bounds, trust: .app)
+        view.autoresizingMask = [.width, .height]
+        window.root.addSubview(view)
+        var tapped: [String] = []
+        view.onEmit = { name, _ in tapped.append(name) }
+        let stage = try DesktopStage(window, title: "Inside"), inner = stage.embed()
+        let outer = try Screen(document: LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 100, height: 200) Media(\"inside\").frame(width: 300, height: 200) }"), title: "Outside", size: CGSize(width: 400, height: 200), state: [:])
+        outer.embedded = { $0 == "inside" ? inner : nil }
+        for _ in 0 ..< 3 { outer.frame(CGSize(width: 400, height: 200), scale: 1, time: 0) }
+        XCTAssertEqual(window.root.frame.size, CGSize(width: 300, height: 200))
+        XCTAssertEqual(view.frame.size, CGSize(width: 300, height: 200))
+        for point in [CGPoint(x: 50, y: 100), CGPoint(x: 250, y: 100)] {
+            outer.move(point, held: false)
+            outer.down(point, button: 0, clicks: 1, modifiers: 0)
+            outer.up(point, button: 0, clicks: 1, modifiers: 0)
+        }
+        XCTAssertEqual(tapped, ["tapped"])
+        XCTAssertNil(Desktop.stage)
     }
 
     private static let bar = """
@@ -146,6 +207,117 @@ final class DesktopStageTests: XCTestCase {
         let root = Page("Chats", try LoomCompiler.compile(Self.list, libraries: libraries), context)
         try start(root)
         return root
+    }
+
+    private final class Card: LoomDocumentModalContent {
+        let document: LoomView
+        let chrome: Document
+        var view: LoomPlatformView { document }
+        var modalFrame = CGRect(x: 0, y: 0, width: 200, height: 120)
+        var modalSize = CGSize(width: 200, height: 120)
+        let modalTraits = LoomDocumentModal.Traits(), modalCornerRadius: CGFloat = 10, modalBackgroundColor: LoomColor? = nil
+
+        init(_ document: LoomView, _ chrome: Document) {
+            (self.document, self.chrome) = (document, chrome)
+            document.frame = modalFrame
+        }
+        func modalChrome(bounds: CGSize) -> LoomDocumentModal.Chrome {
+            .init(document: chrome, state: ["requested": LoomDocumentModal.requested(modalSize), "bw": .double(bounds.width), "bh": .double(bounds.height)], context: document.context)
+        }
+        func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) {}
+        func modalLoad() {}
+        func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
+        func modalWillAppear() {}
+        func modalDidAppear(_ animated: Bool) {}
+        func modalWillDisappear() {}
+        func modalDidDisappear() {}
+        func modalMeasure(_ size: CGSize) {}
+        func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { document.frame = frame }
+        func modalDidResize(_ size: CGSize, animated: Bool) {}
+        func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? {
+            guard action == "askEscape" else { return nil }
+            modal.dismiss()
+            return .invoked
+        }
+        func modalFirstResponder() -> LoomFocusTarget? { document }
+    }
+
+    private static let chrome = """
+    state requested = nil
+    state bw = 0
+    state bh = 0
+    state moves = nil
+    on present(steps, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
+    on dismiss(kind, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
+    ZStack {
+        Rect().fill("#00000050").fillWidth().fillHeight().onTap { emit("background", x, y) }.id("dim")
+        ZStack(alignment: .topLeading) {
+            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
+            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
+        }.id("modal.container")
+    }.frame(width: bw, height: bh)
+    """
+
+    func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
+        let root = try startList()
+        var picked = 0
+        let button = LoomView(document: try LoomCompiler.compile("ZStack { Rect().frame(width: 100, height: 40).onTap { emit(\"ok\") }.id(\"ok\") }.fillWidth().fillHeight()"), context: root.document.context, trust: .app, rendersInitially: false)
+        button.onEmit = { name, _ in if name == "ok" { picked += 1 } }
+        let modal = LoomDocumentModal(content: Card(button, try LoomCompiler.compile(Self.chrome)), window: window)
+        modal.show()
+        settle()
+        XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === button.surface })
+        try click("ok", in: button)
+        XCTAssertEqual(picked, 1)
+        try click("second", in: root.document)
+        XCTAssertTrue(navigation.controller === root, "the page under the modal gets no clicks")
+        XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
+        settle()
+        XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertTrue(modal.isClosing)
+        XCTAssertNil(button.window)
+    }
+
+    func testAMenuIsDrawnOverThePageAndPicksWithTheMouse() throws {
+        let root = try startList()
+        let rows = try LoomCompiler.compile("""
+        state items = []
+        state selected = -1
+        state hovered = -1
+        state scrolls = false
+        VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
+        """)
+        let context = root.document.context
+        var picked: [[Int]] = [], content: LoomView?
+        let menu = LoomMenuPresenter(entries: ["Reply", "Copy"].map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+            let view = LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
+            content = view
+            return view
+        }
+        menu.onPick = { picked.append($0) }
+        root.document.onHostSecondaryPointer = { event, _ in menu.show(event: event, from: root.document); return true }
+        mouse(1, 60, 200, 1, 1, 0)
+        settle()
+        let view = try XCTUnwrap(content)
+        XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === view.surface })
+        try click("menu.1", in: view)
+        XCTAssertEqual(picked, [[1]])
+        settle()
+        XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === view.surface })
+    }
+
+    func testEveryKeyReachesTheHandlersOfTheWindowWithItsModifiers() throws {
+        _ = try startList()
+        var seen: [String] = []
+        let owner = NSObject()
+        for (name, code) in [("w", UInt16(13)), ("tab", 48), ("escape", 53)] {
+            LoomView.windowBridge.setKeyHandler(window, owner, code, .supreme, nil) { event in seen.append("\(name) \(event.eventModifiers.rawValue >> 17) \(event.characters ?? "-")"); return .invoked }
+        }
+        XCTAssertTrue(stage.takesKey("w", modifiers: 2))
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 1))
+        XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
+        XCTAssertFalse(stage.takesKey("q", modifiers: 2))
+        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -"])
     }
 
     func testAClickOpensAPageThatSlidesInAndTheBarGoesBack() throws {

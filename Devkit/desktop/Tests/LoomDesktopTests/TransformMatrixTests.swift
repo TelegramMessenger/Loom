@@ -335,16 +335,16 @@ final class TransformMatrixTests: XCTestCase {
     func testThePointerMovesThePictureBeforeTheMatrixAndLeavesTheClicks() throws {
         let (screen, pose) = try pointed(".pointerTransform(parallaxX: 40, raw: true).transform(matrix: [2, 0, 0, 1, 0, 0])")
         point(pose.apply(.zero), 120, 90)
-        XCTAssertEqual(captured, loom_glass_supported())
+        XCTAssertTrue(captured)
         point(try XCTUnwrap(screen.hit(CGPoint(x: 100, y: 100), Screen.interactive)).local, 10, 10)
         XCTAssertNil(screen.hit(CGPoint(x: 180, y: 100), Screen.interactive))
     }
 
     func testAPointerTiltIsTheSameUnderAnIdentityMatrix() throws {
         let tilt = ".pointerTransform(pitch: 10, yaw: 30, perspective: 200, raw: true)"
-        let pose = try pointed(tilt).pose, same = try pointed(tilt + ".transform(matrix: [1, 0, 0, 1, 0, 0])").pose
+        let pose = try pointed(tilt).pose, stretched = captured, same = try pointed(tilt + ".transform(matrix: [1, 0, 0, 1, 0, 0])").pose
         XCTAssertLessThan(pose.a, 0.99)
-        XCTAssertFalse(captured)
+        XCTAssertTrue(stretched && captured)
         for corner in [CGPoint.zero, CGPoint(x: 40, y: 20)] {
             let place = pose.apply(corner)
             point(same.apply(corner), Double(place.x), Double(place.y))

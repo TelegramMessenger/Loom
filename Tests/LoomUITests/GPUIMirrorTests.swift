@@ -612,6 +612,31 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.resources.imageCount, 1)
     }
 
+    func testOnlyPicturesThatNeedConversionArePreparedOutOfSight() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let stored = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 200, count: 64), width: 4, height: 4, bytesPerRow: 16, space: space))
+        let layer = box(0, 2000, 40, 40)
+        layer.contents = try image(4, 4)
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+        layer.contents = stored
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 0, "its pixels are ready, a copy made ahead would only hold memory")
+        layer.frame.origin.y = 0
+        record()
+        XCTAssertEqual(sink.uploads.map(\.pixels.count), [64])
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+    }
+
+    func testAPictureCutFromALargerOneIsPreparedOutOfSight() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let large = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 200, count: 1024), width: 64, height: 4, bytesPerRow: 256, space: space))
+        let layer = box(0, 2000, 40, 40)
+        layer.contents = try XCTUnwrap(large.cropping(to: CGRect(x: 8, y: 0, width: 4, height: 4)))
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 1)
+    }
+
     func testALayerShowsAnImageAnotherLayerStoppedWaitingFor() throws {
         let first = box(0, 2000, 40, 40), second = box(0, 2100, 40, 40), shared = try image(4, 4)
         first.contents = shared
@@ -905,6 +930,27 @@ final class GPUIMirrorTests: XCTestCase {
             buffer.resetBytes(in: NSRange(location: 0, length: buffer.length))
             XCTAssertEqual(upload.pixels, Data(repeating: 255, count: 16 * 8 * 4))
         }
+    }
+
+    func testUploadsOfRedrawnPhotosTakeNoMemory() throws {
+        let resources = GPUIMirrorResources()
+        let layer = box(0, 0, 40, 40)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 350, height: 350, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB,
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+        let photos = try (0 ..< 64).map { index in
+            context.setFillColor(CGColor(gray: CGFloat(index) / 64, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 350, height: 350))
+            return GPUIDisplayImages.shared.matching(try XCTUnwrap(context.makeImage()))
+        }
+        XCTAssertTrue(photos.allSatisfy(GPUIDisplayImages.isFilled))
+        let before = try XCTUnwrap(footprintBytes())
+        resources.beginFrame()
+        for photo in photos { XCTAssertNotNil(resources.picture(photo, in: layer)) }
+        resources.register(in: sink)
+        let after = try XCTUnwrap(footprintBytes())
+        XCTAssertEqual(sink.uploads.count, 64)
+        XCTAssertLessThan(after - before, 16 << 20)
+        for (photo, upload) in zip(photos, sink.uploads) { XCTAssertEqual(upload.pixels, photo.dataProvider?.data as Data?) }
     }
 
     func testLargeImagesConvertOffTheMainThread() throws {

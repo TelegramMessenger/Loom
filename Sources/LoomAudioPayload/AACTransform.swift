@@ -1,150 +1,121 @@
 import Foundation
 
 struct AACTransform {
-    let size: Int
-    private let quarter: Int
-    private let twiddles: (real: [SoundLanes], imaginary: [SoundLanes])
-    private let roots: [SIMD8<Float>]
+    private struct Points {
+        var real = SIMD4<Float>()
+        var imaginary = SIMD4<Float>()
+
+        init(_ real: SIMD4<Float>, _ imaginary: SIMD4<Float>) { (self.real, self.imaginary) = (real, imaginary) }
+
+        init(_ angles: [Double], scale: Double = 1) {
+            for (lane, angle) in angles.enumerated() { (real[lane], imaginary[lane]) = (Float(cos(angle) * scale), Float(sin(angle) * scale)) }
+        }
+
+        @inline(__always)
+        func turned(by other: Points) -> Points {
+            Points(real * other.real - imaginary * other.imaginary, real * other.imaginary + imaginary * other.real)
+        }
+
+        @inline(__always)
+        static func + (left: Points, right: Points) -> Points { Points(left.real + right.real, left.imaginary + right.imaginary) }
+
+        @inline(__always)
+        static func - (left: Points, right: Points) -> Points { Points(left.real - right.real, left.imaginary - right.imaginary) }
+    }
+
+    static let long = AACTransform(size: 1024)
+    static let short = AACTransform(size: 128)
+
+    private let twiddles: [Points]
+    private let first: (Points, Points)
+    private let roots: [Points]
     private let order: [Int]
-    private let middle: SIMD2<Float>
-    private let first = SIMD2<Float>(1, 0)
-    private var turned: (real: [SoundLanes], imaginary: [SoundLanes])
-    private var points: [SIMD8<Float>]
+    private var points: [Points]
 
-    init(size: Int) {
-        self.size = size
-        quarter = size / 2
-        let quarter = quarter, scale = 1 / (Double(size) * 32768).squareRoot()
-        let angles = (0..<quarter).map { Double.pi / Double(size) * (Double($0) + 0.125) }
-        twiddles = (angles.map { Float(cos($0) * scale) }.lanes, angles.map { Float(sin($0) * scale) }.lanes)
-        let circle = (0..<(quarter / 2)).map { index in
-            let angle = 2 * Double.pi * Double(index) / Double(quarter)
-            return SIMD2(Float(cos(angle)), Float(sin(angle)))
+    private init(size: Int) {
+        let quarter = size / 2, count = quarter / 4, scale = 1 / (Double(size) * 32768).squareRoot()
+        func root(_ index: Int) -> Double { 2 * Double.pi * Double(index) / Double(quarter) }
+        twiddles = (0..<count).map { place in
+            Points((0..<4).map { Double.pi / Double(size) * (Double(place * 4 + $0) + 0.125) }, scale: scale)
         }
-        let steps = (2..<quarter.trailingZeroBitCount).flatMap { width in (0..<(1 << width)).map { circle[$0 * quarter >> (width + 1)] } }
-        roots = zip(steps.map(\.x).lanes, steps.map(\.y).lanes).map { SIMD8(lowHalf: $0, highHalf: $1) }
-        middle = circle[quarter / 4]
-        let width = quarter.trailingZeroBitCount
-        func mirrored(_ value: Int, _ width: Int) -> Int { (0..<width).reduce(0) { $0 | (value >> $1 & 1) << (width - 1 - $1) } }
-        order = (0..<(quarter / 64)).flatMap { group in
-            (0..<16).map { mirrored($0 >> 2, 2) << (width - 4) | mirrored($0 & 3, 2) << (width - 6) | mirrored(group, width - 6) }
+        first = (Points([Double](repeating: root(0), count: 4)), Points([Double](repeating: root(count), count: 4)))
+        var roots: [Points] = [], span = 1
+        while span < count {
+            roots += (0..<span).map { place in Points((0..<4).map { root((place * 4 + $0) * (count / 2 / span)) }) }
+            span *= 2
         }
-        let empty = [SoundLanes](repeating: .zero, count: quarter / 4)
-        (turned, points) = ((empty, empty), [SIMD8<Float>](repeating: .zero, count: quarter / 4))
+        self.roots = roots
+        let width = count.trailingZeroBitCount
+        order = (0..<count).map { index in (0..<width).reduce(0) { $0 | (index >> $1 & 1) << (width - 1 - $1) } }
+        points = [Points](repeating: Points(.zero, .zero), count: count)
     }
 
-    mutating func inverse(_ spectrum: [Float], at start: Int, into output: inout [SoundLanes]) {
-        for index in 0..<(quarter / 4) {
-            let near = spectrum[eight: start + 8 * index], far = spectrum[eight: start + size - 8 - 8 * index]
-            let low = near.evenHalf, high = SoundLanes(far[7], far[5], far[3], far[1])
-            let real = twiddles.real[index], imaginary = twiddles.imaginary[index]
-            turned.real[index] = high * real - low * imaginary
-            turned.imaginary[index] = low * real + high * imaginary
-        }
-        gather()
-        fold()
-        for index in 0..<(quarter / 4) {
-            let point = points[index], (x, y) = (point.lowHalf, point.highHalf), real = twiddles.real[index], imaginary = twiddles.imaginary[index]
-            let turnedX: SoundLanes = x * real - y * imaginary, turnedY: SoundLanes = y * real + x * imaginary
-            points[index] = SIMD8(lowHalf: turnedX, highHalf: turnedY)
-        }
-        let half = quarter / 8, part = quarter / 4, whole = size / 4
+    mutating func inverse(_ spectrum: [SIMD4<Float>], at start: Int, into output: inout [SIMD4<Float>]) {
+        fold(spectrum, start)
+        combine()
+        let count = points.count, half = count / 2, signs = SIMD4<Float>(1, -1, 1, -1)
+        for index in 0..<count { points[index] = points[index].turned(by: twiddles[index]) }
         for index in 0..<half {
-            let inner = points[half + index], mirrored = points[half - 1 - index], outer = points[index], last = points[part - 1 - index]
-            Self.weave(inner.highHalf, Self.opposite(mirrored.lowHalf), into: &output, at: 2 * index)
-            Self.weave(outer.lowHalf, Self.opposite(last.highHalf), into: &output, at: part + 2 * index)
-            Self.weave(inner.lowHalf, Self.opposite(mirrored.highHalf), into: &output, at: whole + 2 * index)
-            Self.weave(Self.opposite(outer.highHalf), last.lowHalf, into: &output, at: whole + part + 2 * index)
-        }
-    }
-
-    @inline(__always)
-    private static func opposite(_ lanes: SoundLanes) -> SoundLanes { SoundLanes(-lanes[0], -lanes[1], -lanes[2], -lanes[3]) }
-
-    @inline(__always)
-    private static func weave(_ even: SoundLanes, _ odd: SoundLanes, into output: inout [SoundLanes], at index: Int) {
-        output[index] = SoundLanes(even[0], odd[3], even[1], odd[2])
-        output[index + 1] = SoundLanes(even[2], odd[1], even[3], odd[0])
-    }
-
-    private typealias Square = (SoundLanes, SoundLanes, SoundLanes, SoundLanes)
-
-    @inline(__always)
-    private static func flip(_ rows: Square) -> Square {
-        let (a, b, c, d) = rows
-        return (
-            SoundLanes(a[0], b[0], c[0], d[0]), SoundLanes(a[1], b[1], c[1], d[1]),
-            SoundLanes(a[2], b[2], c[2], d[2]), SoundLanes(a[3], b[3], c[3], d[3])
-        )
-    }
-
-    @inline(__always)
-    private static func cross(_ low: (SoundLanes, SoundLanes), _ high: (SoundLanes, SoundLanes), _ root: SIMD2<Float>) -> (SoundLanes, SoundLanes, SoundLanes, SoundLanes) {
-        let real: SoundLanes = high.0 * root.x - high.1 * root.y
-        let imaginary: SoundLanes = high.0 * root.y + high.1 * root.x
-        return (low.0 + real, low.1 + imaginary, low.0 - real, low.1 - imaginary)
-    }
-
-    private mutating func gather() {
-        let groups = quarter / 64
-        for group in 0..<groups {
-            func rows(_ values: [SoundLanes], _ row: Int) -> Square {
-                let place: Int = 16 * group + 4 * row
-                return (values[order[place]], values[order[place + 1]], values[order[place + 2]], values[order[place + 3]])
+            let inner = points[half + index], mirrored = points[half - 1 - index], outer = points[index], last = points[count - 1 - index]
+            func write(_ even: SIMD4<Float>, _ odd: SIMD4<Float>, _ signs: SIMD4<Float>, _ part: Int) {
+                output[part * count + 2 * index] = SIMD4(even[0], odd[3], even[1], odd[2]) * signs
+                output[part * count + 2 * index + 1] = SIMD4(even[2], odd[1], even[3], odd[0]) * signs
             }
-            let real = (Self.flip(rows(turned.real, 0)), Self.flip(rows(turned.real, 1)), Self.flip(rows(turned.real, 2)), Self.flip(rows(turned.real, 3)))
-            let imaginary = (Self.flip(rows(turned.imaginary, 0)), Self.flip(rows(turned.imaginary, 1)), Self.flip(rows(turned.imaginary, 2)), Self.flip(rows(turned.imaginary, 3)))
-            start((real.0.0, real.1.0, real.2.0, real.3.0), (imaginary.0.0, imaginary.1.0, imaginary.2.0, imaginary.3.0), at: 4 * group)
-            start((real.0.2, real.1.2, real.2.2, real.3.2), (imaginary.0.2, imaginary.1.2, imaginary.2.2, imaginary.3.2), at: 4 * (groups + group))
-            start((real.0.1, real.1.1, real.2.1, real.3.1), (imaginary.0.1, imaginary.1.1, imaginary.2.1, imaginary.3.1), at: 4 * (2 * groups + group))
-            start((real.0.3, real.1.3, real.2.3, real.3.3), (imaginary.0.3, imaginary.1.3, imaginary.2.3, imaginary.3.3), at: 4 * (3 * groups + group))
+            write(inner.imaginary, mirrored.real, signs, 0)
+            write(outer.real, last.imaginary, signs, 1)
+            write(inner.real, mirrored.imaginary, signs, 2)
+            write(outer.imaginary, last.real, signs * -1, 3)
         }
     }
 
-    @inline(__always)
-    private mutating func start(_ real: Square, _ imaginary: Square, at index: Int) {
-        let left = Self.cross((real.0, imaginary.0), (real.1, imaginary.1), first), right = Self.cross((real.2, imaginary.2), (real.3, imaginary.3), first)
-        let outer = Self.cross((left.0, left.1), (right.0, right.1), first), inner = Self.cross((left.2, left.3), (right.2, right.3), middle)
-        let x = Self.flip((outer.0, inner.0, outer.2, inner.2)), y = Self.flip((outer.1, inner.1, outer.3, inner.3))
-        points[index] = SIMD8(lowHalf: x.0, highHalf: y.0)
-        points[index + 1] = SIMD8(lowHalf: x.1, highHalf: y.1)
-        points[index + 2] = SIMD8(lowHalf: x.2, highHalf: y.2)
-        points[index + 3] = SIMD8(lowHalf: x.3, highHalf: y.3)
+    private mutating func fold(_ spectrum: [SIMD4<Float>], _ start: Int) {
+        let count = points.count, part = count / 4, last = start + 2 * count - 1
+        @inline(__always)
+        func point(_ index: Int) -> Points {
+            let low = (spectrum[start + 2 * index], spectrum[start + 2 * index + 1]), high = (spectrum[last - 2 * index], spectrum[last - 1 - 2 * index])
+            return Points(SIMD4(high.0[3], high.0[1], high.1[3], high.1[1]), SIMD4(low.0[0], low.0[2], low.1[0], low.1[2])).turned(by: twiddles[index])
+        }
+        for index in 0..<part {
+            let even = point(index), odd = point(2 * part + index).turned(by: first.0), later = point(part + index), latest = point(3 * part + index).turned(by: first.0)
+            let sums = (even + odd, (later + latest).turned(by: first.0)), differences = (even - odd, (later - latest).turned(by: first.1))
+            let columns = (sums.0 + sums.1, differences.0 + differences.1, sums.0 - sums.1, differences.0 - differences.1)
+            for lane in 0..<4 {
+                points[order[4 * index + lane]] = Points(SIMD4(columns.0.real[lane], columns.1.real[lane], columns.2.real[lane], columns.3.real[lane]),
+                                                         SIMD4(columns.0.imaginary[lane], columns.1.imaginary[lane], columns.2.imaginary[lane], columns.3.imaginary[lane]))
+            }
+        }
     }
 
-    private mutating func fold() {
-        var span = 1, place = 0
-        while span < quarter / 4 {
-            for start in stride(from: 0, to: quarter / 4, by: 2 * span) {
-                for index in start..<(start + span) {
-                    let root = roots[place &+ index &- start], near = points[index], far = points[index &+ span]
-                    let real: SoundLanes = far.lowHalf * root.lowHalf - far.highHalf * root.highHalf
-                    let imaginary: SoundLanes = far.lowHalf * root.highHalf + far.highHalf * root.lowHalf
-                    points[index] = SIMD8(lowHalf: near.lowHalf + real, highHalf: near.highHalf + imaginary)
-                    points[index &+ span] = SIMD8(lowHalf: near.lowHalf - real, highHalf: near.highHalf - imaginary)
+    private mutating func combine() {
+        var span = 1
+        while span < points.count {
+            for start in stride(from: 0, to: points.count, by: 2 * span) {
+                for index in 0..<span {
+                    let low = points[start + index], high = points[start + index + span].turned(by: roots[span - 1 + index])
+                    points[start + index] = low + high
+                    points[start + index + span] = low - high
                 }
             }
-            place += span
             span *= 2
         }
     }
 }
 
-enum AACWindowShapes {
-    struct Shape {
-        let rise: [SoundLanes]
-        let fall: [SoundLanes]
+struct AACWindowShape {
+    let rise: [SIMD4<Float>]
+    let fall: [SIMD4<Float>]
 
-        fileprivate init(_ values: [Float]) { (rise, fall) = (values.lanes, Array(values.reversed()).lanes) }
+    private init(_ values: [Float]) {
+        rise = Self.lanes(values)
+        fall = Self.lanes(values.reversed())
     }
 
-    private static let longSine = Shape(sine(1024))
-    private static let longKaiser = Shape(kaiser(1024, 4))
-    private static let shortSine = Shape(sine(128))
-    private static let shortKaiser = Shape(kaiser(128, 6))
+    static let long = [AACWindowShape(sine(1024)), AACWindowShape(kaiser(1024, 4))]
+    static let short = [AACWindowShape(sine(128)), AACWindowShape(kaiser(128, 6))]
 
-    static func long(_ shape: Int) -> Shape { shape == 0 ? longSine : longKaiser }
-    static func short(_ shape: Int) -> Shape { shape == 0 ? shortSine : shortKaiser }
+    private static func lanes(_ values: [Float]) -> [SIMD4<Float>] {
+        stride(from: 0, to: values.count, by: 4).map { SIMD4(values[$0], values[$0 + 1], values[$0 + 2], values[$0 + 3]) }
+    }
 
     private static func sine(_ size: Int) -> [Float] {
         (0..<size).map { Float(sin(Double.pi / Double(2 * size) * (Double($0) + 0.5))) }

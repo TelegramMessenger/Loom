@@ -140,3 +140,24 @@ struct MP3Synthesis {
         output[eight: place + 24] = SIMD8(left[12], right[12], left[13], right[13], left[14], right[14], left[15], right[15])
     }
 }
+
+extension [Float] {
+    @inline(__always)
+    subscript(eight start: Int) -> SIMD8<Float> {
+        get {
+            precondition(start >= 0 && start < count - 7)
+            return SIMD8(self[start], self[start &+ 1], self[start &+ 2], self[start &+ 3], self[start &+ 4], self[start &+ 5], self[start &+ 6], self[start &+ 7])
+        }
+        set {
+            precondition(start >= 0 && start < count - 7)
+            self[start] = newValue[0]
+            self[start &+ 1] = newValue[1]
+            self[start &+ 2] = newValue[2]
+            self[start &+ 3] = newValue[3]
+            self[start &+ 4] = newValue[4]
+            self[start &+ 5] = newValue[5]
+            self[start &+ 6] = newValue[6]
+            self[start &+ 7] = newValue[7]
+        }
+    }
+}
