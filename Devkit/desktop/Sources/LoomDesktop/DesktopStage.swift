@@ -214,6 +214,7 @@ final class DesktopStage {
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
+    private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
 
@@ -263,6 +264,7 @@ final class DesktopStage {
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order { view.advanceScrolling() }
         LoomView.updateWaiting()
+        follow(active: Screen.isWindowActive())
         var placed: [Placed] = []
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
         place(placed.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
@@ -320,6 +322,19 @@ final class DesktopStage {
         func pixels(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale) }
         for (pane, frame, clip) in next { pane.place(pixels(frame), clip: pixels(clip), in: Desktop.window.id) }
     }
+
+    func follow(active: Bool) {
+        defer { isActive = active }
+        if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
+    }
+
+    private func entersPane(back: Bool) -> Bool {
+        guard keyScreen?.focused == nil, let pane = window.focusTarget as? PlacedPane ?? order(of: window.root).first(where: { panes[ObjectIdentifier($0)] != nil }) else { return false }
+        pane.takeFocus(step: back ? -1 : 1)
+        return true
+    }
+
+    private func order(of view: LoomHostView) -> [PlacedPane] { (view as? PlacedPane).map { [$0] } ?? view.subviews.flatMap(order) }
 
     private func collect(_ view: LoomHostView, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         let frame = view.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
@@ -382,6 +397,7 @@ final class DesktopStage {
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        if name == "tab", modifiers & 14 == 0, entersPane(back: modifiers & 1 != 0) { return true }
         guard let code = LoomKeyNames.code(of: name) else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
@@ -398,6 +414,7 @@ final class DesktopStage {
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
         guard kind < 3 else { return false }
+        if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
         return window.send(Input(kinds[Int(kind)], in: window, at: p))
     }
