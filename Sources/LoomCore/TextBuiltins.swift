@@ -436,11 +436,11 @@ public enum LoomText {
     }
 }
 
-private enum LoomLinkDetector {
+enum LoomLinkDetector {
     #if canImport(ObjectiveC)
     static let dataDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     #endif
-    static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.(?i:ton)\b"#)
+    static let tonRegex = try? NSRegularExpression(pattern: #"(?<![a-zA-Z0-9.-])(?>[a-zA-Z0-9.-]*?\b)([a-zA-Z0-9.-]+\.(?i:ton)\b)"#)
     static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?i:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
     static let allowedSchemes: Set<String> = ["http", "https", "ftp", "tg", "mailto"]
     static let alphanumeric = CharacterSet.alphanumerics
@@ -514,7 +514,7 @@ private enum LoomLinkDetector {
             }
         }
         tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
-            if let range = match?.range, !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
+            if let range = match?.range(at: 1), !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
                 results.append(range)
             }
         }
