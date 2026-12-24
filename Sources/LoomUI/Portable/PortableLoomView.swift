@@ -604,7 +604,21 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func routedHit(_ point: CGPoint) -> LoomHostView? {
-        routeHit(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), overflowing: { nil }, native: { super.hitTest(point) })
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        return routeHit(at: local, overflowing: { nil }, native: { super.hitTest(point, accepting: acceptsNativeHit) })
+    }
+
+    private func acceptsNativeHit(_ child: LoomHostView, _ hit: LoomHostView) -> Bool {
+        guard let slots else { return true }
+        let policy = slots.hitPolicy(for: child)
+        if policy.passes(isHitItself: child === hit, isClipped: false) { return false }
+        if child === hit { return true }
+        var target = hit
+        while target !== self, let parent = target.superview, parent !== self {
+            if parent === child { return true }
+            target = parent
+        }
+        return policy == .view && !slots.hitPolicy(for: target).passes(isHitItself: target === hit, isClipped: false)
     }
 
     public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { onEmit?(name, args) }
