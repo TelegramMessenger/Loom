@@ -602,6 +602,37 @@ public final class P3World {
 
     @discardableResult
     public func addShape(_ body: Int32, _ geometry: P3Geometry, _ d: P3ShapeDef = P3ShapeDef()) -> Int32 {
+        let shape = placeShape(body, geometry, d)
+        if shape >= 0 && geometry.isSolid { updateMass(body) }
+        return shape
+    }
+
+    @discardableResult
+    public func addShapes(_ body: Int32, _ added: [(geometry: P3Geometry, definition: P3ShapeDef)]) -> [Int32] {
+        guard isValid(body), added.count > 1, added.allSatisfy({ $0.geometry.isSolid }) else {
+            return added.map { addShape(body, $0.geometry, $0.definition) }
+        }
+        let dynamic = sims[body].type == .dynamic
+        var parts = Array(massParts(body).reversed())
+        var weights = parts.map(\.weight)
+        var placed = false
+        let result = added.map { geometry, definition in
+            let shape = placeShape(body, geometry, definition)
+            guard shape >= 0 else { return shape }
+            if dynamic && !definition.isSensor {
+                let part = shapeMass(shape)
+                parts.append(part)
+                weights.append(part.weight)
+            }
+            balance(body, &sims[body], weights.reversed().reduce(.zero, +))
+            placed = true
+            return shape
+        }
+        if placed { settle(body, &sims[body], parts.reversed()) }
+        return result
+    }
+
+    private func placeShape(_ body: Int32, _ geometry: P3Geometry, _ d: P3ShapeDef) -> Int32 {
         guard isValid(body), canInsertShapes(1), validShapeDefinition(d) else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
         let local = P3Transform(p: d.position, q: simd_length(d.rotation.vector) > 1e-6 ? simd_normalize(d.rotation) : p3Identity)
         let lim = def.limits
@@ -797,7 +828,6 @@ public final class P3World {
             markMoved(index)
             if isStatic || d.isSensor { wakeOverlaps(of: index, in: box) }
         }
-        if kind != .triangle && kind != .heightfield { updateMass(body) }
         return index
     }
 
@@ -828,65 +858,71 @@ public final class P3World {
         case .sphere: m = P3Mass.sphere(sh.radius, density: sh.density)
         case .capsule: m = P3Mass.capsule(halfHeight: sh.halfHeight, radius: sh.radius, density: sh.density)
         case .poly:
-            let p = polys[sh.poly], faces = Int(p.faceStart)..<Int(p.faceStart + p.fCount)
-            let first = polyFaces[faces.lowerBound].first, last = polyFaces[faces.upperBound - 1]
-            let build = P3HullBuild(verts: Array(polyVerts[Int(p.vStart)..<Int(p.vStart + p.vCount)]), faces: polyFaces[faces].map { P3Face(first: $0.first - first, count: $0.count) },
-                                    faceVerts: Array(polyFaceVerts[Int(first)..<Int(last.first + last.count)]), planes: [], edges: [])
-            m = P3HullBuilder.mass(build, density: sh.density)
+            let p = polys[sh.poly]
+            m = P3HullBuilder.mass(verts: polyVerts, Int(p.vStart)..<Int(p.vStart + p.vCount), faces: polyFaces, Int(p.faceStart)..<Int(p.faceStart + p.fCount),
+                                   faceVerts: polyFaceVerts, density: sh.density)
         case .triangle, .heightfield: m = P3MassData(mass: 0, center: .zero, inertia: M3(0))
         }
         return P3Mass.transformed(m, sh.local)
     }
 
-    func updateMass(_ body: Int32) {
-        var sim = sims[body]
-        sim.mass = 0
-        sim.invMass = 0
-        sim.invInertiaLocal = M3(0)
-        sim.minExtent = p3Huge
-        sim.maxExtent = 0
-        var s = sim.firstShape
-        var totalMass: Float = 0
-        var center = V3.zero
+    private func massParts(_ body: Int32) -> [P3MassData] {
         var parts: [P3MassData] = []
+        guard sims[body].type == .dynamic else { return parts }
+        var s = sims[body].firstShape
         while s != -1 {
-            let md = shapeMass(s)
-            if shapes[s].flags & P3ShapeFlags.sensor == 0 {
-                parts.append(md)
-                totalMass += md.mass
-                center += md.mass * md.center
-            }
+            if shapes[s].flags & P3ShapeFlags.sensor == 0 { parts.append(shapeMass(s)) }
             s = shapes[s].next
         }
+        return parts
+    }
+
+    private func updateMass(_ body: Int32) {
+        let parts = massParts(body)
+        var sim = sims[body]
+        balance(body, &sim, parts.reduce(.zero) { $0 + $1.weight })
+        settle(body, &sim, parts)
+        sims[body] = sim
+    }
+
+    @inline(__always) private func balance(_ body: Int32, _ sim: inout P3BodySim, _ total: SIMD4<Float>) {
         let oldWorldCenter = sim.c
-        if sim.type == .dynamic && totalMass.isFinite && totalMass >= Float.leastNormalMagnitude {
-            center /= totalMass
-            var inertia = M3(0)
-            for p in parts { inertia += P3Mass.shift(p.inertia, mass: p.mass, offset: p.center - center) }
-            sim.mass = totalMass
-            sim.invMass = 1 / totalMass
-            if states[body].flags & P3BodyFlags.fixedRotation == 0 {
-                let scale = 1 / (inertia[0][0] + inertia[1][1] + inertia[2][2])
-                let unit = inertia * scale
-                let determinant = unit.determinant
-                if determinant.isFinite && determinant > 1e-12 {
-                    let inverse = unit.inverse * scale
-                    if (inverse[0][0] + inverse[1][1] + inverse[2][2]).isFinite { sim.invInertiaLocal = inverse }
-                }
-            }
+        let origin = sim.c - rotate(sim.q, sim.localCenter)
+        sim.mass = 0
+        sim.invMass = 0
+        sim.localCenter = .zero
+        if sim.type == .dynamic && total.w.isFinite && total.w >= Float.leastNormalMagnitude {
+            sim.mass = total.w
+            sim.invMass = 1 / total.w
+            sim.localCenter = V3(total.x, total.y, total.z) / total.w
         } else if sim.type == .dynamic {
-            center = .zero
             sim.mass = 1
             sim.invMass = 1
         }
-        let origin = sim.c - rotate(sim.q, sim.localCenter)
-        sim.localCenter = sim.type == .dynamic ? center : .zero
         sim.c = origin + rotate(sim.q, sim.localCenter)
         sim.c0 = sim.c
         if sim.type == .dynamic {
             states[body].v += cross3(states[body].w, sim.c - oldWorldCenter)
         }
-        s = sim.firstShape
+    }
+
+    @inline(__always) private func settle(_ body: Int32, _ sim: inout P3BodySim, _ parts: some Sequence<P3MassData>) {
+        sim.invInertiaLocal = M3(0)
+        let total = parts.reduce(Float(0)) { $0 + $1.mass }
+        if total.isFinite && total >= Float.leastNormalMagnitude && states[body].flags & P3BodyFlags.fixedRotation == 0 {
+            var inertia = M3(0)
+            for p in parts { inertia += P3Mass.shift(p.inertia, mass: p.mass, offset: p.center - sim.localCenter) }
+            let scale = 1 / (inertia[0][0] + inertia[1][1] + inertia[2][2])
+            let unit = inertia * scale
+            let determinant = unit.determinant
+            if determinant.isFinite && determinant > 1e-12 {
+                let inverse = unit.inverse * scale
+                if (inverse[0][0] + inverse[1][1] + inverse[2][2]).isFinite { sim.invInertiaLocal = inverse }
+            }
+        }
+        sim.minExtent = p3Huge
+        sim.maxExtent = 0
+        var s = sim.firstShape
         let transform = sim.transform
         while s != -1 {
             let e = shapeExtent(s, sim.localCenter)
@@ -897,7 +933,6 @@ public final class P3World {
             s = shapes[s].next
         }
         if sim.minExtent == p3Huge { sim.minExtent = 0 }
-        sims[body] = sim
     }
 
     private func halfThickness(_ hull: P3PolyData) -> Float {
