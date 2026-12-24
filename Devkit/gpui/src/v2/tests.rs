@@ -2100,7 +2100,7 @@ fn short_groups_release_tall_scratch_pages_after_resize() {
         assert_eq!(warm.cache.pooled_pages(2048), 1);
         assert_eq!(
             warm.cache.target_bytes().1,
-            crate::budget::scratch_page_bytes(2048)
+            crate::budget::scratch_page_bytes(256)
         );
     }
     warm.resize(128, 200, 1.).unwrap();

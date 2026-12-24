@@ -42,7 +42,7 @@ final class ShaderMachineParityTests: XCTestCase {
             let doc = try LoomCompiler.compile("shader \(name) \"\"\"\n\(source)\n\"\"\"\nMetalView(\"\(name)\").frame(width: 32, height: 24)")
             let shaders = LoomShaderCode.shaders(in: doc.meta)
             var ready = false
-            let key = try XCTUnwrap(LoomShaders.library(for: doc.meta, shaders: shaders) { ready = true })
+            let key = try XCTUnwrap(LoomShaders.library(for: doc.meta, shaders: shaders, portableOnly: false) { ready = true })
             let deadline = Date().addingTimeInterval(20)
             while LoomShaders.shared.pipeline(name, library: key) == nil, !ready, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
             let image = try XCTUnwrap(LoomShaders.renderImage(name, content: nil, size: CGSize(width: 32, height: 24), scale: 1, args: args, library: key))

@@ -20,9 +20,17 @@ const MAX_GLYPH_SCRATCH: usize = 64;
 const MAX_CACHED_GLYPHS: usize = 256;
 const MAX_CACHED_GLYPH_BYTES: usize = 256 * 1024;
 
+#[derive(Clone)]
 pub struct Glass {
     program: Rc<[u8]>,
     pub effect: Rc<BackdropEffect>,
+}
+
+impl Glass {
+    pub(super) fn with_content(program: &[u8]) -> Option<Self> {
+        let effect = Rc::new(crate::glass::decode_transient(program)?);
+        Some(Self { program: Rc::from(program), effect })
+    }
 }
 
 impl PartialEq for Glass {
@@ -581,6 +589,18 @@ mod tests {
         let mut exact = [0u8; 2];
         assert!(loom_label_mask_read((&mut exact[..]).into()));
         assert_eq!(exact, [7, 9]);
+        reset();
+    }
+
+    #[test]
+    fn changing_foregrounds_do_not_fill_the_shared_program_or_image_cache() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        reset();
+        for color in 0..8 {
+            assert!(Glass::with_content(&sample_program(42, color, 64)).is_some());
+        }
+        assert_eq!(cached_program_totals(), (0, 0));
+        assert_eq!(crate::glass::cached_totals(), (0, 0));
         reset();
     }
 

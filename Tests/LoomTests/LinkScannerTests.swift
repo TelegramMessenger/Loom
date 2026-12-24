@@ -130,6 +130,39 @@ final class LinkScannerTests: XCTestCase {
         }
     }
 
+    func testTheWorkForTONDomainsGrowsInStepWithTheText() throws {
+        let regex = try XCTUnwrap(LoomLinkDetector.tonRegex)
+        func steps(_ unit: String, _ length: Int) -> Int {
+            let text = String(String(repeating: unit, count: length).prefix(length))
+            var steps = 0
+            regex.enumerateMatches(in: text, options: .reportProgress, range: NSRange(location: 0, length: length)) { _, flags, _ in
+                if flags.contains(.progress) { steps += 1 }
+            }
+            return steps
+        }
+        for unit in ["a.", "1.", "a-", "www.", "x.tonx"] {
+            let single = steps(unit, 8192), double = steps(unit, 16384)
+            XCTAssertGreaterThan(single, 0, unit)
+            XCTAssertLessThan(Double(double), Double(single) * 2.05, unit)
+        }
+    }
+
+    func testTONDomainsAreFoundWhereTheUnboundedPatternFindsThem() throws {
+        let regex = try XCTUnwrap(LoomLinkDetector.tonRegex)
+        let unbounded = try NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.(?i:ton)\b"#)
+        let parts = ["", "a", "b1", "-", ".", ".ton", ".ToN", "tonx", "_", " ", "é", "я", "日", "٣", "\u{301}", "\u{AD}", "\u{200D}", "👍", "/"]
+        var found = 0
+        for first in parts { for second in parts { for third in parts { for last in ["", ".ton", ".ton-", ".tonx"] {
+            let text = first + second + third + last
+            let range = NSRange(location: 0, length: text.utf16.count)
+            let expected = unbounded.matches(in: text, range: range).map(\.range)
+            XCTAssertEqual(regex.matches(in: text, range: range).map { $0.range(at: 1) }, expected, text.debugDescription)
+            found += expected.count
+        } } } }
+        XCTAssertGreaterThan(found, 4_000)
+        XCTAssertEqual(detected("send it to --wallet.ton"), ["wallet.ton"])
+    }
+
     func testMailAddressesAreLinked() {
         let cases: [(String, [String])] = [
             ("write to first.last+tag@mail.example.com.", ["first.last+tag@mail.example.com"]),

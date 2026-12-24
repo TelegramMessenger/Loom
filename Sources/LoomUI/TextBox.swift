@@ -176,6 +176,7 @@ final class TextBox {
     var hostGlyphInk: CGRect?
     static let inkLock = NSLock()
     var cachedInk: CGRect?
+    private var cachedOutset: CGSize?
     private var lineInk: [(top: CGFloat, bottom: CGFloat)]?
     private var servingLimit = CGFloat.nan
     var pickerRun: PickerEmojiRaster.Run?
@@ -267,6 +268,17 @@ final class TextBox {
 
     var drawsInBands: Bool {
         drawsLineByLine && !backgrounds.contains { $0.shape == .pill || $0.shape == .block }
+    }
+
+    var outset: CGSize {
+        guard key.host == nil else { return TextLayer.outset }
+        if let cached = Self.inkLock.withLock({ cachedOutset }) { return cached }
+        let top = origins.first?.y ?? 0, below = size.height - (origins.last?.y ?? 0), room = TextLayer.outset.height
+        let reaches = backgrounds.contains { $0.shape != .plain || $0.ascent + 1 > top + room || $0.descent + 1 > below + room }
+        let figures = reaches ? backgroundFigures() : []
+        let outset = TextRasterOutset.fitting(height: size.height, lines: zip(lines, origins).lazy.map { ($0.metrics, $1.y) }, figures: figures.map(\.figure))
+        Self.inkLock.withLock { cachedOutset = outset }
+        return outset
     }
 
     func inkSpans(reusing known: ArraySlice<(top: CGFloat, bottom: CGFloat)> = []) -> [(top: CGFloat, bottom: CGFloat)] {

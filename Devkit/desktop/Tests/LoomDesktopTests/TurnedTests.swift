@@ -20,6 +20,16 @@ final class TurnedTests: XCTestCase {
         }
     }
 
+    func testAGradientTurnsWithItsView() throws {
+        let box = "Rect().gradient(colors: [\"#ff0000\", \"#ff0000\", \"#0000ff\", \"#0000ff\"], stops: [0, 0.5, 0.5, 1], angle: 0).frame(width: 80, height: 40)"
+        func halves(_ stack: String, _ colors: [String], _ size: String) throws -> Data {
+            try shot("\(stack)(spacing: 0) { \(colors.map { "Rect().fill(\"\($0)\").frame(\(size))" }.joined(separator: " ")) }")
+        }
+        let reversed = try halves("HStack", ["#0000ff", "#ff0000"], "width: 40, height: 40")
+        for half in [".rotation(180)", ".scale(x: -1, y: 1)", ".transform(matrix: [-1, 0, 0, -1, 0, 0])"] { XCTAssertEqual(try shot(box + half), reversed, half) }
+        XCTAssertEqual(try shot(box + ".rotation(90)"), try halves("VStack", ["#ff0000", "#0000ff"], "width: 40, height: 40"))
+    }
+
     func testAShadowTurnsWithItsView() throws {
         let plate = "Rect().fill(\"red\").frame(width: 80, height: 20).shadow(radius: 6, y: 8)"
         XCTAssertNotEqual(try shot(plate + ".rotation(180)"), try shot(plate))
@@ -94,6 +104,21 @@ final class TurnedTests: XCTestCase {
     func testAViewThatCannotBeTurnedAsAWholeTurnsItsChildren() throws {
         let label = "Text(\"Turned\").font(24)", emoji = "Text(\"🙂\").opacity(0.01)"
         XCTAssertNotEqual(try shot("VStack { \(label) \(emoji) }.rotation(180)"), try shot("VStack { \(emoji) \(label) }"))
+    }
+
+    func testASqueezedViewKeepsItsDetailInFewSizes() {
+        guard loom_glass_supported() else { return }
+        func size(_ t: Affine) -> Double {
+            var canvas = Canvas(), size = 0.0
+            canvas.t = t
+            _ = canvas.turned(Area(left: 0, top: 0, right: 100, bottom: 100)) { inner, _ in size = inner.t.a }
+            return size
+        }
+        for (across, down, expected) in [(1.0, 0.3, 1.0), (1.02, 0.2, 1), (0.1, 0.5, 0.5), (0.3, 0.7, 11 / 16), (4, 1, 2), (1e-3, 2e-3, 1 / 16)] {
+            XCTAssertEqual(size(.scale(across, down)), expected)
+            XCTAssertEqual(size(Affine.scale(across, down).then(.rotation(1))), expected)
+        }
+        XCTAssertEqual(size(Affine.scale(0.3, 0.3).then(.rotation(1))), 0.3, accuracy: 1 / 4096)
     }
 
     func testAPlaceIsKeptInTheWindowThroughTurns() {

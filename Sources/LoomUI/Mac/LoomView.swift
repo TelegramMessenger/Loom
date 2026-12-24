@@ -1330,7 +1330,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func syncShaderLibrary() {
         var meta = runtime.document.meta
         var shaders = LoomShaderCode.shaders(in: meta)
-        if trust != .app {
+        let portableOnly = trust != .app || !LoomShaders.allowsDocumentPrograms
+        if portableOnly {
             shaders = shaders.compactMap(LoomShaderCode.portable)
             meta["shaderLibrary"] = nil
         }
@@ -1338,7 +1339,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if shaders.isEmpty || !LoomShaders.isAvailable {
             renderer.shaderLibrary = nil
         } else {
-            renderer.shaderLibrary = LoomShaders.library(for: meta, shaders: shaders) { [weak self] in
+            renderer.shaderLibrary = LoomShaders.library(for: meta, shaders: shaders, portableOnly: portableOnly) { [weak self] in
                 guard let self else { return }
                 self.renderer.detach(self.runtime.root)
                 self.update(force: true)
@@ -1765,7 +1766,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard e.kind == .text, e.style.counter.isEmpty else { return }
             if LoomHostText.id(e.style.spans) == nil {
                 guard let layer = e.renderObject as? TextLayer,
-                      TextRasterizer.tallBitmap(size: layer.bounds.size, scale: layer.contentsScale) != nil else { return }
+                      TextRasterizer.tallBitmap(size: layer.bounds.size, scale: layer.contentsScale, outset: layer.rasterOutset) != nil else { return }
                 e.dirty.insert(.paint)
             }
             e.invalidateLayout()

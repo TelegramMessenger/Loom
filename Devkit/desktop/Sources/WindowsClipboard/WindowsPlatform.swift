@@ -46,12 +46,16 @@ public final class WindowsPlatform: PlatformServicing {
     }
     #endif
     public let location: PlatformLocation
-    public var userVerification: PlatformUserVerification { base.userVerification }
+    public let userVerification: PlatformUserVerification
     public var fonts: PlatformFonts { base.fonts }
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
     public var compositor: PlatformCompositor { base.compositor }
     public var geocoder: PlatformGeocoder { base.geocoder }
+    #if os(Windows)
+    public var biometricsAvailable: Bool { userVerification.biometry.isAvailable }
+    #else
     public var biometricsAvailable: Bool { base.biometricsAvailable }
+    #endif
     public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
@@ -64,9 +68,10 @@ public final class WindowsPlatform: PlatformServicing {
                       selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts)
         } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
-        host = items == nil && appearance == nil && taskbar == nil ? nil
+        let appHost = items == nil && appearance == nil && taskbar == nil ? nil
             : WindowsHostApplication(base: base.application, makeStatusItem: items?.make, appearance: appearance, taskbar: taskbar)
-        application = host.map { WindowsApplication(host: $0) } ?? base.application
+        host = appHost
+        application = appHost.map { WindowsApplication(host: $0) } ?? base.application
         accessibility = appearance.map { WindowsAccessibility(appearance: $0, assistive: UnwatchedAssistiveTechnology()) } ?? base.accessibility
         pasteboard = WindowsPasteboard(Clipboard(owner))
         #if os(Windows)
@@ -87,6 +92,7 @@ public final class WindowsPlatform: PlatformServicing {
         let feedback = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
         sounds = feedback
         speech = WindowsSpeech(host: HostSpeech(), onMain: Self.onMain)
+        userVerification = WindowsUserVerification(host: HostHello(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
         cursor = HostCursor(over: feedback)
         #else
         workspace = base.workspace
@@ -102,6 +108,7 @@ public final class WindowsPlatform: PlatformServicing {
         location = base.location
         sounds = base.sounds
         speech = base.speech
+        userVerification = base.userVerification
         processUsage = base.processUsage
         cursor = HostCursor(over: base.cursor)
         #endif

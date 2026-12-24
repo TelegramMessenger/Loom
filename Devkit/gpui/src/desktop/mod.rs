@@ -10,6 +10,8 @@ mod appearance;
 #[cfg(target_os = "windows")]
 mod capabilities;
 #[cfg(target_os = "windows")]
+mod hello;
+#[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod dialogs;
@@ -51,6 +53,7 @@ mod pasteboard;
 mod pictures;
 mod pinch;
 mod pointer;
+mod pointer_lock;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "windows")]
@@ -78,6 +81,8 @@ mod search;
 mod secrets;
 mod shade;
 mod shader;
+mod shader_code;
+mod shader_fill;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;

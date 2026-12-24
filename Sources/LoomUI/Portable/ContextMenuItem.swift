@@ -1,0 +1,103 @@
+import Foundation
+import LoomCore
+#if !LOOM_PORTABLE
+import LoomCoreAnimationCA
+#endif
+
+public protocol ContextMenuSource: AnyObject {
+    var presentationPalette: AnyObject { get }
+    var items: [ContextMenuItem] { get set }
+    var parentItem: ContextMenuItem? { get }
+    func refresh()
+}
+
+open class ContextMenuItem: NSObject {
+    public static var disposeContextObject: ((Any) -> Void)?
+
+    public enum State { case on, off }
+
+    public private(set) var entry: LoomMenuEntry
+    public var title: String {
+        get { entry.title }
+        set { entry.title = newValue; redraw() }
+    }
+    public var isEnabled: Bool {
+        get { entry.enabled }
+        set { entry.enabled = newValue; redraw() }
+    }
+    public var isSeparatorItem: Bool { entry.separator }
+    public static func separator() -> ContextMenuItem {
+        let item = ContextMenuItem("")
+        item.entry.separator = true
+        item.entry.data = .record(["separator": .bool(true)])
+        return item
+    }
+    public var isHidden = false { didSet { redraw() } }
+    public var image: LoomImage? { didSet { redraw() } }
+    public var state: State { didSet { redraw() } }
+    public var keyEquivalent = "" { didSet { redraw() } }
+    public var keyEquivalentModifierMask: LoomModifierFlags = .command { didSet { redraw() } }
+    public var childMenu: ContextMenuSource?
+
+    public weak var owningMenu: ContextMenuSource? {
+        didSet { if owningMenu !== oldValue, owningMenu != nil { didAttachToMenu() } }
+    }
+
+    open func didAttachToMenu() {}
+
+    open override func isEqual(_ object: Any?) -> Bool {
+        guard let item = object as? ContextMenuItem else { return false }
+        return LoomMenuVisibilityPolicy.equal(item.title, item.state, to: title, state)
+    }
+
+    public typealias KeyEquiavalent = LoomContextMenuKeyEquivalent
+
+    open var rowFields: [String: Any] { [:] }
+
+    open func rowEvent(_ name: String, value: Any?) -> Bool { false }
+
+    public var handler: (() -> Void)?
+    public var hover: (() -> Void)?
+    public var contextObject: Any?
+
+    #if !LOOM_PORTABLE
+    public var customImage: LoomViewSlot?
+    #endif
+    public var itemImage: String? { didSet { redraw() } }
+    public var templateImage: LoomImage? { didSet { redraw() } }
+
+    public var destructive: Bool { didSet { redraw() } }
+
+    public func redraw() { owningMenu?.refresh() }
+
+    public var stateOnImage: LoomImage? { didSet { redraw() } }
+
+    public var lockImage: LoomImage? { didSet { redraw() } }
+
+    public let keyEquivalentValue: KeyEquiavalent
+    public let titleSpans: Value?
+    public let overrideWidth: CGFloat?
+    public let removeTail: Bool
+    public let locked: Bool
+
+    public init(_ title: String, handler: (() -> Void)? = nil, hover: (() -> Void)? = nil, image: LoomImage? = nil, state: State? = nil, destructive: Bool = false, itemImage: String? = nil, keyEquivalent: KeyEquiavalent = .none, removeTail: Bool = true, overrideWidth: CGFloat? = nil, titleSpans: Value? = nil, locked: Bool = false) {
+        self.handler = handler
+        self.hover = hover
+        self.destructive = destructive
+        self.itemImage = itemImage
+        self.removeTail = removeTail
+        self.overrideWidth = overrideWidth
+        self.keyEquivalentValue = keyEquivalent
+        self.titleSpans = titleSpans
+        self.locked = locked
+        let truncated = LoomMenuVisibilityPolicy.title(title, removeTail: removeTail)
+        self.entry = LoomMenuEntry(title: truncated)
+        self.image = image
+        self.state = state ?? .off
+        super.init()
+    }
+
+    deinit {
+        if let contextObject { Self.disposeContextObject?(contextObject) }
+    }
+}

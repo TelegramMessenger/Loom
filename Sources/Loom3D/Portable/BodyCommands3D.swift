@@ -5,13 +5,30 @@ import Loom3DPhysics
 import LoomDeformables
 
 extension Scene3DModel {
-    static let worldQueries: Set<String> = ["g3d.time", "g3d.position", "g3d.hit", "g3d.height", "g3d.normal"]
+    static let worldQueries: Set<String> = ["g3d.time", "g3d.position", "g3d.hit", "g3d.height", "g3d.normal", "g3d.pick"]
 
-    func worldQuery(_ name: String, _ args: [Value]) -> Value {
+    static func targetID(_ name: String, _ args: [Value]) -> String? {
+        switch name {
+        case "g3d.height", "g3d.normal": return args.count > 2 ? args[2].asString : nil
+        case "g3d.pick": return nil
+        default: return args.first?.asString
+        }
+    }
+
+    func worldQuery(_ name: String, _ args: [Value], size: CGSize, viewProj: M4) -> Value {
         func num(_ i: Int) -> Float? { args.finiteFloat(at: i) }
         switch name {
+        case "g3d.pick":
+            guard let x = num(0), let y = num(1),
+                  let ray = SceneCamera3D.ray(through: CGPoint(x: CGFloat(x), y: CGFloat(y)), in: size, viewProj: viewProj),
+                  let hit = pick(origin: ray.origin, direction: ray.direction) else { return .null }
+            if args.count > 2 && args[2].isTruthy {
+                return .record(["id": .string(hit.id), "x": .double(Double(hit.point.x)),
+                                "y": .double(Double(hit.point.y)), "z": .double(Double(hit.point.z))])
+            }
+            return .string(hit.id)
         case "g3d.height", "g3d.normal":
-            guard let x = num(0), let z = num(1), let node = terrainNode(args.count > 2 ? args[2].asString : nil),
+            guard let x = num(0), let z = num(1), let node = terrainNode(Self.targetID(name, args)),
                   let hit = terrainSurface(node, x: x, z: z) else { return .null }
             if name == "g3d.height" { return .double(Double(hit.point.y)) }
             return .list([.double(Double(hit.normal.x)), .double(Double(hit.normal.y)), .double(Double(hit.normal.z))])
@@ -42,7 +59,7 @@ extension ScenePhysics {
     ]
     static let actionNames = vectorActionNames.union([
         "g3d.push", "g3d.impulse", "g3d.setVelocity", "g3d.spin", "g3d.place", "g3d.gravity",
-        "g3d.walk", "g3d.drive", "g3d.jump", "g3d.motor", "g3d.wake", "g3d.reset"
+        "g3d.walk", "g3d.drive", "g3d.jump", "g3d.motor", "g3d.wake", "g3d.reset", "g3d.sculpt"
     ])
     static let queryNames = Scene3DModel.worldQueries.union([
         "g3d.velocity", "g3d.raycast", "g3d.vehicle", "g3d.grounded", "g3d.shapeCast",

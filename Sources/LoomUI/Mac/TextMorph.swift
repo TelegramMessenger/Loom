@@ -277,7 +277,7 @@ final class TextMorph {
         let glyphsB = b?.glyphs ?? []
         guard let image = new.image(scale: rawScale, space: space) else { return nil }
         let stage = Stage(new.bounds, scale: max(1, rawScale), curve: curve)
-        let raster = TextMorphRaster(width: image.width, height: image.height, scale: stage.scale, outset: TextLayer.outset)
+        let raster = TextMorphRaster(width: image.width, height: image.height, scale: stage.scale, outset: new.box.outset)
         guard let rest = lines.slices(in: raster, shift: shift, wholeLines: wholeLines, limit: maxGlyphs) else { return nil }
         let moved = stage.keep(rest.kept, of: image, raster)
 
@@ -315,10 +315,10 @@ final class TextMorph {
         guard plan.oldLines.isEmpty || a != nil else { return nil }
 
         let stage = Stage(new.bounds, scale: max(1, rawScale), curve: curve)
-        func raster(_ image: CGImage) -> TextMorphRaster {
-            TextMorphRaster(width: image.width, height: image.height, scale: stage.scale, outset: TextLayer.outset)
+        func raster(_ image: CGImage, _ box: TextBox) -> TextMorphRaster {
+            TextMorphRaster(width: image.width, height: image.height, scale: stage.scale, outset: box.outset)
         }
-        let newRaster = raster(b), oldRaster = a.map(raster)
+        let newRaster = raster(b, new.box), oldRaster = a.map { raster($0, old.box) }
         let bands = plan.bands(oldRaster: oldRaster, newRaster: newRaster, shift: shift)
         let moved = stage.keep(bands.kept, of: b, newRaster)
         let timing = TextMorphBandTiming(count: max(bands.old.count, bands.new.count))

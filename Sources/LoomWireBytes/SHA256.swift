@@ -28,32 +28,22 @@ package enum LoomWireSHA256 {
         }
 
         package mutating func update<C: Collection>(_ bytes: C) where C.Element == UInt8 {
-            guard !bytes.isEmpty else { return }
+            append(Array(bytes))
+        }
+
+        private mutating func append(_ bytes: [UInt8]) {
             byteCount &+= UInt64(bytes.count)
-            var cursor = bytes.startIndex
-            let end = bytes.endIndex
+            var cursor = 0
             if !buffer.isEmpty {
-                while buffer.count < LoomWireSHA256.blockLength, cursor < end {
-                    buffer.append(bytes[cursor])
-                    bytes.formIndex(after: &cursor)
-                }
-                if buffer.count == LoomWireSHA256.blockLength {
-                    var schedule = [UInt32](repeating: 0, count: 64)
-                    LoomWireSHA256.compress(buffer, at: buffer.startIndex, state: &state, schedule: &schedule)
-                    buffer.removeAll(keepingCapacity: true)
-                }
+                cursor = min(bytes.count, LoomWireSHA256.blockLength - buffer.count)
+                buffer += bytes[..<cursor]
+                guard buffer.count == LoomWireSHA256.blockLength else { return }
+                LoomWireSHA256.compress(buffer, 0..<buffer.count, state: &state)
+                buffer.removeAll(keepingCapacity: true)
             }
-            var schedule = [UInt32](repeating: 0, count: 64)
-            var remaining = bytes.distance(from: cursor, to: end)
-            while remaining >= LoomWireSHA256.blockLength {
-                LoomWireSHA256.compress(bytes, at: cursor, state: &state, schedule: &schedule)
-                bytes.formIndex(&cursor, offsetBy: LoomWireSHA256.blockLength)
-                remaining -= LoomWireSHA256.blockLength
-            }
-            while cursor < end {
-                buffer.append(bytes[cursor])
-                bytes.formIndex(after: &cursor)
-            }
+            let whole = cursor + (bytes.count - cursor) / LoomWireSHA256.blockLength * LoomWireSHA256.blockLength
+            LoomWireSHA256.compress(bytes, cursor..<whole, state: &state)
+            buffer += bytes[whole...]
         }
 
         package func finalize() -> [UInt8] {
@@ -65,12 +55,7 @@ package enum LoomWireSHA256 {
             for shift in stride(from: 56, through: 0, by: -8) {
                 padded.append(UInt8(truncatingIfNeeded: bitLength >> UInt64(shift)))
             }
-            var schedule = [UInt32](repeating: 0, count: 64)
-            var blockStart = 0
-            while blockStart < padded.count {
-                LoomWireSHA256.compress(padded, at: blockStart, state: &finalState, schedule: &schedule)
-                blockStart += LoomWireSHA256.blockLength
-            }
+            LoomWireSHA256.compress(padded, 0..<padded.count, state: &finalState)
             var output: [UInt8] = []
             output.reserveCapacity(LoomWireSHA256.digestLength)
             for word in finalState {
@@ -83,61 +68,48 @@ package enum LoomWireSHA256 {
         }
     }
 
+    @inline(__always)
     private static func rotateRight(_ value: UInt32, _ count: UInt32) -> UInt32 {
-        (value >> count) | (value << (32 - count))
+        (value &>> count) | (value &<< (32 &- count))
     }
 
-    private static func compress<C: Collection>(
-        _ bytes: C,
-        at blockStart: C.Index,
-        state: inout [UInt32],
-        schedule: inout [UInt32]
-    ) where C.Element == UInt8 {
-        var cursor = blockStart
-        for index in 0..<16 {
-            let b0 = UInt32(bytes[cursor])
-            bytes.formIndex(after: &cursor)
-            let b1 = UInt32(bytes[cursor])
-            bytes.formIndex(after: &cursor)
-            let b2 = UInt32(bytes[cursor])
-            bytes.formIndex(after: &cursor)
-            let b3 = UInt32(bytes[cursor])
-            bytes.formIndex(after: &cursor)
-            schedule[index] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    private static func compress(_ bytes: [UInt8], _ range: Range<Int>, state: inout [UInt32]) {
+        let constants = roundConstants
+        precondition(range.lowerBound >= 0 && range.upperBound <= bytes.count && range.count % blockLength == 0 && constants.count == 64 && state.count == 8)
+        var schedule = [UInt32](repeating: 0, count: 64)
+        for start in stride(from: range.lowerBound, to: range.upperBound, by: blockLength) {
+            for index in 0..<16 {
+                let place = start &+ index &* 4
+                let high = UInt32(bytes[place]) << 24 | UInt32(bytes[place &+ 1]) << 16
+                let low = UInt32(bytes[place &+ 2]) << 8 | UInt32(bytes[place &+ 3])
+                schedule[index] = high | low
+            }
+            for index in 16..<64 {
+                let early = schedule[index &- 15], late = schedule[index &- 2]
+                let sigma0 = rotateRight(early, 7) ^ rotateRight(early, 18) ^ (early &>> 3)
+                let sigma1 = rotateRight(late, 17) ^ rotateRight(late, 19) ^ (late &>> 10)
+                schedule[index] = schedule[index &- 16] &+ sigma0 &+ schedule[index &- 7] &+ sigma1
+            }
+            var a = state[0], b = state[1], c = state[2], d = state[3]
+            var e = state[4], f = state[5], g = state[6], h = state[7]
+            for index in 0..<64 {
+                let sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25)
+                let choice = g ^ (e & (f ^ g))
+                let first = h &+ sum1 &+ choice &+ constants[index] &+ schedule[index]
+                let sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22)
+                let majority = (a & b) | (c & (a | b))
+                (h, g, f, e) = (g, f, e, d &+ first)
+                (d, c, b, a) = (c, b, a, first &+ sum0 &+ majority)
+            }
+            state[0] &+= a
+            state[1] &+= b
+            state[2] &+= c
+            state[3] &+= d
+            state[4] &+= e
+            state[5] &+= f
+            state[6] &+= g
+            state[7] &+= h
         }
-        for index in 16..<64 {
-            let early = schedule[index - 15]
-            let late = schedule[index - 2]
-            let sigma0 = rotateRight(early, 7) ^ rotateRight(early, 18) ^ (early >> 3)
-            let sigma1 = rotateRight(late, 17) ^ rotateRight(late, 19) ^ (late >> 10)
-            schedule[index] = schedule[index - 16] &+ sigma0 &+ schedule[index - 7] &+ sigma1
-        }
-        var a = state[0], b = state[1], c = state[2], d = state[3]
-        var e = state[4], f = state[5], g = state[6], h = state[7]
-        for index in 0..<64 {
-            let sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25)
-            let choice = (e & f) ^ (~e & g)
-            let first = h &+ sum1 &+ choice &+ roundConstants[index] &+ schedule[index]
-            let sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22)
-            let majority = (a & b) ^ (a & c) ^ (b & c)
-            let second = sum0 &+ majority
-            h = g
-            g = f
-            f = e
-            e = d &+ first
-            d = c
-            c = b
-            b = a
-            a = first &+ second
-        }
-        state[0] = state[0] &+ a
-        state[1] = state[1] &+ b
-        state[2] = state[2] &+ c
-        state[3] = state[3] &+ d
-        state[4] = state[4] &+ e
-        state[5] = state[5] &+ f
-        state[6] = state[6] &+ g
-        state[7] = state[7] &+ h
     }
 
     package static func hmac(key: [UInt8], message: [UInt8]) -> [UInt8] {

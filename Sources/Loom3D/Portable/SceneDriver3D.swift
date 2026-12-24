@@ -5,6 +5,13 @@ import LoomSIMD
 import protocol LoomUI.LoomModelAssetSource
 
 public final class SceneDriver3D {
+    public enum GlyphStyle {
+        case ascii(bold: Bool)
+        case surface(weight: Int)
+    }
+
+    public typealias GlyphProvider = (_ text: String, _ width: Int, _ height: Int, _ style: GlyphStyle) -> [UInt8]?
+
     public static let maxScenes = 4
     static let longestStep = 0.1
 
@@ -13,9 +20,19 @@ public final class SceneDriver3D {
     private var asciiConfig: Ascii3DConfig?
     private var asciiPass: AsciiPass3D?
     private var fogColor: UInt32 = 0
+    public var glyphProvider: GlyphProvider? {
+        get { raster.glyphProvider }
+        set {
+            raster.glyphProvider = newValue
+            asciiPass = nil
+            needsDraw = true
+        }
+    }
+
     public var glyphMask: SceneGlyph3D? {
-        didSet {
-            raster.glyphMask = glyphMask
+        get { raster.glyphMask }
+        set {
+            raster.glyphMask = newValue
             asciiPass = nil
             needsDraw = true
         }
@@ -77,20 +94,20 @@ public final class SceneDriver3D {
         let names = document.functions.filter { ScenePhysics.actionNames.contains($0) || ScenePhysics.queryNames.contains($0) }
         guard !names.isEmpty else { return libraries }
         let result = LoomLibraries().merged(with: libraries)
-        func target(_ args: [Value]) -> SceneDriver3D? {
+        func target(_ name: String, _ args: [Value]) -> SceneDriver3D? {
             let drivers = scenes()
-            guard drivers.count > 1, let id = args.first?.asString, !id.isEmpty else { return drivers.first }
+            guard drivers.count > 1, let id = Scene3DModel.targetID(name, args), !id.isEmpty else { return drivers.first }
             return drivers.first(where: { $0.scene.node(id) != nil }) ?? drivers.first
         }
         for name in names {
             if ScenePhysics.actionNames.contains(name), result.function(name, kind: .action) != nil {
                 result.implementAction(name) { args, _ in
-                    if target(args)?.perform(name, args) == true { redraw() }
+                    if target(name, args)?.perform(name, args) == true { redraw() }
                 }
             } else if ScenePhysics.queryNames.contains(name), result.function(name, kind: .pure) != nil {
                 result.implement(name) { args in
-                    guard let driver = target(args) else { return ScenePhysics.emptyQuery(name) }
-                    if Scene3DModel.worldQueries.contains(name) { return driver.scene.worldQuery(name, args) }
+                    guard let driver = target(name, args) else { return ScenePhysics.emptyQuery(name) }
+                    if Scene3DModel.worldQueries.contains(name) { return driver.worldQuery(name, args) }
                     if name == "g3d.tickBudget" { return driver.budget.value }
                     return driver.physics?.query(name, args, in: driver.scene) ?? ScenePhysics.emptyQuery(name)
                 }
@@ -116,11 +133,11 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating || liveGlyphs
     }
 
     private var asciiAnimating: Bool {
-        guard glyphMask != nil, let asciiConfig, asciiConfig.animate else { return false }
+        guard glyphProvider != nil, let asciiConfig, asciiConfig.animate else { return false }
         return asciiConfig.animatesWithoutNodes || scene.hasAnimatedAsciiNodes
     }
 
@@ -128,6 +145,14 @@ public final class SceneDriver3D {
         !sprites.isEmpty && scene.emitterNodes.contains { node in
             guard node.shown, let emitter = node.emitter, emitter.isActive else { return false }
             return sprites[emitter.spec.image] != nil
+        }
+    }
+
+    private var liveGlyphs: Bool {
+        guard scene.shimmering, glyphProvider != nil, !view.linear, asciiConfig == nil else { return false }
+        return scene.liveNodes.contains { node in
+            guard node.visible, node.shown, let glyph = node.glyph, !glyph.water else { return false }
+            return glyph.live.rate > 0 || glyph.variants.contains { $0.glyph.live.rate > 0 }
         }
     }
 
@@ -179,6 +204,8 @@ public final class SceneDriver3D {
         contactShadows = !view.linear && (fields?["contactShadows"]?.isTruthy ?? true)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
         if asciiConfig == nil { asciiPass = nil }
+        view.frost = Scene3DModel.float(fields?["frost"], 0).clamped(0...1)
+        view.wetness = Scene3DModel.float(fields?["wetness"], 0).clamped(0...1)
         view.vignette = SceneVignette3D.intensity(Scene3DModel.float(fields?["vignette"], 0), linear: view.linear, ascii: asciiConfig != nil)
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
@@ -257,11 +284,31 @@ public final class SceneDriver3D {
         physicsAwake = !physics.sleeping
     }
 
+    private func updateWorld() {
+        guard needsUpdate else { return }
+        scene.update()
+        needsUpdate = false
+    }
+
+    private func worldQuery(_ name: String, _ args: [Value]) -> Value {
+        var projection = view.viewProj
+        if name == "g3d.pick", needsDraw {
+            updateWorld()
+            projection = cameraProjection(after: unseen, drawing: false)
+        }
+        return scene.worldQuery(name, args, size: size, viewProj: projection)
+    }
+
     @discardableResult
     func perform(_ name: String, _ args: [Value]) -> Bool {
-        guard let effect = physics?.applyBodyCommand(name, args, in: scene, gravity: &gravity) else { return false }
-        physicsAwake = effect.awake
-        needsUpdate = true
+        if name == "g3d.sculpt" {
+            updateWorld()
+            guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return false }
+        } else {
+            guard let effect = physics?.applyBodyCommand(name, args, in: scene, gravity: &gravity) else { return false }
+            physicsAwake = effect.awake
+            needsUpdate = true
+        }
         needsDraw = true
         return true
     }
@@ -332,15 +379,14 @@ public final class SceneDriver3D {
         guard size.width >= 1, size.height >= 1, allowed.contains(width), allowed.contains(height) else { return false }
         let start = DispatchTime.now().uptimeNanoseconds
         defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
-        if needsUpdate { scene.update() }
-        needsUpdate = false
-        if asciiConfig != nil && glyphMask != nil { sprites.removeAll() } else { updateSprites(sprite) }
+        updateWorld()
+        if asciiConfig != nil && glyphProvider != nil { sprites.removeAll() } else { updateSprites(sprite) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
-        if scene.hasGrass || !scene.swayNodes.isEmpty {
+        if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty {
             view.phases.advance(scene, gust: gust)
             scene.gust = Float(view.phases.gust)
         }
-        look(after: unseen)
+        view.viewProj = cameraProjection(after: unseen, drawing: true)
         unseen = 0
         if let asciiConfig, let glyphMask {
             let pass = asciiPass ?? AsciiPass3D()
@@ -356,36 +402,36 @@ public final class SceneDriver3D {
         return true
     }
 
-    private func look(after elapsed: Double) {
+    private func cameraProjection(after elapsed: Double, drawing: Bool) -> M4 {
         var target = camera.target, position = camera.position
-        settled = true
+        var settled = true
         if !camera.follow.isEmpty {
-            if let wanted = scene.node(camera.follow)?.worldPosition { target = follow(wanted, after: elapsed) }
+            if let wanted = scene.node(camera.follow)?.worldPosition {
+                target = wanted
+                if let current = looksAt, camera.smoothing > 0 {
+                    target = current + (wanted - current) * Float(1 - exp(-elapsed / Double(camera.smoothing)))
+                    settled = simd_length(wanted - target) < 0.002
+                    if settled { target = wanted }
+                }
+                if drawing { looksAt = target }
+            }
             position = target + camera.offset
             target += camera.target
         }
         let turn = M3D.lookAt(eye: position, target: target)
         let distance = max(0.1, simd_length(position - target))
-        view.viewProj = camera.projection(distance: distance, aspect: Float(max(1, size.width)) / Float(max(1, size.height)), fov: camera.fov) * turn
+        let projection = camera.projection(distance: distance, aspect: Float(max(1, size.width)) / Float(max(1, size.height)), fov: camera.fov) * turn
+        guard drawing else { return projection }
+        self.settled = settled
         view.lighting = SceneLighting3D(scene.authoredNodes, contactTarget: contactShadows ? target : nil)
         view.shadow = view.shadows.active(view.lighting, linear: view.linear)
-            ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
+            ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: projection, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
             : nil
         view.eye = position
         view.right = F3(turn.columns.0.x, turn.columns.1.x, turn.columns.2.x)
         view.up = F3(turn.columns.0.y, turn.columns.1.y, turn.columns.2.y)
-        scene.viewPlanes = M3D.frustumPlanes(view.viewProj)
-    }
-
-    private func follow(_ wanted: F3, after elapsed: Double) -> F3 {
-        var next = wanted
-        if let current = looksAt, camera.smoothing > 0 {
-            next = current + (wanted - current) * Float(1 - exp(-elapsed / Double(camera.smoothing)))
-            settled = simd_length(wanted - next) < 0.002
-            if settled { next = wanted }
-        }
-        looksAt = next
-        return next
+        scene.viewPlanes = M3D.frustumPlanes(projection)
+        return projection
     }
 
     public func release() {

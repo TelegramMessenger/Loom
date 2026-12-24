@@ -1,16 +1,6 @@
 import Foundation
 import LoomCore
 
-struct LoomTabInk {
-    var icons: [CALayer]
-    var neutral: CGColor
-    var selected: CGColor
-
-    static func components(_ color: CGColor, in space: CGColorSpace) -> [Double] {
-        (color.converted(to: space, intent: .relativeColorimetric, options: nil)?.components ?? [0, 0, 0]).map(Double.init)
-    }
-}
-
 final class LoomMetalLens {
     private static var lenses = LoomWeakSet<LoomMetalLens>()
 
@@ -22,7 +12,9 @@ final class LoomMetalLens {
     let output = LoomMetalGlassLayer()
     let raised = LoomMetalGlassLayer()
     var sources: [LoomLensSource] = []
-    var ink: LoomTabInk?
+    var ink: LoomTabInk? {
+        didSet { glass.map(share) }
+    }
     var restShown = true {
         didSet {
             guard restShown != oldValue else { return }
@@ -128,10 +120,19 @@ final class LoomMetalLens {
         highlight(nil)
     }
 
+    private func share(_ glass: LoomMetalGlass) {
+        guard ink != nil || glass.icons != nil else { return }
+        let icons = glass.icons ?? LoomTabIconInk()
+        icons.ink = ink
+        icons.changed = redraws
+        glass.icons = icons
+    }
+
     private func highlight(_ frame: CGRect?) {
         guard let glass, let host = output.superlayer else { return }
         let next = restShown ? frame.map { host.convert($0, to: glass.layer) } : nil
         glass.keepsClean = springs.isPlaced
+        share(glass)
         guard glass.highlight != next else { return }
         glass.highlight = next
         redraws()
@@ -174,8 +175,8 @@ final class LoomMetalLens {
         let icons = ink?.icons ?? [], limit = LoomLayerCopyLimit(stop: CALayer(), skipped: Set(icons.map(ObjectIdentifier.init)))
         guard let whole = LoomLayerCopy(items, presentation: live, limit: limit) else { return nil }
         let everything = items.bounds.union(lens).insetBy(dx: -64, dy: -64)
-        func placed(_ copy: LoomLayerCopy, at origin: CGPoint) -> CALayer {
-            let layer = copy.make()
+        func placed(_ copy: LoomLayerCopy, at origin: CGPoint) -> CALayer { placed(copy.make(), at: origin) }
+        func placed(_ layer: CALayer, at origin: CGPoint) -> CALayer {
             layer.anchorPoint = .zero
             layer.position = origin
             layer.transform = CATransform3DIdentity
@@ -211,7 +212,7 @@ final class LoomMetalLens {
             return fill
         }
         func glyphs() -> [CALayer] {
-            icons.compactMap { icon in LoomLayerCopy(icon, presentation: live).map { placed($0, at: items.convert(icon.bounds, from: icon).origin) } }
+            icons.compactMap { icon in LoomTabIconInk.bare(icon, live: live).map { placed($0, at: items.convert(icon.bounds, from: icon).origin) } }
         }
         func magnified(_ content: (LoomLensSource) -> [CALayer]) -> [CALayer] {
             let magnification = 1 + 0.16 * lift
@@ -237,7 +238,7 @@ final class LoomMetalLens {
         var made = Sheets(below: below, inside: sheet(inside), rest: sheet([clipped([placed(whole, at: origin)], outside: true)]))
         guard !icons.isEmpty else { return made }
         var selected = [clipped([white(magnified { source in
-            icons.filter { $0.isDescendant(of: source.layer) }.compactMap { icon in LoomLayerCopy(icon, presentation: live).map { placed($0, at: items.convert(icon.bounds, from: icon).origin) } }
+            icons.filter { $0.isDescendant(of: source.layer) }.compactMap { icon in LoomTabIconInk.bare(icon, live: live).map { placed($0, at: items.convert(icon.bounds, from: icon).origin) } }
         })], outside: false, opacity: shown)]
         if shown < 1 { selected.insert(clipped([white(glyphs())], outside: false), at: 0) }
         made.selected = sheet(selected)
@@ -312,7 +313,7 @@ final class LoomMetalLens {
         var keep: [Float]?
         let content: (MTLCommandBuffer, MTLTexture) -> Bool
         if raises, let items, let tabs {
-            guard let made = sheets(items, lens: frame, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: CGFloat(tabs.iconOpacity)) else { return }
+            guard let made = sheets(items, lens: frame, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
             let grown = items.convert(items.bounds, to: root), origin = items.convert(plan.canvas.origin, from: root)
             let stretch = CGSize(width: grown.width / max(1, items.bounds.width), height: grown.height / max(1, items.bounds.height))
             func picture(_ layer: CALayer, owner: CALayer) -> MTLTexture? {
@@ -332,11 +333,12 @@ final class LoomMetalLens {
             if let ink, let selected = made.selected, let neutral = made.neutral {
                 guard let marked = picture(selected, owner: pictures[1]), let plain = picture(neutral, owner: pictures[2]) else { return }
                 let accent = LoomTabInk.components(ink.selected, in: space.cgSpace), text = LoomTabInk.components(ink.neutral, in: space.cgSpace)
-                drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(accent, dark: isDark), from: accent, by: tabs.iconOpacity))
-                drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: tabs.iconOpacity))
+                let amount = glass != nil ? 1 : tabs.iconOpacity
+                drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(accent, dark: isDark), from: accent, by: amount))
+                drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: amount))
             }
             drawn.clean = glass?.group?.clean
-            drawn.replacesBar = glass?.shownHighlight != nil
+            drawn.bare = glass?.group?.bare
             drawn.press = glass?.pressed(in: root, live: !LoomMetalGlass.stills)
             let shape = { (rect: CGRect) in LoomMetalGlassPipelines.keep(rect.offsetBy(dx: -plan.canvas.minX, dy: -plan.canvas.minY), radius: Double(rect.height) / 2, scale: Double(self.scale)) }
             keep = shape(rect).map { $0 + (shape(bar) ?? $0) }
