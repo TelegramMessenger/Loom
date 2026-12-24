@@ -25,7 +25,7 @@ The records are made with a fixed seed, so two runs see the same data. Each run 
 | `--steps` | What happens |
 |---|---|
 | `open` | 45 frames after the screen appears |
-| `scroll` | the largest scroll view goes down, comes part of the way back and goes down again |
+| `scroll` | the largest scroll view that isn't a pager goes down, comes part of the way back and goes down again |
 | `resize` | the window gets 60 pt narrower, 120 pt wider and returns |
 | `close` | the screen is released |
 

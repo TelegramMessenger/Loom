@@ -220,7 +220,7 @@ enum ScreenCheck {
         private func scroller() -> Element? {
             var best: (element: Element, area: CGFloat)?
             func visit(_ e: Element) {
-                if e.kind.isScroll {
+                if e.kind.isScroll, !e.isPager {
                     let area = e.frame.width * e.frame.height
                     if area > best?.area ?? 0 { best = (e, area) }
                 }
