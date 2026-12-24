@@ -106,6 +106,11 @@ struct RasterFrame3D {
         glyphs?.triangle(vertices[a], vertices[b], vertices[c], surface)
     }
     var bands: [[UInt32]] = []
+    var firstBlend = UInt32.max
+    var blended: [RasterBlend3D] = []
+    var finishes: [RasterFinish3D] = []
+    var firstPanel = UInt32.max
+    var panels: [PanelPaint3D] = []
     var firstEmission = UInt32.max
     var emissions: [RasterEmission3D] = []
     var grass: RasterGrass3D?
@@ -164,10 +169,10 @@ final class RasterLane3D {
             if !grass && frame.bands[band].isEmpty { continue }
             for i in depth.indices { depth[i] = SIMD4(repeating: 1) }
             for i in owner.indices { owner[i] = .zero }
-            let ids = frame.bands[band]
+            let ids = frame.bands[band], edge = min(frame.firstBlend, frame.firstPanel, frame.firstEmission)
             var first = ids.endIndex, left = Int32.max, right = Int32.min
-            if let last = ids.last, last >= frame.firstEmission {
-                first = ids.firstIndex { $0 >= frame.firstEmission } ?? first
+            if let last = ids.last, last >= edge {
+                first = ids.firstIndex { $0 >= edge } ?? first
             }
             for index in ids[..<first] {
                 let t = frame.triangles[Int(index)]
@@ -175,6 +180,9 @@ final class RasterLane3D {
                 if frame.glyphs != nil, frame.surfaces[Int(t.surface)].cutout,
                    let glyph = frame.glyphTriangle(Int(t.a), Int(t.b), Int(t.c), frame.surfaces[Int(t.surface)]) {
                     Self.coverGlyph(t, index &+ 1, top: top, bottom: bottom, frame, glyph, &depth, &owner)
+                } else if frame.surfaces[Int(t.surface)].finish >= 0,
+                          let opacity = RasterOpacity3D(frame, Int(t.a), Int(t.b), Int(t.c), frame.surfaces[Int(t.surface)]) {
+                    Self.coverCutout(t, index &+ 1, top: top, bottom: bottom, width: frame.width, opacity, &depth, &owner)
                 } else {
                     Self.cover(t, index &+ 1, top: top, bottom: bottom, width: frame.width, &depth, &owner)
                 }
@@ -238,8 +246,8 @@ final class RasterLane3D {
         }
     }
 
-    private static func coverCenter(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int,
-                                    _ depth: inout [Float], _ owner: inout [UInt32], _ start: Int) {
+    @inline(__always)
+    private static func centers(_ t: RasterTriangle3D, top: Int, bottom: Int, _ row: (Int, ClosedRange<Int32>, Float) -> Void) {
         let low = Double(t.minX), high = Double(t.maxX) + 1
         let first = max(top, Int(t.minY)), end = min(bottom, Int(t.maxY) + 1)
         guard first < end else { return }
@@ -250,14 +258,38 @@ final class RasterLane3D {
             narrow(t.edges.1, 0.5, line, low, high, &from, &to)
             narrow(t.edges.2, 0.5, line, low, high, &from, &to)
             guard from <= to else { continue }
-            let base = t.depth.x + t.depth.z * (Float(y - Int(t.minY)) + 0.5)
+            row(y, from...to, t.depth.x + t.depth.z * (Float(y - Int(t.minY)) + 0.5))
+        }
+    }
+
+    private static func coverCenter(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int,
+                                    _ depth: inout [Float], _ owner: inout [UInt32], _ start: Int) {
+        centers(t, top: top, bottom: bottom) { y, across, base in
             let row = (y - top) * width
-            for x in from...to {
+            for x in across {
                 let i = row + Int(x), z = base + t.depth.y * (Float(x - t.minX) + 0.5)
                 if z < depth[start + i] {
                     depth[start + i] = max(0, z)
                     owner[i] = id
                 }
+            }
+        }
+    }
+
+    private static func layCenter(_ paint: PanelBrush3D, _ t: RasterTriangle3D, top: Int, bottom: Int, width: Int,
+                                  _ buffer: inout AsciiBuffer3D, _ pixels: inout [UInt8], _ start: Int) {
+        centers(t, top: top, bottom: bottom) { y, across, base in
+            let row = start + (y - top) * width
+            let weight = t.weight + t.weightY * Float(y - Int(t.minY))
+            for x in across {
+                let i = row + Int(x), dx = Float(x - t.minX), z = base + t.depth.y * (dx + 0.5)
+                guard z < buffer.depth[i] else { continue }
+                let (color, info) = paint.ascii(weight + t.weightX * dx)
+                guard color.w > 0 else { continue }
+                buffer.depth[i] = max(0, z)
+                buffer.info[i] = info
+                let under = SIMD4(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3])
+                put(paint.blend(color, over: under), &pixels, i * 4)
             }
         }
     }
@@ -301,15 +333,40 @@ final class RasterLane3D {
         for y in rows(t, top: top, bottom: bottom) {
             let (from, to, base) = span(t, y), first = from.min(), last = to.max(), yOffset = (y - top) * frame.width
             guard first <= last else { continue }
-            let origin = t.weight + t.weightY * Float(y - Int(t.minY))
-            for x in first...last {
-                let i = yOffset + Int(x), across = Float(x - t.minX)
-                let z = base + t.depth.y * across, before = depth[i], at = SIMD4(repeating: x)
-                let closer = (z .< before) .& (at .>= from) .& (at .<= to)
-                if any(closer), cutout.covers(origin + t.weightX * across, t, frame) {
-                    depth[i] = before.replacing(with: z, where: closer)
+            let origin = RasterQuad3D(F4(t.weight + t.weightY * Float(y - Int(t.minY)), 0)), step = RasterQuad3D(F4(t.weightX, 0))
+            @inline(__always)
+            func reach(_ x: Int32, _ before: SIMD4<Float>) -> (z: SIMD4<Float>, closer: SIMDMask<SIMD4<Int32>>) {
+                let z = base + t.depth.y * Float(x - t.minX), at = SIMD4(repeating: x)
+                return (z, (z .< before) .& (at .>= from) .& (at .<= to))
+            }
+            for start in stride(from: first, through: last, by: 4) {
+                var open = SIMDMask<SIMD4<Int32>>(repeating: false)
+                let end = min(start + 3, last), steps = SIMD4<Float>(0, 1, 2, 3) + Float(start - t.minX)
+                for x in start...end { open[Int(x - start)] = any(reach(x, depth[yOffset + Int(x)]).closer) }
+                guard any(open) else { continue }
+                open = cutout.covers(origin + step * steps, t, frame, seen: open)
+                for x in start...end where open[Int(x - start)] {
+                    let i = yOffset + Int(x), (z, closer) = reach(x, depth[i])
+                    depth[i] = depth[i].replacing(with: z, where: closer)
                     owner[i] = owner[i].replacing(with: mark, where: closer)
                 }
+            }
+        }
+    }
+
+    private static func coverCutout(_ t: RasterTriangle3D, _ id: UInt32, top: Int, bottom: Int, width: Int, _ opacity: RasterOpacity3D,
+                                    _ depth: inout [SIMD4<Float>], _ owner: inout [SIMD4<UInt32>]) {
+        let mark = SIMD4(repeating: id)
+        for y in rows(t, top: top, bottom: bottom) {
+            let (from, to, base) = span(t, y), first = from.min(), last = to.max(), row = (y - top) * width
+            guard first <= last else { continue }
+            let weight = t.weight + t.weightY * Float(y - Int(t.minY))
+            for x in first...last {
+                let i = row + Int(x), across = Float(x - t.minX), z = base + t.depth.y * across, before = depth[i], at = SIMD4(repeating: x)
+                let closer = (z .< before) .& (at .>= from) .& (at .<= to)
+                guard any(closer), opacity.covers(weight + t.weightX * across) else { continue }
+                depth[i] = before.replacing(with: z, where: closer)
+                owner[i] = owner[i].replacing(with: mark, where: closer)
             }
         }
     }
@@ -347,24 +404,37 @@ final class RasterLane3D {
             }
         }
         frame.grass?.draw(frame, top: top, bottom: bottom, depth: &depth, samples: &samples)
-        for id in ids {
-            let t = frame.triangles[Int(id)], paint = RasterSpriteBrush3D(frame, t)
+        let edge = min(frame.firstPanel, frame.firstEmission)
+        for id in ids where id < edge {
+            let t = frame.triangles[Int(id)]
+            guard let paint = RasterOpacity3D(frame, Int(t.a), Int(t.b), Int(t.c), frame.surfaces[Int(t.surface)]) else { continue }
+            var brush = Brush()
             for y in rows(t, top: top, bottom: bottom) {
                 let (from, to, base) = span(t, y), first = from.min(), last = to.max(), row = (y - top) * frame.width
                 guard first <= last else { continue }
                 let weight = t.weight + t.weightY * Float(y - Int(t.minY))
                 for x in first...last {
-                    let i = row + Int(x), at = SIMD4(repeating: x)
-                    let dx = Float(x - t.minX), z = base + t.depth.y * dx
+                    let i = row + Int(x), at = SIMD4(repeating: x), across = Float(x - t.minX), z = base + t.depth.y * across
                     let covered = (at .>= from) .& (at .<= to) .& (z .<= depth[i])
                     guard any(covered) else { continue }
-                    let source = paint.color(weight + t.weightX * dx)
-                    guard source.w > 0 else { continue }
+                    let opacity = paint.value(weight + t.weightX * across)
+                    guard opacity > 0, opacity < RasterFinish3D.solid else { continue }
+                    let color = unpacked(brush.color(frame, id &+ 1, x: Int(x), y: y))
+                    let source = F4(Float(color.x), Float(color.y), Float(color.z), 255) * opacity + 0.5
                     for s in 0..<4 where covered[s] {
-                        let j = i * 4 + s
-                        samples[j] = paint.blend(source, over: samples[j])
+                        let under = samples[i * 4 + s]
+                        let mixed = source + F4(Float(under.x), Float(under.y), Float(under.z), Float(under.w)) * (1 - opacity)
+                        samples[i * 4 + s] = SIMD4(UInt8(mixed.x), UInt8(mixed.y), UInt8(mixed.z), UInt8(min(255, mixed.w)))
                     }
                 }
+            }
+        }
+        for id in ids where id >= edge {
+            let t = frame.triangles[Int(id)]
+            if id < frame.firstEmission {
+                lay(PanelBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &depth, &samples)
+            } else {
+                lay(RasterSpriteBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &depth, &samples)
             }
         }
         if frame.emissions.first?.linear == true {
@@ -377,6 +447,28 @@ final class RasterLane3D {
                 var sum = SIMD4<UInt32>(repeating: 2)
                 for s in 0..<4 { sum &+= SIMD4(truncatingIfNeeded: samples[i + s]) }
                 put(SIMD4(truncatingIfNeeded: sum &>> 2), &pixels, start + i)
+            }
+        }
+    }
+
+    private static func lay<Paint: RasterOverlay3D>(_ paint: Paint, _ t: RasterTriangle3D, top: Int, bottom: Int, width: Int,
+                                                    _ depth: inout [SIMD4<Float>], _ samples: inout [SIMD4<UInt8>]) {
+        for y in rows(t, top: top, bottom: bottom) {
+            let (from, to, base) = span(t, y), first = from.min(), last = to.max(), row = (y - top) * width
+            guard first <= last else { continue }
+            let weight = t.weight + t.weightY * Float(y - Int(t.minY))
+            for x in first...last {
+                let i = row + Int(x), at = SIMD4(repeating: x)
+                let dx = Float(x - t.minX), z = base + t.depth.y * dx
+                let covered = (at .>= from) .& (at .<= to) .& (Paint.writesDepth ? z .< depth[i] : z .<= depth[i])
+                guard any(covered) else { continue }
+                let source = paint.color(weight + t.weightX * dx)
+                guard source.w > 0 else { continue }
+                if Paint.writesDepth { depth[i] = depth[i].replacing(with: z, where: covered) }
+                for s in 0..<4 where covered[s] {
+                    let j = i * 4 + s
+                    samples[j] = paint.blend(source, over: samples[j])
+                }
             }
         }
     }
@@ -402,6 +494,16 @@ final class RasterLane3D {
                 var seen = SIMDMask<SIMD4<Int32>>(repeating: true)
                 for i in 1..<4 { seen[i] = x + i < frame.width && any(owner[row + x + i] .== next) }
                 load(frame, next, x: x, y: y, seen)
+            }
+            return colors[(place &- from) & 3]
+        }
+
+        @inline(__always)
+        mutating func color(_ frame: RasterFrame3D, _ id: UInt32, x: Int, y: Int) -> UInt32 {
+            let place = y &* (2 * SceneRaster3D.maxSide) &+ x
+            if UInt(bitPattern: place &- from) >= reach {
+                from = place
+                load(frame, id, x: x, y: y, SIMDMask(repeating: true))
             }
             return colors[(place &- from) & 3]
         }
@@ -449,10 +551,12 @@ final class RasterLane3D {
             var base = RasterQuad3D(shares.mixed(a.color.x, b.color.x, c.color.x), shares.mixed(a.color.y, b.color.y, c.color.y),
                                     shares.mixed(a.color.z, b.color.z, c.color.z))
             if surface.custom { return Self.bytes(base) }
+            let finish = surface.finish >= 0 ? frame.finishes[surface.finish] : nil
             if surface.texture >= 0 {
                 let u = shares.mixed(a.uv.x, b.uv.x, c.uv.x), v = shares.mixed(a.uv.y, b.uv.y, c.uv.y)
                 for i in 0..<4 where seen[i] {
-                    let texel = frame.textures[surface.texture].sample(SIMD2(u[i], v[i]))
+                    let uv = SIMD2(u[i], v[i]), texture = frame.textures[surface.texture]
+                    let texel = finish.map { $0.readsAlpha ? texture.color(uv, $0.wrap) : texture.sample(uv, $0.wrap) } ?? texture.sample(uv)
                     base.x[i] *= texel.x
                     base.y[i] *= texel.y
                     base.z[i] *= texel.z
@@ -460,13 +564,26 @@ final class RasterLane3D {
             }
             let normal = RasterQuad3D(a.normal, b.normal, c.normal, shares: shares)
             if frame.asciiSets != nil { infos = AsciiBuffer3D.sample(surface, eye: frame.light.eye, world: world, normal: normal) }
-            let occlusion = shares.mixed(a.color.w, b.color.w, c.color.w)
+            let occlusion = finish?.readsAlpha == true ? F4(repeating: 1) : shares.mixed(a.color.w, b.color.w, c.color.w)
             if surface.glyph >= 0, let glyph = frame.glyphTriangle(Int(t.a), Int(t.b), Int(t.c), surface) {
                 if glyph.g.isWater { return Self.bytes(glyph.water(base, t, sum, world: world, light: frame.light, seen: seen)) }
                 let marks = glyph.sample(shares, t, sum, world: world, normal: normal, light: frame.light, seen: seen)
                 return Self.bytes(glyph.color(marks, frame.light, surface, base: base, occlusion: occlusion, world: world, normal: normal, turned: t.turned, seen: seen))
             }
-            let lit = frame.light.color(surface, base: base, occlusion: occlusion, world: world, normal: t.turned ? -normal : normal, seen: seen)
+            var lit = frame.light.color(surface, base: base, occlusion: occlusion, world: world, normal: t.turned ? -normal : normal, seen: seen)
+            if let finish, finish.emission != .zero {
+                var glow = RasterQuad3D(finish.emission)
+                if finish.emissionTexture >= 0 {
+                    let u = shares.mixed(a.uv.x, b.uv.x, c.uv.x), v = shares.mixed(a.uv.y, b.uv.y, c.uv.y)
+                    for i in 0..<4 where seen[i] {
+                        let texel = frame.textures[finish.emissionTexture].sample(SIMD2(u[i], v[i]), finish.emissionWrap)
+                        glow.x[i] *= texel.x
+                        glow.y[i] *= texel.y
+                        glow.z[i] *= texel.z
+                    }
+                }
+                lit = lit + glow
+            }
             return Self.bytes(frame.light.fogged(lit, at: world))
         }
     }
@@ -477,11 +594,16 @@ final class RasterLane3D {
             let top = band * bandHeight, bottom = min(frame.height, top + bandHeight)
             let area = (bottom - top) * frame.width
             buffer.clear(start, count: area)
-            for index in frame.bands[band] {
+            let ids = frame.bands[band], first = (ids.lastIndex { $0 < frame.firstPanel } ?? -1) + 1
+            for index in ids[..<first] {
                 coverCenter(frame.triangles[Int(index)], index &+ 1, top: top, bottom: bottom, width: frame.width, &buffer.depth, &buffer.owner, start)
             }
             shadeAscii(frame, top: top, bottom: bottom, buffer.owner, &buffer.info, &pixels, start)
             frame.grass?.drawAscii(frame, top: top, bottom: bottom, start: start, buffer: &buffer, pixels: &pixels)
+            for index in ids[first...] {
+                let t = frame.triangles[Int(index)]
+                layCenter(PanelBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &buffer, &pixels, start)
+            }
             start += area
         }
     }
