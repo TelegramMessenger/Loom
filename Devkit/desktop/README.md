@@ -631,6 +631,8 @@ A page keeps its data in the `Web` folder of the app. A private one uses InPriva
 
 A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active.
 
+The handlers of the window hear a press anywhere in the page, also in a frame. On Windows it comes from `WM_PARENTNOTIFY`, so a script can't fake one.
+
 The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. A page in a frame inside another frame can't send messages.
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
