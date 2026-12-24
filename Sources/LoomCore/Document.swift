@@ -623,13 +623,13 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
 
     public mutating func reserveCapacity(_ n: Int) {}
 
-    package mutating func renumber(_ places: [Int32]) {
+    package mutating func renumber(_ places: [Int32], from start: Int32 = 0) {
         guard let first = list.first else {
-            if run > 0 { base = places[Int(base)] }
+            if run > 0 { base = places[Int(base - start)] }
             return
         }
-        for index in list.indices { list[index] = places[Int(list[index])] }
-        if NodeChildren.isRun(list, from: places[Int(first)]) { self = NodeChildren(list) }
+        for index in list.indices { list[index] = places[Int(list[index] - start)] }
+        if NodeChildren.isRun(list, from: places[Int(first - start)]) { self = NodeChildren(list) }
     }
 
     public static func == (a: NodeChildren, b: NodeChildren) -> Bool {
