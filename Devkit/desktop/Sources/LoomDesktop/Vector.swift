@@ -122,7 +122,7 @@ extension Canvas {
     func vector(_ v: LoomVector, _ rect: CGRect, current: Ink, tint: Ink?, stroke: VectorStroke? = nil, clipToFrame: Bool = false) {
         guard rect.width > 0, rect.height > 0 else { return }
         if let tint, tint.packed & 0xff == 0 { return }
-        let c = v.content
+        let c = v.content, digest = stroke == nil ? v.digest : nil
         var inner = self
         let placement = Affine(c.fit(rect.size)).then(.translation(Double(rect.minX), Double(rect.minY)))
         inner.t = placement.then(t)
@@ -134,9 +134,9 @@ extension Canvas {
                 return
             }
             if turned && rasterizes {
-                canvas.clipped(to: t.area(rect)) { _ in inner.nodes(c, 0, c.nodes.count, current, tint, stroke) }
+                canvas.clipped(to: t.area(rect)) { _ in inner.nodes(c, digest, 0, c.nodes.count, current, tint, stroke) }
             } else {
-                inner.nodes(c, 0, c.nodes.count, current, tint, stroke)
+                inner.nodes(c, digest, 0, c.nodes.count, current, tint, stroke)
             }
         }
         if clipToFrame && t.isStraight {
@@ -146,7 +146,7 @@ extension Canvas {
         }
     }
 
-    private func nodes(_ c: VectorContent, _ from: Int, _ to: Int, _ current: Ink, _ tint: Ink?, _ stroke: VectorStroke?) {
+    private func nodes(_ c: VectorContent, _ digest: UInt64?, _ from: Int, _ to: Int, _ current: Ink, _ tint: Ink?, _ stroke: VectorStroke?) {
         var i = from
         while i < to {
             let n = c.nodes[i]
@@ -158,7 +158,7 @@ extension Canvas {
             inner.t = c.affine(n.transform).then(t)
             inner.alpha *= Double(n.opacity)
             func draw(_ canvas: Canvas) {
-                if n.group { canvas.nodes(c, i + 1, Int(n.end), current, tint, stroke) } else { canvas.shape(c, n, current, tint, stroke) }
+                if n.group { canvas.nodes(c, digest, i + 1, Int(n.end), current, tint, stroke) } else { canvas.shape(c, digest, i, n, current, tint, stroke) }
             }
             if n.clip < 0 {
                 draw(inner)
@@ -168,7 +168,7 @@ extension Canvas {
                     if let (shape, opacity) = c.cutout(clip, area, i, at: inner.t, tinted: tint != nil) {
                         inner.t = c.affine(shape.transform).then(placement)
                         inner.alpha *= opacity
-                        inner.shape(c, shape, current, tint, stroke)
+                        inner.shape(c, nil, i, shape, current, tint, stroke)
                     } else {
                         loom_clip_push(Float(area.minX), Float(area.minY), Float(area.width), Float(area.height))
                         draw(inner)
@@ -180,7 +180,23 @@ extension Canvas {
         }
     }
 
-    private func shape(_ c: VectorContent, _ n: VectorNode, _ current: Ink, _ tint: Ink?, _ stroke: VectorStroke?) {
+    private func outline(_ digest: UInt64?, _ index: Int, stroked: Bool, _ color: UInt32, _ trace: () -> Void) {
+        var name: UInt64?
+        if let digest {
+            var hasher = Hasher()
+            hasher.combine(digest)
+            hasher.combine(index)
+            hasher.combine(stroked)
+            for value in [t.a, t.b, t.c, t.d, t.tx, t.ty] { hasher.combine(value.bitPattern) }
+            name = UInt64(bitPattern: Int64(hasher.finalize()))
+        }
+        if let name, loom_path_again(name, color) { return }
+        loom_path_begin()
+        if let name { loom_path_name(name) }
+        trace()
+    }
+
+    private func shape(_ c: VectorContent, _ digest: UInt64?, _ index: Int, _ n: VectorNode, _ current: Ink, _ tint: Ink?, _ stroke: VectorStroke?) {
         func paint(_ paint: VectorPaint, _ opacity: Float) -> (ink: Ink, gradient: Bool)? {
             let k = Double(opacity) * alpha
             switch paint {
@@ -207,15 +223,15 @@ extension Canvas {
                 return (Ink(rgba: last).faded(k), true)
             }
         }
-        if !n.fill.isNone {
-            loom_path_begin()
-            trace(c, n)
-            if let fill = paint(n.fill, n.fillOpacity) { loom_path_fill(fill.ink.packed, n.evenOdd) }
+        if !n.fill.isNone, let fill = paint(n.fill, n.fillOpacity) {
+            outline(digest, index, stroked: false, fill.ink.packed) {
+                trace(c, n)
+                loom_path_fill(fill.ink.packed, n.evenOdd)
+            }
         }
-        if n.isStroked {
-            loom_path_begin()
-            traceStroke(c, n, stroke, unit: stroke?.unit ?? 1)
-            if let paint = paint(n.stroke, n.strokeOpacity) {
+        if n.isStroked, let paint = paint(n.stroke, n.strokeOpacity) {
+            outline(n.dashCount > 0 ? nil : digest, index, stroked: true, paint.ink.packed) {
+                traceStroke(c, n, stroke, unit: stroke?.unit ?? 1)
                 let width = stroke?.lineWidth.map { $0 * (stroke?.unit ?? 1) } ?? Double(n.strokeWidth) * t.magnitude
                 loom_path_stroke(paint.ink.packed, Float(width), stroke?.cap(n) ?? UInt32(n.cap), stroke?.join(n) ?? UInt32(n.join))
             }

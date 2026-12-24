@@ -181,6 +181,7 @@ struct Stage {
     long_paths: HashMap<u64, CachedPath>,
     earlier_long_paths: HashMap<u64, CachedPath>,
     kept: u64,
+    name: Option<u64>,
     cursor: u32,
     blend: Option<Blend>,
     curve: CornerCurve,
@@ -950,6 +951,7 @@ pub fn loom_path_begin() {
         s.steps.clear();
         s.dash.clear();
         s.kept = 0;
+        s.name = None;
     });
 }
 
@@ -1039,19 +1041,16 @@ fn contours(steps: &[Step], mut path: PathBuilder) -> Option<Path> {
     open.then(|| path.build().ok()).flatten()
 }
 
-fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
-    if s.steps.is_empty() {
-        return None;
-    }
+fn hashed(style: PathStyleKey, steps: &[Step], dash: &[Pixels]) -> u64 {
     let mut key = DefaultHasher::new();
     style.hash(&mut key);
     if let PathStyleKey::Stroke { .. } = style {
-        s.dash.len().hash(&mut key);
-        for dash in &s.dash {
+        dash.len().hash(&mut key);
+        for dash in dash {
             f32::from(*dash).to_bits().hash(&mut key);
         }
     }
-    for step in &s.steps {
+    for step in steps {
         match *step {
             Step::Move(x, y) => (0u32, x.to_bits(), y.to_bits()).hash(&mut key),
             Step::Line(x, y) => (1u32, x.to_bits(), y.to_bits()).hash(&mut key),
@@ -1059,10 +1058,17 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
             Step::Close => 3u32.hash(&mut key),
         }
     }
-    let key = key.finish();
-    let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
-        .then_some(key as usize % PATH_CACHE_ENTRIES);
-    let long = s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
+    key.finish()
+}
+
+fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
+    if s.steps.is_empty() {
+        return None;
+    }
+    let name = s.name.take().filter(|_| s.dash.is_empty());
+    let key = name.unwrap_or_else(|| hashed(style, &s.steps, &s.dash));
+    let long = name.is_some() || s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
+    let slot = (s.dash.is_empty() && !long).then_some(key as usize % PATH_CACHE_ENTRIES);
     if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
         && cached.outlines(key, style, &s.steps)
     {
@@ -1147,6 +1153,11 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
 }
 
 #[ffi_export]
+pub fn loom_path_name(name: u64) {
+    stage(|s| s.name = Some(name));
+}
+
+#[ffi_export]
 pub fn loom_path_kept() -> u64 {
     stage(|s| s.kept)
 }
@@ -1154,7 +1165,10 @@ pub fn loom_path_kept() -> u64 {
 #[ffi_export]
 pub fn loom_path_again(kept: u64, color: u32) -> bool {
     stage(|s| {
-        let Some(clip) = s.visible_clip(None) else { return true };
+        let Some(clip) = s.visible_clip(None) else {
+            s.clear_stops(s.stops.len());
+            return true;
+        };
         if s.layers.is_open() {
             return false;
         }
@@ -1345,6 +1359,59 @@ mod tests {
         frame(&Vec::new);
         frame(&Vec::new);
         assert_eq!(frame(&|| vec![draw(None, kept.get()).1]).1, [false]);
+        reset();
+    }
+
+    #[test]
+    fn a_named_path_is_found_by_its_name() {
+        let draw = |name: u64, x: f32, corners: usize, even_odd: bool| {
+            loom_gradient(90.);
+            loom_gradient_stop(0., 0xff0000ff);
+            loom_gradient_stop(1., 0x0000ffff);
+            let again = loom_path_again(name, 0xff);
+            if !again {
+                loom_path_begin();
+                loom_path_name(name);
+                loom_path_move(x, 0.);
+                (1..corners).for_each(|i| loom_path_line(x + i as f32, (i * i % 11) as f32));
+                loom_path_close();
+                loom_path_fill(0xff, even_odd);
+            }
+            again
+        };
+        let frame = |draws: &[(u64, f32, usize, bool)]| {
+            begin(rect(0., 0., 200., 200.), 1.);
+            let again: Vec<_> = draws.iter().map(|&(name, x, corners, even_odd)| draw(name, x, corners, even_odd)).collect();
+            assert!(stage(|s| s.stops.is_empty()));
+            stage(|s| s.sweep_long_paths());
+            let scene = end();
+            let bounds: Vec<_> = scene.items().iter().map(|item| if let Shape::Path(outline, _) = &item.shape { outline.bounds } else { panic!() }).collect();
+            (again, bounds, scene)
+        };
+        reset();
+        for corners in [4, 40] {
+            let name = corners as u64;
+            let (again, bounds, first) = frame(&[(name, 5., corners, false)]);
+            assert_eq!(again, [false]);
+            let (again, _, second) = frame(&[(name, 5., corners, false)]);
+            assert_eq!(again, [true]);
+            assert!(first.items() == second.items() && first.stops() == second.stops());
+            let (again, moved, _) = frame(&[(name + 1, 5.25, corners, false), (name, 5., corners, false)]);
+            assert_eq!(again, [false, true]);
+            assert_eq!(moved[0], rect(5.25, 0., f32::from(bounds[0].size.width), f32::from(bounds[0].size.height)));
+            frame(&[]);
+            frame(&[]);
+            assert_eq!(frame(&[(name, 5., corners, false)]).0, [false]);
+            assert!(stage(|s| s.paths.is_empty()));
+        }
+        begin(rect(0., 0., 200., 200.), 1.);
+        assert!(!draw(7, 0., 40, false));
+        loom_clip_push(0., 0., 0., 0.);
+        assert!(draw(7, 0., 40, false));
+        loom_clip_pop();
+        assert!(stage(|s| s.stops.is_empty() && s.frame.items.len() == 1));
+        soft::loom_shade_begin();
+        assert!(!draw(7, 0., 40, false));
         reset();
     }
 

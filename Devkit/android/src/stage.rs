@@ -465,6 +465,8 @@ pub extern "C" fn loom_path_close() {
     stage(|s| s.path.close());
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn loom_path_name(_: u64) {}
+#[unsafe(no_mangle)]
 pub extern "C" fn loom_path_kept() -> u64 {
     0
 }

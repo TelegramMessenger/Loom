@@ -28,14 +28,29 @@ final class Images {
     }
 
     struct Icon: Decodable {
-        var file: String
-        var tint: String?
-        var plate: String?
-        var flip: Bool?
-        var mirror: Bool?
-        var zoom: Double?
+        private enum Keys: CodingKey { case file, tint, plate, flip, mirror, zoom }
 
-        var base: Plate? { plate.flatMap(Plate.init) }
+        let file: String
+        let tint: ColorRef?
+        let base: Plate?
+        let flip: Bool?
+        let mirror: Bool?
+        let zoom: Double?
+
+        init(file: String, tint: String? = nil) {
+            (self.file, self.tint) = (file, tint.flatMap { ColorRef(string: $0) })
+            (base, flip, mirror, zoom) = (nil, nil, nil, nil)
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            file = try fields.decode(String.self, forKey: .file)
+            tint = try fields.decodeIfPresent(String.self, forKey: .tint).flatMap { ColorRef(string: $0) }
+            base = try fields.decodeIfPresent(String.self, forKey: .plate).flatMap(Plate.init)
+            flip = try fields.decodeIfPresent(Bool.self, forKey: .flip)
+            mirror = try fields.decodeIfPresent(Bool.self, forKey: .mirror)
+            zoom = try fields.decodeIfPresent(Double.self, forKey: .zoom)
+        }
     }
 
     private let folder: URL?

@@ -1197,7 +1197,7 @@ final class Painter {
                     var rotated = c
                     rotated.alpha *= spark.ink.a
                     rotated.t = Affine.translation(-spark.x, -spark.y).then(.rotation(spark.turn)).then(.translation(spark.x, spark.y)).then(c.t)
-                    rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
+                    rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.map { palette.ink($0, "text") })
                 case let .bitmap(id, _)?:
                     var faded = c
                     faded.alpha *= spark.ink.a
@@ -1404,7 +1404,7 @@ final class Painter {
                     let x = Double(placed.midX), y = Double(placed.midY)
                     c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
                 }
-                c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { ink(palette.ink($0, "text")) })
+                c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.map { ink(palette.ink($0, "text")) })
             }
             let parts = parts(placement, of: size, in: rect, on: c)
             switch placement {
