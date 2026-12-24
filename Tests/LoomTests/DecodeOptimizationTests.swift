@@ -195,6 +195,119 @@ final class DecodeOptimizationTests: XCTestCase {
         }
     }
 
+    func testPropertyListsThatDifferInOneByteStayApart() throws {
+        for count in [1, 2, 3, 5, 8, 11] {
+            let base = (0..<count).map { Prop(.width, .constant(.int($0))) }
+            var lists = [base]
+            for place in 0..<count {
+                var list = base
+                list[place] = Prop(.width, .constant(.int(60)))
+                lists.append(list)
+                list[place] = Prop(.height, .constant(.int(place)))
+                lists.append(list)
+            }
+            let source = document(lists + lists.reversed() + lists)
+            let decoded = try Document(data: source.encoded())
+            XCTAssertEqual(decoded, source)
+            XCTAssertEqual(arrays(decoded), lists.count, "\(count)")
+        }
+    }
+
+    func testTextsOfEveryLengthAreReadWithTheirLettersAtEveryPlace() throws {
+        for length in 0..<20 {
+            var texts = [String(repeating: "a", count: length)]
+            for place in 0..<length {
+                texts.append(String(repeating: "a", count: place) + "é" + String(repeating: "b", count: length - place - 1))
+            }
+            let source = document(texts.map { [Prop(.text, .constant(.string($0)))] })
+            let data = source.encoded(), decoded = try Document(data: data)
+            XCTAssertEqual(decoded.encoded(), data)
+            XCTAssertEqual(decoded, source)
+        }
+        let data = document([[Prop(.text, .constant(.string("abcdefghé")))]]).encoded()
+        let last = try XCTUnwrap(data.lastIndex(of: 0xA9))
+        var damaged = data
+        damaged[last] = 0x41
+        XCTAssertThrowsError(try Document(data: damaged)) { XCTAssertEqual(($0 as? DecodeError)?.message, "bad utf8") }
+    }
+
+    func testNumbersWrittenLongerThanNeededAreReadTheSame() throws {
+        let numbers: [([UInt8], Int, Int)] = [
+            ([5], 5, 1), ([0x85, 0], 5, 2), ([0x85, 0x80, 0], 5, 3), ([0x80, 1], 128, 2), ([0xFF, 0x7F], 16_383, 2), ([0x80, 0x80, 1], 16_384, 3), ([0x80, 0], 0, 2),
+        ]
+        for (bytes, value, length) in numbers {
+            for rest in [[], [9]] as [[UInt8]] {
+                var reader = Reader(bytes + rest, limits: DecodeLimits())
+                XCTAssertEqual(try reader.uint(), value)
+                XCTAssertEqual(reader.pos, length)
+            }
+        }
+        for bytes in [[], [0x80], [0x80, 0x80], [0xFF, 0xFF]] as [[UInt8]] {
+            var reader = Reader(bytes, limits: DecodeLimits())
+            XCTAssertThrowsError(try reader.uint()) { error in
+                XCTAssertEqual((error as? DecodeError)?.message, "unexpected end")
+                XCTAssertEqual((error as? DecodeError)?.offset, bytes.count)
+            }
+        }
+        var limited = Reader([0x80, 1], limits: DecodeLimits())
+        XCTAssertThrowsError(try limited.uint(max: 127)) { XCTAssertEqual(($0 as? DecodeError)?.offset, 2) }
+    }
+
+    func testRecordsWithTheSameKeysShareOneLiteralAndKeepTheirSpelling() throws {
+        let keys: [[String]] = [["a", "b"], ["b", "a"], ["a"], [], ["a", "a"], ["é", "b"], ["a", "b"], ["b", "a"]]
+        let source = Document(exprs: keys.map { names in Expr(code: names.map { .push(.string($0)) } + [.makeRecord(names)]) }, nodes: [Node(kind: .spacer)])
+        let decoded = try Document(data: source.encoded())
+        XCTAssertEqual(decoded, source)
+        let literals = decoded.exprs.map { expression -> LoomRecordLiteral? in
+            if case let .makeRecord(literal)? = expression.code.last { return literal }
+            return nil
+        }
+        XCTAssertEqual(literals.map { $0?.keys }, keys)
+        XCTAssertTrue(literals[0] === literals[6])
+        XCTAssertTrue(literals[1] === literals[7])
+        XCTAssertFalse(literals[0] === literals[1])
+    }
+
+    func testFactsOfADecodedExpressionEqualASecondLookAtItsCode() throws {
+        var seed: UInt64 = 5
+        func below(_ limit: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % limit
+        }
+        let count = 400
+        let sources: [Expr] = (0..<count).map { _ in
+            Expr(code: (0..<below(9)).map { _ -> Instr in
+                switch below(10) {
+                case 0, 1, 2: return .slot(Int32(below(4) == 0 ? 60 + below(80) : below(5)))
+                case 3, 4: return .field(["a", "b", "c"][below(3)])
+                case 5: return .local(Int32(below(3)))
+                case 6: return .index
+                case 7: return .makeList(UInt16(below(3)))
+                case 8: return .apply(Int32(below(count)), 0)
+                default: return .each(.map, Int32(below(count)), UInt8(below(3)))
+                }
+            })
+        }
+        for expression in sources {
+            var deps = SlotSet(), whole = SlotSet(), fields: [SlotField] = []
+            for (place, instruction) in expression.code.enumerated() {
+                guard case let .slot(slot) = instruction else { continue }
+                deps.insert(Int(slot))
+                if place + 1 < expression.code.count, case let .field(site) = expression.code[place + 1] {
+                    let field = SlotField(slot: Int(slot), name: site.name)
+                    if !fields.contains(field) { fields.append(field) }
+                } else {
+                    whole.insert(Int(slot))
+                }
+            }
+            XCTAssertEqual(expression.deps, deps)
+            XCTAssertEqual(expression.wholeDeps, whole)
+            XCTAssertEqual(expression.fieldDeps, fields)
+        }
+        let source = Document(state: (0..<140).map { StateSlot(name: "s\($0)", initial: .null) }, exprs: sources, nodes: [Node(kind: .spacer)])
+        XCTAssertEqual(try Document(data: source.encoded()), source)
+    }
+
     func testNodeChildrenKeepElementsAcrossRunAndListForms() throws {
         var run = NodeChildren([4, 5, 6])
         let list = NodeChildren([4, 9, 6])
