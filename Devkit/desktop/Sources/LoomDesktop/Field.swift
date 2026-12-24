@@ -145,7 +145,7 @@ final class Field {
         let label = shown.isEmpty ? TokenList.hint(e) : shown, face = TokenList.face(e, type.palette)
         let wraps = wraps(e, empty: shown.isEmpty)
         let limit = !wraps ? 1 : !shown.isEmpty ? 0 : wrapsPlaceholder(e) ? s.placeholderLines : s.lineLimit
-        var spans = [Span(text: label.isEmpty ? "\u{200b}" : label, face: face, ink: ink)]
+        var spans = [Span(text: label.isEmpty ? "\u{200b}" : label, face: face, ink: ink, kern: s.secure && !shown.isEmpty ? SecretDots(face).kern : 0)]
         if !suffix.isEmpty { spans.append(Span(text: suffix, face: face, ink: hint)) }
         return type.block(Typesetter.Key(spans: spans, width: wraps ? Double(max(1, width)) : .infinity, limit: limit, truncation: wraps ? .end : .clip,
                                          editing: multiline(e) && !shown.isEmpty, inField: e.kind == .textField))
@@ -216,6 +216,19 @@ final class Field {
     }
 }
 
+struct SecretDots {
+    let diameter: Double
+    let kern: Double
+    let rise: Double
+
+    init(_ face: Face) {
+        let boldness = (face.weight - 400) / 300
+        diameter = face.size * (0.426 + 0.065 * boldness)
+        kern = face.size * (0.159 + 0.03 * boldness)
+        rise = face.size * 0.3525
+    }
+}
+
 struct FieldSpot {
     var offset: Int
     var line: Int
@@ -276,6 +289,28 @@ struct FieldLayout {
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
         return (0..<block.lines).last { block.start($0) <= byte } ?? 0
+    }
+
+    func secrets(_ line: Int) -> Range<Int> {
+        let lead = lead(line), start = block.start(line), end = block.end(line)
+        let edges = [clip.minX, clip.maxX].map { block.byte(line, Double($0) - lead) / 3 * 3 }
+        let first = max(start, min(edges[0], edges[1]) - 3), last = min(end, max(edges[0], edges[1]) + 6)
+        return first..<max(first, last)
+    }
+
+    var dots: [CGRect] {
+        guard secure, !edit.text.isEmpty else { return [] }
+        let dots = SecretDots(block.layout.face), size = CGFloat(dots.diameter)
+        return (0..<block.lines).flatMap { line -> [CGRect] in
+            let y = CGFloat(top + block.baselines[line] - dots.rise) - size / 2
+            guard y < clip.maxY, y + size > clip.minY else { return [] }
+            let lead = lead(line), shown = secrets(line)
+            return stride(from: shown.lowerBound, to: shown.upperBound, by: 3).compactMap { byte in
+                let x = lead + (block.x(line, byte) + block.x(line, byte + 3)) / 2
+                let dot = CGRect(x: CGFloat(x) - size / 2, y: y, width: size, height: size)
+                return dot.intersects(clip) ? dot : nil
+            }
+        }
     }
 
     func caret(_ offset: Int) -> CGRect {
