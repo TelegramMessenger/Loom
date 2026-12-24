@@ -565,6 +565,14 @@ An owner that doesn't answer for 2 seconds is given up. What was copied is gone 
 
 For the native test, set `LOOM_CLIPBOARD_SMOKE` to an empty folder and run a program beside it that waits for the files `1` to `5`. Each names a format. The program reads the clipboard in that format and copies the result back, with `wl-paste` and `wl-copy` or with `xclip`. For `empty` it copies the text `empty`.
 
+## Linux fingerprint reader
+
+LoomDesktop on Linux also installs fingerprint checks through [fprintd](https://fprint.freedesktop.org) as `Platform.current.userVerification`. Without a system bus, fprintd, a reader or an enrolled finger no biometrics are offered.
+
+A result counts only if the owner of fprintd's name sends it for the reader that is being checked, after it accepted the start of this check and before the check is stopped. A match from another process or from an earlier check is dropped. Every call is answered once: by fprintd, at once when fprintd ends, or as refused after 10 seconds. A reader that is claimed only after that, or that reports `verify-disconnected`, is released, so that other programs can use it.
+
+For the native test, set `LOOM_FPRINT_SMOKE` to a program that operates a reader with one enrolled finger. libfprint's virtual device is enough. The program receives `match`, `wrong`, `retry`, `error` or `unplug` and does it when the reader waits for a finger. `restart` ends fprintd and starts it again. `reader` prints `free` when the reader can be claimed, or `gone` without a reader.
+
 ## Linux displays
 
 LoomDesktop also installs the monitors of the session as `Platform.current.screens`. The Rust host reads them from `wl_output` and `xdg_output` on Wayland and from RandR 1.5 on X11, and `LinuxDisplayLayout` maps them to screens. A fractional Wayland scale comes from the logical size. X11 has one scale for all monitors, chosen the way GPUI chooses it. Its work areas come from `_GTK_WORKAREAS_D<n>`, or from `_NET_WORKAREA` with a single monitor. Wayland reports no work area and no primary monitor.
