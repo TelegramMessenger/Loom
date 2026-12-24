@@ -2915,11 +2915,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func save(_ field: Field) {
-        let before = field.synced.count
+        let before = field.synced
         guard field.ownsInput, let e = field.element, let text = field.unsaved() else { return }
         if e.kind == .codeField || !e.style.secretField.isEmpty {
-            keep(e, text, kind: text.count < before ? "delete" : "type")
-            if e.kind == .codeField, text.count >= max(before, Field.limit(e)) { submit(e, text) }
+            keep(e, text, kind: text.count < before.count ? "delete" : "type")
+            if e.kind == .codeField, text.count >= max(before.count, Field.limit(e)) { submit(e, text) }
             return
         }
         if let key = FieldTexts.key(e) {
