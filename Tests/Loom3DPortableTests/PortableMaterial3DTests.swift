@@ -103,6 +103,17 @@ final class PortableMaterial3DTests: XCTestCase {
         XCTAssertGreaterThan(seen, 1000)
     }
 
+    func testAValueThatIsTheSameAtAllCornersIsTheSameInsideTheFace() throws {
+        let face = "Mesh(geometry: [\"positions\": [-1.1, -0.9, 0.3, 1.2, -1, 0.3, 0.9, 1.1, 0.3, -1, 1, 0.3], \"indices\": [0, 1, 2, 0, 2, 3]]).material(.shader(\"made\"))"
+        for turns in [1, 64] {
+            let body = "float sum = 0; for (int i = 0; i < \(turns); i++) { for (int k = 0; k < \(turns); k++) { sum = sum * 0.5 + 0.25; } } float z = surface.local.z; return half4(half3(z == 0.3 ? 1 : 0, z == 0.3 ? 0 : 1, sum), 1);"
+            let driver = try draw(.user, Self.material(body, face, camera: ".perspective(fov: 40, position: [1.3, 0.7, 4], target: [0, 0, 0])"))
+            let shown = (0 ..< 10_000).map { pixel(driver, $0 % 100, $0 / 100) }
+            XCTAssertEqual(shown.count { $0.y > 0 }, 0)
+            XCTAssertGreaterThan(shown.count { $0.x == 255 }, 1500)
+        }
+    }
+
     func testNormalsHaveLengthOneBetweenTheVertices() throws {
         let bent = "[\"positions\": [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], \"normals\": [-1, 0, 1, 1, 0, 1, 1, 0, 1, -1, 0, 1], \"indices\": [0, 1, 2, 0, 2, 3]]"
         for name in ["normal", "localNormal"] {

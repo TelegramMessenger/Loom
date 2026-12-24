@@ -171,9 +171,9 @@ final class RasterMaterialLane3D {
         let s = sum > 0 ? weight / sum : F3(repeating: 1 / 3)
         let a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
         let p = frame.locals[a.glyph], q = frame.locals[b.glyph], r = frame.locals[c.glyph]
-        func mixed(_ a: F3, _ b: F3, _ c: F3) -> F3 { a * s.x + b * s.y + c * s.z }
+        func mixed(_ a: F3, _ b: F3, _ c: F3) -> F3 { a + (b - a) * s.y + (c - a) * s.z }
         return Point(world: mixed(a.world, b.world, c.world), normal: mixed(a.normal, b.normal, c.normal), local: mixed(p.point, q.point, r.point),
-                     localNormal: mixed(p.normal, q.normal, r.normal), base: a.color * s.x + b.color * s.y + c.color * s.z, x: x)
+                     localNormal: mixed(p.normal, q.normal, r.normal), base: a.color + (b.color - a.color) * s.y + (c.color - a.color) * s.z, x: x)
     }
 
     private func shaded(_ points: [Point], _ material: RasterMaterial3D, _ machine: LoomShaderMachine, y: Int) -> [F4] {
@@ -204,10 +204,11 @@ final class RasterMaterialLane3D {
         let t = frame.triangles[Int(triangle)], a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
         let p = frame.locals[a.glyph], q = frame.locals[b.glyph], r = frame.locals[c.glyph]
         for i in 0..<4 where seen[i] { runs += 1 }
-        func mixed(_ a: F3, _ b: F3, _ c: F3) -> RasterQuad3D { RasterQuad3D(a, b, c, shares: shares) }
+        func part(_ a: Float, _ b: Float, _ c: Float) -> F4 { F4(repeating: a) + shares.y * (b - a) + shares.z * (c - a) }
+        func mixed(_ a: F3, _ b: F3, _ c: F3) -> RasterQuad3D { RasterQuad3D(part(a.x, b.x, c.x), part(a.y, b.y, c.y), part(a.z, b.z, c.z)) }
         return material.colors(machine, world: mixed(a.world, b.world, c.world), normal: mixed(a.normal, b.normal, c.normal),
-                               base: (shares.mixed(a.color.x, b.color.x, c.color.x), shares.mixed(a.color.y, b.color.y, c.color.y),
-                                      shares.mixed(a.color.z, b.color.z, c.color.z), shares.mixed(a.color.w, b.color.w, c.color.w)),
+                               base: (part(a.color.x, b.color.x, c.color.x), part(a.color.y, b.color.y, c.color.y),
+                                      part(a.color.z, b.color.z, c.color.z), part(a.color.w, b.color.w, c.color.w)),
                                screen: ((SIMD4(0, 1, 2, 3) + Float(x) + 0.5) / material.viewport.x, F4(repeating: (Float(y) + 0.5) / material.viewport.y)),
                                local: mixed(p.point, q.point, r.point), localNormal: mixed(p.normal, q.normal, r.normal), seen)
     }
