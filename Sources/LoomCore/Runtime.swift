@@ -2305,7 +2305,8 @@ public final class LoomRuntime {
     private let exprs: [Expr]
     private var fusedExprs: [Expr] = []
     private var fuseState: [UInt8] = []
-    private var propPlans: [NodePropPlan?] = []
+    private var propPlanIndex: [Int32] = []
+    private var propPlanList: [NodePropPlan] = []
 
     private struct PropPlan {
         let key: PropKey
@@ -2346,14 +2347,19 @@ public final class LoomRuntime {
     }
 
     @inline(__always)
+    private func knownPropPlan(_ n: Int) -> NodePropPlan? {
+        guard n < propPlanIndex.count, propPlanIndex[n] > 0 else { return nil }
+        return propPlanList[Int(propPlanIndex[n]) - 1]
+    }
+
+    @inline(__always)
     private func propPlan(_ n: Int) -> NodePropPlan {
-        if n < propPlans.count, let plan = propPlans[n] { return plan }
-        return buildPropPlan(n)
+        knownPropPlan(n) ?? buildPropPlan(n)
     }
 
     @inline(__always)
     private func initialPropPlan(_ n: Int) -> NodePropPlan {
-        guard n < propPlans.count, let plan = propPlans[n] else { return buildPropPlan(n) }
+        guard let plan = knownPropPlan(n) else { return buildPropPlan(n) }
         return plan.staticPrefix > 0 && plan.staticStyle == nil ? buildStaticStyle(n, plan) : plan
     }
 
@@ -2369,10 +2375,7 @@ public final class LoomRuntime {
         }
         if style.alignCode == Style.alignUnparsed { style.cacheAlignCode(Style.alignCode(style.align)) }
         let shared = plan.sharing(style)
-        var plans: [NodePropPlan?] = []
-        swap(&plans, &propPlans)
-        plans[n] = shared
-        swap(&plans, &propPlans)
+        propPlanList[Int(propPlanIndex[n]) - 1] = shared
         return shared
     }
 
@@ -2405,7 +2408,7 @@ public final class LoomRuntime {
         return applied > 0 ? count : 0
     }
 
-    var staticStyleCount: Int { propPlans.reduce(0) { $0 + ($1?.staticStyle == nil ? 0 : 1) } }
+    var staticStyleCount: Int { propPlanList.reduce(0) { $0 + ($1.staticStyle == nil ? 0 : 1) } }
 
     @inline(never)
     private func buildPropPlan(_ n: Int) -> NodePropPlan {
@@ -2439,11 +2442,9 @@ public final class LoomRuntime {
         let prefix = sharesStaticStyles ? LoomRuntime.staticPrefix(node) : 0
         let plan = dynamic.isEmpty && prefix == 0 && !mayPaint ? NodePropPlan.empty :
             NodePropPlan(dynamic: dynamic, deps: deps, selectors: selectors, usesLocals: usesLocals, mayPaint: mayPaint, staticPrefix: prefix)
-        var plans: [NodePropPlan?] = []
-        swap(&plans, &propPlans)
-        if plans.isEmpty { plans = [NodePropPlan?](repeating: nil, count: nodes.count) }
-        plans[n] = plan
-        swap(&plans, &propPlans)
+        if propPlanIndex.isEmpty { propPlanIndex = [Int32](repeating: 0, count: nodes.count) }
+        propPlanList.append(plan)
+        propPlanIndex[n] = Int32(propPlanList.count)
         return plan
     }
     private let nodes: [Node]
@@ -5969,7 +5970,7 @@ public final class LoomRuntime {
             let node = nodes[index]
             guard node.kind != .forEach else { return false }
             if !node.props.isEmpty {
-                guard propPlans.indices.contains(index), let plan = propPlans[index] else { return false }
+                guard let plan = knownPropPlan(index) else { return false }
                 deps.formUnion(plan.deps)
                 usesLocals = usesLocals || plan.usesLocals
             }
