@@ -109,6 +109,11 @@ final class PointerLock {
         current.release()
     }
 
+    static func end(on screen: Screen) {
+        guard let current, current.screen === screen else { return }
+        current.release()
+    }
+
     func start(at p: CGPoint) { spot = spot ?? p }
 
     func scroll(dx: Double, dy: Double, precise: Bool) { screen?.scrollAction(at: place, dx: dx, dy: dy, precise: precise) }
@@ -127,8 +132,9 @@ final class PointerLock {
     }
 
     static func paintHint(on screen: Screen, _ canvas: Canvas, at time: Double) -> Double? {
-        guard let look = current, look.screen === screen, let hint else { return nil }
-        let elapsed = time - look.startedAt, opacity = LoomCaptureHintPlan.opacity(after: elapsed), end = LoomCaptureHintPlan.visibleDuration
+        let look = current.flatMap { $0.screen === screen ? $0 : nil }
+        guard let start = look?.startedAt ?? screen.captureHintStart, let hint = screen.inputCaptureHint ?? (look == nil ? nil : hint), !hint.isEmpty else { return nil }
+        let elapsed = time - start, opacity = LoomCaptureHintPlan.opacity(after: elapsed), end = LoomCaptureHintPlan.visibleDuration
         guard elapsed <= LoomCaptureHintPlan.fadeIn || opacity > 0 else { return nil }
         screen.painter.paint(hint: hint, opacity: opacity, in: screen.size, on: canvas)
         return opacity < 1 || elapsed >= end ? 1.0 / 60 : end - elapsed

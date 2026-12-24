@@ -17,10 +17,10 @@ final class PortableFuzzTests: XCTestCase {
         XCTAssertNil(LoomFuzz.Target.list("typo"))
         XCTAssertNil(LoomFuzz.Target.list("json,typo"))
         XCTAssertEqual(LoomFuzz.Target.list("json,regex,gltf"), [.json, .regex, .gltf])
-        XCTAssertEqual(LoomFuzz.Target.allCases.count, 13)
+        XCTAssertEqual(LoomFuzz.Target.allCases.count, 14)
     }
 
-    func testAllTenTargetsProduceDeterministicInputsAndExecuteCleanly() {
+    func testAllTargetsProduceDeterministicInputsAndExecuteCleanly() {
         let counts: [(LoomFuzz.Target, Int)] = [
             (.decoder, 40),
             (.compiler, 40),
@@ -34,6 +34,7 @@ final class PortableFuzzTests: XCTestCase {
             (.gltf, 20),
             (.shader, 400),
             (.spelling, 200),
+            (.zstandard, 2000),
             (.soundFile, 400),
         ]
         for (target, count) in counts {

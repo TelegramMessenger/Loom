@@ -158,7 +158,7 @@ struct Canvas {
         contour(r, radii)
     }
 
-    private func contour(_ r: CGRect, _ radii: Radii) {
+    func contour(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = Self.arc
         move(x0 + radii.tl, y0)
@@ -627,10 +627,16 @@ struct Canvas {
         loom_clip_pop()
     }
 
-    func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {
+    func clipping(_ rect: CGRect, _ radii: Radii, mixes: Bool = false, _ body: (Canvas) -> Void) {
         let area = t.area(rect)
         if !radii.isZero {
             let round = pixels(area)
+            if supportsBlendCapture, mixes || mixing != nil, grouped(area, clears: false, {
+                masked(round) { body(self) }
+                loom_group_next()
+                quad(round, radii.map { $0 * t.magnitude * scale }.clamped(round.size), Ink(0, 0, 0))
+                finish(.mask)
+            }) { return }
             var inner = self
             inner.clips = rounding(rect, radii)
             return masked(round) {

@@ -3,26 +3,6 @@ import LoomCore
 import class LoomCoreAnimationCA.LoomRowMotion
 import LoomNavigation
 
-public struct LoomMetrics {
-    public var lastFlush: Double = 0
-    public var lastLayout: Double = 0
-    public var lastRender: Double = 0
-    public var elements = 0
-    public var liveLayers = 0
-    public var createdLayers = 0
-    public var textLayouts = 0
-    public var idleWork: Double = 0
-    public var idleRealize: Double = 0
-    public var idleLayout: Double = 0
-    public var idleRender: Double = 0
-    public var idlePasses = 0
-    public var idlePassesOver2ms = 0
-    public var idlePassesOver4ms = 0
-    public var idleRenders = 0
-    public var measures = 0
-    public var evaluations = 0
-}
-
 public struct LoomRenderCounters: Equatable {
     public var walked = 0
     public var painted = 0
@@ -1428,8 +1408,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         if contextInk == nil { layer?.addSublayer(content) }
         runtime.delegate = self
-        if let margin = document.meta["lazyMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyMargin = CGFloat(margin) }
-        if let margin = document.meta["lazyGridMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyGridMargin = CGFloat(margin) }
+        let margins = LoomRowMargins(document)
+        if let margin = margins.list { lazyMargin = margin }
+        if let margin = margins.grid { lazyGridMargin = margin }
         syncShaderLibrary()
         if !LoomPlugins.factories.isEmpty || runtime.document.hasRowPins { attachPlugins() }
         if native?.usesFrameTimers == true {

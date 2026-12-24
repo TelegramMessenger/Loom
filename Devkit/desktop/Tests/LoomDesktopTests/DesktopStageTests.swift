@@ -28,6 +28,32 @@ final class DesktopStageTests: XCTestCase {
         override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); events.append("hidden") }
     }
 
+    private final class Pane: LoomHostView, PlacedPane {
+        var places: [String] = []
+        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
+        func unplace() { places.append("gone") }
+    }
+
+    func testAPaneFollowsItsPlaceInPixelsUntilItLeaves() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), box = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
+        let pane = Pane(frame: CGRect(x: 0, y: -10, width: 100, height: 80))
+        window.root.addSubview(box)
+        box.addSubview(pane)
+        var stage: DesktopStage? = try DesktopStage(window, title: "Panes")
+        func arrange() { stage?.arrange(in: CGSize(width: 200, height: 100), scale: 2, time: 0) }
+        arrange()
+        XCTAssertEqual(pane.places, ["20,20 200x160 in 20,40 200x100"])
+        box.isHidden = true
+        arrange()
+        arrange()
+        XCTAssertEqual(pane.places.count, 2)
+        XCTAssertEqual(pane.places.last, "gone")
+        box.isHidden = false
+        arrange()
+        stage = nil
+        XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
+    }
+
     private static let bar = """
     state bar = nil
     state center = 0
@@ -163,6 +189,59 @@ final class DesktopStageTests: XCTestCase {
         _ = stage.endScroll(.ended)
         settle()
         XCTAssertTrue(navigation.controller === root)
+    }
+
+    private func shown(_ key: String) -> [LoomRecord] {
+        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
+        return items.compactMap { item in
+            guard case let .record(record) = item, record[key] != .string("") else { return nil }
+            return record
+        }
+    }
+
+    private func show(_ view: LoomHostView) throws {
+        window = LoomViewWindow(size: size)
+        window.root.addSubview(view)
+        stage = try DesktopStage(window, title: "Loom")
+        stage.show()
+        settle()
+    }
+
+    func testALayerDrawsItsPictureInsideItsClip() throws {
+        let parent = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), child = SimpleLayer(frame: CGRect(x: 30, y: 10, width: 20, height: 20))
+        parent.masksToBounds = true
+        parent.addSublayer(child)
+        child.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 128, count: 16))
+        child.opacity = 0.5
+        let view = LoomLayerView(parent)
+        view.frame = CGRect(x: 100, y: 200, width: 40, height: 40)
+        try show(view)
+        let drawn = shown("picture")
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertEqual(drawn.first?["x"], .double(130))
+        XCTAssertEqual(drawn.first?["y"], .double(210))
+        XCTAssertEqual(drawn.first?["clipWidth"], .double(10))
+        XCTAssertEqual(drawn.first?["pictureWidth"], .double(20))
+        XCTAssertEqual(drawn.first?["opacity"], .double(0.5))
+        child.isHidden = true
+        draw()
+        XCTAssertTrue(shown("picture").isEmpty)
+    }
+
+    func testAHostDecidesWhetherItsDocumentTakesKeys() throws {
+        let source = "state keys = 0\non key(name) { keys = keys + 1 }\nRect().frame(width: 40, height: 40)"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        try show(view)
+        let surface = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertTrue(surface.takes("enter", modifiers: 0))
+        view.routesKeys = false
+        draw()
+        XCTAssertFalse(surface.takes("enter", modifiers: 0))
+        XCTAssertEqual(view.runtime.value(of: "keys"), .int(1))
+        view.inputCaptureHint = "Press Esc"
+        view.showInputCaptureHint()
+        XCTAssertEqual(surface.inputCaptureHint, "Press Esc")
+        XCTAssertNotNil(surface.captureHintStart)
     }
 
     func testAViewWaitsForTheRendererBeforeItMeasuresText() throws {

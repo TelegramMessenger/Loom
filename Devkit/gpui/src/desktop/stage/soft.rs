@@ -1,8 +1,9 @@
 mod lens;
+mod stretch;
 
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
-    blur::{self, blur},
+    blur::{self, blur, blur_last},
     passes,
     shade::{Content, Kind, Shade},
     shader,
@@ -656,10 +657,11 @@ fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32;
     let (across, down) = ((r - l) / picture.width() as f32, (b - t) / picture.height() as f32);
     let mut path = PathBuilder::new();
     rounded(&mut path, area, radii);
-    let Some(path) = path.finish() else { return };
-    let place = Transform::from_row(across, 0., 0., down, l, t);
+    let Some(path) = path.finish().and_then(|path| path.transform(view)) else { return };
+    let place = Transform::from_row(across, 0., 0., down, l, t).post_concat(view);
+    let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
     let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
-    map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
+    map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, Transform::identity(), mask);
 }
 
 fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<(Pixmap, [f32; 4])> {
@@ -1176,7 +1178,7 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             s.layers.put_scratch_key(key);
             return None;
         };
-        let Some(mut soft) = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape) else {
+        let Some(soft) = blur_last::<1>(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape) else {
             s.layers.put_scratch_key(key);
             return None;
         };
@@ -1185,10 +1187,8 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             let alpha = a as f32 * opacity;
             [blue, green, red, 1.].map(|v| (v * alpha).round() as u8)
         });
-        for pixel in soft.pixels.as_chunks_mut::<4>().0 {
-            *pixel = inks[usize::from(pixel[3])];
-        }
-        let Ok(bgra) = BgraImage::from_premultiplied_bgra(soft.width, soft.height, soft.pixels) else {
+        let pixels: Vec<_> = soft.pixels.iter().map(|&alpha| inks[usize::from(alpha)]).collect();
+        let Ok(bgra) = BgraImage::from_premultiplied_bgra(soft.width, soft.height, pixels.into_flattened()) else {
             s.layers.put_scratch_key(key);
             return None;
         };

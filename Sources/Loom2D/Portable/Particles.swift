@@ -42,7 +42,6 @@ final class P2Particles {
         spin.resize(c, 0)
         phase.resize(c, 0)
         flipSpeed.resize(c, 0)
-        life.removeAll()
         life.resize(c, 0)
         maxLife.resize(c, 0)
         halfW.resize(c, 0)
@@ -129,5 +128,16 @@ final class P2Particles {
         let r = Float(rgb & 0xFF) * fade, g = Float(rgb >> 8 & 0xFF) * fade, b = Float(rgb >> 16 & 0xFF) * fade
         let premultiplied = UInt32(r) | UInt32(g) << 8 | UInt32(b) << 16 | alpha << 24
         return P2ParticleInstance(px: px[i], py: py[i], axx: c * halfW[i], axy: s * halfW[i], ayx: -s * halfH[i] * flip, ayy: c * halfH[i] * flip, color: premultiplied, shape: shape[i])
+    }
+
+    @inline(__always) func sample(_ i: Int) -> P2ParticleSample {
+        let c = cos(angle[i]), s = sin(angle[i])
+        let flip = cos(phase[i])
+        let fade = max(0, min(1, life[i] / 0.6))
+        let stored = color[i]
+        let rgb = ((stored & 0xFF) << 16) | (stored & 0xFF00) | ((stored >> 16) & 0xFF)
+        return P2ParticleSample(px: px[i], py: py[i], axx: c * halfW[i], axy: s * halfW[i],
+                                ayx: -s * halfH[i] * flip, ayy: c * halfH[i] * flip,
+                                rgb: rgb, alpha: fade, shape: shape[i])
     }
 }

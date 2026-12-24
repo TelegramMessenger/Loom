@@ -7,6 +7,7 @@ extension Screen {
     }
 
     func element(withId id: String) -> Element? {
+        if runtime.root.style.id == id { return runtime.root }
         var found: Element?
         runtime.root.forEachDescendant { element in
             if found == nil, element.style.id == id { found = element }
