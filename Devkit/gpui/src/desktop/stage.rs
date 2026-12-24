@@ -33,7 +33,8 @@ use text::finite;
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_ENTRIES: usize = 256;
 const PATH_CACHE_STEPS: usize = 12;
-const MITER_LIMIT: f32 = 4.;
+const MITER_LIMIT: f32 = 10.;
+const STROKE_REACH: f32 = 4.;
 const SPARE_ITEM_BUFFERS: usize = 2;
 const SHRINK_ITEM_BYTES: usize = 16 * 1024;
 const SHRINK_LOW_FRAMES: u8 = 64;
@@ -102,7 +103,7 @@ struct Outline {
 #[derive(Clone, Copy, PartialEq, Hash)]
 enum PathStyleKey {
     Fill(bool),
-    Stroke { width: u32, cap: u32, join: u32 },
+    Stroke { width: u32, cap: u32, join: u32, miter: u32 },
 }
 
 struct CachedPath {
@@ -173,6 +174,7 @@ struct Stage {
     angle: f32,
     steps: Vec<Step>,
     dash: Vec<Pixels>,
+    miter: f32,
     paths: Vec<Option<CachedPath>>,
     long_paths: HashMap<u64, CachedPath>,
     earlier_long_paths: HashMap<u64, CachedPath>,
@@ -944,6 +946,7 @@ pub fn loom_path_begin() {
     stage(|s| {
         s.steps.clear();
         s.dash.clear();
+        s.miter = MITER_LIMIT;
     });
 }
 
@@ -984,6 +987,11 @@ pub fn loom_path_dash(length: f32) {
     });
 }
 
+#[ffi_export]
+pub fn loom_path_miter(limit: f32) {
+    stage(|s| s.miter = finite(limit).max(1.));
+}
+
 fn extent(steps: &[Step], spread: f32) -> Bounds<Pixels> {
     let (mut low, mut high, mut from) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2], [0.; 2]);
     let mut reach = |axis: usize, v: f32| {
@@ -1013,6 +1021,49 @@ fn extent(steps: &[Step], spread: f32) -> Bounds<Pixels> {
         from = to;
     }
     rect(low[0] - spread, low[1] - spread, high[0] - low[0] + 2. * spread, high[1] - low[1] + 2. * spread)
+}
+
+fn point_reach(steps: &[Step], limit: f32) -> f32 {
+    let toward = |from: [f32; 2], to: [f32; 2]| {
+        let (x, y) = (to[0] - from[0], to[1] - from[1]);
+        (x.abs().max(y.abs()) > 1. / 4096.).then(|| [x / x.hypot(y), y / x.hypot(y)])
+    };
+    let mut reach = STROKE_REACH;
+    let mut corner = |before: Option<[f32; 2]>, after: Option<[f32; 2]>| {
+        if let (Some(a), Some(b)) = (before, after) {
+            let sharpness = (a[0] + b[0]).hypot(a[1] + b[1]) / 2.;
+            if sharpness * limit > 0.99 {
+                reach = reach.max((1. / sharpness).min(limit));
+            }
+        }
+    };
+    let (mut start, mut from, mut first, mut last) = ([0.; 2], [0.; 2], None, None);
+    for step in steps {
+        let (to, leaves, arrives) = match *step {
+            Step::Move(x, y) => {
+                (start, from, first, last) = ([x, y], [x, y], None, None);
+                continue;
+            }
+            Step::Line(x, y) => ([x, y], toward(from, [x, y]), toward(from, [x, y])),
+            Step::Cubic([ax, ay, bx, by, x, y]) => {
+                let (a, b, to) = ([ax, ay], [bx, by], [x, y]);
+                let straight = toward(from, to);
+                (to, toward(from, a).or(toward(from, b)).or(straight), toward(b, to).or(toward(a, to)).or(straight))
+            }
+            Step::Close => (start, toward(from, start), toward(from, start)),
+        };
+        corner(last, leaves);
+        first = first.or(leaves);
+        last = arrives.or(last);
+        if leaves.is_some() {
+            from = to;
+        }
+        if *step == Step::Close {
+            corner(last, first);
+            (from, first, last) = (start, None, None);
+        }
+    }
+    reach
 }
 
 fn contours(steps: &[Step], mut path: PathBuilder) -> Option<Path> {
@@ -1071,9 +1122,12 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
         }
     }
     let path = contours(&s.steps, builder(&s.dash))?;
-    let width = if let PathStyleKey::Stroke { width, .. } = style { f32::from_bits(width) } else { 0. };
+    let (width, reach) = match style {
+        PathStyleKey::Fill(_) => (0., 0.),
+        PathStyleKey::Stroke { width, join, miter, .. } => (f32::from_bits(width), if join == 0 { point_reach(&s.steps, f32::from_bits(miter)) } else { STROKE_REACH }),
+    };
     let bounds = extent(&s.steps, width / 2.);
-    let outline = Outline { path, bounds, area: bounds.dilate(px(MITER_LIMIT * width / 2. + 1.)), key };
+    let outline = Outline { path, bounds, area: bounds.dilate(px(reach * width / 2. + 1.)), key };
     if let Some(slot) = slot {
         if s.paths.is_empty() {
             s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
@@ -1119,9 +1173,9 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
             line_width: finite(width).max(0.),
             line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
             line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
-            ..Default::default()
+            miter_limit: s.miter,
         };
-        let style = PathStyleKey::Stroke { width: options.line_width.to_bits(), cap, join };
+        let style = PathStyleKey::Stroke { width: options.line_width.to_bits(), cap, join, miter: s.miter.to_bits() };
         let path = (options.line_width > 0.).then(|| build(s, style, |dash| {
             let builder = PathBuilder::stroke(px(options.line_width)).with_style(PathStyle::Stroke(options));
             if dash.is_empty() { builder } else { builder.dash_array(dash) }
@@ -1213,7 +1267,7 @@ mod tests {
             steps: std::iter::once(Step::Move(0., 0.)).chain((1..64).map(|i| Step::Line(i as f32, (i % 7) as f32))).collect(),
             ..Stage::default()
         };
-        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1 };
+        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1, miter: 4_f32.to_bits() };
         let mut built = 0;
         let mut draw = |stage: &mut Stage| {
             build(stage, stroke, |_| {
@@ -1238,7 +1292,7 @@ mod tests {
     #[test]
     fn a_long_path_that_stays_is_kept_apart_from_its_cut_copy() {
         let steps = |x: f32| std::iter::once(Step::Move(x, 0.)).chain((1..64).map(|i| Step::Line(x + i as f32, (i % 7) as f32))).collect();
-        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1 };
+        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1, miter: 4_f32.to_bits() };
         let mut stage = Stage { clips: vec![rect(-10., -10., 200., 200.)], ..Stage::default() };
         let mut frame = |x: f32, cuts: &[f32]| {
             stage.sweep_long_paths();
@@ -1446,6 +1500,93 @@ mod tests {
         let shallow = [Step::Move(0., 53.3), Step::Cubic([0., 93.3, 40., 93.3, 40., 53.3])];
         let height = f32::from(extent(&shallow, 0.).size.height);
         assert!((height - 30.).abs() < 1e-3, "{height}");
+    }
+
+    #[test]
+    fn the_area_of_a_stroke_holds_its_sharp_points() {
+        let wedge = |degrees: f32| {
+            let side = 100. * (degrees / 2.).to_radians().tan();
+            [Step::Move(-side, 100.), Step::Line(0., 0.), Step::Line(side, 100.)]
+        };
+        let long = |degrees: f32| 1. / (degrees / 2.).to_radians().sin();
+        let near = |steps: &[Step], limit: f32, expected: f32| {
+            let reach = point_reach(steps, limit);
+            assert!((reach - expected).abs() < 0.02, "{reach} is not {expected} for {} steps", steps.len());
+        };
+        for (degrees, expected) in [(60., 4.), (30., 4.), (28., long(28.)), (12., long(12.)), (11., 4.), (0., 4.)] {
+            near(&wedge(degrees), 10., expected);
+        }
+        near(&wedge(12.), 4., 4.);
+        near(&wedge(2.), 100., long(2.));
+        let [left, tip, right] = wedge(20.);
+        near(&[left, tip, tip, right], 10., long(20.));
+        let Step::Move(x, y) = left else { panic!() };
+        let Step::Line(to, _) = right else { panic!() };
+        near(&[Step::Move(0., 0.), right, Step::Line(x, y), Step::Close], 10., long(20.));
+        near(&[Step::Move(0., 0.), right, Step::Line(x, y), Step::Line(0., 0.), Step::Close], 10., long(20.));
+        near(&[Step::Move(-25., 100.), tip, Step::Line(0., 0.0002), Step::Line(0., 0.0004), Step::Line(-25., 100.)], 10., long(14.036));
+        near(&[Step::Move(0., 0.), right, Step::Move(0., 0.), Step::Line(x, y)], 10., 4.);
+        near(&[Step::Move(0., 0.), right, Step::Line(x, y), Step::Close, Step::Line(0., 100.)], 10., long(20.));
+        for cubic in [[x / 2., y / 2., 0., 0., 0., 0.], [x, y, x / 2., y / 2., 0., 0.], [x, y, 0., 0., 0., 0.], [x, y, x, y, 0., 0.]] {
+            near(&[left, Step::Cubic(cubic), Step::Cubic([0., 0., 0., 0., to, 100.])], 10., long(20.));
+            near(&[left, Step::Cubic(cubic), Step::Cubic([0., 0., to / 2., 50., to, 100.])], 10., long(20.));
+        }
+    }
+
+    #[test]
+    fn the_area_of_a_random_stroke_holds_all_of_it() {
+        let mut seed = 1_u32;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % 60) as f32
+        };
+        let mut pointed = 0;
+        for round in 0..5000 {
+            let mut stage = Stage { steps: vec![Step::Move(random(), random())], ..Stage::default() };
+            for corner in 0..4 {
+                stage.steps.push(Step::Line(random(), random()));
+                if round % 5 == corner {
+                    stage.steps.push(Step::Close);
+                }
+            }
+            let (width, limit) = ([1_f32, 4., 9.][round % 3], [10_f32, 4., 40.][round / 3 % 3]);
+            let style = PathStyleKey::Stroke { width: width.to_bits(), cap: 0, join: 0, miter: limit.to_bits() };
+            let area = build(&mut stage, style, |_| PathBuilder::stroke(px(width))).unwrap().area;
+            let drawn = soft::outline(&stage.steps).unwrap().stroke(&soft::stroke(width, limit, 0, 0, &[], 0.), 1.).unwrap().bounds();
+            let drawn = rect(drawn.left(), drawn.top(), drawn.width(), drawn.height());
+            assert!(drawn.is_contained_within(&area), "{drawn:?} leaves {area:?} in round {round}");
+            pointed += usize::from(point_reach(&stage.steps, limit) > STROKE_REACH);
+        }
+        assert!(pointed > 1000, "{pointed}");
+    }
+
+    #[test]
+    fn a_stroke_is_kept_with_its_own_miter_limit() {
+        reset();
+        begin(rect(0., 0., 100., 100.), 1.);
+        let stroke = |limit: Option<f32>, join: u32| {
+            loom_path_begin();
+            loom_path_move(40., 90.);
+            loom_path_line(50., 40.);
+            loom_path_line(60., 90.);
+            if let Some(limit) = limit {
+                loom_path_miter(limit);
+            }
+            loom_path_stroke(0xff, 4., 0, join);
+        };
+        for (limit, join) in [(None, 0), (Some(4.), 0), (None, 0), (Some(10.), 0), (None, 1)] {
+            stroke(limit, join);
+        }
+        let scene = end();
+        let drawn: Vec<_> = scene.items().iter().map(|item| if let Shape::Path(outline, _) = &item.shape { (outline.key, f32::from(outline.area.top())) } else { panic!() }).collect();
+        assert_eq!(drawn[0], drawn[2]);
+        assert_eq!(drawn[0], drawn[3]);
+        assert_ne!(drawn[0].0, drawn[1].0);
+        assert!(drawn[0].1 < 29.7 && drawn[0].1 > 26., "{}", drawn[0].1);
+        assert_eq!((drawn[1].1, drawn[4].1), (29., 29.));
+        reset();
     }
 
     #[test]

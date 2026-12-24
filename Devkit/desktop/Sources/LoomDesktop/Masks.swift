@@ -24,14 +24,14 @@ enum ElementMask {
         return false
     }
 
-    func extent(_ bounds: CGRect) -> CGRect {
+    func extent(_ bounds: CGRect, in t: Affine) -> Area {
         switch self {
-        case let .shape(rect, _): return rect
+        case let .shape(rect, _): return t.area(rect)
         case let .path(_, _, box, strokes, _):
-            let reach = strokes.map { $0.width }.max() ?? 0
-            return box.insetBy(dx: CGFloat(-reach), dy: CGFloat(-reach))
-        case .image, .vectorImage: return bounds
-        case let .content(mask): return bounds.union(mask.frame)
+            let area = t.area(box), reach = (strokes.map { $0.join == 0 ? 5 * $0.width : $0.width }.max() ?? 0) * t.magnitude
+            return Area(left: area.left - reach, top: area.top - reach, right: area.right + reach, bottom: area.bottom + reach)
+        case .image, .vectorImage: return t.area(bounds)
+        case let .content(mask): return t.area(bounds.union(mask.frame))
         }
     }
 }
@@ -112,7 +112,7 @@ extension Painter {
     }
 
     func masked(_ e: Element, _ mask: ElementMask, _ c: Canvas, _ bounds: CGRect, _ visible: Area, _ body: () -> Void) {
-        let area = c.t.area(mask.extent(bounds))
+        let area = mask.extent(bounds, in: c.t)
         guard !area.isEmpty, area.touches(visible) else { return }
         let grouped = c.grouped(area, clears: false) {
             body()

@@ -27,6 +27,7 @@ pub struct Stage {
     clips: Vec<Rect>,
     path: PathBuilder,
     dash: Vec<f32>,
+    miter: f32,
     stops: Vec<u32>,
     angle: f32,
     items: Vec<InstanceData>,
@@ -445,7 +446,8 @@ pub extern "C" fn loom_quad(
 pub extern "C" fn loom_path_begin() {
     stage(|s| {
         s.path.clear();
-        s.dash.clear()
+        s.dash.clear();
+        s.miter = 10.;
     });
 }
 #[unsafe(no_mangle)]
@@ -467,6 +469,10 @@ pub extern "C" fn loom_path_close() {
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_path_dash(length: f32) {
     stage(|s| s.dash.push(length));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_path_miter(limit: f32) {
+    stage(|s| s.miter = limit);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_path_fill(color: u32, even_odd: bool) {
@@ -494,7 +500,7 @@ pub extern "C" fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) 
             line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
             line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
             dash: StrokeDash::new(lengths, 0.),
-            ..Default::default()
+            miter_limit: s.miter,
         };
         s.raster(color, FillRule::Winding, Some(style));
     });
@@ -514,5 +520,22 @@ mod dash_tests {
         loom_path_stroke(0xff, 4., 0, 0);
         let row = stage(|s| [5, 15, 25].map(|x| s.atlas[SIDE + x]));
         assert_eq!(row, [255, 0, 255]);
+    }
+
+    #[test]
+    fn a_stroke_keeps_its_points_up_to_its_miter_limit() {
+        let tip = |limit: Option<f32>| {
+            stage(|s| s.begin([100, 100], 1.));
+            loom_path_begin();
+            loom_path_move(40., 90.);
+            loom_path_line(50., 40.);
+            loom_path_line(60., 90.);
+            if let Some(limit) = limit {
+                loom_path_miter(limit);
+            }
+            loom_path_stroke(0xff, 4., 0, 0);
+            stage(|s| s.items.last().unwrap()[0][1])
+        };
+        assert_eq!([tip(None), tip(Some(4.)), tip(None)], [29., 39., 29.]);
     }
 }

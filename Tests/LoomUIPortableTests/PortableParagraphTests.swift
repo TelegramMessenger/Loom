@@ -95,7 +95,8 @@ final class PortableParagraphTests: XCTestCase {
     }
 
     func testAPictureIsCroppedToWholePixelsInsideItsBounds() throws {
-        let pixels: [UInt8] = (0 ..< 15).flatMap { [UInt8($0 / 5 * 10 + $0 % 5), 0, 0, 255] }
+        var pixels: [UInt8] = []
+        for i: UInt8 in 0 ..< 15 { pixels += [i / 5 * 10 + i % 5, 0, 0, 255] }
         let image = try XCTUnwrap(LoomPixelImage(width: 4, height: 3, bytesPerRow: 20, pixels: pixels))
         let part = try XCTUnwrap(image.cropping(to: CGRect(x: 1, y: 1, width: 2, height: 9)))
         XCTAssertEqual([part.width, part.height, part.bytesPerRow], [2, 2, 8])

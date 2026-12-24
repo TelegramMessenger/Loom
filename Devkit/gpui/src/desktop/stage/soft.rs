@@ -204,10 +204,10 @@ pub(super) fn outline(steps: &[Step]) -> Option<tiny_skia::Path> {
     path.finish()
 }
 
-pub(super) fn stroke(width: f32, cap: u32, join: u32, dash: &[f32], offset: f32) -> Stroke {
+pub(super) fn stroke(width: f32, miter_limit: f32, cap: u32, join: u32, dash: &[f32], offset: f32) -> Stroke {
     Stroke {
         width,
-        miter_limit: super::MITER_LIMIT,
+        miter_limit,
         line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
         line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
         dash: StrokeDash::new(if dash.len() % 2 == 0 { dash.to_vec() } else { dash.repeat(2) }, offset),
@@ -413,11 +413,11 @@ impl Group {
                 }
                 Part::Path(index, bounds, ink) => {
                     let drawn = &drawn[*index];
-                    let (kind, width) = match drawn.style {
-                        PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0),
-                        PathStyleKey::Stroke { width, cap, join } => (2 + cap * 4 + join * 16, width),
+                    let (kind, width, miter) = match drawn.style {
+                        PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0, 0),
+                        PathStyleKey::Stroke { width, cap, join, miter } => (2 + cap * 4 + join * 16, width, miter),
                     };
-                    key.extend([3, kind, width, drawn.dash.len() as u32]);
+                    key.extend([3, kind, width, miter, drawn.dash.len() as u32]);
                     key.extend(drawn.dash.iter().map(|v| v.to_bits()));
                     place(bounds, key);
                     key.push(drawn.steps.len() as u32);
@@ -525,8 +525,8 @@ impl Group {
                     let (Some(path), Some(paint)) = (outline(&drawn.steps), ink.paint(bounds)) else { continue };
                     match drawn.style {
                         PathStyleKey::Fill(even_odd) => map.fill_path(&path, &paint, rule(even_odd), view, mask),
-                        PathStyleKey::Stroke { width, cap, join } => {
-                            map.stroke_path(&path, &paint, &stroke(f32::from_bits(width), cap, join, &drawn.dash, 0.), view, mask);
+                        PathStyleKey::Stroke { width, cap, join, miter } => {
+                            map.stroke_path(&path, &paint, &stroke(f32::from_bits(width), f32::from_bits(miter), cap, join, &drawn.dash, 0.), view, mask);
                         }
                     }
                 }

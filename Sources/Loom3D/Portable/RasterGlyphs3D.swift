@@ -1,6 +1,11 @@
 import Foundation
 import LoomSIMD
 
+extension GlyphGPU {
+    var isWater: Bool { countSparseInk.w >= 4 }
+    var maskOffset: Int { 256 * (Int(countSparseInk.w) & 3) }
+}
+
 final class RasterGlyphs3D {
     struct Vertex {
         var point: F3
@@ -14,12 +19,13 @@ final class RasterGlyphs3D {
     private var masks = [RasterGlyph3D?](repeating: nil, count: 3 * 256)
     private var vertices: [Vertex] = []
     private(set) var time = 0.0
+    private(set) var water = RasterWater3D()
     private var phases = ScenePhases3D()
     private(set) var frost: Float = 0, wetness: Float = 0
 
     var bytes: Int {
         vertices.capacity * MemoryLayout<Vertex>.stride + masks.capacity * MemoryLayout<RasterGlyph3D?>.stride
-            + masks.reduce(0) { $0 + ($1?.bytes ?? 0) }
+            + water.bytes + masks.reduce(0) { $0 + ($1?.bytes ?? 0) }
     }
 
     func begin(_ model: Scene3DModel, _ view: SceneView3D, mask: SceneDriver3D.GlyphProvider) {
@@ -28,27 +34,32 @@ final class RasterGlyphs3D {
         frost = view.frost
         wetness = view.wetness
         time = model.time
+        water.update(model)
         guard scene !== model || version != model.glyphTableVersion else { return }
         if scene !== model { masks = Array(repeating: nil, count: masks.count) }
         scene = model
         version = model.glyphTableVersion
         table = model.glyphTable
         let extended = model.glyphCodes.scalars
-        for g in table where g.countSparseInk.w < 4 {
-            for i in 0..<Int(g.countSparseInk.x) {
-                let slot = Self.slot(g, i)
-                guard masks[slot] == nil else { continue }
-                let code = slot & 255, index = code - GlyphCodes3D.firstExtended
-                let value = extended.indices.contains(index) ? extended[index] : UInt32(code)
-                guard code > 32, code < 127 || extended.indices.contains(index), let scalar = Unicode.Scalar(value) else { continue }
-                masks[slot] = RasterGlyph3D(mask(String(scalar), RasterGlyph3D.width, RasterGlyph3D.height, .surface(weight: slot >> 8)))
+        func prepare(_ slot: Int) {
+            guard masks[slot] == nil else { return }
+            let code = slot & 255, index = code - GlyphCodes3D.firstExtended
+            let value = extended.indices.contains(index) ? extended[index] : UInt32(code)
+            guard code > 32, code < 127 || extended.indices.contains(index), let scalar = Unicode.Scalar(value) else { return }
+            masks[slot] = RasterGlyph3D(mask(String(scalar), RasterGlyph3D.width, RasterGlyph3D.height, .surface(weight: slot >> 8)))
+        }
+        for g in table {
+            for i in 0..<Int(g.countSparseInk.x) { prepare(Self.slot(g, i)) }
+            if g.isWater {
+                prepare(g.maskOffset + RasterWater3D.dash)
+                prepare(g.maskOffset + RasterWater3D.doubleDash)
             }
         }
     }
 
     static func slot(_ g: GlyphGPU, _ index: Int) -> Int {
         let code = (g.codes[index >> 2] >> ((index & 3) * 8)) & 255
-        return Int(code) + 256 * min(2, Int(g.countSparseInk.w))
+        return Int(code) + g.maskOffset
     }
 
     static func hash(_ x: UInt32, _ y: UInt32) -> UInt32 {
@@ -65,7 +76,11 @@ final class RasterGlyphs3D {
 
     func ink(_ g: GlyphGPU, _ hash: UInt32, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
         let index = Int(((hash & 65535) * UInt32(g.countSparseInk.x)) >> 16)
-        return masks[Self.slot(g, index)]?.ink(uv, dx, dy) ?? 0
+        return ink(Self.slot(g, index), uv, dx, dy)
+    }
+
+    func ink(_ slot: Int, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
+        masks[slot]?.ink(uv, dx, dy) ?? 0
     }
 
     func append(_ v: Vertex) -> Int {
@@ -78,11 +93,18 @@ final class RasterGlyphs3D {
         return append(Vertex(point: x.point + (y.point - x.point) * t, normal: x.normal + (y.normal - x.normal) * t, card: x.card))
     }
 
-    func cutout(_ index: Int) -> Bool { table.indices.contains(index) && table[index].extra.x > 0 }
+    func usesLocalSpace(_ index: Int) -> Bool { table.indices.contains(index) && !table[index].isWater }
 
-    func triangle(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
-        guard table.indices.contains(surface.glyph), a >= 0, b >= 0, c >= 0 else { return nil }
-        return RasterGlyphTriangle3D(atlas: self, g: table[surface.glyph], motion: surface.motion, a: vertices[a], b: vertices[b], c: vertices[c])
+    func cutout(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.x > 0 }
+
+    func triangle(_ a: RasterVertex3D, _ b: RasterVertex3D, _ c: RasterVertex3D, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
+        guard table.indices.contains(surface.glyph) else { return nil }
+        let g = table[surface.glyph]
+        guard g.isWater || (a.glyph >= 0 && b.glyph >= 0 && c.glyph >= 0) else { return nil }
+        func vertex(_ v: RasterVertex3D) -> Vertex {
+            g.isWater ? Vertex(point: v.world, normal: .zero) : vertices[v.glyph]
+        }
+        return RasterGlyphTriangle3D(atlas: self, g: g, motion: surface.motion, a: vertex(a), b: vertex(b), c: vertex(c))
     }
 }
 
@@ -129,7 +151,7 @@ struct RasterGlyphTriangle3D {
         return result
     }
 
-    private static func pick(_ hash: UInt32, _ slot: UInt32) -> UInt32 {
+    static func pick(_ hash: UInt32, _ slot: UInt32) -> UInt32 {
         var x = hash ^ (slot &* 0x9e3779b9)
         x = (x ^ (x >> 16)) &* 0x7feb352d
         return x ^ (x >> 15)
