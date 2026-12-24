@@ -20,10 +20,7 @@ struct RasterQuad3D {
     func mixed(_ a: Float, _ b: Float, _ c: Float) -> F4 { x * F4(repeating: a) + y * F4(repeating: b) + z * F4(repeating: c) }
 
     @inline(__always)
-    subscript(i: Int) -> F3 {
-        get { F3(x[i], y[i], z[i]) }
-        set { (x[i], y[i], z[i]) = (newValue.x, newValue.y, newValue.z) }
-    }
+    subscript(i: Int) -> F3 { F3(x[i], y[i], z[i]) }
 
     @inline(__always)
     var first: F4 { F4(x.x, y.x, z.x, 0) }
@@ -80,6 +77,15 @@ struct RasterPoint3D {
 
     @inline(__always)
     subscript(i: Int) -> SIMD2<Float> { SIMD2(x[i], y[i]) }
+}
+
+extension SIMDMask where Storage == SIMD4<Int32> {
+    /// The place of the only point that is set.
+    @inline(__always)
+    var only: Int? {
+        let bits = Storage.zero.replacing(with: Storage(1, 2, 4, 8), where: self).wrappedSum()
+        return bits > 0 && bits & (bits - 1) == 0 ? bits.trailingZeroBitCount : nil
+    }
 }
 
 extension SIMD4 where Scalar == Float {

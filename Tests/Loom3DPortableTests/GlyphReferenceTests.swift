@@ -88,16 +88,16 @@ final class GlyphReferenceTests: XCTestCase {
     }
 
     func testFourPointsOfASurfaceGetTheLettersOfTheOnePointFormula() throws {
-        var random = Generator(state: 5), references: [String: Reference] = [:], shown = 0
+        var random = Generator(state: 5), references: [String: Reference] = [:], inks = Set<Float>()
         let model = Scene3DModel(trust: .app), atlas = RasterGlyphs3D(), cell = SIMD2<Float>(0.1, 0.15)
         var g = GlyphGPU()
-        (g.cellFillGrain, g.countSparseInk, g.extra.x) = (F4(cell.x, cell.y, 0.2, 0.6), F4(8, 0.3, 1, 0), 0.5)
+        (g.cellFillGrain, g.countSparseInk) = (F4(cell.x, cell.y, 0.2, 0.6), F4(8, 0.3, 1, 0))
         g.codes = SIMD4(0x4443_4241, 0x4847_4645, 0, 0)
         model.glyphTable = [GlyphGPU(), g]
         model.glyphTableVersion += 1
         atlas.begin(model, SceneView3D()) { text, _, _, _ in
             guard text != "C" else { return nil }
-            let image = random.image().map { $0 | 128 }
+            let image = random.image()
             references[text] = Reference(image)
             return image
         }
@@ -112,8 +112,10 @@ final class GlyphReferenceTests: XCTestCase {
                 return v
             }
             let triangle = try XCTUnwrap(atlas.triangle(vertices[0], vertices[1], vertices[2], surface)), size = pow(10, random.number(-4...0))
-            let origin = random.corner(1), dx = random.corner(size), dy = random.corner(size), steps = F4(0, 1, 2, 3)
-            func ink(_ share: F3) -> Float {
+            let dx = random.corner(size), dy = random.corner(size), edge = RasterEdge3D(.zero, .zero), sum = F4(1, 2, 0.5, step % 5 == 0 ? 0 : 1)
+            let t = RasterTriangle3D(a: 0, b: 1, c: 2, surface: 0, turned: false, isEven: false, even: .zero, minX: 0, maxX: 0, minY: 0, maxY: 0,
+                                     edges: (edge, edge, edge), depth: .zero, weight: .zero, weightX: dx, weightY: dy)
+            func marks(_ share: F3, _ dx: F3, _ dy: F3) -> (ink: Float, grain: Float) {
                 func mixed(_ part: KeyPath<RasterGlyphs3D.Vertex, F3>, _ share: F3) -> F3 {
                     corners[0][keyPath: part] * share.x + corners[1][keyPath: part] * share.y + corners[2][keyPath: part] * share.z
                 }
@@ -124,22 +126,30 @@ final class GlyphReferenceTests: XCTestCase {
                     return (x >= z ? SIMD2(n.x >= 0 ? -v.z : v.z, -v.y) : SIMD2(n.z >= 0 ? v.x : -v.x, -v.y)) / cell
                 }
                 var uv = plane(point), hash = card
+                var grain: Float { 1 + (Float(hash >> 24) / 255 - 0.5) * 0.6 }
                 if card == 0 {
                     let corner = uv.rounded(.down)
-                    guard let x = Int32(exactly: corner.x), let y = Int32(exactly: corner.y) else { return 0 }
+                    guard let x = Int32(exactly: corner.x), let y = Int32(exactly: corner.y) else { return (0, 1) }
                     hash = RasterGlyphs3D.hash(UInt32(bitPattern: x), UInt32(bitPattern: y))
                     uv -= corner
-                    if Float(hash >> 16 & 255) / 255 < 0.3 { return 0 }
+                    if Float(hash >> 16 & 255) / 255 < 0.3 { return (0, grain) }
                 }
                 let letter = String(UnicodeScalar(UInt8(65 + ((hash & 65535) * 8) >> 16)))
-                return references[letter]?.ink(uv, plane(mixed(\.point, dx) - point * dx.sum()), plane(mixed(\.point, dy) - point * dy.sum())) ?? 0
+                return (references[letter]?.ink(uv, plane(mixed(\.point, dx) - point * dx.sum()), plane(mixed(\.point, dy) - point * dy.sum())) ?? 0, grain)
             }
-            let seen = (SIMD4<Int32>(1, 2, 4, 8) & Int32(step % 16)) .!= SIMD4<Int32>.zero, covered = triangle.covers(origin, dx, dy, steps: steps, seen: seen)
+            let seen = (SIMD4<Int32>(1, 2, 4, 8) & Int32(step % 16)) .!= SIMD4<Int32>.zero
+            var shares = RasterQuad3D(.zero)
             for i in 0..<4 {
-                XCTAssertEqual(covered[i], seen[i] && ink(origin + dx * steps[i]) >= 0.5, "\(step)")
-                shown += covered[i] ? 1 : 0
+                let share = seen[i] ? random.corner(1) : F3(.nan, .infinity, 1e30)
+                (shares.x[i], shares.y[i], shares.z[i]) = (share.x, share.y, share.z)
+            }
+            let four = triangle.sample(shares, t, sum, world: shares, normal: shares, light: RasterLight3D(), seen: seen)
+            for i in 0..<4 where seen[i] {
+                let inverse = sum[i] > 0 ? 1 / sum[i] : 0, one = marks(shares[i], dx * inverse, dy * inverse)
+                guard four.ink[i] == one.ink, four.grain[i] == one.grain else { return XCTFail("\(step) \(i): \(four) instead of \(one)") }
+                inks.insert(one.ink)
             }
         }
-        XCTAssertGreaterThan(shown, 1_000)
+        XCTAssertGreaterThan(inks.count, 1_000)
     }
 }

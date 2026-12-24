@@ -105,6 +105,8 @@ final class RasterGlyphs3D {
         return SIMD4(letters[row + Int(i.x)], letters[row + Int(i.y)], letters[row + Int(i.z)], letters[row + Int(i.w)])
     }
 
+    func picked(_ material: Int, _ count: UInt32, _ hash: UInt32) -> Int32 { letters[material * 16 + Int(((hash & 65535) * count) >> 16)] }
+
     func start(_ slot: Int) -> Int32 { starts[slot] }
 
     func append(_ v: Vertex) -> Int {
@@ -151,15 +153,15 @@ struct RasterGlyphTriangle3D {
             world = RasterQuad3D(a.world, b.world, c.world, shares: shares)
             normal = RasterQuad3D(a.normal, b.normal, c.normal, shares: shares)
         }
-        let marks = sample(shares, RasterQuad3D(F4(t.weightX, 0)) / sum, RasterQuad3D(F4(t.weightY, 0)) / sum, world: world, normal: normal, light: frame.light, seen: inside)
-        return inside .& (marks.ink .>= F4(repeating: g.extra.x))
+        let across = RasterQuad3D(F4(t.weightX, 0)) / sum, down = RasterQuad3D(F4(t.weightY, 0)) / sum
+        return inside .& (ink(shares, across, down, world: world, normal: normal, light: frame.light, seen: inside) .>= F4(repeating: g.extra.x))
     }
 
     /// Which of four points of a shadow map a letter with cut out gaps covers. The points lie `steps` along `dx` from `origin`.
     func covers(_ origin: F3, _ dx: F3, _ dy: F3, steps: F4, seen: SIMDMask<SIMD4<Int32>>) -> SIMDMask<SIMD4<Int32>> {
         let across = RasterQuad3D(F4(dx, 0)), shares = RasterQuad3D(F4(origin, 0)) + across * steps
-        let marks = sample(shares, across, RasterQuad3D(F4(dy, 0)), world: RasterQuad3D(.zero), normal: RasterQuad3D(.zero), light: nil, seen: seen)
-        return seen .& (marks.ink .>= F4(repeating: g.extra.x))
+        let nowhere = RasterQuad3D(.zero)
+        return seen .& (ink(shares, across, RasterQuad3D(F4(dy, 0)), world: nowhere, normal: nowhere, light: nil, seen: seen) .>= F4(repeating: g.extra.x))
     }
 
     @inline(never)
@@ -198,29 +200,29 @@ struct RasterGlyphTriangle3D {
         return x ^ (x >> 15)
     }
 
-    /// The coverage of cells whose letters change with time: the letter of now, fading in over the one before.
+    /// Which letter in a row a cell that changes with time shows, and how far it has faded in over the one before.
+    private func turned(_ hash: UInt32, _ world: F3, _ normal: F3, _ light: RasterLight3D) -> (slot: UInt32, share: Float)? {
+        let idle = atlas.time * Double(g.live.x) + Double((hash >> 8) & 255) / 255
+        var driven = Double((hash >> 12) & 255) / 255 + Double(motion * g.live.y)
+        if g.live.z > 0 { driven += atlas.gust(F4(world, 0)) * Double(g.live.z) }
+        if g.extra.z > 0 { driven += Double(light.glyphLevel(F4(world, 0), F4(normal, 0)) * g.extra.z) }
+        guard let rests = Int64(exactly: floor(idle)), let turns = Int64(exactly: floor(driven)) else { return nil }
+        let slot = UInt32(truncatingIfNeeded: rests) &+ UInt32(truncatingIfNeeded: turns) &* 7919
+        let fade = min(g.live.x * 0.06, 0.5), t = Float(idle - floor(idle))
+        return (slot, t < fade ? t / fade : 1)
+    }
+
     private func liveInk(_ hash: SIMD4<UInt32>, _ uv: RasterPoint3D, _ dx: RasterPoint3D, _ dy: RasterPoint3D, _ world: RasterQuad3D, _ normal: RasterQuad3D,
                          _ light: RasterLight3D, _ count: UInt32, seen: SIMDMask<SIMD4<Int32>>) -> F4 {
-        var now = hash, before = hash, share = F4(repeating: 1), steady = seen, fading = SIMDMask<SIMD4<Int32>>(repeating: false)
-        let fade = min(g.live.x * 0.06, 0.5)
+        var now = hash, before = hash, share = F4(repeating: 1), steady = seen
         for i in 0..<4 where seen[i] {
-            let idle = atlas.time * Double(g.live.x) + Double((hash[i] >> 8) & 255) / 255
-            var driven = Double((hash[i] >> 12) & 255) / 255 + Double(motion * g.live.y)
-            if g.live.z > 0 { driven += atlas.gust(F4(world[i], 0)) * Double(g.live.z) }
-            if g.extra.z > 0 { driven += Double(light.glyphLevel(F4(world[i], 0), F4(normal[i], 0)) * g.extra.z) }
-            guard let rests = Int64(exactly: floor(idle)), let turns = Int64(exactly: floor(driven)) else {
+            if let letter = turned(hash[i], world[i], normal[i], light) {
+                (now[i], before[i], share[i]) = (Self.pick(hash[i], letter.slot), Self.pick(hash[i], letter.slot &- 1), letter.share)
+            } else {
                 steady[i] = false
-                continue
-            }
-            let slot = UInt32(truncatingIfNeeded: rests) &+ UInt32(truncatingIfNeeded: turns) &* 7919, t = Float(idle - floor(idle))
-            now[i] = Self.pick(hash[i], slot)
-            if t < fade {
-                fading[i] = true
-                share[i] = t / fade
-                before[i] = Self.pick(hash[i], slot &- 1)
             }
         }
-        let ink = RasterGlyph3D.ink(atlas.texels, atlas.picked(material, count, now), uv, dx, dy, seen: steady)
+        let ink = RasterGlyph3D.ink(atlas.texels, atlas.picked(material, count, now), uv, dx, dy, seen: steady), fading = steady .& (share .< F4(repeating: 1))
         guard any(fading) else { return ink }
         let old = RasterGlyph3D.ink(atlas.texels, atlas.picked(material, count, before), uv, dx, dy, seen: fading)
         return ink.replacing(with: old + (ink - old) * share, where: fading)
@@ -229,13 +231,60 @@ struct RasterGlyphTriangle3D {
     @inline(never)
     func sample(_ shares: RasterQuad3D, _ t: RasterTriangle3D, _ sum: F4, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D,
                 seen: SIMDMask<SIMD4<Int32>>) -> (ink: F4, grain: F4) {
+        if let i = seen.only {
+            let inverse: Float = sum[i] > 0 ? 1 / sum[i] : 0
+            var marks = (ink: F4.zero, grain: F4.zero)
+            (marks.ink[i], marks.grain[i]) = one(shares[i], t.weightX * inverse, t.weightY * inverse, world[i], normal[i], light)
+            return marks
+        }
         let inverse = F4.zero.replacing(with: 1 / sum, where: sum .> 0)
-        return sample(shares, RasterQuad3D(F4(t.weightX, 0)) * inverse, RasterQuad3D(F4(t.weightY, 0)) * inverse, world: world, normal: normal, light: light, seen: seen)
+        return four(shares, RasterQuad3D(F4(t.weightX, 0)) * inverse, RasterQuad3D(F4(t.weightY, 0)) * inverse, world, normal, light, seen: seen)
+    }
+
+    private func ink(_ shares: RasterQuad3D, _ dx: RasterQuad3D, _ dy: RasterQuad3D, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D?,
+                     seen: SIMDMask<SIMD4<Int32>>) -> F4 {
+        guard let i = seen.only else { return four(shares, dx, dy, world, normal, light, seen: seen).ink }
+        var ink = F4.zero
+        ink[i] = one(shares[i], dx[i], dy[i], world[i], normal[i], light).ink
+        return ink
     }
 
     @inline(never)
-    private func sample(_ shares: RasterQuad3D, _ dx: RasterQuad3D, _ dy: RasterQuad3D, world: RasterQuad3D, normal: RasterQuad3D, light: RasterLight3D?,
-                        seen: SIMDMask<SIMD4<Int32>>) -> (ink: F4, grain: F4) {
+    private func one(_ share: F3, _ dx: F3, _ dy: F3, _ world: F3, _ normal: F3, _ light: RasterLight3D?) -> (ink: Float, grain: Float) {
+        let point = a.point * share.x + b.point * share.y + c.point * share.z
+        let n = a.normal * share.x + b.normal * share.y + c.normal * share.z
+        let cell = SIMD2(g.cellFillGrain.x, g.cellFillGrain.y)
+        func plane(_ v: F3) -> SIMD2<Float> {
+            if a.card != 0 { return SIMD2(v.x, v.y) }
+            if abs(n.y) >= abs(n.x), abs(n.y) >= abs(n.z) { return SIMD2(v.x, n.y >= 0 ? v.z : -v.z) / cell }
+            if abs(n.x) >= abs(n.z) { return SIMD2(n.x >= 0 ? -v.z : v.z, -v.y) / cell }
+            return SIMD2(n.z >= 0 ? v.x : -v.x, -v.y) / cell
+        }
+        func gradient(_ d: F3) -> SIMD2<Float> {
+            plane(a.point * d.x + b.point * d.y + c.point * d.z - point * d.sum())
+        }
+        var uv = plane(point), hash = a.card
+        if hash == 0 {
+            let corner = uv.rounded(.down)
+            guard let x = Int32(exactly: corner.x), let y = Int32(exactly: corner.y) else { return (0, 1) }
+            hash = RasterGlyphs3D.hash(UInt32(bitPattern: x), UInt32(bitPattern: y))
+            uv -= corner
+        }
+        let grain = 1 + (Float(hash >> 24) / 255 - 0.5) * g.cellFillGrain.w
+        if a.card == 0, Float((hash >> 16) & 255) / 255 < g.countSparseInk.y { return (0, grain) }
+        let x = gradient(dx), y = gradient(dy), count = UInt32(g.countSparseInk.x)
+        func ink(_ hash: UInt32) -> Float { RasterGlyph3D.ink(atlas.texels, atlas.picked(material, count, hash), uv, x, y) }
+        guard g.live.w > 0, a.card == 0, let light else { return (ink(hash), grain) }
+        guard let letter = turned(hash, world, normal, light) else { return (0, grain) }
+        let now = ink(Self.pick(hash, letter.slot))
+        guard letter.share < 1 else { return (now, grain) }
+        let old = ink(Self.pick(hash, letter.slot &- 1))
+        return (old + (now - old) * letter.share, grain)
+    }
+
+    @inline(never)
+    private func four(_ shares: RasterQuad3D, _ dx: RasterQuad3D, _ dy: RasterQuad3D, _ world: RasterQuad3D, _ normal: RasterQuad3D, _ light: RasterLight3D?,
+                      seen: SIMDMask<SIMD4<Int32>>) -> (ink: F4, grain: F4) {
         let point = RasterQuad3D(a.point, b.point, c.point, shares: shares), n = RasterQuad3D(a.normal, b.normal, c.normal, shares: shares)
         let isCard = a.card != 0, size = n.magnitude
         let isFlat: SIMDMask<SIMD4<Int32>> = (size.y .>= size.x) .& (size.y .>= size.z), isSide: SIMDMask<SIMD4<Int32>> = .!isFlat .& (size.x .>= size.z)
