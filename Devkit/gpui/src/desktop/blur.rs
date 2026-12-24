@@ -191,7 +191,7 @@ fn taps(cells: usize, step: f32, scale: f32, span: impl Fn(usize) -> Option<(f32
 }
 
 struct Gather {
-    firsts: Vec<usize>,
+    spans: Vec<(usize, usize)>,
     weights: Vec<[f32; 4]>,
     most: usize,
     lights: Vec<[f32; 4]>,
@@ -200,12 +200,15 @@ struct Gather {
 impl Gather {
     fn new(across: &[Taps], columns: usize) -> Self {
         let most = across.iter().map(|taps| taps.weights.len()).max().unwrap_or(0);
-        let firsts: Vec<_> = across.iter().map(|taps| taps.first.min(columns.saturating_sub(most))).collect();
-        let weights = across.iter().zip(&firsts).flat_map(|(taps, first)| (0..most).map(move |i| {
+        let spans: Vec<_> = across.iter().map(|taps| {
+            let count = if most <= 4 { most } else { taps.weights.len() };
+            (taps.first.min(columns.saturating_sub(count)), count)
+        }).collect();
+        let weights = across.iter().zip(&spans).flat_map(|(taps, (first, count))| (0..*count).map(move |i| {
             let known = (first + i).checked_sub(taps.first).and_then(|i| taps.weights.get(i));
             [known.copied().unwrap_or(0.); 4]
         })).collect();
-        Self { firsts, weights, most, lights: vec![[0.; 4]; columns] }
+        Self { spans, weights, most, lights: vec![[0.; 4]; columns] }
     }
 
     fn row(&mut self, row: &[[u8; 4]], premultiplied: bool, line: &mut [[f32; 4]]) {
@@ -231,7 +234,7 @@ impl Gather {
     }
 
     fn sum_few<const N: usize>(&self, line: &mut [[f32; 4]]) {
-        for ((first, weights), cell) in self.firsts.iter().zip(self.weights.as_chunks::<N>().0).zip(line) {
+        for (((first, _), weights), cell) in self.spans.iter().zip(self.weights.as_chunks::<N>().0).zip(line) {
             let Some(pixels) = self.lights[*first..].first_chunk::<N>() else { continue };
             let mut sums = [0.; 4];
             for i in 0..N {
@@ -242,9 +245,19 @@ impl Gather {
     }
 
     fn sum(&self, line: &mut [[f32; 4]]) {
-        for ((first, weights), cell) in self.firsts.iter().zip(self.weights.chunks_exact(self.most)).zip(line) {
+        let mut rest = self.weights.as_slice();
+        for ((first, count), cell) in self.spans.iter().zip(line) {
+            let (weights, after) = rest.split_at(*count);
+            rest = after;
+            let (pixels, last) = self.lights[*first..][..*count].as_chunks::<4>();
+            let (blocks, left) = weights.as_chunks::<4>();
             let mut sums = [0.; 4];
-            for (pixel, weight) in self.lights[*first..].iter().zip(weights) {
+            for (pixels, weights) in pixels.iter().zip(blocks) {
+                for i in 0..4 {
+                    sums = std::array::from_fn(|c| sums[c] + pixels[i][c] * weights[i][c]);
+                }
+            }
+            for (pixel, weight) in last.iter().zip(left) {
                 sums = std::array::from_fn(|c| sums[c] + pixel[c] * weight[c]);
             }
             *cell = sums;
@@ -394,7 +407,7 @@ mod tests {
     #[test]
     fn a_row_adds_up_like_pixel_after_pixel() {
         let row: Vec<_> = (0..23).map(|i| [i * 37 % 256, i * 91 % 211, i * 53 % 199, i * 17 % 256].map(|v| v as u8)).collect();
-        for most in 0..=9 {
+        for most in 0..=14 {
             let across: Vec<_> = (0..=23 - most).map(|first| Taps { first, weights: (0..most - first % (most / 2 + 1)).map(|i| 0.3 / (first + i + 1) as f32).collect() }).collect();
             for premultiplied in [true, false] {
                 let mut line = vec![[7.; 4]; across.len()];
@@ -409,6 +422,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_cell_with_many_pixels_leaves_the_others_short() {
+        let across = [0, 90, 3, 0, 1].map(|count| Taps { first: 100 - count, weights: vec![0.5; count] });
+        let gather = Gather::new(&across, 100);
+        assert_eq!(gather.weights.len(), 94);
+        assert_eq!(gather.spans.iter().map(|(_, count)| *count).collect::<Vec<_>>(), [0, 90, 3, 0, 1]);
     }
 
     fn weighed(source: &[[u8; 4]], size: (usize, usize), premultiplied: bool, shape: Shape, width: usize, height: usize) -> Vec<f64> {
