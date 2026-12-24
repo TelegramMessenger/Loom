@@ -262,7 +262,7 @@ public final class LoomLayerHost {
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero, images: LoomImageSource? = nil,
                 layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true) {
         view = LoomView(document: document, context: context, initialState: initialState, frame: CGRect(origin: .zero, size: size), images: images, trust: trust,
-                        startsSources: startsSources, rendersInitially: false)
+                        startsSources: false, rendersInitially: false)
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         view.passesThroughUnpainted = true
@@ -272,6 +272,7 @@ public final class LoomLayerHost {
         layer.anchorPoint = .zero
         layer.bounds.size = size
         if let scale { layer.contentsScale = scale }
+        if startsSources { view.startSources() }
         view.onEmit = { [weak self] name, arguments in self?.onEmit?(name, arguments) }
         view.onUpdate = { [weak self] _ in self?.documentDidUpdate() }
         if rendersInitially { updateNow() }
