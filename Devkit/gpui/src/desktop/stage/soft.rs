@@ -2899,7 +2899,7 @@ mod shots {
 
     const PAGE: u32 = 0xe0f0ffff;
 
-    fn written(text: &std::ffi::CStr, opacity: f32) {
+    pub(super) fn written(text: &std::ffi::CStr, opacity: f32) {
         loom_text_begin();
         loom_text_span(text.into(), c".SystemUIFont".into(), 24., 400., 0, 0x102030ff, 0., 0.);
         loom_text_line(0, u32::MAX, false, 0, 0);
@@ -3011,22 +3011,23 @@ mod shots {
         assert!(shot.pixels().all(|pixel| pixel.0[0] == pixel.0[1] && pixel.0[2] == 255));
     }
 
-    fn colored<'a>(pixels: impl Iterator<Item = &'a [u8]>) -> usize {
-        pixels.filter(|pixel| pixel[3] > 200 && pixel[0].abs_diff(pixel[2]) > 60).count()
-    }
-
-    fn plain() -> usize {
+    fn plain() -> RgbaImage {
         fn scene() {
             quad(0., 0., 60., 0xffffffff);
             written(c"👋", 1.);
         }
-        colored(shot("emoji-plain", 60., scene).chunks_exact(4))
+        shot("emoji-plain", 60., scene)
+    }
+
+    pub(super) fn gap_on_white(map: &[u8]) -> u8 {
+        let laid = map.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [r, g, b, a].map(|v| v.saturating_add(255 - a)));
+        gap(&RgbaImage::from_raw(120, 120, laid.collect()).unwrap(), &plain())
     }
 
     #[test]
     fn a_snapshot_keeps_the_colors_of_an_emoji() {
         thread_local! {
-            static SEEN: Cell<Option<usize>> = const { Cell::new(None) };
+            static SEEN: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
         }
         fn scene() {
             loom_snapshot_begin();
@@ -3035,12 +3036,12 @@ mod shots {
                 let start = s.layers.open.last()?.start;
                 snapshot(s, start, rect(0., 0., 60., 60.))
             });
-            SEEN.set(map.map(|map| colored(map.data().chunks_exact(4))));
+            SEEN.set(map.map(|map| map.data().to_vec()).unwrap_or_default());
             loom_snapshot_end(0, 0., 0., 60., 60.);
         }
         shot("emoji-snapshot", 60., scene);
-        let (seen, plain) = (SEEN.get().unwrap(), plain());
-        assert!(seen.abs_diff(plain) * 10 <= plain, "{seen} {plain}");
+        let gap = gap_on_white(&SEEN.take());
+        assert!(gap <= 16, "{gap}");
     }
 
     #[test]
@@ -3058,6 +3059,7 @@ mod shots {
             KEPT.set(KEPT.get().max(STAGE.with_borrow(|s| s.layers.glyphs.len())));
         }
         shot("emoji-kept", 60., scene);
-        assert_eq!(KEPT.get(), if plain() > 0 { 1 } else { 2 });
+        let is_colored = plain().pixels().any(|pixel| pixel.0[0].abs_diff(pixel.0[2]) > 60);
+        assert_eq!(KEPT.get(), if is_colored { 1 } else { 2 });
     }
 }

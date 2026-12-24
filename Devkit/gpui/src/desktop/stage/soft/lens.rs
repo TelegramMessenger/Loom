@@ -327,35 +327,23 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn a_glass_refracts_an_emoji_in_its_colors() {
-        use crate::desktop::{blend::capture::{quad, shot}, stage::loom_text_paint, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
+        use super::super::shots::{gap_on_white, written};
         use std::cell::Cell;
 
         thread_local! {
-            static SEEN: Cell<Option<usize>> = const { Cell::new(None) };
+            static SEEN: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
         }
-        fn written() {
-            loom_text_begin();
-            loom_text_span(c"👋".into(), c".SystemUIFont".into(), 24., 400., 0, 0x102030ff, 0., 0.);
-            loom_text_line(0, u32::MAX, false, 0, 0);
-            loom_text_paint(loom_text_end(), 0, 12., 40., 1., 1., false, 0);
-        }
-        fn colored(pixels: &[u8]) -> usize {
-            pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 200 && pixel[0].abs_diff(pixel[2]) > 60).count()
-        }
-        fn plain() {
-            quad(0., 0., 60., 0xffffffff);
-            written();
-        }
-        fn glass() {
+        fn scene() {
             let mut pixels = vec![0; 120 * 120 * 4];
-            let captured = loom_glass(shift_program(64, 2.).as_slice().into()) && loom_glass_content_begin() && {
-                written();
-                loom_glass_content_end(0., 0., 120, 120)
-            };
-            SEEN.set((captured && loom_glass_content_read(pixels.as_mut_slice().into())).then(|| colored(&pixels)));
+            if loom_glass(shift_program(64, 2.).as_slice().into()) && loom_glass_content_begin() {
+                written(c"👋", 1.);
+                if loom_glass_content_end(0., 0., 120, 120) && loom_glass_content_read(pixels.as_mut_slice().into()) {
+                    SEEN.set(pixels);
+                }
+            }
         }
-        shot("glass-emoji", 60., glass);
-        let (seen, plain) = (SEEN.get().unwrap(), colored(&shot("glass-emoji-plain", 60., plain)));
-        assert!(seen.abs_diff(plain) * 10 <= plain, "{seen} {plain}");
+        crate::desktop::blend::capture::shot("glass-emoji", 60., scene);
+        let gap = gap_on_white(&SEEN.take());
+        assert!(gap <= 16, "{gap}");
     }
 }
