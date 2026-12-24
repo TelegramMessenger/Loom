@@ -29,29 +29,64 @@ public struct ParticleCollider {
 }
 
 public struct ParticleObstacles {
-    private let reaches: [(lower: SIMD4<Float>, upper: SIMD4<Float>)]
+    private let reaches: [ParticleReach]
     private let obstacles: [ParticleObstacle]
 
     public init(_ colliders: [ParticleCollider], radius: Float) {
         obstacles = colliders.map { ParticleObstacle($0, radius: radius) }
-        reaches = obstacles.map { (SIMD4($0.lower, 0), SIMD4($0.upper, 0)) }
+        reaches = colliders.map { ParticleReach($0, radius: radius) }
     }
 
     public func project(_ point: SIMD3<Float>, previous: SIMD3<Float>) -> SIMD3<Float> {
-        var result = point
+        var result = point, isMoved = true
         let before = SIMD4(previous, 0)
+        var now = before, moveSquared: Float = 0
         for i in reaches.indices {
-            let now = SIMD4(result, 0)
-            let outside = (simd_min(now, before) .> reaches[i].upper) .| (simd_max(now, before) .< reaches[i].lower)
-            if !any(outside) { result = obstacles[i].resolve(result, previous: previous) }
+            if isMoved {
+                now = SIMD4(result, 0)
+                moveSquared = simd_distance_squared(result, previous)
+                isMoved = false
+            }
+            if reaches[i].isPassed(now, from: before, moveSquared: moveSquared) { continue }
+            result = obstacles[i].resolve(result, previous: previous)
+            isMoved = true
         }
         return result
     }
 }
 
+struct ParticleReach {
+    struct Bounds {
+        let lower: SIMD4<Float>
+        let upper: SIMD4<Float>
+    }
+
+    private let sphere: Bounds
+    private let box: Bounds
+    private let longestMoveSquared: Float
+
+    init(_ collider: ParticleCollider, radius: Float) {
+        let shell = radius + collider.rounded, center = collider.center, half = collider.half, rotation = collider.rotation
+        let bound = simd_length(half + shell)
+        sphere = Bounds(lower: SIMD4(center - bound, 0), upper: SIMD4(center + bound, 0))
+        let x = rotation.act(SIMD3(half.x, 0, 0)), y = rotation.act(SIMD3(0, half.y, 0)), z = rotation.act(SIMD3(0, 0, half.z))
+        let margin = shell + simd_reduce_max(half + shell) * 0x1p-12
+        let reach = simd_abs(x) + simd_abs(y) + simd_abs(z) + SIMD3(repeating: margin)
+        let turned = reach + (simd_abs(center) + reach) * SIMD3(repeating: 0x1p-22)
+        box = Bounds(lower: simd_max(SIMD4(center - turned, 0), sphere.lower), upper: simd_min(SIMD4(center + turned, 0), sphere.upper))
+        let size = simd_reduce_max(reach), isUnit = abs(simd_length_squared(rotation.vector) - 1) < 0x1p-18
+        longestMoveSquared = isUnit && !collider.oneWay ? size * size : -1
+    }
+
+    @inline(__always) func isPassed(_ now: SIMD4<Float>, from before: SIMD4<Float>, moveSquared: Float) -> Bool {
+        let bounds = moveSquared <= longestMoveSquared ? box : sphere
+        return any((simd_min(now, before) .> bounds.upper) .| (simd_max(now, before) .< bounds.lower))
+    }
+}
+
 struct ParticleObstacle {
-    let lower: SIMD3<Float>
-    let upper: SIMD3<Float>
+    private let lower: SIMD3<Float>
+    private let upper: SIMD3<Float>
     private let extent: SIMD3<Float>
     private let center: SIMD3<Float>
     private let half: SIMD3<Float>
@@ -179,7 +214,8 @@ public struct ParticleSensorTracker {
         var next: [Int32: String] = [:]
         for sensor in sensors where next[sensor.key] == nil {
             guard body.category & sensor.shape.mask != 0 && body.mask & sensor.shape.category != 0 else { continue }
-            let overlap = body.positions.contains { sensor.shape.project($0, previous: $0, radius: body.radius) != $0 }
+            let area = ParticleObstacles([sensor.shape], radius: body.radius)
+            let overlap = body.positions.contains { area.project($0, previous: $0) != $0 }
             if overlap {
                 next[sensor.key] = sensor.name
                 if touched[sensor.key] != sensor.name { report(sensor.name, true) }
