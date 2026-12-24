@@ -308,7 +308,8 @@ extension Desktop {
         let isPopover = next.meta("presentation")?.asString == "popover"
         let origin = isPopover ? opener.popoverOrigin : (frame: nil, anchor: nil)
         guard origin.anchor == nil || origin.frame != nil else { return }
-        if let card, card.closesItself { close(card.content, fades: !isPopover) }
+        let kept = isPopover ? layers.firstIndex { $0.document === opener } ?? 0 : 0
+        if let replaced = layers.dropFirst(kept + 1).first(where: { $0.card?.closesItself == true }) { close(replaced.document, fades: !isPopover) }
         guard let below = screen else { return }
         let layer = Layer(document: next, card: try Card(next, over: below, at: origin.frame, anchor: origin.anchor))
         serve(next)

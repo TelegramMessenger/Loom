@@ -135,6 +135,7 @@ final class WindowsHostApplication: WindowsWindowWatchHost {
     func flashTaskbar(_ flash: WindowsTaskbarFlash) { taskbar?.flash(flash) }
 
     var windows: [AnyObject] { window.map { [$0] } ?? [] }
+    var activeWindowHandle: UInt64 { window?.windowHandle ?? 0 }
     func windowWatch(for window: AnyObject) -> WindowsWindowWatch? { window === self.window ? self.window?.watch : nil }
 
     func makeStatusItem() -> PlatformStatusItem? { make() }

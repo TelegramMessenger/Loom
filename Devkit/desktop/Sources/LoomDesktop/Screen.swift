@@ -613,6 +613,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
+        let hinting = PointerLock.paintHint(on: self, canvas, at: time)
         for child in embeds.values where !nested.values.contains(where: { $0 === child }) { child.cancelScroll() }
         let rowsChanged = hoveredRows != session.rowGeneration || landed
         hoveredRows = session.rowGeneration
@@ -647,14 +648,16 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         scenes?.finish(turn: painter.turn)
         gamePictures?.finish(turn: painter.turn)
         #endif
-        for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
+        for (e, action, event) in painter.fireTimerEvents {
+            runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)])
+        }
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         if parent == nil, pinsLag { painter.again(0) }
         drawnDue = clock.next
         let due = drawnDue.map { max(0, $0 - time) }
-        if let next = [painter.wake, due, swiping || scrolling || !slides.isEmpty || elasticEdge?.isHeld == false ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
+        if let next = [painter.wake, due, hinting, swiping || scrolling || !slides.isEmpty || elasticEdge?.isHeld == false ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
         if let paced = painter.paced { loom_host_pace(paced) }
     }
 
@@ -1032,6 +1035,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelGlass()
         scrollRouter.claim(at: now)
         return true
+    }
+
+    func scrollAction(at p: CGPoint, dx: Double, dy: Double, precise: Bool) {
+        guard runtime.scrollHandlers else { return }
+        _ = scrollView(hit(p) { $0.style.onScroll != nil && !$0.style.disabled }?.element, at: p, dx: dx, dy: dy, precise: precise)
     }
 
     func lift() -> Bool {
@@ -1430,6 +1438,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if os(macOS)
         if modifiers & 2 != 0 { return menu(p) }
         #endif
+        if startsLook(at: p, modifiers: modifiers) { return resign() }
         #if os(Linux) || os(Windows)
         let takenByScene = modifiers & 2 == 0 && scenes?.press(at: p) == true
         #endif

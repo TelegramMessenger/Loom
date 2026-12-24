@@ -1,6 +1,7 @@
 import AppKit
 import LoomCore
 import LoomCoreAnimationCA
+import LoomGeometry
 
 public extension NSColor {
     static var loomSeparator: NSColor {
@@ -185,3 +186,181 @@ public extension LoomScreenReport {
         AssistantContextPolicy.visibleTexts(in: root, skipping: skipping, limit: limit)
     }
 }
+
+final class CheckboxLayer: LoomLayer {
+    final class Mark: CALayer, LoomCheckboxMark {
+        static var motions = LoomCheckboxMotions<CAAnimation>()
+        private static let settlingDuration = spring().settlingDuration
+
+        private static func spring() -> CASpringAnimation {
+            let spring = CASpringAnimation(keyPath: LoomCheckboxTrack.transform.rawValue)
+            spring.mass = LoomCheckboxMotionPlan.mass
+            spring.stiffness = LoomCheckboxMotionPlan.stiffness
+            spring.damping = LoomCheckboxMotionPlan.damping
+            return spring
+        }
+
+        static func fade(from: Float, to: Float) -> CAAnimation {
+            let fade = CABasicAnimation(keyPath: LoomCheckboxTrack.opacity.rawValue)
+            fade.fromValue = from
+            fade.toValue = to
+            fade.duration = LoomCheckboxMotionPlan.fadeDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            return fade
+        }
+
+        static func bounce(from: LoomTransform3D, to: LoomTransform3D) -> CAAnimation {
+            let bounce = spring()
+            bounce.duration = settlingDuration
+            bounce.speed = LoomCheckboxMotionPlan.springSpeed(settlingDuration: settlingDuration)
+            bounce.timingFunction = CAMediaTimingFunction(name: .linear)
+            bounce.fromValue = NSValue(caTransform3D: CATransform3D(from))
+            bounce.toValue = NSValue(caTransform3D: CATransform3D(to))
+            return bounce
+        }
+
+        var pose: LoomCheckboxPose {
+            get { LoomCheckboxPose(opacity: opacity, transform: LoomTransform3D(transform)) }
+            set {
+                opacity = newValue.opacity
+                transform = CATransform3D(newValue.transform)
+            }
+        }
+
+        var shownPose: LoomCheckboxPose? { presentation()?.pose }
+        var isAnimated: Bool { animationKeys() != nil }
+        func plays(_ track: LoomCheckboxTrack) -> Bool { animation(forKey: track.rawValue) != nil }
+        func play(_ motion: CAAnimation, on track: LoomCheckboxTrack) { add(motion, forKey: track.rawValue) }
+        func stop() { removeAllAnimations() }
+        override func action(forKey event: String) -> CAAction? { NSNull() }
+    }
+
+    let mark = Mark()
+    private var control = LoomCheckboxControl()
+
+    override func commonInit() {
+        super.commonInit()
+        edgeAntialiasingMask = []
+        contentsGravity = .center
+        mark.contentsGravity = .center
+        mark.pose = control.pose
+        addSublayer(mark)
+    }
+
+    private func image(_ name: String, _ e: Element, theme: LoomTheme) -> (CGImage?, CGFloat) {
+        guard !name.isEmpty else { return (nil, contentsScale) }
+        if let image = theme.images?(name) { return (image, theme.resolvedImageScale(fallback: contentsScale)) }
+        return (ImageLayer.checkboxImage(name, e, size: LoomCheckboxControl.imageSize(bounds.size), theme: theme, scale: contentsScale), contentsScale)
+    }
+
+    override func configure(_ e: Element, theme: LoomTheme) {
+        let (base, baseScale) = image(e.style.image, e, theme: theme)
+        if contentsScale != baseScale { contentsScale = baseScale }
+        contents = base
+        let (check, checkScale) = image(e.style.checkmark, e, theme: theme)
+        if mark.contentsScale != checkScale { mark.contentsScale = checkScale }
+        mark.contents = check
+        layoutContent()
+        let size = LoomCheckboxControl.markSize(pixels: check.map { ($0.width, $0.height) }, scale: checkScale, frame: bounds.size)
+        control.configure(e.style.value != 0, markSize: size, scale: checkScale, mark: mark)
+    }
+
+    func setSelected(_ on: Bool, animated: Bool) { control.select(on, animated: animated, mark: mark) }
+
+    func reset() {
+        contents = nil
+        mark.contents = nil
+        control.reset(mark: mark)
+    }
+
+    override func layoutContent() {
+        let frame = CGRect(origin: .zero, size: bounds.size)
+        if mark.bounds != frame { mark.bounds = frame }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if mark.position != center { mark.position = center }
+    }
+}
+
+public final class LoomInteractionView: NSView, LoomInteractionProxy {
+    weak var host: LoomView?
+    let elementId: String
+    var capturesSnapshot = true
+
+    init(host: LoomView, elementId: String) {
+        self.host = host
+        self.elementId = elementId
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override var isFlipped: Bool { true }
+
+    public override var isHidden: Bool {
+        didSet { if isHidden != oldValue { syncHold() } }
+    }
+
+    public override func makeBackingLayer() -> CALayer {
+        let layer = LoomInteractionLayer()
+        layer.onOpacity = { [weak self] in self?.syncHold() }
+        return layer
+    }
+
+    private var hold = LoomInteractionHold()
+    var isHeld: Bool { hold.isHeld }
+
+    private func syncHold() {
+        guard let held = hold.change(isHidden: isHidden, opacity: layer?.opacity, isAttached: host != nil) else { return }
+        host?.holdInteraction(held, id: elementId)
+    }
+
+    func place(_ frame: CGRect, cornerRadius: CGFloat) {
+        if self.frame != frame { self.frame = frame }
+        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
+    }
+
+    func detach() {
+        host = nil
+        removeFromSuperview()
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    public override func accessibilityIsIgnored() -> Bool { true }
+
+    public var elementSnapshot: CGImage? {
+        capturesSnapshot ? host?.snapshot(id: elementId) : nil
+    }
+
+    public override func copy() -> Any {
+        let view = NSView(frame: bounds)
+        view.wantsLayer = true
+        view.layer?.contents = elementSnapshot
+        view.layer?.contentsGravity = .resize
+        view.layer?.masksToBounds = true
+        if let host, let element = host.element(id: elementId) {
+            view.layer?.cornerRadius = host.interactionRadius(element)
+        }
+        return view
+    }
+}
+
+public extension LoomView {
+    func interactionView(id: String) -> NSView? {
+        interactionView(id: id, capturesSnapshot: true)
+    }
+
+    func interactionView(id: String, capturesSnapshot: Bool) -> NSView? {
+        interactionProxy(id: id, capturesSnapshot: capturesSnapshot)
+    }
+
+    func hostedGlassView(id: String) -> NSView? {
+        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
+        return l.surface?.hostedGlass?.glass.view
+    }
+}
+
+typealias LoomPressedGlass = GlassPressEntry<Element, CALayer, CATransform3D, NSView>

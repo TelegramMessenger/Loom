@@ -524,4 +524,17 @@ final class MetalTabBarTests: XCTestCase {
         XCTAssertEqual(tabs.backdrop(canvas: [400, 80], scale: 2)?.parameters(scale: 2).last, 1)
         XCTAssertEqual(tabs.icons(canvas: [400, 80], scale: 2).first?.parameters(scale: 2).last, 0)
     }
+
+    func testTheGlassPartsAddUpToTheWholeGlass() throws {
+        let rect = CGRect(x: 20, y: 20, width: 93, height: 70), canvas = [400.0, 120.0]
+        let plan = try XCTUnwrap(GlassProgramBuilder.lensPlan(rect: rect, canvas: canvas, scale: 2))
+        func entries(_ parts: GlassProgramParts) -> [GlassProgramEntry] {
+            let builder = GlassProgramBuilder(frame: .crop(plan))
+            XCTAssertTrue(builder.glass(GlassProgramGlass(plan: plan, parts: parts)))
+            return builder.steps.map(\.entry)
+        }
+        XCTAssertEqual(entries(.body) + entries(.fringe) + entries(.rim), entries(.whole))
+        XCTAssertFalse(entries(.fringe).contains(.glassFrag))
+        XCTAssertEqual(entries(.rim), [.rimFrag])
+    }
 }

@@ -34,8 +34,6 @@ final class LoomTabIconInk {
 
     deinit { show([]) }
 
-    static var drawsAtRest: Bool { LoomGlassBackends.shared.gpui == nil }
-
     static func bare(_ icon: CALayer, live: Bool) -> CALayer? {
         guard let layer = LoomLayerCopy(icon, presentation: live)?.make() else { return nil }
         if icon.mask is LoomInkedIconMask { layer.mask = nil }
