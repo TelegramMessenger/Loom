@@ -64,6 +64,7 @@ final class Look {
     let hasStateColor: Bool
     let hasMatrix: Bool
     let repeats: Bool
+    let turnsExactly: Bool
     private let posed: Bool
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
@@ -125,8 +126,10 @@ final class Look {
         hasStateColor = s.pressColor != nil || s.hoverColor != nil
         isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
-        repeats = path == nil && s.gradient.fields?["space"] == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && s.mask.asString != "content" && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
-            && (backdrop == .null || GlassLook.isBaked(backdrop)) && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
+        let isSimple = path == nil && s.gradient.fields?["space"] == nil && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+            && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
+        repeats = isSimple && s.replicate == .null && s.mask.asString != "content" && (backdrop == .null || GlassLook.isBaked(backdrop))
+        turnsExactly = isSimple && !hasMask && backdrop == .null && shadow == nil && !holdsBody && (s.pathData.isEmpty ? isFrameOnly : !draws && !e.hasChildren && !clips)
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }

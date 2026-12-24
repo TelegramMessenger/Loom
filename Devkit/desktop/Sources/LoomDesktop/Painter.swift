@@ -995,7 +995,7 @@ final class Painter {
             blurDepth -= 1
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight)
+        let turns = !c.t.isEven && (look.blend == nil || !c.t.isStraight) && !(c.t.isUniform && turnsExactly(e, look, shown))
         if look.blend != nil { blends += 1 }
         let id = ObjectIdentifier(e), blendsBefore = blends
         var isRefused = false
@@ -1149,6 +1149,7 @@ final class Painter {
             return
         }
         if hasMask, let mask = mask(e, bounds, shown?.pathMask) {
+            if strokes(mask, e, look, shown, c, bounds, radii) { return }
             if shown == nil, fills(mask, e, look, c, bounds, radii), !mask.isImage { return }
             if !(mask.isImage && fills(mask, e, look, c, bounds, radii)) {
                 func body() {
