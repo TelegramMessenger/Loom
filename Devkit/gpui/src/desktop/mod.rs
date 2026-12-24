@@ -51,6 +51,8 @@ mod lifecycle;
 mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
+mod microphone;
+#[cfg(target_os = "linux")]
 mod monitors;
 #[cfg(target_os = "windows")]
 mod network;

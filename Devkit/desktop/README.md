@@ -730,6 +730,12 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 `package.sh` enables the PipeWire reader when pkg-config finds PipeWire 1.0 or later. On Ubuntu 24.04 install `libpipewire-0.3-dev` and `libclang-dev`. For a manual Cargo build add `pipewire-camera` to the host features. The host opens the portal's remote on the connection that requested access and selects the video source whose V4L2 path matches the device. It accepts mapped I420, NV12 and YUY2 buffers. A build without PipeWire or a host without a portal can read V4L2 directly only after the installed permission service grants access.
 
+## Linux microphone
+
+`Platform.current.captureDevices.startMicrophone` records 16-bit mono sound at 48 kHz through the PulseAudio protocol, which PipeWire answers too (`pipewire-pulse`). Only without such a server is the ALSA device opened directly. A server that refuses the program counts as a denial. The monitor of the speakers is never taken for a microphone, and a recording ends when its device goes away or the server moves it to another one. `PULSE_SERVER` may name local sockets, other addresses are skipped.
+
+With `LOOM_MICROPHONE_SMOKE=/tmp/recording.raw` `MicrophoneTests` records ten seconds from the default microphone into that file.
+
 ## Windows camera
 
 The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a camera session resolves the selection to its original device link and opens a shared, video-only MediaCapture reader. The UI thread starts initialization. A worker waits for the result and reads CPU NV12 frames. Both desktop hosts deliver I420 planes, colour information, rotation and a monotonic timestamp to the session. Stopping a session drops its subscription even when called inside a frame callback.

@@ -429,6 +429,12 @@ static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t leng
     return loom_sound_play((LoomSoundBytes){data, length}, volume);
 }
 #else
+int32_t loom_microphone_open(uint32_t id, int32_t number, void (*_Nonnull changed)(uint32_t id));
+ptrdiff_t loom_microphone_read(uint32_t id, LoomMaskBuffer samples);
+static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 ? loom_microphone_read(id, (LoomMaskBuffer){data, length}) : 0;
+}
+void loom_microphone_close(uint32_t id);
 uint32_t loom_sound_open(float volume);
 void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
 static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
