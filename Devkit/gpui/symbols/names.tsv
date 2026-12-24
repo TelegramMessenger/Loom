@@ -3,7 +3,7 @@ star.fill	star	fill
 sparkles	sparkle	regular	
 xmark	x	regular	
 chevron.down	caret-down	regular	
-lock.shield.fill	shield-check	fill	near
+lock.shield.fill	lock-shield-solid	regular	
 magnifyingglass	magnifying-glass	regular	
 plus	plus	regular	
 square.and.pencil	note-pencil	regular	
@@ -42,7 +42,7 @@ checkmark.seal.fill	seal-check	fill
 doc.text	file-text	regular	
 forward.end.fill	skip-forward	fill	
 info.circle	info	regular	
-lock.shield	shield-check	regular	near
+lock.shield	lock-shield	regular	
 phone	phone	regular	
 wand.and.stars	magic-wand	regular	near
 arrow.up	arrow-up	regular	
@@ -247,3 +247,8 @@ desktopcomputer	desktop	regular
 iphone	device-mobile	regular	
 ipad	device-tablet	regular	
 keyboard	keyboard	regular	
+xmark.octagon.fill	x-octagon	regular	
+xmark.diamond	x-diamond	regular	
+checkmark.diamond	check-diamond	regular	
+square.dashed	selection	regular	near
+rectangle.bottomthird.inset.filled	rectangle-third	regular	

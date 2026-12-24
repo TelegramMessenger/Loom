@@ -58,6 +58,18 @@ mod drawn {
         }
     }
 
+    fn box_ratios(name: &str, weight: f32) -> Option<[f32; 2]> {
+        let at = set::BOXES.binary_search_by(|(known, _)| (*known).cmp(name)).ok()?;
+        let column = match weight {
+            w if w < 350. => 0,
+            w if w < 550. => 2,
+            w if w < 650. => 4,
+            _ => 6,
+        };
+        let ratios = &set::BOXES[at].1;
+        Some([f32::from(ratios[column]) / 1000., f32::from(ratios[column + 1]) / 1000.])
+    }
+
     pub fn tree(path: &str, thickening: f32) -> Option<Tree> {
         let stroke = if thickening > 0. { format!(" stroke=\"#000\" stroke-width=\"{thickening}\" stroke-linejoin=\"round\"") } else { String::new() };
         let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\"><path d=\"{path}\"{stroke}/></svg>");
@@ -69,14 +81,16 @@ mod drawn {
         let (path, thick) = if solid { (icon.solid, thickening(weight)) } else { (outline(icon, weight), 0.) };
         let tree = tree(path, thick)?;
         let ink = tree.root().stroke_bounding_box().or_else(|| tree.root().bounding_box())?;
-        let unit = points * UNIT;
-        let (width, height) = (ink.width() * unit, ink.height() * unit);
+        let [width, height] = match box_ratios(name, weight) {
+            Some([across, down]) => [(points * across).round().max(1.), (points * down).round().max(1.)],
+            None => [ink.width() * points * UNIT, ink.height() * points * UNIT],
+        };
         let (columns, rows) = ((width * scale).ceil().max(1.), (height * scale).ceil().max(1.));
         if columns > PIXELS || rows > PIXELS {
             return None;
         }
         let mut canvas = Canvas::new(columns as u32, rows as u32)?;
-        let zoom = unit * scale;
+        let zoom = (width / ink.width()).min(height / ink.height()) * scale;
         let (x, y) = ((columns - ink.width() * zoom) / 2. - ink.x() * zoom, (rows - ink.height() * zoom) / 2. - ink.y() * zoom);
         resvg::render(&tree, Transform::from_row(zoom, 0., 0., zoom, x, y), &mut canvas.as_mut());
         Pixmap::from_rgba(canvas.width(), canvas.height(), canvas.take()).map(|pixels| ([width, height], pixels))
@@ -210,8 +224,153 @@ mod tests {
     fn a_name_without_a_picture_stays_without() {
         let _guard = exclusive();
         reset();
-        for name in ["", "Lock.fill", "lock.fill.fill", "chevron.right.fill", "xmark.octagon.fill", "loom.no.such.symbol", "icon.chatActions"] {
+        for name in ["", "Lock.fill", "lock.fill.fill", "chevron.right.fill", "photo.artframe", "squareshape.split.3x3", "loom.no.such.symbol", "icon.chatActions"] {
             assert_eq!(symbol(name, 20., 400., 1.).id, 0, "{name}");
+        }
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    const MAC: &[(&str, f32, f32, f32, f32)] = &[("lock.fill", 15., 400., 14., 17.), ("lock.fill", 24., 700., 25., 28.), ("lock.fill", 12., 300., 11., 14.), ("star.fill", 12., 400., 16., 15.), ("star.fill", 24., 700., 32., 31.), ("chevron.right", 19., 400., 14., 20.), ("chevron.right", 24., 600., 19., 26.), ("xmark", 15., 300., 16., 15.), ("xmark", 12., 700., 13., 12.), ("plus", 24., 400., 26., 23.), ("magnifyingglass", 19., 700., 23., 22.), ("sidebar.left", 24., 400., 34., 25.), ("laptopcomputer", 12., 300., 20., 12.), ("laptopcomputer", 24., 700., 42., 25.), ("minus", 24., 400., 26., 6.), ("minus", 15., 700., 17., 6.), ("eye.slash.fill", 19., 400., 30., 23.), ("paperplane.fill", 15., 600., 19., 19.), ("ellipsis", 24., 300., 25., 9.), ("checkmark.circle.fill", 12., 400., 14., 14.), ("trash", 19., 700., 22., 25.), ("bell", 24., 400., 28., 28.)];
+
+    #[cfg(not(target_os = "macos"))]
+    fn extent(id: u32) -> [u32; 4] {
+        STORE.with_borrow(|s| {
+            let pixels = s.items[id as usize - 1].pixels.as_ref().unwrap();
+            let (width, bytes) = (pixels.width, pixels.bytes());
+            let mut at = [u32::MAX, u32::MAX, 0, 0];
+            for (n, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[3] > 0 {
+                    let (x, y) = (n as u32 % width, n as u32 / width);
+                    at = [at[0].min(x), at[1].min(y), at[2].max(x + 1), at[3].max(y + 1)];
+                }
+            }
+            at
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_box_of_a_symbol_is_the_size_the_mac_measured() {
+        let _guard = exclusive();
+        reset();
+        for (name, points, weight, width, height) in MAC {
+            let image = symbol(name, *points, *weight, 1.);
+            assert!((image.w - width).abs() <= 1. && (image.h - height).abs() <= 1., "{name} {points} {weight}: {} x {} for {width} x {height}", image.w, image.h);
+        }
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn every_measured_name_has_its_box_and_only_two_have_no_picture() {
+        use super::set;
+        let _guard = exclusive();
+        reset();
+        let mut missing = Vec::new();
+        for (name, ratios) in set::BOXES {
+            let Ok(_) = set::NAMES.binary_search_by(|(known, ..)| known.cmp(name)) else {
+                missing.push(*name);
+                continue;
+            };
+            for (weight, column) in [(300., 0), (400., 2), (600., 4), (700., 6)] {
+                let image = symbol(name, 20., weight, 1.);
+                let (width, height) = ((20. * f32::from(ratios[column]) / 1000.).round(), (20. * f32::from(ratios[column + 1]) / 1000.).round());
+                assert!(image.w == width && image.h == height, "{name} {weight}");
+            }
+        }
+        assert_eq!(missing, ["photo.artframe", "squareshape.split.3x3"]);
+        assert!(set::BOXES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_drawing_is_centred_in_its_box_and_touches_it_on_one_side() {
+        use super::set;
+        let _guard = exclusive();
+        reset();
+        for (name, _) in set::BOXES {
+            for weight in [300., 400., 700.] {
+                let image = symbol(name, 60., weight, 1.);
+                if image.id == 0 {
+                    continue;
+                }
+                let [left, top, right, bottom] = extent(image.id);
+                let (width, height) = (image.w.ceil() as u32, image.h.ceil() as u32);
+                assert!(right <= width && bottom <= height, "{name} {weight}");
+                let (across, down) = (left.abs_diff(width - right), top.abs_diff(height - bottom));
+                assert!(across <= 2 && down <= 2, "{name} {weight}: {left} {top} {right} {bottom} in {width} x {height}");
+                assert!(left.min(top) <= 2, "{name} {weight}: {left} {top} {right} {bottom} in {width} x {height}");
+            }
+        }
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_name_that_is_not_measured_keeps_the_size_of_its_drawing() {
+        let _guard = exclusive();
+        reset();
+        let image = symbol("trash.fill", 40., 400., 1.);
+        assert!(image.id > 0 && image.w > 10. && image.h > 10.);
+        let [left, top, right, bottom] = extent(image.id);
+        assert!(left <= 1 && top <= 1 && right + 1 >= image.w.ceil() as u32 && bottom + 1 >= image.h.ceil() as u32);
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn opaque(id: u32, across: f32, down: f32) -> bool {
+        let [left, top, right, bottom] = extent(id);
+        let (x, y) = ((left as f32 + (right - left) as f32 * across) as u32, (top as f32 + (bottom - top) as f32 * down) as u32);
+        STORE.with_borrow(|s| {
+            let pixels = s.items[id as usize - 1].pixels.as_ref().unwrap();
+            pixels.bytes()[((y * pixels.width + x) * 4 + 3) as usize] > 128
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_lock_in_a_shield_is_cut_out_of_the_shield() {
+        let _guard = exclusive();
+        reset();
+        for weight in [300., 400., 700.] {
+            let solid = symbol("lock.shield.fill", 100., weight, 1.);
+            assert!(opaque(solid.id, 0.15, 0.2) && !opaque(solid.id, 0.34, 0.52) && opaque(solid.id, 0.5, 0.82), "{weight}");
+            let outline = symbol("lock.shield", 100., weight, 1.);
+            assert!(!opaque(outline.id, 0.5, 0.17) && opaque(outline.id, 0.4, 0.6) && !opaque(outline.id, 0.15, 0.3), "{weight}");
+        }
+        let covered = |weight: f32| covered(symbol("lock.shield.fill", 100., weight, 1.).id);
+        assert!(covered(300.) != covered(400.) && covered(400.) != covered(700.));
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_cross_is_cut_out_of_an_octagon_and_a_diamond_holds_its_cross_or_tick() {
+        let _guard = exclusive();
+        reset();
+        for weight in [300., 400., 700.] {
+            let octagon = symbol("xmark.octagon.fill", 100., weight, 1.);
+            assert!(opaque(octagon.id, 0.5, 0.15) && opaque(octagon.id, 0.15, 0.5) && !opaque(octagon.id, 0.5, 0.5) && !opaque(octagon.id, 0.65, 0.65) && !opaque(octagon.id, 0.35, 0.65), "{weight}");
+            let cross = symbol("xmark.diamond", 100., weight, 1.);
+            let tick = symbol("checkmark.diamond", 100., weight, 1.);
+            assert!(opaque(cross.id, 0.5, 0.02) && opaque(cross.id, 0.5, 0.5) && !opaque(cross.id, 0.5, 0.78) && !opaque(cross.id, 0.05, 0.05), "{weight}");
+            assert!(opaque(tick.id, 0.5, 0.02) && opaque(tick.id, 0.56, 0.5) && !opaque(tick.id, 0.5, 0.2) && !opaque(tick.id, 0.5, 0.85), "{weight}");
+        }
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_dashed_square_and_a_frame_with_a_filled_third_are_drawn() {
+        let _guard = exclusive();
+        reset();
+        for weight in [300., 400., 700.] {
+            let dashed = symbol("square.dashed", 100., weight, 1.);
+            assert!(dashed.id > 0 && opaque(dashed.id, 0.01, 0.5) && !opaque(dashed.id, 0.5, 0.5), "{weight}");
+            let third = symbol("rectangle.bottomthird.inset.filled", 100., weight, 1.);
+            assert!(opaque(third.id, 0.5, 0.01) && opaque(third.id, 0.5, 0.78) && !opaque(third.id, 0.5, 0.35), "{weight}");
         }
         reset();
     }
