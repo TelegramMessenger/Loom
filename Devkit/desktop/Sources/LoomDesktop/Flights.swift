@@ -1,12 +1,22 @@
 import CLoomHost
 import Foundation
 import LoomCore
+#if os(Linux) || os(Windows)
+import LoomUI
+#endif
 
 final class FlightPicture {
     let id: UInt32
     private let session = loom_image_session()
 
     private init(_ id: UInt32) { self.id = id }
+
+    #if os(Linux) || os(Windows)
+    init?(_ image: LoomPixelImage) {
+        id = loom_image_create()
+        guard id > 0, PicturePixels.show(image, as: id) else { return nil }
+    }
+    #endif
 
     deinit {
         if session == loom_image_session() { loom_image_close(id) }
@@ -79,6 +89,7 @@ final class Flights {
     private struct Source {
         let serial: Int
         weak var element: Element?
+        var show: () -> Void = {}
     }
 
     private var registry = LoomFlightRegistry<FlightLanding>()
@@ -102,11 +113,12 @@ final class Flights {
     func isPending(_ id: String) -> Bool { registry.isPending(id, in: self) }
     func isLanding(_ id: String) -> Bool { registry.isLanding(id, in: self) }
 
-    func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, from screen: Screen) {
+    func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, from screen: Screen, shows show: (() -> Void)? = nil) {
         let documents = screen.top.documents.filter { $0.document.hasFlightTargets }
         let record = registry.launch(launch, picture: picture, in: self, known: documents.flatMap { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
         if let source { concealed.append(Source(serial: record.serial, element: source)) }
+        if let show { concealed.append(Source(serial: record.serial, show: show)) }
         deadlines[record.serial] = screen.clock.now + launch.wait
         loom_host_redraw()
     }
@@ -155,6 +167,7 @@ final class Flights {
     func end() {
         for record in registry.pending { take(record) }
         for landing in registry.landings { registry.finish(landing) }
+        concealed.forEach { $0.show() }
         (parked, concealed, posters) = ([], [], [])
         (standIns, nextPoll) = (LoomFlightStandInQueue(), nil)
     }
@@ -164,7 +177,10 @@ final class Flights {
         for landing in registry.landings where documents.contains(where: { $0 === landing.screen }) { land(landing) }
     }
 
-    private func reveal(_ record: LoomFlightRecord) { concealed.removeAll { $0.serial == record.serial } }
+    private func reveal(_ record: LoomFlightRecord) {
+        concealed.forEach { if $0.serial == record.serial { $0.show() } }
+        concealed.removeAll { $0.serial == record.serial }
+    }
 
     func update(_ screen: Screen) -> Bool {
         guard screen.document.hasFlightTargets else { return false }
@@ -289,7 +305,7 @@ extension Screen {
     func canCapture(_ e: Element) -> Bool { !protects(around: e) && !protects(inside: e) }
 
     private func protects(around e: Element) -> Bool {
-        sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
+        isHeldFromCapture() || sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
     }
 
     private func protects(inside e: Element) -> Bool {

@@ -89,6 +89,7 @@ impl Size {
 enum Source {
     Pixels(Vec<u8>),
     Frames(Frames),
+    Gif(gif::Gif),
     Sticker(Arc<Composition>),
     Clip(video::Clip),
     Packed(still::Packed),
@@ -256,9 +257,11 @@ impl Media {
 
     fn duration_seconds(&self) -> f64 {
         match &self.source {
-            Source::Pixels(_) | Source::Packed(_) | Source::Frames(_) | Source::Clip(_) => {
-                self.duration as f64 / SECOND as f64
-            }
+            Source::Pixels(_)
+            | Source::Packed(_)
+            | Source::Frames(_)
+            | Source::Gif(_)
+            | Source::Clip(_) => self.duration as f64 / SECOND as f64,
             Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
         }
     }
@@ -289,6 +292,7 @@ impl Media {
         let pixels = match &self.source {
             Source::Clip(clip) => clip.take(index, &self.starts, size.bytes)?,
             Source::Frames(frames) => frames.take(index),
+            Source::Gif(gif) => gif.take(index)?,
             Source::Pixels(_) | Source::Packed(_) | Source::Sticker(_) => {
                 let mut pixels = vec![0; size.bytes];
                 self.draw(index, size, &mut pixels)?;
@@ -311,6 +315,7 @@ impl Media {
             Source::Pixels(pixels) => out.copy_from_slice(pixels),
             Source::Packed(packed) => packed.copy_to(out),
             Source::Frames(frames) => frames.render(index, out),
+            Source::Gif(gif) => gif.render(index, out)?,
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
             Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }

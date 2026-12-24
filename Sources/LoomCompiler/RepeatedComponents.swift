@@ -137,6 +137,7 @@ extension Codegen {
             places[offset] = next
             next += 1
         }
+        work.add(Int(next) - nodes.count + built.nodes.count >> 4 + built.calls.count + built.sites.count)
         let call = recorder.call, firstCall = Int32(built.calls.lowerBound)
         let callOffset = Int32(recorder.symbols.calls.count) - firstCall
         func moved(_ old: Int32) -> Int32 { old >= firstCall ? old + callOffset : call }
@@ -164,6 +165,7 @@ extension Codegen {
 
     private mutating func componentUse(_ component: ComponentAST, _ place: SourcePlace, _ scope: Scope) -> ComponentUse? {
         repeats.budget = RepeatedComponents.walkLimit
+        defer { work.add(RepeatedComponents.walkLimit - max(0, repeats.budget)) }
         var values: [Int32] = []
         values.reserveCapacity(component.params.count + 1)
         for (name, _) in component.params {
@@ -182,6 +184,7 @@ extension Codegen {
 
     private mutating func callerLocals(_ scope: Scope) -> Int32 {
         let visible = scope.visibleLocals.sorted { $0.key < $1.key }
+        work.add(visible.count)
         return repeats.number(.locals(visible.map(\.key), visible.map(\.value)))
     }
 
