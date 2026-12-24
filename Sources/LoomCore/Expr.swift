@@ -1016,8 +1016,8 @@ public enum VM {
                 return .list(ranks.map { items[$0.1] })
             }
         }
-        let order = keys.indices.sorted { precedes(keys[$0], keys[$1], earlier: $0 < $1) }
-        return .list(order.map { items[$0] })
+        let order = LoomSortKeys.order(of: keys) ?? keys.indices.sorted { precedes(keys[$0], keys[$1], earlier: $0 < $1) }
+        return .list(LoomSortKeys.rows(items, in: order))
     }
 
     private enum EachItems {
@@ -1235,6 +1235,15 @@ public enum VM {
         default:
             let order = sortOrder(a, b)
             return order == 0 ? earlier : order < 0
+        }
+    }
+
+    @inline(__always)
+    static func comesBefore(_ a: Value, _ b: Value) -> Bool {
+        switch (a, b) {
+        case let (.int(x), .int(y)): return x < y
+        case let (.string(x), .string(y)): return x < y
+        default: return sortOrder(a, b) < 0
         }
     }
 
@@ -1616,7 +1625,10 @@ public enum VM {
             return .int(total)
         case .sort:
             guard let l = a0.asList else { return .null }
-            guard args.count > 1 else { return .list(l.sorted { sortOrder($0, $1) < 0 }) }
+            guard args.count > 1 else {
+                if let order = LoomSortKeys.order(of: l) { return .list(LoomSortKeys.rows(l, in: order)) }
+                return .list(l.sorted(by: comesBefore))
+            }
             let site = LoomFieldSite.make(a1.text)
             if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
                 if l.allSatisfy({ value in
@@ -1632,8 +1644,8 @@ public enum VM {
                 return .list(l.sorted { sortOrder(field($0, site), field($1, site)) < 0 })
             }
             let keys = l.map { field($0, site) }
-            let order = l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }
-            return .list(order.map { l[$0] })
+            let order = LoomSortKeys.order(of: keys) ?? l.indices.sorted { comesBefore(keys[$0], keys[$1]) }
+            return .list(LoomSortKeys.rows(l, in: order))
         case .reverse:
             if case let .string(s) = a0 { return string(String(s.reversed())) }
             return .list((a0.asList ?? []).reversed())
