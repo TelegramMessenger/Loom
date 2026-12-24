@@ -142,6 +142,28 @@ struct GLTFPNG {
         }
     }
 
+    @inline(__always)
+    private static func abs4(_ value: SIMD4<Int32>) -> SIMD4<Int32> {
+        let sign = value &>> 31
+        return (value ^ sign) &- sign
+    }
+
+    @inline(__always)
+    private static func paeth4(_ left: SIMD4<Int32>, _ above: SIMD4<Int32>, _ corner: SIMD4<Int32>) -> SIMD4<Int32> {
+        let toLeft = abs4(above &- corner)
+        let toAbove = abs4(left &- corner)
+        let toCorner = abs4(left &+ above &- (corner &<< 1))
+        let pickLeft = (toLeft .<= toAbove) .& (toLeft .<= toCorner)
+        let pickAbove = toAbove .<= toCorner
+        return corner.replacing(with: above, where: pickAbove).replacing(with: left, where: pickLeft)
+    }
+
+    @inline(__always)
+    private static func paeth(_ left: Int, _ above: Int, _ corner: Int) -> UInt8 {
+        let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
+        return UInt8(truncatingIfNeeded: toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner))
+    }
+
     private static func unfilter(_ raw: inout [UInt8], at start: Int, count: Int, distance: Int, hasRowAbove: Bool) -> Bool {
         let filter = raw[start], row = start + 1, end = row + count, back = count + 1
         guard filter <= 4 else { return false }
@@ -152,14 +174,60 @@ struct GLTFPNG {
         }
         let head = min(end, row + distance)
         if hasRowAbove, filter > 2 {
-            for index in row..<head { raw[index] = raw[index] &+ (filter == 3 ? raw[index - back] / 2 : raw[index - back]) }
+            for index in row..<head { raw[index] = raw[index] &+ (filter == 3 ? raw[index - back] &>> 1 : raw[index - back]) }
         }
         if filter == 1 || filter == 4 && !hasRowAbove {
             for index in head..<end { raw[index] = raw[index] &+ raw[index - distance] }
         } else if filter == 3 {
-            for index in head..<end {
-                let above = hasRowAbove ? Int(raw[index - back]) : 0
-                raw[index] = raw[index] &+ UInt8(truncatingIfNeeded: (Int(raw[index - distance]) + above) / 2)
+            if hasRowAbove {
+                for index in head..<end {
+                    raw[index] = raw[index] &+ UInt8(truncatingIfNeeded: (Int(raw[index &- distance]) &+ Int(raw[index &- back])) &>> 1)
+                }
+            } else {
+                for index in head..<end {
+                    raw[index] = raw[index] &+ (raw[index &- distance] &>> 1)
+                }
+            }
+        } else if distance == 4, head < end {
+            var left = SIMD4<Int32>(Int32(raw[row]), Int32(raw[row &+ 1]), Int32(raw[row &+ 2]), Int32(raw[row &+ 3]))
+            let cornerStart = row &- back
+            var corner = SIMD4<Int32>(Int32(raw[cornerStart]), Int32(raw[cornerStart &+ 1]), Int32(raw[cornerStart &+ 2]), Int32(raw[cornerStart &+ 3]))
+            var index = head
+            while index &+ 3 < end {
+                let up = index &- back
+                let above = SIMD4<Int32>(Int32(raw[up]), Int32(raw[up &+ 1]), Int32(raw[up &+ 2]), Int32(raw[up &+ 3]))
+                let cur = SIMD4<Int32>(Int32(raw[index]), Int32(raw[index &+ 1]), Int32(raw[index &+ 2]), Int32(raw[index &+ 3]))
+                left = (cur &+ paeth4(left, above, corner)) & 0xFF
+                raw[index] = UInt8(truncatingIfNeeded: left[0])
+                raw[index &+ 1] = UInt8(truncatingIfNeeded: left[1])
+                raw[index &+ 2] = UInt8(truncatingIfNeeded: left[2])
+                raw[index &+ 3] = UInt8(truncatingIfNeeded: left[3])
+                corner = above
+                index &+= 4
+            }
+            while index < end {
+                raw[index] = raw[index] &+ paeth(Int(raw[index &- 4]), Int(raw[index &- back]), Int(raw[index &- 4 &- back]))
+                index &+= 1
+            }
+        } else if distance == 3, head < end {
+            var left = SIMD4<Int32>(Int32(raw[row]), Int32(raw[row &+ 1]), Int32(raw[row &+ 2]), 0)
+            let cornerStart = row &- back
+            var corner = SIMD4<Int32>(Int32(raw[cornerStart]), Int32(raw[cornerStart &+ 1]), Int32(raw[cornerStart &+ 2]), 0)
+            var index = head
+            while index &+ 2 < end {
+                let up = index &- back
+                let above = SIMD4<Int32>(Int32(raw[up]), Int32(raw[up &+ 1]), Int32(raw[up &+ 2]), 0)
+                let cur = SIMD4<Int32>(Int32(raw[index]), Int32(raw[index &+ 1]), Int32(raw[index &+ 2]), 0)
+                left = (cur &+ paeth4(left, above, corner)) & 0xFF
+                raw[index] = UInt8(truncatingIfNeeded: left[0])
+                raw[index &+ 1] = UInt8(truncatingIfNeeded: left[1])
+                raw[index &+ 2] = UInt8(truncatingIfNeeded: left[2])
+                corner = above
+                index &+= 3
+            }
+            while index < end {
+                raw[index] = raw[index] &+ paeth(Int(raw[index &- 3]), Int(raw[index &- back]), Int(raw[index &- 3 &- back]))
+                index &+= 1
             }
         } else {
             for channel in 0..<distance {
@@ -168,9 +236,7 @@ struct GLTFPNG {
                 var left = Int(raw[index - distance]), corner = Int(raw[index - distance - back])
                 while index < end {
                     let above = Int(raw[index - back])
-                    let toLeft = abs(above - corner), toAbove = abs(left - corner), toCorner = abs(left + above - 2 * corner)
-                    let guess = toLeft <= toAbove && toLeft <= toCorner ? left : (toAbove <= toCorner ? above : corner)
-                    left = Int(raw[index] &+ UInt8(truncatingIfNeeded: guess))
+                    left = Int(raw[index] &+ paeth(left, above, corner))
                     raw[index] = UInt8(truncatingIfNeeded: left)
                     corner = above
                     index += distance
