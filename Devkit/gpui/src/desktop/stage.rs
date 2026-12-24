@@ -393,10 +393,14 @@ impl Stage {
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
         let curve = take(&mut self.curve);
         let Some(clip) = self.visible_clip(bounds) else {
-            let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
-            return self.replay.cull(clip);
+            return self.cull();
         };
         self.frame.items.push(Item { clip, shape, curve });
+    }
+
+    fn cull(&mut self) {
+        let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
+        self.replay.cull(clip);
     }
 
     fn sweep_long_paths(&mut self) {
@@ -921,7 +925,7 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
-            return;
+            return s.cull();
         };
         let fill = s.fill(color);
         let edges = Edges::all(px(finite(border).max(0.)));

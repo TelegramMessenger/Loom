@@ -338,6 +338,7 @@ pub fn loom_drawing_paint(
     stage(|s| {
         let bounds = rect(x, y, w, h);
         if s.visible_clip(Some(bounds)).is_none() {
+            s.cull();
             return true;
         }
         let Some(data) = s.drawings.image(key, (opacity.clamp(0., 1.) * 255.).round() as u8) else { return false };
