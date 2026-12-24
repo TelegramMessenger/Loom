@@ -1062,8 +1062,9 @@ final class Painter {
             }
             return nil
         }
-        let stencil = e === maskOwner ? nil : s.mask.fields?["image"]?.asString.flatMap { images.picture($0) }
-        let shader = e.kind == .rect && stencil == nil ? ShaderFill(s.shader) : nil
+        let stencil = e === maskOwner ? nil : imageMask(s.mask.fields)
+        let hasStencil = stencil?.isImage == true
+        let shader = e.kind == .rect && !hasStencil ? ShaderFill(s.shader) : nil
         let gradient = shader == nil ? Self.gradient(s.gradient, bounds, palette, shown: shown) : nil
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
@@ -1084,15 +1085,14 @@ final class Painter {
         let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = e.kind == .segments ? e.glassBackdrop : s.desktopBackdrop, isFlat = look == nil && !(e.kind == .segments && glassSegments(e) != nil), baked = isFlat && GlassLook.isBaked(backdrop)
         if baked {
-            if let ink, stencil == nil { c.fill(bounds, radii, ink) }
+            if let ink, !hasStencil { c.fill(bounds, radii, ink) }
             BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
         } else if s.backdrop != .null, isFlat {
             blurred = Backdrop(s.backdrop, palette).map { c.backdrop($0, bounds, radii) } ?? false
             if !blurred, backdrop != .null { surface(backdrop, c, bounds, radii) }
         }
-        if let ink, let mask = s.mask.fields, let id = stencil {
-            let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
-            self.stencil(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
+        if let ink, case let .image(id, size, mode)? = stencil {
+            self.stencil(id, size, mode, c, bounds, ink)
             return nil
         }
         if let shader, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
