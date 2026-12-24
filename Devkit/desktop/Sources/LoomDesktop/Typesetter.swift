@@ -161,6 +161,7 @@ final class TextBlock {
     let widths: [Double]
     let quotes: [QuoteBox]
     let mirrored: [Bool]
+    var speech: (text: String, turned: Bool, runs: LoomFieldTextRuns)?
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
 
@@ -347,7 +348,7 @@ final class TextBlock {
         return min(left, right)...max(left, right)
     }
 
-    private func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
+    func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
         let row = UInt32(line), from = UInt32(bytes.lowerBound), to = UInt32(bytes.upperBound)
         return (0..<loom_text_extents(id, row, from, to)).map { i in
             let left = Double(loom_text_extent_edge(id, row, from, to, i, false))
