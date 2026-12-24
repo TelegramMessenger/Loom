@@ -119,7 +119,7 @@ final class Painter {
     var fades = PressFades()
     var poses: [String: CardMotion.Pose] = [:]
     var departures: [Card] = []
-    var lift = 0.0
+    var drift = CGPoint.zero
     var holdsMenus = false
     var heldMenus: [() -> Void] = []
     var hostMenu: HostPanel?
@@ -569,7 +569,7 @@ final class Painter {
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
-        if let cardPose { c.t = c.t.moved(0, cardPose.y) }
+        if let cardPose { c.t = c.t.moved(cardPose.x, cardPose.y) }
         let beside = swipe.map { (swipe: $0, canvas: c.opaque(opacity)) }
         if let beside {
             c.t = Affine.translation(Double(swipes.offset(e)), 0).then(c.t)

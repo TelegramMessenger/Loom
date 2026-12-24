@@ -22,13 +22,21 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. It stays open under a popover that is opened from it, and closes together with it when the screen below opens another one. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.
 
-`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back. Emit `launchFlight` before `open` to let a view [fly](#flights-between-documents) into the opened document.
+`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` is a page (below). `emit("close")` and Escape go back. Emit `launchFlight` before `open` to let a view [fly](#flights-between-documents) into the opened document.
 
 Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
 
+## Pages
+
+A document without a `presentation` opens as a page over the whole window, by the rules of the `screens` topic: a bar with the title, a round back button and the buttons of `done` with `doneEnabled` and `doneState`, `rightButton` or `barButtons`. They run `on done()`, `on rightButton()` and `on barButton(id)`, and follow their state slots. Return runs `on done()` too, unless the button is disabled, loading or hidden. A menu or a popover from a handler opens at the button. A list at the top of the page scrolls under the bar; other content starts below it. `demo/pages.loom` opens one.
+
+The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. It needs a trackpad driver that reports when the fingers are lifted, so not on Windows. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
+
+A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton` or `barButtons`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: `search`, `sections`, and reaching the buttons with Tab. Going back doesn't restore the focused field.
+
 ## Windows
 
-`emit("openWindow", "name", arguments)` opens `name.loom` from the same folder in a window of its own, by the same rules as `emit("open", …)`. `emit("close")` in it closes the window, and Escape closes only its cards. Each window has its own size, scale, keyboard focus, cards and accessibility tree. LoomDesktop ends when its last window is closed. `demo/windows.loom` shows it.
+`emit("openWindow", "name", arguments)` opens `name.loom` from the same folder in a window of its own, by the same rules as `emit("open", …)`. `emit("close")` in it closes the window, and Escape closes only its cards and pages. Each window has its own size, scale, keyboard focus, cards, pages and accessibility tree. LoomDesktop ends when its last window is closed. `demo/windows.loom` shows it.
 
 A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
 
@@ -227,7 +235,7 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 - The picture is released when the flight is over. After that `Image(landing.ghost)` draws nothing.
 - A view in the air is drawn above every document, but a click goes to what lies at its place without the flight.
 - A document that isn't drawn, such as one in a hidden view or a view with `opacity(0)`, catches nothing, and a flight that has landed in it ends.
-- A view that flies into an opening card is at its final place at once, while the card still moves there, as in LoomUI. A card that closes ends the flights to its views and catches no new ones.
+- A view that flies into an opening card or page is at its final place at once, while the card or page still moves there, as in LoomUI. A card or page that closes ends the flights to its views and catches no new ones.
 - A view in the air keeps its own `transform(matrix:)` and those of the views and documents around it, so it looks the same when it lands. In LoomUI it keeps only its own while it flies.
 - Each window has its own flights. A view never flies into another window, and a window that closes ends its flights.
 - A flight ends with a frame. In a window that draws none, such as a minimized one, it stays until the next frame. There is no notification that a flight has changed.
