@@ -31,13 +31,14 @@ public struct LoomPreludeComposition {
 extension LoomCompiler {
     struct PreludeParts {
         var components: [String: ComponentAST]
-        var constants: [(name: String, value: ExprAST, loc: Location)]
+        var constants = PreludeConstants()
         var types: [String: TypeDeclaration]
         var functions: [String: PureFunction] = [:]
         var functionTypes: [String: FunctionTypes] = [:]
         var funcBindings: [String: [PureBinding]] = [:]
         var references: [String: Set<String>] = [:]
         var shaders: [(name: String, source: String, loc: Location)] = []
+        var typesAreChecked = false
 
         static func parse(_ source: String, ordinal: Int) throws -> PreludeParts {
             var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase + ordinal << 32)
@@ -46,9 +47,10 @@ extension LoomCompiler {
             if let action = file.actionFunctions.values.min(by: { $0.loc.offset < $1.loc.offset }) {
                 throw CompileError(message: "a prelude func must be pure: \(action.name) runs actions", line: action.loc.line, column: action.loc.column)
             }
-            var parts = PreludeParts(components: file.components,
-                                     constants: file.state.filter { file.constantNames.contains($0.0) }.map { (name: $0.0, value: $0.1, loc: $0.2) },
-                                     types: file.types)
+            var parts = PreludeParts(components: file.components, types: file.types)
+            let stack = VMStack()
+            for (name, value, loc) in file.state where file.constantNames.contains(name) { parts.constants.add(name, value, loc, stack: stack) }
+            parts.typesAreChecked = (try? Codegen(file: file, includesSourceMap: false).validateDeclarations()) != nil
             parts.references = LoomPreludeNames.references(in: source)
             parts.shaders = file.shaders
             guard !file.functions.isEmpty else { return parts }
@@ -60,7 +62,8 @@ extension LoomCompiler {
 
         mutating func add(_ family: PreludeParts) {
             components.merge(family.components) { _, later in later }
-            constants += family.constants
+            constants.add(family.constants)
+            typesAreChecked = typesAreChecked && family.typesAreChecked
             types.merge(family.types) { _, later in later }
             references.merge(family.references) { _, later in later }
             for shader in family.shaders {
@@ -84,6 +87,36 @@ extension LoomCompiler {
                 for word in references[name] ?? [] where reached.insert(word).inserted { queue.append(word) }
             }
             return functions.values.filter { reached.contains($0.name) }.sorted { $0.loc.offset < $1.loc.offset }
+        }
+    }
+
+    struct PreludeConstants {
+        private(set) var keys: [String: String] = [:]
+        private(set) var expressions: [String: (ExprAST, Location)] = [:]
+        private(set) var origins: [String: Int] = [:]
+        private(set) var values: [String: Value] = [:]
+        private(set) var ordered: [(name: String, key: String)] = []
+
+        var unevaluated: [String] { ordered.lazy.map(\.key).filter { values[$0] == nil } }
+
+        mutating func add(_ name: String, _ expression: ExprAST, _ loc: Location, stack: VMStack) {
+            let key = "@prelude.\(name)"
+            insert(name, key, (expression, loc), Codegen.literalValue(expression, stack: stack))
+        }
+
+        mutating func add(_ other: PreludeConstants) {
+            if ordered.isEmpty { self = other; return }
+            for (name, key) in other.ordered {
+                if let expression = other.expressions[key] { insert(name, key, expression, other.values[key]) }
+            }
+        }
+
+        private mutating func insert(_ name: String, _ key: String, _ expression: (ExprAST, Location), _ value: Value?) {
+            keys[name] = key
+            expressions[key] = expression
+            origins[key] = ModuleGraph.preludeModule
+            values[key] = value
+            ordered.append((name, key))
         }
     }
 

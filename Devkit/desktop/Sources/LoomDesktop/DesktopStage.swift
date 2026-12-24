@@ -22,11 +22,27 @@ extension Ink {
     var text: String { "#" + String(UInt64(packed) + 0x1_0000_0000, radix: 16).dropFirst() }
 }
 
+extension Images {
+    func wear(_ theme: LoomTheme) {
+        wear(icons: theme.icons, pictures: theme.images.map { images in
+            { name in
+                guard let image = images(name) else { return nil }
+                let row = image.width * 4
+                let pixels = image.bytesPerRow == row && image.pixels.count == row * image.height ? image.pixels
+                    : (0..<image.height).flatMap { image.pixels[$0 * image.bytesPerRow..<$0 * image.bytesPerRow + row] }
+                return (pixels, image.width, Double(max(1, theme.imageScale ?? System.backingScale)))
+            }
+        })
+    }
+}
+
 extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
         paintsBackground = false
+        keepsTheme = true
+        images.wear(request.context.theme)
     }
 
     var measuresText: Bool { Desktop.drawsFrames }
@@ -41,10 +57,42 @@ extension Screen: LoomViewSurface {
     }
 
     func wear(_ theme: LoomTheme) {
+        images.wear(theme)
         if let palette = try? Palette(theme) { wear(palette) }
+        loom_host_redraw()
+    }
+
+    var hostingView: LoomView? { host as? LoomView }
+
+    var measuresMedia: LoomNativeControlMeasure? {
+        get { hostMeasure }
+        set {
+            hostMeasure = newValue
+            let measure = newValue
+            type.measureChild = measure.map { measure in { measure($0, $1.width) } }
+        }
+    }
+
+    func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
+
+    private func hostedText(_ spans: Value) -> HostedText? {
+        guard let found = hostingView?.hostText(spans) else { return nil }
+        if let known = hostedTexts[found.id], known.generation == found.generation { return known }
+        if hostedTexts.count >= Self.hostedTextLimit { hostedTexts = [:] }
+        let made = HostedText(found.layout, generation: found.generation, palette: painter.palette)
+        hostedTexts[found.id] = made
+        return made
+    }
+
+    func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        scroll(point, dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas)
     }
 
     func report(to view: LoomRuntimeDelegate) {
+        host = view
+        hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
+        type.hostedText = { [weak self] in self?.hostedText($0) }
+        images.host = { [weak self] name, size in self?.hostingView.flatMap { Desktop.stage?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
             view.loomRuntime(self.runtime, emitted: name, args: arguments)
@@ -119,11 +167,31 @@ final class DesktopStage {
         deinit { loom_image_close(id) }
     }
 
+    private struct Asked: Hashable {
+        let source: ObjectIdentifier
+        let name: String
+        let width: Int
+        let height: Int
+        let scale: Int
+    }
+
+    private final class Loaded {
+        let source: LoomImageSource
+        var picture: Picture?
+        var request: LoomImageRequest?
+        var turn = 0
+
+        init(_ source: LoomImageSource) { self.source = source }
+
+        deinit { request?.cancel() }
+    }
+
     private struct Placed {
         let id: String
         let fill: LoomColor
         let document: LoomView?
         var picture: SimpleLayer?
+        var pictureFrame: CGRect?
         var pane: PlacedPane?
         let frame: CGRect
         let clip: CGRect
@@ -135,6 +203,8 @@ final class DesktopStage {
     let screen: Screen
     private var hosted: [String: Screen] = [:]
     private var pictures: [String: Picture] = [:]
+    private var loaded: [Asked: Loaded] = [:]
+    private var turn = 0
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
@@ -160,6 +230,8 @@ final class DesktopStage {
                 return nil
             }
         }
+        if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
+        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
         LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
     }
@@ -180,6 +252,7 @@ final class DesktopStage {
         SimpleLayer.screenScale = CGFloat(scale)
         if window.root.frame.size != size { window.root.frame.size = size }
         LoomHostMotion.advance(to: LoomHostMotion.now())
+        for view in order { view.advanceScrolling() }
         LoomView.updateWaiting()
         var placed: [Placed] = []
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
@@ -190,7 +263,7 @@ final class DesktopStage {
         let views = placed.map { item -> Value in
             let id = item.id
             var hosts = false, pictureFrame = CGRect.zero
-            if let layer = item.picture, let image = layer.picture, let frame = layer.pictureFrame {
+            if let layer = item.picture, let image = layer.picture, let frame = item.pictureFrame {
                 let picture = pictures[id] ?? Picture()
                 picture.show(image)
                 drawn[id] = picture
@@ -201,6 +274,8 @@ final class DesktopStage {
                 if view.paintsDocument, let surface = view.surface as? Screen {
                     surface.passesThroughNonInteractive = view.passesThroughUnpainted || view.passesThroughNonInteractive
                     surface.routesKeys = view.routesKeys
+                    surface.routesShortcutKeys = view.routesShortcutKeys
+                    surface.isAccessibilityHidden = view.isAccessibilityHidden
                     hosted[id] = surface
                     order.append(view)
                     hosts = true
@@ -217,6 +292,8 @@ final class DesktopStage {
             ])
         }
         pictures = drawn
+        turn += 1
+        loaded = loaded.filter { turn - $0.value.turn < Self.keptTurns }
         screen.nested = screen.nested.filter { entry in hosted[entry.key] === entry.value }
         let next = Value.list(views)
         if shown != next {
@@ -249,20 +326,50 @@ final class DesktopStage {
         for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
     }
 
+    private static let keptTurns = 120
+
+    func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
+        guard let source = view.images, source.handles(name) else { return nil }
+        let scale = window.backingScaleFactor
+        let asked = Asked(source: ObjectIdentifier(source), name: source.contentIdentity(name), width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()))
+        if let known = loaded[asked] {
+            known.turn = turn
+            return known.picture.map { HostPicture(id: $0.id) }
+        }
+        let entry = Loaded(source)
+        entry.turn = turn
+        loaded[asked] = entry
+        entry.request = source.loadImage(name, size: size, scale: scale) { [weak entry] image, _ in
+            let show = {
+                guard let entry else { return }
+                entry.picture = image.map { image in
+                    let picture = entry.picture ?? Picture()
+                    picture.show(image)
+                    return picture
+                }
+                loom_host_redraw()
+            }
+            if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
+        }
+        return entry.picture.map { HostPicture(id: $0.id) }
+    }
+
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
 
-    private func collect(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
-        let frame = layer.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
+    private func collect(_ layer: SimpleLayer, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
+        func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
+        let frame = scaled(layer.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
+        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.pictureFrame.map { scaled($0, scale) }
         guard !layer.isHidden, opacity > 0 else { return }
         let radius = layer.cornerRadius > 0 ? layer.cornerRadius : radius, own = frame.intersection(clip)
-        let shown = layer.masksToBounds || layer.pictureFrame.map { CGRect(origin: .zero, size: frame.size).contains($0) } != false ? own : clip
+        let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0) } != false ? own : clip
         if !shown.isNull, shown.width > 0, shown.height > 0, layer.picture != nil || (layer.backgroundColor?.alpha ?? 0) > 0 {
-            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
+            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, pictureFrame: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
         }
         let inner = layer.masksToBounds ? own : clip
         guard !inner.isNull else { return }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
-        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {

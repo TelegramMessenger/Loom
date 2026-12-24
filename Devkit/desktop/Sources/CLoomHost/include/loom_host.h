@@ -127,6 +127,7 @@ typedef struct {
     bool radial;
 } LoomShade;
 typedef struct { float width, miter, offset; uint32_t cap, join; } LoomStroke;
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomMaskBuffer;
 bool loom_drawing_begin(uint32_t width, uint32_t height);
 void loom_drawing_place(LoomMatrix matrix);
 void loom_drawing_shade(LoomShade shade);
@@ -136,6 +137,10 @@ void loom_drawing_close_group(void);
 void loom_drawing_fill(uint32_t color, bool even_odd);
 void loom_drawing_stroke(uint32_t color, LoomStroke stroke);
 bool loom_drawing_end(uint64_t key, uint32_t tint);
+bool loom_drawing_read(LoomMaskBuffer bgra);
+static inline bool loom_drawing_copy(uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_drawing_read((LoomMaskBuffer){data, length});
+}
 bool loom_drawing_paint(uint64_t key, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
 void loom_cursor(uint32_t kind);
 void loom_cursor_ask(uint32_t kind);
@@ -170,7 +175,6 @@ enum {
 };
 
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomGlassProgram;
-typedef struct { uint8_t *_Nonnull data; size_t length; } LoomMaskBuffer;
 typedef struct {
     int32_t x, y;
     uint32_t width, height;

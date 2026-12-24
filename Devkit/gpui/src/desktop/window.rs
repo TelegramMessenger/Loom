@@ -872,7 +872,9 @@ pub fn loom_host_run(
     let title = title.to_str().to_owned();
     let extent = place::extent(width, height);
     std::panic::catch_unwind(|| {
-        let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
+        let platform = gpui_platform::current_platform(false);
+        text::install_platform(platform.text_system());
+        let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
             load_fonts(cx);
             #[cfg(target_os = "windows")]
@@ -934,6 +936,7 @@ pub fn loom_host_run(
 #[cfg(feature = "capture")]
 thread_local! {
     static CUT: std::cell::Cell<Option<[u32; 4]>> = const { std::cell::Cell::new(None) };
+    static CAPTURE_FONTS: std::cell::OnceCell<std::sync::Arc<dyn gpui::PlatformTextSystem>> = const { std::cell::OnceCell::new() };
 }
 
 #[cfg(feature = "capture")]
@@ -958,8 +961,13 @@ pub fn loom_host_capture(
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     CUT.set(None);
     let result = (|| -> gpui::Result<()> {
-        let mut cx = gpui::TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
-        cx.update(load_fonts);
+        let loaded = CAPTURE_FONTS.with(|fonts| fonts.get().is_some());
+        let fonts = CAPTURE_FONTS.with(|fonts| fonts.get_or_init(gpui_platform::current_text_system).clone());
+        text::install_platform(fonts.clone());
+        let mut cx = gpui::TestAppContext::builder().with_text_system(fonts).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        if !loaded || cfg!(target_os = "macos") {
+            cx.update(load_fonts);
+        }
         let extent = size(px(width.clamp(16., 8192.)), px(height.clamp(16., 8192.)));
         let window: gpui::AnyWindowHandle = cx.open_headless_window(extent, screen)?.into();
         cx.platform().window(window).unwrap().simulate_scale_factor_change(scale.clamp(1., 4.));

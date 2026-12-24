@@ -26,6 +26,8 @@ final class PortableLoomViewTests: XCTestCase {
         func focusInput(_ element: Element) -> Bool { events.append("focus \(element.style.id)"); return true }
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
+        func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
+        func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomPixelImage(width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, pixels: [UInt8](repeating: 0, count: Int(scale) * 4)) }
     }
 
     private static let source = """
@@ -144,6 +146,60 @@ final class PortableLoomViewTests: XCTestCase {
         LoomNativeSlots.register("test.slot") { (width: CGFloat) in LoomViewSlot(LoomHostView(frame: CGRect(x: 0, y: 0, width: width, height: 1))) }
         XCTAssertEqual(LoomNativeSlots.slot("test.slot", CGFloat(7))?.nativeHost.frame.width, 7)
         XCTAssertNil(LoomNativeSlots.slot("test.slot", "text"))
+    }
+
+    func testAnInteractionViewStaysOverItsElement() throws {
+        let view = try XCTUnwrap(view.interactionView(id: "field"))
+        XCTAssertEqual(view.frame, CGRect(x: 0, y: 20, width: 100, height: 20))
+        XCTAssertIdentical(self.view.interactionView(id: "field"), view)
+        XCTAssertIdentical(hit(5, 25), self.view)
+        XCTAssertNil(self.view.interactionView(id: "missing"))
+        view.removeFromSuperview()
+        XCTAssertNotIdentical(self.view.interactionView(id: "field"), view)
+    }
+
+    func testAForwardedWheelAndAPictureComeFromTheSurface() {
+        let event = InputEventStub()
+        event.locationInWindow = CGPoint(x: 15, y: 35)
+        view.scrollWheel(with: event)
+        XCTAssertEqual(surface.events, ["scroll 5 25"])
+        XCTAssertEqual(view.snapshotImage(scale: 2)?.width, 2)
+        XCTAssertFalse(view.isAccessibilityHidden)
+        view.hideFromAccessibility()
+        XCTAssertTrue(view.isAccessibilityHidden)
+    }
+
+    func testKeyframesOfADocumentPlayOnALayer() throws {
+        let source = """
+        state plays = false
+        on play { plays = true }
+        Rect().frame(width: 1, height: 1).id("carrier").keyframes(opacity: plays ? [0, 1] : [], x: plays ? [10, 0] : [], scale: plays ? [1, 2] : [], duration: 1, curve: "linear")
+        """
+        var time = 10.0
+        let now = LoomHostMotion.now
+        LoomHostMotion.now = { time }
+        defer { LoomHostMotion.now = now }
+        let player = LoomKeyframePlayer(document: try LoomCompiler.compile(source)), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), held = SimpleLayer(frame: layer.frame)
+        var ended = 0
+        XCTAssertTrue(player.play("play", [], [.play("carrier", on: layer), .hold("carrier", on: held)]) { ended += 1 })
+        XCTAssertEqual(layer.shownOpacity, 0)
+        XCTAssertEqual(layer.shownFrame, CGRect(x: 10, y: 0, width: 10, height: 10))
+        XCTAssertTrue(LoomHostMotion.isRunning)
+        time += 0.5
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.001)
+        XCTAssertEqual(layer.shownFrame, CGRect(x: 2.5, y: -2.5, width: 15, height: 15))
+        XCTAssertEqual(ended, 0)
+        time += 0.6
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(ended, 1)
+        XCTAssertEqual(layer.shownFrame, layer.frame)
+        XCTAssertEqual(held.shownFrame, CGRect(x: -5, y: -5, width: 20, height: 20))
+        held.removeKeyframes()
+        XCTAssertEqual(held.shownFrame, held.frame)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+        XCTAssertFalse(player.play("missing", [], [.play("carrier", on: layer)]) { ended += 1 })
+        XCTAssertEqual(ended, 2)
     }
 
     func testPlaybackAndTheCaptureHintReachTheSurface() {

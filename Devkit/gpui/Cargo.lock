@@ -3281,6 +3281,7 @@ dependencies = [
  "bytemuck",
  "ffmpeg-sidecar",
  "flate2",
+ "gif",
  "image",
  "safer-ffi",
  "tempfile",

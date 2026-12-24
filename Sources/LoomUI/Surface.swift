@@ -38,20 +38,6 @@ final class LoomSurface {
     var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil && pointer == nil }
 }
 
-struct LoomLimits: Equatable {
-    let particles: Float
-    let replicas: Int
-    let blur: CGFloat
-    let duration: Double
-    let repeats: Float
-
-    static func of(_ trust: LoomTrust) -> LoomLimits {
-        trust == .untrusted
-            ? LoomLimits(particles: 300, replicas: LoomReplicas.limit(trust), blur: 30, duration: 10, repeats: 100)
-            : LoomLimits(particles: 5000, replicas: LoomReplicas.limit(trust), blur: 200, duration: 600, repeats: .infinity)
-    }
-}
-
 extension LoomLayer {
     func surfaceIfNeeded() -> LoomSurface {
         if let s = surface { return s }

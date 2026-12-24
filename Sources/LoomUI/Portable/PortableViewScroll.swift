@@ -1,0 +1,153 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCore
+import LoomNavigation
+
+final class LoomViewScrolling {
+    struct Move {
+        weak var scroll: Element?
+        let from: CGFloat
+        let to: CGFloat
+        var shown: CGFloat
+        let start: Double
+        let duration: Double
+        let progress: (Double) -> Double
+        let completion: ((Bool) -> Void)?
+    }
+
+    struct Watched {
+        weak var element: Element?
+        var offset: CGPoint
+    }
+
+    var moves: [Move] = []
+    var watched: [Watched] = []
+    var generation = -1
+    var observers: [LoomScrollObserverRegistry.Entry] = []
+    var nextObserver = 0
+}
+
+public extension LoomView {
+    static var interfaceRightToLeft: Bool { LoomNavigationStage.rightToLeft }
+
+    func firstScroll() -> Element? {
+        updateIfPending()
+        func visit(_ element: Element) -> Element? {
+            if element.kind == .scroll { return element }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                if let scroll = visit(child) { return scroll }
+            }
+            return nil
+        }
+        return visit(runtime.root)
+    }
+
+    func overscroll(of element: Element) -> CGFloat { element.overscrollY }
+
+    func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
+        updateIfPending()
+        let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: element.maxScrollOffset), from = element.scrollOffset.y
+        cut(element)
+        guard animated, duration > 0, !LoomScrollNavigationPlan.isSettled(from, target: target) else {
+            show(element, at: target)
+            return completion?(true) ?? ()
+        }
+        let curve = timing.map(LoomTimingCurve.init), spring = LoomScrollNavigationPlan.spring(duration: duration)
+        scrolling.moves.append(LoomViewScrolling.Move(scroll: element, from: from, to: target, shown: from, start: LoomHostMotion.now(), duration: duration,
+                                                      progress: { time in curve?.value(at: time / duration) ?? spring.progress(at: time) }, completion: completion))
+        LoomHostMotion.requestFrame()
+    }
+
+    @discardableResult
+    func scroll(id: String, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
+        updateIfPending()
+        guard let element = element(id: id), element.kind == .scroll else { return false }
+        scroll(element, toOffset: y, animated: animated, duration: duration, timing: timing, completion: completion)
+        return true
+    }
+
+    func scroll(_ element: Element, by dy: CGFloat) {
+        cut(element)
+        show(element, at: LoomScrollNavigationPlan.clampedTarget(element.scrollOffset.y + dy, maxOffset: element.maxScrollOffset))
+    }
+
+    @discardableResult
+    func addScrollObserver(strips: Bool = false, _ observer: @escaping (Element) -> Void) -> Int {
+        if scrolling.observers.isEmpty { scrolling.generation = -1 }
+        return LoomScrollObserverRegistry.add(nextId: &scrolling.nextObserver, observers: &scrolling.observers, strips: strips, observer: observer)
+    }
+
+    func removeScrollObserver(_ id: Int) { LoomScrollObserverRegistry.remove(id: id, from: &scrolling.observers) }
+
+    func advanceScrolling() {
+        advanceMoves()
+        reportScrolling()
+    }
+
+    var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager }
+
+    func ownsHorizontalSwipe(atWindowPoint point: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
+        let local = convert(point, from: nil)
+        return holdsHorizontalSwipe(revealIsOpen: false, scrollsTitles: nil, edgeZone: edgeZone) { hosted.hit(local, where: $0).map { ($0.element, $0.local) } }
+    }
+
+    internal func dropScrolling() {
+        let moves = scrolling.moves
+        (scrolling.moves, scrolling.watched, scrolling.generation) = ([], [], -1)
+        for move in moves { move.completion?(false) }
+    }
+
+    private func cut(_ element: Element) {
+        guard let index = scrolling.moves.firstIndex(where: { $0.scroll === element }) else { return }
+        scrolling.moves.remove(at: index).completion?(false)
+    }
+
+    private func show(_ element: Element, at y: CGFloat) {
+        guard element.scrollOffset.y != y else { return }
+        element.scrollOffset.y = y
+        element.sticksToBottom = y >= element.maxScrollOffset - 0.5
+        needsLayout = true
+        LoomHostMotion.requestFrame()
+    }
+
+    private func advanceMoves() {
+        guard !scrolling.moves.isEmpty else { return }
+        let now = LoomHostMotion.now(), moves = scrolling.moves
+        scrolling.moves = []
+        var ended: [(LoomViewScrolling.Move, Bool)] = []
+        for var move in moves {
+            guard let scroll = move.scroll, scroll.scrollOffset.y == move.shown else {
+                ended.append((move, false))
+                continue
+            }
+            let elapsed = now - move.start, done = elapsed >= move.duration
+            show(scroll, at: min(max(0, done ? move.to : move.from + (move.to - move.from) * CGFloat(move.progress(elapsed))), scroll.maxScrollOffset))
+            move.shown = scroll.scrollOffset.y
+            if done { ended.append((move, true)) } else { scrolling.moves.append(move) }
+        }
+        if !scrolling.moves.isEmpty { LoomHostMotion.requestFrame() }
+        for (move, finished) in ended { move.completion?(finished) }
+    }
+
+    private func reportScrolling() {
+        guard !scrolling.observers.isEmpty else { return }
+        if scrolling.generation != runtime.scrollTargetGeneration {
+            scrolling.generation = runtime.scrollTargetGeneration
+            var next: [LoomViewScrolling.Watched] = []
+            let known = scrolling.watched
+            func watch(_ element: Element) {
+                guard element.kind == .scroll || element.kind == .hscroll else { return }
+                next.append(known.first { $0.element === element } ?? .init(element: element, offset: element.scrollOffset))
+            }
+            watch(runtime.root)
+            runtime.root.forEachDescendant(watch)
+            scrolling.watched = next
+        }
+        for index in scrolling.watched.indices {
+            guard let element = scrolling.watched[index].element, element.scrollOffset != scrolling.watched[index].offset else { continue }
+            scrolling.watched[index].offset = element.scrollOffset
+            for observer in scrolling.observers where element.kind == .scroll || observer.strips && !element.style.pager { observer.observer(element) }
+        }
+    }
+}
+#endif
