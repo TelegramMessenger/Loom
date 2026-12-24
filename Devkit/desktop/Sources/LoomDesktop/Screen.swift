@@ -7,6 +7,7 @@ import LoomCoreAnimation
 import Loom2D
 import Loom3D
 import LoomAudio
+import LoomSpelling
 import LoomUI
 #endif
 
@@ -77,6 +78,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private(set) var pressedAt = CGPoint.zero
     private(set) var menuPoint = CGPoint.zero
     static var isWindowActive: () -> Bool = loom_host_active
+    #if os(Linux) || os(Windows)
+    static var speller: LoomSpellingChecker?
+    #endif
     var wasActive = false
     private var pressedPoint = CGPoint.zero
     private var drag: Element?
@@ -2260,16 +2264,27 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if edit.selection.count < edit.length { enabled.insert(.selectAll) }
         if e.kind == .codeField { enabled = [.paste] }
         pressStart = p
+        #if os(Linux) || os(Windows)
+        let over = placing && e.kind != .codeField ? character(e, field, under: p) : edit.caret
+        painter.menu = spellingMenu(field, over: over, at: p, enabled: enabled) ?? EditMenu(at: p, enabled: enabled, in: size)
+        #else
         painter.menu = EditMenu(at: p, enabled: enabled, in: size)
+        #endif
         publish()
         loom_host_redraw()
     }
 
     func choose(_ command: EditMenu.Command) {
         let copied = painter.menu?.copied
+        #if os(Linux) || os(Windows)
+        let misspelling = painter.menu?.misspelling
+        #endif
         painter.menu = nil
         loom_host_redraw()
         if let copied { return _ = Self.copyVisible(copied) }
+        #if os(Linux) || os(Windows)
+        if let misspelling, choose(command, for: misspelling) { return }
+        #endif
         switch command {
         case .undo: key("z", modifiers: 0)
         case .redo: key("z", modifiers: 1)
@@ -2278,6 +2293,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case .paste: loom_host_paste()
         case .delete: key("delete", modifiers: 0)
         case .selectAll: key("a", modifiers: 0)
+        case .guess, .noGuesses, .ignoreSpelling, .learnSpelling: break
         }
     }
 
@@ -2658,6 +2674,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let old = painter.field {
             painter.field = nil
             if old.editor.endSession().committed { save(old) }
+            #if os(Linux) || os(Windows)
+            painter.leave(old)
+            #endif
             nameFocusedField(nil)
             if let element = old.element, KeyEntry.holds(element) { report(element, KeyEntry.focus(false), directInput: false) }
             if let element = old.element, let action = element.style.onFocus {
@@ -2807,6 +2826,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let edit = field.edit, selection = NSRange(location: edit.selection.lowerBound, length: edit.selection.count)
         return field.element?.kind == .searchField && !LoomSearchFieldReplacement(text, range: selection, fieldIsEmpty: edit.text.isEmpty).isAccepted
     }
+
+    func replace(_ range: Range<Int>, with text: String, in field: Field) { edited(field) { $0.replace(range, with: text) } }
 
     private func edited(_ field: Field, _ change: (inout LoomTextEdit) -> Void) {
         field.token = nil
@@ -3709,7 +3730,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         unrevealed = next
     }
 
-    private var menuScreen: Screen? { painter.hostMenu != nil || painter.menu != nil ? self : nested.values.lazy.compactMap(\.menuScreen).first }
+    private var menuScreen: Screen? { painter.hostMenu != nil || painter.menu?.isReady == true ? self : nested.values.lazy.compactMap(\.menuScreen).first }
 
     private var openPanel: AnyObject? { top.menuScreen.flatMap { $0.painter.hostMenu ?? $0.painter.menu?.panel } }
 

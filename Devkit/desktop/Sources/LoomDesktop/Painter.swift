@@ -108,6 +108,9 @@ final class Painter {
         }
     }
     var closingMenu: EditMenu?
+    #if os(Linux) || os(Windows)
+    var leftFields: [Field] = []
+    #endif
     weak var leftPress: Element?
     var hoverColored: Element?
     var hoverContent: Element?
@@ -1804,6 +1807,9 @@ final class Painter {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
             if layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
+            #if os(Linux) || os(Windows)
+            spelling(active, e, layout, inner)
+            #endif
             guard let active else { return }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {
