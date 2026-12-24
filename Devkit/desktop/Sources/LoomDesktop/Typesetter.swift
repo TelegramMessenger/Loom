@@ -445,12 +445,12 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let text: LoomClusterText
         let breaker: LoomClusterBreaker
 
-        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper) {
+        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
             self.spans = spans
             text = LoomClusterText(spans.map { span in
                 .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
             }, shaper: shaper)
-            breaker = text.breaker()
+            breaker = text.breaker(growing: earlier?.breaker)
         }
     }
 
@@ -483,6 +483,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private(set) var layouts: [Key: TextLayout] = [:]
     private(set) var splits: [Int: [Split]] = [:]
     private var olderSplits: [Int: [Split]] = [:]
+    private var starts: [Int: Split] = [:]
+    private var olderStarts: [Int: Split] = [:]
     private var splitLength = 0
     static let splitCapacity = 1 << 15
     private var secrets: [String: String] = [:]
@@ -512,6 +514,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         frame += 1
         guard frame % 8 == 0 else { return }
         (olderSplits, splits, splitLength) = (splits, [:], 0)
+        (olderStarts, starts) = (starts, [:])
         let stale = blocks.compactMap { key, block in block.stamp + (block.lines > 24 ? 8 : 128) > frame ? nil : key }
         for key in stale { blocks[key] = nil }
         for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
@@ -557,10 +560,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     fileprivate func split(_ spans: [Span], keeps: Bool = true) -> Split {
         let mark = spans.hashValue
         if let made = splits[mark]?.first(where: { $0.spans == spans }) { return made }
-        let made = olderSplits[mark]?.first { $0.spans == spans } ?? Split(spans, shaper)
+        let start = spans.count > 1 ? spans[0].hashValue : nil
+        let earlier = start.flatMap { starts[$0] ?? olderStarts[$0] }
+        let made = olderSplits[mark]?.first { $0.spans == spans } ?? Split(spans, shaper, growing: earlier)
         guard keeps, splitLength + made.text.length <= Self.splitCapacity else { return made }
         splitLength += made.text.length
         splits[mark, default: []].append(made)
+        if let start { starts[start] = made }
         return made
     }
 
