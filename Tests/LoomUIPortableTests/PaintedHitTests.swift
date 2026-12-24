@@ -46,6 +46,8 @@ final class PaintedHitTests: XCTestCase {
         """)
         let parent = try element("parent")
         Host.notePose(parent, parent.style.offsetX != 0 || parent.style.offsetY != 0)
+        XCTAssertFalse(Host.foregroundHit(tree, CGPoint(x: 40, y: 2)))
+        XCTAssertTrue(Host.foregroundHit(tree, CGPoint(x: 40, y: 23)))
         XCTAssertFalse(Host.foregroundHit(tree, CGPoint(x: 10, y: 10)))
         XCTAssertTrue(Host.foregroundHit(tree, CGPoint(x: 40, y: 15)))
     }
