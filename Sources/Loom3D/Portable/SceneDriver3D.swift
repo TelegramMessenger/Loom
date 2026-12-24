@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 import LoomGame
 import LoomSIMD
+import protocol LoomUI.LoomModelAssetSource
 
 public final class SceneDriver3D {
     public typealias GlyphMask = (_ scalar: Unicode.Scalar, _ weight: Int, _ width: Int, _ height: Int) -> [UInt8]?
@@ -20,6 +21,7 @@ public final class SceneDriver3D {
     private let tick: ((Double) -> Void)?
     private var primary = true
     private var handlers: Set<String> = []
+    private var animationEventParameters: Int?
     private var handle: (String, [Value]) -> Void = { _, _ in }
     private var gravity = F3(0, -9.81, 0)
     private var budget = LoomTickBudget()
@@ -42,17 +44,22 @@ public final class SceneDriver3D {
     public private(set) var drawMs = 0.0
     public private(set) var hoverPaused = false
 
-    public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], tick: ((Double) -> Void)? = nil) {
+    public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil, tick: ((Double) -> Void)? = nil) {
         self.tick = tick
         scene.trust = trust
         scene.portableMaterials = materials
         scene.limits = SceneLimits.forTrust(trust)
+        if let models {
+            scene.allowsPhysics = trust == .app
+            scene.modelResolver = { ModelLibrary.asset(named: $0, from: models, trust: $1) }
+        }
     }
 
-    public convenience init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:],
-                            handlers: Set<String>, handle: @escaping (String, [Value]) -> Void) {
-        self.init(trust: trust, materials: materials, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
+    public convenience init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil,
+                            handlers: Set<String>, animationEventParameters: Int = 1, handle: @escaping (String, [Value]) -> Void) {
+        self.init(trust: trust, materials: materials, models: models, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
         self.handlers = handlers
+        self.animationEventParameters = handlers.contains("animationEvent") ? animationEventParameters : nil
         self.handle = handle
     }
 
@@ -149,6 +156,7 @@ public final class SceneDriver3D {
             size = element.frame.size
             needsDraw = true
         }
+        scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
     }
 
     private func configure(_ value: Value) {
@@ -268,10 +276,12 @@ public final class SceneDriver3D {
         }
         scene.update(dt: Float(step))
         if let physics, physics.staticTweens > 0 { physics.placeStaticTweens() }
-        scene.modelEvents.removeAll(keepingCapacity: true)
         needsUpdate = false
         needsDraw = needsDraw || isLively
-        defer { physicsEvents() }
+        defer {
+            scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
+            physicsEvents()
+        }
         guard primary, ticking, let tick else { return }
         let rate = scene.limits.ticksPerSecond, passed = scene.time - lastTick
         guard rate <= 0 || passed >= 1 / rate * 0.999 else { return }
@@ -316,6 +326,7 @@ public final class SceneDriver3D {
     public func draw(width: Int, height: Int, sprite: (String) -> SceneSprite3D? = { _ in nil }) -> Bool {
         guard size.width >= 1, size.height >= 1 else { return false }
         let start = DispatchTime.now().uptimeNanoseconds
+        defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
         if needsUpdate { scene.update() }
         needsUpdate = false
         updateSprites(sprite)
