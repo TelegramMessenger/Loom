@@ -1271,6 +1271,9 @@ pub fn loom_host_quit() {
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod x11_tests;
+
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
