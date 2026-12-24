@@ -47,10 +47,6 @@ public final class LoomUserPrelude {
         }
     }
 
-    private struct Instance {
-        weak var prelude: LoomUserPrelude?
-    }
-
     private struct Host {
         let resolver: LoomScreenResolver
         let abi: () -> String
@@ -213,25 +209,19 @@ public final class LoomUserPrelude {
     private var storedLaunchIndex: Data?
 
     private static let instancesLock = NSLock()
-    private static var instances: [ObjectIdentifier: Instance] = [:]
+    private static var instances = LoomWeakSet<LoomUserPrelude>()
 
     public init() {
         let key = Data((0..<LoomOverrideSigner.keyLength).map { _ in UInt8.random(in: 0...255) })
         sessionSigner = LoomOverrideSigner { key }
         Self.instancesLock.lock()
-        Self.instances[ObjectIdentifier(self)] = Instance(prelude: self)
-        Self.instancesLock.unlock()
-    }
-
-    deinit {
-        Self.instancesLock.lock()
-        Self.instances[ObjectIdentifier(self)] = nil
+        Self.instances.insert(self)
         Self.instancesLock.unlock()
     }
 
     static func purgeRetained() {
         instancesLock.lock()
-        let all = instances.values.compactMap(\.prelude)
+        let all = instances.live
         instancesLock.unlock()
         for prelude in all { prelude.locked { prelude.dropAllRetained() } }
     }
@@ -737,9 +727,7 @@ public final class LoomUserPrelude {
     }
 
     private func relieveAllocator() {
-        #if !LOOM_PORTABLE
         DispatchQueue.main.async { LoomCaches.relieveAllocatorSoon(after: 1) }
-        #endif
     }
 
     private func warm(_ list: [Screen]?, skin: LoomScreenResolver.Skin?, ids: Set<String>?, prelude: LoomPreludeText, preludeKey: String, generation: Int, host: Host, started: Date) {
@@ -1091,10 +1079,6 @@ public final class LoomUserPrelude {
 }
 
 extension LoomUserPrelude: LoomPreludeLookup {}
-
-#if !canImport(ObjectiveC)
-private func autoreleasepool(invoking body: () -> Void) { body() }
-#endif
 
 extension LoomScreenResolver {
     public var userPrelude: LoomUserPrelude? {
