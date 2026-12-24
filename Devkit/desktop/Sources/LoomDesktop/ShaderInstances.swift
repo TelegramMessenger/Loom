@@ -75,8 +75,10 @@ final class ShaderInstances {
         if let passes = fields["passes"], passes != .null, passes.asList?.isEmpty != true { return [] }
         let name = own ? nil : fields["value"]?.asString
         if let textures = fields["textures"] {
-            guard trusted, let inputs = textures.asList, inputs.count <= 1 else { return [] }
-            if let value = inputs.first {
+            guard trusted, let inputs = textures.asList, inputs.count <= (own ? 2 : 1) else { return [] }
+            if own {
+                if case let .record(input)? = inputs.first { asset = InstanceAsset(input) }
+            } else if let value = inputs.first {
                 guard name != "quad", case let .record(input) = value else { return [] }
                 if name == "atlas", input["glyphs"] != nil {
                     guard input["filter"] ?? "linear" == "linear", input["wrap"] ?? "clamp" == "clamp",

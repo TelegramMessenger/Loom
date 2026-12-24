@@ -102,7 +102,7 @@ final class InstanceRecordTests: XCTestCase {
                 let item = try XCTUnwrap(LoomShaderInstanceSpec(record))
                 raster.draw(try XCTUnwrap(InstanceQuad(item, values: item.values, index: i, grid: texture.grid)))
             }
-            return raster.bgra
+            return InstanceRaster.bgra(raster.color)
         }
         let one: Value = ["x": 0.5, "y": 0.5, "width": 1, "height": 1, "cell": 1], both: Value = ["x": 1, "y": 0.5, "width": 2, "height": 1, "opacity": 0.5]
         XCTAssertEqual(try picture([], [one, both]), [191, 0, 64, 255, 0, 0, 64, 64])
@@ -127,6 +127,18 @@ final class InstanceRecordTests: XCTestCase {
         MetalView("framed", instances: [["x": 8, "y": 8, "width": 16, "height": 16, "cell": 1]], textures: [["asset": "missing", "grid": [2, 1]]]).frame(width: 16, height: 16)
         """
         XCTAssertEqual(try shot(source), try shot(##"Rect().fill("#0000ff").frame(width: 16, height: 16)"##))
+    }
+
+    func testAShaderWithATextureOfAnotherKindReadsItClear() throws {
+        for textures in ["[[\"element\": \"title\", \"wrap\": \"zero\"]]", "[[\"noise\": 7, \"width\": 4, \"height\": 4]]", "[[\"asset\": \"pair\", \"wrap\": \"repeat\"], [\"asset\": \"pair\"]]"] {
+            let source = """
+            shader specks \"\"\"
+            LOOM_INSTANCE(specks) { return inputs.sample0(instance.uv) + half4(0, 0, 1, 1); }
+            \"\"\"
+            MetalView("specks", instances: [["x": 8, "y": 8, "width": 16, "height": 16]], textures: \(textures)).frame(width: 16, height: 16)
+            """
+            XCTAssertEqual(try shot(source), try shot(##"Rect().fill("#0000ff").frame(width: 16, height: 16)"##), textures)
+        }
     }
 
     func testAListWithAPlaceShaderIsNotDrawnAsRecords() throws {
@@ -168,6 +180,40 @@ final class InstanceRecordTests: XCTestCase {
         }
         XCTAssertLessThan(try XCTUnwrap(try picture(fills, elements[2], layers: 1, moving: true)).width, one.width)
         XCTAssertEqual(try XCTUnwrap(try picture(fills, elements[0], layers: 1)).width, one.width)
+    }
+
+    func testManyMovingParticleListsTakeTurnsAndNeverDisappear() throws {
+        let (fills, elements) = try batches(5, """
+        LOOM_INSTANCE(solid) {
+            float sum = 0;
+            for (int i = 0; i < 48; i++) { sum += sin(instance.uv.x * float(i)); }
+            return half4(half3(instance.args.rgb), sum > 1000.0 ? 0 : 1);
+        }
+        """)
+        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day"))
+        func frame(_ turn: Int, lists: Range<Int>) throws -> [Int] {
+            var redrawn: [Int] = []
+            for list in lists {
+                let items = (0 ..< 1000).compactMap { LoomShaderInstanceSpec(["x": .double(Double($0 % 40) * 10 + 5), "y": .double(Double($0 / 40) * 10 + 5), "width": 4, "height": 4, "args": [1, 0, 0]]) }
+                let before = fills.computed
+                let shown = fills.records("solid", targets: items, positions: items.map(\.values), asset: nil, image: nil, for: elements[list], size: CGSize(width: 400, height: 250),
+                                          magnitude: 2, arguments: arguments, time: list < 4 ? Float(turn) : 0, moving: list < 4, turn: turn)
+                XCTAssertTrue(try XCTUnwrap(shown.picture, "list \(list) in frame \(turn)").bgra.contains(255))
+                if fills.computed > before { redrawn.append(list) }
+                XCTAssertEqual(shown.waits, fills.computed == before && list < 4)
+            }
+            fills.finish(turn: turn - 1)
+            return redrawn
+        }
+        XCTAssertEqual(try frame(1, lists: 0 ..< 5), [0, 1, 2, 3, 4])
+        var counts = [Int](repeating: 0, count: 5)
+        for turn in 2 ... 41 { for list in try frame(turn, lists: 0 ..< 5) { counts[list] += 1 } }
+        XCTAssertEqual(counts[4], 0)
+        XCTAssertLessThan(counts[0], 40)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(counts[..<4].max()) - (try XCTUnwrap(counts[..<4].min())), 1)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(counts[..<4].min()), 8)
+        for turn in 42 ... 44 { _ = try frame(turn, lists: 0 ..< 1) }
+        XCTAssertEqual(try frame(45, lists: 0 ..< 1), [0])
     }
 
     func testAShaderTooCostlyForOnePixelIsNotDrawn() throws {

@@ -117,11 +117,12 @@ final class InstanceRaster {
         for (i, v) in arguments.enumerated() { machine.setArgument(i, v) }
     }
 
-    static func pixels(_ quads: [InstanceQuad], width: Int, height: Int, size: CGSize) -> Int {
+    static func pixels(_ quads: [InstanceQuad], width: Int, height: Int, size: CGSize) -> (boxes: Double, covered: Double) {
         let scale = SIMD2(Float(width) / Float(size.width), Float(height) / Float(size.height))
-        return quads.reduce(0) { total, quad in
+        return quads.reduce((0, 0)) { total, quad in
             guard let box = quad.box(width: width, height: height, scale: scale) else { return total }
-            return total + box.x.count * box.y.count
+            let pixels = Double(box.x.count * box.y.count), w = Double(abs(quad.size.x * scale.x)), h = Double(abs(quad.size.y * scale.y))
+            return (total.boxes + pixels, total.covered + min(pixels, w * h + w + h + 1))
         }
     }
 

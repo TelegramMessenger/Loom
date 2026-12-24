@@ -28,6 +28,11 @@ final class PortableFills {
         var bgra: [UInt8] = []
         var rows = 1
         var turn = 0
+        var order = 0
+        var moves = false
+        var cost = 0.0
+        var drawn = 0
+        var mayDraw = true
     }
 
     private let programs: [String: LoomShaderProgram]
@@ -38,9 +43,13 @@ final class PortableFills {
     private var recorded = 0.0
     private(set) var computed = 0
     let shaders: DocumentShaders
-    private static let recordSide = 128.0
-    private static let movingRecordWork = 1e6
-    private static let stillRecordWork = 4e6
+    private var movingLists = 0
+    private var painted = 0
+    private static let recordSide = 512.0
+    private static let leastRecordSide = 96.0
+    private static let recordBudget = 4e6
+    private static let movingBudget = 3e6
+    private static let boxWork = 4.0
     private static let recordWork = 8.0
     private static let pixelWork = 12.0
     private static let texturePixels = 4 * 1_048_576
@@ -140,6 +149,11 @@ final class PortableFills {
         held.turn = turn
         let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, records: e.styleStamp, shader: name, image: image)
         if !moving, held.key == key { return (held.bgra.isEmpty ? nil : (held.bgra, held.bgra.count / 4 / held.rows), false) }
+        let holds = !held.bgra.isEmpty && held.key?.shader == name
+        painted += 1
+        held.order = painted
+        held.moves = moving
+        if moving, holds, !held.mayDraw { return ((held.bgra, held.bgra.count / 4 / held.rows), true) }
         held.key = nil
         let fragment = instances(name) ? machine(name) : nil
         guard fragment != nil || name == "atlas" else { return (nil, false) }
@@ -151,39 +165,53 @@ final class PortableFills {
         }
         guard fragment != nil || texture != nil else { return (nil, false) }
         let keeps = !moving && (asset == nil || texture != nil && image?.stamp != 0)
-        let limit = keeps ? Self.stillRecordWork : max(Self.movingRecordWork - recorded, Self.movingRecordWork / 16)
+        let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
+        let limit = keeps ? Self.recordBudget : holds ? share : min(share, left)
         let weight = Self.pixelWork + (fragment == nil ? 0 : work(name))
         let quads = targets.enumerated().compactMap { InstanceQuad($1, values: positions[$0], index: $0, grid: texture?.grid) }
         func cost() -> Double {
-            Double(width * height) + Double(quads.count) * Self.recordWork + Double(InstanceRaster.pixels(quads, width: width, height: height, size: size)) * weight
+            let pixels = InstanceRaster.pixels(quads, width: width, height: height, size: size)
+            return Double(width * height) + Double(quads.count) * Self.recordWork + pixels.boxes * Self.boxWork + pixels.covered * weight
         }
         var spending = cost()
-        while spending > limit, width > 1 || height > 1 {
-            fit *= min(0.7, (limit / spending).squareRoot())
+        let least = Self.leastRecordSide / max(Double(size.width), Double(size.height))
+        while spending > (fit > least ? limit : Self.recordBudget), width > 1 || height > 1 {
+            let next = fit * min(0.85, (limit / spending).squareRoot())
+            fit = fit > least ? max(least, next) : next
             (width, height) = (side(size.width), side(size.height))
             spending = cost()
         }
         var bgra: [UInt8] = []
-        if spending <= limit {
+        if spending <= Self.recordBudget {
             let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, arguments: arguments.values, time: time)
             quads.forEach(raster.draw)
             bgra = InstanceRaster.bgra(raster.color)
             computed += 1
             if !keeps { recorded += spending }
         }
-        if keeps {
-            held.key = key
-            held.bgra = bgra
-            held.rows = height
-        }
+        held.key = key
+        held.bgra = bgra
+        held.rows = height
+        held.cost = spending
+        held.drawn = turn
+        if !keeps { held.key?.records = nil }
         return (bgra.isEmpty ? nil : (bgra, width), false)
     }
 
     func finish(turn: Int) {
         spent = 0
         recorded = 0
+        painted = 0
         remainingPixels = Self.texturePixels
         textures = textures.filter { $0.value.turn >= turn }
         shown = shown.filter { $0.value.turn >= turn }
+        let moving = shown.values.filter { $0.moves && $0.order > 0 }.sorted { ($0.drawn, $0.order) < ($1.drawn, $1.order) }
+        movingLists = moving.count
+        var planned = 0.0
+        for list in moving {
+            list.mayDraw = planned == 0 || planned + list.cost <= Self.movingBudget
+            if list.mayDraw { planned += list.cost }
+        }
+        for held in shown.values { held.order = 0 }
     }
 }
