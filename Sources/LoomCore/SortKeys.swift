@@ -1,33 +1,21 @@
 enum LoomSortKeys {
     @inline(__always)
-    static func order(of keys: [Value]) -> [Int]? { keys.count < 32 ? nil : quickOrder(keys) }
-
-    private static func quickOrder(_ keys: [Value]) -> [Int]? {
+    static func order(of keys: [Value]) -> [Int]? {
+        guard keys.count >= 32 else { return nil }
         switch keys[0] {
         case .double: return numbers(keys)
-        case .int:
-            if isFraction(keys[keys.count / 2]) || isFraction(keys[keys.count - 1]) { return numbers(keys) }
-            return keys.count < 64 ? nil : plain(keys)
-        case let .string(first):
-            if isForeign(first) { return texts(keys) ?? plain(keys) }
-            guard keys.count >= 64 else { return nil }
-            return isForeign(keys[keys.count / 2]) || isForeign(keys[keys.count - 1]) ? texts(keys) ?? plain(keys) : plain(keys)
+        case let .string(first): return keys.count >= 64 || isForeign(first) ? names(keys) : nil
+        case .int: return keys.count >= 64 ? integers(keys) : nil
         default: return nil
         }
     }
 
-    static func rows(_ rows: [Value], in order: [Int]) -> [Value] {
-        for place in order.indices where order[place] != place { return order.map { rows[$0] } }
-        return order.count == rows.count ? rows : order.map { rows[$0] }
+    private static func integers(_ keys: [Value]) -> [Int]? {
+        isFraction(keys[keys.count / 2]) || isFraction(keys[keys.count - 1]) ? numbers(keys) : nil
     }
 
-    private static func plain(_ keys: [Value]) -> [Int]? {
-        if case .int = keys[0] {
-            for key in keys { guard case .int = key else { return nil } }
-        } else {
-            for key in keys { guard case .string = key else { return nil } }
-        }
-        return keys.indices.sorted { VM.comesBefore(keys[$0], keys[$1]) }
+    private static func names(_ keys: [Value]) -> [Int]? {
+        isForeign(keys[0]) || isForeign(keys[keys.count / 2]) || isForeign(keys[keys.count - 1]) ? texts(keys) : nil
     }
 
     private static func isFraction(_ key: Value) -> Bool {
@@ -40,6 +28,7 @@ enum LoomSortKeys {
         return false
     }
 
+    @inline(__always)
     private static func isForeign(_ text: String) -> Bool { text.utf8.first.map { $0 >= 0x80 } ?? false }
 
     private static func numbers(_ keys: [Value]) -> [Int]? {

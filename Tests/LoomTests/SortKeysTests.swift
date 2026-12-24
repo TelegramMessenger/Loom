@@ -82,8 +82,8 @@ final class SortKeysTests: XCTestCase {
         let long = "Ж" + String(repeating: "name ", count: 200_000)
         let keys = (0 ..< 5_000).map { Value.string($0 % 2 == 0 ? long : "Ж\($0)") }
         let started = Date()
-        XCTAssertEqual(LoomSortKeys.order(of: Array(keys.prefix(40))), today(Array(keys.prefix(40))))
-        XCTAssertEqual(LoomSortKeys.order(of: keys)?.count, 5_000)
+        XCTAssertNil(LoomSortKeys.order(of: Array(keys.prefix(40))))
+        XCTAssertNil(LoomSortKeys.order(of: keys))
         XCTAssertLessThan(Date().timeIntervalSince(started), 20)
     }
 
@@ -108,8 +108,10 @@ final class SortKeysTests: XCTestCase {
         }
     }
 
-    func testMixedKeysAreLeftToTodaysCode() {
-        XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 21 ? .int(3) : .string("name \($0)") }))
+    func testMixedKeysIntegersAndPlainNamesAreLeftToTodaysCode() {
+        XCTAssertNil(LoomSortKeys.order(of: (0 ..< 200).map(Value.int)))
+        XCTAssertNil(LoomSortKeys.order(of: (0 ..< 200).map { .string("name \($0)") }))
+        XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 21 ? .int(3) : .string("Имя \($0)") }))
         XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 20 ? .null : .double(Double($0)) }))
         XCTAssertNil(LoomSortKeys.order(of: (0 ..< 40).map { $0 == 21 ? .double(.nan) : .double(Double($0)) }))
     }

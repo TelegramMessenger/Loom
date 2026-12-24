@@ -1017,7 +1017,7 @@ public enum VM {
             }
         }
         let order = LoomSortKeys.order(of: keys) ?? keys.indices.sorted { precedes(keys[$0], keys[$1], earlier: $0 < $1) }
-        return .list(LoomSortKeys.rows(items, in: order))
+        return .list(order.map { items[$0] })
     }
 
     private enum EachItems {
@@ -1235,15 +1235,6 @@ public enum VM {
         default:
             let order = sortOrder(a, b)
             return order == 0 ? earlier : order < 0
-        }
-    }
-
-    @inline(__always)
-    static func comesBefore(_ a: Value, _ b: Value) -> Bool {
-        switch (a, b) {
-        case let (.int(x), .int(y)): return x < y
-        case let (.string(x), .string(y)): return x < y
-        default: return sortOrder(a, b) < 0
         }
     }
 
@@ -1626,8 +1617,8 @@ public enum VM {
         case .sort:
             guard let l = a0.asList else { return .null }
             guard args.count > 1 else {
-                if let order = LoomSortKeys.order(of: l) { return .list(LoomSortKeys.rows(l, in: order)) }
-                return .list(l.sorted(by: comesBefore))
+                if let order = LoomSortKeys.order(of: l) { return .list(order.map { l[$0] }) }
+                return .list(l.sorted { sortOrder($0, $1) < 0 })
             }
             let site = LoomFieldSite.make(a1.text)
             if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
@@ -1644,8 +1635,8 @@ public enum VM {
                 return .list(l.sorted { sortOrder(field($0, site), field($1, site)) < 0 })
             }
             let keys = l.map { field($0, site) }
-            let order = LoomSortKeys.order(of: keys) ?? l.indices.sorted { comesBefore(keys[$0], keys[$1]) }
-            return .list(LoomSortKeys.rows(l, in: order))
+            let order = LoomSortKeys.order(of: keys) ?? l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }
+            return .list(order.map { l[$0] })
         case .reverse:
             if case let .string(s) = a0 { return string(String(s.reversed())) }
             return .list((a0.asList ?? []).reversed())
