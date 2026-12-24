@@ -86,6 +86,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostLayout: (() -> Void)?
     public var onWindowChange: ((LoomWindowChange) -> Void)?
     public var hostHitTest: ((CGPoint, () -> LoomHostView?) -> LoomHostView?)?
+    public var hostedLayers: LoomHostedLayerFactory? { didSet { rebuildHostedLayers() } }
+    public var hostedLayerFilter: LoomHostedLayerFilter?
+    public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { syncHostedPlayback() } } }
+    var mountedLayers: [LoomMountedLayer] = []
+    weak var documentLayer: SimpleLayer?
     private var slots: LoomNativeSlotRegistry?
     private var mounted: [Element] = []
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -146,6 +151,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func setPlaybackActive(_ active: Bool) {
         guard playbackActive != active else { return }
         playbackActive = active
+        syncHostedPlayback()
         if active {
             runtime.activateSources()
         } else {
@@ -180,6 +186,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         metrics.measures = layoutEngine.measureCount - measured
         committed = true
         mountSlots()
+        mountHostedLayers()
         updating = false
         LoomHostMotion.requestFrame()
         onHostLayout?()
@@ -243,6 +250,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.report(to: self)
         surface.inputCaptureHint = inputCaptureHint
         rebuildSlots()
+        rebuildHostedLayers()
         if playbackActive { runtime.activateSources() }
         if committed { updateNow() }
     }
@@ -299,7 +307,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         var live: [Element] = []
         func visit(_ element: Element) {
             guard !element.style.hidden else { return }
-            if element.kind == .media { live.append(element) }
+            if element.kind == .media, !offersHostedLayer(element) { live.append(element) }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
         }
         visit(runtime.root)
@@ -317,6 +325,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { updateIfPending() }
+        syncHostedLayers()
         onWindowChange?(.attachment(window))
     }
 

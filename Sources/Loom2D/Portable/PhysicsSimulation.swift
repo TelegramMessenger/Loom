@@ -91,7 +91,7 @@ public class LoomPhysicsSimulation {
     static let maxEventsPerFrame = 16
 
     public static func applies(to document: Document) -> Bool {
-        document.nodes.contains { n in n.props.contains { $0.key == .physics || $0.key == .game } }
+        document.uses(.physics, .game)
     }
 
     weak var host: LoomPhysicsHost?
@@ -146,6 +146,9 @@ public class LoomPhysicsSimulation {
     var deformableAlpha: Float = 1
     var grabbedDeformable: (model: P2Deformable, offset: SIMD3<Float>)?
     var deformableSeen = Set<ObjectIdentifier>()
+    var portableParticles: P2Particles?
+    var portableLetterHosts: [ObjectIdentifier: PortableLetterHost] = [:]
+    var portableLetterSets: [PortableLetterSet] = []
     private var shownAlpha: Float = 1
     private var tilemapSeen = Set<ObjectIdentifier>()
     weak var owner: LoomPhysicsSimulation?
@@ -170,18 +173,20 @@ public class LoomPhysicsSimulation {
     }
 
     init(host: LoomPhysicsHost, document: Document, rules: LoomGameRules2D) {
-        func uses(_ key: PropKey) -> Bool { document.nodes.contains { n in n.props.contains { $0.key == key } } }
         self.host = host
         self.rules = rules
         handlers = Set(document.handlers.map { $0.name })
         ticking = handlers.contains("tick")
-        usesJoints = uses(.joint)
-        usesBodies = uses(.body)
-        usesGame = uses(.game)
+        usesJoints = document.uses(.joint)
+        usesBodies = document.uses(.body)
+        usesGame = document.uses(.game)
         world.def.enableSleep = true
     }
 
-    deinit { stopFrames?() }
+    deinit {
+        stopFrames?()
+        endAllPortableLetters()
+    }
 
     func makeSecondary(_ host: LoomPhysicsHost) -> LoomPhysicsSimulation {
         let made = LoomPhysicsSimulation(host: host, document: host.runtime.document, rules: LoomGameRules2D())
@@ -190,8 +195,8 @@ public class LoomPhysicsSimulation {
         return made
     }
 
-    var hasExtras: Bool { deformablesAwake }
-    var extraBodies: Int { deformables.count }
+    var hasExtras: Bool { deformablesAwake || (portableParticles?.count ?? 0) > 0 || !portableLetterSets.isEmpty }
+    var extraBodies: Int { deformables.count + portableLetterBodies }
     func admitRun() -> Bool { true }
     func admitsFrame() -> Bool { true }
     func budgetChanged() {}
@@ -204,14 +209,22 @@ public class LoomPhysicsSimulation {
     func loadAtlas(_ key: String, _ image: String, _ pixels: LoomPixelArt?) { game.arts[key] = pixels }
     @discardableResult func showCamera(_ view: P2CameraView?) -> Bool { true }
     func takesExtraBody(_ e: Element, spec: LoomRecord, parent: CGPoint, at origin: CGPoint, changed: inout Bool) -> Bool {
-        if P2BodyPlan.isLetters(e.style.body) { return true }
+        if P2BodyPlan.isLetters(e.style.body) {
+            if portableEffectsActive {
+                portableLetterHosts[ObjectIdentifier(e)] = PortableLetterHost(element: e, origin: CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY))
+            }
+            return true
+        }
         guard let kind = spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) else { return false }
         if syncDeformable(e, origin: parent, kind: kind, spec: spec) { changed = true }
         deformableSeen.insert(ObjectIdentifier(e))
         return true
     }
     func drawDeformable(_ model: P2Deformable) -> Bool { true }
-    func finishSync() { if cameraView == nil { applyCamera(1) } }
+    func finishSync() {
+        if cameraView == nil { applyCamera(1) }
+        if !portableLetterSets.isEmpty { syncPortableLetters() }
+    }
     func restingFrameChanged() { applyCamera(1) }
     func isPlain(_ e: Element) -> Bool { true }
     func bodyAdded(_ e: Element) {}
@@ -220,13 +233,20 @@ public class LoomPhysicsSimulation {
     func hideBrokenBody(_ e: Element) {}
     func willStart() { deformableTime = 0 }
     func didStop() {}
-    func stopExtras() {}
-    func releaseExtras() { removeDeformables() }
+    func stopExtras() { endAllPortableLetters() }
+    func releaseExtras() {
+        removeDeformables()
+        releasePortableParticles()
+    }
     func detachExtras() { removeDeformables() }
-    func wakeExtras() { wakeDeformables() }
+    func wakeExtras() {
+        wakeDeformables()
+        wakePortableLetters()
+    }
     func advanceExtras(_ elapsed: Double) -> [(String, [Value])] {
         let deformation = stepDeformables(elapsed)
         deformableAlpha = deformation.alpha
+        if let particles = portableParticles, particles.count > 0 { stepPortableParticles(Float(min(elapsed, 0.05))) }
         return deformation.events
     }
     func accountsFrame(_ ms: Double, dt: Double, steps: Int) -> Bool { overBudget(ms, trust: host?.trust ?? .untrusted) }
@@ -242,11 +262,16 @@ public class LoomPhysicsSimulation {
     func dragExtra(to q: CGPoint) { dragDeformable(to: q) }
     func releaseExtra() { releaseDeformable() }
     func knowsExtra(_ id: String) -> Bool {
-        deformables.contains { $0.element?.style.id == id } || game.sprites.contains { $0.element.style.id == id }
+        (portableEffectsActive && portableLetterSet(id) != nil) || deformables.contains { $0.element?.style.id == id } || game.sprites.contains { $0.element.style.id == id }
     }
-    func extraTargets(_ id: String) -> [Int32]? { nil }
+    func extraTargets(_ id: String) -> [Int32]? {
+        guard portableEffectsActive else { return nil }
+        return portableLetterSet(id).map { portableLetterSets[$0].snap == nil ? portableLetterSets[$0].ids : [] }
+    }
     func performExtra(_ name: String, _ args: [Value]) -> Bool {
-        guard performDeformable(name, args) else { return performGame(name, args) }
+        guard performDeformable(name, args) else {
+            return performGame(name, args) || portableEffectsActive && performPortableConfetti(name, args)
+        }
         startIfNeeded()
         return true
     }
@@ -260,6 +285,7 @@ public class LoomPhysicsSimulation {
 
     func beginSync() {
         deformableSeen.removeAll(keepingCapacity: true)
+        if portableEffectsActive { portableLetterHosts.removeAll(keepingCapacity: true) }
         tilemapSeen.removeAll(keepingCapacity: true)
         guard usesGame, let host else { return }
         if owner == nil {
@@ -317,9 +343,10 @@ public class LoomPhysicsSimulation {
         shownAlpha = settling ? 1 : alpha
         applyCamera(alpha)
         showDeformables(alpha: deformableAlpha)
-        let awake = deformables.reduce(0) { $0 + ($1.body.sleeping ? 0 : 1) }
-        guard moved || settling else { return awake }
-        return bodies.reduce(awake) { $0 + ($1.dynamic && world.isAwake($1.id) ? 1 : 0) }
+        var awake = deformables.reduce(0) { $0 + ($1.body.sleeping ? 0 : 1) }
+        if moved || settling { awake = bodies.reduce(awake) { $0 + ($1.dynamic && world.isAwake($1.id) ? 1 : 0) } }
+        if !portableLetterSets.isEmpty { awake += stepPortableLetters(alpha: alpha) }
+        return awake
     }
 
     public func pose(of element: Element) -> LoomBodyPose? {
@@ -777,7 +804,9 @@ public class LoomPhysicsSimulation {
             let stops = !ticking && !game.wantsClock
             if stops { stop() }
             didRest(stopped: stops)
-            if wasAwake, handlers.contains("settle") { host.handlePhysics("settle", []) }
+            if P2Letters.shouldEmitSettle(sleeping: sleeping, wasAwake: wasAwake, hasHandler: handlers.contains("settle")) {
+                host.handlePhysics("settle", [])
+            }
             wasAwake = false
         } else {
             wasAwake = true

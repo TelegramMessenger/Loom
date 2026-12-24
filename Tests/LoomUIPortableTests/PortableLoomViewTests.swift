@@ -126,6 +126,26 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(focused, [true, false])
     }
 
+    func testAnAnchorFollowsItsRegionOnTheScreen() throws {
+        window.origin = CGPoint(x: 1000, y: 500)
+        let button = try XCTUnwrap(view.element(id: "field"))
+        let anchor = InteractionContentAnchor { [view] in view.map { .init(view: $0, rect: $0.rect(of: button)) } }
+        XCTAssertEqual(anchor.resolve()?.screenFrame, CGRect(x: 1010, y: 530, width: 100, height: 20))
+        XCTAssertEqual(anchor.resolve()?.frame(in: view), CGRect(x: 0, y: 20, width: 100, height: 20))
+        XCTAssertEqual(InteractionContentAnchor(view: view).resolve()?.screenFrame.size, CGSize(width: 100, height: 60))
+        view.removeFromSuperview()
+        XCTAssertNil(anchor.resolve())
+        XCTAssertFalse(anchor.isAttached)
+        LoomModalMorphContext.withRegion({ .init(view: self.view, rect: .zero) }) { XCTAssertIdentical(LoomModalMorphContext.currentRegion?()?.view, view) }
+        XCTAssertNil(LoomModalMorphContext.currentRegion)
+    }
+
+    func testANativeSlotIsMadeByItsFactory() {
+        LoomNativeSlots.register("test.slot") { (width: CGFloat) in LoomViewSlot(LoomHostView(frame: CGRect(x: 0, y: 0, width: width, height: 1))) }
+        XCTAssertEqual(LoomNativeSlots.slot("test.slot", CGFloat(7))?.nativeHost.frame.width, 7)
+        XCTAssertNil(LoomNativeSlots.slot("test.slot", "text"))
+    }
+
     func testPlaybackAndTheCaptureHintReachTheSurface() {
         view.inputCaptureHint = "Press Esc"
         XCTAssertEqual(surface.inputCaptureHint, "Press Esc")

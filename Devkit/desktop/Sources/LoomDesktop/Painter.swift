@@ -130,6 +130,8 @@ final class Painter {
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
+    var confetti: ((Element, Canvas) -> Void)?
+    var physicsLetters: ((Element, Typesetter.Placed, Canvas, Area) -> Bool)?
     private(set) var wake: Double?
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
@@ -162,16 +164,16 @@ final class Painter {
     let clock: Clock
     let document: Document
     private let stacks: Bool
-    private let usesBlend: Bool
+    private let blendPaths: [Bool]
+    private var usesBlend: Bool { !blendPaths.isEmpty }
     private let usesMask: Bool
     private let repeats: Bool
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
         self.clock = clock
-        func uses(_ keys: Set<PropKey>) -> Bool { document.nodes.contains { $0.props.contains { keys.contains($0.key) } } }
-        hoverColors = uses([.hoverColor])
-        stateContent = uses([.hoverImage, .pressImage, .hoverTint, .pressTint])
+        hoverColors = document.uses(.hoverColor)
+        stateContent = document.uses(.hoverImage, .pressImage, .hoverTint, .pressTint)
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
         self.images = images
@@ -179,11 +181,11 @@ final class Painter {
         tilts = PointerTilts(document)
         cubes = Cubes(document)
         tabs = TabGroup(document)
-        rowPins = uses([.rowPin]) ? RowPins() : nil
-        stacks = uses([.zIndex])
-        usesBlend = uses([.blend])
-        usesMask = uses([.mask])
-        repeats = uses([.replicate])
+        rowPins = document.uses(.rowPin) ? RowPins() : nil
+        stacks = document.uses(.zIndex)
+        blendPaths = document.uses(.blend) ? document.memoized("blendPaths") { document.paths(to: document.nodes.map { $0.prop(.blend) != nil }) } : []
+        usesMask = document.uses(.mask)
+        repeats = document.uses(.replicate)
         headers = LoomHeaderPins(document)
         transitions = Transitions(document)
         portableFills = PortableFills(document)
@@ -373,7 +375,7 @@ final class Painter {
         isCalm = false
         defer { isCalm = wasCalm }
         if let card = swap.card(at: time) {
-            canvas.clipping(bounds, radii) { face in
+            canvas.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { face in
                 if card.showsOld { drawOld(children, of: e, face, visible) } else { drawChildren(e, face, visible) }
                 face.fill(bounds, radii, Ink(0, Double(0x3a) / 255, Double(0x80) / 255, card.shade))
             }
@@ -424,6 +426,7 @@ final class Painter {
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
         let canvas = viewed(e, canvas)
         chains(in: e, canvas)
+        defer { confetti?(e, canvas) }
         if isCalm, !usesBlend, showsPlainly(e) {
             for child in e.children {
                 let look = look(child)
@@ -616,14 +619,15 @@ final class Painter {
             if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
             rewind(seen, scrolled)
         }
-        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty {
+        let fadesView = c.alpha < canvas.alpha * 0.999
+        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
             let mixed = c.mixed(e, blend) { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
             if mixed { return }
             rewind(seen, scrolled)
         }
-        if c.alpha < canvas.alpha * 0.999, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
+        if fadesView, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.hasStateColor || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
             let faded = c.faded { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
@@ -795,12 +799,12 @@ final class Painter {
                         }
                     }
                     if look.clips {
-                        c.clipping(bounds, radii) { bent($0) }
+                        c.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { bent($0) }
                     } else {
                         bent(c)
                     }
                 } else if look.clips {
-                    c.clipping(bounds, radii) { descend($0, area) }
+                    c.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { descend($0, area) }
                 } else {
                     descend(c, visible)
                 }
@@ -1123,6 +1127,12 @@ final class Painter {
         return intervals
     }
 
+    private static func mixesFill(_ gradient: Value) -> Bool {
+        guard let fields = gradient.fields else { return true }
+        let type = fields["type"]?.asString
+        return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
+    }
+
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Moving? = nil) -> Gradient? {
         guard case let .record(g) = value, case let .list(items)? = g["colors"], !items.isEmpty else { return nil }
         var inks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
@@ -1337,6 +1347,7 @@ final class Painter {
             }
         }
         if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
+        if physicsLetters?(e, placed, c, visible) == true { return }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {
@@ -1424,6 +1435,7 @@ final class Painter {
         block.forEachImageRect(placed.content.marks, origin: { line in
             CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
         }) { name, rect, mark in
+            if mark.isEmoji { return picture(name, c.forInlineImage(mark), rect.offsetBy(dx: x, dy: y)) }
             let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
             picture(name, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
         }
