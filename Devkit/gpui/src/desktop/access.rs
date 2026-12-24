@@ -7,7 +7,7 @@ use gpui::{
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 const DISABLED: u32 = 1;
@@ -262,11 +262,17 @@ impl Tree {
             .max(self.ids.capacity() * size_of::<NodeId>())
     }
 
+    fn set_active(&mut self, active: bool) {
+        let was = self.active;
+        self.active = active;
+        record_active(was, active);
+    }
+
     fn begin_frame(&mut self, active: bool, scale: f64) {
         if self.frame_open {
             self.finish_frame();
         }
-        self.active = active;
+        self.set_active(active);
         self.scale = scale;
         self.current.clear();
         if !active {
@@ -311,6 +317,12 @@ impl Tree {
     }
 }
 
+impl Drop for Tree {
+    fn drop(&mut self) {
+        self.set_active(false);
+    }
+}
+
 thread_local! {
     static PERFORM: Cell<Option<Perform>> = const { Cell::new(None) };
     static TREE: RefCell<Tree> = RefCell::default();
@@ -323,30 +335,39 @@ pub fn swap(kept: &mut Kept) {
     TREE.with_borrow_mut(|tree| std::mem::swap(tree, &mut kept.0));
 }
 
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+static ACTIVE_WINDOWS: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(target_os = "windows")]
 pub fn is_active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    ACTIVE_WINDOWS.load(Ordering::Relaxed) > 0
 }
 
-fn set_active(active: bool) {
-    if ACTIVE.swap(active, Ordering::Relaxed) != active {
-        #[cfg(target_os = "windows")]
-        super::assistive::notify_access_changed();
+fn record_active(was_active: bool, is_active: bool) {
+    match (was_active, is_active) {
+        (false, true) => {
+            if ACTIVE_WINDOWS.fetch_add(1, Ordering::Relaxed) == 0 {
+                #[cfg(target_os = "windows")]
+                super::assistive::notify_access_changed();
+            }
+        }
+        (true, false) => {
+            if ACTIVE_WINDOWS.fetch_sub(1, Ordering::Relaxed) == 1 {
+                #[cfg(target_os = "windows")]
+                super::assistive::notify_access_changed();
+            }
+        }
+        _ => {}
     }
 }
 
 #[cfg(all(test, target_os = "windows"))]
 pub(super) fn set_active_for_test(active: bool) {
-    set_active(active);
+    TREE.with_borrow_mut(|tree| tree.set_active(active));
 }
 
 pub fn begin(window: &Window, now: f64) {
     let active = window.is_a11y_active();
     let scale = f64::from(window.scale_factor());
     TREE.with_borrow_mut(|tree| tree.begin(active, scale, now));
-    set_active(active);
 }
 
 pub fn next_update(now: f64) -> Option<f64> {
@@ -355,7 +376,6 @@ pub fn next_update(now: f64) -> Option<f64> {
 
 pub fn reset() {
     TREE.with_borrow_mut(|tree| *tree = Tree::default());
-    set_active(false);
 }
 
 pub fn changed() -> bool {
@@ -767,11 +787,11 @@ mod tests {
         TREE.with_borrow_mut(|tree| {
             tree.current = baseline("ab", "", Some("Pin"), None, PRESS);
             tree.shown = baseline("a", "b", Some("Pin"), None, PRESS);
-            tree.active = true;
+            tree.set_active(true);
             tree.frame_open = false;
         });
         assert!(changed());
-        TREE.with_borrow_mut(|tree| tree.active = false);
+        TREE.with_borrow_mut(|tree| tree.set_active(false));
         assert!(!changed());
         reset();
     }
@@ -883,6 +903,7 @@ mod tests {
 
     #[test]
     fn frames_in_a_row_describe_the_screen_at_a_steady_pace() {
+        let _guard = crate::desktop::media::tests::exclusive();
         let mut tree = Tree::default();
         let mut described = vec![];
         for frame in 0..=25 {
