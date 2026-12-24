@@ -2,6 +2,7 @@ mod below;
 mod flat;
 mod lens;
 mod panel;
+mod still;
 mod stretch;
 
 pub(super) use below::{mix_below, paint_below};
@@ -38,6 +39,7 @@ const BLURRED: usize = 2;
 const MAX_SIDE: f32 = 1024.;
 const MIN_SIGMA: f32 = 0.25;
 const MAX_PARTS: usize = 4096;
+const SHADOW_AREA: usize = 1 << 20;
 const MAX_TURNED_SIDE: f32 = 4096.;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
 const BOUNDLESS: f32 = 65_536.;
@@ -89,7 +91,17 @@ struct Source {
     used: bool,
 }
 
-type Sources = HashMap<(usize, u32), Source>;
+struct Haze {
+    map: Pixmap,
+    used: bool,
+}
+
+#[derive(Default)]
+struct Sources {
+    pictures: HashMap<(usize, u32), Source>,
+    shadows: HashMap<[u32; 9], Haze>,
+    shadow_pixels: usize,
+}
 
 struct Glyph {
     place: Bounds<DevicePixels>,
@@ -104,6 +116,8 @@ struct Canvas {
     resolution: f32,
     sigma: f32,
     used: bool,
+    marks: Vec<still::Mark>,
+    is_patched: bool,
 }
 
 #[derive(Default)]
@@ -178,11 +192,6 @@ impl Layers {
         self.mixed = self.mixed.filter(|item| *item < start);
     }
 
-    fn moves(&self, key: &[u32], sigma: f32) -> bool {
-        let known = self.canvases.get(&key[BLURRED..]);
-        known.is_some_and(|known| (known.sigma == sigma) == known.used) && !self.held.contains_key(key)
-    }
-
     pub(super) fn begin(&mut self) {
         self.open.clear();
         self.lenses.begin();
@@ -209,7 +218,7 @@ impl Layers {
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
-        self.sources.retain(|_, source| std::mem::take(&mut source.used));
+        self.sources.sweep();
         self.glyphs.retain(|_, glyph| std::mem::take(&mut glyph.used));
     }
 }
@@ -319,7 +328,9 @@ struct Group {
     fit_pixels: bool,
     lacks_steps: bool,
     is_partial: bool,
+    start: Option<[i32; 2]>,
     parts: Vec<(Bounds<Pixels>, Part)>,
+    areas: Vec<Bounds<Pixels>>,
     bounds: Bounds<Pixels>,
 }
 
@@ -337,7 +348,7 @@ impl Group {
     }
 
     fn collect(area: &Bounds<Pixels>, items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn], partial: bool) -> Option<Self> {
-        let mut group = Self { fit_pixels: false, lacks_steps: false, is_partial: false, parts: Vec::new(), bounds: Bounds::default() };
+        let mut group = Self { fit_pixels: false, lacks_steps: false, is_partial: false, start: None, parts: Vec::new(), areas: Vec::new(), bounds: Bounds::default() };
         let mut cursor: Option<usize> = None;
         for (index, item) in items.iter().enumerate() {
             let is_seen = item.clip.intersects(area) && layer::drawn(item).is_none_or(|drawn| drawn.intersects(area));
@@ -412,7 +423,10 @@ impl Group {
                 Shape::Blend(blend, bounds, radii, fill) => group.add(item.clip, *bounds, Part::Blend(*blend, *bounds, *radii, Ink::new(*fill, stops))),
                 Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Pattern(_) | Shape::Backdrop(_) if partial => group.is_partial = true,
                 Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
-                Shape::Group(layer, bounds) => group.parts.push((item.clip, Part::Layer(*layer, *bounds))),
+                Shape::Group(layer, bounds) => {
+                    group.parts.push((item.clip, Part::Layer(*layer, *bounds)));
+                    group.areas.push(*bounds);
+                }
             }
             if group.parts.len() > MAX_PARTS {
                 return None;
@@ -428,6 +442,7 @@ impl Group {
         }
         self.bounds = if self.bounds.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
+        self.areas.push(seen);
     }
 
     fn mixes(&self) -> bool {
@@ -464,6 +479,10 @@ impl Group {
     }
 
     fn write_key(&self, key: &mut Vec<u32>, resolution: f32, sigma: f32, drawn: &[Drawn]) {
+        self.write_parts(key, resolution, sigma, drawn, |_| {});
+    }
+
+    fn write_parts(&self, key: &mut Vec<u32>, resolution: f32, sigma: f32, drawn: &[Drawn], mut ends: impl FnMut(usize)) {
         key.clear();
         let grid = |v: f32| if sigma == 0. { v.to_bits() } else { grid(v) };
         let [left, top, right, bottom] = edges(&self.bounds);
@@ -553,6 +572,7 @@ impl Group {
                     key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color))]);
                 }
             }
+            ends(key.len());
         }
     }
 
@@ -572,10 +592,15 @@ impl Group {
         let [left, top, right, bottom] = edges(&self.bounds);
         let mut map = Pixmap::new(size[0], size[1])?;
         let [sx, sy] = if self.fit_pixels { [size[0] as f32 / (right - left), size[1] as f32 / (bottom - top)] } else { [resolution; 2] };
-        let view = Transform::from_row(sx, 0., 0., sy, -left * sx, -top * sy);
+        let [x, y] = self.start.unwrap_or_default();
+        let view = Transform::from_row(sx, 0., 0., sy, -left * sx - x as f32, -top * sy - y as f32);
+        let near = self.start.map(|_| rect(left + (x - 1) as f32 / sx, top + (y - 1) as f32 / sy, (size[0] + 2) as f32 / sx, (size[1] + 2) as f32 / sy));
         let mut mask: Option<(Bounds<Pixels>, Mask)> = None;
         let mut kept: Vec<Pixmap> = Vec::new();
-        for (clip, part) in &self.parts {
+        for ((clip, part), area) in self.parts.iter().zip(&self.areas) {
+            if near.is_some_and(|near| !near.intersects(area)) && !matches!(part, Part::Layer(..)) {
+                continue;
+            }
             let whole = self.bounds.intersect(clip) == self.bounds;
             if !whole && mask.as_ref().is_none_or(|(known, _)| known != clip) {
                 let [l, t, r, b] = edges(&clip.intersect(&self.bounds));
@@ -617,15 +642,18 @@ impl Group {
                 }
                 Part::Shadow(bounds, radii, sigma, color) => {
                     let area = edges(bounds);
-                    let Some((map_of_shadow, place)) = shadow(area, sides(radii), *sigma, *color, resolution) else {
+                    let reach = blur::REACH * sigma;
+                    let place = [area[0] - reach, area[1] - reach, area[2] + reach, area[3] + reach];
+                    let is_stamped = sources.shadow([area[2] - area[0], area[3] - area[1]], sides(radii), *sigma, *color, resolution, |map_of_shadow| {
+                        stamp(&mut map, map_of_shadow, place, place, [0.; 4], 1., view, mask);
+                    });
+                    if !is_stamped {
                         let mut path = PathBuilder::new();
                         rounded(&mut path, area, sides(radii));
                         if let (Some(path), Some(paint)) = (path.finish(), Ink::Solid(*color).paint(bounds)) {
                             map.fill_path(&path, &paint, FillRule::Winding, view, mask);
                         }
-                        continue;
-                    };
-                    stamp(&mut map, &map_of_shadow, place, place, [0.; 4], 1., view, mask);
+                    }
                 }
                 Part::Picture(bounds, image, radii, opacity, data) => {
                     let side = f32::from(image.size.width.max(image.size.height)) * resolution;
@@ -679,8 +707,8 @@ impl Group {
                     let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let is_emoji = params.is_emoji;
                     let Glyph { place, pixels, .. } = glyph(glyphs, params, *color)?;
-                    let x = ((origin[0] - left) * resolution).round() as i32 + place.origin.x.0;
-                    let y = ((origin[1] - top) * resolution).round() as i32 + place.origin.y.0;
+                    let x = ((origin[0] - left) * resolution).round() as i32 + place.origin.x.0 - x;
+                    let y = ((origin[1] - top) * resolution).round() as i32 + place.origin.y.0 - y;
                     if is_emoji {
                         overlay(&mut map, [x, y], place.size.width.0, pixels, channels(*color)[3], mask);
                     } else {
@@ -718,7 +746,7 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
 
 fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> Option<&'a Pixmap> {
     let key = (data.id.0, most);
-    if !sources.contains_key(&key) {
+    if !sources.pictures.contains_key(&key) {
         let size = data.size(0);
         let size = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
         let (width, height, mut small) = blur::reduce_to(most, data.as_bytes(0)?.as_chunks::<4>().0, size, data.is_premultiplied(0));
@@ -727,9 +755,9 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
             *pixel = (r.min(a) | g.min(a) << 8 | b.min(a) << 16 | a << 24).to_le_bytes();
         }
         let map = Pixmap::from_vec(small, IntSize::from_wh(width, height)?)?;
-        sources.insert(key, Source { map, used: true });
+        sources.pictures.insert(key, Source { map, used: true });
     }
-    let source = sources.get_mut(&key)?;
+    let source = sources.pictures.get_mut(&key)?;
     source.used = true;
     Some(&source.map)
 }
@@ -779,8 +807,34 @@ fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32;
     map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, Transform::identity(), mask);
 }
 
-fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<(Pixmap, [f32; 4])> {
-    let size = [r - l, b - t];
+impl Sources {
+    fn sweep(&mut self) {
+        self.pictures.retain(|_, source| std::mem::take(&mut source.used));
+        self.shadows.retain(|_, haze| std::mem::take(&mut haze.used));
+        self.shadow_pixels = self.shadows.values().map(|haze| haze.map.pixels().len()).sum();
+    }
+
+    fn shadow(&mut self, size: [f32; 2], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32, stamp: impl FnOnce(&Pixmap)) -> bool {
+        let [w, h] = size.map(f32::to_bits);
+        let [tl, tr, br, bl] = radii.map(f32::to_bits);
+        let key = [w, h, tl, tr, br, bl, sigma.to_bits(), u32::from(Rgba::from(color)), resolution.to_bits()];
+        if let Some(haze) = self.shadows.get_mut(&key) {
+            haze.used = true;
+            stamp(&haze.map);
+            return true;
+        }
+        let Some(map) = shadow(size, radii, sigma, color, resolution) else { return false };
+        stamp(&map);
+        let pixels = self.shadow_pixels + map.pixels().len();
+        if pixels <= SHADOW_AREA {
+            self.shadow_pixels = pixels;
+            self.shadows.insert(key, Haze { map, used: true });
+        }
+        true
+    }
+}
+
+fn shadow(size: [f32; 2], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<Pixmap> {
     let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
     let resolution = resolution.min(CELLS_PER_SIGMA / sigma).min(MAX_SIDE / size[0].max(size[1]));
     let mut map = Pixmap::new((size[0] * resolution).ceil().max(1.) as u32, (size[1] * resolution).ceil().max(1.) as u32)?;
@@ -789,10 +843,14 @@ fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, reso
     let paint = Paint { shader: Shader::SolidColor(skia(color)), anti_alias: true, ..Paint::default() };
     let view = Transform::from_scale(map.width() as f32 / size[0], map.height() as f32 / size[1]);
     map.fill_path(&path.finish()?, &paint, FillRule::Winding, view, None);
-    let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
-    let reach = blur::REACH * sigma;
-    let map = Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)?;
-    Some((map, [l - reach, t - reach, r + reach, b + reach]))
+    let (source, extent) = (map.data().as_chunks::<4>().0, (map.width(), map.height()));
+    let soft = if channels(color)[..3] == [0.; 3] {
+        let soft = blur_last::<1>(source, extent, true, shape)?;
+        blur::Blurred { pixels: soft.pixels.iter().flat_map(|alpha| [0, 0, 0, *alpha]).collect(), ..soft }
+    } else {
+        blur(source, extent, true, shape)?
+    };
+    Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)
 }
 
 fn cover(map: &mut Pixmap, place: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
@@ -846,8 +904,7 @@ pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
 
-fn soften(map: &Pixmap, size: [f32; 2], sigma: f32, cells: f32) -> Option<Arc<RenderImage>> {
-    let shape = blur::Shape { cells, ..blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)? };
+fn soften(map: &Pixmap, shape: blur::Shape) -> Option<Arc<RenderImage>> {
     let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
     bitmap(soft.width, soft.height, soft.pixels)
 }
@@ -1105,7 +1162,7 @@ impl FillChain<'_> {
 
 enum Effect<'a> {
     Fill(FillChain<'a>),
-    Blur(f32),
+    Blur(f32, Option<still::Still>),
     Bend(Bend<'a>),
     Reveal(Reveal),
     Shade(Shade<'a>, Bounds<Pixels>, Bounds<Pixels>),
@@ -1146,13 +1203,23 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     }
     let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
     let most = s.scale.max(1.).min(MAX_SIDE / size[0].max(size[1]));
+    let (mut frame, mut offset, mut cells) = (size, [0.; 2], CELLS_PER_SIGMA);
     let (mut resolution, sigma, place) = match &mut effect {
-        Effect::Blur(sigma) => {
+        Effect::Blur(sigma, still) => {
             let sigma = *sigma;
-            if blur::Shape::new(size, [0., 0., size[0], size[1]], sigma).is_none() {
+            let clip = still.and_then(|still| Some(still.seen(s.clips.last()?)));
+            let seen = clip.map_or(group.bounds, |clip| group.bounds.intersect(&clip));
+            if seen.is_empty() {
+                s.frame.items.truncate(start);
+                s.layers.forget(start);
+                return true;
+            }
+            frame = [seen.size.width, seen.size.height].map(f32::from);
+            offset = [group.bounds.left() - seen.left(), group.bounds.top() - seen.top()].map(f32::from);
+            if blur::Shape::new(frame, [offset[0], offset[1], size[0], size[1]], sigma).is_none() {
                 return false;
             }
-            ((CELLS_PER_SIGMA / sigma).min(most), sigma, group.bounds.dilate(px(blur::REACH * sigma)))
+            ((CELLS_PER_SIGMA / sigma).min(most), sigma, seen.dilate(px(blur::REACH * sigma)))
         }
         Effect::Reveal(reveal) => {
             let [w, h] = size.map(|v| (v * s.scale).ceil());
@@ -1199,18 +1266,22 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
             (resolution, 0., *region)
         }
     };
-    let mut key = std::mem::take(&mut s.layers.scratch_key);
-    group.write_key(&mut key, resolution, sigma, &s.layers.drawn);
-    let (mut content, mut cells) = (None, CELLS_PER_SIGMA);
+    let (mut key, mut ends) = (std::mem::take(&mut s.layers.scratch_key), Vec::new());
+    group.write_parts(&mut key, resolution, sigma, &s.layers.drawn, |end| ends.push(end));
+    let (mut content, mut marks, mut patch, mut is_draft) = (None, Vec::new(), None, false);
     match &effect {
-        Effect::Blur(_) => {
+        Effect::Blur(_, still) => {
             content = Some(BLURRED..key.len());
-            if !s.is_single && s.layers.moves(&key, sigma) {
-                cells = MOVING_CELLS_PER_SIGMA;
-                resolution = stepped(cells / sigma).min(most);
+            marks = still::Mark::all(&group, &ends);
+            let draft = if s.is_single { None } else { s.layers.draft(&key, &marks, sigma, [resolution, most], still.is_some()) };
+            if let Some(draft) = draft {
+                (resolution, cells, patch, is_draft) = (draft.resolution, draft.cells, draft.patch, true);
                 key[0] = (-resolution).to_bits();
-                s.layers.is_moving = true;
+                s.layers.is_moving |= still.is_none();
                 s.replay.lose();
+            }
+            if still.is_some() {
+                key.extend(edges(&(place - group.bounds.origin)).map(f32::to_bits));
             }
         }
         Effect::Fill(fill) => {
@@ -1233,7 +1304,7 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     }
     let data = match s.layers.held.get_mut(key.as_slice()) {
         Some(held) => {
-            if (matches!(&effect, Effect::Fill(_)) || matches!(&effect, Effect::Shade(shade, ..) if shade.moves_in_steps()))
+            if (is_draft || matches!(&effect, Effect::Fill(_)) || matches!(&effect, Effect::Shade(shade, ..) if shade.moves_in_steps()))
                 && let Some(content) = content.clone()
                 && let Some(canvas) = s.layers.canvases.get_mut(&key[content])
             {
@@ -1243,21 +1314,34 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
             held.image.clone()
         }
         None => {
-            let known = content.clone().and_then(|content| s.layers.canvases.remove(&key[content])).filter(|canvas| canvas.resolution == resolution).map(|canvas| canvas.map);
+            let known = content.clone().and_then(|content| s.layers.canvases.remove(&key[content]));
+            let known = known.filter(|canvas| if is_draft { canvas.resolution >= resolution } else { canvas.resolution == resolution && !canvas.is_patched });
+            let known = known.or_else(|| {
+                let still::Patch { known, cells } = patch?;
+                let mut canvas = s.layers.canvases.remove(&known)?;
+                group.patch(&mut canvas, &cells, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs)?;
+                Some(Canvas { is_patched: true, ..canvas })
+            });
+            let known = known.and_then(|canvas| canvas.shrunk(resolution));
+            let is_patched = known.as_ref().is_some_and(|canvas| canvas.is_patched);
             let detailed = matches!(effect, Effect::Shade(..) | Effect::Fill(_));
-            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, detailed)) else {
+            let Some(map) = known.map(|canvas| canvas.map).or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, detailed)) else {
                 s.layers.put_scratch_key(key);
                 return false;
             };
             let (image, map) = match &effect {
                 Effect::Fill(fill) => (fill.draw(&map), Some(map)),
-                Effect::Blur(sigma) => (soften(&map, size, *sigma, cells), Some(map)),
+                Effect::Blur(sigma, _) => {
+                    let [w, h] = if is_draft { [map.width(), map.height()].map(|side| side as f32 / resolution) } else { size };
+                    let shape = blur::Shape::new(frame, [offset[0], offset[1], w, h], *sigma).map(|shape| blur::Shape { cells, ..shape });
+                    (shape.and_then(|shape| soften(&map, shape)), Some(map))
+                }
                 Effect::Bend(bend) => (bend.draw(&map, resolution), Some(map)),
                 Effect::Reveal(reveal) => (reveal.draw(map, resolution), None),
                 Effect::Shade(shade, view, region) => (paint_shade(shade, view, region, &map), Some(map)),
             };
             if let (Some(content), Some(map)) = (content, map) {
-                s.layers.canvases.insert(key[content].to_vec(), Canvas { map, resolution, sigma, used: true });
+                s.layers.canvases.insert(key[content].to_vec(), Canvas { map, resolution, sigma, used: true, marks, is_patched });
             }
             let Some(image) = image else {
                 s.layers.put_scratch_key(key);
@@ -1272,9 +1356,10 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     s.layers.forget(start);
     let draw = match effect {
         Effect::Fill(fill) => media::Draw { bounds: place, image: fill.view, radii: fill.corners, opacity: fill.opacity, data },
+        Effect::Blur(_, Some(still)) => media::Draw { opacity: still.opacity, ..media::Draw::whole(still.place(&place), data) },
         _ => media::Draw::whole(place, data),
     };
-    s.push(Some(place), Shape::Image(draw));
+    s.push(Some(draw.bounds), Shape::Image(draw));
     true
 }
 
@@ -1529,7 +1614,7 @@ pub fn loom_blur_end(sigma: f32) -> bool {
         let Some(Capture { start, outer: None }) = s.layers.open.last() else { return (false, false) };
         let start = *start;
         s.layers.open.pop();
-        let painted = sigma > 0. && sigma.is_finite() && paint_layer(s, start, Effect::Blur(sigma));
+        let painted = sigma > 0. && sigma.is_finite() && paint_layer(s, start, Effect::Blur(sigma, None));
         if !painted {
             unmix(s, start);
         }
@@ -2209,7 +2294,7 @@ mod tests {
     fn a_picture_is_cropped_blurred_and_replaced_with_its_next_frame() {
         let _guard = exclusive();
         reset();
-        let sources = || STAGE.with_borrow(|s| s.layers.sources.len());
+        let sources = || STAGE.with_borrow(|s| s.layers.sources.pictures.len());
         let frame = |data: &Arc<RenderImage>| {
             start();
             loom_blur_begin();
@@ -2264,7 +2349,7 @@ mod tests {
         let bgra: Vec<_> = (0..=255).flat_map(|a| (0..=255).map(move |c: u8| [c, 255 - c, c / 2, a])).collect();
         let image = BgraImage::keep_premultiplied(256, 256, bgra.as_flattened().to_vec()).unwrap();
         let data = Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]));
-        let mut sources = Sources::new();
+        let mut sources = Sources::default();
         let map = source(&mut sources, &data, blur::SOURCE_SIDE).unwrap();
         for ([b, g, r, a], shown) in bgra.into_iter().zip(map.data().as_chunks::<4>().0) {
             assert_eq!(*shown, [r.min(a), g.min(a), b.min(a), a]);
@@ -2344,7 +2429,7 @@ mod tests {
         sweep();
         start();
         sweep();
-        STAGE.with_borrow(|s| assert!(s.layers.turned.is_empty() && s.layers.sources.is_empty()));
+        STAGE.with_borrow(|s| assert!(s.layers.turned.is_empty() && s.layers.sources.pictures.is_empty()));
         reset();
     }
 
@@ -2468,7 +2553,7 @@ mod tests {
         assert!(loom_turn_begin());
         super::super::image(media::Draw::whole(rect(0., 0., 1600., 1000.), Arc::clone(&fine)));
         assert!(quarter(1200., 0.));
-        assert_eq!(STAGE.with_borrow(|s| s.layers.sources.values().map(|source| source.map.width()).collect::<Vec<_>>()), [1600]);
+        assert_eq!(STAGE.with_borrow(|s| s.layers.sources.pictures.values().map(|source| source.map.width()).collect::<Vec<_>>()), [1600]);
         begin(rect(0., 0., 400., 400.), 1.);
         assert!(loom_turn_begin());
         assert!(loom_turn_begin());
@@ -3014,7 +3099,7 @@ mod tests {
                 cover(&mut plain, at, place.size.width.0, &coverage, channels(*color), None);
             }
             let known = glyphs.len();
-            let drawn = group.draw(resolution, &[], &mut Sources::new(), &mut glyphs, false).unwrap();
+            let drawn = group.draw(resolution, &[], &mut Sources::default(), &mut glyphs, false).unwrap();
             assert!(drawn == plain, "{resolution}");
             assert!((glyphs.len() - known) * 3 < group.parts.len(), "{} {known} {}", glyphs.len(), group.parts.len());
         });

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod colors;
 mod frames;
 mod gif;
 mod process;
@@ -11,6 +12,7 @@ mod video;
 pub use sound::{SOUND_RATE, decode_sound};
 pub use stickers::{STICKER_REST, loom_media_rest};
 
+use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
@@ -36,8 +38,13 @@ const MAX_FRAMES: usize = 600;
 const SECOND: u64 = 1_000_000;
 const MAX_DURATION: u64 = 300 * SECOND;
 
-fn read_bounded(mut input: impl Read, limit: usize) -> Option<Vec<u8>> {
+fn read_bounded(input: impl Read, limit: usize) -> Option<Vec<u8>> {
+    read_bounded_with_hint(input, limit, 0)
+}
+
+fn read_bounded_with_hint(mut input: impl Read, limit: usize, hint: usize) -> Option<Vec<u8>> {
     let mut data = Vec::new();
+    data.try_reserve_exact(hint.min(limit)).ok()?;
     input
         .by_ref()
         .take(limit as u64)
@@ -180,12 +187,16 @@ impl Media {
         })
     }
 
-    fn blended(decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+    fn blended(mut decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+        let colors = Colors::of::<4>(&mut decoder);
         let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
         image.apply_orientation(orientation);
         let pixels = image.into_rgba8();
         let size = Size::new(pixels.width(), pixels.height())?;
         let mut pixels = pixels.into_raw();
+        if let Some(colors) = colors {
+            colors.apply::<4>(&mut pixels);
+        }
         premultiply(&mut pixels);
         Self::still(size, pixels)
     }
@@ -357,7 +368,8 @@ pub fn loom_media_open_path(utf8: slice::Ref<'_, u8>) -> u64 {
         if !meta.is_file() || meta.len() > MAX_INPUT as u64 {
             return None;
         }
-        Media::open(&read_bounded(file, MAX_INPUT)?)
+        let data = read_bounded_with_hint(file, MAX_INPUT, meta.len() as usize)?;
+        Media::open(&data)
     })
 }
 

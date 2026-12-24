@@ -84,6 +84,13 @@ public final class LoomNativeSlotRegistry {
         if let slot = slots.removeValue(forKey: ObjectIdentifier(element)) { detach(slot) }
     }
 
+    public func release(_ element: Element) -> LoomHost? {
+        guard let slot = slots.removeValue(forKey: ObjectIdentifier(element)), let host = slot.host else { return nil }
+        slot.host = nil
+        owners.removeValue(forKey: ObjectIdentifier(host))
+        return host
+    }
+
     private func detach(_ slot: Slot) {
         guard let host = slot.host else { return }
         slot.host = nil
