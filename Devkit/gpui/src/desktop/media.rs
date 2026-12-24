@@ -2,7 +2,7 @@ use super::{panes, stage::{self, corners, rect}};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
-use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_refusal, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -141,13 +141,22 @@ enum OpenInput {
 
 impl OpenInput {
     fn open(self) -> Option<u64> {
-        match self {
-            Self::Path(path) => Some(loom_media_open_path(path.as_bytes().into())),
+        let (name, handle) = match self {
+            Self::Path(path) => {
+                let handle = loom_media_open_path(path.as_bytes().into());
+                (path, handle)
+            }
             Self::Lottie(pending) => {
                 let json = pending.lock().ok()?.take()?;
-                Some(loom_media_open_lottie_json(&json))
+                ("a Lottie animation".into(), loom_media_open_lottie_json(&json))
             }
+        };
+        if handle == 0
+            && let Some(reason) = loom_media_refusal()
+        {
+            eprintln!("Loom media: {name} is not shown: {reason}");
         }
+        Some(handle)
     }
 }
 
