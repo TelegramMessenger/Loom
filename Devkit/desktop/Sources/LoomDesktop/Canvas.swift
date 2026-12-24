@@ -546,7 +546,7 @@ struct Canvas {
     func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
         guard supportsBlendCapture, t.isStraight, frame == nil, loom_fade_begin() else { return false }
         var canvas = self
-        (canvas.alpha, canvas.fade, canvas.mixing, canvas.clips) = (1, fade * alpha, e, [])
+        (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
     }
 
@@ -622,11 +622,11 @@ struct Canvas {
         loom_clip_pop()
     }
 
-    func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {
+    func clipping(_ rect: CGRect, _ radii: Radii, mixes: Bool = false, _ body: (Canvas) -> Void) {
         let area = t.area(rect)
         if !radii.isZero {
             let round = pixels(area)
-            if mixing != nil, grouped(area, clears: false, {
+            if supportsBlendCapture, mixes || mixing != nil, grouped(area, clears: false, {
                 masked(round) { body(self) }
                 loom_group_next()
                 quad(round, radii.map { $0 * t.magnitude * scale }.clamped(round.size), Ink(0, 0, 0))

@@ -31,7 +31,7 @@ struct Reach {
 fn reach(item: &Item) -> Option<Reach> {
     let same = |bounds: Bounds<Pixels>| Some(Reach { drawn: bounds, ink: bounds });
     let Reach { drawn, ink } = match &item.shape {
-        Shape::Quad(bounds, ..) | Shape::Blend(_, bounds, ..) | Shape::Group(Group::Mix(..), bounds) => same(*bounds)?,
+        Shape::Quad(bounds, ..) | Shape::Blend(_, bounds, ..) => same(*bounds)?,
         Shape::Specks(specks) => same(specks.iter().map(LoomSpeck::bounds).reduce(|whole, speck| whole.union(&speck))?)?,
         Shape::Shadow(bounds, _, shadow) if shadow.inset => same(*bounds)?,
         Shape::Shadow(bounds, _, shadow) => same((*bounds + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * REACH))?,
@@ -74,6 +74,7 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
         whole = Some(whole.map_or(drawn, |whole| whole.union(&drawn)));
         if !overlaps && !ink.is_empty() {
             overlaps = match &item.shape {
+                Shape::Blend(..) => true,
                 Shape::Specks(specks) => specks.iter().any(|speck| meets(speck.bounds().intersect(&item.clip))),
                 shape => is_bordered(shape) || meets(ink),
             };
@@ -111,7 +112,7 @@ impl Corner {
 
 fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, edge: f32) -> bool {
     match &item.shape {
-        Shape::Quad(..) | Shape::Specks(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) => return false,
+        Shape::Quad(..) | Shape::Specks(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
         Shape::Turned(turned) if !turned.clips.is_empty() => return false,
         _ => {}
     }

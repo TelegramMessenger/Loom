@@ -175,6 +175,36 @@ final class BlendTests: XCTestCase {
         }
     }
 
+    func testAViewAndItsBlendedSiblingShareTheRoundedClip() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        let red = "Rect().fill(\"#ff0000\").frame(width: 60, height: 40)"
+        let neutral = "ZStack { Rect().fill(\"#000000\").frame(width: 60, height: 40) }.frame(width: 60, height: 40).blend(\"plusL\")"
+        for scale in [1, 2] {
+            func clipped(_ sibling: String) throws -> Data {
+                try shot(over("#0000ff", "ZStack { \(red) \(sibling) }.frame(width: 30, height: 20).cornerRadius(10).clip()"), scale: scale)
+            }
+            XCTAssertEqual(try clipped(neutral), try clipped(""))
+        }
+    }
+
+    func testOpacityOnAParentIsolatesBothBoxAndViewBlends() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        let rect = "Rect().fill(\"#ff0000\").frame(width: 60, height: 40)"
+        func wrapped(_ view: String) -> String { "ZStack { \(view) }.frame(width: 60, height: 40)" }
+        for source in [rect, wrapped(rect)] {
+            let mixed = source + ".blend(\"multiplyBlendMode\")"
+            let faded = try shot(over("#0000ff", wrapped(mixed) + ".opacity(0.5)"))
+            let own = try shot(over("#0000ff", mixed + ".opacity(0.5)"))
+            let parentPixel = try XCTUnwrap(TestPNG.decode(faded)).rgb(15, 15)
+            let ownPixel = try XCTUnwrap(TestPNG.decode(own)).rgb(15, 15)
+            XCTAssertEqual(parentPixel.r, 128, accuracy: 1)
+            XCTAssertEqual(parentPixel.b, 128, accuracy: 1)
+            XCTAssertEqual(ownPixel.r, 0)
+            XCTAssertEqual(ownPixel.b, 128, accuracy: 1)
+            XCTAssertEqual(try shot(over("#0000ff", wrapped(mixed))), try shot(over("#000000", "")))
+        }
+    }
+
     func testACutoutLeavesAHoleOfItsShape() throws {
         let empty = try shot(over("#0000ff", ""))
         for name in ["destinationOut", "sourceOut"] {
