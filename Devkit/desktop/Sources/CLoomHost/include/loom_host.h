@@ -297,6 +297,8 @@ static inline bool loom_backdrop_paint(float x, float y, float w, float h, float
 }
 void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
+bool loom_still_begin(float sigma, float w, float h, float scale, float x, float y);
+bool loom_still_end(float sigma, float scale, float x, float y, float opacity);
 void loom_round_begin(void);
 void loom_round_end(float x, float y, float w, float h, float tl, float tr, float br, float bl, bool smooth);
 bool loom_fade_begin(void);
@@ -375,6 +377,10 @@ bool loom_host_send_key_up(const char *_Nonnull text);
 void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
 bool loom_access_active(void);
 uint32_t loom_access_frame(void);
+bool loom_access_screen_reader(void);
+#ifdef __APPLE__
+void loom_screen_reader_changed(bool running);
+#endif
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
 void loom_access_action(const char *_Nonnull name);
 void loom_access_run(LoomAccessRun run);
@@ -509,7 +515,10 @@ void loom_dialog_cancel(uint32_t id);
 bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull title, const char *_Nonnull text, const char *_Nonnull link, const char *_Nonnull files,
                      void (*_Nonnull reply)(uint32_t id, bool shared));
 void loom_transport_observe(void (*_Nonnull event)(uint32_t kind, int64_t value));
-bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist);
+bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist, LoomClipboardBytes artwork);
+static inline bool loom_show_transport(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist, const uint8_t *_Nonnull artwork, size_t length) {
+    return loom_transport_show(state, changes, title, artist, (LoomClipboardBytes){artwork, length});
+}
 void loom_transport_clear(void);
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
@@ -614,6 +623,18 @@ bool loom_video_start(uint32_t id, const char *_Nonnull path, LoomVideoFormat fo
 void loom_video_frame(uint32_t id, LoomVideoPixels rgba, int64_t time, int64_t duration);
 void loom_video_end(uint32_t id);
 void loom_video_cancel(uint32_t id);
+typedef struct { uint32_t width, height; int64_t duration; } LoomVideoInfo;
+typedef struct { float left, top, width, height; uint32_t turns; bool mirrored; uint32_t out_width, out_height; } LoomVideoView;
+typedef struct { int64_t start, end, max_bytes; } LoomVideoRange;
+typedef struct { uint8_t *_Nonnull ptr; size_t len; } LoomVideoPicture;
+LoomVideoInfo loom_video_info(const char *_Nonnull path);
+bool loom_video_still(const char *_Nonnull path, int64_t time, LoomVideoView view, LoomVideoPicture rgba);
+bool loom_video_cut(uint32_t id, const char *_Nonnull source, const char *_Nonnull output, LoomVideoView view, LoomVideoRange range, void (*_Nonnull finished)(uint32_t id, bool done));
+double loom_video_cut_progress(uint32_t id);
+void loom_video_cut_stop(uint32_t id);
+static inline bool loom_video_still_pixels(const char *_Nonnull path, int64_t time, LoomVideoView view, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_video_still(path, time, view, (LoomVideoPicture){data, length});
+}
 static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time, int64_t duration) {
     if (length > 0) { loom_video_frame(id, (LoomVideoPixels){data, length}, time, duration); }
 }
@@ -640,6 +661,12 @@ static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data,
 }
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
+bool loom_webkit_start(const char *_Nonnull path, void (*_Nonnull event)(uint32_t kind, uint32_t page, const char *_Nonnull text));
+bool loom_webkit_send(const char *_Nonnull command);
+void loom_webkit_open(uint32_t page);
+void loom_webkit_close(uint32_t page);
+bool loom_webkit_show(uint32_t page, uint32_t image);
+void loom_webkit_focus(uint32_t page, void (*_Nullable typed)(uint32_t page, uint32_t flags, const char *_Nonnull name, const char *_Nonnull text));
 typedef struct { double value; bool known; } LoomReading;
 typedef struct {
     double latitude, longitude, accuracy;

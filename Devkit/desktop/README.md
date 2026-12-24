@@ -34,7 +34,7 @@ A document without a `presentation` opens as a page over the whole window, by th
 
 `meta search` names a bool slot. While it is truthy, a band of 50 points with a search field and a cancel button slides in below the bar. It covers the top of the page, so the page makes room for it. Each change of the text runs `on search(text)`. The field takes the keyboard, and takes it back after a click on a row or when a modal above the page closes. Escape and the cancel button set the slot to false. The end of a search clears the text and runs `on search("")`. `on key` of the page gets the keys of the field first, for example `search` for Ctrl+F and `return`. If the document doesn't call `ui.pass`, the field keeps the keys that edit its text, Tab and Escape.
 
-The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. It needs a trackpad driver that reports when the fingers are lifted, so not on Windows. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
+The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
 
 A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons` or `search`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: `sections`, and reaching the buttons with Tab. Going back doesn't restore the focused field.
 
@@ -236,7 +236,7 @@ On a renderer without effects the host draws what is below the view into a small
 
 When `Screen.draw` handles a span's image or emoji, `canvas.inlineInk` gives the colour of that run, including its link or inherited text colour. Ordinary pictures get `nil`. A host can pass the colour as the `tint` of `canvas.image` for a template and keep the original colours of other pictures. The canvas already applies opacity and spoiler reveal.
 
-`--media media.json` maps the names of `Media` to files. A name with [playback flags](../../Sources/LoomCompiler/Docs/hosting.md#runtime-media-data), such as `Media("lottie:duck:once")`, uses the file of `lottie:duck`. The flags pick what plays: `paused`, `still`, `once`, `manual`, `from=N`, `to=N`, `play=<token>` and `at=N`. The element's `onChange` gets the `load`, `frame`, `loop` and `end` events. A name without flags loops. In a window that is not active everything stands still and goes on at the same frame later.
+`--media media.json` maps the names of `Media` to files. A name with [playback flags](../../Sources/LoomCompiler/Docs/hosting.md#runtime-media-data), such as `Media("lottie:duck:once")`, uses the file of `lottie:duck`. The flags pick what plays: `paused`, `still`, `once`, `manual`, `from=N`, `to=N`, `play=<token>` and `at=N`. The element's `onChange` gets the `load`, `frame`, `loop` and `end` events. `tint` paints the picture in the `.color(...)` of the element, as in `Media("lottie:duck:tint").color(.accent)`; without a colour it keeps its own. A name without flags loops. In a window that is not active everything stands still and goes on at the same frame later.
 
 A still picture from a file is kept at the size it is shown at, not at the size of the file. The file is read again when a view shows the picture larger, and the smaller copy stays on screen until that is done. If the file is gone or was replaced, the smaller copy stays. Pictures under 256 KB, animations and pictures that an app hands over itself are kept as they are.
 
@@ -289,6 +289,8 @@ Inside a view that is drawn into a picture first (a blur, a layer effect, a flig
 The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
 
 The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out. On Linux with glibc 2.36 or newer the program has packed relocations and needs at least that glibc to run.
+
+On Linux x86_64 the package has the host library twice: for every processor, and in `glibc-hwcaps/x86-64-v3` for those with AVX2, which most have since 2013 (Intel) and 2015 (AMD). glibc 2.33 and newer loads the right one by itself, an older one takes the first. The second one takes as long to build as the first, and `LOOM_HOST_AVX2=0 ./package.sh` leaves it out. To try the first one on a processor with AVX2, start the program with `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2`.
 
 ## Check
 
@@ -413,6 +415,10 @@ While assistive technology is connected, every frame describes the screen to it:
 
 The text of a `TextField`, `SearchField` and `TokenField` can be read by characters, words and lines. The field that has the focus also gives its caret, its selection and the places of its visible lines, and a screen reader can set the caret and the selection. A secure or secret field gives none of this. A view that is `busy` is announced with `Loading` after 0.25 s and with `Done` at the end, as in LoomUI.
 
+A text with `accessibility(role: "sensitive")` and the text of `secretText` are in the tree only while the system says that a screen reader runs: `ScreenReaderEnabled` of `org.a11y.Status` on Linux, the screen reader flag of the system on Windows and VoiceOver on macOS. Another program that reads the tree doesn't get them, and they leave the tree when the screen reader stops, also in a window that is out of sight. NVDA and JAWS set the flag on Windows, but Narrator doesn't, so it doesn't read these texts.
+
+The frame of a view is cut by the window, by the scroll views around it and by clips. A view that is out of sight stays in the tree with an empty frame, so a screen reader can still press it or scroll to it. In an app document `accessibilityUnclippedFrame` gives the whole frame of a view that is partly visible, and the buttons of `Segments` always have their whole frames, as in LoomUI.
+
 The Linux check reads and operates a screen through AT-SPI in its own headless sway. Install `sway at-spi2-core gir1.2-atspi-2.0 python3-gi`:
 
 ```sh
@@ -465,7 +471,7 @@ Set `LOOM_DIALOG_SMOKE=1` to run `FileDialogTests` against real dialogs. They op
 
 ## Windows media keys
 
-LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. There is no artwork. If Windows can't open the controls, the panel stays empty until the next start.
+LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. The cover comes from `WindowsMediaControls` as a PNG with sides of up to 512 pixels. A track without a cover, or with one that can't be read, is shown without it. If Windows can't open the controls, the panel stays empty until the next start.
 
 `cargo test --manifest-path ../gpui/Cargo.toml --features capture --locked transport -- --ignored` reads the panel back from Windows and presses its buttons. `LOOM_MEDIA_SMOKE=1` lets `MediaControlsTests` press real media keys, so stop other players first.
 
@@ -591,6 +597,29 @@ The page is a child window, so it lies above everything Loom draws in its place,
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
 
+On Linux the pages come from WebKitGTK in a program of its own, `loom-webkit` from `Devkit/webkit`. LoomDesktop starts it on the first use of `webViews` and talks to it over a socket pair, so it doesn't link GTK. The program lies next to `LoomDesktop`, or `LOOM_WEBKIT` names it. Without it, or without WebKitGTK 4.1, `webViews` is `nil`. `package.sh` adds it when the WebKitGTK headers are there.
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev
+cd Devkit/webkit && cargo build --release
+```
+
+The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data in `web` in the data folder of the app.
+
+Pages run only in the sandbox of WebKit, which needs `bwrap` and `xdg-dbus-proxy` and a system that lets `bwrap` make user namespaces. Without them `loom-webkit` says so on standard error and ends, `webViews` is `nil`, and everything else works. Ubuntu 24.04 forbids user namespaces for programs without an AppArmor profile. To allow them for the pages, put this into `/etc/apparmor.d/loom-webkit`, with the path of your copy, and run `sudo apparmor_parser -r /etc/apparmor.d/loom-webkit`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
+  userns,
+}
+```
+
+Not there yet: Tab leaving the page after its last field, input methods and dead keys, touch, the popup of a `<select>`, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+
+`WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
+
 ## Windows video and sound encoders
 
 `Platform.current.makeH264Encoder` and `makeAACEncoder` use the encoders that are part of Windows. The Rust host loads Media Foundation from the system folder on first use, so the program also starts on an edition of Windows without it, where both encoders are not available. Frames are I420 pictures in a `WindowsVideoSample`, sound is float samples in a `PlatformAudioSample`. Nothing is written to disk.
@@ -680,6 +709,8 @@ The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a 
 ## Windows video files
 
 `Platform.current.makeVideoEncoder` writes an MP4 with the H.264 or HEVC encoder of Windows, on the graphics card when that takes the size. Without a graphics card that encodes HEVC, an HEVC export fails. The frame rate is the step between the first two frames. A longer step repeats a frame, and frames that come faster are dropped. Width and height must be even.
+
+`Platform.current.makeVideoEditSession` and `makeVideoFileExport` trim and crop a video for an avatar with the decoder and encoder of Windows. The session shows a video upright, so its `transform` is always the identity. `composition` takes a transform that moves, scales, mirrors or turns by quarters and keeps to the picture, and is `nil` for any other. `thumbnail` draws the frame at the exact time through the same transform. The export writes H.264 without sound, at the frame rate of the video and at most 30 frames per second. If the file is larger than `maximumBytes`, it is written again with a lower bit rate, and the export fails when that isn't enough. Frames and films keep the color standard and the range of the video. That is why both are made without the graphics card: Windows changes BT.709 colors when the card shrinks a picture. `play` reports the time without a picture, because `playbackLayer` is `nil`.
 
 `next` is called on the queue of the caller, one picture ahead of the encoder. The answer comes on the same queue once the file is closed. A cancelled or failed export removes its file, and a file that is already at the path stays as it is.
 

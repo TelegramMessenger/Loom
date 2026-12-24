@@ -1548,6 +1548,17 @@ final class LoomMetalGlassPipelines {
 
     func gcC(_ canvas: CGSize) -> [Float] { [Float(canvas.width), Float(canvas.height)] + gcOrigin }
 
+    func copy(_ cb: MTLCommandBuffer, _ parts: [[Int]], from: MTLTexture, to: MTLTexture) -> Bool {
+        guard !parts.isEmpty else { return true }
+        guard let blit = cb.makeBlitCommandEncoder() else { return false }
+        for p in parts {
+            blit.copy(from: from, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: p[0], y: p[1], z: 0), sourceSize: MTLSize(width: p[2], height: p[3], depth: 1),
+                      to: to, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: p[0], y: p[1], z: 0))
+        }
+        blit.endEncoding()
+        return true
+    }
+
     func copy(_ cb: MTLCommandBuffer, from src: MTLTexture, to dst: MTLTexture) -> Bool {
         guard let blit = cb.makeBlitCommandEncoder() else { return false }
         blit.copy(from: src, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: min(src.width, dst.width), height: min(src.height, dst.height), depth: 1),
@@ -2151,7 +2162,7 @@ extension LoomMetalGlassPipelines {
     func soften(_ source: MTLTexture, inside rect: CGRect, scale: Double, _ cb: MTLCommandBuffer) -> MTLTexture? {
         guard let half = cached("control.soft0", source.width, source.height, source.pixelFormat), let whole = cached("control.soft1", source.width, source.height, source.pixelFormat) else { return nil }
         let x = Double(gcOrigin[0]), y = Double(gcOrigin[1]), size = CGSize(width: source.width, height: source.height)
-        let box = [(Double(rect.minX) * scale - x).rounded(.down), (Double(rect.minY) * scale - y).rounded(.down), (Double(rect.maxX) * scale - x).rounded(.up), (Double(rect.maxY) * scale - y).rounded(.up)].map(Float.init)
+        let box = [(Double(rect.minX) * scale - x - 0.001).rounded(.up), (Double(rect.minY) * scale - y - 0.001).rounded(.up), (Double(rect.maxX) * scale - x + 0.001).rounded(.down), (Double(rect.maxY) * scale - y + 0.001).rounded(.down)].map(Float.init)
         let sigma = Float(GlassTabInk.highlightBlur * scale)
         guard controlPass(cb, half, "gc_soften_frag", canvas: size, params: box + [1, 0, sigma], texture: source, clears: true),
               controlPass(cb, whole, "gc_soften_frag", canvas: size, params: box + [0, 1, sigma], texture: half, clears: true) else { return nil }
@@ -2442,7 +2453,10 @@ extension LoomMetalGlassPipelines {
                     $0.lens(rect: rect, canvas: canvas, scale: scale, progress: tabs.optics, dark: dark, drawsPill: false, followsTabs: true, parts: parts, plan: plan.core)
                 }) || self.encode(plan, source: out, out: out, commandBuffer: cb, foregroundAspect: Double(z.width / z.height), parts: parts)
             }
-            return glass(.body) && (lifted.map { self.bend($0, shade: shades ? sheets.below : nil, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) } ?? true) && glass([.fringe, .rim])
+            guard glass(.body), lifted.map({ self.bend($0, shade: shades ? sheets.below : nil, cb, onto: out, plan: plan, tabs: tabs, canvas: canvas, scale: scale) }) ?? true,
+                  let kept = self.cached("control.edges", out.width, out.height, out.pixelFormat) else { return false }
+            let edges = tabs.missedEdges(scale: scale, origin: plan.originPixels, size: [out.width, out.height])
+            return self.copy(cb, edges, from: out, to: kept) && glass([.fringe, .rim]) && self.copy(cb, edges, from: kept, to: out)
         }
     }
 }

@@ -149,6 +149,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     open func layout() {}
+    open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
     public func setFrameSize(_ size: CGSize) { frame.size = size }

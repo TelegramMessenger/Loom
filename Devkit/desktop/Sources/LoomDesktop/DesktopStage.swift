@@ -46,6 +46,7 @@ extension Screen: LoomViewSurface {
         keepsTheme = true
         images.wear(request.context.theme)
         images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
         images.hostSize = { [weak self] name in
             guard let view = self?.hostingView else { return nil }
             let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
@@ -82,6 +83,36 @@ extension Screen: LoomViewSurface {
     }
 
     func conceal(_ element: Element, _ hidden: Bool) { painter.conceal(element, hidden) }
+    func dragFiles(_ paths: [String]) -> Bool { Desktop.dragFiles(paths, from: self) }
+    func press(_ element: Element, _ pressed: Bool) {
+        if pressed { painter.presses.begin(element, at: clock.now, reducesMotion: reducesMotion) } else if painter.presses.target === element { painter.presses.end(at: clock.now) }
+        loom_host_redraw()
+    }
+
+    func snapshot(scale: CGFloat) -> LoomPixelImage? { picture(of: runtime.root, in: CGRect(origin: .zero, size: hostingView?.frame.size ?? size), scale: scale) }
+    func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { picture(of: element, in: element.frame, scale: scale) }
+
+    private func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        let area = Area(CGRect(origin: .zero, size: frame.size)), painter = painter
+        guard case let .drawn(width, height, texels) = PictureSheet().draw(frame.size, scale: Double(scale), with: painter, { canvas in
+            var canvas = canvas
+            canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
+            painter.draw(element, painter.look(element), canvas, area)
+        }) else { return nil }
+        return LoomBitmap.image(texels.flatMap { [$0.z, $0.y, $0.x, $0.w] }, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+    }
+
+    var holdsSwipedRow: Bool { painter.swipes.open != nil }
+    var isReordering: Bool { painter.reorder?.drag.isActive == true }
+    var allowsSwipe: ((CGFloat) -> Bool)? {
+        get { painter.swipes.allows }
+        set { painter.swipes.allows = newValue }
+    }
+
+    func closeSwipedRow() {
+        painter.swipes.close()
+        loom_host_redraw()
+    }
 
     private func hostedText(_ spans: Value) -> HostedText? {
         guard let found = hostingView?.hostText(spans) else { return nil }
@@ -204,8 +235,7 @@ final class DesktopStage {
         let id: String
         let fill: LoomColor
         let document: LoomView?
-        var picture: SimpleLayer?
-        var pictureFrame: CGRect?
+        var picture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)?
         var pane: PlacedPane?
         let frame: CGRect
         let clip: CGRect
@@ -219,6 +249,9 @@ final class DesktopStage {
     private var pictures: [String: Picture] = [:]
     private var loaded: [Asked: Loaded] = [:]
     private var turn = 0
+    private var painted: [String: UInt32] = [:]
+    private weak var hoveredPane: PaintedPane?
+    private weak var pressedPane: PaintedPane?
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
@@ -231,7 +264,7 @@ final class DesktopStage {
         screen = try Screen(document: Self.chrome.get(), title: title, size: window.root.frame.size, state: [:])
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
-        screen.images.host = { [weak self] name, _ in self?.pictures[name].map { HostPicture(id: $0.id) } }
+        screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
     }
 
     deinit { panes.values.forEach { $0.unplace() } }
@@ -301,14 +334,19 @@ final class DesktopStage {
         hosted = [:]
         order = []
         var drawn: [String: Picture] = [:]
+        painted = [:]
         let views = placed.map { item -> Value in
             let id = item.id
             var hosts = false, pictureFrame = CGRect.zero
-            if let layer = item.picture, let image = layer.picture, let frame = item.pictureFrame {
+            if let shown = item.picture {
                 let picture = pictures[id] ?? Picture()
-                picture.show(image)
+                picture.show(shown.image)
                 drawn[id] = picture
-                pictureFrame = frame
+                pictureFrame = shown.frame
+            }
+            if let picture = (item.pane as? PaintedPane)?.picture {
+                painted[id] = picture
+                pictureFrame = CGRect(origin: .zero, size: item.frame.size)
             }
             if let view = item.document {
                 view.updateIfPending()
@@ -327,7 +365,7 @@ final class DesktopStage {
             return .record([
                 "id": .string(id), "hosts": .bool(hosts), "fill": .string(ink.a > 0 ? ink.text : ""), "opacity": .double(item.opacity), "radius": number(item.radius),
                 "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
-                "picture": .string(drawn[id] == nil ? "" : id), "tint": item.picture?.contentsTint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
+                "picture": .string(drawn[id] == nil && painted[id] == nil ? "" : id), "tint": item.picture?.tint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
                 "pictureX": number(pictureFrame.minX), "pictureY": number(pictureFrame.minY), "pictureWidth": number(pictureFrame.width), "pictureHeight": number(pictureFrame.height),
                 "left": number(item.frame.minX - item.clip.minX), "top": number(item.frame.minY - item.clip.minY), "width": number(item.frame.width), "height": number(item.frame.height),
             ])
@@ -371,8 +409,16 @@ final class DesktopStage {
         guard !view.isHidden, opacity > 0 else { return }
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
+        var raisedDocument: Placed?
+        defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
-            placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, pane: view as? PlacedPane, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
+            let radius = own == frame ? radius : 0
+            if let raised = view as? LoomView, raised.contentLayer.zPosition > 0 {
+                placed.append(Placed(id: Self.id(raised.contentLayer), fill: view.shownColor, document: nil, frame: frame, clip: own, radius: radius, opacity: opacity))
+                raisedDocument = Placed(id: Self.id(view), fill: .clear, document: raised, frame: frame, clip: own, radius: radius, opacity: opacity)
+            } else {
+                placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, pane: view as? PlacedPane, frame: frame, clip: own, radius: radius, opacity: opacity))
+            }
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
@@ -416,12 +462,12 @@ final class DesktopStage {
     private func collect(_ layer: SimpleLayer, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
         let frame = scaled(layer.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * layer.shownOpacity
-        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.pictureFrame.map { scaled($0, scale) }
+        let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: scaled($0.frame, scale), tint: $0.tint) }
         guard !layer.isHidden, opacity > 0 else { return }
         let radius = layer.cornerRadius > 0 ? layer.cornerRadius : radius, own = frame.intersection(clip)
-        let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0) } != false ? own : clip
-        if !shown.isNull, shown.width > 0, shown.height > 0, layer.picture != nil || (layer.backgroundColor?.alpha ?? 0) > 0 {
-            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, pictureFrame: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
+        let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0.frame) } != false ? own : clip
+        if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
+            placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
         }
         let inner = layer.masksToBounds ? own : clip
         guard !inner.isNull else { return }
@@ -445,7 +491,42 @@ final class DesktopStage {
         return result
     }
 
-    func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
+    private func pane(at p: CGPoint) -> PaintedPane? {
+        guard !panes.isEmpty, Desktop.screen === screen, screen.painter.menu == nil, screen.painter.hostMenu == nil else { return nil }
+        return window.root.hitTest(p) as? PaintedPane
+    }
+
+    private func paneTakesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) -> Bool {
+        let hit = kind < 3 ? pressedPane ?? pane(at: p) : nil
+        if let left = hoveredPane, left !== hit { left.mouse(3, at: left.convert(p, from: nil), button: 0, clicks: 0, modifiers: modifiers) }
+        if kind == 1, let focused = window.focusTarget as? PaintedPane, focused !== hit { window.makeFirstResponder(nil) }
+        guard let hit else {
+            hoveredPane = nil
+            return false
+        }
+        if hoveredPane !== hit { screen.exit() }
+        hoveredPane = hit
+        if kind == 1 {
+            pressedPane = hit
+            screen.blurAll()
+            window.makeFirstResponder(hit)
+        } else if kind == 2 {
+            pressedPane = nil
+        }
+        window.mouseLocationOutsideOfEventStream = p
+        hit.mouse(kind, at: hit.convert(p, from: nil), button: button, clicks: clicks, modifiers: modifiers)
+        loom_cursor(hit.cursor)
+        return true
+    }
+
+    func scrollsPane(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
+        guard !scrolling, let pane = pane(at: p) else { return false }
+        pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
+        return true
+    }
+
+    func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        if paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         guard kind < 3 else { return false }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
@@ -480,7 +561,8 @@ final class DesktopStage {
 final class DesktopStage {
     func arrange(in _: CGSize, scale _: Double, time _: Double) {}
     func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
-    func takesMouse(_: UInt32, _: CGPoint, button _: UInt32) -> Bool { false }
+    func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) -> Bool { false }
+    func scrollsPane(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) -> Bool { false }
     func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
     func endScroll(_: LoomEventPhase) -> Bool { false }
 }

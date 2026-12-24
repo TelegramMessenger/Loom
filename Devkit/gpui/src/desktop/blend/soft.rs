@@ -1,7 +1,7 @@
 use super::{Blend, Pattern, decoded, encoded};
 use crate::desktop::stage::soft::{Look, Place, Texels};
-use gpui::{Bounds, Corners, EffectContents, EffectImage, Pixels, RenderImage};
-use std::{rc::Rc, sync::Arc};
+use gpui::{Bounds, Corners, EffectContents, Pixels, RenderImage};
+use std::sync::Arc;
 
 type Color = [f32; 3];
 
@@ -125,13 +125,8 @@ impl Look for Pattern {
     fn sign(&self, key: &mut Vec<u32>) {
         self.blend.sign(key);
         let tile = [self.tile.origin.x - self.bounds.origin.x, self.tile.origin.y - self.bounds.origin.y, self.tile.size.width, self.tile.size.height];
-        let address = Rc::as_ptr(&self.picture) as usize as u64;
         key.extend(tile.map(|side| f32::from(side).to_bits()));
-        key.extend([self.columns, self.opacity.to_bits(), address as u32, (address >> 32) as u32]);
-    }
-
-    fn texture(&self) -> Option<Rc<EffectImage>> {
-        Some(Rc::clone(&self.picture))
+        key.extend([self.columns, self.opacity.to_bits(), self.id as u32, (self.id >> 32) as u32]);
     }
 
     fn change(&self, below: Texels, place: &Place) -> Texels {
@@ -171,12 +166,8 @@ impl Look for Mixed {
 
     fn sign(&self, key: &mut Vec<u32>) {
         self.blend.sign(key);
-        let address = Arc::as_ptr(&self.drawn) as usize as u64;
-        key.extend([self.opacity.to_bits(), address as u32, (address >> 32) as u32]);
-    }
-
-    fn picture(&self) -> Option<Arc<RenderImage>> {
-        Some(Arc::clone(&self.drawn))
+        let id = self.drawn.id.0 as u64;
+        key.extend([self.opacity.to_bits(), id as u32, (id >> 32) as u32]);
     }
 
     fn change(&self, below: Texels, place: &Place) -> Texels {

@@ -44,6 +44,7 @@ final class PortableLoomViewTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private var view: LoomView!
+    private var scrollTime = 0.0
     private var surface: Surface { view.surface as! Surface }
 
     override func setUpWithError() throws {
@@ -126,6 +127,30 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.needsLayout)
     }
 
+    func testTextInputResponderFollowsTheMountedControl() throws {
+        final class Input: LoomHostedControl, LoomFocusProvider {
+            var focusTarget: LoomFocusTarget?
+            var onSubmit: ((String) -> Void)?
+            func shake() {}
+        }
+
+        let host = LoomHostView()
+        let input = Input(host)
+        let editor = LoomHostView()
+        input.focusTarget = editor
+        let document = try LoomCompiler.compile(#"VStack { Media("editor").frame(width: 80, height: 30).id("field") }"#)
+        let view = LoomView(document: document, frame: window.root.bounds, media: { _, _ in input }, trust: .app)
+        window.root.addSubview(view)
+        view.updateNow()
+        XCTAssertTrue(view.textInputResponder(id: "field") === editor)
+        input.focusTarget = nil
+        XCTAssertNil(view.textInputResponder(id: "field"))
+        input.focusTarget = host
+        XCTAssertTrue(view.textInputResponder(id: "field") === host)
+        view.media = nil
+        XCTAssertNil(view.textInputResponder(id: "field"))
+    }
+
     func testFocusReachesTheFieldAndTheHost() throws {
         var focused: [Bool] = []
         view.onKeyboardFocus = { focused.append($0) }
@@ -179,6 +204,103 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.isAccessibilityHidden)
         view.hideFromAccessibility()
         XCTAssertTrue(view.isAccessibilityHidden)
+    }
+
+    private func makeScroll() throws -> Element {
+        let now = LoomHostMotion.now
+        LoomHostMotion.now = { self.scrollTime }
+        addTeardownBlock { LoomHostMotion.now = now }
+        view.update(context: view.context, document: try LoomCompiler.compile("""
+        state height = 560
+        ScrollView { Rect().frame(width: 100, height: height) }.fillWidth().fillHeight()
+        """))
+        return try XCTUnwrap(view.firstScroll())
+    }
+
+    private func advanceScroll(by interval: Double) {
+        scrollTime += interval
+        view.advanceScrolling()
+    }
+
+    func testRepeatedScrollLandsOnTheOriginalFrame() throws {
+        let scroll = try makeScroll()
+        var first: [Bool] = [], second: [Bool] = []
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { first.append($0) }
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 200, accuracy: 0.01)
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { second.append($0) }
+        XCTAssertTrue(first.isEmpty && second.isEmpty)
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 400)
+        XCTAssertEqual(first, [true])
+        XCTAssertEqual(second, [true])
+        XCTAssertNil(view.scrollFlight(of: scroll))
+    }
+
+    func testUserCanStopBothRequestsAtTheShownOffset() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        view.scroll(scroll, toOffset: 600, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
+        advanceScroll(by: 0.5)
+        view.scroll(scroll, toOffset: 900, animated: true, duration: 2) { results.append($0) }
+        let flight = try XCTUnwrap(view.scrollFlight(of: scroll))
+        XCTAssertEqual(flight.remaining, 0.5)
+        XCTAssertEqual(flight.from, 250, accuracy: 0.01)
+        XCTAssertEqual(view.visualScrollOffset(of: scroll).y, flight.from)
+        view.scrollByUser(scroll, by: 0)
+        XCTAssertNil(view.scrollFlight(of: scroll))
+        advanceScroll(by: 2)
+        XCTAssertEqual(scroll.scrollOffset.y, flight.from)
+        XCTAssertEqual(results, [false, false])
+    }
+
+    func testCancellationCanStopTheReplacementScroll() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        view.scroll(scroll, toOffset: 400, animated: true) { [weak view] landed in
+            results.append(landed)
+            view?.scroll(scroll, by: 0)
+        }
+        view.scroll(scroll, toOffset: 400, animated: true) { results.append($0) }
+        view.scroll(scroll, toOffset: 100, animated: true) { results.append($0) }
+        XCTAssertEqual(results, [false, false, false])
+        advanceScroll(by: 1)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
+    func testJoinedScrollFailsIfTheTargetIsNoLongerReachable() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        for _ in 0..<2 { view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) } }
+        advanceScroll(by: 0.5)
+        view.publish("height", .int(300))
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 240)
+        XCTAssertEqual(results, [false, false])
+    }
+
+    func testExternalOffsetChangeInvalidatesTheFlightBeforeARepeat() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1) { results.append($0) }
+        scroll.scrollOffset.y = 100
+        XCTAssertNil(view.scrollFlight(of: scroll))
+        view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
+        XCTAssertEqual(results, [false])
+        advanceScroll(by: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, 250, accuracy: 0.01)
+        view.scroll(scroll, toOffset: 400, animated: false) { results.append($0) }
+        XCTAssertEqual(results, [false, false, true])
+        XCTAssertEqual(scroll.scrollOffset.y, 400)
+    }
+
+    func testReleasingTheViewCancelsAllScrollRequests() throws {
+        let scroll = try makeScroll()
+        var results: [Bool] = []
+        for _ in 0..<2 { view.scroll(scroll, toOffset: 400, animated: true) { results.append($0) } }
+        view.removeFromSuperview()
+        view = nil
+        XCTAssertEqual(results, [false, false])
     }
 
     func testKeyframesOfADocumentPlayOnALayer() throws {

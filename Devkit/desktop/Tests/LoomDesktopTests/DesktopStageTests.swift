@@ -95,6 +95,22 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
     }
 
+    func testAnElementHasItsOwnPicture() throws {
+        let window = LoomViewWindow(size: CGSize(width: 60, height: 40)), source = "HStack(spacing: 0) { Rect().fill(\"#0000ff\").frame(width: 20, height: 40) VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 5) Rect().fill(\"#00ff00\").frame(width: 10, height: 5) }.id(\"part\") }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let stage = try DesktopStage(window, title: "Picture")
+        stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+        let part = try XCTUnwrap(view.element(id: "part")), picture = try XCTUnwrap(LoomElementBacking(part, in: view).picture(scale: 2))
+        XCTAssertEqual([picture.width, picture.height], [20, 20])
+        func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
+        XCTAssertEqual([pixel(picture, 10, 4), pixel(picture, 10, 15)], [[0, 0, 255, 255], [0, 255, 0, 255]])
+        let whole = try XCTUnwrap(view.snapshotImage(scale: 1))
+        XCTAssertEqual([whole.width, whole.height], [60, 40])
+        let first = view.rect(of: try XCTUnwrap(view.runtime.root.children.first))
+        XCTAssertEqual([pixel(whole, Int(first.midX), 20), pixel(whole, 1, 20)], [[255, 0, 0, 255], [0, 0, 0, 0]])
+    }
+
     func testAStageInsideADocumentFillsItsPlaceAndTakesItsClicks() throws {
         let window = LoomViewWindow(size: CGSize(width: 10, height: 10))
         let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight().onTap { emit(\"tapped\") }"), context: context(.standard), frame: window.root.bounds, trust: .app)
@@ -115,6 +131,44 @@ final class DesktopStageTests: XCTestCase {
         }
         XCTAssertEqual(tapped, ["tapped"])
         XCTAssertNil(Desktop.stage)
+    }
+
+    private final class Sheet: LoomHostView, PaintedPane {
+        var picture: UInt32?
+        let cursor: UInt32 = 2
+        var log: [String] = []
+        func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
+        func unplace() {}
+        func takeFocus(step: Int32) { log.append("take \(step)") }
+        func focusChanged(_ focused: Bool) { log.append(focused ? "focus" : "blur") }
+        func mouse(_ kind: UInt32, at p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) { log.append("mouse \(kind) \(Int(p.x)),\(Int(p.y))") }
+        func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))") }
+    }
+
+    func testAPaintedPaneTakesThePointerTheWheelAndTheFocus() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = Sheet(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
+        let cover = LoomHostView(frame: CGRect(x: 60, y: 20, width: 50, height: 50))
+        window.root.addSubview(sheet)
+        window.root.addSubview(cover)
+        let stage = try DesktopStage(window, title: "Sheet")
+        stage.show()
+        sheet.picture = loom_image_create()
+        defer { sheet.picture.map(loom_image_close) }
+        stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
+        for kind: UInt32 in 0...2 { mouse(kind, 15, 30, 0, 1, 0) }
+        scroll(15, 30, 0, -40, false)
+        XCTAssertEqual(sheet.log, ["mouse 0 5,10", "focus", "mouse 1 5,10", "mouse 2 5,10", "scroll 5,10 -40"])
+        XCTAssertTrue(window.focusTarget === sheet)
+        sheet.log = []
+        mouse(1, 15, 30, 0, 1, 0)
+        mouse(0, 80, 30, 1, 0, 0)
+        mouse(2, 80, 30, 0, 1, 0)
+        XCTAssertEqual(sheet.log, ["mouse 1 5,10", "mouse 0 70,10", "mouse 2 70,10"])
+        sheet.log = []
+        mouse(1, 80, 30, 0, 1, 0)
+        scroll(80, 30, 0, -40, false)
+        XCTAssertEqual(sheet.log, ["mouse 3 70,10", "blur"])
+        XCTAssertNil(window.focusTarget)
     }
 
     private static let bar = """
@@ -400,6 +454,47 @@ final class DesktopStageTests: XCTestCase {
         child.isHidden = true
         draw()
         XCTAssertTrue(shown("picture").isEmpty)
+    }
+
+    func testAPictureMaskIsDrawnInTheFillOfItsLayer() throws {
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), mask = SimpleLayer(frame: CGRect(x: 10, y: 10, width: 20, height: 20))
+        layer.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        layer.mask = mask
+        mask.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
+        try show(LoomLayerView(layer))
+        let drawn = try XCTUnwrap(shown("picture").first)
+        XCTAssertEqual(drawn["fill"], .string(""))
+        XCTAssertNotEqual(drawn["tint"], .null)
+        XCTAssertEqual(drawn["pictureX"], .double(10))
+        XCTAssertEqual(drawn["pictureWidth"], .double(20))
+    }
+
+    func testADocumentWithARaisedContentLayerIsDrawnOverItsSubviews() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        layer.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 128, count: 16))
+        view.addSubview(LoomLayerView(layer))
+        try show(view)
+        func order() -> [Bool] { shown("id").filter { $0["hosts"] == .bool(true) || $0["picture"] != .string("") }.map { $0["hosts"] == .bool(true) } }
+        XCTAssertEqual(order(), [true, false])
+        view.contentLayer.zPosition = 1
+        draw()
+        XCTAssertEqual(order(), [false, true])
+    }
+
+    func testAHostGivesItsViewTooltipsWhileItKeepsThem() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        try show(view)
+        let surface = try XCTUnwrap(view.surface as? Screen)
+        var tooltip: AnyObject? = view.hostTooltips([CGRect(x: 10, y: 10, width: 20, height: 20)]) { "Yesterday" }
+        XCTAssertTrue(surface.hostTooltip(CGPoint(x: 15, y: 15)) === tooltip)
+        XCTAssertNil(surface.hostTooltip(CGPoint(x: 45, y: 15)))
+        surface.tooltips.aim(at: tooltip, CGPoint(x: 15, y: 15))
+        XCTAssertNil(surface.tooltip)
+        surface.clock.advance(to: surface.clock.now + Tooltips.delay + 0.1)
+        XCTAssertEqual(surface.tooltip?.text, "Yesterday")
+        tooltip = nil
+        XCTAssertNil(surface.tooltip)
+        XCTAssertNil(surface.hostTooltip(CGPoint(x: 15, y: 15)))
     }
 
     private final class Pictures: LoomImageSource {
