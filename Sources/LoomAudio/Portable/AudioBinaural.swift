@@ -154,7 +154,8 @@ struct LoomAudioBinaural {
             let change = (sample - low) * Self.shadowPole
             let bass = low + change
             low = bass + change
-            let heard = (bass + (sample - bass) * shade) * level.next()
+            let shaded: SIMD2<Float> = bass + (sample - bass) * shade
+            let heard = shaded * level.next()
             block.left[index] += heard.x
             block.right[index] += heard.y
         }
@@ -182,18 +183,24 @@ struct LoomAudioBinaural {
         @inline(__always)
         init(_ delay: SIMD2<Float>) {
             let whole = delay.rounded(.up)
-            let t = whole - delay
-            first = ((2 - t) * t - 1) * t * 0.5
-            second = ((3 * t - 5) * t * t + 2) * 0.5
-            third = ((4 - 3 * t) * t + 1) * t * 0.5
-            fourth = (t - 1) * t * t * 0.5
+            let t: SIMD2<Float> = whole - delay
+            let inner: SIMD2<Float> = (2 - t) * t - 1
+            let early: SIMD2<Float> = (3 * t - 5) * t * t
+            let late: SIMD2<Float> = (4 - 3 * t) * t + 1
+            let outer: SIMD2<Float> = (t - 1) * t * t
+            first = inner * t * 0.5
+            second = (early + 2) * 0.5
+            third = late * t * 0.5
+            fourth = outer * 0.5
             (left, right) = (Self.integer(whole.x), Self.integer(whole.y))
         }
 
         private static func integer(_ whole: Float) -> Int { Int((whole + 8_388_608).bitPattern & 0x7F_FFFF) }
 
         func sample(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>) -> SIMD2<Float> {
-            (a * first + b * second) + (c * third + d * fourth)
+            let early: SIMD2<Float> = a * first + b * second
+            let late: SIMD2<Float> = c * third + d * fourth
+            return early + late
         }
     }
 }

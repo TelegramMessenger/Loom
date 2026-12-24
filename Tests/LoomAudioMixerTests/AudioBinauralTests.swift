@@ -72,8 +72,9 @@ private struct PlainEar {
         if stepsLeft > 0 { place = stepsLeft == 1 ? goal : place + step }
         past.append(sample)
         let whole = place.x.rounded(.up), t = whole - place.x, at = past.count - 1 - Int(whole)
-        let first = past[at - 1] * (((2 - t) * t - 1) * t * 0.5), second = past[at] * (((3 * t - 5) * t * t + 2) * 0.5)
-        let third = past[at + 1] * (((4 - 3 * t) * t + 1) * t * 0.5), fourth = past[at + 2] * ((t - 1) * t * t * 0.5)
+        let inner: Float = (2 - t) * t - 1, early: Float = (3 * t - 5) * t * t, late: Float = (4 - 3 * t) * t + 1, outer: Float = (t - 1) * t * t
+        let first: Float = past[at - 1] * (inner * t * 0.5), second: Float = past[at] * ((early + 2) * 0.5)
+        let third: Float = past[at + 1] * (late * t * 0.5), fourth: Float = past[at + 2] * (outer * 0.5)
         let slope = LoomAudioBearing.soundSpeed / LoomAudioBearing.headRadius / Float(LoomAudioEngine.sampleRate)
         let heard = (first + second) + (third + fourth), change = (heard - low) * (slope / (1 + slope)), bass = low + change
         low = bass + change
