@@ -114,6 +114,16 @@ final class PortableMaterial3DTests: XCTestCase {
         }
     }
 
+    func testAPatternThatEndsExactlyAtTheSidesOfABoxHasNoStrayPixels() throws {
+        for turns in [1, 64] {
+            let body = "float sum = 0; for (int i = 0; i < \(turns); i++) { for (int k = 0; k < \(turns); k++) { sum = sum * 0.5 + 0.25; } } float3 side = step(0.9, abs(surface.localNormal)); float place = dot(abs(surface.local), side); return half4(half3(fract(place * 6) > 0 ? 1 : 0, sum * 2, dot(side, float3(0.25, 0.5, 1))), 1);"
+            let driver = try draw(.user, Self.material(body, "Mesh(.box).size(2).rotation([25, 35, 10]).material(.shader(\"made\"))", camera: ".perspective(fov: 40, position: [0.4, 0.3, 5], target: [0, 0, 0])"))
+            let shown = (0 ..< 10_000).map { pixel(driver, $0 % 100, $0 / 100) }.filter { $0.y > 250 }
+            XCTAssertEqual(shown.count { $0.x > 0 }, 0)
+            XCTAssertEqual(Set(shown.map { ($0.z / 63) }).count, 3)
+        }
+    }
+
     func testNormalsHaveLengthOneBetweenTheVertices() throws {
         let bent = "[\"positions\": [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], \"normals\": [-1, 0, 1, 1, 0, 1, 1, 0, 1, -1, 0, 1], \"indices\": [0, 1, 2, 0, 2, 3]]"
         for name in ["normal", "localNormal"] {
