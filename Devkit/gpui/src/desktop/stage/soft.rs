@@ -373,11 +373,14 @@ impl Group {
         pictures
     }
 
-    fn is_plain(&self, conics: &super::conic::Cache) -> bool {
+    fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, drawn: &[Drawn]) -> bool {
+        let (across, down) = (t.sx.hypot(t.ky), t.kx.hypot(t.sy));
+        let even = (across - down).abs() <= across * 1e-4 && (t.sx * t.kx + t.ky * t.sy).abs() <= across * down * 1e-4;
         self.parts.iter().all(|(clip, part)| {
             *clip == boundless()
                 && match part {
-                    Part::Quad(..) | Part::Path(..) => true,
+                    Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(drawn[*index].style, PathStyleKey::Fill(_)),
                     Part::Picture(.., data) => conics.holds(data),
                     _ => false,
                 }
@@ -1152,7 +1155,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
 
 fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Bounds<Pixels>, [f32; 4])>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.is_plain(&s.conics) {
+    if group.draws_exactly(t, &s.conics, &s.layers.drawn) {
         return false;
     }
     let scale = s.scale;
@@ -1354,8 +1357,8 @@ pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, acr
 #[cfg(test)]
 mod tests {
     use super::super::{
-        STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
-        loom_shadow, replay::{loom_record_begin, loom_record_end}, reset,
+        STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move,
+        loom_path_stroke, loom_quad, loom_shadow, replay::{loom_record_begin, loom_record_end}, reset,
     };
     use super::*;
     use crate::desktop::media::tests::exclusive;
@@ -1983,6 +1986,54 @@ mod tests {
         loom_clip_pop();
         assert!(quarter(300., 0.));
         assert_eq!(turned().pop().unwrap().picture.texture.size, [22, 22]);
+        reset();
+    }
+
+    #[test]
+    fn only_shapes_that_stay_exact_are_given_back() {
+        let _guard = exclusive();
+        reset();
+        let triangle = || {
+            loom_path_begin();
+            loom_path_move(0., 0.);
+            loom_path_line(40., 0.);
+            loom_path_line(20., 40.);
+            loom_path_close();
+        };
+        let given = |[a, b, c, d]: [f32; 4], shape: &dyn Fn()| {
+            start();
+            assert!(loom_turn_begin());
+            shape();
+            !loom_turn_end(a, b, c, d, 100., 100., 1.)
+        };
+        let filled = || {
+            triangle();
+            loom_path_fill(0x00ff00ff, false);
+        };
+        let stroked = || {
+            triangle();
+            loom_path_stroke(0x00ff00ff, 4., 0, 0);
+        };
+        let rounded = || loom_quad(0., 0., 40., 40., 8., 8., 8., 8., 0xff0000ff, 0., 0);
+        let bordered = || loom_quad(0., 0., 40., 40., 0., 0., 0., 0., 0xff0000ff, 4., 0x00ff00ff);
+        let shade = || {
+            loom_gradient(90.);
+            loom_gradient_stop(0., 0xff0000ff);
+            loom_gradient_stop(1., 0x0000ffff);
+        };
+        let shaded = || {
+            shade();
+            square(0., 0.);
+        };
+        let shaded_path = || {
+            shade();
+            filled();
+        };
+        for (turn, exact) in [([0.6, 0.8, -0.8, 0.6], true), ([-2., 0., 0., 2.], true), ([1., 0., 0.5, 1.], false), ([1., 0.5, 0.5, 1.], false), ([2., 0., 0., 1.], false), ([0.6, 0.8, -0.4, 0.3], false)] {
+            assert!(given(turn, &|| square(0., 0.)) && given(turn, &filled), "{turn:?}");
+            assert!([&stroked as &dyn Fn(), &rounded, &bordered].iter().all(|shape| given(turn, shape) == exact), "{turn:?}");
+            assert!(!given(turn, &shaded) && !given(turn, &shaded_path), "{turn:?}");
+        }
         reset();
     }
 

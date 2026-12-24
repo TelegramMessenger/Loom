@@ -37,6 +37,7 @@ final class PointerReachTests: XCTestCase {
                 case 14: out += ".frame(width: \(pick([20, 60, 120])))"
                 case 15: out += ".frame(height: \(pick([10, 40, 90])))"
                 case 16: out += ".blend(\"\(pick(["multiply", "destinationOut"]))\")"
+                case 17: out += ".transform(matrix: \(flag()) ? [1, 0.4, -0.7, 1.2, \(number()), 0] : \(pick(["[]", "[0.8, 0, 0, -0.004, 0, 1, 0, 0, 0, 0, 1, 0, 0, 30, 0, 1]", "[0, 0, 0, 1, 0, 0]"])))"
                 default: out += ".onTap {}"
                 }
             }

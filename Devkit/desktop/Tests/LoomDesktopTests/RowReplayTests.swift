@@ -36,6 +36,7 @@ final class RowReplayTests: XCTestCase {
                         Text(row.title).font(size: 13, weight: "bold")
                         Text(row.body).font(size: 12).color("secondary")
                         Text("plain")
+                        if row.id % 4 == 0 { Text("slanted").font(size: 11).transform(matrix: [1, 0.2, 0, 1, 4, 0]) }
                         if row.id % 4 == 2 { HStack(spacing: 4) { for n in [1, 2] key n { HStack { Rect().fill("accent").frame(width: 6 + n, height: 8) } } }.replicate(count: 3, x: 30, opacity: -0.2) }
                         if row.id % 4 == 3 { Text("round the edge").font(size: 10).frame(width: 90, height: 40).alongPath(radius: 12, speed: 20) }
                         if row.live > 0 { Text("live").font(size: 11).keyframes(opacity: [1, 0.2, 1], duration: 0.4, repeat: true, restart: row.live) }
@@ -56,8 +57,8 @@ final class RowReplayTests: XCTestCase {
         })
     }
 
-    private func feed(steps: Int, scale: Float, reuses: Bool) throws -> (picture: Data, replayed: Int) {
-        let size = CGSize(width: 260, height: 300)
+    private func feed(_ change: String = "", steps: Int, scale: Float, reuses: Bool) throws -> (picture: Data, replayed: Int) {
+        let size = CGSize(width: 260, height: 300), source = source.replacingOccurrences(of: ".padding(4)", with: ".padding(4)" + change)
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": rows(30)])
         var time = 0.0
         screen.painter.reusesRows = reuses
@@ -86,6 +87,17 @@ final class RowReplayTests: XCTestCase {
                 XCTAssertEqual(painted.replayed, 0)
                 XCTAssertGreaterThan(replayed.replayed, 0)
                 XCTAssertEqual(replayed.picture, painted.picture, "step \(steps) at \(scale)x")
+            }
+        }
+    }
+
+    func testARowWithAMatrixIsPaintedInEveryFrame() throws {
+        for matrix in ["[1.1, 0, 0, 1.1, 8, 0]", "[1, 0.1, 0, 0.9, 0, 0]"] {
+            let change = ".transform(matrix: \(matrix))"
+            for steps in [9, 33] {
+                let painted = try feed(change, steps: steps, scale: 1, reuses: false), shown = try feed(change, steps: steps, scale: 1, reuses: true)
+                XCTAssertEqual(shown.replayed, 0)
+                XCTAssertEqual(shown.picture, painted.picture, "\(matrix) step \(steps)")
             }
         }
     }
