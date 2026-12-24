@@ -502,7 +502,7 @@ public struct Expr: Hashable {
                 let widened = exprs[i].widen(deps, whole, fields, refinable)
                 if lowest != previous { captured[i] = lowest }
                 if widened || lowest != previous {
-                    if facts.callsLater { changes[i] = time + 1 }
+                    if facts.callsLater { changes[i] = time }
                     changed = true
                 }
                 if lowest != Int.max && !exprs[i].usesLocals { exprs[i].usesLocals = true }
