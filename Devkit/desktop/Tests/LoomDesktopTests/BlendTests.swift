@@ -228,6 +228,24 @@ final class BlendTests: XCTestCase {
         XCTAssertNotEqual(try shot(rows([30], "")), whole)
     }
 
+    func testOpacityPreservesWhichBoxGradientsCanBlend() throws {
+        try XCTSkipUnless(loom_glass_supported())
+        for kind in ["linear", "radial", "conic"] {
+            let box = "Rect().gradient(type: \"\(kind)\", colors: [\"#ff0000\", \"#ff1100\"]).frame(width: 60, height: 40)"
+            for opacity in [1.0, 0.99] {
+                let plain = try shot(over("#0000ff", box + ".opacity(\(opacity))"))
+                let blended = box + ".blend(\"multiplyBlendMode\")"
+                let mixed = try shot(over("#0000ff", blended + ".opacity(\(opacity))"))
+                if kind == "linear" {
+                    XCTAssertNotEqual(mixed, plain)
+                } else {
+                    XCTAssertEqual(mixed, plain, "\(kind) \(opacity)")
+                    XCTAssertEqual(try shot(over("#0000ff", "ZStack { \(blended) }.opacity(\(opacity))")), plain, kind)
+                }
+            }
+        }
+    }
+
     func testAGradientIsMixed() throws {
         let gradient = "Rect().frame(width: 60, height: 40).gradient(colors: [\"#000000\", \"#ff0000\"], angle: 90)"
         let mixed = try shot(over("#0000ff", gradient + ".blend(\"plusL\")"))

@@ -614,7 +614,7 @@ final class Painter {
             rewind(seen, scrolled)
         }
         let fadesView = c.alpha < canvas.alpha * 0.999
-        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView {
+        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty || fadesView && Self.mixesFill(e.style.gradient) {
             let mixed = c.mixed(e, blend) { canvas in
                 glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
             }
@@ -1109,6 +1109,12 @@ final class Painter {
             if intervals[0] == 0 { return nil }
         }
         return intervals
+    }
+
+    private static func mixesFill(_ gradient: Value) -> Bool {
+        guard let fields = gradient.fields else { return true }
+        let type = fields["type"]?.asString
+        return type != "radial" && type != "conic" && (fields["colors"]?.asList?.count ?? 0) <= 16
     }
 
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Moving? = nil) -> Gradient? {
