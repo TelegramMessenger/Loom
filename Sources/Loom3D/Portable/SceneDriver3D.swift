@@ -15,6 +15,7 @@ public final class SceneDriver3D {
     private var fogColor: UInt32 = 0
     public var glyphMask: SceneGlyph3D? {
         didSet {
+            raster.glyphMask = glyphMask
             asciiPass = nil
             needsDraw = true
         }
@@ -33,6 +34,7 @@ public final class SceneDriver3D {
     private var spec = Value.null
     private var camera = SceneCamera3D()
     private var view = SceneView3D()
+    private var gust: Float = 1
     private var paused = false
     private var ticking = true
     private var size = CGSize.zero
@@ -113,7 +115,7 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || asciiAnimating
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating
     }
 
     private var asciiAnimating: Bool {
@@ -173,6 +175,7 @@ public final class SceneDriver3D {
         view.shadows = SceneShadows3D(fields)
         scene.linear = fields?["linear"]?.isTruthy ?? false
         view.linear = scene.linear
+        gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
         if asciiConfig == nil { asciiPass = nil }
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
@@ -341,6 +344,10 @@ public final class SceneDriver3D {
         needsUpdate = false
         if asciiConfig != nil && glyphMask != nil { sprites.removeAll() } else { updateSprites(sprite) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
+        if scene.hasGrass || !scene.swayNodes.isEmpty {
+            view.phases.advance(scene, gust: gust)
+            scene.gust = Float(view.phases.gust)
+        }
         view.lighting = SceneLighting3D(scene.authoredNodes)
         look(after: unseen)
         unseen = 0

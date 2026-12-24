@@ -15,6 +15,7 @@ struct SceneView3D {
     var fogColor = F3(0, 0, 0)
     var background: UInt32 = 0
     var triangles = Int.max
+    var phases = ScenePhases3D()
     var ascii = false
 }
 
@@ -32,11 +33,13 @@ final class SceneRaster3D {
     private(set) var asciiSets: [F4] = []
     private(set) var asciiTints: [F4] = []
 
+    var glyphMask: SceneGlyph3D? { didSet { frame.grass = nil } }
+    var animatesGrass: Bool { frame.grass?.animating == true }
     var width: Int { frame.width }
     var height: Int { frame.height }
     var bytes: Int {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
-        return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
+        return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0) + (frame.grass?.bytes ?? 0)
             + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride
             + frame.emissions.capacity * MemoryLayout<RasterEmission3D>.stride
             + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
@@ -55,8 +58,9 @@ final class SceneRaster3D {
     func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, sprites: [String: SceneSprite3D] = [:]) -> Bool {
         var view = view
         if view.shadow != nil && !needsShadows(scene, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
+        let grass = frame.grass
         guard begin(view, width: width, height: height) else { return false }
-        if view.linear { frame.addLinear(scene, view, sprites) } else { frame.add(scene, view, materials) }
+        if view.linear { frame.addLinear(scene, view, sprites) } else { frame.add(scene, view, materials, glyphMask, grass) }
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
         return true
@@ -65,9 +69,13 @@ final class SceneRaster3D {
     private func needsShadows(_ scene: Scene3DModel, ambient: Float, ascii: Bool) -> Bool {
         var casts = ambient < 1, receives = false
         for n in scene.nodes where n.hasBounds && n.visible && n.shown {
-            guard n.kind == .model || (n.kind == .mesh || n.kind == .voxels) && (ascii || n.material != RasterSurface3D.glyphs) else { continue }
-            if n.castShadow { casts = true }
-            if n.receiveShadow, n.material != RasterSurface3D.unlit { receives = true }
+            if n.kind == .grass {
+                if n.receiveShadow, glyphMask != nil { receives = true }
+            } else {
+                guard n.kind == .model || (n.kind == .mesh || n.kind == .voxels) && (ascii || n.material != RasterSurface3D.glyphs) else { continue }
+                if n.castShadow { casts = true }
+                if n.receiveShadow, n.material != RasterSurface3D.unlit { receives = true }
+            }
             if casts && receives { return true }
         }
         return false
@@ -129,6 +137,7 @@ extension RasterFrame3D {
         (self.width, self.height) = (width, height)
         half = SIMD2(Float(width), Float(height)) / 2
         drawnTriangles = 0
+        grass = nil
         asciiSets = view.ascii ? AsciiNodeSets() : nil
         vertices.removeAll(keepingCapacity: true)
         triangles.removeAll(keepingCapacity: true)
@@ -167,7 +176,7 @@ extension RasterFrame3D {
         gloss = nil
     }
 
-    mutating func add(_ scene: Scene3DModel, _ view: SceneView3D, _ materials: RasterMaterials3D) {
+    mutating func add(_ scene: Scene3DModel, _ view: SceneView3D, _ materials: RasterMaterials3D, _ mask: SceneGlyph3D?, _ cached: RasterGrass3D?) {
         let planes = M3D.frustumPlanes(view.viewProj)
         var fringe: [Node3D] = []
         var models: [(Node3D, Range<Int>)] = []
@@ -189,15 +198,28 @@ extension RasterFrame3D {
                 style(node, range)
             }
         }
+        var fields: [(Node3D, GlyphGrass3D)] = []
+        var cards = 0
         for node in scene.nodes where node.hasBounds && node.visible && node.shown && node.lo.x <= node.hi.x {
             if M3D.boxVisible(planes, node.lo, node.hi, margin: 0) {
-                submit(node)
+                if let field = node.grass {
+                    guard mask != nil, field.cards.count <= GlyphGrass3D.cardBudget(scene.trust) - cards else { continue }
+                    fields.append((node, field))
+                    cards += field.cards.count
+                } else {
+                    submit(node)
+                }
             } else if view.shadow != nil, node.castShadow, M3D.boxVisible(planes, node.lo, node.hi, margin: 2) {
                 fringe.append(node)
             }
         }
         for node in fringe where drawnTriangles < view.triangles { submit(node) }
         for (node, range) in models { style(node, range) }
+        if let mask, !fields.isEmpty {
+            let pass = cached ?? RasterGrass3D()
+            pass.prepare(fields, scene, view, &self, mask: mask)
+            grass = pass
+        }
     }
 
     private mutating func add(_ node: Node3D, _ view: SceneView3D, _ scene: Scene3DModel, _ materials: RasterMaterials3D) {
