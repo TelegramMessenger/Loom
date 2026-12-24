@@ -17,6 +17,8 @@ public enum KeyHandlerResult {
 
 public final class LoomWindowRouter {
     public typealias Action = (LoomInputEvent) -> KeyHandlerResult
+    private typealias ShortcutAction = (LoomInputEvent?) -> KeyHandlerResult
+    private typealias ShortcutHandler = Handler<ShortcutAction>
 
     private struct Handler<Action> {
         weak var owner: AnyObject?
@@ -38,7 +40,7 @@ public final class LoomWindowRouter {
     public static let movementKeys: Set<UInt16> = [53, 123, 124, 48, 126, 125, 49]
     private static let enter = UInt16(36), keypadEnter = UInt16(76)
     private var keys: [UInt16: [Handler<Action>]] = [:]
-    private var shortcuts: [String: [Handler<(LoomInputEvent?) -> KeyHandlerResult>]] = [:]
+    private var shortcuts: [String: [ShortcutHandler]] = [:]
     private var pointers: [LoomEventKind: [Handler<Action>]] = [:]
     private var responders: [Handler<(ignored: Set<UInt16>, target: () -> LoomFocusTarget?)>] = []
     private var copies: [Handler<() -> Void>] = []
@@ -56,10 +58,22 @@ public final class LoomWindowRouter {
         return Handler(owner: owner, priority: priority, order: order, modifiers: modifiers, action: action)
     }
 
+    private static func insert<Action>(_ handler: Handler<Action>, into handlers: inout [Handler<Action>]) {
+        var index = handlers.count
+        while index > 0, handlers[index - 1].priority <= handler.priority {
+            index -= 1
+        }
+        handlers.insert(handler, at: index)
+    }
+
     private static func codes(_ code: UInt16) -> [UInt16] { code == enter ? [enter, keypadEnter] : [code] }
 
     public func setKey(_ code: UInt16, with owner: AnyObject, priority: HandlerPriority, modifiers: LoomModifierFlags? = nil, _ action: @escaping Action) {
-        for code in Self.codes(code) { keys[code, default: []].append(handler(owner, priority, modifiers, action)) }
+        for code in Self.codes(code) {
+            var handlers = keys[code] ?? []
+            Self.insert(handler(owner, priority, modifiers, action), into: &handlers)
+            keys[code] = handlers
+        }
     }
 
     public func removeKey(_ code: UInt16, of owner: AnyObject, modifiers: LoomModifierFlags? = nil) {
@@ -67,13 +81,58 @@ public final class LoomWindowRouter {
     }
 
     public func setShortcut(_ command: String, with owner: AnyObject, priority: HandlerPriority, _ action: @escaping (LoomInputEvent?) -> KeyHandlerResult) {
-        shortcuts[command, default: []].append(handler(owner, priority, nil, action))
+        var handlers = shortcuts[command] ?? []
+        Self.insert(handler(owner, priority, nil, action), into: &handlers)
+        shortcuts[command] = handlers
     }
 
     public func removeShortcut(_ command: String, of owner: AnyObject) { shortcuts[command]?.removeAll { $0.owner == nil || $0.owner === owner } }
 
+    private func boundHandlers(for event: LoomInputEvent) -> [ShortcutHandler] {
+        let names = commands(event)
+        guard !names.isEmpty else { return [] }
+        if names.count == 1 {
+            let source = shortcuts[names[0]] ?? []
+            if source.contains(where: { $0.owner == nil }) {
+                var live: [ShortcutHandler] = []
+                live.reserveCapacity(source.count)
+                for item in source where item.owner != nil { live.append(item) }
+                return live
+            }
+            return source
+        }
+        var sources: [[ShortcutHandler]] = []
+        sources.reserveCapacity(names.count)
+        for name in names { sources.append(shortcuts[name] ?? []) }
+        var cursors = [Int](repeating: 0, count: sources.count)
+        var bound: [ShortcutHandler] = []
+        while true {
+            var best = -1
+            var bestPriority = HandlerPriority.gesture
+            var bestOrder = 0
+            for sourceIndex in 0..<sources.count {
+                let cursor = cursors[sourceIndex]
+                if cursor < sources[sourceIndex].count {
+                    let candidate = sources[sourceIndex][cursor]
+                    if best < 0 || candidate.priority > bestPriority || (candidate.priority == bestPriority && candidate.order > bestOrder) {
+                        best = sourceIndex
+                        bestPriority = candidate.priority
+                        bestOrder = candidate.order
+                    }
+                }
+            }
+            guard best >= 0 else { break }
+            let next = sources[best][cursors[best]]
+            cursors[best] += 1
+            if next.owner != nil { bound.append(next) }
+        }
+        return bound
+    }
+
     public func perform(shortcut command: String, event: LoomInputEvent? = nil) -> KeyHandlerResult {
-        for handler in (shortcuts[command] ?? []).filter({ $0.owner != nil }).sorted(by: Handler.runsBefore) {
+        let candidates = shortcuts[command] ?? []
+        let handlers = candidates.contains(where: { $0.owner == nil }) ? candidates.filter { $0.owner != nil } : candidates
+        for handler in handlers {
             let result = handler.action(event)
             if result != .rejected { return result }
         }
@@ -82,22 +141,27 @@ public final class LoomWindowRouter {
 
     public func setPointer(_ kind: LoomEventKind, with owner: AnyObject, priority: HandlerPriority, _ action: @escaping Action) {
         if priority == .gesture { pointers[kind]?.removeAll { $0.priority == priority && $0.owner === owner } }
-        pointers[kind, default: []].append(handler(owner, priority, nil, action))
+        var handlers = pointers[kind] ?? []
+        Self.insert(handler(owner, priority, nil, action), into: &handlers)
+        pointers[kind] = handlers
     }
 
     public func removePointer(_ kind: LoomEventKind, of owner: AnyObject) { pointers[kind]?.removeAll { $0.owner == nil || $0.owner === owner } }
 
     public func setResponder(with owner: AnyObject, priority: HandlerPriority, ignoring: Set<UInt16> = [], _ target: @escaping () -> LoomFocusTarget?) {
-        responders.append(handler(owner, priority, nil, (ignoring, target)))
+        Self.insert(handler(owner, priority, nil, (ignoring, target)), into: &responders)
     }
 
     public func removeResponder(of owner: AnyObject) { responders.removeAll { $0.owner == nil || $0.owner === owner } }
 
     public func responderTargets(for event: LoomInputEvent? = nil) -> [() -> LoomFocusTarget?] {
         if let event, !event.eventModifiers.isDisjoint(with: [.option, .command, .control]) { return [] }
-        return responders.sorted(by: Handler.runsBefore).filter { handler in
-            handler.owner != nil && event.map { !handler.action.ignored.contains($0.keyCode) } != false
-        }.map(\.action.target)
+        let handlers = responders
+        var targets: [() -> LoomFocusTarget?] = []
+        for handler in handlers where handler.owner != nil && (event.map { !handler.action.ignored.contains($0.keyCode) } ?? true) {
+            targets.append(handler.action.target)
+        }
+        return targets
     }
 
     public func setCopy(with owner: AnyObject, _ action: @escaping () -> Void) {
@@ -107,18 +171,41 @@ public final class LoomWindowRouter {
 
     public var copy: (() -> Void)? { copies.last { $0.owner != nil }?.action }
 
+    private func purge<Key: Hashable, Action>(_ map: inout [Key: [Handler<Action>]], of owner: AnyObject?) {
+        var needed = false
+        scan: for handlers in map.values {
+            for handler in handlers where handler.owner == nil || (owner != nil && handler.owner === owner) {
+                needed = true
+                break scan
+            }
+        }
+        guard needed else { return }
+        map = map.mapValues { handlers in
+            handlers.filter { $0.owner != nil && $0.owner !== owner }
+        }
+    }
+
+    private func purge<Action>(_ handlers: inout [Handler<Action>], of owner: AnyObject?) {
+        var needed = false
+        for handler in handlers where handler.owner == nil || (owner != nil && handler.owner === owner) {
+            needed = true
+            break
+        }
+        guard needed else { return }
+        handlers.removeAll { $0.owner == nil || (owner != nil && $0.owner === owner) }
+    }
+
     public func removeAll(of owner: AnyObject?) {
-        func stays<Action>(_ handler: Handler<Action>) -> Bool { handler.owner != nil && handler.owner !== owner }
         if swipe?.owner == nil {
             swipe = nil
         } else if swipe?.owner === owner, swipe?.isEnding == false {
             endsSwipeWithOwner ? abortSwipe() : (swipe = nil)
         }
-        keys = keys.mapValues { $0.filter(stays) }
-        shortcuts = shortcuts.mapValues { $0.filter(stays) }
-        pointers = pointers.mapValues { $0.filter(stays) }
-        responders = responders.filter(stays)
-        copies = copies.filter(stays)
+        purge(&keys, of: owner)
+        purge(&shortcuts, of: owner)
+        purge(&pointers, of: owner)
+        purge(&responders, of: owner)
+        purge(&copies, of: owner)
     }
 
     public func track(_ owner: AnyObject, _ update: @escaping (LoomInputEvent?) -> Void) { swipe = Swipe(owner: owner, update: update) }
@@ -131,9 +218,10 @@ public final class LoomWindowRouter {
 
     public func key(_ event: LoomInputEvent, isKeyWindow: () -> Bool) -> KeyHandlerResult? {
         removeAll(of: nil)
-        let own = (keys[event.keyCode] ?? []).sorted(by: Handler.runsBefore)
-        let bound = commands(event).flatMap { shortcuts[$0] ?? [] }.filter { $0.owner != nil }.sorted(by: Handler.runsBefore)
-        for handler in (keys[Self.anyKey] ?? []).sorted(by: Handler.runsBefore) where handler.owner != nil {
+        let own = keys[event.keyCode] ?? []
+        let bound = boundHandlers(for: event)
+        let any = keys[Self.anyKey] ?? []
+        for handler in any where handler.owner != nil {
             if let first = own.first {
                 if handler.priority < first.priority { continue }
                 if let modifiers = first.modifiers, event.eventModifiers.isSuperset(of: modifiers), handler.priority != .supreme { continue }
@@ -142,14 +230,17 @@ public final class LoomWindowRouter {
             let result = handler.action(event)
             if result != .rejected { return result }
         }
-        var plain = own[...], named = bound[...]
-        while !plain.isEmpty || !named.isEmpty {
-            if let next = named.first, plain.first.map({ next.priority >= $0.priority }) ?? true {
-                named.removeFirst()
+        var plain = 0, named = 0
+        while plain < own.count || named < bound.count {
+            if named < bound.count, plain >= own.count || bound[named].priority >= own[plain].priority {
+                let next = bound[named]
+                named += 1
                 guard isKeyWindow() else { continue }
                 let result = next.action(event)
                 if result != .rejected { return result }
-            } else if let next = plain.popFirst() {
+            } else if plain < own.count {
+                let next = own[plain]
+                plain += 1
                 if next.owner == nil { continue }
                 if let modifiers = next.modifiers, !event.eventModifiers.isSuperset(of: modifiers) { continue }
                 guard isKeyWindow() else { continue }
@@ -161,7 +252,8 @@ public final class LoomWindowRouter {
     }
 
     private func takes(_ event: LoomInputEvent) -> Bool {
-        for handler in (pointers[event.eventKind] ?? []).sorted(by: Handler.runsBefore) where handler.owner != nil {
+        let handlers = pointers[event.eventKind] ?? []
+        for handler in handlers where handler.owner != nil {
             switch handler.action(event) {
             case .invoked: return true
             case .rejected: continue
