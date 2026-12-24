@@ -20,6 +20,9 @@ extension SceneDriver3D: LoomSpatialAudioSource {
     public func spatialPosition(of element: Element) -> SIMD3<Float>? { scene.existing(element)?.worldPosition }
 
     public func spatialListener() -> LoomAudioListener? {
-        looked.map { LoomAudioListener(eye: $0.eye, target: $0.target) }
+        if let looked { return LoomAudioListener(eye: looked.eye, target: looked.target) }
+        guard !camera.follow.isEmpty else { return LoomAudioListener(eye: camera.position, target: camera.target) }
+        let hero = scene.node(camera.follow)?.worldPosition ?? camera.target
+        return LoomAudioListener(eye: hero + camera.offset, target: hero + camera.target)
     }
 }

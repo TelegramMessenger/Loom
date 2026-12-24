@@ -49,7 +49,7 @@ public final class SceneDriver3D {
     private(set) var physics: ScenePhysics?
     private weak var container: Element?
     private var spec = Value.null
-    private var camera = SceneCamera3D()
+    private(set) var camera = SceneCamera3D()
     private var view = SceneView3D()
     private var gust: Float = 1
     private var contactShadows = true

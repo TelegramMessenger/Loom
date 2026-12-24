@@ -11,8 +11,8 @@ extension Screen: LoomAudioHost {
     var bounds: CGRect { CGRect(origin: .zero, size: size) }
     var sounds: LoomAudioAssetSource? { nil }
     var spatialAudioSources: [LoomSpatialAudioSource] {
-        let bodies: [LoomSpatialAudioSource] = physicsSimulation.map { [$0] } ?? []
-        return bodies + (scenes?.drivers ?? [])
+        let sources: [LoomSpatialAudioSource?] = [physicsSimulation, scenes?.first]
+        return sources.compactMap { $0 }
     }
     var audioPlugin: LoomAudioPlugin? { sound }
 

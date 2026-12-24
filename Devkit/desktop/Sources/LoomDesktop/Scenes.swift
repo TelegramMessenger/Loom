@@ -117,7 +117,7 @@ final class Scenes {
     var takesKeys: Bool { handlesKeys && images > 0 }
     var bufferBytes: Int { shown.reduce(0) { $0 + $1.driver.bufferBytes } }
     var images: Int { shown.count { $0.image != nil } }
-    var drivers: [SceneDriver3D] { shown.map(\.driver) }
+    var first: SceneDriver3D? { shown.first?.driver }
     var isRunning: Bool { shown.contains { $0.cancelFrames != nil } }
 
     func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
@@ -128,7 +128,7 @@ final class Scenes {
         SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
             guard let self else { return [] }
             if self.pendingLayout { self.sync() }
-            return self.drivers
+            return self.shown.map(\.driver)
         }, redraw: { loom_host_redraw() })
     }
 

@@ -3,6 +3,7 @@
 @testable import Loom2D
 @testable import LoomAudio
 import LoomCompiler
+import LoomCore
 import LoomUI
 import XCTest
 
@@ -254,6 +255,36 @@ final class DocumentAudioTests: XCTestCase {
                 XCTAssertEqual(screen.sound?.session.paused, still, world)
             }
         }
+    }
+
+    func testABodyInAMovedAndScaledViewIsHeardWhereItIsSeen() throws {
+        let screen = try show("""
+        VStack {
+            Physics(gravity: [0, 0], bounds: false) {
+                Circle().frame(width: 20, height: 20).offset(x: 10, y: 10).body(.static).sound("builtin:engine", loop: true).id("horn")
+            }.frame(width: 100, height: 100)
+        }.frame(width: 100, height: 100).offset(x: 40).scale(0.5)
+        """)
+        let horn = try XCTUnwrap(screen.element(withId: "horn"))
+        let heard = try XCTUnwrap(screen.sound?.session.position?(horn))
+        let container = try XCTUnwrap(screen.physicsSimulation?.container)
+        let seen = screen.window(container).apply(CGPoint(x: 20, y: 20))
+        XCTAssertEqual(heard.x, Float(seen.x), accuracy: 0.01)
+        XCTAssertEqual(heard.y, Float(seen.y), accuracy: 0.01)
+        XCTAssertNotEqual(seen.x, LoomFocusTraversal.absoluteFrame(container).minX + 20, accuracy: 1)
+    }
+
+    func testOnlyTheFirstSceneIsHeard() throws {
+        let screen = try show("""
+        VStack(spacing: 0) {
+            Scene3D(background: "#000000") { Mesh(.box) }.frame(width: 200, height: 50)
+            Scene3D(paused: true) { Mesh(.box).position([3, 0, 0]).sound("builtin:engine", loop: true).id("horn") }.frame(width: 200, height: 50)
+        }
+        """)
+        let session = try XCTUnwrap(screen.sound).session
+        XCTAssertEqual(screen.spatialAudioSources.count, 1)
+        XCTAssertFalse(session.paused)
+        XCTAssertNotEqual(session.position?(try XCTUnwrap(screen.element(withId: "horn"))), SIMD3(3, 0, 0))
     }
 
     func testANodeOfASceneIsHeardByTheCamera() throws {

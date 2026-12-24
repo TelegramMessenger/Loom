@@ -46,9 +46,10 @@ final class SceneDriver3DTests: XCTestCase {
 
     func testTheCameraIsTheEar() throws {
         let stage = try Stage(scene("Mesh(.box).position([2, 1, 0]).id(\"horn\"); Mesh(.box).id(\"hero\")", "camera: .follow(\"hero\", offset: [0, 9, 0])"))
-        XCTAssertNil(stage.driver.spatialListener())
+        let ear = LoomAudioListener(position: F3(0, 9, 0), forward: F3(0, -1, 0), up: F3(0, 0, -1))
+        XCTAssertEqual(stage.driver.spatialListener(), ear)
         XCTAssertTrue(stage.draw())
-        XCTAssertEqual(stage.driver.spatialListener(), LoomAudioListener(position: F3(0, 9, 0), forward: F3(0, -1, 0), up: F3(0, 0, -1)))
+        XCTAssertEqual(stage.driver.spatialListener(), ear)
         var horn: Element?
         stage.runtime.root.forEachDescendant { if $0.style.id == "horn" { horn = $0 } }
         let element = try XCTUnwrap(horn)
