@@ -184,7 +184,9 @@ mod tests {
         let mut tiny = Vec::new();
         let encoder =
             PngEncoder::new_with_quality(&mut tiny, CompressionType::Best, FilterType::NoFilter);
-        GrayImage::new(128, 8193).write_with_encoder(encoder).unwrap();
+        GrayImage::new(128, 8193)
+            .write_with_encoder(encoder)
+            .unwrap();
         assert!(tiny.len() < 128 * 8193 / 256);
         assert!(Media::open(&tiny).is_none());
         let picture = png(8193, false);
