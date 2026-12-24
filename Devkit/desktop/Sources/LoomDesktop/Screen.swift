@@ -433,7 +433,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.engine.rightToLeft = rightToLeft
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
         made.runtime.profiler = fixture?.profiler
-        made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
+        made.runtime.actionTimerClock = { [weak self] in self?.timer($0, $1, $2) }
         fixture?.prepare(made.runtime)
         made.runtime.delegate = self
         made.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
@@ -466,7 +466,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return { [weak clock] in clock?.frames.remove(id) }
     }
 
-    func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+    func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) { Desktop.followTimers(of: self) }
 
     func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = Canvas()) {
         placement = Affine()
@@ -3530,6 +3530,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func send(_ name: String, _ arguments: [Value] = []) -> Bool { runtime.handle(name, arguments) }
 
     func meta(_ key: String) -> Value? { openingMeta[key] ?? document.meta[key] }
+
+    var playsFixture: Bool { fixture != nil || painter.isFixture }
 
     func localized(_ key: String) -> String { environment.localized(key) }
 
