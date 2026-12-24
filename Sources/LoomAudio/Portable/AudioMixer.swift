@@ -109,19 +109,28 @@ struct LoomAudioBlock {
         Self.add(voice.right, count, &rightGain, to: &right)
     }
 
+    mutating func blend(_ count: Int, _ effects: LoomAudioBlock, _ effect: inout LoomAudioRamp, _ music: LoomAudioBlock, _ song: inout LoomAudioRamp,
+                        _ master: inout LoomAudioRamp) {
+        let ramping = min(count, max(master.framesLeft, effect.framesLeft, song.framesLeft))
+        var (effectNow, songNow, masterNow) = (effect, song, master)
+        for index in 0..<ramping {
+            let (effect, song, master) = (effectNow.next(), songNow.next(), masterNow.next())
+            left[index] = (effects.left[index] * effect + music.left[index] * song) * master
+            right[index] = (effects.right[index] * effect + music.right[index] * song) * master
+        }
+        (effect, song, master) = (effectNow, songNow, masterNow)
+        Self.blend(ramping..<count, effects.left, effect.current, music.left, song.current, master.current, into: &left)
+        Self.blend(ramping..<count, effects.right, effect.current, music.right, song.current, master.current, into: &right)
+    }
+
     mutating func add(_ block: LoomAudioBlock, _ count: Int) {
         for index in 0..<count { left[index] += block.left[index] }
         for index in 0..<count { right[index] += block.right[index] }
     }
 
-    mutating func blend(_ count: Int, _ effects: LoomAudioBlock, _ effect: Float, _ music: LoomAudioBlock, _ song: Float, _ master: Float) {
-        Self.blend(count, effects.left, effect, music.left, song, master, into: &left)
-        Self.blend(count, effects.right, effect, music.right, song, master, into: &right)
-    }
-
-    private static func blend(_ count: Int, _ effects: [Float], _ effect: Float, _ music: [Float], _ song: Float, _ master: Float,
+    private static func blend(_ range: Range<Int>, _ effects: [Float], _ effect: Float, _ music: [Float], _ song: Float, _ master: Float,
                               into block: inout [Float]) {
-        for index in 0..<count { block[index] = (effects[index] * effect + music[index] * song) * master }
+        for index in range { block[index] = (effects[index] * effect + music[index] * song) * master }
     }
 
     func write(_ count: Int, to output: inout [Float], at start: Int) {
@@ -135,7 +144,9 @@ struct LoomAudioBlock {
 
     private static func add(_ voice: [Float], _ count: Int, _ gain: inout LoomAudioRamp, to block: inout [Float]) {
         let ramping = min(count, gain.framesLeft)
-        for index in 0..<ramping { block[index] += voice[index] * gain.next() }
+        var now = gain
+        for index in 0..<ramping { block[index] += voice[index] * now.next() }
+        gain = now
         let level = gain.current
         for index in ramping..<count { block[index] += voice[index] * level }
     }
@@ -238,15 +249,7 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
             music.skip(count)
             return false
         }
-        if max(master.framesLeft, effects.framesLeft, music.framesLeft) == 0 {
-            voice.blend(count, effectsBlock, effects.current, musicBlock, music.current, master.current)
-        } else {
-            for index in 0..<count {
-                let (effect, song, master) = (effects.next(), music.next(), master.next())
-                voice.left[index] = (effectsBlock.left[index] * effect + musicBlock.left[index] * song) * master
-                voice.right[index] = (effectsBlock.right[index] * effect + musicBlock.right[index] * song) * master
-            }
-        }
+        voice.blend(count, effectsBlock, &effects, musicBlock, &music, &master)
         block.add(voice, count)
         return true
     }
@@ -476,6 +479,10 @@ struct LoomAudioReader {
         fill()
     }
 
+    private static func repeatLast(_ frames: Int, in samples: inout [Float], from start: Int) {
+        for index in start..<samples.count { samples[index] = samples[index - frames] }
+    }
+
     private mutating func fill() {
         while filled < Self.chunk {
             guard let part = head.take(Self.chunk - filled) else {
@@ -490,6 +497,11 @@ struct LoomAudioReader {
                 clip.read(channel: channel, from: part.lowerBound, count: part.count, into: &scratch[channel], at: filled)
             }
             filled += part.count
+            let rest = Self.chunk - filled
+            guard rest > 0, part.count == head.frames, head.loops else { continue }
+            for channel in scratch.indices { Self.repeatLast(part.count, in: &scratch[channel], from: filled) }
+            head.pass(rest)
+            filled = Self.chunk
         }
     }
 }
