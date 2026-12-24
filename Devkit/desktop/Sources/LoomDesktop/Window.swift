@@ -7,6 +7,7 @@ enum Desktop {
             guard let oldValue, oldValue !== screen else { return }
             oldValue.cancelPinch()
             if let screen { retitle(screen.title) }
+            if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
     static var retitle: (String) -> Void = { loom_host_title($0) }

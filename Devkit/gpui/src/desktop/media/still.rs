@@ -29,6 +29,14 @@ pub fn loom_image_read(id: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
     })
 }
 
+#[ffi_export]
+pub fn loom_image_visible(id: u32) -> bool {
+    STORE.with_borrow(|s| {
+        let pixels = s.items.get(id.wrapping_sub(1) as usize).and_then(|media| media.pixels.as_ref());
+        pixels.is_some_and(|pixels| pixels.bytes().as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0))
+    })
+}
+
 fn image_from_bgra(bgra: &[u8], width: u32) -> Option<Media> {
     let row = width as usize * 4;
     if row == 0 || bgra.is_empty() || !bgra.len().is_multiple_of(row) {
@@ -86,6 +94,22 @@ mod tests {
         assert_eq!(read(id, 16).unwrap(), PIXELS);
         reset();
         stage::reset();
+    }
+
+    #[test]
+    fn a_picture_is_visible_once_one_of_its_pixels_is_not_transparent() {
+        use super::super::hosted::{loom_image_create, loom_image_push};
+        let _guard = exclusive();
+        reset();
+        let id = loom_image_create();
+        assert!(!loom_image_visible(id) && !loom_image_visible(0) && !loom_image_visible(id + 1));
+        let mut rgba = [0; 64];
+        assert!(loom_image_push(id, 4, 4, Some((&rgba[..]).into())));
+        assert!(!loom_image_visible(id));
+        rgba[43] = 1;
+        assert!(loom_image_push(id, 4, 4, Some((&rgba[..]).into())));
+        assert!(loom_image_visible(id));
+        reset();
     }
 
     #[test]

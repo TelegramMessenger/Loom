@@ -35,8 +35,23 @@ public final class LoomCoreTextLayout: LoomTextLayout {
     }
 }
 
-extension LoomCoreTextBackend {
+extension LoomCoreTextBackend: LoomTextBackend {
     public static let shared = LoomCoreTextBackend()
+
+    public func layout(_ request: LoomTextRequest, palette: LoomTextPalette) -> LoomTextLayout? {
+        coreLayout(request, theme: palette as? LoomTheme ?? .light)
+    }
+
+    public func lineHeight(_ font: FontSpec, palette: LoomTextPalette) -> CGFloat {
+        let resolved = LoomTextMetrics.font(font, theme: palette as? LoomTheme)
+        return floor(resolved.ascender - resolved.descender)
+    }
+
+    public func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTextPalette) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let metrics = Label(text, font: LoomTextMetrics.font(font, theme: palette as? LoomTheme)).line.metrics
+        return trailingWhitespace ? metrics.width : metrics.inkWidth
+    }
 
     public func coreLayout(_ request: LoomTextRequest, theme: LoomTheme, nativeFont: LoomFont? = nil, nativeInk: LoomColor? = nil,
                            nativeFaces: NativeFaces? = nil) -> LoomCoreTextLayout? {

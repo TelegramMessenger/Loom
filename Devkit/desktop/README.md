@@ -22,7 +22,7 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. It stays open under a popover that is opened from it, and closes together with it when the screen below opens another one. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.
 
-`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back.
+`emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back. Emit `launchFlight` before `open` to let a view [fly](#flights-between-documents) into the opened document.
 
 Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
 
@@ -162,6 +162,25 @@ When `Screen.draw` handles a span's image or emoji, `canvas.inlineInk` gives the
 ## Effects and flights
 
 `effects.play` and `effects.fly` draw a picture above the document, by the rules in [overlays](../../Sources/LoomCompiler/Docs/overlays.md#one-shot-effects-and-flights). The name is looked up like the name of an `Image`: in `--media`, then in `--icons`. An animated picture starts at its first frame and `effects.play` ends with its last one. A name without a picture draws nothing, and `then:` still runs.
+
+## Flights between documents
+
+A view with `flightSource("id")` flies to the new views with `flightTarget("id")` in the documents of the same window, cards included, by the rules in [animation](../../Sources/LoomCompiler/Docs/animation.md#flightsource-flighttarget-onflight). A document starts it with an event:
+
+```loom
+Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks": true]); emit("open", "viewer") }
+```
+
+`parks`, `timeout` and `conceals` are optional. Launch before the change that shows the target and before `emit("open", …)`, because the opened document covers the one with the source. Launch before `emit("close")` too, a closed document starts no flight. Swift code calls `launchFlight` and `cancelFlight` on the `Screen` that has the source. There `drop`, `anchors` and `snapshotFrame` can be given too. All of them mean the same as in LoomUI, and `onFlight` gets the same `landing`.
+
+- The snapshot is a picture of the source at the launch, with the documents inside it. Glass and backdrops are drawn as a panel in it, and `.blend(...)` is not mixed.
+- Some sources fly without a snapshot: one with an emoji, an inner shadow, a wallpaper pattern or more than 4096 parts, and one with a path, text or shadow that the rounded corner of a `clip()` cuts. A view with `preventsCapture`, around the source or inside it, also means no snapshot. Then `landing.ghost` is null and nothing is parked.
+- The picture is released when the flight is over. After that `Image(landing.ghost)` draws nothing.
+- A view in the air is drawn above every document, but a click goes to what lies at its place without the flight.
+- A document that isn't drawn, such as one in a hidden view or a view with `opacity(0)`, catches nothing, and a flight that has landed in it ends.
+- A view that flies into an opening card is at its final place at once, while the card still moves there, as in LoomUI. A card that closes ends the flights to its views and catches no new ones.
+- A view in the air keeps its own `transform(matrix:)` and those of the views and documents around it, so it looks the same when it lands. In LoomUI it keeps only its own while it flies.
+- A flight ends with a frame. In a window that draws none, such as a minimized one, it stays until the next frame. There is no notification that a flight has changed.
 
 ## Blending
 

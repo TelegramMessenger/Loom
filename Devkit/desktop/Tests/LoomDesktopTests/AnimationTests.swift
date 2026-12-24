@@ -148,6 +148,22 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(cleared.look.revealMask)
     }
 
+    func testTheLastKeyframeMaskStaysWithReducedMotion() throws {
+        let stage = try box(#".mask("").keyframes(maskWidth: on ? [40, 10] : [], maskHeight: on ? [40, 20] : [], duration: 1, curve: "linear")"#, state: "state on = true")
+        XCTAssertNotNil(try stage.paint(2).wake)
+        XCTAssertEqual(try stage.paint(2.5).look.revealMask?.rect, CGRect(x: 7.5, y: 5, width: 25, height: 30))
+        stage.painter.reducesMotion = true
+        for time in [2.6, 4] {
+            let reduced = try stage.paint(time)
+            XCTAssertEqual(reduced.look.revealMask?.rect, CGRect(x: 15, y: 10, width: 10, height: 20))
+            XCTAssertNil(reduced.wake)
+        }
+        XCTAssertNil(try stage.paint(5, ["on": .bool(false)]).look.revealMask)
+        let scrubbed = try box(".keyframes(maskWidth: [40, 10], duration: 1).scrub(by: 0.5)")
+        scrubbed.painter.reducesMotion = true
+        XCTAssertNil(try scrubbed.paint(1).look.revealMask)
+    }
+
     func testMaskKeyframesStayMaskedInShotAfterEnding() throws {
         func shot(_ source: String, wait: String? = nil) throws -> Data {
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
@@ -219,6 +235,73 @@ final class AnimationTests: XCTestCase {
 
         let widthDoc = "VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(lineWidth: [2, 14], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
         XCTAssertNotEqual(try shot(widthDoc, wait: "0.25"), try shot(widthDoc, wait: "0.75"))
+    }
+
+    func testPathAndStrokeTracksMoveAPathMask() throws {
+        let stage = try box(#".mask(path: "M0 20 H40", stroke: 4).keyframes(strokeEnd: [0, 1], lineWidth: [2, 10], path: ["M0 20 H40", "M0 30 H40"], duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let half = try stage.paint(2.5).look, mask = try XCTUnwrap(half.pathMask)
+        XCTAssertEqual(mask.trim, StrokeTrim(start: 0, end: 0.5))
+        XCTAssertEqual(mask.width, 6)
+        XCTAssertEqual(mask.path?.content.points, [0, 25, 40, 25])
+        XCTAssertNil(half.pathFrame)
+        let ended = try stage.paint(3.1)
+        XCTAssertNil(ended.look.pathMask)
+        XCTAssertNil(ended.wake)
+
+        let late = try box(#".mask(on ? ["path": "M0 20 H40", "stroke": 4] : "").keyframes(strokeEnd: [0, 1], duration: 1, curve: "linear")"#)
+        XCTAssertNil(try late.paint(2).wake)
+        XCTAssertNotNil(try late.paint(5, ["on": true]).wake)
+        XCTAssertEqual(try late.paint(5.5).look.pathMask?.trim, StrokeTrim(start: 0, end: 0.5))
+        for track in [#"path: ["M0 20 H40", "M0 30 H40"]"#, "strokeStart: [0, 1]", "lineWidth: [2, 10]"] {
+            let alone = try box(#".mask(path: "M0 20 H40", stroke: 4).keyframes(\#(track), duration: 1)"#)
+            for time in [2, 2.9] { XCTAssertNotNil(try alone.paint(time).wake, track) }
+            XCTAssertNil(try alone.paint(3.1).wake, track)
+        }
+    }
+
+    func testARevealStepsThroughTheLettersAndStaysAtTheLast() throws {
+        let stage = try Stage(#"state n = 5"# + "\n" + #"Text("Hello world").keyframes(reveal: [0, n], duration: 1, curve: "easeIn").id("box")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        XCTAssertEqual(try stage.paint(2.5).look.reveal?.count(of: 11), 3)
+        XCTAssertNotNil(try stage.paint(2.9).wake)
+        for time in [3.1, 4, 5] {
+            let ended = try stage.paint(time)
+            XCTAssertEqual(ended.look.reveal?.count(of: 11), 5)
+            XCTAssertNil(ended.wake)
+        }
+        XCTAssertNotNil(try stage.paint(6, ["n": 11]).wake)
+        XCTAssertEqual(try stage.paint(6.5).look.reveal?.count(of: 11), 6)
+        for view in [#"Text("Hello").mask("circle")"#, #"Text("5").counter()"#] {
+            let whole = try Stage(view + #".keyframes(reveal: [0, 5], duration: 1).id("box")"#).paint(2)
+            XCTAssertNil(whole.look.reveal, view)
+            XCTAssertNil(whole.wake, view)
+        }
+
+        func counts(_ from: Double, _ to: Double, _ total: Int, steps: Int) -> [Int] {
+            (0..<steps).map { TextReveal(from: from, to: to, progress: (Double($0) + 0.5) / Double(steps)).count(of: total) }
+        }
+        XCTAssertEqual(counts(0, 4, 10, steps: 5), [0, 1, 2, 3, 4])
+        XCTAssertEqual(counts(12, 7.6, 10, steps: 3), [10, 9, 8])
+        XCTAssertEqual(counts(0, 2000, 1000, steps: 335).suffix(3), [996, 999, 1000])
+    }
+
+    func testATimelineMovesATextWhoseRevealHasEnded() throws {
+        let stage = try Stage(#"""
+        ZStack(alignment: .topLeading) {
+            Text("Hello").keyframes(reveal: [0, 3], y: [0, 40], duration: 1, curve: "linear", since: 1, sampled: true).id("box")
+        }.keyframes(sampled: true, timeline: ["since": 1, "from": 0, "to": 1, "duration": 4])
+        """#)
+        for (time, count, y) in [(1.5, 2, 5.0), (3, 3, 20), (4, 3, 30)] {
+            let moving = try stage.paint(time)
+            XCTAssertEqual(moving.look.reveal?.count(of: 5), count)
+            XCTAssertEqual(moving.look.turn.y, y, accuracy: 1e-6)
+            XCTAssertNotNil(moving.wake)
+        }
+        let ended = try stage.paint(5.1)
+        XCTAssertEqual(ended.look.reveal?.count(of: 5), 3)
+        XCTAssertEqual(ended.look.turn.y, 0)
+        XCTAssertNil(ended.wake)
     }
 
     func testSizeKeyframesKeepTheLeadingEdgeOrExplicitAnchor() throws {
@@ -1172,7 +1255,8 @@ final class AnimationTests: XCTestCase {
             ".keyframes(x: [0, 30, 0], opacity: [1, 0.2, 1], width: [40, 70, 40], cornerRadius: [0, 20, 0], duration: 0.7, repeat: true)",
             ".keyframes(x: low ? [] : [0, 30], scale: low ? [] : [1, 2], duration: 3, settle: 0.5)",
             ".keyframes(y: [0, 30], background: [\"#ff0000\", \"#00ff00\"], duration: 0.8, restart: low).animation(duration: 0.5)",
-            ".keyframes(maskWidth: [0, 40], blur: [0, 8], shadowOpacity: [0, 1], duration: 0.6, autoreverse: true, repeat: true)"
+            ".keyframes(maskWidth: [0, 40], blur: [0, 8], shadowOpacity: [0, 1], duration: 0.6, autoreverse: true, repeat: true)",
+            ".mask(path: \"M0 20 H40\", stroke: 4).keyframes(strokeEnd: [0, 1], duration: 0.5, restart: low)"
         ] {
             let source = """
             meta structuralAnimation = 0.6
@@ -1212,6 +1296,33 @@ final class AnimationTests: XCTestCase {
             }
             for frame in 0..<150 { XCTAssertEqual(try shown(stage, frame), try shown(fresh, frame), "\(motion) \(frame)") }
         }
+    }
+
+    func testMaskAndRevealKeyframesRunWhileTheirViewMoves() throws {
+        let stage = try Stage(Self.turns + #"""
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 40, height: 40).margin(leading: on ? 100 : 0).mask(path: "M0 20 H40", stroke: 4)
+                .keyframes(strokeEnd: [0, 1], path: ["M0 0 H40", "M0 40 H40"], duration: 4, curve: "linear").id("box")
+            Text("Hello world").margin(leading: on ? 100 : 0).keyframes(reveal: [0, 11], duration: 4, curve: "linear").id("text")
+        }.fillWidth().fillHeight()
+        """#)
+        stage.draw(0)
+        try stage.run("turn", 1)
+        let text = try XCTUnwrap(stage.find("text"))
+        for time in [1.25, 1.5, 1.75, 2.5, 3] {
+            let look = try stage.paint(time).look, mask = try XCTUnwrap(look.pathMask), shown = stage.painter.shown(text).look
+            XCTAssertEqual(look.frame.minX, 100 * eased(min(1, time - 1)), accuracy: 1e-6)
+            XCTAssertEqual(shown.frame.minX, look.frame.minX)
+            XCTAssertEqual(mask.trim.end, time / 4, accuracy: 1e-9)
+            XCTAssertEqual(Double(try XCTUnwrap(mask.path?.content.points[1])), 10 * time, accuracy: 1e-4)
+            XCTAssertEqual(try XCTUnwrap(shown.reveal).progress, time / 4, accuracy: 1e-9)
+        }
+        try stage.run("turn", 3.5)
+        XCTAssertNotNil(try stage.paint(3.75).look.pathMask)
+        let ended = try stage.paint(4.25).look
+        XCTAssertEqual(ended.frame.minX, 100 * (1 - eased(0.75)), accuracy: 1e-6)
+        XCTAssertNil(ended.pathMask)
+        XCTAssertEqual(stage.painter.shown(text).look.reveal?.count(of: 11), 11)
     }
 
     func testKeyframesStartAnewAfterReducedMotion() throws {

@@ -57,3 +57,44 @@ struct KeyframeMask {
         _ = loom_reveal_end(Float(rect.width), Float(rect.height), Float(radius), inverted, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(origin.x), Float(origin.y))
     }
 }
+
+struct TextReveal {
+    let from: Double
+    let to: Double
+    let progress: Double
+
+    func count(of total: Int) -> Int { LoomRevealSteps.count(from: from, to: to, total: total, at: progress) }
+}
+
+extension Typesetter.Placed {
+    func bands(_ reveal: TextReveal, at place: CGPoint, in size: CGSize) -> [CGRect]? {
+        let text = string, total = text.utf16.count, count = reveal.count(of: total)
+        guard count > 0 else { return [] }
+        guard count < total else { return nil }
+        let letter = (text as NSString).rangeOfComposedCharacterSequence(at: count).location
+        let end = Int(Typesetter.bytes(of: text, from: 0, to: letter).upperBound)
+        var top: CGFloat = 0
+        for line in 0..<block.lines {
+            let isLast = line == block.lines - 1, metrics = block.lineMetrics[line]
+            let bottom = isLast ? max(size.height, top) : place.y + origin.y + CGFloat(block.baselines[line]) + metrics.descent + max(2, metrics.leading)
+            guard end < (isLast ? block.end(line) : block.start(line + 1)) else {
+                top = bottom
+                continue
+            }
+            let shown = rects(block.start(line)..<end).map { rect in
+                let left = block.mirrored[line] ? place.x + rect.minX : 0
+                return CGRect(x: left, y: top, width: max(0, place.x + rect.maxX - left), height: max(0, bottom - top))
+            }
+            return [CGRect(x: 0, y: 0, width: size.width, height: top)] + shown
+        }
+        return nil
+    }
+}
+
+extension Painter {
+    func keyframeMasks(_ e: Element, _ shown: Moving?, _ bounds: CGRect) -> [KeyframeMask]? {
+        if let mask = shown?.revealMask { return [mask] }
+        guard let reveal = shown?.reveal else { return nil }
+        return type.placed(e).bands(reveal, at: contentBounds(e, bounds).origin, in: bounds.size)?.map { KeyframeMask(rect: $0, radius: 0, inverted: false) }
+    }
+}

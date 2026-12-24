@@ -166,7 +166,7 @@ The tile and the full-screen viewer share `"media-\(id)"`, so the photo grows ou
 ### flightSource, flightTarget, onFlight
 
 A flight carries a view from one document to another in the same window, such as a composer's text into the new message row of a history list.
-- `flightSource("id")` marks where it starts. The host calls `LoomView.launchFlight("id")` (or `LoomFlights.launch` with a native view's frame and bitmap): the engine takes the view's window frame, corner radius and a snapshot, and waits up to `timeout` (1 s) for a target, optionally showing the snapshot in place (`parks: true`).
+- `flightSource("id")` marks where it starts. The host calls `LoomView.launchFlight("id")` (or `LoomFlights.launch` with a native view's frame and bitmap; in LoomDesktop the document emits `launchFlight` with the id): the engine takes the view's window frame, corner radius and a snapshot, and waits up to `timeout` (1 s) for a target, optionally showing the snapshot in place (`parks: true`).
 - `flightTarget("id", hold: s)` catches it. The first update that shows targets with this id which didn't exist at the launch hands every one of them the flight: the view is lifted above all documents of the window for `hold` seconds (0.5 by default) and follows its own frame, then goes back.
 - `onFlight { … }` runs once per target, on the target or its nearest ancestor that has one (a list row can keep the state for a target inside a component), with `landing`: `x`, `y`, `w`, `h` (the source frame in the target's own points, y down), `r` (its corner radius), `tw`, `th` and `snapshot` (the snapshot's frame).
   It also has `anchors` (host points such as a text baseline, in the target's points), `content` (the target's `content:` rect), `union` (the content frames of all targets together), `count`, `index`, `since` (a media time for `keyframes(since:)`) and `ghost`, an image name that draws the snapshot.
@@ -183,7 +183,7 @@ for m in slice(rows, 0, 20) key m.id {
     ZStack(alignment: .topLeading) {
         Rect().fill(.accent).cornerRadius(14).frame(width: m.w, height: 32)
         if arrival && arrival.k == m.id && arrival.ghost {
-            Image(arrival.ghost).contentMode("stretch").frame(width: arrival.w, height: arrival.h)
+            Image(arrival.ghost).contentMode("stretch").frame(width: arrival.w, height: arrival.h).opacity(0)
                 .keyframes(opacity: [1, 0], duration: 0.1, since: arrival.since)
         }
     }

@@ -80,5 +80,28 @@ final class PortableParagraphTests: XCTestCase {
         XCTAssertTrue(limited.truncated && limited.lineGeometry.count == 1)
         XCTAssertGreaterThan(try layout(100, mode: .textView).lineGeometry.count, 1)
     }
+
+    func testHostsMeasureTextThroughTheBackend() {
+        LoomTextMetrics.setHostFonts { size, _ in .systemFont(ofSize: size) }
+        defer { LoomTextMetrics.setHostFonts(nil) }
+        let spec = FontSpec(size: 13)
+        XCTAssertEqual(LoomTextMetrics.width("four ", font: spec), 50)
+        XCTAssertEqual(LoomTextMetrics.width("four ", font: spec, trailingWhitespace: false), 40)
+        XCTAssertEqual(LoomTextMetrics.width("", font: spec), 0)
+        XCTAssertGreaterThan(LoomTextMetrics.lineHeight(spec), 0)
+        XCTAssertGreaterThan(LoomTextMetrics.hostSize("four four four", font: spec, maxWidth: 60).height, LoomTextMetrics.hostSize("four", font: spec).height)
+        let shaped = TextSystem.shapeSpans("four", font: spec, theme: .light, maxWidth: 100)
+        XCTAssertEqual(shaped?.lines.count, 1)
+    }
+
+    func testAPictureIsCroppedToWholePixelsInsideItsBounds() throws {
+        let pixels: [UInt8] = (0 ..< 15).flatMap { [UInt8($0 / 5 * 10 + $0 % 5), 0, 0, 255] }
+        let image = try XCTUnwrap(LoomPixelImage(width: 4, height: 3, bytesPerRow: 20, pixels: pixels))
+        let part = try XCTUnwrap(image.cropping(to: CGRect(x: 1, y: 1, width: 2, height: 9)))
+        XCTAssertEqual([part.width, part.height, part.bytesPerRow], [2, 2, 8])
+        XCTAssertEqual(stride(from: 0, to: 16, by: 4).map { part.pixels[$0] }, [11, 12, 21, 22])
+        XCTAssertNil(image.cropping(to: CGRect(x: 4, y: 0, width: 2, height: 2)))
+        XCTAssertNil(image.cropping(to: .null))
+    }
 }
 #endif

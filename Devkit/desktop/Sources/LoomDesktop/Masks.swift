@@ -7,6 +7,7 @@ enum ElementMask {
         let width: Double
         let cap: UInt32
         let join: UInt32
+        let trim: StrokeTrim?
     }
 
     case shape(CGRect, radius: Double)
@@ -14,6 +15,9 @@ enum ElementMask {
     case image(UInt32, CGSize, mode: String)
     case vectorImage(LoomVector)
     case content(Element)
+
+    static func isPath(_ e: Element) -> Bool { e.style.mask.fields?["path"]?.asString != nil }
+    static func isAbsent(_ e: Element) -> Bool { e.style.mask.isNull || e.style.mask.asString?.isEmpty == true }
 
     var isImage: Bool {
         if case .image = self { return true }
@@ -48,7 +52,7 @@ extension Canvas {
 }
 
 extension Painter {
-    func mask(_ e: Element, _ bounds: CGRect) -> ElementMask? {
+    func mask(_ e: Element, _ bounds: CGRect, _ frame: PathMaskFrame? = nil) -> ElementMask? {
         let value = e.style.mask
         guard value != .null, value.asString != "content" else {
             guard value != .null, let mask = e.children.first(where: { $0.style.maskContent }), !mask.style.hidden else { return nil }
@@ -56,10 +60,10 @@ extension Painter {
         }
         let fields = value.fields
         if let fields, let data = fields["path"]?.asString {
-            guard let vector = images.path(data), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = vector.content.box(node) else {
+            guard let content = frame?.path?.content ?? images.path(data)?.content, let node = content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = content.box(node) else {
                 return .shape(CGRect(origin: bounds.origin, size: .zero), radius: 0)
             }
-            return .path(vector.content, node, box: box, strokes: Self.strokes(fields), evenOdd: fields["fillRule"]?.asString == "evenOdd")
+            return .path(content, node, box: box, strokes: Self.strokes(fields, frame), evenOdd: fields["fillRule"]?.asString == "evenOdd")
         }
         if let fields, let name = fields["image"]?.asString {
             if let id = images.picture(name) {
@@ -80,12 +84,13 @@ extension Painter {
         }
     }
 
-    private static func strokes(_ fields: [String: Value]) -> [ElementMask.Stroke] {
+    private static func strokes(_ fields: [String: Value], _ frame: PathMaskFrame?) -> [ElementMask.Stroke] {
         let caps: [String: UInt32] = ["round": 1, "square": 2], joins: [String: UInt32] = ["round": 1, "bevel": 2]
         let cap = caps[fields["cap"]?.asString ?? ""] ?? 0, join = joins[fields["join"]?.asString ?? ""] ?? 0
         let outline = fields["outline"].map { ($0.asList ?? [$0]).compactMap(\.asDouble).filter { $0.isFinite && $0 > 0 }.prefix(8) } ?? []
-        let widths = outline.isEmpty ? [fields["stroke"]?.asDouble ?? 0].filter { $0 > 0 } : Array(outline)
-        return widths.map { ElementMask.Stroke(width: $0, cap: cap, join: join) }
+        guard outline.isEmpty else { return outline.map { ElementMask.Stroke(width: $0, cap: cap, join: join, trim: nil) } }
+        guard let width = fields["stroke"]?.asDouble, width > 0 else { return [] }
+        return [ElementMask.Stroke(width: frame?.width ?? width, cap: cap, join: join, trim: frame?.trim)]
     }
 
     func fills(_ mask: ElementMask, _ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) -> Bool {
@@ -140,7 +145,7 @@ extension Painter {
             }
             for stroke in strokes {
                 loom_path_begin()
-                c.trace(vector, node)
+                c.trace(vector, node, stroke: stroke.trim)
                 loom_path_stroke(ink.faded(c.alpha).packed, Float(stroke.width * c.t.magnitude), stroke.cap, stroke.join)
             }
         }

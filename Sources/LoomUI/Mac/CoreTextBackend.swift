@@ -1,8 +1,6 @@
 import AppKit
 import LoomCore
 
-extension LoomTheme: LoomTextPalette {}
-
 public final class LoomCoreTextLayout: LoomTextLayout {
     public let host: LoomHostTextLayout
     public let lineGeometry: [LoomTextLine]

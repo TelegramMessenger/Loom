@@ -157,7 +157,7 @@ final class TextBlock {
     let id: UInt32
     let widths: [Double]
     let quotes: [QuoteBox]
-    private let mirrored: [Bool]
+    let mirrored: [Bool]
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
 

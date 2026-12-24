@@ -85,7 +85,7 @@ extension LoomFlights {
         return created
     }
 
-    static func releaseOverlay(_ window: LoomHostWindow?) {
+    static func releaseOverlay(_ window: AnyObject?) {
         guard let window else { return }
         let key = ObjectIdentifier(window)
         guard let overlay = overlays[key] else { return }

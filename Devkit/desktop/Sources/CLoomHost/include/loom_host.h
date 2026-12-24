@@ -240,6 +240,7 @@ double loom_image_frame_start(uint32_t id, uint32_t index);
 double loom_image_duration(uint32_t id);
 uint32_t loom_image_frame_count(uint32_t id);
 bool loom_image_read(uint32_t id, LoomMaskBuffer bgra);
+bool loom_image_visible(uint32_t id);
 static inline bool loom_image_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_image_read(id, (LoomMaskBuffer){data, length});
 }
@@ -270,6 +271,8 @@ bool loom_fade_end(float opacity);
 bool loom_mix_end(uint32_t mode, bool linear, float opacity);
 void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
+void loom_snapshot_begin(void);
+bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
