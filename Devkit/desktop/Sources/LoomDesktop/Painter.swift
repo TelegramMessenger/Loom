@@ -130,6 +130,8 @@ final class Painter {
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
+    var confetti: ((Element, Canvas) -> Void)?
+    var physicsLetters: ((Element, Typesetter.Placed, Canvas, Area) -> Bool)?
     private(set) var wake: Double?
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
@@ -419,6 +421,7 @@ final class Painter {
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
         let canvas = viewed(e, canvas)
         chains(in: e, canvas)
+        defer { confetti?(e, canvas) }
         if isCalm, !usesBlend, showsPlainly(e) {
             for child in e.children {
                 let look = look(child)
@@ -1294,6 +1297,7 @@ final class Painter {
             }
         }
         if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
+        if physicsLetters?(e, placed, c, visible) == true { return }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {

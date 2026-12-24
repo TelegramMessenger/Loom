@@ -141,6 +141,9 @@ public class LoomPhysicsSimulation {
     var arrivals: [String] = []
     var scrollOffsets: [ObjectIdentifier: CGPoint] = [:]
     var heldKeyNames: [UInt16: String] = [:]
+    var portableParticles: P2Particles?
+    var portableLetterHosts: [ObjectIdentifier: PortableLetterHost] = [:]
+    var portableLetterSets: [PortableLetterSet] = []
     private var shownAlpha: Float = 1
     private var tilemapSeen = Set<ObjectIdentifier>()
     weak var owner: LoomPhysicsSimulation?
@@ -176,7 +179,10 @@ public class LoomPhysicsSimulation {
         world.def.enableSleep = true
     }
 
-    deinit { stopFrames?() }
+    deinit {
+        stopFrames?()
+        endAllPortableLetters()
+    }
 
     func makeSecondary(_ host: LoomPhysicsHost) -> LoomPhysicsSimulation {
         let made = LoomPhysicsSimulation(host: host, document: host.runtime.document, rules: LoomGameRules2D())
@@ -185,8 +191,8 @@ public class LoomPhysicsSimulation {
         return made
     }
 
-    var hasExtras: Bool { false }
-    var extraBodies: Int { 0 }
+    var hasExtras: Bool { (portableParticles?.count ?? 0) > 0 || !portableLetterSets.isEmpty }
+    var extraBodies: Int { portableLetterBodies }
     func admitRun() -> Bool { true }
     func admitsFrame() -> Bool { true }
     func budgetChanged() {}
@@ -199,9 +205,18 @@ public class LoomPhysicsSimulation {
     func loadAtlas(_ key: String, _ image: String, _ pixels: LoomPixelArt?) { game.arts[key] = pixels }
     @discardableResult func showCamera(_ view: P2CameraView?) -> Bool { true }
     func takesExtraBody(_ e: Element, spec: LoomRecord, parent: CGPoint, at origin: CGPoint, changed: inout Bool) -> Bool {
-        P2BodyPlan.isLetters(e.style.body) || spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) != nil
+        if P2BodyPlan.isLetters(e.style.body) {
+            if portableEffectsActive {
+                portableLetterHosts[ObjectIdentifier(e)] = PortableLetterHost(element: e, origin: CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY))
+            }
+            return true
+        }
+        return spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) != nil
     }
-    func finishSync() { if cameraView == nil { applyCamera(1) } }
+    func finishSync() {
+        if cameraView == nil { applyCamera(1) }
+        if !portableLetterSets.isEmpty { syncPortableLetters() }
+    }
     func restingFrameChanged() { applyCamera(1) }
     func isPlain(_ e: Element) -> Bool { true }
     func bodyAdded(_ e: Element) {}
@@ -210,11 +225,14 @@ public class LoomPhysicsSimulation {
     func hideBrokenBody(_ e: Element) {}
     func willStart() {}
     func didStop() {}
-    func stopExtras() {}
-    func releaseExtras() {}
+    func stopExtras() { endAllPortableLetters() }
+    func releaseExtras() { releasePortableParticles() }
     func detachExtras() {}
-    func wakeExtras() {}
-    func advanceExtras(_ elapsed: Double) -> [(String, [Value])] { [] }
+    func wakeExtras() { wakePortableLetters() }
+    func advanceExtras(_ elapsed: Double) -> [(String, [Value])] {
+        if let particles = portableParticles, particles.count > 0 { stepPortableParticles(Float(elapsed)) }
+        return []
+    }
     func accountsFrame(_ ms: Double, dt: Double, steps: Int) -> Bool { overBudget(ms, trust: host?.trust ?? .untrusted) }
     func accountsHandlers(_ ms: () -> Double, dt: Double) -> Bool { false }
     func didRest(stopped: Bool) {}
@@ -227,9 +245,17 @@ public class LoomPhysicsSimulation {
     func grabsExtra(at q: CGPoint) -> Bool { false }
     func dragExtra(to q: CGPoint) {}
     func releaseExtra() {}
-    func knowsExtra(_ id: String) -> Bool { game.sprites.contains { $0.element.style.id == id } }
-    func extraTargets(_ id: String) -> [Int32]? { nil }
-    func performExtra(_ name: String, _ args: [Value]) -> Bool { performGame(name, args) }
+    func knowsExtra(_ id: String) -> Bool {
+        (portableEffectsActive && portableLetterSet(id) != nil) || game.sprites.contains { $0.element.style.id == id }
+    }
+    func extraTargets(_ id: String) -> [Int32]? {
+        guard portableEffectsActive else { return nil }
+        return portableLetterSet(id).map { portableLetterSets[$0].snap == nil ? portableLetterSets[$0].ids : [] }
+    }
+    func performExtra(_ name: String, _ args: [Value]) -> Bool {
+        if performGame(name, args) { return true }
+        return portableEffectsActive && performPortableConfetti(name, args)
+    }
     func queryExtra(_ name: String, _ args: [Value]) -> Value? { queryGame(name, args) }
     func appendExtraIDs(from a: V2, to b: V2, into result: inout [String]) {}
     func nearestExtra(from a: V2, to b: V2, mask: UInt32, within fraction: Float) -> (fraction: Float, normal: V2, id: String)? { nil }
@@ -237,6 +263,7 @@ public class LoomPhysicsSimulation {
     func ropeReleased(_ rope: P2RopeDrawing) {}
 
     func beginSync() {
+        if portableEffectsActive { portableLetterHosts.removeAll(keepingCapacity: true) }
         tilemapSeen.removeAll(keepingCapacity: true)
         guard usesGame, let host else { return }
         if owner == nil {
@@ -290,8 +317,12 @@ public class LoomPhysicsSimulation {
     func showBodies(moved: Bool, settling: Bool, alpha: Float) -> Int {
         shownAlpha = settling ? 1 : alpha
         applyCamera(alpha)
-        guard moved || settling else { return 0 }
-        return bodies.reduce(0) { $0 + ($1.dynamic && world.isAwake($1.id) ? 1 : 0) }
+        var awake = 0
+        if moved || settling {
+            awake = bodies.reduce(0) { $0 + ($1.dynamic && world.isAwake($1.id) ? 1 : 0) }
+        }
+        if !portableLetterSets.isEmpty { awake += stepPortableLetters(alpha: alpha) }
+        return awake
     }
 
     public func pose(of element: Element) -> LoomBodyPose? {
@@ -748,7 +779,9 @@ public class LoomPhysicsSimulation {
             let stops = !ticking && !game.wantsClock
             if stops { stop() }
             didRest(stopped: stops)
-            if wasAwake, handlers.contains("settle") { host.handlePhysics("settle", []) }
+            if P2Letters.shouldEmitSettle(sleeping: sleeping, wasAwake: wasAwake, hasHandler: handlers.contains("settle")) {
+                host.handlePhysics("settle", [])
+            }
             wasAwake = false
         } else {
             wasAwake = true

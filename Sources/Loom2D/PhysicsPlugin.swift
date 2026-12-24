@@ -17,7 +17,6 @@ extension Loom2D {
         registerFunctions()
     }
 
-    public static let maxParticles: [LoomTrust: Int] = [.untrusted: 300, .user: 2000, .app: 6000]
     public static var forceLayerParticles = false
 }
 
@@ -77,21 +76,9 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         var rest: [CGPoint]
         var origin: CGPoint
         var started: Double
-        var spring: LetterSpring
-        var snap: [(dx: CGFloat, dy: CGFloat, angle: CGFloat)]?
+        var spring: P2Letters.Spring
+        var snap: [P2Letters.Pose]?
         var snapStart: Double = 0
-    }
-
-    static let letterCategory: UInt32 = 0x2000_0000
-    static let letterSnapSeconds = 0.12
-    static let letterTimeout = 6.0
-    static let letterCatchBand: CGFloat = 1
-
-    struct LetterSpring {
-        var hertz: Float
-        var damping: Float
-        var catchAfter: Double
-        var gravityScale: Float
     }
 
     weak var view: LoomView?
@@ -593,7 +580,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     func emit(_ n: Int, colors: [UInt32] = [], _ make: (Int) -> (x: Float, y: Float, vx: Float, vy: Float)) {
         guard let view, let c = container, let host = c.renderObject as? LoomPluginLayer else { return }
         if view.effectBudget != nil, !admitRun(view) { return }
-        let limit = min(Loom2D.maxParticles[view.trust] ?? 300, view.effectBudget?.particles ?? .max)
+        let limit = Loom2D.particleLimit(trust: view.trust, budget: view.effectBudget)
         var room = n
         if view.effectBudget != nil, owner != nil || !followers.isEmpty {
             let others = peers.reduce(0) { $0 + ($1 === self ? 0 : ($1.particles?.count ?? 0)) }
@@ -619,14 +606,8 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     }
 
     func pieceColors(_ value: Value) -> [UInt32] {
-        guard let view, let list = value.asList else { return [] }
-        let theme = view.theme
-        return list.prefix(8).compactMap { item in
-            guard let ref = ColorRef(item), let color = theme.colorOrNil(ref),
-                  let rgb = LoomPhysicsColor.components(of: color) else { return nil }
-            func byte(_ c: CGFloat) -> UInt32 { UInt32(max(0, min(255, (c * 255).rounded()))) }
-            return byte(rgb[0]) << 16 | byte(rgb[1]) << 8 | byte(rgb[2])
-        }
+        guard let view else { return [] }
+        return P2Confetti.palette(value, theme: view.theme)
     }
 
     func stepParticles(_ p: P2Particles, _ dt: Float) {
@@ -653,23 +634,18 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool { pointerUp(at: p) }
 
     func performConfetti(_ name: String, _ args: [Value]) -> Bool {
-        func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e9) }
         switch name {
         case "p2d.burst":
-            guard let x = num(0), let y = num(1) else { return true }
-            let n = Int(max(1, min(num(2) ?? 80, 6000)))
-            let power = max(0, min(num(3) ?? 900, 5000))
+            guard let x = P2Confetti.point(args, at: 0), let y = P2Confetti.point(args, at: 1) else { return true }
+            let n = P2Confetti.count(args, at: 2, fallback: P2Confetti.burstCount)
+            let power = P2Confetti.burstPower(args)
             emit(n, colors: pieceColors(args.count > 4 ? args[4] : .null)) { _ in
-                let a = -Float.pi / 2 + (self.random() - 0.5) * 1.8
-                let v = power * (0.45 + self.random() * 0.55)
-                return (x, y, cos(a) * v, sin(a) * v)
+                P2Confetti.burst(x: x, y: y, power: power, random: { self.random() })
             }
         case "p2d.confetti":
-            let n = Int(max(1, min(num(0) ?? 150, 6000)))
+            let n = P2Confetti.count(args, at: 0, fallback: P2Confetti.confettiCount)
             let w = Float(containerSize.width)
-            emit(n) { _ in
-                (self.random() * w, -10 - self.random() * 120, (self.random() - 0.5) * 200, 100 + self.random() * 200)
-            }
+            emit(n) { _ in P2Confetti.confetti(width: w, random: { self.random() }) }
         default:
             return false
         }
