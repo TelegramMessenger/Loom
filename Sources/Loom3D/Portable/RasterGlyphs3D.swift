@@ -16,26 +16,29 @@ final class RasterGlyphs3D {
     private weak var scene: Scene3DModel?
     private var version = -1
     private var table: [GlyphGPU] = []
-    private(set) var texels = [UInt32](repeating: 0, count: RasterGlyph3D.texelCount)
+    private(set) var sheet: RasterGlyphSheet3D?
+    private var texels = [UInt32](repeating: 0, count: RasterGlyph3D.texelCount)
     private var starts = [Int32](repeating: 0, count: 3 * 256)
     private var letters: [Int32] = []
     private var vertices: [Vertex] = []
-    private(set) var time = 0.0
-    private(set) var water = RasterWater3D()
-    private var phases = ScenePhases3D()
-    private(set) var frost: Float = 0, wetness: Float = 0
+    private var water = RasterWater3D()
 
     var bytes: Int {
         vertices.capacity * MemoryLayout<Vertex>.stride + (texels.capacity + starts.capacity + letters.capacity) * 4 + water.bytes
     }
 
+    init() {}
+
+    init(sharing other: RasterGlyphs3D) {
+        (table, vertices) = (other.table, other.vertices)
+        sheet = other.sheet.map(RasterGlyphSheet3D.init(sharing:))
+    }
+
     func begin(_ model: Scene3DModel, _ view: SceneView3D, mask: SceneDriver3D.GlyphProvider) {
         vertices.removeAll(keepingCapacity: true)
-        phases = view.phases
-        frost = view.frost
-        wetness = view.wetness
-        time = model.time
         water.update(model)
+        sheet = nil
+        defer { sheet = RasterGlyphSheet3D(texels: texels, starts: starts, letters: letters, water: water, time: model.time, view) }
         guard scene !== model || version != model.glyphTableVersion else { return }
         if scene !== model {
             texels.removeSubrange(RasterGlyph3D.texelCount...)
@@ -92,21 +95,6 @@ final class RasterGlyphs3D {
         return h ^ (h &>> 15)
     }
 
-    func gust(_ world: F4) -> Double {
-        let t = Float(time.truncatingRemainder(dividingBy: ScenePhases3D.clockWrap))
-        return phases.gustTurns + Double(phases.gustWave(F3(world.x, world.y, world.z), t))
-    }
-
-    @inline(__always)
-    func picked(_ material: Int, _ count: UInt32, _ hash: SIMD4<UInt32>) -> SIMD4<Int32> {
-        let i: SIMD4<UInt32> = ((hash & 65535) &* count) &>> 16, row = material * 16
-        return SIMD4(letters[row + Int(i.x)], letters[row + Int(i.y)], letters[row + Int(i.z)], letters[row + Int(i.w)])
-    }
-
-    func picked(_ material: Int, _ count: UInt32, _ hash: UInt32) -> Int32 { letters[material * 16 + Int(((hash & 65535) * count) >> 16)] }
-
-    func start(_ slot: Int) -> Int32 { starts[slot] }
-
     func append(_ v: Vertex) -> Int {
         vertices.append(v)
         return vertices.count - 1
@@ -124,18 +112,53 @@ final class RasterGlyphs3D {
     func drivenByLight(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.z > 0 }
 
     func triangle(_ a: RasterVertex3D, _ b: RasterVertex3D, _ c: RasterVertex3D, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
-        guard table.indices.contains(surface.glyph) else { return nil }
+        guard let sheet, table.indices.contains(surface.glyph) else { return nil }
         let g = table[surface.glyph]
         guard g.isWater || (a.glyph >= 0 && b.glyph >= 0 && c.glyph >= 0) else { return nil }
         func vertex(_ v: RasterVertex3D) -> Vertex {
             g.isWater ? Vertex(point: v.world, normal: .zero) : vertices[v.glyph]
         }
-        return RasterGlyphTriangle3D(atlas: self, material: surface.glyph, g: g, motion: surface.motion, a: vertex(a), b: vertex(b), c: vertex(c))
+        return RasterGlyphTriangle3D(atlas: sheet, material: surface.glyph, g: g, motion: surface.motion, a: vertex(a), b: vertex(b), c: vertex(c))
     }
 }
 
+final class RasterGlyphSheet3D {
+    let texels: [UInt32]
+    private let starts: [Int32]
+    private let letters: [Int32]
+    let water: RasterWater3D
+    let time: Double
+    private let phases: ScenePhases3D
+    let frost: Float, wetness: Float
+
+    init(texels: [UInt32], starts: [Int32], letters: [Int32], water: RasterWater3D, time: Double, _ view: SceneView3D) {
+        (self.texels, self.starts, self.letters, self.water, self.time) = (texels, starts, letters, water, time)
+        (phases, frost, wetness) = (view.phases, view.frost, view.wetness)
+    }
+
+    init(sharing other: RasterGlyphSheet3D) {
+        (texels, starts, letters, water, time) = (other.texels, other.starts, other.letters, other.water, other.time)
+        (phases, frost, wetness) = (other.phases, other.frost, other.wetness)
+    }
+
+    func gust(_ world: F4) -> Double {
+        let t = Float(time.truncatingRemainder(dividingBy: ScenePhases3D.clockWrap))
+        return phases.gustTurns + Double(phases.gustWave(F3(world.x, world.y, world.z), t))
+    }
+
+    @inline(__always)
+    func picked(_ material: Int, _ count: UInt32, _ hash: SIMD4<UInt32>) -> SIMD4<Int32> {
+        let i: SIMD4<UInt32> = ((hash & 65535) &* count) &>> 16, row = material * 16
+        return SIMD4(letters[row + Int(i.x)], letters[row + Int(i.y)], letters[row + Int(i.z)], letters[row + Int(i.w)])
+    }
+
+    func picked(_ material: Int, _ count: UInt32, _ hash: UInt32) -> Int32 { letters[material * 16 + Int(((hash & 65535) * count) >> 16)] }
+
+    func start(_ slot: Int) -> Int32 { starts[slot] }
+}
+
 struct RasterGlyphTriangle3D {
-    let atlas: RasterGlyphs3D
+    let atlas: RasterGlyphSheet3D
     let material: Int
     let g: GlyphGPU
     let motion: Float

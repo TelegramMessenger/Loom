@@ -158,6 +158,7 @@ final class RasterLane3D {
     func draw(_ frame: RasterFrame3D, first: Int, step: Int) {
         var frame = frame
         frame.textures = ownTextures(frame.textures)
+        frame.glyphs = frame.glyphs.map(RasterGlyphs3D.init(sharing:))
         if frame.asciiSets != nil { return Self.drawAscii(frame, first: first, step: step, &ascii, &pixels) }
         var depth: [SIMD4<Float>] = [], owner: [SIMD4<UInt32>] = [], pixels: [UInt8] = []
         swap(&depth, &self.depth)
