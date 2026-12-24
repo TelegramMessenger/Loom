@@ -1767,7 +1767,8 @@ final class Painter {
         let id = resolved.id, registered = resolved.registered
         let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, revision: registered?.revision, isGone: drawsGone, at: time)
         let picture = (LoomImagePlacement(mode) ?? .fill).rect(of: size, in: rect)
-        if !c.image(sampled(id, LoomImageSampling(e.style.sampling), c, picture, registered: registered?.image), rect, picture: picture, radii, time: played?.time ?? time, tint: tint) {
+        let ink = tint ?? (mediaPlayers.source(name)?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
+        if !c.image(sampled(id, LoomImageSampling(e.style.sampling), c, picture, registered: registered?.image), rect, picture: picture, radii, time: played?.time ?? time, tint: ink) {
             placeholder(name, c, rect, radii)
         }
         if played?.moves ?? (loom_image_duration(id) > 0 && loom_image_frame_count(id) > 1) { pace(1.0 / 60) }
