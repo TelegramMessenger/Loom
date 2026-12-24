@@ -176,10 +176,10 @@ enum LoomLinkScanner {
         guard !units[range].contains(where: isBreak) else { return false }
         var limit = range.upperBound
         while limit < units.count, openingBracket(for: units[limit]) != nil { limit += 1 }
-        return tailEnd(units, from: range.lowerBound, before: limit) == range.upperBound
+        return tailEnd(units, from: range.lowerBound, before: limit, trimsSentenceMarks: false) == range.upperBound
     }
 
-    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int, mailtoQuery: Bool = false) -> Int {
+    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int, mailtoQuery: Bool = false, trimsSentenceMarks: Bool = true) -> Int {
         var open: [UInt16] = []
         var end = start
         while end < limit {
@@ -198,7 +198,7 @@ enum LoomLinkScanner {
             }
             end += 1
         }
-        while end > start, isTrailing(units[end - 1]) { end -= 1 }
+        while end > start, isTrailing(units[end - 1], trimsSentenceMarks: trimsSentenceMarks) { end -= 1 }
         return end
     }
 
@@ -296,9 +296,10 @@ enum LoomLinkScanner {
         }
     }
 
-    private static func isTrailing(_ unit: UInt16) -> Bool {
+    private static func isTrailing(_ unit: UInt16, trimsSentenceMarks: Bool) -> Bool {
         switch unit {
         case 33, 39, 40, 44, 46, 58, 59, 63, 91, 123, 0x2019, 0x2026: return true
+        case 0x05C3, 0x060C, 0x061B, 0x061F, 0x06D4, 0x0964, 0x0965, 0x0F0D, 0x104B, 0x1362, 0x1363, 0x17D4: return trimsSentenceMarks
         default: return false
         }
     }
