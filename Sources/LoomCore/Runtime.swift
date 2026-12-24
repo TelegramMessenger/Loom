@@ -1133,6 +1133,7 @@ public final class LoomRuntime {
     package let hasOpacity: Bool
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
+    public private(set) var childGeneration = 0
     public private(set) var hasBeenBusy: Bool
     public let hasTabOptOuts: Bool
     public let hasAdjustables: Bool
@@ -4745,6 +4746,7 @@ public final class LoomRuntime {
             pending.needsLayout = true
             if d.contains(.children), !sameRowOrder {
                 pending.changesChildren = true
+                childGeneration &+= 1
                 if e.isLazy { e.lazyState.invalidateCreatedRange() }
             }
             if d.contains(.children) || parentChange == .visibility {
@@ -6514,6 +6516,7 @@ public final class LoomRuntime {
                         }
                     }
                 }
+                refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
                 recomputeUp(e)
                 return true
             }
@@ -6565,6 +6568,7 @@ public final class LoomRuntime {
                     }
                 }
             }
+            refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
             recomputeUp(e)
             return true
         }
@@ -6840,6 +6844,7 @@ public final class LoomRuntime {
         }
         applyStickyOps(e, node: node, items: items, batch: batch, changed: changed)
         mark(e, .children)
+        refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
         recomputeUp(e)
         return true
     }
@@ -7925,6 +7930,7 @@ public final class LoomRuntime {
         }
         if delta == 0 {
             if replacedLo <= replacedHi { e.lazyState.excludeCreated(replacedLo..<(replacedHi + 1)) }
+            childGeneration &+= 1
             mark(e, .children, sameRowOrder: true)
         } else {
             mark(e, .children)

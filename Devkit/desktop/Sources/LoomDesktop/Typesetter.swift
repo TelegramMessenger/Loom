@@ -267,19 +267,33 @@ final class TextBlock {
     func isRightToLeft(_ line: Int) -> Bool { rightToLeft.indices.contains(line) && rightToLeft[line] }
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+        (0..<lines).flatMap { rects($0, from, to, at: origin($0)) }
+    }
+
+    private func rects(_ line: Int, _ from: Int, _ to: Int, at: CGPoint) -> [CGRect] {
+        let last = end(line)
+        let a = max(from, start(line)), b = min(to, last)
+        guard a < b else { return [] }
+        guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: at)] }
+        return extents(line, a..<b).map { rect(line, $0, at: at) }
+    }
+
+    func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {
         (0..<lines).flatMap { line -> [CGRect] in
-            let last = end(line)
-            let a = max(from, start(line)), b = min(to, last)
-            guard a < b else { return [] }
-            guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: origin(line))] }
-            return extents(line, a..<b).map { rect(line, $0, at: origin(line)) }
+            let at = origin(line), last = end(line)
+            let band = LoomSelectionShapeModel.band(baseline: at.y + CGFloat(baselines[line]), lineHeight: lineHeight, metrics: lineMetrics[line])
+            var parts = rects(line, range.lowerBound, range.upperBound, at: at)
+            if parts.isEmpty, range.lowerBound <= last, range.upperBound > last, start(line + 1) > last {
+                parts = [CGRect(x: at.x + CGFloat(x(line, last)), y: 0, width: 0, height: 0)]
+            }
+            return parts.map { CGRect(x: $0.minX, y: band.y, width: $0.width, height: band.height) }
         }
     }
 
-    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double, Double?) -> Void) {
-        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, shown, height in
+    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Mark) -> Void) {
+        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
             let extent = extent(line, bytes), at = origin(line)
-            draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), shown, height)
+            draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), mark)
         }
     }
 
@@ -513,7 +527,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func piece(_ letter: LoomTextMorph.Letter, of block: TextBlock) -> LoomTextPiece {
-        piece(of: block, from: letter.units.lowerBound, to: letter.units.upperBound, token: false) { UInt32(letter.bytes.lowerBound)..<UInt32(letter.bytes.upperBound) }
+        piece(letter.bytes, units: letter.units, of: block)
+    }
+
+    func piece(_ bytes: Range<Int>, units: Range<Int>, of block: TextBlock) -> LoomTextPiece {
+        piece(of: block, from: units.lowerBound, to: units.upperBound, token: false) { UInt32(bytes.lowerBound)..<UInt32(bytes.upperBound) }
     }
 
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {
@@ -593,7 +611,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         images.size(picture.name) == picture.size && (picture.size != nil || !images.loading(picture.name))
     }
 
-    private func build(_ e: Element, drawing: Bool, ink: Ink?) -> Content {
+    func content(_ e: Element, showing text: String, ink: Ink?) -> Content { build(e, drawing: true, ink: ink, showing: text) }
+
+    private func build(_ e: Element, drawing: Bool, ink: Ink?, showing shownText: String? = nil) -> Content {
         let s = e.style
         var spec = e.effectiveFont
         if !s.counter.isEmpty, spec.monospaced != true { spec.digits = true }
@@ -603,16 +623,16 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         if s.strikethrough { flags |= 4 }
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
-        let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
-        let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
+        let parsed = shownText != nil || s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
             var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown, for: e)
             rich.lineHeight = lineHeight
             rich.base = face
             return rich
         }
-        let secret = !s.secretText.isEmpty
-        let text = secret ? self.secret(s) : parsed?.string ?? s.rawText
+        let secret = shownText == nil && !s.secretText.isEmpty
+        let text = shownText ?? (secret ? self.secret(s) : parsed?.string ?? s.rawText)
         let span = Span(text: text.isEmpty ? "\u{200b}" : text, face: face, flags: flags, kern: Double(s.kerning), legacyStrike: s.legacyStrike)
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight, secret: secret)
     }
@@ -687,6 +707,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
+                mark.imageRGBA = span.ink.packed
                 let own = run.image.flatMap { size($0, for: element) }
                 if let name = run.image { pictures.append((name, own)) }
                 mark.height = own.map { Double($0.height) }
