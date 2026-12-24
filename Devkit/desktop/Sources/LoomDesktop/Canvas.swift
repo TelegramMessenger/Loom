@@ -97,6 +97,12 @@ struct Canvas {
         return t.moved(-snapped(offset.x.native, t.a * scale) - slid.x.native, -snapped(offset.y.native, t.d * scale) - slid.y.native)
     }
 
+    func moved(_ place: Affine) -> Canvas {
+        var canvas = self
+        canvas.t = place.then(t)
+        return canvas
+    }
+
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
         canvas.t = Affine.translation(x, y).then(t)

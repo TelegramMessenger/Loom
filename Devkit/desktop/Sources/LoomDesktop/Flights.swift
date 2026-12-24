@@ -12,13 +12,14 @@ final class FlightPicture {
         if session == loom_image_session() { loom_image_close(id) }
     }
 
-    static func taken(of e: Element, in screen: Screen) -> FlightPicture? {
+    static func taken(of e: Element, in screen: Screen, withPadding: Bool = true) -> FlightPicture? {
         guard !screen.protects(around: e), !screen.protects(inside: e) else { return nil }
         let picture = FlightPicture(loom_image_create()), painter = screen.painter
-        guard picture.id > 0, let back = (painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.pose(e)).inverse else { return nil }
+        let layer = painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.layer(e)
+        guard picture.id > 0, let back = (withPadding ? e.frameInLayer.then(layer) : layer).inverse else { return nil }
         var canvas = Canvas(t: back)
         (canvas.scale, canvas.frame, canvas.isFlat) = (screen.scale, Affine(), true)
-        let bounds = CGRect(origin: .zero, size: e.frame.size)
+        let bounds = CGRect(origin: .zero, size: withPadding ? e.frame.size : e.layerFrame.size)
         loom_snapshot_begin()
         screen.betweenFrames { _ = painter.glass.capture { painter.draw(e, painter.look(e), canvas, Area(bounds), raised: true) } }
         return loom_snapshot_end(picture.id, 0, 0, Float(bounds.width), Float(bounds.height)) ? picture : nil
@@ -200,10 +201,10 @@ final class Flights {
     }
 
     private func standIn(_ picture: FlightPicture, inside spot: LoomFlightArrival.Spot, of arrival: LoomFlightArrival, on screen: Screen, until: Double) {
-        func shown(_ e: Element) -> CGRect { screen.window(e).bounds(CGRect(origin: .zero, size: e.frame.size)) }
+        func shown(_ e: Element) -> CGRect { screen.layer(e).bounds(CGRect(origin: .zero, size: e.layerFrame.size)) }
         let placed = spot.frame.origin, origin = shown(spot.element).origin
         spot.element.forEachDescendant { child in
-            guard child.kind == .image, screen.images.standsIn(for: child.style.image, Painter.pictureSize(child.frame.size, child.style.padding)),
+            guard child.kind == .image, screen.images.standsIn(for: child.style.image, child.layerFrame.size),
                   let crop = arrival.crop(shown(child).offsetBy(dx: placed.x - origin.x, dy: placed.y - origin.y)) else { return }
             posters.removeAll { $0.element === child }
             let poster = Poster(picture, over: child, on: screen, crop: crop)
@@ -214,7 +215,7 @@ final class Flights {
 
     private func checkStandIns(at time: Double) {
         let pass = standIns.check(at: time, covers: { poster, e in poster.screen?.isShown(e) == true }, isDrawn: { [posters] e in
-            posters.first { $0.element === e }?.screen?.images.hasVisiblePixels(e.style.image, Painter.pictureSize(e.frame.size, e.style.padding)) == true
+            posters.first { $0.element === e }?.screen?.images.hasVisiblePixels(e.style.image, e.layerFrame.size) == true
         })
         for poster in pass.fading { poster.faded = time }
         posters.removeAll { poster in pass.dropped.contains { $0 === poster } }
