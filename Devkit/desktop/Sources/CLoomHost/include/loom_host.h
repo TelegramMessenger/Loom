@@ -363,6 +363,10 @@ bool loom_host_send_key_up(const char *_Nonnull text);
 void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
 bool loom_access_active(void);
 uint32_t loom_access_frame(void);
+bool loom_access_screen_reader(void);
+#ifdef __APPLE__
+void loom_screen_reader_changed(bool running);
+#endif
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
 void loom_access_action(const char *_Nonnull name);
 void loom_access_run(LoomAccessRun run);

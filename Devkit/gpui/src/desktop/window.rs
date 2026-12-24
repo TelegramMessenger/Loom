@@ -924,12 +924,19 @@ pub fn loom_host_run(
                     if signalled {
                         attend();
                     }
+                    let switched = signalled && super::screen_reader::changed();
                     cx.update(|cx| {
                         panes::close_asked(cx);
                         open_asked(cx);
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
                                 panes::enter(window);
+                                if switched {
+                                    if !super::screen_reader::is_running() {
+                                        access::withdraw(window, cx);
+                                    }
+                                    window.refresh();
+                                }
                                 if signalled {
                                     settle(window, cx);
                                 } else if surface::request_redraw() {

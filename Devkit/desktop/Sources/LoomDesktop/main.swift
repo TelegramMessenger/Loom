@@ -129,6 +129,7 @@ do {
     #endif
     #if os(macOS)
     ReducedMotion.install()
+    ReducedMotion.followVoiceOver()
     if options.followsSystem { ReducedMotion.followTransparency() }
     #endif
     GlassSetting.requested = options.glass
