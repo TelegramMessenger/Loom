@@ -101,6 +101,8 @@ mod search;
 #[cfg(target_os = "linux")]
 mod secrets;
 #[cfg(target_os = "linux")]
+mod selection;
+#[cfg(target_os = "linux")]
 mod session;
 mod shade;
 mod shader;
