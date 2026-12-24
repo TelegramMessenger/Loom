@@ -162,6 +162,20 @@ final class SceneDriverEmitterTests: XCTestCase {
         XCTAssertEqual(stage.pixel(48), red)
     }
 
+    func testParticlesBehindGlyphsShowThroughTheHolesOnly() throws {
+        let stage = try Stage("""
+        Light(.ambient, intensity: 1.25)
+        Mesh(.box).size([2, 2, 0.1]).position([0, 0, 1]).material(.glyphs("#00ff00", alphabet: "A", ink: 1, grain: 0, cutout: 0.5, scale: 4))
+        Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)
+        """)
+        stage.sprites["spark"] = try spark()
+        stage.driver.glyphProvider = { _, w, h, _ in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(46), red)
+        XCTAssertEqual(stage.pixel(50), green)
+        XCTAssertFalse(stage.driver.wantsClock)
+    }
+
     func testLinearEmittersAddLightBeforeEncoding() throws {
         let stage = try Stage("""
         Emitter3D(image: "spark", rate: 2, life: 9, velocity: 0, size: 0.5, intensity: 0.25, blend: .additive, warmUp: 1.2)

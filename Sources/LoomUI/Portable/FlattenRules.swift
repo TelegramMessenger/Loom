@@ -2,13 +2,26 @@ import LoomCore
 
 enum Flattener {
     static func hasFlatKinds(_ e: Element) -> Bool {
+        let known = e.flatKinds
+        if known != 0 { return known == 1 }
+        let flat = holdsFlatKinds(e)
+        e.flatKinds = flat ? 1 : 2
+        return flat
+    }
+
+    private static func holdsFlatKinds(_ e: Element) -> Bool {
         switch e.kind {
         case .forEach where e.style.onMove != nil: return false
         case .glassWave: return false
         case .toggle, .slider, .stepSlider, .segments, .media, .textField, .spinner, .scroll, .hscroll, .list, .hlist, .progress, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .colorPicker, .codeField, .keyEntry, .chart, .chartPreview, .chartLegend: return false
         default: break
         }
-        for c in e.children where !hasFlatKinds(c) { return false }
+        let children = e.children
+        var i = 0
+        while i < children.count {
+            if !hasFlatKinds(children[i]) { return false }
+            i += 1
+        }
         return true
     }
 

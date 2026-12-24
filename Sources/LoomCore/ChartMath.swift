@@ -188,6 +188,14 @@ public enum ChartMath {
     public static func pixelColumnSamples(
         x: [Double], y: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int, into indices: inout [Int]
     ) {
+        pixelColumnSamples(x: x, y: y, window: window, lowerX: lowerX, upperX: upperX, columns: columns,
+                           preserveColumnEndpoints: false, into: &indices)
+    }
+
+    static func pixelColumnSamples(
+        x: [Double], y: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int,
+        preserveColumnEndpoints: Bool, into indices: inout [Int]
+    ) {
         indices.removeAll(keepingCapacity: true)
         let lo = max(0, window.lowerBound)
         let hi = min(x.count, y.count, window.upperBound)
@@ -217,7 +225,13 @@ public enum ChartMath {
             let next = pixelColumn(x[i], lowerX: lowerX, scale: scale, columns: columns)
             let value = y[i]
             if next != column {
-                if column != -2 { appendExtrema() }
+                if column != -2 {
+                    appendExtrema()
+                    if preserveColumnEndpoints {
+                        if indices.last != i - 1 { indices.append(i - 1) }
+                        indices.append(i)
+                    }
+                }
                 column = next
                 minIndex = i
                 maxIndex = i
@@ -257,11 +271,14 @@ public enum ChartMath {
         runs.append(start..<hi)
     }
 
-    package static func pixelColumnSamples(y: [Double], runs: [Range<Int>], into indices: inout [Int]) {
+    package static func pixelColumnSamples(
+        y: [Double], runs: [Range<Int>], preserveColumnEndpoints: Bool = false, into indices: inout [Int]
+    ) {
         indices.removeAll(keepingCapacity: true)
         guard let first = runs.first?.lowerBound, let last = runs.last?.upperBound, last <= y.count else { return }
         indices.append(first)
         for run in runs {
+            if preserveColumnEndpoints, indices.last != run.lowerBound { indices.append(run.lowerBound) }
             var minIndex = run.lowerBound
             var maxIndex = run.lowerBound
             var minimum = y[run.lowerBound]
@@ -277,6 +294,7 @@ public enum ChartMath {
                 }
             }
             appendExtrema(minIndex, maxIndex, into: &indices)
+            if preserveColumnEndpoints, indices.last != run.upperBound - 1 { indices.append(run.upperBound - 1) }
         }
         if indices.last != last - 1 { indices.append(last - 1) }
     }

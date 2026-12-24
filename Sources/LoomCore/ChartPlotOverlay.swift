@@ -59,13 +59,23 @@ public struct ChartPlotOverlay: Equatable {
         let visLo = plotXMin + viewport.range.lowerBound * span
         let visHi = plotXMin + viewport.range.upperBound * span
         let visSpan = max(1e-9, visHi - visLo)
-        let stepOffset = type == .step && dualAxis ? data.stepInterval * 0.5 : 0
-        let xValue = data.x[index] - stepOffset
+        let end = data.x[index]
+        var xValue = end
+        if type == .step {
+            let start = index == 0 ? plotXMin : data.x[index - 1]
+            guard start <= visHi else { return nil }
+            if end < visLo {
+                guard !dualAxis, index + 1 < data.count, visLo - end <= data.x[index + 1] - visLo else { return nil }
+            }
+            let anchor = dualAxis ? start + (end - start) * 0.5 : end
+            xValue = min(visHi, max(visLo, anchor))
+        }
         let px = CGFloat((xValue - visLo) / visSpan) * plotRect.width
+        let lineX = type == .step ? min(floor(px), max(0, plotRect.width - 1)) : floor(px)
 
         self.hoveredIndex = index
         self.x = px
-        self.crosshairFrame = Self.showsCrosshair(for: type) ? CGRect(x: floor(px), y: 0, width: 1, height: plotRect.height) : nil
+        self.crosshairFrame = Self.showsCrosshair(for: type) ? CGRect(x: lineX, y: 0, width: 1, height: plotRect.height) : nil
 
         if Self.showsBullets(for: type) {
             let radius = Self.bulletDiameter * 0.5

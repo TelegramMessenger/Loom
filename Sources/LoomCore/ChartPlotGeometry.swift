@@ -115,9 +115,10 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
             for (index, series) in data.series.enumerated() where input.weights[index] > 0.005 {
                 let range = index == 1 ? input.right ?? input.left : input.left
                 if sharedColumns, !columnRuns.isEmpty, series.values.count >= window.upperBound {
-                    ChartMath.pixelColumnSamples(y: series.values, runs: columnRuns, into: &sampleIndices)
+                    ChartMath.pixelColumnSamples(y: series.values, runs: columnRuns, preserveColumnEndpoints: step, into: &sampleIndices)
                 } else {
-                    ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns, into: &sampleIndices)
+                    ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns,
+                                                 preserveColumnEndpoints: step, into: &sampleIndices)
                 }
                 points.removeAll(keepingCapacity: true)
                 var previous = sampleIndices.first.map { data.x[$0] - data.stepInterval } ?? 0

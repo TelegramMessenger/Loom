@@ -27,7 +27,12 @@ final class Scenes {
         init(_ element: Element, _ driver: SceneDriver3D) {
             self.element = element
             self.driver = driver
-            driver.glyphMask = SceneGlyphs.mask
+            driver.glyphProvider = { text, width, height, style in
+                switch style {
+                case let .ascii(bold): return SceneGlyphs.mask(text, width, height, bold)
+                case let .surface(weight): return SceneGlyphs.surfaceMask(text, width, height, weight)
+                }
+            }
         }
 
         func rest() {

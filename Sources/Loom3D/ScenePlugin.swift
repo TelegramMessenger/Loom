@@ -865,8 +865,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return lead.sceneOwning(p, view) === self
     }
 
-    func sceneHolding(_ args: [Value]) -> LoomScenePlugin {
-        guard !extras.isEmpty, let id = args.first?.asString, !id.isEmpty, scene.node(id) == nil else { return self }
+    func sceneHolding(_ name: String, _ args: [Value]) -> LoomScenePlugin {
+        guard !extras.isEmpty, let id = Scene3DModel.targetID(name, args), !id.isEmpty, scene.node(id) == nil else { return self }
         return extras.first { $0.scene.node(id) != nil } ?? self
     }
 
@@ -1020,13 +1020,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func query(_ name: String, _ args: [Value]) -> Value {
-        sceneHolding(args).answer(name, args)
+        sceneHolding(name, args).answer(name, args)
     }
 
     func answer(_ name: String, _ args: [Value]) -> Value {
         if let result = queryGame(name, args) { return result }
         if let result = queryCustom(name, args) { return result }
-        func num(_ i: Int) -> Float? { args.finiteFloat(at: i) }
         switch name {
         case "g3d.keys":
             return .list(Set(heldKeyNames.values).sorted().map(Value.string))
@@ -1040,21 +1039,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
         case "g3d.joints":
             guard let id = args.first?.asString, let n = scene.node(id), let skel = n.modelAsset?.skeleton else { return .list([]) }
             return .list(skel.joints.map { .string($0.name) })
-        case "g3d.pick":
-            guard let x = num(0), let y = num(1), let (o, d) = ray(CGPoint(x: CGFloat(x), y: CGFloat(y))), let hit = scene.pick(origin: o, direction: d) else { return .null }
-            if args.count > 2 && args[2].isTruthy {
-                return .record(LoomRecord(["id": .string(hit.id), "x": .double(Double(hit.point.x)),
-                                           "y": .double(Double(hit.point.y)), "z": .double(Double(hit.point.z))]))
-            }
-            return .string(hit.id)
         default:
-            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args) }
+            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
             return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
         }
     }
 
     public func perform(_ name: String, _ args: [Value]) {
-        sceneHolding(args).act(name, args)
+        sceneHolding(name, args).act(name, args)
     }
 
     func act(_ name: String, _ args: [Value]) {
@@ -1063,18 +1055,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e6) }
         switch name {
         case "g3d.sculpt":
-            guard let id = args.first?.asString, let n = scene.terrainNode(id),
-                  let x = num(1), let z = num(2), let radius = num(3), radius > 0, let amount = num(4), amount != 0 else { return }
-            let supports = physics?.terrainSupports(n, x: x, z: z, radius: radius, scene: scene) ?? [:]
-            let changed = scene.sculpt(n, x: x, z: z, radius: radius, amount: amount)
-            guard !changed.isEmpty else { return }
-            if n.bodySpec != .null {
-                if let terrain = n.terrain, n.body >= 0 {
-                    for i in changed.sorted() where i < terrain.colliderShapes.count { physics?.world.refitHeightfield(terrain.colliderShapes[i]) }
-                }
-                physics?.wakeTerrainSupports(supports, on: n, scene: scene)
-                physicsAwake = true
-            }
+            guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return }
             needsDraw = true
             schedule()
             return

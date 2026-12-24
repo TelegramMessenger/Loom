@@ -536,7 +536,7 @@ enum LoomSpanShaper {
 
 
 extension LoomCoreTextBackend {
-    public struct Label: Equatable {
+    public struct Label: Hashable {
         fileprivate let storage: NSAttributedString
 
         public init(_ text: String, font: LoomFont, color: CGColor? = nil, alignment: NSTextAlignment? = nil, lineBreak: NSLineBreakMode? = nil, kern: CGFloat? = nil) {

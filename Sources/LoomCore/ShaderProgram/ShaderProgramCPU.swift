@@ -15,6 +15,7 @@ public final class LoomShaderMachine {
     }
 
     public static let maxRegisters = 262_144
+    static let maxLevels = 256
 
     public let kind: LoomShaderKind
     var registers: [Float]
@@ -94,6 +95,9 @@ struct LoomShaderMachineBuilder {
     var functionIndex = 0
     var locals: [Int] = []
     var returnSlot = 0
+    var level = 0
+    var deepest = 0
+    var levels: [Int] = []
 
     init(program: LoomShaderProgram, samplers: LoomShaderMachine.SamplerBox) {
         self.program = program
@@ -130,7 +134,10 @@ struct LoomShaderMachineBuilder {
             functionIndex = i
             locals = try f.locals.map { try alloc($0.components) }
             returnSlot = try alloc(f.returns.components)
+            deepest = 0
             let body = try block(f.body)
+            guard deepest <= LoomShaderMachine.maxLevels else { throw fail() }
+            levels.append(deepest)
             functions.append((locals, returnSlot, body))
         }
         entry = functions[functions.count - 1].body
@@ -145,12 +152,19 @@ struct LoomShaderMachineBuilder {
         initial = r
     }
 
+    mutating func nested<T>(_ make: (inout Self) throws -> T) rethrows -> T {
+        level += 1
+        deepest = max(deepest, level)
+        defer { level -= 1 }
+        return try make(&self)
+    }
+
     func type(_ e: LoomShaderExpr) -> LoomShaderType {
         (try? program.type(of: e, in: function, function: functionIndex)) ?? .float
     }
 
     mutating func block(_ body: [LoomShaderStmt]) throws -> Block {
-        let parts = try body.map { try stmt($0) }
+        let parts = try nested { b in try body.map { try b.stmt($0) } }
         if parts.count == 1 { return parts[0] }
         return { r in
             for p in parts {
@@ -245,7 +259,9 @@ struct LoomShaderMachineBuilder {
         }
     }
 
-    mutating func expr(_ e: LoomShaderExpr) throws -> (Code?, Int) {
+    mutating func expr(_ e: LoomShaderExpr) throws -> (Code?, Int) { try nested { try $0.code(e) } }
+
+    private mutating func code(_ e: LoomShaderExpr) throws -> (Code?, Int) {
         switch e {
         case let .float(v):
             let at = try alloc(1)
@@ -308,6 +324,7 @@ struct LoomShaderMachineBuilder {
             }, dst)
         case let .call(f, args):
             let callee = functions[f]
+            deepest = max(deepest, level + levels[f])
             var codes: [(Code?, Int, Int, Int)] = []
             for (i, a) in args.enumerated() {
                 let (code, at) = try expr(a)

@@ -12,8 +12,9 @@ extension Canvas {
     }
 
     func turned(_ visible: Area, _ body: (Canvas, Area) -> Void) -> Bool {
-        guard !t.isStraight, let back = t.inverse else { return false }
-        let size = max(1 / 4096, (t.magnitude * 4096).rounded() / 4096)
+        let even = t.isUniform
+        guard !even || !t.isStraight, let back = t.inverse else { return false }
+        let size = even ? max(1 / 4096, (t.magnitude * 4096).rounded() / 4096) : max(1 / 16, (t.detail * 16).rounded() / 16)
         guard let shown = back.then(.scale(size, size)).finite, let turn = Affine.scale(1 / size, 1 / size).then(t).finite else { return false }
         guard loom_turn_begin() else { return false }
         var canvas = self
@@ -29,5 +30,7 @@ extension Canvas {
 }
 
 extension Affine {
+    fileprivate var detail: Double { max(magnitude, min(1, max(hypot(a, b), hypot(c, d)))) }
+
     fileprivate var finite: Affine? { [a, b, c, d, tx, ty].allSatisfy { Float($0).isFinite } ? self : nil }
 }

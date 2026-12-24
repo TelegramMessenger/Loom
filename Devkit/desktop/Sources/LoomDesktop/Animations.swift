@@ -58,6 +58,7 @@ extension LoomRotation3D: Blended {
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
     var spin = LoomRotation3D()
+    var matrix: LoomTransform3D?
     let anchor: CGPoint, inset: Insets
 
     init(_ e: Element) {
@@ -68,6 +69,7 @@ struct Turn: Blended {
         x = Double(s.offsetX)
         y = Double(s.offsetY)
         if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
+        if !s.transform.isNull { matrix = LoomTransform3D(e) }
         anchor = s.transformAnchor
         switch e.kind {
         case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
@@ -89,18 +91,23 @@ struct Turn: Blended {
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
         if spin != to.spin { out.spin = spin.blended(to.spin, t) }
+        if matrix != nil || to.matrix != nil { out.matrix = (matrix ?? .identity).interpolated(to: to.matrix ?? .identity, by: CGFloat(t)) }
         return out
     }
 
-    var facesAway: Bool { !spin.isZero && spin.transform.facesAway }
+    var facesAway: Bool { matrix?.turned(by: spin).facesAway ?? (!spin.isZero && spin.transform.facesAway) }
 
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
+        guard matrix != nil || sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
         let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
         let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
         var pose = Affine.translation(-w, -h)
-        if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
+        if let matrix {
+            pose = pose.then(matrix.flat(spin, size: CGSize(width: width, height: height), anchor: anchor))
+        } else if !spin.isZero {
+            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y)))))
+        }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
@@ -444,11 +451,36 @@ private struct RectMaskTrack {
     }
 }
 
+private struct MatrixTrack {
+    let frames: [LoomTransform3D]
+    let xs: [Double]?, ys: [Double]?
+    let segments: LoomKeyframeSegments
+
+    init?(_ k: LoomKeyframes) {
+        guard let list = k.lists["matrix"] else { return nil }
+        let frames = list.compactMap { LoomTransform3D(loom: $0) }
+        func offsets(_ name: String) -> [Double]? { k.values[name].flatMap { $0.count == frames.count ? $0 : nil } }
+        self.frames = frames
+        (xs, ys) = (offsets("x"), offsets("y"))
+        segments = LoomKeyframeSegments(count: frames.count, in: k, named: "matrix")
+    }
+
+    func apply(to turn: inout Turn, at progress: Double) {
+        guard let part = segments.sample(at: progress) else { return }
+        let frame = frames[part.from].interpolated(to: frames[part.to], by: CGFloat(part.fraction))
+        turn.matrix = turn.matrix.map { frame.concatenating($0) } ?? frame
+        if let xs { turn.x += xs[part.from].blended(xs[part.to], part.fraction) }
+        if let ys { turn.y += ys[part.from].blended(ys[part.to], part.fraction) }
+    }
+}
+
 private final class DesktopKeyframes {
     let hasMask: Bool
     let rectMask: RectMaskTrack?
+    let matrices: MatrixTrack?
     let path: PathTrack?
     let source: LoomKeyframes
+    let onlyOpacityAndRectMask: Bool
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
     let fill: KeyframeFill?
@@ -460,6 +492,7 @@ private final class DesktopKeyframes {
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         rectMask = RectMaskTrack(k)
+        matrices = MatrixTrack(k)
         let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
         retiming = isSampled && k.followsTimeline ? element.timelineAncestor.map { KeyframeRetiming(by: $0) } : nil
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
@@ -473,6 +506,10 @@ private final class DesktopKeyframes {
         }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
+        onlyOpacityAndRectMask = !k.sampled && k.timeline == nil && k.copies == nil &&
+            k.colors.isEmpty && k.params.isEmpty && k.events.isEmpty &&
+            k.values.keys.allSatisfy { $0 == "opacity" } &&
+            k.lists.keys.allSatisfy { $0 == "maskRect" }
         var start = clock(k.since.map { $0 - mediaOffset } ?? now) + k.delay
         if k.globalPhase && k.since == nil {
             let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1), begin = now + k.delay
@@ -485,6 +522,8 @@ private final class DesktopKeyframes {
                 channels[name] = LoomKeyframeTrack(values, in: k, named: name)
             }
         }
+        if matrices?.xs != nil { channels["x"] = nil }
+        if matrices?.ys != nil { channels["y"] = nil }
         hasMask = element.style.mask.isNull && k.values.keys.contains(where: LoomKeyframes.maskTracks.contains)
         if hasMask {
             for name in LoomKeyframes.maskTracks {
@@ -575,7 +614,7 @@ private final class DesktopKeyframes {
         }
         let shape = path?.sample(u)
         if let shape { look.pathFrame = shape }
-        guard look.rectMask != nil || shape != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
+        guard look.rectMask != nil || shape != nil || fill != nil || matrices != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
@@ -602,6 +641,7 @@ private final class DesktopKeyframes {
         let scale = sample("scale")
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
+        matrices?.apply(to: &look.turn, at: u)
         look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor == .null)
         if hasMask, e.style.mask.isNull {
             look.revealMask = revealMask(in: look.frame, value: sample)
@@ -907,6 +947,11 @@ final class Animations {
 
     func play(_ e: Element, _ rest: Rest) { motions[ObjectIdentifier(e)]?.played = rest }
 
+    func canSleepWhenCulled(_ e: Element) -> Bool {
+        guard let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return false }
+        return motion.frames?.onlyOpacityAndRectMask == true
+    }
+
     func settle(_ e: Element, _ rest: Rest) {
         let id = ObjectIdentifier(e)
         guard let motion = motions[id] else { return }
@@ -998,7 +1043,7 @@ final class Animations {
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
         out.padding = motion.padding.aim(look.padding, curve, at: time, keeps: keeps, tail: tail)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
-        out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail)
+        if motion.turn.running || motion.turn.target != look.turn { out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail) }
         out.radii = motion.radii.aim(look.radii, dress, at: time, keeps: keeps, tail: tail)
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time, keeps: keeps, tail: tail)
         out.border = max(0, motion.border.aim(look.border, dress, at: time, keeps: keeps, tail: tail))

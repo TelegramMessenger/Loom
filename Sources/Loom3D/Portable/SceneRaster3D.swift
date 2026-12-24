@@ -18,6 +18,7 @@ struct SceneView3D {
     var triangles = Int.max
     var phases = ScenePhases3D()
     var ascii = false
+    var frost: Float = 0, wetness: Float = 0
 }
 
 final class SceneRaster3D {
@@ -34,13 +35,32 @@ final class SceneRaster3D {
     private(set) var asciiSets: [F4] = []
     private(set) var asciiTints: [F4] = []
 
-    var glyphMask: SceneGlyph3D? { didSet { frame.grass = nil } }
+    var glyphProvider: SceneDriver3D.GlyphProvider? {
+        didSet {
+            frame.grass = nil
+            frame.glyphs = nil
+        }
+    }
+    var glyphMask: SceneGlyph3D? {
+        get { glyphProvider.map { mask in { mask($0, $1, $2, .ascii(bold: $3)) } } }
+        set {
+            glyphProvider = newValue.map { mask in
+                { text, width, height, style in
+                    switch style {
+                    case let .ascii(bold): return mask(text, width, height, bold)
+                    case let .surface(weight): return mask(text, width, height, weight > 0)
+                    }
+                }
+            }
+        }
+    }
     var animatesGrass: Bool { frame.grass?.animating == true }
     var width: Int { frame.width }
     var height: Int { frame.height }
     var bytes: Int {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
-        return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0) + (frame.grass?.bytes ?? 0)
+        return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
+            + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0)
             + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride
             + frame.emissions.capacity * MemoryLayout<RasterEmission3D>.stride
             + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
@@ -61,6 +81,13 @@ final class SceneRaster3D {
         if view.shadow != nil && !needsShadows(scene, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
         let grass = frame.grass
         guard begin(view, width: width, height: height) else { return false }
+        if !view.ascii, !view.linear, let glyphProvider, scene.glyphTable.contains(where: { $0.countSparseInk.w < 4 }) {
+            let glyphs = frame.glyphs ?? RasterGlyphs3D()
+            glyphs.begin(scene, view, mask: glyphProvider)
+            frame.glyphs = glyphs
+        } else {
+            frame.glyphs = nil
+        }
         frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
@@ -72,9 +99,10 @@ final class SceneRaster3D {
         var casts = ambient < 1, receives = false
         for n in scene.nodes where n.hasBounds && n.visible && n.shown {
             if n.kind == .grass {
-                if n.receiveShadow, glyphMask != nil { receives = true }
+                if n.receiveShadow, glyphProvider != nil { receives = true }
             } else {
-                guard n.kind == .model || (n.kind == .mesh || n.kind == .voxels) && (ascii || n.material != RasterSurface3D.glyphs) else { continue }
+                guard n.kind == .model || n.kind == .mesh || n.kind == .voxels else { continue }
+                if !ascii, n.material == RasterSurface3D.glyphs, glyphProvider == nil || n.glyph?.water == true { continue }
                 if n.castShadow { casts = true }
                 if n.receiveShadow, n.material != RasterSurface3D.unlit { receives = true }
             }
@@ -225,9 +253,10 @@ extension RasterFrame3D {
     }
 
     private mutating func add(_ node: Node3D, _ view: SceneView3D, _ scene: Scene3DModel, _ materials: RasterMaterials3D) {
+        if !view.ascii, node.material == RasterSurface3D.glyphs, node.glyph?.water == true || !view.linear && glyphs == nil { return }
         if node.kind == .model {
             addModel(node, view)
-        } else if node.kind == .mesh || node.kind == .voxels, view.ascii || node.material != RasterSurface3D.glyphs,
+        } else if node.kind == .mesh || node.kind == .voxels,
                   let mesh = node.deformedMesh ?? node.mesh, mesh.triangles <= view.triangles - drawnTriangles, let data = mesh.rasterData {
             drawnTriangles += mesh.triangles
             if !view.ascii, node.material == SceneMaterialShader.kind, let shader = node.materialShader, let machine = materials.machine(shader.name, in: scene) {
@@ -291,15 +320,34 @@ extension RasterFrame3D {
         return (x / max((x * x).sum(), 1e-8), y / max((y * y).sum(), 1e-8), z / max((z * z).sum(), 1e-8))
     }
 
+    private func bind(_ node: Node3D, _ surface: inout RasterSurface3D, material: Int = -1) {
+        guard surface.kind == RasterSurface3D.glyphs else { return }
+        let index = node.glyphMaterialSlots.indices.contains(material) ? node.glyphMaterialSlots[material] : node.glyphIndex
+        guard let glyphs, index >= 0 else {
+            surface.kind = 1
+            return
+        }
+        surface.glyph = index
+        surface.cutout = glyphs.cutout(index)
+        surface.motion = min(255, max(0, (node.livePhase * 8).rounded(.down))) / 8
+    }
+
+    private static func scale(_ instance: M4) -> F3 {
+        func length(_ v: F4) -> Float { simd_length(F3(v.x, v.y, v.z)) }
+        return F3(length(instance.columns.0), length(instance.columns.1), length(instance.columns.2))
+    }
+
     mutating func add(_ data: MeshData, _ node: Node3D, _ view: SceneView3D) {
         var surface = RasterSurface3D(material: node.material, roughness: node.roughness, metalness: node.metalness, ascii: view.ascii)
         surface.casts = node.castShadow
         surface.receives = node.receiveShadow
+        if !view.ascii { bind(node, &surface) }
         add(data, node.instance, color: node.color, surface, view)
     }
 
     mutating func add(_ data: MeshData, _ instance: M4, color: UInt32, _ surface: RasterSurface3D, _ view: SceneView3D) {
         let base = vertices.count, whole = view.viewProj * instance, tint = Self.unpacked(color), turn = Self.normals(instance)
+        let scale = surface.glyph >= 0 ? Self.scale(instance) : nil
         let (c0, c1, c2, c3) = whole.columns, (m0, m1, m2, m3) = instance.columns
         for v in data.vertices {
             let clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, world = m0 * v.x + m1 * v.y + m2 * v.z + m3
@@ -307,7 +355,11 @@ extension RasterFrame3D {
             let normal = turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z
             var color = Self.unpacked(v.color)
             color = F4(color.x * tint.x, color.y * tint.y, color.z * tint.z, color.w)
-            vertices.append(RasterVertex3D(clip: clip, world: F3(world.x, world.y, world.z), normal: normal, color: color, half: half))
+            var vertex = RasterVertex3D(clip: clip, world: F3(world.x, world.y, world.z), normal: normal, color: color, half: half)
+            if let scale, let glyphs {
+                vertex.glyph = glyphs.append(.init(point: F3(v.x, v.y, v.z) * scale, normal: packed))
+            }
+            vertices.append(vertex)
         }
         add(data.indices[...], base: base, surface)
     }
@@ -336,9 +388,11 @@ extension RasterFrame3D {
     private mutating func add(_ submesh: ModelSubmesh3D, _ range: Range<Int>, _ asset: Model3DAsset, _ node: Node3D, _ bones: [M4], _ view: SceneView3D) {
         let material = asset.material(at: submesh.materialIndex)
         let kind = node.hasMaterialOverride ? node.material : material.materialKind
-        guard view.ascii || kind != RasterSurface3D.glyphs, !node.hiddenSubmeshes.contains(ObjectIdentifier(submesh)), submesh.indices.indices.contains(range.lowerBound), range.upperBound <= submesh.indices.count else { return }
+        guard !node.hiddenSubmeshes.contains(ObjectIdentifier(submesh)), submesh.indices.indices.contains(range.lowerBound), range.upperBound <= submesh.indices.count else { return }
         var surface = RasterSurface3D(material: kind, roughness: node.hasMaterialOverride ? node.roughness : material.roughness,
                                       metalness: node.hasMaterialOverride ? node.metalness : material.metalness, ascii: view.ascii)
+        if !view.ascii { bind(node, &surface, material: submesh.materialIndex) }
+        let scale = surface.glyph >= 0 ? Self.scale(node.instance) : nil
         surface.culls = !material.isDoubleSided && !submesh.hasCards
         surface.flipsBack = material.isDoubleSided
         surface.casts = node.castShadow
@@ -380,8 +434,17 @@ extension RasterFrame3D {
                 world += view.right * x + view.up * y
             }
             let clip = v0 * world.x + v1 * world.y + v2 * world.z + v3
-            vertices.append(RasterVertex3D(clip: clip, world: world, normal: turn.0 * normal.x + turn.1 * normal.y + turn.2 * normal.z,
-                                           color: tint, uv: SIMD2(v.u, 1 - v.v), half: half))
+            var vertex = RasterVertex3D(clip: clip, world: world, normal: turn.0 * normal.x + turn.1 * normal.y + turn.2 * normal.z,
+                                        color: tint, uv: SIMD2(v.u, 1 - v.v), half: half)
+            if let scale, let glyphs {
+                var local = RasterGlyphs3D.Vertex(point: F3(v.px, v.py, v.pz) * scale, normal: F3(v.nx, v.ny, v.nz))
+                if v.pad0 != 0 {
+                    local.point = F3(Int16(truncatingIfNeeded: v.pad0) > 0 ? 1 : 0, Int16(truncatingIfNeeded: v.pad0 >> 16) > 0 ? 0 : 1, 0)
+                    local.card = RasterGlyphs3D.hash(v.px.bitPattern, v.pz.bitPattern ^ v.py.bitPattern) | 1
+                }
+                vertex.glyph = glyphs.append(local)
+            }
+            vertices.append(vertex)
         }
         add(submesh.indices[range], base: base, surface, casters: casters)
     }
@@ -396,10 +459,11 @@ extension RasterFrame3D {
             i += 3
             guard a < count, b < count, c < count else { continue }
             if let shadow {
+                let cutout = surface.cutout ? glyphTriangle(a, b, c, surface) : nil
                 if casters.isEmpty {
-                    shadow.cast(vertices[a].world, vertices[b].world, vertices[c].world, culls: surface.culls)
+                    shadow.cast(vertices[a].world, vertices[b].world, vertices[c].world, culls: surface.culls, cutout: cutout)
                 } else {
-                    shadow.cast(casters[a - base], casters[b - base], casters[c - base], culls: surface.culls)
+                    shadow.cast(casters[a - base], casters[b - base], casters[c - base], culls: surface.culls, cutout: cutout)
                 }
             }
             submit(a, b, c, surface, index, uniform)
@@ -482,6 +546,12 @@ extension RasterFrame3D {
         }
     }
 
+    private func mixed(_ a: RasterVertex3D, _ b: RasterVertex3D, _ t: Float) -> RasterVertex3D {
+        var v = a.mixed(b, t)
+        if a.glyph >= 0, let glyphs { v.glyph = glyphs.mixed(a.glyph, b.glyph, t) }
+        return v
+    }
+
     private mutating func clip(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D, _ index: Int, _ uniform: Bool) {
         polygon.removeAll(keepingCapacity: true)
         for i in [a, b, c] { polygon.append(vertices[i]) }
@@ -491,8 +561,8 @@ extension RasterFrame3D {
                 let v = polygon[i], next = polygon[i + 1 < polygon.count ? i + 1 : 0]
                 let here = Self.reach(v.clip, plane), there = Self.reach(next.clip, plane)
                 if here >= 0 { clipped.append(v) }
-                if here >= 0, there < 0 { clipped.append(v.mixed(next, here / (here - there))) }
-                if here < 0, there >= 0 { clipped.append(next.mixed(v, there / (there - here))) }
+                if here >= 0, there < 0 { clipped.append(mixed(v, next, here / (here - there))) }
+                if here < 0, there >= 0 { clipped.append(mixed(next, v, there / (there - here))) }
             }
             swap(&polygon, &clipped)
             guard polygon.count >= 3 else { return }

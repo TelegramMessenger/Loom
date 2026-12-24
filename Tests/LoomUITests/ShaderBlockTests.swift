@@ -86,7 +86,7 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertNotNil(doc.meta["shaderLibrary"])
         let decoded = try Document(data: doc.encoded())
         var called = false
-        let key = try XCTUnwrap(LoomShaders.library(for: decoded.meta, shaders: LoomShaderCode.shaders(in: decoded.meta)) { called = true })
+        let key = try XCTUnwrap(LoomShaders.library(for: decoded.meta, shaders: LoomShaderCode.shaders(in: decoded.meta), portableOnly: false) { called = true })
         XCTAssertNotNil(LoomShaders.shared.pipeline("solidEmbedded", library: key))
         XCTAssertFalse(called)
         let image = try XCTUnwrap(LoomShaders.renderImage("solidEmbedded", content: nil, size: CGSize(width: 4, height: 4), scale: 1, args: [.string("#ff0000")], library: key))
@@ -96,6 +96,25 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertEqual(p[0], 255)
         XCTAssertEqual(p[1], 0)
         XCTAssertEqual(p[3], 255)
+    }
+
+    func testHostsWithoutDocumentProgramsStillDrawLoomShaders() throws {
+        try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
+        LoomShaders.allowsDocumentPrograms = false
+        defer { LoomShaders.allowsDocumentPrograms = true }
+        let portable = ShaderBlockTests.red.replacingOccurrences(of: "solid", with: "solidLoomOnly")
+        let (loomView, window) = try view(portable + "\nMetalView(\"solidLoomOnly\", \"red\").frame(width: 10, height: 10)", trust: .app)
+        defer { window.close() }
+        let key = try XCTUnwrap(loomView.shaderLibraryKey)
+        let deadline = Date().addingTimeInterval(10)
+        while LoomShaders.shared.pipeline("solidLoomOnly", library: key) == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertNotNil(LoomShaders.shared.pipeline("solidLoomOnly", library: key))
+        let raw = ShaderBlockTests.metalRed.replacingOccurrences(of: "solid", with: "solidRawMetal")
+        let (rawView, rawWindow) = try view(raw + "\nMetalView(\"solidRawMetal\", \"red\").frame(width: 10, height: 10)", trust: .app)
+        defer { rawWindow.close() }
+        XCTAssertNil(rawView.shaderLibraryKey)
     }
 
     func view(_ source: String, trust: LoomTrust) throws -> (LoomView, NSWindow) {

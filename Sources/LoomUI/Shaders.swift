@@ -101,8 +101,8 @@ public final class LoomShaders {
         return nil
     }
 
-    static func library(for meta: LoomRecord, shaders: [LoomShaderInfo], ready: @escaping () -> Void) -> Int? {
-        guard allowsDocumentPrograms else { return nil }
+    static func library(for meta: LoomRecord, shaders: [LoomShaderInfo], portableOnly: Bool, ready: @escaping () -> Void) -> Int? {
+        guard allowsDocumentPrograms || portableOnly else { return nil }
         let s = shared
         guard let device = s.device else { return nil }
         let program = LoomShaderCode.program(shaders)
