@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "idleFps", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "tiltShift", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows", "linear", "ticks"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "idleFps", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "tiltShift", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows", "linear", "ticks", "tickFps"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -200,6 +200,54 @@ extension Codegen {
 
     static func printableGlyphs(_ s: String) -> Bool {
         LoomGlyphScalars.rejection(s) == nil
+    }
+
+    mutating func sprites3D(_ args: [Arg], _ loc: Location) throws -> ExprAST {
+        let usage = "Sprites3D takes a LOOM_INSTANCE shader name and its arguments, then instances:, place: and depth:"
+        var name: String?
+        var positional: [ExprAST] = []
+        var fields: [(String, ExprAST)] = []
+        var place: (name: ExprAST, loc: Location)?
+        for a in args {
+            let loc = a.loc ?? loc
+            guard case let .expr(e) = a.value else { throw error(usage, loc) }
+            switch a.label {
+            case nil:
+                if name == nil {
+                    guard case let .literal(.string(n)) = e else { throw error("Sprites3D names its LOOM_INSTANCE shader with a string", loc) }
+                    name = n
+                } else {
+                    positional.append(e)
+                }
+            case "instances":
+                let cap = trust == .app ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances
+                if case let .literal(v) = e, !(v.asDouble.map { $0 >= 0 && $0 <= Double(cap) } ?? false) { throw error("Sprites3D(instances:) is 0…\(cap) in a \(trust.name) document", loc) }
+                fields.append(("instances", e))
+            case "place":
+                place = (e, loc)
+                fields.append(("place", e))
+            case "depth":
+                guard case let .enumCase(d, _) = e, d == "back" || d == "front" else { throw error("Sprites3D(depth:) is .back or .front", loc) }
+                fields.append(("depth", .literal(.string(d))))
+            default:
+                throw error(usage, loc)
+            }
+        }
+        guard let name else { throw error(usage, loc) }
+        guard let place else { throw error("Sprites3D needs place: the LOOM_PLACE shader that puts each instance on the screen", loc) }
+        guard fields.contains(where: { $0.0 == "instances" }) else { throw error("Sprites3D needs instances: how many sprites to place", loc) }
+        guard positional.count <= 8 else { throw error("Sprites3D takes at most 8 shader arguments", loc) }
+        guard file.shaders.contains(where: { $0.name == name }) else { throw error("Sprites3D names \(name), which is not a shader block of this document", loc) }
+        if trust < .app {
+            guard isPortableShader(name), case let .literal(.string(p)) = place.name, isPortableShader(p) else {
+                throw error("Sprites3D below app trust draws Loom shader blocks of this document; custom Metal needs app trust, and this document is \(trust.name)", loc)
+            }
+        }
+        try checkShaderCall(.literal(.string(name)), positional, via: "shader", fill: true, instanced: true, placed: true, loc: loc)
+        try checkPlace(place.name, .literal(.string(name)), positional, instanced: true, loc: place.loc)
+        fields.insert(("name", .literal(.string(name))), at: 0)
+        fields.append(("args", .list(positional)))
+        return .record(fields)
     }
 
     mutating func shaderMaterial3D(_ fields: [(String, ExprAST)], _ loc: Location) throws {
@@ -507,6 +555,9 @@ extension Codegen {
         case "Particles3D":
             Self.setField("kind", .literal(.string("particles")), in: &fields)
             Self.setField("particles", try particles3D(args, loc), in: &fields)
+        case "Sprites3D":
+            Self.setField("kind", .literal(.string("sprites")), in: &fields)
+            Self.setField("sprites", try sprites3D(args, loc), in: &fields)
         case "Emitter3D":
             Self.setField("kind", .literal(.string("emitter")), in: &fields)
             Self.setField("emitter", try emitter3D(args, loc), in: &fields)
@@ -545,7 +596,7 @@ extension Codegen {
             return try panel3DNode(fields: fields, panel: panel, children, trailing, modifiers, scope, loc)
         default:
             guard in3D else { return nil }
-            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Emitter3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
+            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Emitter3D, Sprites3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
         }
         guard name == "Group" || name == "Model" || children == nil else { throw error("\(name) takes no children", loc) }
         let (rest, all) = try node3DModifiers(modifiers, fields, terrain: name == "Terrain")

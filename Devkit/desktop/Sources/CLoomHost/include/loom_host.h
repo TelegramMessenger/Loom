@@ -115,10 +115,20 @@ void loom_path_move(float x, float y);
 void loom_path_line(float x, float y);
 void loom_path_cubic(float ax, float ay, float bx, float by, float x, float y);
 void loom_path_close(void);
+typedef struct { double a, b, c, d, tx, ty; } LoomPlace;
+typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomVerbs;
+typedef struct { const float *_Nonnull data; size_t length; } LoomPoints;
+void loom_path_trace(LoomVerbs verbs, LoomPoints points, LoomPlace place);
+static inline void loom_path_trace_part(const uint8_t *_Nonnull verbs, size_t verb, size_t verb_count, const float *_Nonnull points, size_t point, size_t point_count, LoomPlace place) {
+    loom_path_trace((LoomVerbs){verbs + verb, verb_count}, (LoomPoints){points + point, point_count}, place);
+}
 void loom_path_dash(float length);
 void loom_path_miter(float limit);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
+void loom_path_name(uint64_t name);
+uint64_t loom_path_kept(void);
+bool loom_path_again(uint64_t kept, uint32_t color);
 typedef struct { float a, b, c, d, tx, ty; } LoomMatrix;
 typedef struct {
     LoomMatrix matrix;
@@ -344,7 +354,8 @@ void loom_host_send_scroll(float x, float y, float dx, float dy);
 void loom_host_send_swipe(float x, float y, float dx);
 void loom_host_send_pinch(float x, float y, float scale);
 void loom_host_send_files(float x, float y, const char *_Nonnull paths, bool released);
-bool loom_host_send_key(const char *_Nonnull text, bool typed);
+bool loom_host_send_key(const char *_Nonnull text, bool typed, bool held);
+bool loom_host_send_key_up(const char *_Nonnull text);
 void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
 bool loom_access_active(void);
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
@@ -704,6 +715,7 @@ static inline bool loom_pasteboard_take(uint8_t *_Nonnull data, size_t length) {
 bool loom_host_drag_file(const char *_Nonnull path);
 bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
+void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));

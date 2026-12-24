@@ -544,11 +544,12 @@ final class Metal3D {
     private var quadIndices: MTLBuffer?
     var uploadedMeshBytes = 0
 
-    private var materialPipelines: [String: MTLRenderPipelineState] = [:]
-    private var materialFailures: Set<String> = []
+    private struct MaterialKey: Hashable { let library: Int; let name: String }
+    private var materialPipelines: [MaterialKey: MTLRenderPipelineState] = [:]
+    private var materialFailures: Set<MaterialKey> = []
 
     func materialPipeline(_ name: String, library key: Int?) -> MTLRenderPipelineState? {
-        let cacheKey = "\(key ?? 0):\(name)"
+        let cacheKey = MaterialKey(library: key ?? 0, name: name)
         if let p = materialPipelines[cacheKey] { return p }
         guard !materialFailures.contains(cacheKey), let fragment = LoomShaders.materialFunction(name, library: key),
               let vertex = library.makeFunction(name: "loom3dMaterialVertex") else { return nil }
@@ -2299,6 +2300,24 @@ final class SceneRenderer {
         return a.prepare(drawable: target, scale: frame.scale, config: frame.config, budget: budget) ? a : nil
     }
 
+    func drawSprites(_ enc: MTLRenderCommandEncoder, _ scene: Scene3DModel, front: Bool, target: MTLTexture) -> Int {
+        guard !scene.spriteNodes.isEmpty, let depth = metal.ignoreDepth else { return 0 }
+        let scale = max(scene.scale, 0.5)
+        let pixels = SIMD2(Float(target.width), Float(target.height))
+        let time = Float(scene.time.truncatingRemainder(dividingBy: 3600))
+        var calls = 0
+        for n in scene.spriteNodes where n.shown {
+            guard let sprites = n.sprites, sprites.front == front, sprites.count > 0,
+                  let pipeline = LoomShaders.spritePipeline(sprites.name, place: sprites.place, library: scene.shaderLibrary, samples: Metal3D.sampleCount),
+                  let instances = LoomShaders.spriteInstances(sprites.count) else { continue }
+            enc.setDepthStencilState(depth)
+            enc.setCullMode(.none)
+            LoomShaders.encodeSprites(enc, pipeline, size: pixels / scale, scale: scale, time: time, args: sprites.packedArgs, target: pixels, instances: instances, count: sprites.count)
+            calls += 1
+        }
+        return calls
+    }
+
     func bindMaterial(_ enc: MTLRenderCommandEncoder, _ shader: SceneMaterialShader, scene: Scene3DModel, uniforms: Uniforms3D, target: SIMD2<Int>) {
         var values: [Float] = [uniforms.camPos.x, uniforms.camPos.y, uniforms.camPos.z, 1, -uniforms.lightDir.x, -uniforms.lightDir.y, -uniforms.lightDir.z, uniforms.lightDir.w,
                                Float(target.x), Float(target.y), Float(scene.time.truncatingRemainder(dividingBy: 3600)), scene.scale]
@@ -2669,6 +2688,7 @@ final class SceneRenderer {
         let glyphSet = pipes == nil ? glyphResources?.pipelines : nil
         let atlas = glyphResources?.atlas
         if let enc = commands.makeRenderCommandEncoder(descriptor: scenePass) {
+            if asciiRenderer == nil { calls += drawSprites(enc, scene, front: false, target: target) }
             if let atlas {
                 enc.setFragmentTexture(atlas.texture, index: 2)
                 enc.setFragmentTexture(extra.texture ?? atlas.texture, index: 3)
@@ -2839,6 +2859,7 @@ final class SceneRenderer {
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 calls += 1
             }
+            if asciiRenderer == nil { calls += drawSprites(enc, scene, front: true, target: target) }
             enc.endEncoding()
         }
         if let asciiRenderer, let frame = asciiFrame {

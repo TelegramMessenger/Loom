@@ -121,6 +121,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var inputCaptureHint: String?
     var captureHintStart: Double?
     weak var host: AnyObject?
+    var hostedTexts: [String: HostedText] = [:]
+    static let hostedTextLimit = 512
+    var hostFocus: ((Element?) -> Void)?
+    #if os(Linux) || os(Windows)
+    var hostMeasure: LoomNativeControlMeasure?
+    #endif
     private var publishedSize: CGSize?
     var cancelScrollEnd: () -> Void = {}
     var windowScroll: (() -> Void)?
@@ -654,7 +660,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
         let hinting = PointerLock.paintHint(on: self, canvas, at: time)
-        for child in nestedBefore.values where !nested.values.contains(where: { $0 === child }) { child.cancelScroll() }
+        for child in nestedBefore.values where !nested.values.contains(where: { $0 === child }) {
+            child.cancelScroll()
+            child.releaseKeys()
+        }
         nestedBefore = [:]
         let rowsChanged = hoveredRows != session.rowGeneration || landed
         hoveredRows = session.rowGeneration
@@ -939,6 +948,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func uncover(_ e: Element) {
         type.spoilers.reveal(e)
+        if let hosted = type.hosted(e) { return hosted.reveal?() ?? () }
         var p: Element? = e
         while let x = p {
             if let action = x.style.onTextAction {
@@ -2672,6 +2682,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func focus(_ e: Element, field index: Int) {
+        if painter.timeEntry?.element !== e { top.releaseKeys() }
         if let entry = painter.timeEntry, entry.element === e { return entry.select(index) }
         focus(nil)
         painter.timeEntry = TimeEntry(e, index: index, session: Self.nextSession())
@@ -2680,6 +2691,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func nameFocusedField(_ e: Element?) {
+        hostFocus?(e)
         guard let slot = focusedFieldSlot else { return }
         runtime.set(slot: slot, .string(e.flatMap(LoomFocusTraversal.fieldId) ?? ""))
     }
@@ -2710,6 +2722,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             publish()
             loom_host_redraw()
         }
+        if let e, painter.field?.element !== e { top.releaseKeys() }
         guard e == nil ? painter.field != nil : painter.field?.element !== e else { return }
         composed = nil
         painter.menu = nil
@@ -3294,9 +3307,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let owner = owner(session), owner !== self { return owner.edit(kind, session: session, range: range, text: text, selected: selected) }
         if kind == 0, painter.timeEntry?.session == session { return type(text) }
-        #if os(Linux) || os(Windows)
-        if kind == 0, text.count == 1, typeIntoScene(text.lowercased(), isRepeat: isRepeat) { return loom_host_redraw() }
-        #endif
+        if kind == 0, text.count == 1, typeIntoGame(text.lowercased(), isRepeat: isRepeat) { return loom_host_redraw() }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) && e.kind != .codeField || kind == 0 || kind == 4 else { return }
         tooltips.dismiss()
@@ -3327,15 +3338,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    #if os(Linux) || os(Windows)
-    private func typeIntoScene(_ letter: String, isRepeat: Bool) -> Bool {
+    private func typeIntoGame(_ letter: String, isRepeat: Bool) -> Bool {
         guard painter.field == nil, !keepsShortcuts else { return false }
-        if let child = keyboardChild, child.typeIntoScene(letter, isRepeat: isRepeat) { return true }
-        guard let scenes, scenes.takesKeys else { return false }
-        _ = scenes.key(letter, isRepeat: isRepeat)
-        return true
+        if let child = keyboardChild, child.typeIntoGame(letter, isRepeat: isRepeat) { return true }
+        return playKey(letter, modifiers: isRepeat ? 32 : 0) != nil
     }
-    #endif
 
     func caret(_ session: UInt32, _ range: Range<Int>) -> CGRect? {
         if let owner = owner(session), owner !== self { return owner.caret(session, range) }
@@ -3494,7 +3501,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     static let editKeys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
     static let keys = editKeys + "bdefghijklmnopqrstuwy0123456789".map(String.init) + ["menu"]
-    private static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
+    static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
     var openMenu: EditMenu? { painter.menu }
@@ -3651,9 +3658,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hideTooltips()
         loom_host_redraw()
         passed = false
-        #if os(Linux) || os(Windows)
-        if let scenes, scenes.takesKeys { return scenes.key(name, isRepeat: modifiers & 32 != 0) }
-        #endif
+        if let taken = playKey(name, modifiers: modifiers) { return taken }
         return routesKeys && runtime.handle("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)]) && !passed
     }
 
@@ -3806,7 +3811,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func release(except screen: Screen) {
-        if screen !== self { focus(nil) }
+        if screen !== self {
+            focus(nil)
+            releaseKeys()
+        }
         for child in nested.values { child.release(except: screen) }
     }
 
@@ -3915,7 +3923,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
+    func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }

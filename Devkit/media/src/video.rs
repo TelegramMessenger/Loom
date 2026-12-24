@@ -660,7 +660,7 @@ mod tests {
         for index in [0, 1, 2, 2, 40, 41, 300, 299, 659, 659, 0] {
             let seconds = rendered.starts[index] as f64 / SECOND as f64;
             rendered.render(seconds, &mut out).unwrap();
-            let pixels = taken.take(seconds).unwrap();
+            let (_, _, pixels) = taken.take(seconds, 8).unwrap();
             assert!(pixels == out, "{index}");
             assert_eq!(pixels.capacity(), out.len());
             let Source::Clip(clip) = &taken.source else {
@@ -680,7 +680,7 @@ mod tests {
                 assert!(pixels == out, "{index}");
             }
         }
-        assert!(taken.take(f64::NAN).is_none());
+        assert!(taken.take(f64::NAN, u32::MAX).is_none());
     }
 
     #[test]
