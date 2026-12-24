@@ -43,6 +43,12 @@ extension Screen: LoomViewSurface {
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
+        images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        images.hostSize = { [weak self] name in
+            guard let view = self?.hostingView else { return nil }
+            let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
+            return view.images?.imageSize(name, scale: scale)
+        }
     }
 
     var measuresText: Bool { Desktop.drawsFrames }

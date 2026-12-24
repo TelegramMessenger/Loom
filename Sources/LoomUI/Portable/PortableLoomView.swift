@@ -92,7 +92,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public private(set) var context: LoomUIContext
     public var runtime: LoomRuntime { surface.session.runtime }
     public var layoutEngine: LayoutEngine { surface.session.engine }
-    public var images: LoomImageSource?
+    public var images: LoomImageSource? {
+        didSet {
+            guard images !== oldValue else { return }
+            imageSourceChanged = true
+            needsLayout = true
+        }
+    }
     public var media: LoomNativeControlFactory? { didSet { rebuildSlots() } }
     public var backgroundToken = "background" { didSet { if backgroundToken != oldValue { LoomHostMotion.requestFrame() } } }
     public var acceptsFocus = true
@@ -168,6 +174,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         autoresizesSubviews = true
         rebuildSlots()
         surface.report(to: self)
+        measuredImageScale = imageScale
         if startsSources { runtime.activateSources() }
         if rendersInitially { updateNow() }
     }
@@ -224,13 +231,22 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override var shownColor: LoomColor { backgroundColor.alpha > 0 ? backgroundColor : theme.color(ColorRef(string: backgroundToken), default: "clear") }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
-    public var hasPendingUpdate: Bool { runtime.hasPendingChanges || !committed || needsLayout }
+    private var imageSourceChanged = false
+    private var measuredImageScale: CGFloat?
+    private var imageScale: CGFloat? { images == nil ? nil : theme.imageScale ?? window?.backingScaleFactor }
+    public var hasPendingUpdate: Bool { runtime.hasPendingChanges || !committed || needsLayout || measuredImageScale != imageScale }
 
     public func updateNow() {
         guard !changesPresentation else { return changedPresentation = true }
         guard !updating, surface.measuresText else { return }
         updating = true
         needsLayout = false
+        if imageSourceChanged || measuredImageScale != imageScale {
+            imageSourceChanged = false
+            measuredImageScale = imageScale
+            runtime.invalidateAllLayout()
+            if runtime.readsImageSizes { runtime.refreshEnvironment() }
+        }
         let started = LoomHostClock.now, measured = layoutEngine.measureCount
         _ = surface.session.layout(in: frame.size)
         var metrics = LoomMetrics()

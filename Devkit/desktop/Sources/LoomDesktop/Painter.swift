@@ -1695,10 +1695,11 @@ final class Painter {
         let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture?.id, turn: turn) : nil
         guard let id = held ?? picture?.id else {
             if images.host != nil { recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked))) }
-            return false
+            return images.hostHandles(name)
         }
         recordPicture(id, hosted: (name, asked), isHeld: held != nil)
-        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id)))
+        let pixelsPerPoint = flying == nil && images.hostHandles(name) ? max(1, scale) : 1
+        let size = CGSize(width: CGFloat(loom_image_width(id)) / pixelsPerPoint, height: CGFloat(loom_image_height(id)) / pixelsPerPoint)
         if size.width > 0 { _ = c.image(id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
         if let next = picture?.next { expect(next) }
         return true
