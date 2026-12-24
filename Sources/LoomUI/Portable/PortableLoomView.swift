@@ -3,6 +3,16 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
+public protocol LoomSurfaceControls: AnyObject {
+    func pinShift(_ element: Element) -> CGFloat
+    func openMenu(of element: Element, at local: CGPoint?) -> Bool
+    func focus(on element: Element)
+    func press(_ key: String) -> Bool
+    func type(_ text: String, intoSecretField element: Element) -> Bool
+    func select(_ index: Int, in element: Element) -> Bool
+    func move(_ element: Element, to index: Int) -> String?
+}
+
 public protocol LoomViewSurface: AnyObject {
     var session: LoomLayoutSession { get }
     var measuresText: Bool { get }
@@ -25,6 +35,7 @@ public protocol LoomViewSurface: AnyObject {
     func snapshot(scale: CGFloat) -> LoomPixelImage?
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
     func tokenRect(_ element: Element, token id: Int64) -> CGRect?
+    var controls: LoomSurfaceControls? { get }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func reveal(_ element: Element, animated: Bool) -> Bool
     func wantShake(_ id: String, silent: Bool)
@@ -125,6 +136,7 @@ public extension LoomViewSurface {
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
     func tokenRect(_ element: Element, token id: Int64) -> CGRect? { nil }
+    var controls: LoomSurfaceControls? { nil }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func reveal(_ element: Element, animated: Bool) -> Bool { false }
     func wantShake(_ id: String, silent: Bool) {}
