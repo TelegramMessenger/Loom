@@ -18,6 +18,20 @@ Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows pack
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device, with the built-in sounds only. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
+## Live reload
+
+On Linux and Windows `--watch` shows an edit as soon as the file is saved:
+
+```sh
+./LoomDesktop my.loom --watch --mock my.mock.json --prelude prelude.loom
+```
+
+It follows the screen and every card opened over it: their files, modules and SVG files, the prelude with its families, modules and contracts, the theme, strings and mock. An edit is read when the size and date of all these files have stayed the same for one check, 0.15 seconds, so an editor that saves by renaming or in several writes is fine. While one of them is written without a pause, edits of the others wait. A linked file is followed to where it is.
+
+The document is compiled in the background, and the current one works until the new one takes over by the rules of `LoomView.reload`. State slots keep their values, except secret ones, so a new initial value of a known slot shows only after a restart. New slots start with their own, and `appear` handlers run again, so a page that opens a card in `onAppear` opens one more after every save. A list keeps its first visible row, other scroll views with an `id` their offset, and the focused field its focus and selection. Open cards stay. A popover finds its control again by `id`. In an edited mock only the slots whose value was changed are set again.
+
+An edit that doesn't compile is printed as `file:line:column: message` and the current screen goes on working. The next save is tried again, and an error that stays the same is printed once. `desktop.json`, `--icons`, `--media` and `--models` are read once, and a module removed from the prelude's `modules` stays until a restart. `--watch` needs a window, so it can't be combined with `--shot` or `--bench`. Without it nothing is read again. On macOS LoomDesktop doesn't have it: it says so and exits.
+
 ## Modals and popovers
 
 A document with `presentation = "modal"` or `"popover"` is a card over the screen that opened it, by the rules of the `screens` topic. A modal dims the screen and is as high as its content, with its title, close button and primary button. A popover opens below the pressed view, or above it when there is more room, and is no higher than that room. It stays open under a popover that is opened from it, and closes together with it when the screen below opens another one. Started on their own, both stand in an empty window and stay open. `demo/cards.loom` opens one of each.

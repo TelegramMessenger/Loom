@@ -38,18 +38,20 @@ struct Options {
 
     #if os(Linux) || os(Windows)
     private static let modelsUsage = " [--models file.json]"
+    private static let watchUsage = " [--watch]"
     private static let spellUsage = """
 
            LoomDesktop --spell text
     """
     #else
     private static let modelsUsage = ""
+    private static let watchUsage = ""
     private static let spellUsage = ""
     #endif
 
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
-                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage) [--size WxH] [--min-size WxH] [--place file.json] [--scale n] [--verbose] [--fixture]
+                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage) [--size WxH] [--min-size WxH] [--place file.json] [--scale n] [--verbose] [--fixture]\(watchUsage)
                        [--shot out.png] [--element id] [--tree out.json] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
@@ -102,6 +104,7 @@ struct Options {
     var steps: [Step] = []
     var verbose = false
     var isFixture = false
+    var watch = false
     var bench: String?
     var spell: String?
     var glass: GlassBackend?
@@ -170,6 +173,15 @@ struct Options {
                 seenOptions.append(argument)
                 isFixture = true
                 continue
+            }
+            if argument == "--watch" {
+                #if os(Linux) || os(Windows)
+                seenOptions.append(argument)
+                watch = true
+                continue
+                #else
+                throw Failure("--watch is only available on Linux and Windows")
+                #endif
             }
             #if LOOM_CAPTURE && (os(Linux) || os(Windows))
             if argument == "--inspect" {
@@ -413,6 +425,7 @@ struct Options {
         }
         if element != nil, shot == nil, !inspect, !record { throw Failure("--element needs --shot") }
         if tree != nil, shot == nil { throw Failure("--tree needs --shot") }
+        if watch, let other = shot != nil ? "--shot" : bench != nil ? "--bench" : nil { throw Failure("--watch cannot be combined with \(other)") }
         home = screen == nil && bench == nil
         if let screen {
             self.screen = URL(fileURLWithPath: screen)
@@ -454,13 +467,15 @@ struct Options {
         media = media ?? find("media/media.json")
     }
 
+    var files: [URL] { [screen, mock, theme, strings].compactMap { $0 } + (prelude.map(Prelude.files) ?? []) }
+
     func sibling(_ name: String) throws -> Options? {
         guard let folder = screen?.deletingLastPathComponent(), Self.isScreenName(name) else { return nil }
         let file = folder.appendingPathComponent(name + ".loom")
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
-        (next.icons, next.strings, next.media) = (icons, strings, media)
+        (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
         #if os(Linux) || os(Windows)
         next.models = models
         #endif
