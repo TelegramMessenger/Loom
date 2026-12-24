@@ -170,6 +170,7 @@ enum LoomRetiredContents {
         guard !retired.isEmpty else { return }
         var taken: [Any] = []
         swap(&taken, &retired)
-        queue.async { withExtendedLifetime(taken) {} }
+        let released = taken
+        queue.async { withExtendedLifetime(released) {} }
     }
 }
