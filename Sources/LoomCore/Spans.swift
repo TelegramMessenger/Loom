@@ -757,7 +757,12 @@ public enum LoomRichMarkdown {
             default: return false
             }
         }
-        return text.utf8.withContiguousStorageIfAvailable { $0.contains(where: isMarker) } ?? text.utf8.contains(where: isMarker)
+        if #available(macOS 26, *) {
+            let bytes = text.utf8.span
+            for index in bytes.indices where isMarker(bytes[index]) { return true }
+            return false
+        }
+        return text.utf8.contains(where: isMarker)
     }
 
     private static func parse(_ text: String, inLinkLabel: Bool) -> LoomRichText {
