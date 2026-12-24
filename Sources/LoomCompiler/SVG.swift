@@ -11,7 +11,7 @@ public enum LoomSVG {
     public static func compile(_ source: String, limits: VectorLimits = .app) throws -> (vector: LoomVector, warnings: [String]) {
         let bytes = Array(source.utf8)
         guard bytes.count <= limits.maxSourceBytes else { throw SVGError(message: "document is larger than \(limits.maxSourceBytes) bytes") }
-        var reader = XMLReader(bytes: bytes, maxElements: limits.maxNodes * 4 + 64, maxDepth: limits.maxDepth + 16)
+        var reader = XMLReader(bytes: bytes, maxElements: limits.maxNodes * 4 + 64, maxDepth: limits.maxDepth + 16, maxBytes: limits.maxSourceBytes)
         let root = try reader.parse()
         guard root.name == "svg" else { throw SVGError(message: "the root element is <\(root.name)>, not <svg>") }
         var builder = SVGBuilder(limits: limits)
@@ -55,13 +55,18 @@ struct XMLReader {
     let bytes: [UInt8]
     let maxElements: Int
     let maxDepth: Int
+    let maxBytes: Int
     var i = 0
     var elements = 0
+    private var entities: [String: [UInt8]] = [:]
+    private var expandedBytes = 0
+    private var entityDepth = 0
 
-    init(bytes: [UInt8], maxElements: Int, maxDepth: Int) {
+    init(bytes: [UInt8], maxElements: Int, maxDepth: Int, maxBytes: Int) {
         self.bytes = bytes
         self.maxElements = maxElements
         self.maxDepth = maxDepth
+        self.maxBytes = maxBytes
     }
 
     func starts(_ s: String) -> Bool {
@@ -110,11 +115,32 @@ struct XMLReader {
     mutating func parse() throws -> XMLElement {
         let document = XMLElement(name: "#document")
         var stack = [(element: document, namespaces: Namespaces())]
+        try read(&stack)
+        guard stack.count == 1 else {
+            throw SVGError(message: "unclosed <\(stack.last?.element.name ?? "")>")
+        }
+        guard let root = document.children.first else { throw SVGError(message: "no root element") }
+        return root
+    }
+
+    private mutating func read(_ stack: inout [(element: XMLElement, namespaces: Namespaces)]) throws {
+        let opened = stack.count
         while i < bytes.count {
             guard bytes[i] == UInt8(ascii: "<") else {
                 let start = i
-                while i < bytes.count, bytes[i] != UInt8(ascii: "<") { i += 1 }
+                var reference: (value: [UInt8], end: Int)?
+                while i < bytes.count, bytes[i] != UInt8(ascii: "<") {
+                    if bytes[i] == UInt8(ascii: "&"), let found = entity(at: i, in: bytes[...]) {
+                        reference = found
+                        break
+                    }
+                    i += 1
+                }
                 if let parent = stack.last?.element, parent.name == "style" { parent.text += XMLReader.decodeEntities(bytes[start..<i]) }
+                if let reference {
+                    i = reference.end
+                    try read(reference.value, &stack)
+                }
                 continue
             }
             let isMarkup = i + 1 < bytes.count && [UInt8(ascii: "!"), UInt8(ascii: "?"), UInt8(ascii: "/")].contains(bytes[i + 1])
@@ -127,6 +153,7 @@ struct XMLReader {
                 try skip(past: "]]>")
                 if let parent = stack.last?.element, parent.name == "style" { parent.text += String(decoding: bytes[start..<i - 3], as: UTF8.self) }
             } else if isMarkup, starts("<!") {
+                let start = i
                 var bracket = 0
                 while i < bytes.count {
                     let b = bytes[i]
@@ -135,13 +162,14 @@ struct XMLReader {
                     if b == UInt8(ascii: "]") { bracket -= 1 }
                     if b == UInt8(ascii: ">") && bracket <= 0 { break }
                 }
+                if stack.count == 1, entityDepth == 0 { readEntities(start..<i) }
             } else if isMarkup, starts("<?") {
                 try skip(past: "?>")
             } else if isMarkup, starts("</") {
                 i += 2
                 let n = try name()
                 try skip(past: ">")
-                guard stack.count > 1, let opened = stack.last, opened.element.name == opened.namespaces.local(n) else { throw SVGError(message: "mismatched </\(n)>") }
+                guard stack.count > opened, let last = stack.last, last.element.name == last.namespaces.local(n) else { throw SVGError(message: "mismatched </\(n)>") }
                 stack.removeLast()
             } else {
                 i += 1
@@ -172,14 +200,14 @@ struct XMLReader {
                     }
                     guard i < bytes.count else { throw SVGError(message: "unterminated attribute \(key)") }
                     guard attrs.count < 256 else { throw SVGError(message: "too many attributes") }
-                    let value = isPlain ? String(decoding: bytes[start..<i], as: UTF8.self) : XMLReader.decodeEntities(XMLReader.normalizeSpace(bytes[start..<i]))
+                    let value = isPlain ? String(decoding: bytes[start..<i], as: UTF8.self) : try decoded(XMLReader.normalizeSpace(bytes[start..<i]))
                     if let known { attrs[known] = value } else { attrs.others[key] = value }
                     i += 1
                 }
                 elements += 1
                 guard elements <= maxElements else { throw SVGError(message: "more than \(maxElements) elements") }
                 var namespaces = stack[stack.count - 1].namespaces
-                namespaces.apply(to: &attrs)
+                namespaces.apply(to: &attrs, isRoot: stack.count == 1)
                 let e = XMLElement(name: namespaces.local(n), attrs: attrs)
                 if let parent = stack.last?.element {
                     e.parent = parent
@@ -191,22 +219,98 @@ struct XMLReader {
                 }
             }
         }
-        guard stack.count == 1 else {
-            throw SVGError(message: "unclosed <\(stack.last?.element.name ?? "")>")
+    }
+
+    private mutating func read(_ value: [UInt8], _ stack: inout [(element: XMLElement, namespaces: Namespaces)]) throws {
+        try spend(value, depth: entityDepth)
+        var inner = XMLReader(bytes: value, maxElements: maxElements, maxDepth: maxDepth, maxBytes: maxBytes)
+        (inner.entities, inner.elements, inner.expandedBytes, inner.entityDepth) = (entities, elements, expandedBytes, entityDepth + 1)
+        let opened = stack.count
+        try inner.read(&stack)
+        guard stack.count == opened else { throw SVGError(message: "an entity leaves an element open") }
+        (elements, expandedBytes) = (inner.elements, inner.expandedBytes)
+    }
+
+    private mutating func readEntities(_ range: Range<Int>) {
+        var at = range.lowerBound
+        func next(_ text: String, from start: Int) -> Int? {
+            let wanted = Array(text.utf8)
+            var index = start
+            while index + wanted.count <= range.upperBound {
+                if bytes[index] == wanted[0], bytes[index..<index + wanted.count].elementsEqual(wanted) { return index + wanted.count }
+                index += 1
+            }
+            return nil
         }
-        guard let root = document.children.first else { throw SVGError(message: "no root element") }
-        return root
+        func skipSpace() { while at < range.upperBound, XMLReader.isSpace(bytes[at]) { at += 1 } }
+        while let mark = next("<!", from: at) {
+            at = mark
+            if bytes[at..<range.upperBound].starts(with: Array("--".utf8)) {
+                guard let end = next("-->", from: at) else { return }
+                at = end
+                continue
+            }
+            guard bytes[at..<range.upperBound].starts(with: Array("ENTITY".utf8)) else { continue }
+            at += 6
+            skipSpace()
+            let start = at
+            while at < range.upperBound, !XMLReader.isSpace(bytes[at]), at - start < XMLReader.longestEntity { at += 1 }
+            let name = String(decoding: bytes[start..<at], as: UTF8.self)
+            skipSpace()
+            guard at < range.upperBound, bytes[at] == UInt8(ascii: "\"") || bytes[at] == UInt8(ascii: "'"),
+                  let end = bytes[(at + 1)..<range.upperBound].firstIndex(of: bytes[at]) else { continue }
+            if entities[name] == nil, !["lt", "gt", "amp", "quot", "apos"].contains(name) { entities[name] = Array(bytes[at + 1..<end]) }
+            at = end + 1
+        }
+    }
+
+    private static let longestEntity = 128
+
+    private func entity(at index: Int, in text: ArraySlice<UInt8>) -> (value: [UInt8], end: Int)? {
+        guard !entities.isEmpty,
+              let end = text[index...].prefix(XMLReader.longestEntity + 2).firstIndex(of: UInt8(ascii: ";")),
+              let value = entities[String(decoding: text[index + 1..<end], as: UTF8.self)] else { return nil }
+        return (value, end + 1)
+    }
+
+    private mutating func spend(_ value: [UInt8], depth: Int) throws {
+        expandedBytes += value.count
+        guard depth < 16, expandedBytes <= maxBytes else { throw SVGError(message: "entities expand to more than \(maxBytes) bytes or nest deeper than 16") }
+    }
+
+    private mutating func decoded(_ raw: ArraySlice<UInt8>, depth: Int = 0) throws -> String {
+        guard !entities.isEmpty else { return XMLReader.decodeEntities(raw) }
+        var out = "", start = raw.startIndex, index = start
+        while index < raw.endIndex {
+            guard raw[index] == UInt8(ascii: "&"), let (value, end) = entity(at: index, in: raw) else {
+                index += 1
+                continue
+            }
+            try spend(value, depth: entityDepth + depth)
+            out += XMLReader.decodeEntities(raw[start..<index])
+            out += try decoded(value[...], depth: depth + 1)
+            (start, index) = (end, end)
+        }
+        return out + XMLReader.decodeEntities(raw[start...])
     }
 
     private struct Namespaces {
+        private static let drawing = "http://www.w3.org/2000/svg"
+        private static let page = "http://www.w3.org/1999/xhtml"
+        private var home: String?
+        private var foreign: String?
         var svg: Set<Substring> = ["svg"]
         var xlink: Set<Substring> = ["xlink"]
 
-        mutating func apply(to attrs: inout SVGAttributes) {
+        mutating func apply(to attrs: inout SVGAttributes, isRoot: Bool) {
+            if let value = attrs.others["xmlns"] {
+                if isRoot { home = value }
+                foreign = value == Namespaces.drawing || value == home ? nil : value
+            }
             guard !attrs.others.isEmpty || !xlink.contains("xlink") else { return }
             for (key, value) in attrs.others where key.hasPrefix("xmlns:") {
                 let prefix = key.dropFirst(6)
-                if value == "http://www.w3.org/2000/svg" { svg.insert(prefix) } else { svg.remove(prefix) }
+                if value == Namespaces.drawing { svg.insert(prefix) } else { svg.remove(prefix) }
                 if value == "http://www.w3.org/1999/xlink" { xlink.insert(prefix) } else { xlink.remove(prefix) }
             }
             if xlink.contains("xlink") {
@@ -221,7 +325,10 @@ struct XMLReader {
         }
 
         func local(_ name: String) -> String {
-            guard name.utf8.contains(UInt8(ascii: ":")), let colon = name.firstIndex(of: ":"), svg.contains(name[..<colon]) else { return name }
+            guard name.utf8.contains(UInt8(ascii: ":")), let colon = name.firstIndex(of: ":") else {
+                return foreign == nil || (foreign == Namespaces.page && name == "style") ? name : ":" + name
+            }
+            guard svg.contains(name[..<colon]) else { return name }
             return String(name[name.index(after: colon)...])
         }
     }
