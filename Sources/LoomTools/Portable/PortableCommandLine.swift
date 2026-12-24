@@ -165,6 +165,18 @@ public struct LoomPortableCommandLine {
         return Result(exitCode: 0, stdout: formatted)
     }
 
+    private static func wouldOverwriteSource(_ input: URL, with output: URL) throws -> Bool {
+        let destination = output.standardizedFileURL.resolvingSymlinksInPath()
+        if input == destination { return true }
+        let files = FileManager.default
+        guard files.fileExists(atPath: destination.path) else { return false }
+        let source = try files.attributesOfItem(atPath: input.path)
+        let target = try files.attributesOfItem(atPath: destination.path)
+        guard let inode = source[.systemFileNumber] as? NSNumber, inode.uint64Value != 0,
+              let device = source[.systemNumber] as? NSNumber else { return false }
+        return inode == (target[.systemFileNumber] as? NSNumber) && device == (target[.systemNumber] as? NSNumber)
+    }
+
     public static func compileDocument(args: [String], profile: LoomHostProfile, usesPrelude: Bool, theme: LoomThemeVocabulary? = nil, currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) -> Result {
         let outputFlags = args.dropFirst(2).indices.filter { args[$0] == "-o" }
         let output: URL?
@@ -209,6 +221,9 @@ public struct LoomPortableCommandLine {
                 return Result(exitCode: 1, stderr: warningsOutput + "\(inputArgument): does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)\n")
             }
             if let output {
+                guard try !wouldOverwriteSource(input, with: output) else {
+                    return Result(exitCode: 2, stderr: warningsOutput + "the output path would overwrite the input source\n")
+                }
                 try data.write(to: output)
             }
             var stdout = ""

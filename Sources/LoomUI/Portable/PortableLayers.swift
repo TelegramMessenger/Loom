@@ -171,6 +171,15 @@ open class SimpleLayer: LoomHostLayer {
         }
     }
 
+    public func removeAnimation(forKey key: String) {
+        let still: [(LoomAnimationProperty, Double)] = key == "position" && slides > 0 ? [(.positionX, 0), (.positionY, 0)] : key == "opacity" && fades > 0 ? [(.opacity, Double(opacity))] : []
+        guard !still.isEmpty else { return }
+        LoomHostMotion.timeline.commit(at: LoomHostMotion.now()) { transaction in
+            for (property, value) in still { transaction.set(motion, property, to: value) }
+        }
+        LoomHostMotion.requestFrame()
+    }
+
     private func move(_ changes: [(LoomAnimationProperty, Double, Double)], _ duration: Double, _ curve: LoomStageCurve, completion: @escaping (Bool) -> Void) {
         moves = true
         let now = LoomHostMotion.now(), motion = motion
@@ -292,6 +301,8 @@ public final class LoomLayerHost {
     public var onUpdate: (() -> Void)?
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
     public private(set) var intrinsicSize = CGSize.zero
+    public let foreground = LoomPlaneLayer.make()
+    weak var foregroundSlot: LoomLayerHostSlot?
     private var arranging = false
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero, images: LoomImageSource? = nil,
@@ -402,9 +413,22 @@ public final class LoomLayerHost {
         arranging = false
         let changed = intrinsicSize != measured
         intrinsicSize = measured
+        foregroundSlot?.align()
         if changed { onIntrinsicSizeChange?(measured) }
         onUpdate?()
     }
+}
+
+enum LoomPlaneLayer {
+    static func make() -> SimpleLayer {
+        let layer = SimpleLayer()
+        layer.anchorPoint = .zero
+        return layer
+    }
+}
+
+extension LoomCurve {
+    static func place(_ layer: SimpleLayer, in frame: CGRect, curve: LoomCurve?) { layer.frame = frame }
 }
 
 open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider {

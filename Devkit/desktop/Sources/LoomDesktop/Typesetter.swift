@@ -525,7 +525,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return true
     }
 
-    private func secret(_ s: ElementStyle) -> String {
+    func secret(_ s: ElementStyle) -> String {
         guard let text = secrets[s.secretText] else { return "" }
         let format = s.secretFormat
         return format.range(of: "%@").map { format.replacingCharacters(in: $0, with: text) } ?? text

@@ -86,6 +86,7 @@ mod processes;
 mod protection;
 #[cfg(target_os = "windows")]
 mod resources;
+mod screen_reader;
 mod scroll;
 #[cfg(target_os = "linux")]
 mod search;
@@ -129,6 +130,8 @@ mod transport;
 mod video;
 #[cfg(target_os = "windows")]
 mod web;
+#[cfg(target_os = "linux")]
+mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;

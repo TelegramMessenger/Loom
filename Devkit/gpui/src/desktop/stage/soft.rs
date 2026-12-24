@@ -74,16 +74,8 @@ enum Part {
     Layer(Layer, Bounds<Pixels>),
 }
 
-#[derive(Default)]
-struct Pictures {
-    flat: Vec<Arc<RenderImage>>,
-    turned: Vec<Rc<Turned>>,
-    textures: Vec<Rc<EffectImage>>,
-}
-
 struct Held<T> {
     image: T,
-    pictures: Pictures,
     painted: bool,
 }
 
@@ -93,7 +85,6 @@ struct Capture {
 }
 
 struct Source {
-    image: Arc<RenderImage>,
     map: Pixmap,
     used: bool,
 }
@@ -112,7 +103,6 @@ struct Canvas {
     map: Pixmap,
     resolution: f32,
     sigma: f32,
-    pictures: Pictures,
     used: bool,
 }
 
@@ -122,7 +112,7 @@ pub(super) struct Layers {
     lenses: lens::Lenses,
     drawn: Vec<Drawn>,
     held: HashMap<Vec<u32>, Held<Arc<RenderImage>>>,
-    turned: HashMap<Vec<u32>, Held<Rc<EffectImage>>>,
+    turned: HashMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
     canvases: HashMap<Vec<u32>, Canvas>,
     is_moving: bool,
     sources: Sources,
@@ -458,18 +448,6 @@ impl Group {
         costs.sum::<f32>() * resolution * resolution
     }
 
-    fn pictures(&self) -> Pictures {
-        let mut pictures = Pictures::default();
-        for (_, part) in &self.parts {
-            match part {
-                Part::Picture(.., data) => pictures.flat.push(Arc::clone(data)),
-                Part::Turned(turned) => pictures.turned.push(Rc::clone(turned)),
-                _ => {}
-            }
-        }
-        pictures
-    }
-
     fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, layers: &Layers) -> bool {
         let (across, down) = (t.sx.hypot(t.ky), t.kx.hypot(t.sy));
         let even = (across - down).abs() <= across * 1e-4 && (t.sx * t.kx + t.ky * t.sy).abs() <= across * down * 1e-4;
@@ -533,8 +511,8 @@ impl Group {
                     key.extend([sigma.to_bits(), u32::from(Rgba::from(*color))]);
                 }
                 Part::Picture(bounds, image, radii, opacity, data) => {
-                    let address = Arc::as_ptr(data) as usize as u64;
-                    key.extend([6, address as u32, (address >> 32) as u32, opacity.to_bits()]);
+                    let id = data.id.0 as u64;
+                    key.extend([6, id as u32, (id >> 32) as u32, opacity.to_bits()]);
                     place(bounds, key);
                     place(image, key);
                     key.extend(sides(radii).map(f32::to_bits));
@@ -558,8 +536,8 @@ impl Group {
                     ink.sign(key);
                 }
                 Part::Turned(turned) => {
-                    let (address, t) = (Rc::as_ptr(&turned.picture) as usize as u64, turned.place);
-                    key.extend([7, address as u32, (address >> 32) as u32]);
+                    let (id, t) = (turned.id, turned.place);
+                    key.extend([7, id as u32, (id >> 32) as u32]);
                     key.extend([t.sx, t.kx, t.ky, t.sy, t.tx - left, t.ty - top].map(f32::to_bits));
                     key.extend([turned.opacity.to_bits(), turned.clips.len() as u32]);
                     for (clip, radii) in &turned.clips {
@@ -739,7 +717,7 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
 }
 
 fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> Option<&'a Pixmap> {
-    let key = (Arc::as_ptr(data) as usize, most);
+    let key = (data.id.0, most);
     if !sources.contains_key(&key) {
         let size = data.size(0);
         let size = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
@@ -749,10 +727,9 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
             *pixel = (r.min(a) | g.min(a) << 8 | b.min(a) << 16 | a << 24).to_le_bytes();
         }
         let map = Pixmap::from_vec(small, IntSize::from_wh(width, height)?)?;
-        sources.insert(key, Source { image: Arc::clone(data), map, used: true });
+        sources.insert(key, Source { map, used: true });
     }
     let source = sources.get_mut(&key)?;
-    debug_assert!(Arc::ptr_eq(&source.image, data));
     source.used = true;
     Some(&source.map)
 }
@@ -1280,13 +1257,13 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
                 Effect::Shade(shade, view, region) => (paint_shade(shade, view, region, &map), Some(map)),
             };
             if let (Some(content), Some(map)) = (content, map) {
-                s.layers.canvases.insert(key[content].to_vec(), Canvas { map, resolution, sigma, pictures: group.pictures(), used: true });
+                s.layers.canvases.insert(key[content].to_vec(), Canvas { map, resolution, sigma, used: true });
             }
             let Some(image) = image else {
                 s.layers.put_scratch_key(key);
                 return false;
             };
-            s.layers.held.insert(key.clone(), Held { image: image.clone(), pictures: group.pictures(), painted: true });
+            s.layers.held.insert(key.clone(), Held { image: image.clone(), painted: true });
             image
         }
     };
@@ -1345,7 +1322,7 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             return None;
         };
         let image = Arc::new(RenderImage::from_frames([ImageFrame { image: bgra, delay: Duration::ZERO }]));
-        s.layers.held.insert(key.clone(), Held { image: image.clone(), pictures: group.pictures(), painted: true });
+        s.layers.held.insert(key.clone(), Held { image: image.clone(), painted: true });
         image
     };
     s.layers.put_scratch_key(key);
@@ -1451,10 +1428,10 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat:
     group.bounds = rect(left, top, right - left, bottom - top);
     let mut key = std::mem::take(&mut s.layers.scratch_key);
     group.write_key(&mut key, scale, 0., &s.layers.drawn);
-    let picture = match s.layers.turned.get_mut(key.as_slice()) {
+    let (id, picture) = match s.layers.turned.get_mut(key.as_slice()) {
         Some(held) => {
             held.painted = true;
-            Rc::clone(&held.image)
+            (held.image.0, Rc::clone(&held.image.1))
         }
         None => {
             let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true) else {
@@ -1462,15 +1439,16 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<flat:
                 return false;
             };
             let texture = EffectTexture { size: [map.width(), map.height()], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+            let id = crate::desktop::turn::next_id();
             let image = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(map.take()) });
-            s.layers.turned.insert(key.clone(), Held { image: Rc::clone(&image), pictures: group.pictures(), painted: true });
-            image
+            s.layers.turned.insert(key.clone(), Held { image: (id, Rc::clone(&image)), painted: true });
+            (id, image)
         }
     };
     s.layers.put_scratch_key(key);
     s.frame.items.truncate(start);
     let place = t.pre_translate(left, top).pre_scale(1. / scale, 1. / scale);
-    let turned = Turned { place, picture, clips, opacity };
+    let turned = Turned { id, place, picture, clips, opacity };
     s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
     true
 }
@@ -2249,12 +2227,35 @@ mod tests {
         let half = painted(10, 5, [200, 100, 0, 128]);
         let [b, g, r, a] = at(&frame(&half).1, 0.25, 0.5);
         assert!(b.abs_diff(200) < 3 && g.abs_diff(100) < 3 && r == 0 && a.abs_diff(128) < 2, "{b} {g} {r} {a}");
-        let kept = STAGE.with_borrow(|s| s.layers.held.values().map(|held| held.pictures.flat.len()).sum::<usize>());
-        assert_eq!((kept, Arc::strong_count(&half) > 1), (2, true));
+        assert_eq!((held(), Arc::strong_count(&green), Arc::strong_count(&half)), (2, 1, 1));
         assert_eq!(sweep(), 0);
         start();
         assert_eq!((sweep(), sweep(), sources(), held()), (2, 0, 0, 0));
         assert_eq!((Arc::strong_count(&green), Arc::strong_count(&half)), (1, 1));
+        reset();
+    }
+
+    #[test]
+    fn dropped_picture_is_not_pinned_and_fresh_image_does_not_collide() {
+        let _guard = exclusive();
+        reset();
+        let blur_picture = |data: &Arc<RenderImage>| {
+            start();
+            loom_blur_begin();
+            picture(data);
+            assert!(loom_blur_end(2.));
+            images().pop().unwrap().1
+        };
+        let first = painted(16, 16, [0, 200, 0, 255]);
+        let blurred_first = blur_picture(&first);
+        assert_eq!(Arc::strong_count(&first), 1);
+        assert_eq!(at(&blurred_first, 0.5, 0.5), [0, 200, 0, 255]);
+        drop(first);
+        let second = painted(16, 16, [200, 0, 0, 255]);
+        let blurred_second = blur_picture(&second);
+        assert_eq!(Arc::strong_count(&second), 1);
+        assert!(!Arc::ptr_eq(&blurred_first, &blurred_second));
+        assert_eq!(at(&blurred_second, 0.5, 0.5), [200, 0, 0, 255]);
         reset();
     }
 
