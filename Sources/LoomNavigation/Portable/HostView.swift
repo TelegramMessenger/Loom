@@ -160,12 +160,16 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
 
     open func hitTest(_ point: CGPoint) -> LoomHostView? {
+        hitTest(point, accepting: { _, _ in true })
+    }
+
+    package final func hitTest(_ point: CGPoint, accepting: (LoomHostView, LoomHostView) -> Bool) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
         let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         let inside = bounds.contains(local)
         guard inside || !masksToBounds else { return nil }
         for view in subviews.reversed() {
-            if let hit = view.hitTest(local) { return hit }
+            if let hit = view.hitTest(local), accepting(view, hit) { return hit }
         }
         return inside && !isEventLess ? self : nil
     }

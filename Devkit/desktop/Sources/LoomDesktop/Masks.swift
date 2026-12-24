@@ -133,7 +133,7 @@ extension Painter {
     func masked(_ e: Element, _ mask: ElementMask, _ c: Canvas, _ bounds: CGRect, _ visible: Area, _ body: () -> Void) -> Bool {
         let area = mask.extent(bounds, in: c.t)
         guard !area.isEmpty, area.touches(visible) else {
-            spoil()
+            cull()
             return true
         }
         return c.grouped(area, clears: false) {
