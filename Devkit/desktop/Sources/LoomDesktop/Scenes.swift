@@ -124,9 +124,40 @@ final class Scenes {
     }
 
     private func driver() -> SceneDriver3D {
-        SceneDriver3D(trust: screen.runtime.trust, materials: materials, handlers: handlers) { [weak screen] name, args in
+        let driver = SceneDriver3D(trust: screen.runtime.trust, materials: materials, handlers: handlers) { [weak screen] name, args in
             _ = screen?.runtime.handle(name, args)
         }
+        driver.setGlyphMask(Self.glyphMask)
+        return driver
+    }
+
+    private static func glyphMask(_ scalar: Unicode.Scalar, _ weight: Int, _ width: Int, _ height: Int) -> [UInt8]? {
+        let family = Palette.monospaced, text = String(scalar)
+        let face: Float = weight == 0 ? 500 : (weight == 1 ? 700 : 900)
+        let probe = loom_text_face(family, 10, face, 0)
+        guard probe.ascent > 0, probe.descent >= 0, loom_text_shape("M", family, 10, face, 0, 0) > 0 else { return nil }
+        let advance = loom_text_cluster(0).advance
+        var size = min(Float(width) * 0.86 / max(0.4, advance / 10), Float(height) * 0.94 / max(0.8, (probe.ascent + probe.descent) / 10))
+        let metrics = loom_text_face(family, size, face, 0)
+        let capitals = metrics.cap_height > 0 ? metrics.cap_height : metrics.ascent - metrics.descent
+        let baseline = ((Float(height) + capitals) / 2).rounded()
+        if scalar.value >= 128, loom_text_shape(text, family, size, face, 0, 0) > 0 {
+            let actual = loom_text_cluster(0).advance, limit = Float(width) * 0.96
+            if actual > limit { size *= limit / actual }
+        }
+        let made = loom_label_mask(text, family, size, face, 1, 0, baseline, true)
+        let w = Int(made.width), h = Int(made.height)
+        guard w > 0, h > 0, w <= width * 4, h <= height * 4, made.advance.isFinite, abs(made.advance) <= Float(width * 4) else { return nil }
+        var coverage = [UInt8](repeating: 0, count: w * h)
+        guard loom_label_mask_copy(&coverage, coverage.count) else { return nil }
+        let left = Int(made.x) + Int(((Float(width) - made.advance) / 2).rounded()), top = Int(made.y)
+        var mask = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<h where (0..<height).contains(y + top) {
+            for x in 0..<w where (0..<width).contains(x + left) {
+                mask[(y + top) * width + x + left] = coverage[y * w + x]
+            }
+        }
+        return mask
     }
 
     func sync() {

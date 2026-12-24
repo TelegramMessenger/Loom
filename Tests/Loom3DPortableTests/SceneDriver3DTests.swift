@@ -195,7 +195,142 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(stage.pixel(62, 50), SIMD4(0, 255, 0, 255))
     }
 
-    func testNodesThatAreNotSupportedAreSkipped() throws {
+    private func glyphMask(_ scalar: Unicode.Scalar, _ weight: Int, _ width: Int, _ height: Int) -> [UInt8]? {
+        [UInt8](repeating: scalar == "A" ? 0 : 255, count: width * height)
+    }
+
+    func testGlyphCellsFollowTheMeshAcrossTheOriginAndReuseTheHostMasks() throws {
+        let stage = try Stage("state x = 0.0\n" + scene("""
+        Light(.ambient, intensity: 1.25)
+        Mesh(.box).size(2).position([x, 0, 0]).material(.glyphs("#ff0000", alphabet: "AA◇◇", weight: "heavy", scale: 4, grain: 0, fill: 0, ink: 1))
+        """))
+        var masks: [String] = []
+        stage.driver.setGlyphMask { scalar, weight, w, h in
+            masks.append("\(scalar):\(weight)")
+            return self.glyphMask(scalar, weight, w, h)
+        }
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(masks, ["A:2", "◇:2"])
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertFalse(stage.draw())
+        let black = SIMD4<UInt8>(0, 0, 0, 255)
+        XCTAssertEqual(stage.pixel(54, 54), black)
+        XCTAssertEqual(stage.pixel(65, 54), red)
+        XCTAssertEqual(stage.pixel(44, 44), red)
+        let first = stage.driver.pixels
+        stage.runtime.set("x", .double(0.4))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(64, 54), black)
+        XCTAssertEqual(stage.pixel(75, 54), red)
+        XCTAssertEqual(stage.pixel(54, 44), red)
+        XCTAssertNotEqual(first, stage.driver.pixels)
+        XCTAssertEqual(masks.count, 2)
+        stage.driver.release()
+        XCTAssertEqual(stage.driver.bufferBytes, 0)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(masks.count, 4)
+    }
+
+    func testGlyphCutoutDoesNotTakeDepthFromTheBoxBehindIt() throws {
+        let front = "Mesh(.box).size([2, 2, 0.1]).position([0, 0, 1]).material(.glyphs(\"#ff0000\", alphabet: \"B\", scale: 8, cutout: 0.5, grain: 0, ink: 1))"
+        let back = "Mesh(.box).size(1.9).material(.unlit(\"#00ff00\"))"
+        for pair in [[front, back], [back, front]] {
+            let stage = try Stage(scene("Light(.ambient, intensity: 1.25); " + pair.joined(separator: "; ")))
+            stage.driver.setGlyphMask { _, _, w, h in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(stage.pixel(54, 55), red)
+            XCTAssertEqual(stage.pixel(66, 55), SIMD4(0, 255, 0, 255))
+        }
+    }
+
+    func testGlyphMaterialVariantsPickTheSubmeshSlotAndRespectInkFloor() throws {
+        func quad(_ x: Float, _ slot: Int32) -> ModelPreviewPayload.Mesh {
+            ModelPreviewPayload.Mesh(positions: [x, -1, 0, x + 1, -1, 0, x + 1, 1, 0, x, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+                                     texcoords: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 1, 2, 0, 2, 3], material: slot)
+        }
+        let materials = ["cloth", "Trim.001"].map {
+            ModelPreviewPayload.Material(color: SIMD4(1, 1, 1, 1), metalness: 0, roughness: 1, texture: -1, lighting: .physicallyBased, isDoubleSided: false, name: $0)
+        }
+        let asset = try Model3DAsset(id: "sign", payload: ModelPreviewPayload(meshes: [quad(-1, 0), quad(0, 1)], materials: materials, textures: []))
+        let stage = try Stage(scene("""
+        Light(.ambient, intensity: 0)
+        Model("sign").material(.glyphs("#ffffff", alphabet: "A", grain: 0, inkFloor: 0.5, alphabets: ["trim": "B"])).materialColors(["trim": "#ff0000"])
+        """), resolver: { _ in asset })
+        stage.driver.setGlyphMask(glyphMask)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(37, 50), SIMD4(0, 0, 0, 255))
+        XCTAssertEqual(stage.pixel(62, 50), SIMD4(128, 0, 0, 255))
+    }
+
+    func testLiveGlyphsAdvanceOnlyWhileTheSceneRuns() throws {
+        let stage = try Stage("state stop = false\n" + scene("""
+        Mesh(.box).size(2).material(.glyphs("#ff0000", alphabet: "AB", live: ["rate": 5, "motion": 0, "wind": 0]))
+        """, "camera: .ortho(size: 4, position: [0, 0, 10]), paused: stop"))
+        stage.driver.setGlyphMask(glyphMask)
+        XCTAssertTrue(stage.draw())
+        let still = stage.driver.pixels
+        XCTAssertTrue(stage.driver.wantsClock)
+        stage.driver.advance(0.1)
+        XCTAssertTrue(stage.draw())
+        XCTAssertNotEqual(still, stage.driver.pixels)
+        stage.runtime.set("stop", .bool(true))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        stage.driver.advance(0.1)
+        XCTAssertFalse(stage.draw())
+    }
+
+    func testUnusedAndOverflowGlyphMaterialsStayPlain() throws {
+        let plain = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))
+        plain.driver.setGlyphMask { _, _, _, _ in XCTFail("A plain mesh needs no atlas"); return nil }
+        XCTAssertTrue(plain.draw())
+        XCTAssertEqual(plain.pixel(50, 50), red)
+        let decoys = (0..<GlyphMaterial3D.maxPerScene).map { i in
+            "Mesh(.box).position([40, 0, 0]).material(.glyphs(\"#ffffff\", alphabet: \"A\(i)\"))"
+        }
+        let box = "Mesh(.box).material(.glyphs(\"#ff0000\", alphabet: \"A\", grain: 0, fill: 0))"
+        for count in [decoys.count - 1, decoys.count] {
+            let stage = try Stage(scene("Light(.ambient, intensity: 1.25); " + (decoys.prefix(count) + [box]).joined(separator: "\n")))
+            stage.driver.setGlyphMask(glyphMask)
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(stage.driver.scene.glyphTable.count, GlyphMaterial3D.maxPerScene)
+            XCTAssertEqual(stage.pixel(50, 50), count == decoys.count ? red : SIMD4(0, 0, 0, 255))
+        }
+    }
+
+    func testGlyphMasksFailClosedAndFilterFineDetailAtADistance() {
+        let invalid = RasterGlyphMask3D([255])
+        XCTAssertEqual(invalid.ink(.zero, .zero, .zero), 0)
+        let w = RasterGlyphMask3D.width, h = RasterGlyphMask3D.height
+        let mask = RasterGlyphMask3D((0..<(w * h)).map { $0.isMultiple(of: 2) ? 0 : 255 })
+        XCTAssertEqual(mask.ink(.zero, .zero, .zero), 0)
+        XCTAssertEqual(mask.ink(SIMD2(1, 1), .zero, .zero), 1)
+        XCTAssertEqual(mask.ink(.zero, SIMD2(1, 0), SIMD2(0, 1)), 0.625, accuracy: 0.01)
+        XCTAssertEqual(mask.ink(.zero, .zero, SIMD2(0, 4 / Float(h))), 0)
+        XCTAssertEqual(mask.ink(SIMD2(.nan, 0), .zero, .zero), 0)
+        XCTAssertEqual(mask.ink(.zero, .zero, SIMD2(0, .infinity)), 0)
+    }
+
+    func testLosingTheLastGlyphReleasesItsMasksAndStopsTheClock() throws {
+        let stage = try Stage("state marked = true\n" + scene("""
+        if marked { Mesh(.box).material(.glyphs("#ff0000", alphabet: "A", live: true)) }
+        else { Mesh(.box).material(.unlit("#ff0000")) }
+        """))
+        stage.driver.setGlyphMask(glyphMask)
+        XCTAssertTrue(stage.draw())
+        let marked = stage.driver.bufferBytes
+        XCTAssertTrue(stage.driver.wantsClock)
+        stage.runtime.set("marked", .bool(false))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertLessThan(stage.driver.bufferBytes, marked)
+        XCTAssertEqual(stage.pixel(50, 50), red)
+    }
+
+    func testUnsupportedNodesAndGlyphsWithoutAHostAreSkipped() throws {
         let stage = try Stage(scene("Mesh(.box).size(4).material(.glyphs(\"#ffffff\")); GlyphGrass(area: [4, 4], density: 4); Panel3D(width: 3) { Text(\"a\") }; Mesh(.box).material(.unlit(\"#ff0000\"))"))
         _ = stage.draw()
         XCTAssertEqual(stage.pixel(50, 50), red)

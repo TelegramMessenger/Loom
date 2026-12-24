@@ -60,6 +60,17 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(try shot(scene(box, ", background: \"#a8dcff\"") + whole), try shot(rect("#a8dcff", 200) + "; " + rect("#ce4145", 100)))
     }
 
+    func testGlyphSurfacesUseTheHostFontInTheCapturedScene() throws {
+        func glyphs(_ alphabet: String) throws -> Data {
+            let box = "Mesh(.box).size(3).material(.glyphs(\"#ffffff\", alphabet: \"\(alphabet)\", scale: 5, fill: 0, grain: 0, cutout: 0.3))"
+            return try shot(scene(box, ", background: \"#000000\"") + whole)
+        }
+        let marks = try glyphs("#")
+        XCTAssertNotEqual(marks, try shot(rect("#000000", 200)))
+        XCTAssertNotEqual(marks, try glyphs("+"))
+        XCTAssertEqual(marks, try glyphs("#"))
+    }
+
     func testTheSceneKeepsToItsClipAndOpacity() throws {
         let red = scene("Mesh(.box).size([20, 20, 1]).material(.unlit(\"#ff0000\"))") + ".frame(width: 100, height: 100)"
         for look in ["", ".cornerRadius(50).clip()", ".opacity(0.5)"] {

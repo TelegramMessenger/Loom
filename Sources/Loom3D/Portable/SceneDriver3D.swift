@@ -4,6 +4,13 @@ import LoomGame
 import LoomSIMD
 
 public final class SceneDriver3D {
+    public typealias GlyphMask = (_ scalar: Unicode.Scalar, _ weight: Int, _ width: Int, _ height: Int) -> [UInt8]?
+
+    public func setGlyphMask(_ mask: @escaping GlyphMask) {
+        raster.glyphMask = mask
+        needsDraw = true
+    }
+
     public static let maxScenes = 4
     static let longestStep = 0.1
 
@@ -97,13 +104,21 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || liveGlyphs
     }
 
     private var animatingSprites: Bool {
         !sprites.isEmpty && scene.emitterNodes.contains { node in
             guard node.shown, let emitter = node.emitter, emitter.isActive else { return false }
             return sprites[emitter.spec.image] != nil
+        }
+    }
+
+    private var liveGlyphs: Bool {
+        guard scene.shimmering, raster.glyphMask != nil, view.drawGlyphs else { return false }
+        return scene.liveNodes.contains { node in
+            guard node.visible, node.shown, let glyph = node.glyph, !glyph.water else { return false }
+            return glyph.live.rate > 0 || glyph.variants.contains { $0.glyph.live.rate > 0 }
         }
     }
 
@@ -149,6 +164,10 @@ public final class SceneDriver3D {
         view.triangles = scene.limits.triangles
         view.shadows = SceneShadows3D(fields)
         view.linear = fields?["linear"]?.isTruthy ?? false
+        view.drawGlyphs = !view.linear && fields?["ascii"]?.asRecord == nil
+        view.frost = Scene3DModel.float(fields?["frost"], 0).clamped(0...1)
+        view.wetness = Scene3DModel.float(fields?["wetness"], 0).clamped(0...1)
+        view.gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
         budget.configure(fields, trust: scene.trust)
