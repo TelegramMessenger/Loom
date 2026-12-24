@@ -9,6 +9,7 @@ const MAX_WORDS: usize = 1 << 20;
 const MAX_REGISTERS: usize = 1 << 14;
 const MAX_FUNCTIONS: usize = 128;
 const MAX_DEPTH: usize = 80;
+const MAX_LEVELS: usize = 256;
 const MAX_ITERATIONS: u32 = 1024;
 const INPUTS: usize = 44;
 const ACROSS: usize = 8;
@@ -91,10 +92,15 @@ enum Part {
     Done,
 }
 
+struct Demand {
+    cost: u64,
+    levels: usize,
+}
+
 struct Reader<'a> {
     words: &'a [u32],
     registers: usize,
-    costs: Vec<u64>,
+    demands: Vec<Demand>,
 }
 
 impl Reader<'_> {
@@ -127,31 +133,35 @@ impl Reader<'_> {
         (fits && target >= INPUTS).then_some(step)
     }
 
-    fn block(&mut self, depth: usize, loops: bool) -> Option<(Vec<Part>, u64)> {
-        let (mut parts, mut cost) = (Vec::new(), 1_u64);
+    fn block(&mut self, depth: usize, loops: bool) -> Option<(Vec<Part>, Demand)> {
+        let (mut parts, mut cost, mut inner) = (Vec::new(), 1_u64, 0);
         if depth > MAX_DEPTH {
             return None;
         }
         loop {
             let word = self.word()?;
             let part = match Op::new(word & 0xff)? {
-                Op::End => return Some((parts, cost)),
+                Op::End => return Some((parts, Demand { cost, levels: inner + 1 })),
                 Op::Branch => {
                     let test = self.word()? as usize;
                     let ((yes, one), (no, other)) = (self.block(depth + 1, loops)?, self.block(depth + 1, loops)?);
-                    cost = cost.saturating_add(one).saturating_add(other);
+                    cost = cost.saturating_add(one.cost).saturating_add(other.cost);
+                    inner = inner.max(one.levels).max(other.levels);
                     self.holds(test, 1).then_some(Part::Branch { test, yes, no })?
                 }
                 Op::Loop => {
                     let (slot, start, count, step) = (self.word()? as usize, self.word()? as i32, self.word()?, self.word()? as i32);
                     let (body, once) = self.block(depth + 1, true)?;
-                    cost = cost.saturating_add(once.saturating_mul(u64::from(count)));
+                    cost = cost.saturating_add(once.cost.saturating_mul(u64::from(count)));
+                    inner = inner.max(once.levels);
                     let fits = slot >= INPUTS && self.holds(slot, 1) && count <= MAX_ITERATIONS;
                     fits.then_some(Part::Loop { slot, start, count, step, body })?
                 }
                 Op::Call => {
                     let index = self.word()? as usize;
-                    cost = cost.saturating_add(*self.costs.get(index)?);
+                    let callee = self.demands.get(index)?;
+                    cost = cost.saturating_add(callee.cost);
+                    inner = inner.max(callee.levels + 1);
                     Part::Call(index)
                 }
                 Op::Exit => loops.then_some(Part::Exit)?,
@@ -227,7 +237,7 @@ impl Program {
             && (INPUTS..=MAX_REGISTERS).contains(&registers)
             && (1..=MAX_FUNCTIONS).contains(&(*functions as usize))
             && matches!(width, 2 | 4);
-        let mut reader = Reader { words: rest, registers, costs: Vec::new() };
+        let mut reader = Reader { words: rest, registers, demands: Vec::new() };
         if !fits || !reader.holds(result, width) {
             return None;
         }
@@ -237,11 +247,14 @@ impl Program {
         }
         let mut made = Vec::new();
         for _ in 0..*functions {
-            let (body, cost) = reader.block(0, false)?;
+            let (body, demand) = reader.block(0, false)?;
+            if demand.levels > MAX_LEVELS {
+                return None;
+            }
             made.push(body);
-            reader.costs.push(cost);
+            reader.demands.push(demand);
         }
-        let cost = *reader.costs.last()?;
+        let cost = reader.demands.last()?.cost;
         reader.words.is_empty().then_some(Self { registers, result, width, setup, functions: made, cost })
     }
 
@@ -688,6 +701,37 @@ mod tests {
         ] {
             assert!(Program::new(&bad).is_none(), "{bad:?}");
         }
+    }
+
+    fn chain(branches: &[usize]) -> Vec<u32> {
+        let (test, one) = (FIRST + 4, constant(FIRST + 4, 7.));
+        let functions: Vec<_> = branches
+            .iter()
+            .enumerate()
+            .map(|(i, &count)| {
+                let inner = if i == 0 { step(Op::Copy, 1, 0, [FIRST, test, 0, 0]) } else { vec![Op::Call as u32, i as u32 - 1] };
+                vec![[Op::Branch as u32, test].repeat(count), inner, vec![Op::End as u32; count * 2]]
+            })
+            .collect();
+        words(&[one], &functions)
+    }
+
+    #[test]
+    fn a_chain_of_calls_inside_branches_is_refused() {
+        assert!(Program::new(&chain(&[40; 128])).is_none());
+        assert!(Program::new(&chain(&[0; 128])).is_some());
+        assert!(Program::new(&chain(&[0; 129])).is_none());
+    }
+
+    #[test]
+    fn the_deepest_program_draws_in_half_the_stack_of_a_worker() {
+        let deepest = chain(&[40, 40, 40, 40, 40, MAX_LEVELS - 211]);
+        assert!(Program::new(&chain(&[40, 40, 40, 40, 40, MAX_LEVELS - 210])).is_none());
+        let small = deepest.clone();
+        let shown = std::thread::Builder::new().stack_size(1 << 20).spawn(move || draw(&small, 4, 4)).unwrap().join().unwrap();
+        assert_eq!(shown, [[7, 0, 0, 0]; 16]);
+        assert!(Program::new(&deepest).unwrap().work(400, 400) > PARALLEL_WORK);
+        assert!(draw(&deepest, 400, 400).iter().all(|pixel| *pixel == [7, 0, 0, 0]));
     }
 
     #[test]

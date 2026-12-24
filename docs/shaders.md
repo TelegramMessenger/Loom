@@ -70,6 +70,7 @@ A document's own `shader` blocks run on the CPU when they are Loom shader: fills
 - A program that can't finish in a frame even with few pixels is not drawn, and the view of such an effect stays plain.
 - Textures read as clear. `instances:` with `place:` are drawn by `LoomShaderMachine`, at most 128 pixels a side while they move and 384 when they stand still.
 - At most 256 programs are open at once.
+- Branches, loops and calls nest at most 256 levels deep, counted through the functions a program calls. A deeper program is not drawn.
 
 The built-in shaders over a view's content (`grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow`, `scatter`) also run on the CPU. The host draws the view into a bitmap at the window's scale and applies the shader's formula to it. The view's own shadow and `.blur` stay outside the effect, and a shadow with `path: false` has the shape of the effect's result.
 
